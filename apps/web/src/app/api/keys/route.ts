@@ -83,6 +83,26 @@ async function purgeKeyHashFromKv(keyHash: string): Promise<boolean> {
   return false;
 }
 
+const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
+
+function withPrivateCacheHeaders<T extends Response>(response: T): T {
+  const existingVary = response.headers.get('vary');
+  const tokens = existingVary
+    ? existingVary
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+  for (const req of ['Cookie', 'Authorization']) {
+    if (!tokens.some((t) => t.toLowerCase() === req.toLowerCase())) {
+      tokens.push(req);
+    }
+  }
+  response.headers.set('Cache-Control', PRIVATE_CACHE_CONTROL);
+  response.headers.set('Vary', tokens.join(', '));
+  return response;
+}
+
 async function buildKeysUnauthorizedHeaders(): Promise<Record<string, string>> {
   let resourceOrigin = 'https://wireseal.dev';
   try {
@@ -94,7 +114,8 @@ async function buildKeysUnauthorizedHeaders(): Promise<Record<string, string>> {
     resourceOrigin = 'https://wireseal.dev';
   }
   return {
-    'Cache-Control': 'private, no-store',
+    'Cache-Control': PRIVATE_CACHE_CONTROL,
+    Vary: 'Cookie, Authorization',
     'WWW-Authenticate': `Bearer realm="wireseal", resource_metadata="${resourceOrigin}/.well-known/oauth-protected-resource"`,
   };
 }
@@ -257,6 +278,16 @@ async function executeGatewayPingCall(options: {
 }
 
 export async function GET(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handleGet(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to list API keys.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handleGet(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
@@ -347,6 +378,16 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handlePost(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to process API key request.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handlePost(request: Request) {
   let body: unknown;
   try {
     body = await request.json();
@@ -865,6 +906,16 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handlePatch(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to update API key.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handlePatch(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
@@ -1104,6 +1155,16 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handleDelete(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to revoke API key.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handleDelete(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
@@ -1166,12 +1227,17 @@ export async function DELETE(request: Request) {
   );
 }
 
+export function HEAD() {
+  return withPrivateCacheHeaders(new NextResponse(null, { status: 200 }));
+}
+
 export function OPTIONS() {
-  return new NextResponse(null, {
-    status: 204,
-    headers: {
-      Allow: 'GET, POST, PATCH, DELETE, OPTIONS',
-      'Cache-Control': 'no-store',
-    },
-  });
+  return withPrivateCacheHeaders(
+    new NextResponse(null, {
+      status: 204,
+      headers: {
+        Allow: 'GET, HEAD, POST, PATCH, DELETE, OPTIONS',
+      },
+    }),
+  );
 }

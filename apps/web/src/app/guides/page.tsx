@@ -9,6 +9,8 @@ import {
   type SeoFaqItem,
 } from '@/lib/seo-guides-data';
 import { ALL_GUIDE_PAGES } from './guides-catalog';
+import { MODEL_FAMILY_HUBS } from '@/app/free/family-catalog';
+import { MULTIMODAL_HUB_LIST } from '@/app/free/modality-hub';
 
 const GUIDES_INDEX_TITLE = 'Free AI API Setup Guides — IDEs, SDKs & ZDR';
 const GUIDES_INDEX_DESCRIPTION =
@@ -45,7 +47,7 @@ const GUIDES_INDEX_FAQS: readonly SeoFaqItem[] = [
   {
     question: 'Which modifiers should I append to model slugs in coding tools?',
     answer:
-      'Use :never-stop for cross-provider HTTP 402/429 failover, :redact for RAM-only secret & PII scrubbing, :compact to shrink repetitive stack traces and stale tool outputs, and :zdr for fail-closed Zero Data Retention (HTTP 422 if zero ZDR routes exist).',
+      'Use wireseal/never-stop for the 8-model flagship cross-provider cascade, :never-stop on any specific model ID for a 4-model distinct-provider peer chain (or wireseal/combo/<slug> for saved up to 8-step custom chains), :redact for RAM-only secret & PII scrubbing, :compact to shrink repetitive stack traces and stale tool outputs, and :zdr for fail-closed Zero Data Retention (HTTP 422 if zero ZDR routes exist).',
   },
   {
     question: 'Can I configure Claude Code, Cursor, and Cline automatically via CLI?',
@@ -192,6 +194,51 @@ export default function GuidesIndexPage() {
                 <span>{guide.steps.length} copy-paste steps</span>
                 <span className="font-mono text-foreground">Read guide →</span>
               </div>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      {/* Free Model-Family & Multimodal API Hubs (links all 10 /free/* & /free-* hubs) */}
+      <section aria-labelledby="free-hubs-heading" className="space-y-4">
+        <div className="space-y-1">
+          <h2 id="free-hubs-heading" className="text-base font-semibold text-foreground">
+            Free Model-Family &amp; Multimodal API Hubs
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            Dedicated zero-card endpoint guides for flagship LLM families and multimodal pipelines.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-px border-y border-border bg-border sm:grid-cols-2 lg:grid-cols-5">
+          {MODEL_FAMILY_HUBS.map((hub) => (
+            <Link
+              key={hub.family}
+              href={`/free/${hub.family}`}
+              className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] text-verified">{hub.familyLabel}</span>
+                <ArrowUpRight className="size-3.5 text-muted-foreground group-hover:text-verified" aria-hidden="true" />
+              </div>
+              <span className="text-xs font-semibold text-foreground group-hover:text-verified">
+                {hub.shortTitle}
+              </span>
+            </Link>
+          ))}
+          {MULTIMODAL_HUB_LIST.map((hub) => (
+            <Link
+              key={hub.slug}
+              href={`/${hub.slug}`}
+              className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] text-verified">{hub.endpointLabel}</span>
+                <ArrowUpRight className="size-3.5 text-muted-foreground group-hover:text-verified" aria-hidden="true" />
+              </div>
+              <span className="text-xs font-semibold text-foreground group-hover:text-verified">
+                {hub.shortTitle}
+              </span>
             </Link>
           ))}
         </div>

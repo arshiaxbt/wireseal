@@ -61,6 +61,9 @@ export function I18nProvider({
 
   const applyLocale = React.useCallback((next: Locale, persist: boolean) => {
     if (!isValidLocale(next)) return;
+    const dir = getLocaleDirection(next);
+    document.documentElement.lang = next;
+    document.documentElement.dir = dir;
     if (persist) {
       persistLocaleToBrowser(next);
     }

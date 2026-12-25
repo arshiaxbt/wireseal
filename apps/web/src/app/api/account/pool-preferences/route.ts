@@ -13,6 +13,25 @@ import { getCloudflareEnv, getGatewayServiceBinding } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl } from '@/lib/utils';
 
 const POOL_PREFS_KV_PREFIX = 'prefs:pools:v1:';
+const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
+
+function withPrivateCacheHeaders<T extends Response>(response: T): T {
+  const existingVary = response.headers.get('vary');
+  const tokens = existingVary
+    ? existingVary
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+  for (const req of ['Cookie', 'Authorization']) {
+    if (!tokens.some((t) => t.toLowerCase() === req.toLowerCase())) {
+      tokens.push(req);
+    }
+  }
+  response.headers.set('Cache-Control', PRIVATE_CACHE_CONTROL);
+  response.headers.set('Vary', tokens.join(', '));
+  return response;
+}
 
 const UpdatePoolPreferencesSchema = z.object({
   disabledZeroSignupPools: z.array(z.enum(UPSTREAM_PROVIDER_IDS)).max(20),
@@ -71,7 +90,21 @@ async function readInternalGatewayConfig() {
   return { secret, apiBase, cfEnv, gatewayService };
 }
 
+export function HEAD() {
+  return withPrivateCacheHeaders(new NextResponse(null, { status: 200 }));
+}
+
 export async function GET(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handleGet(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to load pool preferences.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handleGet(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
@@ -144,6 +177,16 @@ export async function GET(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handlePut(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to update pool preferences.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handlePut(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });

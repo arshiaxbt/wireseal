@@ -43,6 +43,25 @@ interface TestKeyResult {
 const VALIDATION_TIMEOUT_MS = 5_000;
 const TEST_RATE_LIMIT_MAX = 15;
 const TEST_RATE_LIMIT_WINDOW_MS = 60_000;
+const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
+
+function withPrivateCacheHeaders<T extends Response>(response: T): T {
+  const existingVary = response.headers.get('vary');
+  const tokens = existingVary
+    ? existingVary
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+  for (const req of ['Cookie', 'Authorization']) {
+    if (!tokens.some((t) => t.toLowerCase() === req.toLowerCase())) {
+      tokens.push(req);
+    }
+  }
+  response.headers.set('Cache-Control', PRIVATE_CACHE_CONTROL);
+  response.headers.set('Vary', tokens.join(', '));
+  return response;
+}
 
 declare global {
   var __wiresealCredTestRateLimit: Map<string, number[]> | undefined;
@@ -855,7 +874,21 @@ async function probeProviderCredential(
   }
 }
 
+export function HEAD() {
+  return withPrivateCacheHeaders(new NextResponse(null, { status: 200 }));
+}
+
 export async function POST(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handlePost(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ valid: false, error: 'Unable to test credential.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handlePost(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });

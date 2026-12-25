@@ -177,7 +177,7 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
               <tr className="border-b border-border text-[11px] text-muted-foreground">
                 <th className="w-[24%] py-2.5 pe-3 text-start font-medium">Dimension</th>
                 <th className="w-[38%] px-3 py-2.5 text-start font-medium text-verified">
-                  Wireseal (v5.0)
+                  Wireseal (v5.1)
                 </th>
                 <th className="w-[38%] py-2.5 ps-3 text-start font-medium">{page.competitor}</th>
               </tr>

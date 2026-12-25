@@ -2,6 +2,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { DECISION_MODELS } from '@wireseal/shared/media-models';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 
 const DEV_TITLE = 'Wireseal API & Developer Portal — OpenAI & MCP';
 const DEV_DESCRIPTION =
@@ -31,7 +32,7 @@ export const metadata: Metadata = {
     siteName: 'Wireseal',
     title: `${DEV_TITLE} · Wireseal`,
     description: DEV_DESCRIPTION,
-    images: [{ url: '/og-image.png', width: 1200, height: 630, alt: 'Wireseal API Developer Portal' }],
+    images: [{ url: OG_IMAGE_URL, width: 1200, height: 630, alt: 'Wireseal API Developer Portal' }],
   },
   twitter: {
     card: 'summary_large_image',
@@ -39,7 +40,7 @@ export const metadata: Metadata = {
     creator: '@Wireseal',
     title: `${DEV_TITLE} · Wireseal`,
     description: DEV_DESCRIPTION,
-    images: ['/og-image.png'],
+    images: [OG_IMAGE_URL],
   },
 };
 
@@ -123,22 +124,128 @@ export default function DevelopersPage() {
         </div>
       </section>
 
-      {/* First Verified Request */}
-      <section className="space-y-2.5">
-        <h2 className="text-sm font-semibold text-foreground">First Verified Request</h2>
-        <pre className="overflow-x-auto rounded-xl border border-border bg-inset p-4 font-mono text-[11.5px] leading-relaxed text-foreground">
-{`curl https://api.wireseal.dev/v1/chat/completions \\
+      {/* First Verified Request & Separate Language Blocks */}
+      <section className="space-y-4">
+        <div className="space-y-1">
+          <h2 className="text-sm font-semibold text-foreground">First Verified Request &amp; 429 Header Inspection</h2>
+          <p className="text-xs text-muted-foreground">
+            Pass <code className="font-mono text-foreground">-i</code> to inspect{' '}
+            <code className="font-mono text-foreground">X-Wireseal-*</code>,{' '}
+            <code className="font-mono text-foreground">RateLimit-*</code>, and{' '}
+            <code className="font-mono text-foreground">Retry-After</code> headers when debugging 429s or verifying failover.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="overflow-hidden rounded-xl border border-border bg-inset">
+            <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
+              cURL (-i headers &amp; 429 debug)
+            </div>
+            <pre className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground">
+{`curl -i https://api.wireseal.dev/v1/chat/completions \\
   -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "wireseal/never-stop:redact:compact",
     "messages": [{"role": "user", "content": "Hello"}]
   }'`}
-        </pre>
+            </pre>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-border bg-inset">
+            <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
+              TypeScript (@wireseal/sdk)
+            </div>
+            <pre className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground">
+{`import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: process.env.WIRESEAL_API_KEY!,
+});
+const { data, meta } = await client.chat.completions.create({
+  model: "wireseal/never-stop:redact:compact",
+  messages: [{ role: "user", content: "Hello" }],
+});
+console.log(data.choices[0]?.message.content, meta.receiptId);`}
+            </pre>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-border bg-inset">
+            <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
+              Python (wireseal SDK)
+            </div>
+            <pre className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground">
+{`import os
+from wireseal import Wireseal
+
+client = Wireseal(api_key=os.environ["WIRESEAL_API_KEY"])
+res = client.chat_completions(
+    model="wireseal/never-stop:redact:compact",
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`}
+            </pre>
+          </div>
+        </div>
       </section>
 
-      {/* Rate Limits & Versioning */}
-      <section className="grid gap-6 border-y border-border py-5 text-xs md:grid-cols-2">
+      {/* Multimodal Sample Asset Quickstarts */}
+      <section className="space-y-4">
+        <div className="space-y-1">
+          <h2 className="text-sm font-semibold text-foreground">Multimodal Sample Assets (OCR &amp; Whisper STT)</h2>
+          <p className="text-xs text-muted-foreground">
+            Test <code className="font-mono text-foreground">/v1/ocr</code> and{' '}
+            <code className="font-mono text-foreground">/v1/audio/transcriptions</code> directly with Wireseal&apos;s hosted sample assets (
+            <a href="/samples/invoice-sample.png" className="font-mono text-foreground underline underline-offset-4">
+              /samples/invoice-sample.png
+            </a>{' '}
+            and{' '}
+            <a href="/samples/speech-sample.wav" className="font-mono text-foreground underline underline-offset-4">
+              /samples/speech-sample.wav
+            </a>
+            ).
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="overflow-hidden rounded-xl border border-border bg-inset">
+            <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
+              cURL — OCR (/samples/invoice-sample.png)
+            </div>
+            <pre className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground">
+{`curl -i https://api.wireseal.dev/v1/ocr \\
+  -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "wireseal/ocr:zdr",
+    "image_url": "https://wireseal.dev/samples/invoice-sample.png"
+  }'`}
+            </pre>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-border bg-inset">
+            <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
+              cURL — Whisper STT (/samples/speech-sample.wav)
+            </div>
+            <pre className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground">
+{`curl -sL https://wireseal.dev/samples/speech-sample.wav -o speech-sample.wav && \\
+curl -i https://api.wireseal.dev/v1/audio/transcriptions \\
+  -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
+  -F "model=openai/whisper-large-v3-turbo:zdr" \\
+  -F "file=@speech-sample.wav"`}
+            </pre>
+          </div>
+        </div>
+      </section>
+
+      {/* Failover Modes, Rate Limits & Versioning */}
+      <section className="grid gap-6 border-y border-border py-5 text-xs md:grid-cols-3">
+        <div className="space-y-1.5">
+          <h2 className="text-sm font-semibold text-foreground">Failover: Never-Stop vs. Custom Chains</h2>
+          <p className="leading-relaxed text-secondary-foreground">
+            <code className="font-mono text-foreground">wireseal/never-stop</code> is a curated 8-model cross-provider flagship cascade. Appending <code className="font-mono text-foreground">:never-stop</code> to any specific model ID builds a 4-model distinct-provider peer chain, while <code className="font-mono text-foreground">wireseal/combo/&lt;slug&gt;</code> executes your saved up to 8-step custom chains.
+          </p>
+        </div>
         <div className="space-y-1.5">
           <h2 className="text-sm font-semibold text-foreground">Rate Limits &amp; Scopes</h2>
           <p className="leading-relaxed text-secondary-foreground">

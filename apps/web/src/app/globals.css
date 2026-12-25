@@ -163,14 +163,13 @@
 }
 
 /* Persian (FA): Unlayered so Vazirmatn overrides Tailwind's .font-sans utility,
-   while keeping page geometry strictly LTR and letting Persian text flow RTL in place. */
+   while <html lang="fa" dir="rtl"> provides native RTL flow and [dir="ltr"] isolates code/IDs. */
 html[lang="fa"] {
   --font-mono: var(--font-geist-mono), var(--font-vazirmatn), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 html[lang="fa"] body {
   font-family: var(--font-vazirmatn), var(--font-geist), ui-sans-serif, system-ui, sans-serif;
-  text-align: left;
 }
 
 /* Chromium tears Persian cursive shaping whenever letter-spacing > 0 is applied */
@@ -179,8 +178,7 @@ html[lang="fa"] :not([dir="ltr"]) {
 }
 
 /* Keep Persian badges, buttons, and table headers cursive-joined even when .font-mono is applied,
-   while explicit body [dir="ltr"] code snippets, model slugs, and numeric metrics stay monospace.
-   Note: <html lang="fa" dir="ltr"> itself carries dir="ltr", so we scope the exclusion to body descendants. */
+   while explicit body [dir="ltr"] code snippets, model slugs, and numeric metrics stay monospace. */
 html[lang="fa"] body .font-mono:not([dir="ltr"]):not(body [dir="ltr"] *) {
   font-family: var(--font-vazirmatn), var(--font-sans);
 }
@@ -189,11 +187,7 @@ html[lang="fa"] :is(h1, h2, h3, h4, p, label, li, button, a, span, summary, inpu
   unicode-bidi: plaintext;
 }
 
-html[lang="fa"] :is(input, textarea) {
-  text-align: left;
-}
-
-html[lang="fa"] .text-start {
+html[lang="fa"] :is(input, textarea)[dir="ltr"] {
   text-align: left;
 }
 

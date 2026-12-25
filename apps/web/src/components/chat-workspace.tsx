@@ -78,7 +78,7 @@ import {
   type QuotaState,
   type VirtualRouterQuotaStatus,
 } from '@/lib/model-quota';
-import { formatMessage } from '@/lib/i18n';
+import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn, formatContextLength, truncateMiddle } from '@/lib/utils';
@@ -354,6 +354,50 @@ export function resetNeverStopOnModelSwitch(modifiers: ChatModifierFlags): ChatM
   return modifiers.neverStop ? { ...modifiers, neverStop: false } : modifiers;
 }
 
+const CHAT_ONBOARDING_COPY: Readonly<
+  Record<
+    Locale,
+    {
+      readonly readyExplainBanner: string;
+      readonly readyExplainPopover: string;
+      readonly keyPopoverHelper: string;
+    }
+  >
+> = {
+  en: {
+    readyExplainBanner:
+      '"{badge}" counts live models reachable on free-cloud & connected pools with zero upstream signup — you just need a free $0 wsl_live_ gateway key (1-click sign-in, no card) to send browser requests.',
+    readyExplainPopover:
+      '"{badge}" shows live models reachable across free-cloud & connected pools. A free wsl_live_ gateway key is still required to authenticate requests.',
+    keyPopoverHelper:
+      'Free Wireseal gateway key (starts with wsl_live_). No card required; held in RAM unless kept in this tab.',
+  },
+  es: {
+    readyExplainBanner:
+      '"{badge}" cuenta modelos en vivo disponibles en pools gratuitos y conectados sin registro previo — solo necesitas una clave gratuita wsl_live_ ($0, sin tarjeta) para enviar peticiones desde el navegador.',
+    readyExplainPopover:
+      '"{badge}" muestra modelos en vivo alcanzables en pools gratuitos y conectados. Aún se requiere una clave gratuita wsl_live_ para autenticar peticiones.',
+    keyPopoverHelper:
+      'Clave gratuita del gateway Wireseal (empieza por wsl_live_). Sin tarjeta; solo en RAM salvo que la guardes en esta pestaña.',
+  },
+  zh: {
+    readyExplainBanner:
+      '“{badge}” 表示免注册远程云池与已连接来源当前可用的在线模型数 — 只需 1 个免费 $0 的 wsl_live_ 网关密钥（一键登录，免绑卡）即可在浏览器发起对话请求。',
+    readyExplainPopover:
+      '“{badge}” 统计免费云池与已连接来源当前可达的在线模型；发送请求仍需填写免费的 wsl_live_ 网关密钥。',
+    keyPopoverHelper:
+      '免费 Wireseal 网关密钥（以 wsl_live_ 开头），免绑卡；默认仅驻留内存，除非勾选在本标签页保留。',
+  },
+  fa: {
+    readyExplainBanner:
+      '«{badge}» تعداد مدل‌های زنده قابل دسترس در منابع ابری رایگان و متصل (بدون نیاز به ثبت‌نام بالادستی) است — برای ارسال درخواست از مرورگر فقط به یک کلید رایگان wsl_live_ (رایگان و بدون کارت) نیاز دارید.',
+    readyExplainPopover:
+      '«{badge}» مدل‌های زنده در دسترس روی منابع ابری رایگان و متصل را نشان می‌دهد؛ برای ارسال درخواست همچنان کلید رایگان درگاه wsl_live_ لازم است.',
+    keyPopoverHelper:
+      'کلید رایگان درگاه Wireseal (شروع با wsl_live_). بدون نیاز به کارت؛ به‌صورت پیش‌فرض فقط در حافظه موقت می‌ماند.',
+  },
+};
+
 export function ChatWorkspace() {
   const searchParams = useSearchParams();
   const {
@@ -366,7 +410,8 @@ export function ChatWorkspace() {
     openKeyModal,
     openProofForModel,
   } = useWireseal();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const onboardingCopy = CHAT_ONBOARDING_COPY[locale];
   const { data: session, isPending: sessionPending } = useSession();
 
   React.useEffect(() => {
@@ -2313,6 +2358,17 @@ export function ChatWorkspace() {
                     </button>
                   </div>
 
+                  {!effectiveApiKey && (
+                    <div
+                      data-chat-ready-vs-key="true"
+                      className="rounded-lg border border-verified-border/60 bg-verified-bg/35 px-2.5 py-2 text-[11px] leading-relaxed text-secondary-foreground"
+                    >
+                      {formatMessage(onboardingCopy.readyExplainPopover, {
+                        badge: activeQuotaHeader.badge,
+                      })}
+                    </div>
+                  )}
+
                   {activeQuotaHeader.routes.length === 0 ? (
                     <p className="text-[11.5px] text-muted-foreground">
                       {activeQuotaHeader.zdrBlocked
@@ -2436,7 +2492,7 @@ export function ChatWorkspace() {
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between border-t border-border pt-2 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-[11px]">
                     <Link
                       href={
                         activeQuotaHeader.actionProvider
@@ -2449,6 +2505,20 @@ export function ChatWorkspace() {
                       <span>{t.chat.connectProvidersHint}</span>
                       <ArrowUpRight className="size-3" aria-hidden="true" />
                     </Link>
+
+                    {!effectiveApiKey && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuotaPopoverOpen(false);
+                          handleOpenMintKeyModal();
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 font-semibold text-verified hover:underline underline-offset-4"
+                      >
+                        <KeyRound className="size-3" aria-hidden="true" />
+                        <span>{isSignedIn ? t.chat.mintChatKey : t.chat.getFreeKey}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -2521,6 +2591,10 @@ export function ChatWorkspace() {
                     <X className="size-3.5" aria-hidden="true" />
                   </button>
                 </div>
+
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  {onboardingCopy.keyPopoverHelper}
+                </p>
 
                 <input
                   ref={keyInputRef}
@@ -2659,8 +2733,21 @@ export function ChatWorkspace() {
               {/* Quiet Key Prompt Banner when no API key is active */}
               {!effectiveApiKey && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-s-2 border-verified ps-3.5 text-xs">
-                  <span className="text-secondary-foreground">{t.chat.emptyKeyPrompt}</span>
-                  <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="font-medium text-foreground">{t.chat.emptyKeyPrompt}</p>
+                    {(activeQuotaHeader.state === 'ready' ||
+                      activeQuotaHeader.state === 'low') && (
+                      <p
+                        data-chat-ready-vs-key="true"
+                        className="text-[11.5px] leading-relaxed text-muted-foreground"
+                      >
+                        {formatMessage(onboardingCopy.readyExplainBanner, {
+                          badge: activeQuotaHeader.badge,
+                        })}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={handleOpenMintKeyModal}

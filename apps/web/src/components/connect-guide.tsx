@@ -25,9 +25,23 @@ import {
 import {
   COMBO_MODEL_PREFIX,
   COMBO_SLUG_REGEX,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
+  type UpstreamProviderId,
   type UserRoutingPreset,
 } from '@wireseal/shared/models';
-import { MEDIA_MODELS } from '@wireseal/shared/media-models';
+import {
+  MEDIA_MODELS,
+  MEDIA_SEMANTIC_ALIASES,
+  resolveMediaModelOrAlias,
+  type MediaSemanticAlias,
+  type WiresealMediaModel,
+} from '@wireseal/shared/media-models';
+import {
+  evaluateLlmModelAvailability,
+  evaluateMediaModelAvailability,
+  toOfflineProviderSet,
+  type LiveModelAvailability,
+} from '@/lib/live-availability';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
@@ -97,6 +111,14 @@ interface TargetDef {
 
 const CODE_CLI_TARGETS: readonly TargetDef[] = [
   {
+    id: 'py-sdk',
+    label: 'Python SDK',
+    icon: 'python',
+    hint: 'wireseal · 0 deps',
+    installCmd: 'pip install wireseal',
+  },
+  { id: 'curl', label: 'cURL', icon: 'curl', hint: 'Direct HTTP REST' },
+  {
     id: 'ts-sdk',
     label: '@wireseal/sdk',
     icon: 'javascript',
@@ -110,16 +132,8 @@ const CODE_CLI_TARGETS: readonly TargetDef[] = [
     hint: '@wireseal/ai-sdk-provider · 0 deps',
     installCmd: 'npm i @wireseal/ai-sdk-provider ai',
   },
-  {
-    id: 'py-sdk',
-    label: 'Python SDK',
-    icon: 'python',
-    hint: 'wireseal · 0 deps',
-    installCmd: 'pip install wireseal',
-  },
   { id: 'python', label: 'OpenAI Python', icon: 'python', hint: 'openai SDK · /v1' },
   { id: 'javascript', label: 'OpenAI JS', icon: 'javascript', hint: 'openai SDK · /v1' },
-  { id: 'curl', label: 'cURL', icon: 'curl', hint: 'POST /v1/chat/completions' },
   { id: 'cli', label: 'CLI (npx)', icon: 'cli', hint: 'wireseal init' },
 ];
 
@@ -525,10 +539,676 @@ function buildProviderRoutingSnippet(options: {
   }'`;
 }
 
+function buildMediaCodeSnippet(options: {
+  readonly target: ConnectTarget;
+  readonly media: WiresealMediaModel;
+  readonly modelId: string;
+  readonly baseModelId: string;
+  readonly apiBase: string;
+  readonly requiresByokHeader: boolean;
+  readonly zdrHeader: boolean;
+  readonly apiKey: string;
+}): string {
+  const {
+    target,
+    media,
+    modelId,
+    baseModelId,
+    apiBase,
+    requiresByokHeader,
+    zdrHeader,
+    apiKey,
+  } = options;
+  const baseUrl = `${apiBase}/v1`;
+  const fullEndpoint = `${apiBase}${media.endpoint}`;
+  const tsModLine = zdrHeader ? '\n  defaultModifiers: { zdr: true },' : '';
+  const pyZdrArg = zdrHeader ? '\n    zdr=True,' : '';
+  const extraHeadersList: Array<[string, string]> = [];
+  if (zdrHeader) extraHeadersList.push(['X-Wireseal-Zdr-Only', 'true']);
+  if (requiresByokHeader) extraHeadersList.push(['X-Provider-Key', 'YOUR_FREE_BYOK_KEY']);
+
+  const curlHeaders = [
+    `  -H "Authorization: Bearer ${apiKey}"`,
+    `  -H "X-Wireseal-Persist-Receipt: true"`,
+    ...(zdrHeader ? [`  -H "X-Wireseal-Zdr-Only: true"`] : []),
+    ...(requiresByokHeader ? [`  -H "X-Provider-Key: $UPSTREAM_FREE_KEY"`] : []),
+  ];
+
+  const pyReqHeaders = `{"Authorization": "Bearer ${apiKey}"${zdrHeader ? ', "X-Wireseal-Zdr-Only": "true"' : ''}${requiresByokHeader ? ', "X-Provider-Key": "YOUR_FREE_BYOK_KEY"' : ''}}`;
+  const jsReqHeaders = `{ Authorization: "Bearer ${apiKey}"${zdrHeader ? ', "X-Wireseal-Zdr-Only": "true"' : ''}${requiresByokHeader ? ', "X-Provider-Key": process.env.UPSTREAM_FREE_KEY ?? ""' : ''} }`;
+  const jsJsonHeaders = `{ Authorization: "Bearer ${apiKey}", "Content-Type": "application/json"${zdrHeader ? ', "X-Wireseal-Zdr-Only": "true"' : ''}${requiresByokHeader ? ', "X-Provider-Key": process.env.UPSTREAM_FREE_KEY ?? ""' : ''} }`;
+
+  const oaiPyHeaders =
+    extraHeadersList.length > 0
+      ? `\n    default_headers={${extraHeadersList.map(([k, v]) => `"${k}": "${v}"`).join(', ')}},`
+      : '';
+  const oaiJsHeaders =
+    extraHeadersList.length > 0
+      ? `\n  defaultHeaders: { ${extraHeadersList
+          .map(([k, v]) =>
+            k === 'X-Provider-Key'
+              ? `"${k}": process.env.UPSTREAM_FREE_KEY ?? ""`
+              : `"${k}": "${v}"`,
+          )
+          .join(', ')} },`
+      : '';
+
+  if (target === 'cli') {
+    const flags: string[] = [];
+    if (zdrHeader || modelId.endsWith(':zdr')) flags.push('--zdr');
+    flags.push(`--model "${baseModelId}"`);
+    if (apiKey !== 'wsl_live_YOUR_API_KEY') flags.push(`--key "${apiKey}"`);
+    return `# Non-chat endpoint: POST ${fullEndpoint} (${media.modality})\nnpx --package=wireseal-verify wireseal init ${flags.join(' ')}`;
+  }
+
+  if (
+    target !== 'ts-sdk' &&
+    target !== 'ai-sdk' &&
+    target !== 'py-sdk' &&
+    target !== 'python' &&
+    target !== 'javascript' &&
+    target !== 'curl'
+  ) {
+    return `# ${media.name} (${media.modality})\n# Endpoint: POST ${fullEndpoint}\nBase URL:  ${baseUrl}\nAPI Key:   ${apiKey}\nModel ID:  ${modelId}${
+      zdrHeader ? '\nHeader:    X-Wireseal-Zdr-Only: true' : ''
+    }${requiresByokHeader ? '\nHeader:    X-Provider-Key: YOUR_FREE_BYOK_KEY' : ''}`;
+  }
+
+  switch (media.endpoint) {
+    case '/v1/decisions':
+      if (target === 'ts-sdk' || target === 'ai-sdk') {
+        return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const { data, meta } = await client.decisions.create({
+  model: "${baseModelId}",
+  input: "Customer requests a refund for an order delivered 4 days ago.",
+  questions: {
+    refund_eligible: {
+      type: "noul",
+      criteria: {
+        true: "Within 30-day return policy",
+        false: "Outside return window",
+      },
+    },
+  },
+});
+
+console.log(data, meta.receiptId);`;
+      }
+      if (target === 'py-sdk') {
+        return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.decisions(
+    model="${baseModelId}",
+    input="Customer requests a refund for an order delivered 4 days ago.",
+    questions={
+        "refund_eligible": {
+            "type": "noul",
+            "criteria": {"true": "Within 30-day return policy", "false": "Outside return window"},
+        }
+    },${pyZdrArg}
+)
+print(res.data, res.meta.receipt_id)`;
+      }
+      if (target === 'python') {
+        return `import requests
+
+res = requests.post(
+    "${fullEndpoint}",
+    headers=${pyReqHeaders},
+    json={
+        "model": "${modelId}",
+        "input": "Customer requests a refund for an order delivered 4 days ago.",
+        "questions": {
+            "refund_eligible": {
+                "type": "noul",
+                "criteria": {"true": "Within 30-day return policy", "false": "Outside return window"},
+            }
+        },
+    },
+).json()
+print(res)`;
+      }
+      if (target === 'javascript') {
+        return `const res = await fetch("${fullEndpoint}", {
+  method: "POST",
+  headers: ${jsJsonHeaders},
+  body: JSON.stringify({
+    model: "${modelId}",
+    input: "Customer requests a refund for an order delivered 4 days ago.",
+    questions: {
+      refund_eligible: {
+        type: "noul",
+        criteria: { true: "Within 30-day return policy", false: "Outside return window" },
+      },
+    },
+  }),
+}).then((r) => r.json());
+console.log(res);`;
+      }
+      return `curl -i ${fullEndpoint} \\
+${curlHeaders.join(' \\\n')} \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "${modelId}",
+    "input": "Customer requests a refund for an order delivered 4 days ago.",
+    "questions": {
+      "refund_eligible": {
+        "type": "noul",
+        "criteria": {
+          "true": "Within 30-day return policy",
+          "false": "Outside return window"
+        }
+      }
+    }
+  }'`;
+
+    case '/v1/images/generations':
+      if (target === 'ts-sdk' || target === 'ai-sdk') {
+        return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const { data, meta } = await client.images.generate({
+  model: "${baseModelId}",
+  prompt: "Minimal emerald crystal prism on matte obsidian glass",
+  size: "1024x1024",
+});
+
+console.log(data.data[0]?.url ?? data.data[0]?.b64_json?.slice(0, 48), meta.receiptId);`;
+      }
+      if (target === 'py-sdk') {
+        return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.images_generate(
+    "Minimal emerald crystal prism on matte obsidian glass",
+    model="${baseModelId}",
+    size="1024x1024",${pyZdrArg}
+)
+print(res.data["data"][0], res.meta.receipt_id)`;
+      }
+      if (target === 'python') {
+        return `from openai import OpenAI
+
+client = OpenAI(
+    base_url="${baseUrl}",
+    api_key="${apiKey}",${oaiPyHeaders}
+)
+img = client.images.generate(
+    model="${modelId}",
+    prompt="Minimal emerald crystal prism on matte obsidian glass",
+    size="1024x1024",
+)
+print(img.data[0].url or img.data[0].b64_json[:48])`;
+      }
+      if (target === 'javascript') {
+        return `import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "${baseUrl}",
+  apiKey: "${apiKey}",${oaiJsHeaders}
+});
+const img = await client.images.generate({
+  model: "${modelId}",
+  prompt: "Minimal emerald crystal prism on matte obsidian glass",
+  size: "1024x1024",
+});
+console.log(img.data[0]);`;
+      }
+      return `curl -i ${fullEndpoint} \\
+${curlHeaders.join(' \\\n')} \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "${modelId}",
+    "prompt": "Minimal emerald crystal prism on matte obsidian glass",
+    "size": "1024x1024"
+  }'`;
+
+    case '/v1/audio/speech': {
+      const voice = media.defaultVoice ?? 'alloy';
+      if (target === 'ts-sdk' || target === 'ai-sdk') {
+        return `import { createWiresealClient } from "@wireseal/sdk";
+import { writeFile } from "node:fs/promises";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const audio = await client.audio.speech({
+  model: "${baseModelId}",
+  voice: "${voice}",
+  input: "Hello from Wireseal verified free TTS.",
+});
+
+await writeFile("speech-sample.mp3", audio.data);
+console.log("Bytes:", audio.data.byteLength, audio.meta.receiptId);`;
+      }
+      if (target === 'py-sdk') {
+        return `from pathlib import Path
+from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+audio = client.audio_speech(
+    "Hello from Wireseal verified free TTS.",
+    model="${baseModelId}",
+    voice="${voice}",${pyZdrArg}
+)
+Path("speech-sample.mp3").write_bytes(audio.content)
+print("Bytes:", len(audio.content), audio.meta.receipt_id)`;
+      }
+      if (target === 'python') {
+        return `from openai import OpenAI
+
+client = OpenAI(
+    base_url="${baseUrl}",
+    api_key="${apiKey}",${oaiPyHeaders}
+)
+with client.audio.speech.with_streaming_response.create(
+    model="${modelId}",
+    voice="${voice}",
+    input="Hello from Wireseal verified free TTS.",
+) as res:
+    res.stream_to_file("speech-sample.mp3")`;
+      }
+      if (target === 'javascript') {
+        return `import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "${baseUrl}",
+  apiKey: "${apiKey}",${oaiJsHeaders}
+});
+const audio = await client.audio.speech.create({
+  model: "${modelId}",
+  voice: "${voice}",
+  input: "Hello from Wireseal verified free TTS.",
+});
+console.log(await audio.arrayBuffer());`;
+      }
+      return `curl -i ${fullEndpoint} \\
+${curlHeaders.join(' \\\n')} \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${modelId}","voice":"${voice}","input":"Hello from Wireseal verified free TTS."}' \\
+  --output speech-sample.mp3`;
+    }
+
+    case '/v1/audio/transcriptions':
+      if (target === 'ts-sdk' || target === 'ai-sdk') {
+        return `import { createWiresealClient } from "@wireseal/sdk";
+import { readFile } from "node:fs/promises";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const bytes = await readFile("speech-sample.wav");
+const { data, meta } = await client.audio.transcriptions({
+  model: "${baseModelId}",
+  file: bytes,
+  filename: "speech-sample.wav",
+});
+
+console.log(data.text, meta.receiptId);`;
+      }
+      if (target === 'py-sdk') {
+        return `from pathlib import Path
+from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.audio_transcriptions(
+    Path("speech-sample.wav"),
+    model="${baseModelId}",${pyZdrArg}
+)
+print(res.data["text"], res.meta.receipt_id)`;
+      }
+      if (target === 'python') {
+        return `from openai import OpenAI
+
+client = OpenAI(
+    base_url="${baseUrl}",
+    api_key="${apiKey}",${oaiPyHeaders}
+)
+with open("speech-sample.wav", "rb") as audio_file:
+    res = client.audio.transcriptions.create(model="${modelId}", file=audio_file)
+print(res.text)`;
+      }
+      if (target === 'javascript') {
+        return `const form = new FormData();
+form.append("model", "${modelId}");
+form.append("file", audioBlob, "speech-sample.wav");
+const res = await fetch("${fullEndpoint}", {
+  method: "POST",
+  headers: ${jsReqHeaders},
+  body: form,
+}).then((r) => r.json());
+console.log(res.text);`;
+      }
+      return `curl -i ${fullEndpoint} \\
+${curlHeaders.join(' \\\n')} \\
+  -F "model=${modelId}" \\
+  -F "file=@speech-sample.wav"`;
+
+    case '/v1/embeddings':
+      if (target === 'ts-sdk' || target === 'ai-sdk') {
+        return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const { data, meta } = await client.embeddings.create({
+  model: "${baseModelId}",
+  input: "Ed25519 verified AI receipts",
+});
+
+console.log("Dimensions:", data.data[0]?.embedding.length, meta.receiptId);`;
+      }
+      if (target === 'py-sdk') {
+        return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.embeddings(
+    model="${baseModelId}",
+    input="Ed25519 verified AI receipts",${pyZdrArg}
+)
+print("Dimensions:", len(res.data["data"][0]["embedding"]), res.meta.receipt_id)`;
+      }
+      if (target === 'python') {
+        return `from openai import OpenAI
+
+client = OpenAI(
+    base_url="${baseUrl}",
+    api_key="${apiKey}",${oaiPyHeaders}
+)
+res = client.embeddings.create(model="${modelId}", input="Ed25519 verified AI receipts")
+print(len(res.data[0].embedding))`;
+      }
+      if (target === 'javascript') {
+        return `import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "${baseUrl}",
+  apiKey: "${apiKey}",${oaiJsHeaders}
+});
+const res = await client.embeddings.create({
+  model: "${modelId}",
+  input: "Ed25519 verified AI receipts",
+});
+console.log(res.data[0]?.embedding.length);`;
+      }
+      return `curl -i ${fullEndpoint} \\
+${curlHeaders.join(' \\\n')} \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${modelId}","input":"Ed25519 verified AI receipts"}'`;
+
+    case '/v1/rerank':
+      if (target === 'ts-sdk' || target === 'ai-sdk') {
+        return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const { data, meta } = await client.rerank.create({
+  model: "${baseModelId}",
+  query: "Ed25519 cryptographic receipts",
+  documents: [
+    "Unverified API proxy response",
+    "Per-response Ed25519 signed receipt compacted into C2SP Merkle tiles",
+  ],
+});
+
+console.log(data.results, meta.receiptId);`;
+      }
+      if (target === 'py-sdk') {
+        return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.rerank(
+    "Ed25519 cryptographic receipts",
+    [
+        "Unverified API proxy response",
+        "Per-response Ed25519 signed receipt compacted into C2SP Merkle tiles",
+    ],
+    model="${baseModelId}",${pyZdrArg}
+)
+print(res.data["results"], res.meta.receipt_id)`;
+      }
+      if (target === 'python') {
+        return `import requests
+
+res = requests.post(
+    "${fullEndpoint}",
+    headers=${pyReqHeaders},
+    json={
+        "model": "${modelId}",
+        "query": "Ed25519 cryptographic receipts",
+        "documents": [
+            "Unverified API proxy response",
+            "Per-response Ed25519 signed receipt compacted into C2SP Merkle tiles",
+        ],
+    },
+).json()
+print(res["results"])`;
+      }
+      if (target === 'javascript') {
+        return `const res = await fetch("${fullEndpoint}", {
+  method: "POST",
+  headers: ${jsJsonHeaders},
+  body: JSON.stringify({
+    model: "${modelId}",
+    query: "Ed25519 cryptographic receipts",
+    documents: [
+      "Unverified API proxy response",
+      "Per-response Ed25519 signed receipt compacted into C2SP Merkle tiles",
+    ],
+  }),
+}).then((r) => r.json());
+console.log(res.results);`;
+      }
+      return `curl -i ${fullEndpoint} \\
+${curlHeaders.join(' \\\n')} \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "${modelId}",
+    "query": "Ed25519 cryptographic receipts",
+    "documents": [
+      "Unverified API proxy response",
+      "Per-response Ed25519 signed receipt compacted into C2SP Merkle tiles"
+    ]
+  }'`;
+
+    case '/v1/ocr':
+      if (target === 'ts-sdk' || target === 'ai-sdk') {
+        return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const { data, meta } = await client.ocr.create({
+  model: "${baseModelId}",
+  image_url: "https://wireseal.dev/samples/invoice-sample.png",
+});
+
+console.log(data.markdown ?? data.text, meta.receiptId);`;
+      }
+      if (target === 'py-sdk') {
+        return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.ocr(
+    "https://wireseal.dev/samples/invoice-sample.png",
+    model="${baseModelId}",${pyZdrArg}
+)
+print(res.data.get("markdown") or res.data.get("text"), res.meta.receipt_id)`;
+      }
+      if (target === 'python') {
+        return `import requests
+
+res = requests.post(
+    "${fullEndpoint}",
+    headers=${pyReqHeaders},
+    json={
+        "model": "${modelId}",
+        "image_url": "https://wireseal.dev/samples/invoice-sample.png",
+    },
+).json()
+print(res)`;
+      }
+      if (target === 'javascript') {
+        return `const res = await fetch("${fullEndpoint}", {
+  method: "POST",
+  headers: ${jsJsonHeaders},
+  body: JSON.stringify({
+    model: "${modelId}",
+    image_url: "https://wireseal.dev/samples/invoice-sample.png",
+  }),
+}).then((r) => r.json());
+console.log(res);`;
+      }
+      return `curl -i ${fullEndpoint} \\
+${curlHeaders.join(' \\\n')} \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${modelId}","image_url":"https://wireseal.dev/samples/invoice-sample.png"}'`;
+
+    case '/v1/3d/generations':
+      if (target === 'ts-sdk' || target === 'ai-sdk') {
+        return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const { data, meta } = await client.threeD.generate({
+  model: "${baseModelId}",
+  prompt: "Emerald geometric prism artifact with studio lighting",
+});
+
+console.log(data, meta.receiptId);`;
+      }
+      if (target === 'py-sdk') {
+        return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.generate_3d(
+    "Emerald geometric prism artifact with studio lighting",
+    model="${baseModelId}",${pyZdrArg}
+)
+print(res.data, res.meta.receipt_id)`;
+      }
+      if (target === 'python') {
+        return `import requests
+
+res = requests.post(
+    "${fullEndpoint}",
+    headers=${pyReqHeaders},
+    json={
+        "model": "${modelId}",
+        "prompt": "Emerald geometric prism artifact with studio lighting",
+    },
+)
+print(res.status_code, res.headers.get("Content-Type"))`;
+      }
+      if (target === 'javascript') {
+        return `const res = await fetch("${fullEndpoint}", {
+  method: "POST",
+  headers: ${jsJsonHeaders},
+  body: JSON.stringify({
+    model: "${modelId}",
+    prompt: "Emerald geometric prism artifact with studio lighting",
+  }),
+});
+console.log(res.status, res.headers.get("Content-Type"));`;
+      }
+      return `curl -i ${fullEndpoint} \\
+${curlHeaders.join(' \\\n')} \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${modelId}","prompt":"Emerald geometric prism artifact with studio lighting"}'`;
+
+    case '/v1/videos/generations':
+      if (target === 'ts-sdk' || target === 'ai-sdk') {
+        return `import { createWiresealClient } from "@wireseal/sdk";
+
+const client = createWiresealClient({
+  apiKey: "${apiKey}",
+  baseUrl: "${baseUrl}",${tsModLine}
+});
+
+const { data, meta } = await client.videos.generate({
+  model: "${baseModelId}",
+  prompt: "Emerald geometric prism artifact rotating in soft studio light",
+});
+
+console.log(data, meta.receiptId);`;
+      }
+      if (target === 'py-sdk') {
+        return `from wireseal import Wireseal
+
+client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+res = client.generate_video(
+    "Emerald geometric prism artifact rotating in soft studio light",
+    model="${baseModelId}",${pyZdrArg}
+)
+print(res.data, res.meta.receipt_id)`;
+      }
+      if (target === 'python') {
+        return `import requests
+
+res = requests.post(
+    "${fullEndpoint}",
+    headers=${pyReqHeaders},
+    json={
+        "model": "${modelId}",
+        "prompt": "Emerald geometric prism artifact rotating in soft studio light",
+    },
+)
+print(res.status_code, res.headers.get("Content-Type"))`;
+      }
+      if (target === 'javascript') {
+        return `const res = await fetch("${fullEndpoint}", {
+  method: "POST",
+  headers: ${jsJsonHeaders},
+  body: JSON.stringify({
+    model: "${modelId}",
+    prompt: "Emerald geometric prism artifact rotating in soft studio light",
+  }),
+});
+console.log(res.status, res.headers.get("Content-Type"));`;
+      }
+      return `curl -i ${fullEndpoint} \\
+${curlHeaders.join(' \\\n')} \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${modelId}","prompt":"Emerald geometric prism artifact rotating in soft studio light"}'`;
+
+    default:
+      return `curl -i ${fullEndpoint} \\
+${curlHeaders.join(' \\\n')} \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${modelId}"}'`;
+  }
+}
+
 function buildCodeSnippet(options: {
   readonly target: ConnectTarget;
   readonly modelId: string;
   readonly baseModelId: string;
+  readonly mediaModel?: WiresealMediaModel | null;
   readonly apiBase: string;
   readonly requiresByokHeader: boolean;
   readonly zdrHeader: boolean;
@@ -539,12 +1219,26 @@ function buildCodeSnippet(options: {
     target,
     modelId,
     baseModelId,
+    mediaModel = null,
     apiBase,
     requiresByokHeader,
     zdrHeader,
     apiKey,
     advancedSdk = false,
   } = options;
+
+  if (mediaModel) {
+    return buildMediaCodeSnippet({
+      target,
+      media: mediaModel,
+      modelId,
+      baseModelId,
+      apiBase,
+      requiresByokHeader,
+      zdrHeader,
+      apiKey,
+    });
+  }
 
   const extraHeadersList: Array<[string, string]> = [];
   if (zdrHeader) {
@@ -823,6 +1517,7 @@ export function ConnectGuide() {
     openProofForModel,
     lastMintedKey,
     zdrOnly,
+    setZdrOnly,
   } = useWireseal();
   const { locale, t } = useI18n();
   const copy = CONNECT_COPY[locale] ?? CONNECT_COPY.en;
@@ -832,6 +1527,9 @@ export function ConnectGuide() {
   const sharedComboTemplate = React.useMemo(() => decodeComboQueryParam(comboParam), [comboParam]);
 
   const initialModelParam = searchParams.get('model')?.trim();
+  const zdrQueryParam = searchParams.get('zdr')?.trim().toLowerCase();
+  const urlRequestsZdr = zdrQueryParam === '1' || zdrQueryParam === 'true';
+
   const defaultModelId = React.useMemo(() => {
     if (sharedComboTemplate) {
       return `${COMBO_MODEL_PREFIX}${sharedComboTemplate.slug}`;
@@ -839,8 +1537,12 @@ export function ConnectGuide() {
     if (initialModelParam) {
       const matched = directory.models.find((m) => m.model.id === initialModelParam);
       if (matched) return matched.model.id;
+      const matchedMedia = MEDIA_MODELS.find((m) => m.id === initialModelParam);
+      if (matchedMedia) return matchedMedia.id;
       const matchedAlias = directory.aliases.find((a) => a.id === initialModelParam);
       if (matchedAlias) return matchedAlias.id;
+      const matchedMediaAlias = MEDIA_SEMANTIC_ALIASES.find((a) => a.id === initialModelParam);
+      if (matchedMediaAlias) return matchedMediaAlias.id;
       if (initialModelParam.startsWith(COMBO_MODEL_PREFIX)) return initialModelParam;
     }
     const neverStopAlias = directory.aliases.find((a) => a.id === 'wireseal/never-stop');
@@ -848,25 +1550,81 @@ export function ConnectGuide() {
   }, [directory.aliases, directory.models, initialModelParam, sharedComboTemplate]);
 
   const [selectedModelId, setSelectedModelId] = React.useState<string>(defaultModelId);
-  const [target, setTarget] = React.useState<ConnectTarget>('ts-sdk');
+  const [target, setTarget] = React.useState<ConnectTarget>('py-sdk');
   const [routingJsonOpen, setRoutingJsonOpen] = React.useState(false);
-  const lastCodeTargetRef = React.useRef<ConnectTarget>('ts-sdk');
+  const lastCodeTargetRef = React.useRef<ConnectTarget>('py-sdk');
   const lastIdeTargetRef = React.useRef<ConnectTarget>('cursor');
   const [zdrHeaderEnabled, setZdrHeaderEnabled] = React.useState<boolean>(
-    sharedComboTemplate?.zdrOnly ?? zdrOnly,
+    Boolean(sharedComboTemplate?.zdrOnly || urlRequestsZdr || zdrOnly),
   );
   const [activeModifiers, setActiveModifiers] = React.useState<readonly ComposableSlugModifier[]>(
     [],
   );
+  const [zdrOnlineConflict, setZdrOnlineConflict] = React.useState(false);
   const [optionsOpen, setOptionsOpen] = React.useState(false);
 
-  const toggleModifier = React.useCallback((mod: ComposableSlugModifier) => {
-    setActiveModifiers((prev) =>
-      prev.includes(mod)
-        ? prev.filter((item) => item !== mod)
-        : COMPOSABLE_MODIFIER_ORDER.filter((item) => item === mod || prev.includes(item)),
-    );
-  }, []);
+  React.useEffect(() => {
+    if (urlRequestsZdr) {
+      setZdrOnly(true);
+      setZdrHeaderEnabled(true);
+    }
+  }, [setZdrOnly, urlRequestsZdr]);
+
+  React.useEffect(() => {
+    if (!sharedComboTemplate) {
+      setZdrHeaderEnabled(zdrOnly);
+    }
+  }, [sharedComboTemplate, zdrOnly]);
+
+  const updateZdrState = React.useCallback(
+    (next: boolean) => {
+      setZdrHeaderEnabled(next);
+      setZdrOnly(next);
+      if (next) {
+        setActiveModifiers((prev) => {
+          if (prev.includes(':online')) {
+            setZdrOnlineConflict(true);
+            return prev.filter((item) => item !== ':online');
+          }
+          setZdrOnlineConflict(false);
+          return prev;
+        });
+      } else {
+        setZdrOnlineConflict(false);
+        setActiveModifiers((prev) => prev.filter((item) => item !== ':zdr'));
+      }
+    },
+    [setZdrOnly],
+  );
+
+  const toggleModifier = React.useCallback(
+    (mod: ComposableSlugModifier) => {
+      const zdrActive = zdrHeaderEnabled || activeModifiers.includes(':zdr');
+      if (mod === ':online' && zdrActive && !activeModifiers.includes(':online')) {
+        setZdrOnlineConflict(true);
+        return;
+      }
+      if (mod === ':zdr') {
+        const nextZdr = !zdrActive;
+        updateZdrState(nextZdr);
+        if (nextZdr) {
+          setActiveModifiers((prev) =>
+            COMPOSABLE_MODIFIER_ORDER.filter(
+              (item) => item !== ':online' && (item === ':zdr' || prev.includes(item)),
+            ),
+          );
+        }
+        return;
+      }
+      setZdrOnlineConflict(false);
+      setActiveModifiers((prev) =>
+        prev.includes(mod)
+          ? prev.filter((item) => item !== mod)
+          : COMPOSABLE_MODIFIER_ORDER.filter((item) => item === mod || prev.includes(item)),
+      );
+    },
+    [activeModifiers, updateZdrState, zdrHeaderEnabled],
+  );
 
   const activeGroup: 'code' | 'ides' = IDE_APP_TARGETS.some((item) => item.id === target)
     ? 'ides'
@@ -996,13 +1754,39 @@ export function ConnectGuide() {
       );
     };
 
+    const matchMedia = (m: WiresealMediaModel) => {
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.id.toLowerCase().includes(q) ||
+        m.family.toLowerCase().includes(q) ||
+        m.modality.toLowerCase().includes(q) ||
+        m.endpoint.toLowerCase().includes(q) ||
+        m.bestFor.toLowerCase().includes(q) ||
+        m.routes.some(
+          (r) =>
+            r.provider.toLowerCase().includes(q) ||
+            formatProviderShort(r.provider).toLowerCase().includes(q),
+        )
+      );
+    };
+
     const elite = directory.eliteModels.filter(matchEntry);
     const byok = directory.optionalByokModels.filter(matchEntry);
+    const media = MEDIA_MODELS.filter(matchMedia);
     const aliases = directory.aliases.filter(
       (a) =>
         !q ||
         a.id.toLowerCase().includes(q) ||
         a.targetModelId.toLowerCase().includes(q) ||
+        a.description.toLowerCase().includes(q),
+    );
+    const mediaAliases = MEDIA_SEMANTIC_ALIASES.filter(
+      (a) =>
+        !q ||
+        a.id.toLowerCase().includes(q) ||
+        a.targetModelId.toLowerCase().includes(q) ||
+        a.endpoint.toLowerCase().includes(q) ||
         a.description.toLowerCase().includes(q),
     );
     const combos = userCombos.filter(
@@ -1015,9 +1799,17 @@ export function ConnectGuide() {
     return {
       elite,
       byok,
+      media,
       aliases,
+      mediaAliases,
       combos,
-      total: elite.length + byok.length + aliases.length + combos.length,
+      total:
+        elite.length +
+        byok.length +
+        media.length +
+        aliases.length +
+        mediaAliases.length +
+        combos.length,
     };
   }, [
     directory.aliases,
@@ -1027,50 +1819,138 @@ export function ConnectGuide() {
     userCombos,
   ]);
 
+  const offlineProviderSet = React.useMemo(
+    () => toOfflineProviderSet(directory.offlineProviders),
+    [directory.offlineProviders],
+  );
   const selectedEntry = directory.models.find((m) => m.model.id === selectedModelId);
+  const selectedMediaAlias = MEDIA_SEMANTIC_ALIASES.find((a) => a.id === selectedModelId) ?? null;
+  const selectedMediaModel: WiresealMediaModel | null = React.useMemo(() => {
+    if (selectedEntry) return null;
+    const direct = MEDIA_MODELS.find((m) => m.id === selectedModelId);
+    if (direct) return direct;
+    if (selectedMediaAlias) {
+      return resolveMediaModelOrAlias(selectedMediaAlias.id)?.model ?? null;
+    }
+    return null;
+  }, [selectedEntry, selectedMediaAlias, selectedModelId]);
   const selectedAlias = directory.aliases.find((a) => a.id === selectedModelId);
   const selectedCombo = userCombos.find((c) => `${COMBO_MODEL_PREFIX}${c.slug}` === selectedModelId);
+
+  const selectedAvailability: LiveModelAvailability | null = React.useMemo(() => {
+    if (selectedEntry) {
+      return evaluateLlmModelAvailability(selectedEntry.model, {
+        entry: selectedEntry,
+        offlineProviders: offlineProviderSet,
+      });
+    }
+    if (selectedMediaModel) {
+      return evaluateMediaModelAvailability(selectedMediaModel, {
+        offlineProviders: offlineProviderSet,
+      });
+    }
+    return null;
+  }, [offlineProviderSet, selectedEntry, selectedMediaModel]);
+
+  const offlineAlternatives = React.useMemo(() => {
+    if (!selectedAvailability || selectedAvailability.liveAvailable) return [];
+    if (selectedMediaModel) {
+      return MEDIA_MODELS.filter(
+        (m) =>
+          m.id !== selectedMediaModel.id &&
+          m.modality === selectedMediaModel.modality &&
+          evaluateMediaModelAvailability(m, { offlineProviders: offlineProviderSet }).liveAvailable,
+      ).slice(0, 3);
+    }
+    if (selectedEntry) {
+      return directory.models
+        .filter(
+          (e) =>
+            e.model.id !== selectedEntry.model.id &&
+            e.model.category === selectedEntry.model.category &&
+            evaluateLlmModelAvailability(e.model, {
+              entry: e,
+              offlineProviders: offlineProviderSet,
+            }).liveAvailable,
+        )
+        .slice(0, 3)
+        .map((e) => ({ id: e.model.id, name: e.model.name }));
+    }
+    return [];
+  }, [directory.models, offlineProviderSet, selectedAvailability, selectedEntry, selectedMediaModel]);
+
   const activeTargetDef = ALL_TARGETS.find((item) => item.id === target) ?? CODE_CLI_TARGETS[0]!;
   const totalCatalogCount =
     directory.models.length > 0 ? directory.models.length + MEDIA_MODELS.length : modelCount;
   const apiBase = apiBaseUrl;
   // Remove redundant X-Provider-Key on OAuth-accessible models (including Kimi K3.1 Pro & GLM-5.3 Flash!)
-  const requiresByokHeader = Boolean(selectedEntry && !isModelOAuthAccessible(selectedEntry.model));
+  const requiresByokHeader = React.useMemo(() => {
+    if (selectedEntry) return !isModelOAuthAccessible(selectedEntry.model);
+    if (selectedMediaModel) {
+      if (selectedMediaModel.accessMode === 'openrouter-free') return false;
+      return !selectedMediaModel.routes.some(
+        (r) =>
+          r.provider === 'openrouter' ||
+          r.provider === 'kilo-gateway' ||
+          r.provider === 'bazaarlink' ||
+          r.provider === 'orcarouter' ||
+          ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider),
+      );
+    }
+    return false;
+  }, [selectedEntry, selectedMediaModel]);
   const unlockHint = selectedEntry ? formatModelUnlockHint(selectedEntry.model) : null;
+  const primaryProviderId: UpstreamProviderId | null =
+    unlockHint?.primaryProvider ?? selectedMediaModel?.routes[0]?.provider ?? null;
   const directOAuth = selectedEntry ? getModelDirectOAuthStart(selectedEntry.model) : null;
   const snippetApiKey = lastMintedKey || 'wsl_live_YOUR_API_KEY';
-  const effectiveModifiers = React.useMemo(
-    () =>
-      activeModifiers.filter(
-        (mod) =>
-          !selectedModelId.endsWith(mod) &&
-          !(mod === ':never-stop' && selectedModelId === 'wireseal/never-stop'),
-      ),
-    [activeModifiers, selectedModelId],
-  );
+  const zdrEnforcedInSnippet = zdrHeaderEnabled || activeModifiers.includes(':zdr');
+  const effectiveModifiers = React.useMemo(() => {
+    const filtered = activeModifiers.filter((mod) => {
+      if (selectedModelId.endsWith(mod)) return false;
+      if (mod === ':never-stop' && selectedModelId === 'wireseal/never-stop') return false;
+      if (mod === ':online' && zdrEnforcedInSnippet) return false;
+      return true;
+    });
+    if (zdrEnforcedInSnippet && !filtered.includes(':zdr') && !selectedModelId.endsWith(':zdr')) {
+      return [':zdr' as const, ...filtered];
+    }
+    return filtered;
+  }, [activeModifiers, selectedModelId, zdrEnforcedInSnippet]);
   const effectiveModelId = `${selectedModelId}${effectiveModifiers.join('')}`;
   const snippet = buildCodeSnippet({
     target,
     modelId: effectiveModelId,
     baseModelId: selectedModelId,
+    mediaModel: selectedMediaModel,
     apiBase,
     requiresByokHeader,
-    zdrHeader: zdrHeaderEnabled,
+    zdrHeader: zdrEnforcedInSnippet,
     apiKey: snippetApiKey,
     advancedSdk: showAdvancedSdk,
   });
   const isSdkTarget = target === 'ts-sdk' || target === 'ai-sdk' || target === 'py-sdk';
-  const zdrEnforcedInSnippet = zdrHeaderEnabled || activeModifiers.includes(':zdr');
   const selectedAllZdr = Boolean(
-    selectedEntry &&
-      selectedEntry.model.routes.length > 0 &&
-      selectedEntry.model.routes.every((r) => r.privacyPolicy === 'zdr'),
+    selectedEntry
+      ? selectedEntry.model.routes.length > 0 &&
+          selectedEntry.model.routes.every((r) => r.privacyPolicy === 'zdr')
+      : selectedMediaModel
+        ? selectedMediaModel.routes.length > 0 &&
+          selectedMediaModel.routes.every((r) => r.privacyPolicy === 'zdr')
+        : false,
   );
   const selectedHasZdr = Boolean(
     selectedEntry
       ? selectedEntry.model.routes.some((r) => r.privacyPolicy === 'zdr')
-      : selectedModelId.startsWith('wireseal/'),
+      : selectedMediaModel
+        ? selectedMediaModel.routes.some((r) => r.privacyPolicy === 'zdr')
+        : selectedModelId.startsWith('wireseal/'),
   );
+  const keysHandoffHref = primaryProviderId
+    ? `/keys?provider=${encodeURIComponent(primaryProviderId)}&model=${encodeURIComponent(selectedModelId)}${zdrEnforcedInSnippet ? '&zdr=1' : ''}`
+    : zdrEnforcedInSnippet
+      ? '/keys?zdr=1'
+      : '/keys';
   const providerRoutingSnippet = React.useMemo(
     () =>
       buildProviderRoutingSnippet({
@@ -1089,7 +1969,8 @@ export function ConnectGuide() {
       `ANTHROPIC_BASE_URL=${apiBase}`,
       `ANTHROPIC_AUTH_TOKEN=${snippetApiKey}`,
       `WIRESEAL_MODEL=${effectiveModelId}`,
-      `WIRESEAL_ZDR_ONLY=${zdrHeaderEnabled ? 'true' : 'false'}`,
+      `WIRESEAL_ZDR_ONLY=${zdrEnforcedInSnippet ? 'true' : 'false'}`,
+      ...(selectedMediaModel ? [`WIRESEAL_ENDPOINT=${apiBase}${selectedMediaModel.endpoint}`] : []),
       ...(requiresByokHeader
         ? ['# Optional stateless BYOK key (or save once in /keys):', '# UPSTREAM_FREE_KEY=']
         : []),
@@ -1121,18 +2002,24 @@ export function ConnectGuide() {
         Authorization: `Bearer ${trimmedKey}`,
         [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
       };
-      if (zdrHeaderEnabled) {
+      if (zdrEnforcedInSnippet) {
         reqHeaders[WIRESEAL_HEADERS.ZDR_ONLY] = 'true';
       }
       if (statelessProviderKey.trim()) {
         reqHeaders[WIRESEAL_HEADERS.PROVIDER_KEY] = statelessProviderKey.trim();
       }
 
+      const smokeModelId = selectedMediaModel
+        ? zdrEnforcedInSnippet
+          ? 'wireseal/never-stop:zdr'
+          : 'wireseal/never-stop'
+        : effectiveModelId;
+
       const res = await fetch(`${apiBase}/v1/chat/completions`, {
         method: 'POST',
         headers: reqHeaders,
         body: JSON.stringify({
-          model: effectiveModelId,
+          model: smokeModelId,
           messages: [{ role: 'user', content: testPrompt.trim() || 'Hello' }],
           max_tokens: 256,
           stream: false,
@@ -1294,10 +2181,20 @@ export function ConnectGuide() {
                 {t.connect.subtitlePrefix}{' '}
                 <span dir="ltr" className="inline-block font-mono font-medium text-foreground">
                   {selectedEntry?.model.name ??
+                    selectedMediaModel?.name ??
                     selectedCombo?.name ??
                     selectedAlias?.id ??
+                    selectedMediaAlias?.id ??
                     effectiveModelId}
                 </span>
+                {selectedMediaModel && (
+                  <span
+                    dir="ltr"
+                    className="ms-2 inline-block rounded border border-border bg-background/60 px-1.5 py-0.5 font-mono text-[10.5px] text-verified"
+                  >
+                    POST {selectedMediaModel.endpoint}
+                  </span>
+                )}
               </p>
 
               {/* Quick-copy Base URL mono pill */}
@@ -1333,7 +2230,13 @@ export function ConnectGuide() {
             </button>
             <button
               type="button"
-              onClick={() => openKeyModal(selectedEntry?.model.id ?? selectedAlias?.targetModelId)}
+              onClick={() =>
+                openKeyModal(
+                  selectedEntry?.model.id ??
+                    selectedMediaModel?.id ??
+                    selectedAlias?.targetModelId,
+                )
+              }
               className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
             >
               <KeyRound className="size-3.5" aria-hidden="true" />
@@ -1382,16 +2285,48 @@ export function ConnectGuide() {
         </section>
       )}
 
-      {/* Section 1: Flagship Wireseal MCP Server Showcase */}
-      <McpConnectShowcase
-        apiBase={apiBase}
-        apiKey={snippetApiKey}
-        hasMintedKey={Boolean(lastMintedKey)}
-        modelCount={totalCatalogCount}
-        onOpenKeyModal={() => openKeyModal(selectedEntry?.model.id ?? selectedAlias?.targetModelId)}
-      />
+      {/* Offline / Pruned Model Stop Banner */}
+      {selectedAvailability && !selectedAvailability.liveAvailable && (
+        <section
+          role="alert"
+          data-connect-offline-warning="true"
+          className="space-y-3 rounded-2xl border border-failed-border bg-failed-bg/60 p-4 text-xs"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-failed" aria-hidden="true" />
+            <div className="min-w-0 space-y-1">
+              <h2 className="text-sm font-semibold text-failed">
+                {selectedEntry?.model.name ?? selectedMediaModel?.name ?? selectedModelId} is currently offline / pruned
+              </h2>
+              <p className="leading-relaxed text-secondary-foreground">
+                {selectedAvailability.prunedReason ??
+                  '0 live upstream routes are healthy for this model right now. Requests will fail closed rather than silently swapping models.'}
+              </p>
+            </div>
+          </div>
 
-      {/* Section 2: Direct API, SDKs & Coding IDEs */}
+          {offlineAlternatives.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-[11px] font-medium text-muted-foreground">
+                Switch to a live alternative:
+              </span>
+              {offlineAlternatives.map((alt) => (
+                <button
+                  key={alt.id}
+                  type="button"
+                  onClick={() => setSelectedModelId(alt.id)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-3 py-1 font-mono text-[11px] font-medium text-verified hover:opacity-90 instrument-press"
+                >
+                  <span>{alt.name}</span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Section 1: Direct API, SDKs & Coding IDEs (Leads before MCP Showcase) */}
       <section aria-label={copy.directSectionTitle} className="space-y-5 pt-1">
         <h2 className="text-base font-semibold tracking-[-0.02em] text-foreground sm:text-[17px]">
           {copy.directSectionTitle}
@@ -1422,7 +2357,9 @@ export function ConnectGuide() {
                   <span
                     className={cn(
                       'size-1.5 shrink-0 rounded-full',
-                      selectedEntry && !selectedEntry.liveAvailable ? 'bg-failed' : 'bg-verified',
+                      selectedAvailability && !selectedAvailability.liveAvailable
+                        ? 'bg-failed'
+                        : 'bg-verified',
                     )}
                     aria-hidden="true"
                   />
@@ -1435,9 +2372,11 @@ export function ConnectGuide() {
                   >
                     {selectedEntry
                       ? formatContextLength(selectedEntry.model.contextLength)
-                      : selectedCombo
-                        ? 'Combo'
-                        : 'Alias'}
+                      : selectedMediaModel
+                        ? `${selectedMediaModel.modality} · ${selectedMediaModel.endpoint}`
+                        : selectedCombo
+                          ? 'Combo'
+                          : 'Alias'}
                   </span>
                 </span>
                 <ChevronDown
@@ -1632,7 +2571,7 @@ export function ConnectGuide() {
                     value={pickerQuery}
                     onChange={(e) => setPickerQuery(e.target.value)}
                     aria-label="Filter models or providers"
-                    placeholder={copy.searchPlaceholder(directory.models.length)}
+                    placeholder={copy.searchPlaceholder(totalCatalogCount)}
                     className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
                   />
                   {pickerQuery && (
@@ -1773,6 +2712,82 @@ export function ConnectGuide() {
                           setPickerQuery('');
                         }}
                       />
+                      {pickerFiltered.mediaAliases.length > 0 && (
+                        <div className="mb-1">
+                          <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                            Multimodal &amp; Decision Aliases ({pickerFiltered.mediaAliases.length})
+                          </div>
+                          {pickerFiltered.mediaAliases.map((alias) => (
+                            <button
+                              key={alias.id}
+                              type="button"
+                              role="option"
+                              aria-selected={selectedModelId === alias.id}
+                              onClick={() => {
+                                setSelectedModelId(alias.id);
+                                setPickerOpen(false);
+                                setPickerQuery('');
+                              }}
+                              className={cn(
+                                'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
+                                selectedModelId === alias.id && 'bg-surface-hover text-foreground',
+                              )}
+                            >
+                              <span dir="ltr" className="truncate font-mono text-[11px] text-foreground">
+                                {alias.id}
+                              </span>
+                              <span dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
+                                {alias.endpoint}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {pickerFiltered.media.length > 0 && (
+                        <div className="mb-1">
+                          <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                            Decision &amp; Multimodal ({pickerFiltered.media.length})
+                          </div>
+                          {pickerFiltered.media.map((media) => {
+                            const selected = media.id === selectedModelId;
+                            return (
+                              <button
+                                key={media.id}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => {
+                                  setSelectedModelId(media.id);
+                                  setPickerOpen(false);
+                                  setPickerQuery('');
+                                }}
+                                className={cn(
+                                  'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
+                                  selected && 'bg-surface-hover text-foreground',
+                                )}
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    {selected && <Check className="size-3 shrink-0 text-verified" />}
+                                    <span dir="ltr" className="truncate font-medium text-foreground">
+                                      {media.name}
+                                    </span>
+                                  </div>
+                                  <div dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
+                                    {media.id}
+                                  </div>
+                                </div>
+                                <span
+                                  dir="ltr"
+                                  className="shrink-0 font-mono text-[10px] text-muted-foreground"
+                                >
+                                  {media.endpoint}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
@@ -1911,12 +2926,15 @@ export function ConnectGuide() {
                 {activeTargetDef.label}
               </span>
               <span dir="ltr" className="hidden font-mono text-[11px] text-muted-foreground sm:inline">
-                · {activeTargetDef.hint}
+                ·{' '}
+                {target === 'curl' && selectedMediaModel
+                  ? `POST ${selectedMediaModel.endpoint}`
+                  : activeTargetDef.hint}
               </span>
             </div>
 
             <div className="flex items-center gap-2.5">
-              {isSdkTarget && (
+              {isSdkTarget && !selectedMediaModel && (
                 <button
                   type="button"
                   aria-pressed={showAdvancedSdk}
@@ -1933,11 +2951,12 @@ export function ConnectGuide() {
               )}
               <button
                 type="button"
-                aria-pressed={zdrHeaderEnabled}
-                onClick={() => setZdrHeaderEnabled((prev) => !prev)}
+                data-connect-zdr-toggle="true"
+                aria-pressed={zdrEnforcedInSnippet}
+                onClick={() => updateZdrState(!zdrEnforcedInSnippet)}
                 className={cn(
                   'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
-                  zdrHeaderEnabled
+                  zdrEnforcedInSnippet
                     ? 'border-verified-border bg-verified-bg text-verified'
                     : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
                 )}
@@ -1981,7 +3000,7 @@ export function ConnectGuide() {
           <div className="relative overflow-hidden">
             <AnimatePresence mode="wait" initial={false}>
               <motion.pre
-                key={`${target}:${effectiveModelId}:${zdrHeaderEnabled ? 'zdr' : 'any'}`}
+                key={`${target}:${effectiveModelId}:${zdrEnforcedInSnippet ? 'zdr' : 'any'}`}
                 initial={
                   reduceMotion
                     ? { opacity: 0 }
@@ -2027,12 +3046,7 @@ export function ConnectGuide() {
                 {selectedHasZdr && (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!activeModifiers.includes(':zdr')) {
-                        setActiveModifiers((prev) => [...prev, ':zdr']);
-                      }
-                      setZdrHeaderEnabled(true);
-                    }}
+                    onClick={() => updateZdrState(true)}
                     className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified"
                   >
                     Switch to Private (:zdr)
@@ -2046,39 +3060,69 @@ export function ConnectGuide() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-          {unlockHint ? (
-            <span className="flex flex-wrap items-center gap-2">
-              {directOAuth ? (
-                <a
-                  href={directOAuth.startPath}
-                  className="font-medium text-foreground underline underline-offset-4"
-                >
+        {zdrOnlineConflict && (
+          <div
+            role="alert"
+            data-connect-zdr-online-conflict="true"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-degraded-border bg-degraded-bg/50 px-3.5 py-2.5 text-xs text-degraded"
+          >
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                <strong className="font-mono font-semibold">HTTP 422 (zdr_online_conflict)</strong>:{' '}
+                {t.chat.zdrOnlineConflict}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setZdrOnlineConflict(false)}
+              className="cursor-pointer text-[11px] font-medium text-foreground underline underline-offset-4"
+            >
+              {t.common.close}
+            </button>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {directOAuth && (
+              <a
+                href={`${directOAuth.startPath}${zdrEnforcedInSnippet ? '&zdr=1' : ''}`}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+              >
+                <span>
                   {copy.connectFreeOneClick} ({directOAuth.providerName})
-                </a>
-              ) : (
-                <Link
-                  href={`/keys?provider=${encodeURIComponent(unlockHint.primaryProvider)}`}
-                  className="font-medium text-foreground underline underline-offset-4"
-                >
-                  {copy.connectInKeys(formatProviderShort(unlockHint.primaryProvider))}
-                </Link>
-              )}
-              {selectedEntry && (() => {
-                const allZdr =
-                  selectedEntry.model.routes.length > 0 &&
-                  selectedEntry.model.routes.every((r) => r.privacyPolicy === 'zdr');
-                const hasZdr = selectedEntry.model.routes.some((r) => r.privacyPolicy === 'zdr');
+                </span>
+              </a>
+            )}
+            {primaryProviderId && (
+              <Link
+                href={keysHandoffHref}
+                data-connect-keys-handoff="true"
+                className={cn(
+                  'inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors instrument-press',
+                  directOAuth
+                    ? 'border-border-strong bg-surface text-foreground hover:border-verified/60 hover:text-verified'
+                    : 'border-verified-border bg-verified-bg text-verified hover:opacity-90',
+                )}
+              >
+                <KeyRound className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>{copy.connectInKeys(formatProviderShort(primaryProviderId))}</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+            )}
+            {(selectedEntry || selectedMediaModel) &&
+              (() => {
+                const routes = selectedEntry?.model.routes ?? selectedMediaModel?.routes ?? [];
+                const allZdr = routes.length > 0 && routes.every((r) => r.privacyPolicy === 'zdr');
+                const hasZdr = routes.some((r) => r.privacyPolicy === 'zdr');
                 const hasLogsNoTrain =
-                  !hasZdr &&
-                  selectedEntry.model.routes.some(
-                    (r) => r.privacyPolicy === 'upstream-logs-no-train',
-                  );
+                  !hasZdr && routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train');
                 return (
                   <span
                     dir="ltr"
                     className={cn(
-                      'rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-medium',
+                      'rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium',
                       allZdr || hasZdr
                         ? 'border-verified-border bg-verified-bg text-verified'
                         : hasLogsNoTrain
@@ -2096,13 +3140,53 @@ export function ConnectGuide() {
                   </span>
                 );
               })()}
-            </span>
-          ) : (
-            <span />
-          )}
+          </div>
           <span dir="auto" className="text-[11px] text-muted-foreground">
             {copy.modelsReadyNote}
           </span>
+        </div>
+      </section>
+
+      {/* Failover & Routing Clarity */}
+      <section
+        aria-label="Failover and routing modes"
+        data-failover-clarity="true"
+        className="space-y-3 border-t border-border pt-6"
+      >
+        <div className="grid gap-3 md:grid-cols-3">
+          <div className="rounded-xl border border-border bg-surface p-3.5 text-xs">
+            <div dir="ltr" className="font-mono text-[11px] font-semibold text-verified">
+              wireseal/never-stop
+            </div>
+            <p className="mt-1 leading-relaxed text-muted-foreground">
+              <strong className="text-foreground">Auto router:</strong> picks a flagship model
+              automatically and fails over across curated peer models on HTTP 402/429.
+            </p>
+          </div>
+          <div className="rounded-xl border border-border bg-surface p-3.5 text-xs">
+            <div dir="ltr" className="font-mono text-[11px] font-semibold text-foreground">
+              &lt;model&gt;:never-stop
+            </div>
+            <p className="mt-1 leading-relaxed text-muted-foreground">
+              <strong className="text-foreground">Model modifier:</strong> pins your chosen model
+              first, then performs a <strong className="text-foreground">cross-model switch</strong>{' '}
+              to 3 peer models only when all routes return 402/429.
+            </p>
+          </div>
+          <div className="rounded-xl border border-border bg-surface p-3.5 text-xs">
+            <div dir="ltr" className="font-mono text-[11px] font-semibold text-foreground">
+              wireseal/combo/&lt;slug&gt;
+            </div>
+            <p className="mt-1 leading-relaxed text-muted-foreground">
+              <strong className="text-foreground">8-step custom chain:</strong> ordered fallback
+              ladder of up to 8 models you configure in{' '}
+              <Link href="/keys" className="text-foreground underline underline-offset-4">
+                /keys
+              </Link>
+              . Contrast with <code dir="ltr" className="font-mono text-foreground">:fallback</code>{' '}
+              (same-model retry across backup keys &amp; providers).
+            </p>
+          </div>
         </div>
       </section>
 
@@ -2225,7 +3309,21 @@ export function ConnectGuide() {
         </AnimatePresence>
       </section>
 
-      {/* Section 3: Quiet Collapsible "Test Your Key" Drawer */}
+      {/* Section 2: Wireseal MCP Server Showcase (follows Direct API & SDKs) */}
+      <McpConnectShowcase
+        apiBase={apiBase}
+        apiKey={snippetApiKey}
+        hasMintedKey={Boolean(lastMintedKey)}
+        modelCount={totalCatalogCount}
+        zdrOnly={zdrEnforcedInSnippet}
+        onOpenKeyModal={() =>
+          openKeyModal(
+            selectedEntry?.model.id ?? selectedMediaModel?.id ?? selectedAlias?.targetModelId,
+          )
+        }
+      />
+
+      {/* Section 3: Quiet Collapsible "Chat Key Smoke Test" Drawer */}
       <section className="border-t border-border pt-5">
         <button
           type="button"
@@ -2234,8 +3332,21 @@ export function ConnectGuide() {
           className="flex w-full cursor-pointer items-center justify-between gap-3 py-1 text-start transition-colors"
         >
           <div className="min-w-0">
-            <span className="text-sm font-semibold text-foreground">{t.connect.testOwnKey}</span>
-            <p className="mt-0.5 text-xs text-muted-foreground">{t.connect.testOwnKeyDesc}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-foreground">{t.connect.testOwnKey}</span>
+              <code
+                dir="ltr"
+                className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
+              >
+                POST /v1/chat/completions
+              </code>
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {t.connect.testOwnKeyDesc}
+              {selectedMediaModel
+                ? ` (Smoke-tests your wsl_live_ key via POST /v1/chat/completions; ${selectedMediaModel.id} itself uses POST ${selectedMediaModel.endpoint}.)`
+                : ''}
+            </p>
           </div>
           <ChevronDown
             aria-hidden="true"
@@ -2265,6 +3376,30 @@ export function ConnectGuide() {
               className="overflow-hidden"
             >
               <form onSubmit={handleRunDirectGatewayTest} className="space-y-4 pt-5">
+                {selectedMediaModel && (
+                  <div
+                    data-connect-nonchat-smoke-note="true"
+                    className="rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-secondary-foreground"
+                  >
+                    <strong className="font-semibold text-foreground">
+                      Chat Key Smoke Test (POST /v1/chat/completions):
+                    </strong>{' '}
+                    Selected model{' '}
+                    <code dir="ltr" className="font-mono text-foreground">
+                      {selectedMediaModel.id}
+                    </code>{' '}
+                    uses{' '}
+                    <code dir="ltr" className="font-mono text-verified">
+                      POST {selectedMediaModel.endpoint}
+                    </code>
+                    . Running this test validates your <code dir="ltr" className="font-mono">wsl_live_</code>{' '}
+                    key against <code dir="ltr" className="font-mono">/v1/chat/completions</code> via{' '}
+                    <code dir="ltr" className="font-mono">
+                      {zdrEnforcedInSnippet ? 'wireseal/never-stop:zdr' : 'wireseal/never-stop'}
+                    </code>
+                    .
+                  </div>
+                )}
                 <div className="grid gap-5 sm:grid-cols-2">
                   <label className="flex flex-col gap-1">
                     <span className="text-xs text-muted-foreground">
@@ -2315,7 +3450,11 @@ export function ConnectGuide() {
                     ) : (
                       <Play className="size-3.5" />
                     )}
-                    {testingCall ? t.connect.callingGateway : t.connect.runDirectCall}
+                    {testingCall
+                      ? t.connect.callingGateway
+                      : selectedMediaModel
+                        ? 'Chat Key Smoke Test (/v1/chat/completions)'
+                        : t.connect.runDirectCall}
                   </button>
                 </div>
 

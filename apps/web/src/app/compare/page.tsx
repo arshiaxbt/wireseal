@@ -135,13 +135,13 @@ export default function CompareIndexPage() {
             <tbody className="divide-y divide-border/80">
               <tr className="bg-verified-bg/30">
                 <td className="whitespace-nowrap py-3.5 pe-3">
-                  <span className="font-semibold text-foreground">Wireseal (v5.0)</span>
+                  <span className="font-semibold text-foreground">Wireseal (v5.1)</span>
                   <span className="ms-1.5 rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] text-verified">
                     AGPL / Apache
                   </span>
                 </td>
                 <td className="whitespace-nowrap px-3 py-3.5 font-mono font-semibold text-verified">
-                  0% forever
+                  0% (Dec 2026 policy)
                 </td>
                 <td className="px-3 py-3.5 text-foreground">
                   Zero-card recurring pools + auto-failover
@@ -189,7 +189,7 @@ export default function CompareIndexPage() {
         </div>
 
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Verified Pricing &amp; Specification Sources:{' '}
+          As of Dec 2026, Wireseal is $0.00 with 0% BYOK markup; advance notice provided before any fee policy change. Verified Pricing &amp; Specification Sources:{' '}
           <a
             href="https://openrouter.ai/docs/faq#credits-and-fees"
             target="_blank"

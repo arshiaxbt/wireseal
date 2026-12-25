@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { LandingLusionFlow } from '@/components/landing-lusion-flow';
 
 const HOME_TITLE = 'Wireseal — Open-Source Verified Free AI Gateway';
 const HOME_DESCRIPTION =
-  'Open-source OpenAI, Anthropic, and MCP gateway unifying zero-card free AI providers with 1-Click OAuth, Ed25519 receipts, and 0% BYOK markup.';
+  'Auto-recover from OpenAI/Anthropic/Gemini 429s across zero-card free AI providers with Ed25519 receipts, RFC 6962 transparency, and 0% BYOK markup.';
 
 export const metadata: Metadata = {
   title: {
@@ -22,7 +23,7 @@ export const metadata: Metadata = {
     description: HOME_DESCRIPTION,
     images: [
       {
-        url: '/og-image.png',
+        url: OG_IMAGE_URL,
         width: 1200,
         height: 630,
         alt: 'Wireseal — Cryptographically verified free AI API gateway with Ed25519 receipts and 0% BYOK markup',
@@ -35,7 +36,7 @@ export const metadata: Metadata = {
     creator: '@Wireseal',
     title: HOME_TITLE,
     description: HOME_DESCRIPTION,
-    images: ['/og-image.png'],
+    images: [OG_IMAGE_URL],
   },
 };
 

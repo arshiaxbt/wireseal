@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 
 const ABOUT_TITLE = 'About Wireseal — Open-Core Verified AI Gateway';
 const ABOUT_DESCRIPTION =
@@ -25,7 +26,7 @@ export const metadata: Metadata = {
     siteName: 'Wireseal',
     title: `${ABOUT_TITLE} · Wireseal`,
     description: ABOUT_DESCRIPTION,
-    images: [{ url: '/og-image.png', width: 1200, height: 630, alt: 'About Wireseal' }],
+    images: [{ url: OG_IMAGE_URL, width: 1200, height: 630, alt: 'About Wireseal' }],
   },
   twitter: {
     card: 'summary_large_image',
@@ -33,7 +34,7 @@ export const metadata: Metadata = {
     creator: '@Wireseal',
     title: `${ABOUT_TITLE} · Wireseal`,
     description: ABOUT_DESCRIPTION,
-    images: ['/og-image.png'],
+    images: [OG_IMAGE_URL],
   },
 };
 

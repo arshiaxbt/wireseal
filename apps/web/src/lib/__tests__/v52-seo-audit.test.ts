@@ -18,6 +18,10 @@ vi.mock('next/headers', () => ({
   headers: async () => mockNextHeadersState.current,
 }));
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+}));
+
 vi.mock('../runtime-env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../runtime-env')>();
   return {
@@ -40,6 +44,11 @@ import { GET as getOAuthProtectedResource } from '@/app/.well-known/oauth-protec
 import { GET as getWellKnownSearch } from '@/app/.well-known/search/route';
 import { GET as getWellKnownJwks } from '@/app/.well-known/wireseal-jwks.json/route';
 import ModelDetailPage from '@/app/models/[...slug]/page';
+import PricingPage, { metadata as pricingMetadata } from '@/app/pricing/page';
+import { proxy } from '@/proxy';
+import { LandingLusionFlow } from '@/components/landing-lusion-flow';
+import { getLocaleDirection, isRtlLocale, LOCALE_META } from '@/lib/i18n';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { AppProviders } from '@/components/app-providers';
 import nextConfig from '../../../next.config';
 import {
@@ -53,6 +62,7 @@ const EXPECTED_SITE_LAST_UPDATED_ISO = '2026-12-24T00:00:00.000Z';
 const EXPECTED_CORE_PATHS = [
   '/',
   '/free-ai-api',
+  '/pricing',
   '/observatory',
   '/models',
   '/chat',
@@ -385,6 +395,69 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
 
       expect(html).toContain('Nemotron 3.5 Decision 8B');
       expect(html).toContain('nvidia/nemotron-3.5-decision-8b');
+    });
+  });
+
+  describe('5. M6 Proposals 5a/5b (/pricing HTML + Hero 429 Demo), Workers.dev Noindex & Persian RTL', () => {
+    it('serves /pricing HTML with dated Dec 2026 0% BYOK policy, /pricing.md link, and versioned OG_IMAGE_URL', () => {
+      const html = renderToStaticMarkup(React.createElement(PricingPage));
+      expect(html).toContain('$0.00');
+      expect(html).toContain('0% BYOK markup');
+      expect(html).toContain('Dec 2026');
+      expect(html).toContain('/pricing.md');
+      expect(html).not.toMatch(/\bforever\b/i);
+      const ogImages = pricingMetadata.openGraph?.images as Array<{ url: string }> | undefined;
+      expect(ogImages?.[0]?.url).toBe(OG_IMAGE_URL);
+    });
+
+    it('routes /pricing markdown negotiation to /pricing.md and enforces X-Robots-Tag noindex on .workers.dev hosts', () => {
+      const mdReq = new NextRequest('https://wireseal.dev/pricing', {
+        headers: { host: 'wireseal.dev', Accept: 'text/markdown' },
+      });
+      const mdRes = proxy(mdReq);
+      expect(mdRes.headers.get('x-middleware-rewrite')).toContain('/pricing.md');
+      expect(mdRes.headers.get('x-robots-tag')).toBeNull();
+
+      const workersReq = new NextRequest('https://wireseal-web-staging.example.workers.dev/pricing', {
+        headers: { host: 'wireseal-web-staging.example.workers.dev', Accept: 'text/html' },
+      });
+      const workersRes = proxy(workersReq);
+      expect(workersRes.headers.get('x-robots-tag')).toBe('noindex, nofollow, noarchive');
+
+      const forgedReq = new NextRequest('https://wireseal.dev/pricing', {
+        headers: {
+          host: 'wireseal.dev',
+          'x-forwarded-host': 'evil.workers.dev',
+          Accept: 'text/html',
+        },
+      });
+      const forgedRes = proxy(forgedReq);
+      expect(forgedRes.headers.get('x-robots-tag')).toBeNull();
+    });
+
+    it('enforces Persian (fa) dir="rtl" and renders Proposal 5a hero 429 recovery demo without overclaims', () => {
+      expect(LOCALE_META.fa.dir).toBe('rtl');
+      expect(isRtlLocale('fa')).toBe(true);
+      expect(getLocaleDirection('fa')).toBe('rtl');
+      expect(isRtlLocale('en')).toBe(false);
+
+      const html = renderToStaticMarkup(
+        React.createElement(AppProviders, {
+          modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
+          providerCount: UPSTREAM_PROVIDER_IDS.length,
+          children: React.createElement(LandingLusionFlow),
+        }),
+      );
+
+      expect(html).toContain('429');
+      expect(html).toContain('Inspect a sample receipt');
+      expect(html).toContain('/verify?sample=1');
+      expect(html).toContain('data-hero-429-demo="true"');
+      expect(html).toContain('Simulate 429 Recovery');
+      expect(html).toContain('/pricing');
+      expect(html).not.toMatch(/\bforever\b/i);
+      expect(html).not.toContain('Exact original weights');
+      expect(html).not.toContain('0% Swap');
     });
   });
 });

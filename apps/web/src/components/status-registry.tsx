@@ -14,9 +14,10 @@ import {
   Shield,
   X,
 } from 'lucide-react';
-import { PROVIDER_METADATA, type ProviderMetadata } from '@wireseal/shared/models';
+import { ALL_MODELS, PROVIDER_METADATA, type ProviderMetadata } from '@wireseal/shared/models';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { countLiveCatalogModels } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { Sparkline24h } from './sparkline-24h';
@@ -28,6 +29,8 @@ import { cn, formatContextLength, formatModelMaker, formatPrivacyPolicyBadge } f
 import { formatProviderShort, isModelOAuthAccessible } from '@/lib/catalog-utils';
 
 type StatusFilter = 'all' | 'online' | 'zdr' | 'oauth';
+
+const MIN_STATUS_SAMPLE_THRESHOLD = 5;
 
 const FILTER_TABS: readonly { readonly id: StatusFilter; readonly label: string }[] = [
   { id: 'all', label: 'All' },
@@ -191,6 +194,13 @@ export function StatusRegistry() {
     return { online, offline, pruned, zdr, oauth, observedCalls };
   }, [directory.models]);
 
+  const catalogCounts = React.useMemo(
+    () => countLiveCatalogModels(directory.models, directory.offlineProviders),
+    [directory.models, directory.offlineProviders],
+  );
+  const totalLlmDenominator = Math.max(directory.models.length, ALL_MODELS.length);
+  const belowSampleThreshold = summary.observedCalls < MIN_STATUS_SAMPLE_THRESHOLD;
+
   const filteredModels = React.useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();
     return directory.models.filter((entry) => {
@@ -228,10 +238,14 @@ export function StatusRegistry() {
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
             {formatMessage(t.status.subtitleTemplate, {
-              models: directory.models.length + MEDIA_MODELS.length,
-              llms: directory.models.length,
+              models: catalogCounts.totalCatalog,
+              llms: totalLlmDenominator,
               providers: directory.providers.length,
-            })}
+            })}{' '}
+            <span dir="ltr" className="font-mono text-[11px] text-secondary-foreground">
+              ({totalLlmDenominator} LLMs + {MEDIA_MODELS.length} Multimodal/Decision ={' '}
+              {catalogCounts.totalCatalog} total)
+            </span>
           </p>
         </div>
 
@@ -272,9 +286,12 @@ export function StatusRegistry() {
           }}
         >
           <div className="text-xs text-muted-foreground">{t.status.liveModels}</div>
-          <div className="mt-1 flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
+          <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
             <span dir="ltr" className="text-verified">
-              {summary.online}/{directory.models.length}
+              {summary.online}/{totalLlmDenominator} LLMs
+            </span>
+            <span dir="ltr" className="text-[11px] font-normal text-muted-foreground">
+              ({catalogCounts.liveTotal}/{catalogCounts.totalCatalog} total)
             </span>
             {summary.offline > 0 && (
               <span className="text-xs font-normal text-failed">
@@ -298,7 +315,9 @@ export function StatusRegistry() {
         >
           <div className="text-xs text-muted-foreground">{t.status.zdrCapable}</div>
           <div className="mt-1 inline-flex items-baseline gap-1.5 font-mono text-lg font-semibold text-foreground tabular-nums">
-            <AnimatedNumber value={summary.zdr} />
+            <span dir="ltr">
+              <AnimatedNumber value={summary.zdr} />/{totalLlmDenominator}
+            </span>
             <span className="text-xs font-normal text-muted-foreground">{t.status.noTraining}</span>
           </div>
         </motion.div>
@@ -317,7 +336,9 @@ export function StatusRegistry() {
         >
           <div className="text-xs text-muted-foreground">{t.status.oauthModels}</div>
           <div className="mt-1 inline-flex items-baseline gap-1.5 font-mono text-lg font-semibold text-foreground tabular-nums">
-            <AnimatedNumber value={summary.oauth} />
+            <span dir="ltr">
+              <AnimatedNumber value={summary.oauth} />/{totalLlmDenominator}
+            </span>
             <span className="text-xs font-normal text-muted-foreground">{t.status.zeroCard}</span>
           </div>
         </motion.div>
@@ -335,11 +356,17 @@ export function StatusRegistry() {
           }}
         >
           <div className="text-xs text-muted-foreground">{t.status.observedCalls}</div>
-          <div className="mt-1 inline-flex items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
+          <div className="mt-1 inline-flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
             <AnimatedNumber value={summary.observedCalls} className="text-foreground" />
-            <span className="text-xs font-normal text-verified">
-              {directory.incidents.length} {t.status.swaps}
-            </span>
+            {belowSampleThreshold ? (
+              <span className="text-[11px] font-normal text-muted-foreground">
+                Below threshold (&lt;{MIN_STATUS_SAMPLE_THRESHOLD} samples)
+              </span>
+            ) : (
+              <span className="text-xs font-normal text-verified">
+                {directory.incidents.length} {t.status.swaps}
+              </span>
+            )}
           </div>
         </motion.div>
       </section>
@@ -347,7 +374,12 @@ export function StatusRegistry() {
       {/* Borderless Flush Filter Tabs + Inline Search */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border">
         <LayoutGroup id="status-filter-tabs">
-          <div className="no-scrollbar flex max-w-full items-center gap-6 overflow-x-auto overflow-y-hidden text-xs">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Status filter tabs"
+            className="no-scrollbar flex max-w-full items-center gap-6 overflow-x-auto overflow-y-hidden text-xs"
+          >
             {FILTER_TABS.map((tab) => {
               const active = filter === tab.id;
               const tabLabel =
@@ -413,10 +445,143 @@ export function StatusRegistry() {
         </div>
       </div>
 
-      {/* Borderless Hairline Live Status Table (Direct on Canvas — Zero Gray Box) */}
+      {/* Mobile Stacked Layout (<768px — zero horizontal overflow on 390px) */}
+      <section aria-label="Live status cards" className="divide-y divide-border border-y border-border md:hidden">
+        {filteredModels.map((entry) => {
+          const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
+          const hasZdrRoute = entry.model.routes.some((r) => r.privacyPolicy === 'zdr');
+          const hasLogsNoTrainRoute =
+            !hasZdrRoute &&
+            entry.model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train');
+          const brandKey = getModelBrandKey(entry.model);
+          const limitLine = formatCompactLimitSummary(entry, primaryMeta);
+          const routeCountExtra =
+            entry.model.routes.length > 1 ? ` +${entry.model.routes.length - 1}` : '';
+          const rowLowSample = entry.passive.observedCalls24h < MIN_STATUS_SAMPLE_THRESHOLD;
+
+          return (
+            <article key={entry.model.id} className="space-y-2.5 py-3.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <BrandIcon brandKey={brandKey} size={15} className="shrink-0 text-foreground" />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span dir="ltr" className="truncate text-[13px] font-semibold text-foreground">
+                        {entry.model.name}
+                      </span>
+                      <span dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
+                        {formatContextLength(entry.model.contextLength)}
+                      </span>
+                    </div>
+                    <div dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
+                      {entry.model.id}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => openKeyModal(entry.model.id)}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover"
+                >
+                  <KeyRound className="size-3 opacity-75" />
+                  <span>{t.common.getKey}</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => openProofForModel(entry.model.id)}
+                  title={entry.prunedReason ?? undefined}
+                  className="inline-flex cursor-pointer items-center gap-1.5 font-mono hover:underline underline-offset-4"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'size-1.5 shrink-0 rounded-full',
+                      entry.liveAvailable && entry.healthState !== 'pruned'
+                        ? entry.healthState === 'degraded'
+                          ? 'bg-degraded'
+                          : rowLowSample && entry.verificationState !== 'challenge-verified'
+                            ? 'bg-muted-foreground'
+                            : 'bg-verified'
+                        : 'border border-failed bg-transparent',
+                    )}
+                  />
+                  {entry.healthState === 'pruned' ? (
+                    <span className="text-failed">Pruned / Offline</span>
+                  ) : !entry.liveAvailable ? (
+                    <span className="text-failed">{t.common.offline}</span>
+                  ) : entry.healthState === 'degraded' ? (
+                    <span className="text-degraded">Degraded</span>
+                  ) : entry.verificationState === 'challenge-verified' ? (
+                    <span className="text-verified">Verified</span>
+                  ) : entry.verificationState === 'traffic-observed' && !rowLowSample ? (
+                    <span className="text-verified">
+                      Online ({entry.passive.observedCalls24h})
+                    </span>
+                  ) : (
+                    <span className="text-secondary-foreground">
+                      {t.common.online} · {entry.passive.observedCalls24h} samples
+                    </span>
+                  )}
+                </button>
+
+                <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+                  <span dir="ltr" className="text-foreground">
+                    {entry.passive.p50TtftMs !== null
+                      ? `${Math.round(entry.passive.p50TtftMs)}ms`
+                      : '—'}
+                  </span>
+                  <span dir="ltr" className="text-muted-foreground">
+                    {entry.passive.p50TokPerSec !== null
+                      ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
+                      : `${entry.model.typicalTokPerSec} t/s`}
+                  </span>
+                  {hasZdrRoute ? (
+                    <span className="inline-flex items-center gap-1 font-medium text-verified">
+                      <Shield className="size-3 shrink-0" />
+                      {t.common.zdr}
+                    </span>
+                  ) : hasLogsNoTrainRoute ? (
+                    <span className="text-secondary-foreground">Logs · No Train</span>
+                  ) : (
+                    <span className="text-degraded">Non-ZDR</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="font-mono text-[10.5px] text-secondary-foreground">
+                <span dir="ltr">
+                  {limitLine}
+                  {routeCountExtra && (
+                    <span className="text-muted-foreground">{routeCountExtra}</span>
+                  )}
+                </span>
+              </div>
+
+              {entry.prunedReason && (entry.healthState === 'pruned' || !entry.liveAvailable) && (
+                <div dir="ltr" className="font-mono text-[10px] text-failed">
+                  {entry.prunedReason}
+                </div>
+              )}
+            </article>
+          );
+        })}
+
+        {filteredModels.length === 0 && (
+          <div className="py-10 text-center text-xs text-muted-foreground">
+            {t.status.noMatchingModels}
+          </div>
+        )}
+      </section>
+
+      {/* Borderless Hairline Live Status Table (>=768px Desktop) */}
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={filter}
+          className="hidden md:block"
           initial={reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }}
           animate={{
             opacity: 1,
@@ -433,7 +598,12 @@ export function StatusRegistry() {
                 }
           }
         >
-          <section className="overflow-x-auto">
+          <section
+            className="overflow-x-auto"
+            tabIndex={0}
+            role="region"
+            aria-label="Live model status and limits table"
+          >
             <table className="w-full min-w-[880px] border-collapse text-start text-xs">
           <thead>
             <tr className="border-b border-border text-[11px] text-muted-foreground">
@@ -507,7 +677,10 @@ export function StatusRegistry() {
                             entry.liveAvailable && entry.healthState !== 'pruned'
                               ? entry.healthState === 'degraded'
                                 ? 'bg-degraded'
-                                : 'bg-verified'
+                                : entry.verificationState === 'challenge-verified' ||
+                                    entry.passive.observedCalls24h >= MIN_STATUS_SAMPLE_THRESHOLD
+                                  ? 'bg-verified'
+                                  : 'bg-muted-foreground'
                               : 'border border-failed bg-transparent',
                           )}
                         />
@@ -519,12 +692,15 @@ export function StatusRegistry() {
                           <span className="text-degraded">Degraded</span>
                         ) : entry.verificationState === 'challenge-verified' ? (
                           <span className="text-verified">Verified</span>
-                        ) : entry.verificationState === 'traffic-observed' ? (
+                        ) : entry.verificationState === 'traffic-observed' &&
+                          entry.passive.observedCalls24h >= MIN_STATUS_SAMPLE_THRESHOLD ? (
                           <span className="text-verified">
                             Online ({entry.passive.observedCalls24h})
                           </span>
                         ) : (
-                          <span className="text-foreground">{t.common.online}</span>
+                          <span className="text-secondary-foreground">
+                            {t.common.online} · {entry.passive.observedCalls24h} samples
+                          </span>
                         )}
                       </button>
                       {entry.prunedReason && (entry.healthState === 'pruned' || !entry.liveAvailable) && (

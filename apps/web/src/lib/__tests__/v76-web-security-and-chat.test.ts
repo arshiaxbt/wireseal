@@ -533,7 +533,8 @@ describe('V7.6 Web Security Fixes (F-07, F-08, F-12, F-14, F-16), Perf & AI Chat
         }),
       );
       expect(res.status).toBe(200);
-      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('cache-control')).toBe('private, no-store, no-cache, must-revalidate');
+      expect(res.headers.get('vary')).toBe('Cookie, Authorization');
       expect(await res.json()).toBeNull();
       expect(mockCreateNeonHttpDb).not.toHaveBeenCalled();
     });

@@ -16,6 +16,9 @@ import {
 import { getModelPageHref } from '@/lib/model-slugs';
 import { cn } from '@/lib/utils';
 
+const MIN_GLOBAL_OBSERVATORY_SAMPLES = 10;
+const MIN_ROW_OBSERVATORY_SAMPLES = 5;
+
 export interface ObservatoryProviderRow {
   readonly provider: string;
   readonly name: string;
@@ -132,6 +135,13 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
   }, [data, filter, sortBy, query]);
 
   const summary = data?.summary;
+  const totalProviders = summary?.total_providers ?? data?.providers.length ?? 0;
+  const observedProviders = summary?.observed_providers_24h ?? 0;
+  const totalObservedCalls = summary?.total_observed_calls_24h ?? 0;
+  const isBelowGlobalThreshold =
+    !data ||
+    data.data_source === 'catalog-baseline' ||
+    totalObservedCalls < MIN_GLOBAL_OBSERVATORY_SAMPLES;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
@@ -165,30 +175,62 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
         </button>
       </header>
 
-      {/* KPI Strip */}
+      {/* KPI Strip with Explicit Denominators, Coverage & Neutral Below-Threshold State */}
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-lg border border-border bg-surface/60 p-3">
           <div className="text-[11px] text-muted-foreground">Observed Calls (24h)</div>
           <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
-            {(summary?.total_observed_calls_24h ?? 0).toLocaleString()}
+            {totalObservedCalls.toLocaleString()}
+          </div>
+          <div dir="ltr" className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+            {observedProviders}/{totalProviders} providers observed
           </div>
         </div>
         <div className="rounded-lg border border-border bg-surface/60 p-3">
-          <div className="text-[11px] text-muted-foreground">Median p50 TTFT</div>
-          <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
-            {summary?.median_ttft_ms != null ? `${summary.median_ttft_ms}ms` : '—'}
+          <div className="text-[11px] text-muted-foreground">Provider Coverage</div>
+          <div dir="ltr" className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
+            {observedProviders}/{totalProviders}
+          </div>
+          <div dir="ltr" className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+            {summary?.zdr_providers ?? 0}/{totalProviders} ZDR · {summary?.oauth_providers ?? 0}/
+            {totalProviders} OAuth
           </div>
         </div>
         <div className="rounded-lg border border-border bg-surface/60 p-3">
-          <div className="text-[11px] text-muted-foreground">Global Success</div>
-          <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-verified">
-            {summary?.global_success_rate_pct != null ? `${summary.global_success_rate_pct}%` : '—'}
+          <div className="text-[11px] text-muted-foreground">Global Success (24h)</div>
+          <div
+            className={cn(
+              'mt-1 font-mono text-lg font-semibold tabular-nums',
+              isBelowGlobalThreshold || summary?.global_success_rate_pct == null
+                ? 'text-muted-foreground'
+                : 'text-verified',
+            )}
+          >
+            {isBelowGlobalThreshold || summary?.global_success_rate_pct == null
+              ? '—'
+              : `${summary.global_success_rate_pct}%`}
+          </div>
+          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+            {isBelowGlobalThreshold
+              ? `Below threshold (<${MIN_GLOBAL_OBSERVATORY_SAMPLES} samples)`
+              : summary?.median_ttft_ms != null
+                ? `Median p50 TTFT: ${summary.median_ttft_ms}ms`
+                : `${totalObservedCalls} samples`}
           </div>
         </div>
         <div className="rounded-lg border border-border bg-surface/60 p-3">
           <div className="text-[11px] text-muted-foreground">Global 429 Rate</div>
           <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
-            {summary?.global_429_rate_pct != null ? `${summary.global_429_rate_pct}%` : '—'}
+            {isBelowGlobalThreshold || summary?.global_429_rate_pct == null
+              ? '—'
+              : `${summary.global_429_rate_pct}%`}
+          </div>
+          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+            {isBelowGlobalThreshold
+              ? data?.data_source === 'catalog-baseline'
+                ? 'Catalog baseline · awaiting traffic'
+                : `${totalObservedCalls}/${MIN_GLOBAL_OBSERVATORY_SAMPLES} min samples`
+              : `${totalObservedCalls.toLocaleString()} observed calls`}
           </div>
         </div>
       </section>
@@ -230,7 +272,12 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
       </div>
 
       {/* Provider Leaderboard Table */}
-      <div className="overflow-x-auto rounded-lg border border-border">
+      <div
+        className="overflow-x-auto rounded-lg border border-border"
+        tabIndex={0}
+        role="region"
+        aria-label="Observatory provider latency and reliability leaderboard"
+      >
         <table className="w-full border-collapse text-start text-xs">
           <thead>
             <tr className="border-b border-border bg-surface/70 text-[11px] text-muted-foreground">
@@ -367,7 +414,16 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
                     {row.p50TokPerSec != null ? `${Math.round(row.p50TokPerSec)}` : '—'}
                   </td>
                   <td className="px-3 py-2.5 text-start font-mono tabular-nums">
-                    {row.successRatePct != null ? (
+                    {row.observedCalls24h < MIN_ROW_OBSERVATORY_SAMPLES ? (
+                      <span
+                        title={`Below ${MIN_ROW_OBSERVATORY_SAMPLES}-sample threshold`}
+                        className="text-muted-foreground"
+                      >
+                        {row.observedCalls24h === 0
+                          ? '0 samples'
+                          : `${row.observedCalls24h}/${MIN_ROW_OBSERVATORY_SAMPLES} samples`}
+                      </span>
+                    ) : row.successRatePct != null ? (
                       <span className={row.successRatePct >= 95 ? 'text-verified' : 'text-degraded'}>
                         {row.successRatePct}%
                       </span>
@@ -376,13 +432,16 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
                     )}
                   </td>
                   <td className="px-3 py-2.5 text-start font-mono tabular-nums text-muted-foreground">
-                    {row.rateLimit429Pct != null ? `${row.rateLimit429Pct}%` : '—'}
+                    {row.observedCalls24h >= MIN_ROW_OBSERVATORY_SAMPLES &&
+                    row.rateLimit429Pct != null
+                      ? `${row.rateLimit429Pct}%`
+                      : '—'}
                   </td>
                   <td className="px-3 py-2.5 text-start font-mono tabular-nums text-muted-foreground">
                     {row.observedCalls24h > 0 ? row.observedCalls24h.toLocaleString() : '0'}
                   </td>
                   <td className="px-3 py-2.5 text-end font-mono tabular-nums text-muted-foreground">
-                    {row.activeModelsCount}
+                    {row.activeModelsCount} models
                   </td>
                 </tr>
               ))

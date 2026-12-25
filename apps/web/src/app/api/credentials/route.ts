@@ -25,6 +25,26 @@ import { isRetiredProvider, RETIRED_PROVIDER_IDS } from '@/lib/utils';
 
 export type { StoredCredentialSummary };
 
+const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
+
+function withPrivateCacheHeaders<T extends Response>(response: T): T {
+  const existingVary = response.headers.get('vary');
+  const tokens = existingVary
+    ? existingVary
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+  for (const req of ['Cookie', 'Authorization']) {
+    if (!tokens.some((t) => t.toLowerCase() === req.toLowerCase())) {
+      tokens.push(req);
+    }
+  }
+  response.headers.set('Cache-Control', PRIVATE_CACHE_CONTROL);
+  response.headers.set('Vary', tokens.join(', '));
+  return response;
+}
+
 export interface OAuthAvailability {
   readonly openrouter: boolean;
   readonly bazaarlink: boolean;
@@ -120,7 +140,21 @@ async function getOAuthAvailability(): Promise<OAuthAvailability> {
   };
 }
 
+export function HEAD() {
+  return withPrivateCacheHeaders(new NextResponse(null, { status: 200 }));
+}
+
 export async function GET(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handleGet(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to load credentials.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handleGet(request: Request) {
   const requestUrl = new URL(request.url);
   const optional = requestUrl.searchParams.get('optional') === '1';
   const reqHeaders = await headers();
@@ -163,6 +197,16 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handlePost(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to save credential.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handlePost(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
@@ -294,6 +338,16 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handleDelete(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to remove credential.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handleDelete(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });

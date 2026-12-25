@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import {
   ALL_MODELS,
   getModelById,
@@ -18,9 +19,9 @@ import {
 
 export const SEO_APP_URL = 'https://wireseal.dev';
 export const SEO_API_URL = 'https://api.wireseal.dev';
-export const SEO_UPDATED_ISO = '2026-12-23';
+export const SEO_UPDATED_ISO = '2026-12-25';
 export const SEO_PUBLISHED_ISO = '2026-12-21';
-export const SEO_UPDATED_LABEL = 'December 23, 2026';
+export const SEO_UPDATED_LABEL = 'December 25, 2026';
 
 export interface SeoFaqItem {
   readonly question: string;
@@ -80,6 +81,10 @@ export interface GuideStep {
   readonly description: string;
   readonly codeTitle?: string;
   readonly code?: string;
+  readonly codeBlocks?: ReadonlyArray<{
+    readonly title: string;
+    readonly code: string;
+  }>;
 }
 
 export interface GuideSafetyTip {
@@ -261,7 +266,7 @@ export function buildSeoMetadata(options: {
       modifiedTime: `${SEO_UPDATED_ISO}T00:00:00Z`,
       images: [
         {
-          url: '/og-image.png',
+          url: OG_IMAGE_URL,
           width: 1200,
           height: 630,
           alt: options.ogImageAlt,
@@ -274,7 +279,7 @@ export function buildSeoMetadata(options: {
       creator: '@Wireseal',
       title: fullTitle,
       description: options.description,
-      images: ['/og-image.png'],
+      images: [OG_IMAGE_URL],
     },
   };
 }
@@ -306,7 +311,7 @@ export function buildArticleGraphJsonLd(options: {
         headline: options.headline,
         description: options.description,
         url: pageUrl,
-        image: `${SEO_APP_URL}/og-image.png`,
+        image: `${SEO_APP_URL}${OG_IMAGE_URL}`,
         datePublished: SEO_PUBLISHED_ISO,
         dateModified: SEO_UPDATED_ISO,
         inLanguage: 'en-US',
@@ -348,7 +353,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     competitorCategory: 'Hosted Paid & Free AI Model Marketplace',
     title: 'Wireseal vs OpenRouter — 0% BYOK Fee',
     metaDescription:
-      'Wireseal vs OpenRouter: 0% vs 5% BYOK markup, stacking zero-card free providers (incl. OpenRouter 50 RPD), Ed25519 Merkle receipts & :redact.',
+      'Wireseal vs OpenRouter: 0% vs 5% BYOK fee above 1M req/mo (Dec 2026), stacking zero-card free providers, Ed25519 Merkle receipts & :redact.',
     headline: 'Wireseal vs OpenRouter',
     targetKeywords: [
       'OpenRouter alternative',
@@ -356,12 +361,12 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
       'OpenRouter 50 RPD free limit',
       'free OpenRouter alternative',
     ],
-    verdictSummary: `Wireseal is an open-source, $0.00 recurring AI gateway charging 0% BYOK markup forever and stacking ${LIVE_STATS.providerCount} truly free zero-card providers (${LIVE_STATS.totalModels} verified models), including OpenRouter Free via 1-Click OAuth PKCE. OpenRouter caps $0-balance free usage at 50 RPD and charges a 5% BYOK fee (after its free monthly BYOK allowance), whereas Wireseal adds cross-provider :never-stop failover, Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose OpenRouter if you want prepaid credit billing for hundreds of paid proprietary models under one invoice; choose Wireseal to stack $0.00 recurring pools at 0% markup with cryptographic authenticity.`,
+    verdictSummary: `Wireseal is an open-source, $0.00 recurring AI gateway (As of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change) stacking ${LIVE_STATS.providerCount} truly free zero-card providers (${LIVE_STATS.totalModels} verified models), including OpenRouter Free via 1-Click OAuth PKCE. OpenRouter caps $0-balance free usage at 50 RPD and charges a 5% BYOK fee above 1M req/mo as of Dec 2026 (plus $4 per 1,000 search results for :online), whereas Wireseal adds cross-provider :never-stop failover, Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose OpenRouter if you want prepaid credit billing for hundreds of paid proprietary models under one invoice; choose Wireseal to stack $0.00 recurring pools at 0% markup with cryptographic authenticity.`,
     tldrStats: [
       {
         label: 'BYOK Markup Fee',
-        wiresealValue: '0% forever',
-        competitorValue: '5% BYOK fee (above free tier)',
+        wiresealValue: '0% (Dec 2026 policy)',
+        competitorValue: '5% BYOK fee above 1M req/mo (Dec 2026)',
       },
       {
         label: '$0.00 Free Daily Pool',
@@ -381,24 +386,24 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     ],
     masterSummary: {
       pricingModel: 'Prepaid credits + 50 RPD free tier',
-      byokFee: '5% BYOK fee after free quota',
+      byokFee: '5% BYOK fee above 1M req/mo (Dec 2026)',
       freeTierCeiling: '50 RPD ($0) / 1,000 RPD (≥$10)',
       cryptoReceipts: 'No',
-      privacyModifiers: 'ZDR toggle & :online (paid)',
+      privacyModifiers: 'ZDR toggle & :online ($4 / 1,000 search results)',
       bestFor: 'Prepaid paid-model marketplace across 300+ commercial models',
     },
     comparisonRows: [
       {
         feature: 'Platform & BYOK Markup',
-        wireseal: '$0.00 platform fee · 0% BYOK markup forever',
-        competitor: 'Credit purchase fee + 5% BYOK fee after monthly free BYOK allowance',
+        wireseal: 'As of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change',
+        competitor: 'Credit purchase fee + 5% BYOK fee above 1M req/mo as of Dec 2026',
         note: 'Wireseal enforces 100% Zero-Operator-AI-Spend — you never deposit funds.',
       },
       {
         feature: 'Truly $0.00 Free Tier Capacity',
         wireseal: `${LIVE_STATS.providerCount} zero-card recurring providers stacked behind one key (${LIVE_STATS.totalModels} models)`,
         competitor: OPENROUTER_META.freeLimits,
-        note: 'Wireseal connects OpenRouter Free via 1-Click OAuth and fails over across your connected pools via wireseal/never-stop (8-model cascade) or :never-stop (4-model peer chain, max 8 attempts).',
+        note: 'Wireseal connects OpenRouter Free via 1-Click OAuth and fails over across your connected pools via wireseal/never-stop (8-model flagship cascade), :never-stop (4-model peer chain, max 8 attempts), or saved 8-step wireseal/combo/<slug> presets.',
       },
       {
         feature: 'Paid Proprietary Model Catalog',
@@ -414,13 +419,13 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
       },
       {
         feature: 'Zero Data Retention (ZDR)',
-        wireseal: `Fail-closed :zdr returns HTTP 422 if zero ZDR routes exist (${LIVE_STATS.zdrProviders.length} ZDR providers)`,
+        wireseal: `Fail-closed :zdr returns HTTP 422 if zero ZDR routes exist (${LIVE_STATS.zdrProviders.length} ZDR providers; verify Groq Data Controls at https://console.groq.com/settings/data-controls)`,
         competitor: 'Account-level & per-request ZDR provider filter across eligible endpoints',
       },
       {
         feature: 'Inline Secret Redaction & Compaction',
-        wireseal: 'Built-in :redact (RAM-only reversible shield), :compact, :cache ($0 edge), :online',
-        competitor: 'Web search (:online paid add-on); no reversible secret redaction or prompt compactor',
+        wireseal: 'Built-in :redact (RAM-only reversible shield), :compact, :cache ($0 edge), :online ($0.00)',
+        competitor: 'Web search (:online at $4 per 1,000 search results); no reversible secret redaction or prompt compactor',
       },
       {
         feature: 'Protocol Compatibility',
@@ -435,7 +440,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     ],
     whenChooseWireseal: [
       `You want truly $0.00 recurring AI capacity without a credit card by stacking ${LIVE_STATS.providerCount} providers (OpenRouter, Groq, Google AI Studio, Cloudflare Workers AI, NVIDIA NIM, Kado, Munito, and more) behind a single wsl_live_ key.`,
-      'You refuse to pay a 5% BYOK markup on your own upstream provider credentials or hit OpenRouter’s 50 RPD free wall mid-session.',
+      'You refuse to pay a 5% BYOK fee above 1M req/mo (as of Dec 2026) on your own upstream provider credentials or hit OpenRouter’s 50 RPD free wall mid-session.',
       'You need cryptographic proof against silent quantization or model swaps via Ed25519 signed receipts and 15-minute RFC 6962 C2SP Merkle compaction.',
       'You want reversible RAM-only secret scrubbing (:redact), prompt compaction (:compact), $0 edge caching (:cache), and fail-closed :zdr (HTTP 422) out of the box.',
       'You want native Anthropic /v1/messages for Claude Code, Streamable HTTP MCP (/mcp), and an open-source Cloudflare Workers deployment.',
@@ -449,7 +454,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     migrationTitle: 'Drop-In Migration from OpenRouter to Wireseal (30 Seconds)',
     migrationNote:
       'Keep your existing OpenAI SDK code. Swap baseURL to https://api.wireseal.dev/v1, link OpenRouter Free via 1-Click OAuth plus 2–3 extra zero-card pools in /keys, and append :never-stop:redact.',
-    migrationBeforeLabel: 'Before (OpenRouter — 50 RPD $0 cap, 5% BYOK fee)',
+    migrationBeforeLabel: 'Before (OpenRouter — 50 RPD $0 cap, 5% BYOK fee above 1M req/mo)',
     migrationBeforeCode: `import OpenAI from "openai";
 
 const client = new OpenAI({
@@ -477,7 +482,7 @@ const res = await client.chat.completions.create({
       {
         question: 'Does Wireseal charge a 5% BYOK fee like OpenRouter?',
         answer:
-          'No. Wireseal charges $0.00 platform fees and 0% BYOK markup forever. Every request executes directly on your own 1-Click OAuth or zero-card BYOK credentials encrypted with AES-256-GCM in your vault (up to 100 slots) or passed statelessly via X-Provider-Key.',
+          'No. As of Dec 2026, Wireseal is $0.00 with 0% BYOK markup (advance notice provided before any fee policy change), whereas OpenRouter charges a 5% BYOK fee above 1M req/mo as of Dec 2026. Every Wireseal request executes directly on your own 1-Click OAuth or zero-card BYOK credentials encrypted with AES-256-GCM in your vault (up to 100 slots) or passed statelessly via X-Provider-Key.',
       },
       {
         question: 'Can I keep using my OpenRouter Free account inside Wireseal?',
@@ -652,7 +657,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       'Requesty alternative',
       'free coding AI router',
     ],
-    verdictSummary: `Requesty is a commercial AI router popular with coding agents (Cline, Roo Code, Cursor) offering paid-credit billing plus a 200 RPD free tier. Wireseal is a 100% open-source AI gateway (AGPL-3.0 server, Apache-2.0 SDKs/CLI) with 0% BYOK markup forever that actually integrates Requesty Free as one of ${LIVE_STATS.providerCount} stacked zero-card providers (${LIVE_STATS.totalModels} verified models), while adding Ed25519 + 15 min RFC 6962 C2SP Merkle receipts, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose Requesty for managed commercial coding budgets across paid Claude/OpenAI models; choose Wireseal for open-source transparency, 0% markup, and multi-pool $0 failover.`,
+    verdictSummary: `Requesty is a commercial AI router popular with coding agents (Cline, Roo Code, Cursor) offering paid-credit billing plus a 200 RPD free tier. Wireseal is a 100% open-source AI gateway (AGPL-3.0 server, Apache-2.0 SDKs/CLI) — as of Dec 2026, $0.00 with 0% BYOK markup (advance notice provided before any fee policy change) — that actually integrates Requesty Free as one of ${LIVE_STATS.providerCount} stacked zero-card providers (${LIVE_STATS.totalModels} verified models), while adding Ed25519 + 15 min RFC 6962 C2SP Merkle receipts, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose Requesty for managed commercial coding budgets across paid Claude/OpenAI models; choose Wireseal for open-source transparency, 0% markup, and multi-pool $0 failover.`,
     tldrStats: [
       {
         label: 'Open Source & Verifiable',
@@ -661,7 +666,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       },
       {
         label: 'BYOK Markup',
-        wiresealValue: '0% forever',
+        wiresealValue: '0% (Dec 2026 policy)',
         competitorValue: 'Commercial plan / credit billing',
       },
       {
@@ -697,7 +702,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       },
       {
         feature: 'Pricing & BYOK Markup',
-        wireseal: '$0.00 forever · 0% BYOK markup · Zero-Operator-AI-Spend',
+        wireseal: 'As of Dec 2026, $0.00 with 0% BYOK markup (advance notice provided before any fee policy change) · Zero-Operator-AI-Spend',
         competitor: 'Prepaid credits & commercial router plans for paid models',
       },
       {
@@ -722,7 +727,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       },
     ],
     whenChooseWireseal: [
-      'You want an open-source, self-hostable AI router with 0% BYOK markup forever and zero vendor lock-in.',
+      'You want an open-source, self-hostable AI router with 0% BYOK markup (as of Dec 2026; advance notice before any fee change) and zero vendor lock-in.',
       `You want to stack Requesty’s 200 RPD free pool alongside ${LIVE_STATS.providerCount - 1} other zero-card providers so coding sessions never stall on HTTP 429.`,
       'You need provable non-substitution (Ed25519 receipts + 15 min C2SP Merkle log) and Anti-StealC tool-call schema validation for coding agents.',
       'You want RAM-only :redact secret scrubbing and :compact prompt compaction at $0 cost.',
@@ -761,7 +766,7 @@ Model:    wireseal/never-stop:compact:redact
       {
         question: 'Does Wireseal charge any fee when routing through my own keys?',
         answer:
-          'Never. Wireseal has $0 platform fees and 0% BYOK markup forever across all zero-card providers and verified models.',
+          'No. As of Dec 2026, Wireseal is $0.00 with 0% BYOK markup across all zero-card providers and verified models; advance notice will be provided before any fee policy change.',
       },
     ],
   },
@@ -779,7 +784,7 @@ Model:    wireseal/never-stop:compact:redact
       'Portkey vs Wireseal',
       'cryptographically verified AI gateway',
     ],
-    verdictSummary: `Portkey is an enterprise AI gateway and observability platform known for its lightweight open-source core plus commercial SOC 2/HIPAA SaaS offering, prompt management UI, and guardrails marketplace. Wireseal is a cryptographically verified open-source AI gateway built on Cloudflare Workers that unites ${LIVE_STATS.providerCount} truly $0.00 recurring zero-card providers (${LIVE_STATS.totalModels} verified models) at 0% BYOK markup forever, sealing every response with Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), Anti-StealC tool validation, and RAM-only :redact secret scrubbing. Choose Portkey for commercial enterprise SaaS compliance contracts and prompt-ops governance; choose Wireseal for cryptographic authenticity, zero-card free-tier stacking, and $0 edge self-hosting.`,
+    verdictSummary: `Portkey is an enterprise AI gateway and observability platform known for its lightweight open-source core plus commercial SOC 2/HIPAA SaaS offering, prompt management UI, and guardrails marketplace. Wireseal is a cryptographically verified open-source AI gateway built on Cloudflare Workers that unites ${LIVE_STATS.providerCount} truly $0.00 recurring zero-card providers (${LIVE_STATS.totalModels} verified models) — as of Dec 2026, $0.00 with 0% BYOK markup (advance notice provided before any fee policy change) — sealing every response with Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), Anti-StealC tool validation, and RAM-only :redact secret scrubbing. Choose Portkey for commercial enterprise SaaS compliance contracts and prompt-ops governance; choose Wireseal for cryptographic authenticity, zero-card free-tier stacking, and $0 edge self-hosting.`,
     tldrStats: [
       {
         label: 'Authenticity Proofs',
@@ -793,7 +798,7 @@ Model:    wireseal/never-stop:compact:redact
       },
       {
         label: 'Pricing & BYOK Markup',
-        wiresealValue: '$0.00 forever · 0% markup',
+        wiresealValue: '$0.00 · 0% markup (Dec 2026 policy)',
         competitorValue: 'OSS core + tiered SaaS plans',
       },
       {
@@ -1165,7 +1170,7 @@ z-ai/glm-5.3:free:zdr:redact`,
       {
         question: 'Does Cursor BYOK work with Wireseal on a $0.00 account?',
         answer:
-          'Yes. Wireseal itself is $0.00 forever with 0% BYOK markup across zero-card free providers. Note that Cursor’s own client app determines which features (such as Composer/Tab) allow custom OpenAI Base URL models under your Cursor plan.',
+          'Yes. As of Dec 2026, Wireseal is $0.00 with 0% BYOK markup across zero-card free providers (advance notice provided before any fee policy change). Note that Cursor’s own client app determines which features (such as Composer/Tab) allow custom OpenAI Base URL models under your Cursor plan.',
       },
       {
         question: 'What happens if a free provider rate-limits my Cursor request?',
@@ -1241,15 +1246,17 @@ Model ID:       wireseal/never-stop:compact:redact
         stepNumber: 3,
         title: 'Configure OpenCode & Aider in terminal workflows',
         description:
-          'OpenCode supports custom OpenAI-compatible providers plus Streamable HTTP MCP directly in opencode.json, and Aider connects via standard OPENAI_API_BASE / OPENAI_API_KEY variables.',
-        codeTitle: 'OpenCode (opencode.json) & Aider CLI',
-        code: `# --- Aider (Terminal) ---
-export OPENAI_API_BASE="https://api.wireseal.dev/v1"
+          'OpenCode supports custom OpenAI-compatible providers plus Streamable HTTP MCP directly in opencode.json, while Aider connects via standard OPENAI_API_BASE / OPENAI_API_KEY variables (kept in separate language/config blocks below).',
+        codeBlocks: [
+          {
+            title: 'Aider (Terminal Shell)',
+            code: `export OPENAI_API_BASE="https://api.wireseal.dev/v1"
 export OPENAI_API_KEY="wsl_live_YOUR_KEY"
-aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
-
-# --- OpenCode (opencode.json snippet) ---
-{
+aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact`,
+          },
+          {
+            title: 'OpenCode (opencode.json)',
+            code: `{
   "provider": {
     "wireseal": {
       "npm": "@ai-sdk/openai-compatible",
@@ -1270,6 +1277,8 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
     }
   }
 }`,
+          },
+        ],
       },
       {
         stepNumber: 4,
@@ -1373,7 +1382,7 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
       {
         stepNumber: 1,
         title: 'Connect one or more verified Zero Data Retention (ZDR) free providers',
-        description: `Wireseal classifies every upstream route as zdr, upstream-logs-no-train, or upstream-trains. Connect any of the ${LIVE_STATS.zdrProviders.length} ZDR providers listed below in /keys — such as OpenRouter Free (1-Click OAuth ZDR routes), Cloudflare Workers AI (10,000 Neurons/day ZDR), Groq Free, Munito EU ZDR (1M TPD on DeepSeek V4.1 Flash), Vaaya AI, CLōD, TokenRouter, Merkium EU Lab, or Synap402 US ZDR.`,
+        description: `Wireseal classifies every upstream route as zdr, upstream-logs-no-train, or upstream-trains. Connect any of the ${LIVE_STATS.zdrProviders.length} ZDR providers listed below in /keys — such as OpenRouter Free (1-Click OAuth ZDR routes), Cloudflare Workers AI (10,000 Neurons/day ZDR), Groq Free (ensure data logging is disabled in Groq Data Controls at https://console.groq.com/settings/data-controls), Munito EU ZDR (1M TPD on DeepSeek V4.1 Flash), Vaaya AI, CLōD, TokenRouter, Merkium EU Lab, or Synap402 US ZDR.`,
       },
       {
         stepNumber: 2,
@@ -1459,7 +1468,7 @@ npx wireseal-verify log-verify`,
       },
       {
         question: 'Which free zero-card providers support Zero Data Retention?',
-        answer: `Wireseal verifies ${LIVE_STATS.zdrProviders.length} zero-card ZDR providers: ${LIVE_STATS.zdrProviders.map((p) => p.name).join(', ')}. Every ZDR route is individually audited in packages/shared and enforced at the edge.`,
+        answer: `Wireseal verifies ${LIVE_STATS.zdrProviders.length} zero-card ZDR providers: ${LIVE_STATS.zdrProviders.map((p) => p.name).join(', ')}. Every ZDR route is individually audited in packages/shared and enforced at the edge (for Groq Free, confirm data logging is disabled in Groq Data Controls at https://console.groq.com/settings/data-controls).`,
       },
     ],
   },

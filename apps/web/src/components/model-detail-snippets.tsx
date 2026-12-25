@@ -291,11 +291,12 @@ const client = createWiresealClient({
   baseUrl: "${baseUrl}",${tsModLine}
 });
 
-const bytes = await readFile("audio.mp3");
+const bytes = await readFile("speech-sample.wav");
 const { data, meta } = await client.audio.transcriptions({
   model: "${baseModelId}",
   file: bytes,
-  filename: "audio.mp3",
+  filename: "speech-sample.wav",
+  contentType: "audio/wav",
 });
 
 console.log(data.text, meta.receiptId);`;
@@ -305,16 +306,18 @@ console.log(data.text, meta.receiptId);`;
 from wireseal import Wireseal
 
 client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
+# Sample asset: https://wireseal.dev/samples/speech-sample.wav
 res = client.audio_transcriptions(
-    Path("audio.mp3"),
+    Path("speech-sample.wav"),
     model="${baseModelId}",${pyZdrArg}
 )
 print(res.data["text"], res.meta.receipt_id)`;
     }
-    return `curl ${fullEndpoint} \\
+    return `curl -sLO https://wireseal.dev/samples/speech-sample.wav && \\
+curl ${fullEndpoint} \\
   -H "Authorization: Bearer ${apiKey}" \\
   -F "model=${modelId}" \\
-  -F "file=@audio.mp3"`;
+  -F "file=@speech-sample.wav"`;
   }
 
   if (endpoint === '/v1/embeddings') {
@@ -407,7 +410,7 @@ const client = createWiresealClient({
 
 const { data, meta } = await client.ocr.create({
   model: "${baseModelId}",
-  image_url: "https://example.com/invoice.png",
+  image_url: "https://wireseal.dev/samples/invoice-sample.png",
 });
 
 console.log(data.markdown ?? data.text, meta.receiptId);`;
@@ -417,7 +420,7 @@ console.log(data.markdown ?? data.text, meta.receiptId);`;
 
 client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
 res = client.ocr(
-    "https://example.com/invoice.png",
+    "https://wireseal.dev/samples/invoice-sample.png",
     model="${baseModelId}",${pyZdrArg}
 )
 print(res.data.get("markdown") or res.data.get("text"), res.meta.receipt_id)`;
@@ -425,7 +428,7 @@ print(res.data.get("markdown") or res.data.get("text"), res.meta.receipt_id)`;
     return `curl ${fullEndpoint} \\
   -H "Authorization: Bearer ${apiKey}" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"${modelId}","image_url":"https://example.com/invoice.png"}'`;
+  -d '{"model":"${modelId}","image_url":"https://wireseal.dev/samples/invoice-sample.png"}'`;
   }
 
   if (endpoint === '/v1/3d/generations') {
@@ -504,11 +507,11 @@ export function ModelDetailSnippets({
   neverStopPeers = [],
   initialApiBaseUrl,
 }: ModelDetailSnippetsProps) {
-  const { apiBaseUrl, lastMintedKey } = useWireseal();
+  const { apiBaseUrl, lastMintedKey, zdrOnly, setZdrOnly } = useWireseal();
 
   const [activeTab, setActiveTab] = React.useState<SnippetTab>('sdk-ts');
   const [neverStopEnabled, setNeverStopEnabled] = React.useState(false);
-  const [zdrEnabled, setZdrEnabled] = React.useState(false);
+  const zdrEnabled = hasZdrRoute && zdrOnly;
 
   const effectiveOrigin = (apiBaseUrl || initialApiBaseUrl).replace(/\/+$/, '');
   const baseUrl = `${effectiveOrigin}/v1`;
@@ -618,7 +621,7 @@ export function ModelDetailSnippets({
           {hasZdrRoute && (
             <button
               type="button"
-              onClick={() => setZdrEnabled((prev) => !prev)}
+              onClick={() => setZdrOnly((prev) => !prev)}
               aria-pressed={zdrEnabled}
               className={cn(
                 'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 instrument-press',

@@ -22,6 +22,25 @@ import { getPublicApiBaseUrl, isRetiredProvider } from '@/lib/utils';
 
 const POOL_PREFS_KV_PREFIX = 'prefs:pools:v1:';
 const QUOTA_GATEWAY_TIMEOUT_MS = 2_500;
+const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
+
+function withPrivateCacheHeaders<T extends Response>(response: T): T {
+  const existingVary = response.headers.get('vary');
+  const tokens = existingVary
+    ? existingVary
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+  for (const req of ['Cookie', 'Authorization']) {
+    if (!tokens.some((t) => t.toLowerCase() === req.toLowerCase())) {
+      tokens.push(req);
+    }
+  }
+  response.headers.set('Cache-Control', PRIVATE_CACHE_CONTROL);
+  response.headers.set('Vary', tokens.join(', '));
+  return response;
+}
 
 const REFRESHABLE_OAUTH_PROVIDERS = new Set<string>([
   'kilo-gateway',
@@ -80,17 +99,14 @@ async function resolveEffectiveHeaders(request: Request): Promise<Headers> {
  *   and today's Durable Object telemetry (`byProvider`, `activeCooldowns`, `upstreamRateLimits`)
  *   in a single bounded parallel `Promise.all`.
  */
-export async function GET(request: Request) {
+async function handleGet(request: Request) {
   const nowMs = Date.now();
   const reqHeaders = await resolveEffectiveHeaders(request);
 
   if (!hasLikelySessionCredentials(reqHeaders)) {
     return NextResponse.json<AccountQuotaSnapshot>(
       createEmptyAccountQuotaSnapshot(nowMs),
-      {
-        status: 200,
-        headers: { 'Cache-Control': 'private, no-store' },
-      },
+      { status: 200 },
     );
   }
 
@@ -99,10 +115,7 @@ export async function GET(request: Request) {
   if (!actor) {
     return NextResponse.json<AccountQuotaSnapshot>(
       createEmptyAccountQuotaSnapshot(nowMs),
-      {
-        status: 200,
-        headers: { 'Cache-Control': 'private, no-store' },
-      },
+      { status: 200 },
     );
   }
 
@@ -260,8 +273,19 @@ export async function GET(request: Request) {
     fetchedAtMs: Date.now(),
   };
 
-  return NextResponse.json<AccountQuotaSnapshot>(payload, {
-    status: 200,
-    headers: { 'Cache-Control': 'private, no-store' },
-  });
+  return NextResponse.json<AccountQuotaSnapshot>(payload, { status: 200 });
+}
+
+export async function GET(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handleGet(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to load model quotas.' }, { status: 500 }),
+    );
+  }
+}
+
+export function HEAD() {
+  return withPrivateCacheHeaders(new NextResponse(null, { status: 200 }));
 }

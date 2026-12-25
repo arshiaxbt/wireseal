@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import {
+  AlertTriangle,
   ArrowUpRight,
   ChevronRight,
   ExternalLink,
@@ -22,11 +23,20 @@ import {
 } from '@wireseal/shared/models';
 import { getModelPageHref } from '@/lib/model-slugs';
 import {
-  buildArticleGraphJsonLd,
+  evaluateLlmModelAvailability,
+  evaluateMediaModelAvailability,
+  getOfferAvailabilitySchemaUrl,
+} from '@/lib/live-availability';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
+import {
   buildSeoMetadata,
   getProviderAccessLabel,
   SEO_API_URL,
+  SEO_APP_URL,
+  SEO_PUBLISHED_ISO,
+  SEO_UPDATED_ISO,
   SEO_UPDATED_LABEL,
+  serializeJsonLd,
 } from '@/lib/seo-guides-data';
 import { formatContextLength, formatModalitiesLabel } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
@@ -39,6 +49,8 @@ import {
   getModelFamilyHub,
   MODEL_FAMILY_HUBS,
 } from '../family-catalog';
+
+export const revalidate = 300;
 
 interface ModelFamilyPageProps {
   readonly params: Promise<{ readonly family: string }>;
@@ -59,13 +71,32 @@ export async function generateMetadata({ params }: ModelFamilyPageProps): Promis
     };
   }
 
-  return buildSeoMetadata({
+  const baseMeta = buildSeoMetadata({
     title: hub.title,
     description: hub.metaDescription,
     canonicalPath: `/free/${hub.family}`,
     ogImageAlt: `${hub.shortTitle} — Verified Zero-Card Routes on Wireseal`,
     keywords: hub.keywords,
   });
+
+  return {
+    ...baseMeta,
+    openGraph: {
+      ...baseMeta.openGraph,
+      images: [
+        {
+          url: OG_IMAGE_URL,
+          width: 1200,
+          height: 630,
+          alt: `${hub.shortTitle} — Verified Zero-Card Routes on Wireseal`,
+        },
+      ],
+    },
+    twitter: {
+      ...baseMeta.twitter,
+      images: [OG_IMAGE_URL],
+    },
+  };
 }
 
 function collectFamilyProviders(
@@ -100,19 +131,35 @@ export default async function ModelFamilyHubPage({ params }: ModelFamilyPageProp
   }
 
   const staticFamilyModels = getFamilyModels(hub);
+  const staticFamilyMedia = getFamilyMediaModels(hub);
   const directory = await getWiresealDirectoryData().catch(() => null);
-  const prunedIds = new Set(
-    (directory?.models ?? [])
-      .filter((entry) => entry.healthState === 'pruned' || entry.liveAvailable === false)
-      .map((entry) => entry.model.id),
+  const directoryById = new Map((directory?.models ?? []).map((entry) => [entry.model.id, entry]));
+  const offlineProviders = directory?.offlineProviders ?? [];
+
+  const familyModels = staticFamilyModels.filter((model) =>
+    evaluateLlmModelAvailability(model, {
+      entry: directoryById.get(model.id) ?? null,
+      offlineProviders,
+    }).liveAvailable,
   );
-  const activeFamilyModels = staticFamilyModels.filter((m) => !prunedIds.has(m.id));
-  const familyModels = activeFamilyModels.length > 0 ? activeFamilyModels : staticFamilyModels;
-  const familyMedia = getFamilyMediaModels(hub);
+  const offlineFamilyModels = staticFamilyModels.filter(
+    (model) => !familyModels.some((liveModel) => liveModel.id === model.id),
+  );
+  const familyMedia = staticFamilyMedia.filter((media) =>
+    evaluateMediaModelAvailability(media, { offlineProviders }).liveAvailable,
+  );
+  const hasAnyLiveModels = familyModels.length > 0 || familyMedia.length > 0;
+  const offerAvailability = getOfferAvailabilitySchemaUrl(hasAnyLiveModels);
+
   const providers = collectFamilyProviders(familyModels);
   const flagshipModel = familyModels[0];
   const maxContext = familyModels.reduce((max, m) => Math.max(max, m.contextLength), 0);
-  const zdrCount = familyModels.filter((m) => m.routes.some((r) => r.privacyPolicy === 'zdr')).length;
+  const zdrCount = familyModels.filter((m) =>
+    evaluateLlmModelAvailability(m, {
+      entry: directoryById.get(m.id) ?? null,
+      offlineProviders,
+    }).hasLiveZdrRoute,
+  ).length;
   const hasAnyZdr = zdrCount > 0;
 
   const neverStopIds = flagshipModel ? getNeverStopChainForModel(flagshipModel.id) : [];
@@ -171,16 +218,59 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
 
   const siblingHubs = MODEL_FAMILY_HUBS.filter((item) => item.family !== hub.family);
 
-  const jsonLd = buildArticleGraphJsonLd({
-    canonicalPath: `/free/${hub.family}`,
-    breadcrumbs: [
-      { name: 'Home', path: '/' },
-      { name: 'Free AI APIs', path: '/free-ai-api' },
-      { name: hub.shortTitle, path: `/free/${hub.family}` },
+  const pageUrl = `${SEO_APP_URL}/free/${hub.family}`;
+  const jsonLd = serializeJsonLd({
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'BreadcrumbList',
+        '@id': `${pageUrl}#breadcrumb`,
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: `${SEO_APP_URL}/` },
+          { '@type': 'ListItem', position: 2, name: 'Free AI APIs', item: `${SEO_APP_URL}/free-ai-api` },
+          { '@type': 'ListItem', position: 3, name: hub.shortTitle, item: pageUrl },
+        ],
+      },
+      {
+        '@type': 'TechArticle',
+        '@id': `${pageUrl}#article`,
+        headline: hub.headline,
+        description: hub.metaDescription,
+        url: pageUrl,
+        image: `${SEO_APP_URL}${OG_IMAGE_URL}`,
+        datePublished: SEO_PUBLISHED_ISO,
+        dateModified: SEO_UPDATED_ISO,
+        inLanguage: 'en-US',
+        author: { '@id': `${SEO_APP_URL}/#organization` },
+        publisher: { '@id': `${SEO_APP_URL}/#organization` },
+        mainEntityOfPage: { '@type': 'WebPage', '@id': pageUrl },
+      },
+      {
+        '@type': 'SoftwareApplication',
+        '@id': `${pageUrl}#software`,
+        name: `${hub.shortTitle} via Wireseal`,
+        applicationCategory: 'DeveloperApplication',
+        operatingSystem: 'Web, Linux, macOS, Windows',
+        url: pageUrl,
+        isAccessibleForFree: true,
+        offers: {
+          '@type': 'Offer',
+          price: '0',
+          priceCurrency: 'USD',
+          availability: offerAvailability,
+        },
+        publisher: { '@id': `${SEO_APP_URL}/#organization` },
+      },
+      {
+        '@type': 'FAQPage',
+        '@id': `${pageUrl}#faq`,
+        mainEntity: hub.faqs.map((faq) => ({
+          '@type': 'Question',
+          name: faq.question,
+          acceptedAnswer: { '@type': 'Answer', text: faq.answer },
+        })),
+      },
     ],
-    headline: hub.headline,
-    description: hub.metaDescription,
-    faqs: hub.faqs,
   });
 
   return (
@@ -273,15 +363,22 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
         </dl>
       </header>
 
-      {/* Live Family Models Table */}
+      {/* Live Family Models Table (or Honest Offline Notice when 0 live routes exist) */}
       <section aria-labelledby="family-models-heading" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <h2
             id="family-models-heading"
             className="flex items-center gap-2 text-base font-semibold text-foreground"
           >
-            <Zap className="size-4 text-verified" aria-hidden="true" />
-            <span>Live {hub.familyLabel} Models ({familyModels.length})</span>
+            <Zap
+              className={hasAnyLiveModels ? 'size-4 text-verified' : 'size-4 text-failed'}
+              aria-hidden="true"
+            />
+            <span>
+              {familyModels.length > 0
+                ? `Live ${hub.familyLabel} Models (${familyModels.length})`
+                : `${hub.familyLabel} Models — Currently Offline (0/${staticFamilyModels.length} live)`}
+            </span>
           </h2>
           <Link
             href="/models"
@@ -292,8 +389,51 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
           </Link>
         </div>
 
-        <div className="overflow-x-auto border-y border-border">
-          <table className="w-full min-w-[780px] border-collapse text-start text-xs">
+        {familyModels.length === 0 ? (
+          <div
+            role="status"
+            className="space-y-3 rounded-xl border border-failed-border bg-failed-bg/40 p-4 text-xs"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-failed" aria-hidden="true" />
+              <div className="space-y-1.5">
+                <p className="font-semibold text-foreground">
+                  All {staticFamilyModels.length} {hub.familyLabel} free routes are currently offline
+                  or pruned.
+                </p>
+                <p className="leading-relaxed text-secondary-foreground">
+                  Wireseal hides offline routes automatically instead of serving stale availability.
+                  Affected models:{' '}
+                  <span dir="ltr" className="font-mono text-[11px] text-foreground">
+                    {offlineFamilyModels.map((m) => m.id).join(', ')}
+                  </span>
+                  .
+                </p>
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <Link href="/status" className="font-medium text-foreground underline underline-offset-2">
+                    Check Live Status
+                  </Link>
+                  <Link href="/free/deepseek-api" className="font-medium text-verified hover:underline">
+                    Switch to Free DeepSeek API →
+                  </Link>
+                  <Link href="/free/qwen-api" className="font-medium text-verified hover:underline">
+                    Free Qwen API →
+                  </Link>
+                  <Link href="/free/glm-api" className="font-medium text-verified hover:underline">
+                    Free GLM API →
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div
+            className="overflow-x-auto border-y border-border"
+            tabIndex={0}
+            role="region"
+            aria-label={`Live ${hub.familyLabel} models table`}
+          >
+            <table className="w-full min-w-[780px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[11px] text-muted-foreground">
                 <th className="py-2.5 pe-3 text-start font-medium">Model</th>
@@ -383,7 +523,8 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
               })}
             </tbody>
           </table>
-        </div>
+          </div>
+        )}
       </section>
 
       {/* Optional Related Multimodal Models in the Same Family */}
@@ -480,13 +621,19 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
       )}
 
       {/* Zero-Card Provider Free Limits */}
-      <section aria-labelledby="family-providers-heading" className="space-y-4">
-        <h2 id="family-providers-heading" className="text-base font-semibold text-foreground">
-          Zero-Card Providers Serving {hub.familyLabel}
-        </h2>
+      {providers.length > 0 && (
+        <section aria-labelledby="family-providers-heading" className="space-y-4">
+          <h2 id="family-providers-heading" className="text-base font-semibold text-foreground">
+            Zero-Card Providers Serving {hub.familyLabel}
+          </h2>
 
-        <div className="overflow-x-auto border-y border-border">
-          <table className="w-full min-w-[760px] border-collapse text-start text-xs">
+          <div
+            className="overflow-x-auto border-y border-border"
+            tabIndex={0}
+            role="region"
+            aria-label={`Zero-card providers serving ${hub.familyLabel}`}
+          >
+            <table className="w-full min-w-[760px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[11px] text-muted-foreground">
                 <th className="py-2.5 pe-3 text-start font-medium">Provider</th>
@@ -551,6 +698,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
           </table>
         </div>
       </section>
+      )}
 
       {/* SDK & cURL Quickstart */}
       <section aria-labelledby="family-snippets-heading" className="space-y-4">

@@ -19,6 +19,7 @@ import {
   KeyRound,
   Link2,
   Loader2,
+  RefreshCw,
   Search,
   ShieldCheck,
   X,
@@ -37,9 +38,15 @@ import {
 } from '@wireseal/shared/media-models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
+import {
+  evaluateMediaModelAvailability,
+  formatCheckedUtcTimestamp,
+  toOfflineProviderSet,
+} from '@/lib/live-availability';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
+import { useDirectory } from './directory-provider';
 import { WiresealLogo } from './wireseal-logo';
 import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { HighlightedCode } from './code-highlight';
@@ -95,6 +102,7 @@ import {
   SECONDARY_MODEL_IDS,
   VALID_TAB_PARAMS,
   ZERO_SIGNUP_PROVIDERS,
+  applyZdrSlug,
   buildMediaSnippet,
   buildUniversalSnippet,
   countUniquePools,
@@ -104,6 +112,7 @@ import {
   isMediaTab,
   isNicheLlmEntry,
   matchesAccessFilter,
+  modelMatchesSingleRouteFilters,
   splitBrandPrefix,
 } from './beam-split-models/catalog-helpers';
 
@@ -234,7 +243,10 @@ export function BeamSplitModels() {
     proofTarget,
     paletteOpen,
     lastMintedKey,
+    zdrOnly,
+    setZdrOnly,
   } = useWireseal();
+  const { liveFetchedAt, liveError, isLiveLoading, retryLiveFeed } = useDirectory();
   const { locale, t } = useI18n();
   const ui = MODELS_UI_COPY[locale] ?? MODELS_UI_COPY.en;
   const reduceMotion = useReducedMotion();
@@ -351,19 +363,30 @@ export function BeamSplitModels() {
     () => directory.models.filter((entry) => entry.liveAvailable !== false),
     [directory.models],
   );
+  const offlineLlmModels = React.useMemo(
+    () => directory.models.filter((entry) => entry.liveAvailable === false),
+    [directory.models],
+  );
   const offlineProviderSet = React.useMemo(
     () => new Set<UpstreamProviderId>(directory.offlineProviders ?? []),
     [directory.offlineProviders],
   );
   const liveMediaModels = React.useMemo(
     () =>
-      offlineProviderSet.size === 0
-        ? MEDIA_MODELS
-        : MEDIA_MODELS.filter(
-            (media) =>
-              media.routes.length === 0 ||
-              media.routes.some((r) => !offlineProviderSet.has(r.provider)),
-          ),
+      MEDIA_MODELS.filter(
+        (media) =>
+          evaluateMediaModelAvailability(media, { offlineProviders: offlineProviderSet })
+            .liveAvailable,
+      ),
+    [offlineProviderSet],
+  );
+  const offlineMediaModels = React.useMemo(
+    () =>
+      MEDIA_MODELS.filter(
+        (media) =>
+          !evaluateMediaModelAvailability(media, { offlineProviders: offlineProviderSet })
+            .liveAvailable,
+      ),
     [offlineProviderSet],
   );
   const defaultModelId = React.useMemo(() => {
@@ -374,7 +397,7 @@ export function BeamSplitModels() {
 
   const [category, setCategory] = React.useState<CategoryFilter>('all');
   const [readyNowOnly, setReadyNowOnly] = React.useState(false);
-  const [zdrOnly, setZdrOnly] = React.useState(false);
+  const [showOffline, setShowOffline] = React.useState(false);
   const [accessFilter, setAccessFilter] = React.useState<AccessFilter | null>(null);
   const [searchQuery, setSearchQuery] = React.useState('');
   const deferredSearchQuery = React.useDeferredValue(searchQuery);
@@ -488,11 +511,18 @@ export function BeamSplitModels() {
     };
   }, []);
 
-  // Hydrate `?tab=...&model=...&compare=a,b,c` safely on mount (zero SSR hydration mismatch)
+  // Hydrate `?tab=...&q=...&zdr=1&access=...&ready=1&sort=...&offline=1&model=...&compare=a,b,c` safely on mount
   React.useEffect(() => {
     if (typeof window === 'undefined' || urlHydratedRef.current) return;
     const params = new URLSearchParams(window.location.search);
     const tabParam = params.get('tab')?.trim() as CategoryFilter | null;
+    const qParam = params.get('q');
+    const zdrParam = params.get('zdr')?.trim().toLowerCase();
+    const accessParam = params.get('access')?.trim();
+    const readyParam = params.get('ready')?.trim().toLowerCase();
+    const sortParam = params.get('sort')?.trim();
+    const dirParam = params.get('dir')?.trim();
+    const offlineParam = params.get('offline')?.trim().toLowerCase();
     const modelParam = params.get('model')?.trim();
     const compareParam = params.get('compare')?.trim();
 
@@ -508,12 +538,55 @@ export function BeamSplitModels() {
       }
     }
 
+    if (qParam !== null && qParam.length > 0) {
+      hasUrlSyncIntentRef.current = true;
+      setSearchQuery(qParam);
+    }
+
+    if (zdrParam === '1' || zdrParam === 'true') {
+      hasUrlSyncIntentRef.current = true;
+      setZdrOnly(true);
+    }
+
+    if (accessParam === 'no-signup' || accessParam === 'oauth' || accessParam === 'api-key') {
+      hasUrlSyncIntentRef.current = true;
+      setAccessFilter(accessParam);
+    }
+
+    if (readyParam === '1' || readyParam === 'true') {
+      hasUrlSyncIntentRef.current = true;
+      setReadyNowOnly(true);
+    }
+
+    if (
+      sortParam === 'name' ||
+      sortParam === 'pools' ||
+      sortParam === 'context' ||
+      sortParam === 'speed'
+    ) {
+      hasUrlSyncIntentRef.current = true;
+      setSortKey(sortParam);
+      if (dirParam === 'asc' || dirParam === 'desc') {
+        setSortDir(dirParam);
+      } else {
+        setSortDir(sortParam === 'name' ? 'asc' : 'desc');
+      }
+    }
+
+    if (offlineParam === '1' || offlineParam === 'true') {
+      hasUrlSyncIntentRef.current = true;
+      setShowOffline(true);
+    }
+
     if (modelParam) {
-      const matched = allModels.find((m) => m.model.id === modelParam);
+      const matched = directory.models.find((m) => m.model.id === modelParam);
       if (matched) {
         hasUrlSyncIntentRef.current = true;
         setActiveModelId(matched.model.id);
         setExpandedId(matched.model.id);
+        if (matched.liveAvailable === false) {
+          setShowOffline(true);
+        }
         if (isNicheLlmEntry(matched)) {
           setShowAllModels(true);
         }
@@ -522,13 +595,20 @@ export function BeamSplitModels() {
           setExpandedBrandMore((prev) => ({ ...prev, [bk]: true }));
         }
       } else {
-        const matchedMedia = liveMediaModels.find((m) => m.id === modelParam);
+        const matchedMedia = MEDIA_MODELS.find((m) => m.id === modelParam);
         if (matchedMedia) {
           hasUrlSyncIntentRef.current = true;
           setCategory(matchedMedia.tabGroup);
           setSortKey(null);
           setExpandedId(matchedMedia.id);
           setCodeOpenFor(null);
+          if (
+            !evaluateMediaModelAvailability(matchedMedia, {
+              offlineProviders: offlineProviderSet,
+            }).liveAvailable
+          ) {
+            setShowOffline(true);
+          }
           window.requestAnimationFrame(() => {
             document
               .querySelector<HTMLElement>(`[data-media-row="${CSS.escape(matchedMedia.id)}"]`)
@@ -556,7 +636,14 @@ export function BeamSplitModels() {
     }
 
     urlHydratedRef.current = true;
-  }, [allModels, liveMediaModels, setActiveModelId]);
+  }, [
+    allModels,
+    directory.models,
+    liveMediaModels,
+    offlineProviderSet,
+    setActiveModelId,
+    setZdrOnly,
+  ]);
 
   // Instant cross-component selection when picking a Decision/Multimodal model from Ctrl+K
   React.useEffect(() => {
@@ -581,13 +668,22 @@ export function BeamSplitModels() {
     return () => window.removeEventListener('wireseal:select-model', handleSelectModel);
   }, []);
 
-  // Sync active model & pinned compare models cleanly to URL
+  // Bidirectionally sync `?q=`, `?tab=`, `?zdr=1`, `?access=`, `?ready=1`, `?sort=`, `?offline=1`, `?model=`, `?compare=`
   React.useEffect(() => {
     if (typeof window === 'undefined' || !urlHydratedRef.current) return;
+    const hasFilterOrSearchIntent =
+      searchQuery.trim().length > 0 ||
+      category !== 'all' ||
+      zdrOnly ||
+      accessFilter !== null ||
+      readyNowOnly ||
+      sortKey !== null ||
+      showOffline ||
+      pinnedIds.length > 0;
+
     if (
       !hasUrlSyncIntentRef.current &&
-      pinnedIds.length === 0 &&
-      category !== 'my-access' &&
+      !hasFilterOrSearchIntent &&
       activeModelId === initialActiveModelIdRef.current
     ) {
       return;
@@ -595,20 +691,58 @@ export function BeamSplitModels() {
 
     hasUrlSyncIntentRef.current = true;
     const url = new URL(window.location.href);
-    if (category === 'my-access') {
-      url.searchParams.set('tab', 'my-access');
-    } else if (url.searchParams.get('tab') === 'my-access') {
-      if (category === 'all') {
-        url.searchParams.delete('tab');
-      } else {
-        url.searchParams.set('tab', category);
-      }
+
+    if (category === 'all') {
+      url.searchParams.delete('tab');
+    } else {
+      url.searchParams.set('tab', category);
     }
-    if (activeModelId && category !== 'my-access') {
+
+    const trimmedQuery = searchQuery.trim();
+    if (trimmedQuery.length > 0) {
+      url.searchParams.set('q', trimmedQuery);
+    } else {
+      url.searchParams.delete('q');
+    }
+
+    if (zdrOnly) {
+      url.searchParams.set('zdr', '1');
+    } else {
+      url.searchParams.delete('zdr');
+    }
+
+    if (accessFilter) {
+      url.searchParams.set('access', accessFilter);
+    } else {
+      url.searchParams.delete('access');
+    }
+
+    if (readyNowOnly) {
+      url.searchParams.set('ready', '1');
+    } else {
+      url.searchParams.delete('ready');
+    }
+
+    if (sortKey) {
+      url.searchParams.set('sort', sortKey);
+      url.searchParams.set('dir', sortDir);
+    } else {
+      url.searchParams.delete('sort');
+      url.searchParams.delete('dir');
+    }
+
+    if (showOffline) {
+      url.searchParams.set('offline', '1');
+    } else {
+      url.searchParams.delete('offline');
+    }
+
+    if (activeModelId && category !== 'my-access' && activeModelId !== initialActiveModelIdRef.current) {
       url.searchParams.set('model', activeModelId);
-    } else if (category !== 'my-access') {
+    } else if (category === 'my-access') {
       url.searchParams.delete('model');
     }
+
     if (pinnedIds.length > 0) {
       url.searchParams.set('compare', pinnedIds.join(','));
     } else {
@@ -620,7 +754,18 @@ export function BeamSplitModels() {
     if (nextRelative !== currRelative) {
       window.history.replaceState(null, '', nextRelative);
     }
-  }, [activeModelId, pinnedIds, category]);
+  }, [
+    accessFilter,
+    activeModelId,
+    category,
+    pinnedIds,
+    readyNowOnly,
+    searchQuery,
+    showOffline,
+    sortDir,
+    sortKey,
+    zdrOnly,
+  ]);
 
   const {
     llmQuotaById,
@@ -646,51 +791,102 @@ export function BeamSplitModels() {
   const unlockedTotalCount = unlockedLlmModels.length + unlockedMediaModels.length;
   const isMyAccessView = category === 'my-access';
 
+  const getReadyProvidersForQuota = React.useCallback(
+    (status: ModelQuotaStatus | undefined): ReadonlySet<UpstreamProviderId> | null => {
+      if (!readyNowOnly) return null;
+      if (!status || status.zdrBlocked || status.allOffline) return new Set<UpstreamProviderId>();
+      const set = new Set<UpstreamProviderId>();
+      for (const r of status.routes) {
+        if (r.accessMethod !== 'unconnected' && !r.isOffline) {
+          set.add(r.provider);
+        }
+      }
+      return set;
+    },
+    [readyNowOnly],
+  );
+
+  const sourceLlmModels = showOffline ? directory.models : allModels;
+  const sourceMediaModels = showOffline ? MEDIA_MODELS : liveMediaModels;
+
+  const matchesLlmQuery = React.useCallback((entry: EnrichedModelEntry, q: string): boolean => {
+    if (!q) return true;
+    const maker = formatModelMaker(entry.model).toLowerCase();
+    const ctxLabel = formatContextLength(entry.model.contextLength).toLowerCase();
+    return (
+      entry.model.name.toLowerCase().includes(q) ||
+      entry.model.id.toLowerCase().includes(q) ||
+      entry.model.bestFor.toLowerCase().includes(q) ||
+      maker.includes(q) ||
+      ctxLabel.includes(q) ||
+      entry.model.routes.some(
+        (r) =>
+          r.provider.toLowerCase().includes(q) ||
+          formatProviderShort(r.provider).toLowerCase().includes(q),
+      )
+    );
+  }, []);
+
+  const matchesMediaQuery = React.useCallback((m: WiresealMediaModel, q: string): boolean => {
+    if (!q) return true;
+    return (
+      m.name.toLowerCase().includes(q) ||
+      m.id.toLowerCase().includes(q) ||
+      m.family.toLowerCase().includes(q) ||
+      m.bestFor.toLowerCase().includes(q) ||
+      m.specLabel.toLowerCase().includes(q) ||
+      m.modality.toLowerCase().includes(q) ||
+      m.tabGroup.toLowerCase().includes(q) ||
+      m.endpoint.toLowerCase().includes(q) ||
+      m.routes.some(
+        (r) =>
+          r.provider.toLowerCase().includes(q) ||
+          formatProviderShort(r.provider).toLowerCase().includes(q),
+      )
+    );
+  }, []);
+
   const filteredMediaModels = React.useMemo(() => {
     if (!isMediaTab(category)) return [];
     const q = deferredSearchQuery.trim().toLowerCase();
-    return liveMediaModels.filter((m) => {
-      if (m.tabGroup !== category) return false;
-      if (readyNowOnly && !readyNowModelIdSet.has(m.id)) {
-        return false;
-      }
-      if (
-        zdrOnly &&
-        !m.routes.some(
-          (r) => (r.privacyPolicy ?? PROVIDER_METADATA[r.provider]?.privacyPolicy) === 'zdr',
-        )
-      ) {
-        return false;
-      }
-      if (!matchesAccessFilter(m.routes, accessFilter)) {
-        return false;
-      }
-      if (q) {
-        const hit =
-          m.name.toLowerCase().includes(q) ||
-          m.id.toLowerCase().includes(q) ||
-          m.family.toLowerCase().includes(q) ||
-          m.bestFor.toLowerCase().includes(q) ||
-          m.specLabel.toLowerCase().includes(q) ||
-          m.modality.toLowerCase().includes(q) ||
-          m.endpoint.toLowerCase().includes(q) ||
-          m.routes.some(
-            (r) =>
-              r.provider.toLowerCase().includes(q) ||
-              formatProviderShort(r.provider).toLowerCase().includes(q),
-          );
-        if (!hit) return false;
-      }
-      return true;
-    }).sort((a, b) => a.popularityRank - b.popularityRank);
+    return sourceMediaModels
+      .filter((m) => {
+        if (m.tabGroup !== category) return false;
+        const mediaQuota =
+          mediaQuotaById.get(m.id) ??
+          computeMediaModelQuotaStatus(m, quotaSnapshot, { zdrOnly, nowMs: quotaNowMs });
+        if (readyNowOnly && !readyNowModelIdSet.has(m.id)) {
+          return false;
+        }
+        if (
+          !modelMatchesSingleRouteFilters(m.routes, {
+            accessFilter,
+            zdrOnly,
+            requireLiveRoute: !showOffline,
+            offlineProviders: showOffline ? null : offlineProviderSet,
+            readyProviders: getReadyProvidersForQuota(mediaQuota),
+          })
+        ) {
+          return false;
+        }
+        return matchesMediaQuery(m, q);
+      })
+      .sort((a, b) => a.popularityRank - b.popularityRank);
   }, [
+    accessFilter,
     category,
     deferredSearchQuery,
-    readyNowOnly,
+    getReadyProvidersForQuota,
+    matchesMediaQuery,
+    mediaQuotaById,
+    offlineProviderSet,
+    quotaNowMs,
+    quotaSnapshot,
     readyNowModelIdSet,
+    readyNowOnly,
+    showOffline,
+    sourceMediaModels,
     zdrOnly,
-    accessFilter,
-    liveMediaModels,
   ]);
 
   // Inline cross-tab search across ALL Decision & Multimodal models when searching on LLM/All tabs
@@ -698,45 +894,43 @@ export function BeamSplitModels() {
     if (isMediaTab(category) || category === 'my-access') return [];
     const q = deferredSearchQuery.trim().toLowerCase();
     if (!q) return [];
-    return liveMediaModels.filter((m) => {
-      if (readyNowOnly && !readyNowModelIdSet.has(m.id)) {
-        return false;
-      }
-      if (
-        zdrOnly &&
-        !m.routes.some(
-          (r) => (r.privacyPolicy ?? PROVIDER_METADATA[r.provider]?.privacyPolicy) === 'zdr',
-        )
-      ) {
-        return false;
-      }
-      if (!matchesAccessFilter(m.routes, accessFilter)) {
-        return false;
-      }
-      return (
-        m.name.toLowerCase().includes(q) ||
-        m.id.toLowerCase().includes(q) ||
-        m.family.toLowerCase().includes(q) ||
-        m.bestFor.toLowerCase().includes(q) ||
-        m.specLabel.toLowerCase().includes(q) ||
-        m.modality.toLowerCase().includes(q) ||
-        m.tabGroup.toLowerCase().includes(q) ||
-        m.endpoint.toLowerCase().includes(q) ||
-        m.routes.some(
-          (r) =>
-            r.provider.toLowerCase().includes(q) ||
-            formatProviderShort(r.provider).toLowerCase().includes(q),
-        )
-      );
-    }).sort((a, b) => a.popularityRank - b.popularityRank);
+    return sourceMediaModels
+      .filter((m) => {
+        const mediaQuota =
+          mediaQuotaById.get(m.id) ??
+          computeMediaModelQuotaStatus(m, quotaSnapshot, { zdrOnly, nowMs: quotaNowMs });
+        if (readyNowOnly && !readyNowModelIdSet.has(m.id)) {
+          return false;
+        }
+        if (
+          !modelMatchesSingleRouteFilters(m.routes, {
+            accessFilter,
+            zdrOnly,
+            requireLiveRoute: !showOffline,
+            offlineProviders: showOffline ? null : offlineProviderSet,
+            readyProviders: getReadyProvidersForQuota(mediaQuota),
+          })
+        ) {
+          return false;
+        }
+        return matchesMediaQuery(m, q);
+      })
+      .sort((a, b) => a.popularityRank - b.popularityRank);
   }, [
+    accessFilter,
     category,
     deferredSearchQuery,
-    readyNowOnly,
+    getReadyProvidersForQuota,
+    matchesMediaQuery,
+    mediaQuotaById,
+    offlineProviderSet,
+    quotaNowMs,
+    quotaSnapshot,
     readyNowModelIdSet,
+    readyNowOnly,
+    showOffline,
+    sourceMediaModels,
     zdrOnly,
-    accessFilter,
-    liveMediaModels,
   ]);
 
   const filteredUnlockedLlms = React.useMemo(() => {
@@ -744,48 +938,45 @@ export function BeamSplitModels() {
     const q = deferredSearchQuery.trim().toLowerCase();
     return unlockedLlmModels
       .filter((entry) => {
-        if (zdrOnly) {
-          const zdrStatus =
-            llmQuotaById.get(entry.model.id) ??
-            computeModelQuotaStatus(entry.model, quotaSnapshot, {
-              zdrOnly: true,
-              nowMs: quotaNowMs,
-            });
-          if (!isQuotaStatusUsable(zdrStatus)) {
-            return false;
-          }
-        }
-        if (!matchesAccessFilter(entry.model.routes, accessFilter)) {
+        const zdrStatus =
+          llmQuotaById.get(entry.model.id) ??
+          computeModelQuotaStatus(entry.model, quotaSnapshot, {
+            zdrOnly,
+            nowMs: quotaNowMs,
+          });
+        if (zdrOnly && !isQuotaStatusUsable(zdrStatus)) {
           return false;
         }
-        if (q) {
-          const maker = formatModelMaker(entry.model).toLowerCase();
-          const ctxLabel = formatContextLength(entry.model.contextLength).toLowerCase();
-          const hit =
-            entry.model.name.toLowerCase().includes(q) ||
-            entry.model.id.toLowerCase().includes(q) ||
-            entry.model.bestFor.toLowerCase().includes(q) ||
-            maker.includes(q) ||
-            ctxLabel.includes(q) ||
-            entry.model.routes.some(
-              (r) =>
-                r.provider.toLowerCase().includes(q) ||
-                formatProviderShort(r.provider).toLowerCase().includes(q),
-            );
-          if (!hit) return false;
+        const readyProviders = new Set<UpstreamProviderId>(
+          zdrStatus.routes
+            .filter((r) => r.accessMethod !== 'unconnected' && !r.isOffline)
+            .map((r) => r.provider),
+        );
+        if (
+          !modelMatchesSingleRouteFilters(entry.model.routes, {
+            accessFilter,
+            zdrOnly,
+            requireLiveRoute: true,
+            offlineProviders: offlineProviderSet,
+            readyProviders,
+          })
+        ) {
+          return false;
         }
-        return true;
+        return matchesLlmQuery(entry, q);
       })
       .sort((a, b) => a.model.popularityRank - b.model.popularityRank);
   }, [
-    isMyAccessView,
-    unlockedLlmModels,
-    deferredSearchQuery,
-    zdrOnly,
-    llmQuotaById,
-    quotaSnapshot,
-    quotaNowMs,
     accessFilter,
+    deferredSearchQuery,
+    isMyAccessView,
+    llmQuotaById,
+    matchesLlmQuery,
+    offlineProviderSet,
+    quotaNowMs,
+    quotaSnapshot,
+    unlockedLlmModels,
+    zdrOnly,
   ]);
 
   const filteredUnlockedMedia = React.useMemo(() => {
@@ -793,49 +984,45 @@ export function BeamSplitModels() {
     const q = deferredSearchQuery.trim().toLowerCase();
     return unlockedMediaModels
       .filter((m) => {
-        if (zdrOnly) {
-          const zdrStatus =
-            mediaQuotaById.get(m.id) ??
-            computeMediaModelQuotaStatus(m, quotaSnapshot, {
-              zdrOnly: true,
-              nowMs: quotaNowMs,
-            });
-          if (!isQuotaStatusUsable(zdrStatus)) {
-            return false;
-          }
-        }
-        if (!matchesAccessFilter(m.routes, accessFilter)) {
+        const zdrStatus =
+          mediaQuotaById.get(m.id) ??
+          computeMediaModelQuotaStatus(m, quotaSnapshot, {
+            zdrOnly,
+            nowMs: quotaNowMs,
+          });
+        if (zdrOnly && !isQuotaStatusUsable(zdrStatus)) {
           return false;
         }
-        if (q) {
-          const hit =
-            m.name.toLowerCase().includes(q) ||
-            m.id.toLowerCase().includes(q) ||
-            m.family.toLowerCase().includes(q) ||
-            m.bestFor.toLowerCase().includes(q) ||
-            m.specLabel.toLowerCase().includes(q) ||
-            m.modality.toLowerCase().includes(q) ||
-            m.tabGroup.toLowerCase().includes(q) ||
-            m.endpoint.toLowerCase().includes(q) ||
-            m.routes.some(
-              (r) =>
-                r.provider.toLowerCase().includes(q) ||
-                formatProviderShort(r.provider).toLowerCase().includes(q),
-            );
-          if (!hit) return false;
+        const readyProviders = new Set<UpstreamProviderId>(
+          zdrStatus.routes
+            .filter((r) => r.accessMethod !== 'unconnected' && !r.isOffline)
+            .map((r) => r.provider),
+        );
+        if (
+          !modelMatchesSingleRouteFilters(m.routes, {
+            accessFilter,
+            zdrOnly,
+            requireLiveRoute: true,
+            offlineProviders: offlineProviderSet,
+            readyProviders,
+          })
+        ) {
+          return false;
         }
-        return true;
+        return matchesMediaQuery(m, q);
       })
       .sort((a, b) => a.popularityRank - b.popularityRank);
   }, [
-    isMyAccessView,
-    unlockedMediaModels,
-    deferredSearchQuery,
-    zdrOnly,
-    mediaQuotaById,
-    quotaSnapshot,
-    quotaNowMs,
     accessFilter,
+    deferredSearchQuery,
+    isMyAccessView,
+    matchesMediaQuery,
+    mediaQuotaById,
+    offlineProviderSet,
+    quotaNowMs,
+    quotaSnapshot,
+    unlockedMediaModels,
+    zdrOnly,
   ]);
 
   const myAccessLlmGroups = React.useMemo(
@@ -858,7 +1045,7 @@ export function BeamSplitModels() {
   const filteredModels = React.useMemo(() => {
     if (isMediaTab(category) || category === 'my-access') return [];
     const q = deferredSearchQuery.trim().toLowerCase();
-    return allModels
+    return sourceLlmModels
       .filter((entry) => {
         if (category === 'flagship') {
           if (!entry.model.isFlagship) return false;
@@ -870,56 +1057,122 @@ export function BeamSplitModels() {
           return false;
         }
 
+        const llmQuota =
+          llmQuotaById.get(entry.model.id) ??
+          computeModelQuotaStatus(entry.model, quotaSnapshot, { zdrOnly, nowMs: quotaNowMs });
         if (readyNowOnly && !readyNowModelIdSet.has(entry.model.id)) {
           return false;
         }
 
         if (
-          zdrOnly &&
-          !entry.model.routes.some(
-            (r) => (r.privacyPolicy ?? PROVIDER_METADATA[r.provider]?.privacyPolicy) === 'zdr',
-          )
+          !modelMatchesSingleRouteFilters(entry.model.routes, {
+            accessFilter,
+            zdrOnly,
+            requireLiveRoute: !showOffline,
+            offlineProviders: showOffline ? null : offlineProviderSet,
+            readyProviders: getReadyProvidersForQuota(llmQuota),
+          })
         ) {
           return false;
         }
 
-        if (!matchesAccessFilter(entry.model.routes, accessFilter)) {
-          return false;
-        }
-
-        if (q) {
-          const maker = formatModelMaker(entry.model).toLowerCase();
-          const ctxLabel = formatContextLength(entry.model.contextLength).toLowerCase();
-          const hit =
-            entry.model.name.toLowerCase().includes(q) ||
-            entry.model.id.toLowerCase().includes(q) ||
-            entry.model.bestFor.toLowerCase().includes(q) ||
-            maker.includes(q) ||
-            ctxLabel.includes(q) ||
-            entry.model.routes.some(
-              (r) =>
-                r.provider.toLowerCase().includes(q) ||
-                formatProviderShort(r.provider).toLowerCase().includes(q),
-            );
-          if (!hit) return false;
-        }
-        return true;
+        return matchesLlmQuery(entry, q);
       })
       .sort((a, b) => a.model.popularityRank - b.model.popularityRank);
   }, [
-    allModels,
+    accessFilter,
     category,
     deferredSearchQuery,
-    readyNowOnly,
+    getReadyProvidersForQuota,
+    llmQuotaById,
+    matchesLlmQuery,
+    offlineProviderSet,
+    quotaNowMs,
+    quotaSnapshot,
     readyNowModelIdSet,
+    readyNowOnly,
+    showOffline,
+    sourceLlmModels,
     zdrOnly,
-    accessFilter,
   ]);
+
+  const hiddenOfflineSearchCount = React.useMemo(() => {
+    if (showOffline || isMyAccessView) return 0;
+    const q = deferredSearchQuery.trim().toLowerCase();
+    if (!q) return 0;
+
+    let hidden = 0;
+    if (!isMediaTab(category)) {
+      for (const entry of offlineLlmModels) {
+        if (category === 'flagship' && !entry.model.isFlagship) continue;
+        if (category === 'subagent' && !entry.model.isSubagent) continue;
+        if (category === 'vision' && entry.model.category !== 'vision' && !entry.model.supportsVision) {
+          continue;
+        }
+        if (
+          category !== 'all' &&
+          category !== 'flagship' &&
+          category !== 'subagent' &&
+          category !== 'vision' &&
+          entry.model.category !== category
+        ) {
+          continue;
+        }
+        if (
+          !modelMatchesSingleRouteFilters(entry.model.routes, {
+            accessFilter,
+            zdrOnly,
+            requireLiveRoute: false,
+          })
+        ) {
+          continue;
+        }
+        if (matchesLlmQuery(entry, q)) hidden += 1;
+      }
+    }
+
+    for (const media of offlineMediaModels) {
+      if (isMediaTab(category) && media.tabGroup !== category) continue;
+      if (
+        !modelMatchesSingleRouteFilters(media.routes, {
+          accessFilter,
+          zdrOnly,
+          requireLiveRoute: false,
+        })
+      ) {
+        continue;
+      }
+      if (matchesMediaQuery(media, q)) hidden += 1;
+    }
+
+    return hidden;
+  }, [
+    accessFilter,
+    category,
+    deferredSearchQuery,
+    isMyAccessView,
+    matchesLlmQuery,
+    matchesMediaQuery,
+    offlineLlmModels,
+    offlineMediaModels,
+    showOffline,
+    zdrOnly,
+  ]);
+
+  const isNoSignupZdrZeroMatch =
+    accessFilter === 'no-signup' &&
+    zdrOnly &&
+    (isMyAccessView
+      ? filteredUnlockedLlms.length === 0 && filteredUnlockedMedia.length === 0
+      : activeMediaView
+        ? filteredMediaModels.length === 0
+        : filteredModels.length === 0 && inlineMediaMatches.length === 0);
 
   const isDefaultUnfilteredView =
     category === 'all' &&
     !readyNowOnly &&
     !zdrOnly &&
+    !showOffline &&
     accessFilter === null &&
     deferredSearchQuery.trim() === '';
   const isSortedFlatView = sortKey !== null;
@@ -1309,15 +1562,13 @@ export function BeamSplitModels() {
       isCodeOpen && neverStopEnabled
         ? getNeverStopChainForModel(model.id, { zdrOnly }).slice(1)
         : [];
-    const snippetModelId = neverStopEnabled
-      ? zdrOnly
-        ? `${model.id}:never-stop:zdr`
-        : `${model.id}:never-stop`
-      : model.id;
+    const baseSnippetSlug = neverStopEnabled ? `${model.id}:never-stop` : model.id;
+    const snippetModelId = applyZdrSlug(baseSnippetSlug, zdrOnly);
+    const copiedSlug = applyZdrSlug(model.id, zdrOnly);
     const slugCopied = copiedKey === `slug:${model.id}`;
     const codeCopied = copiedKey === `code:${model.id}`;
     const snippet = isCodeOpen
-      ? buildUniversalSnippet(snippetModelId, codeLang, baseUrl, displayKey, neverStopPeers)
+      ? buildUniversalSnippet(baseSnippetSlug, codeLang, baseUrl, displayKey, neverStopPeers, zdrOnly)
       : '';
 
     return (
@@ -1626,7 +1877,7 @@ export function BeamSplitModels() {
                               : !entry.liveAvailable
                                 ? t.home.upstreamOffline
                                 : entry.verificationState === 'challenge-verified'
-                                  ? t.home.exactOriginalWeights
+                                  ? ui.challengeVerifiedSigned
                                   : entry.verificationState === 'traffic-observed'
                                     ? ui.trafficObservedSigned
                                     : ui.catalogLiveSigned}
@@ -1723,7 +1974,7 @@ export function BeamSplitModels() {
                     <button
                       type="button"
                       dir="ltr"
-                      onClick={() => copyText(model.id, `slug:${model.id}`)}
+                      onClick={() => copyText(copiedSlug, `slug:${model.id}`)}
                       className={cn(
                         'inline-flex max-w-full cursor-pointer items-center gap-1.5 pt-0.5 font-mono hover:underline underline-offset-4 instrument-press',
                         slugCopied
@@ -1732,7 +1983,7 @@ export function BeamSplitModels() {
                       )}
                     >
                       <span className="truncate">
-                        {slugCopied ? t.home.copiedModelId : model.id}
+                        {slugCopied ? t.home.copiedModelId : copiedSlug}
                       </span>
                       {slugCopied ? (
                         <Check className="size-3 shrink-0" />
@@ -1905,7 +2156,7 @@ export function BeamSplitModels() {
 
                         <AnimatePresence mode="wait" initial={false}>
                           <motion.pre
-                            key={`${codeLang}:${neverStopEnabled ? 'ns' : 'std'}`}
+                            key={`${codeLang}:${snippetModelId}`}
                             initial={
                               reduceMotion
                                 ? { opacity: 0 }
@@ -1951,6 +2202,7 @@ export function BeamSplitModels() {
   };
 
   const totalCatalogCount = allModels.length + liveMediaModels.length;
+  const fullCatalogTotalCount = directory.models.length + MEDIA_MODELS.length;
   const heroModelCount = isMyAccessView
     ? filteredUnlockedLlms.length + filteredUnlockedMedia.length
     : activeMediaView
@@ -1978,6 +2230,9 @@ export function BeamSplitModels() {
     const { rest } = splitBrandPrefix(media.name);
     const displayName = showBrandIcon ? media.name : rest;
     const brandKey = getModelBrandKey(media.id);
+    const mediaAvailability = evaluateMediaModelAvailability(media, {
+      offlineProviders: offlineProviderSet,
+    });
     const liveMediaRoutes =
       offlineProviderSet.size > 0
         ? media.routes.filter((r) => !offlineProviderSet.has(r.provider))
@@ -1987,7 +2242,8 @@ export function BeamSplitModels() {
       ...new Set(effectiveMediaRoutes.map((r) => formatProviderShort(r.provider))),
     ];
     const mediaQuotaLabel = formatModelQuotaBadge(mediaQuota, quotaLabels, { compact: true });
-    const snippet = showCode ? buildMediaSnippet(media, codeLang, baseUrl, displayKey) : '';
+    const copiedMediaSlug = applyZdrSlug(media.id, zdrOnly);
+    const snippet = showCode ? buildMediaSnippet(media, codeLang, baseUrl, displayKey, zdrOnly) : '';
 
     return (
       <div
@@ -2058,6 +2314,11 @@ export function BeamSplitModels() {
                 >
                   {media.bestFor}
                 </span>
+                {!mediaAvailability.liveAvailable && (
+                  <span className="w-fit shrink-0 font-mono text-[10px] text-failed">
+                    {t.common.offline}
+                  </span>
+                )}
               </span>
             </span>
 
@@ -2264,10 +2525,10 @@ export function BeamSplitModels() {
                     <button
                       type="button"
                       dir="ltr"
-                      onClick={() => copyText(media.id, `id:${media.id}`)}
+                      onClick={() => copyText(copiedMediaSlug, `id:${media.id}`)}
                       className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-muted-foreground hover:text-foreground instrument-press"
                     >
-                      <span>{copiedKey === `id:${media.id}` ? t.home.copiedModelId : media.id}</span>
+                      <span>{copiedKey === `id:${media.id}` ? t.home.copiedModelId : copiedMediaSlug}</span>
                       {copiedKey === `id:${media.id}` ? (
                         <Check className="size-3 text-verified" />
                       ) : (
@@ -2390,7 +2651,7 @@ export function BeamSplitModels() {
 
                         <AnimatePresence mode="wait" initial={false}>
                           <motion.pre
-                            key={codeLang}
+                            key={`${codeLang}:${copiedMediaSlug}`}
                             initial={
                               reduceMotion
                                 ? { opacity: 0 }
@@ -2436,25 +2697,27 @@ export function BeamSplitModels() {
 
   return (
     <>
-      <div className="mx-auto w-full max-w-[1360px] px-5 py-6 pb-16 sm:px-8 lg:px-10">
+      <div className="mx-auto w-full max-w-[1360px] px-4 py-6 pb-16 sm:px-8 lg:px-10">
         {/* A3 Precision Strip Hero — Pure Obsidian/Porcelain GPU WebGL Silk Ribbon */}
         <section
           aria-label="Wireseal catalog overview"
           className="relative mb-7 overflow-hidden rounded-2xl border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
         >
           <OpticalSilkCanvas seed={heroSeed} className="absolute inset-0 block h-full w-full" />
-          <div className="relative z-10 flex flex-wrap items-center justify-between gap-5 px-6 py-5">
-            <div>
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-4 px-4 py-4 sm:gap-5 sm:px-6 sm:py-5">
+            <div className="min-w-0">
               <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[28px]">
                 {t.home.title}
               </h1>
-              <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
-                <span className="flex items-baseline gap-1.5">
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:gap-x-5">
+                <span className="flex items-baseline gap-1.5" data-hero-model-count="true">
                   <AnimatedNumber
                     value={heroModelCount}
                     className="font-mono font-semibold text-foreground tabular-nums"
                   />
-                  <span className="text-muted-foreground">{t.nav.models}</span>
+                  <span className="text-muted-foreground">
+                    {heroModelCount === 1 ? ui.modelSingular : ui.modelPlural}
+                  </span>
                 </span>
                 <span className="flex items-baseline gap-1.5">
                   <span className="font-mono font-semibold text-foreground tabular-nums">
@@ -2467,9 +2730,35 @@ export function BeamSplitModels() {
                   <span className="text-muted-foreground">{t.home.verifiedReplies}</span>
                 </span>
               </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                <span data-catalog-scope-summary="true">
+                  {ui.catalogScopeLabel(
+                    fullCatalogTotalCount,
+                    directory.models.length,
+                    MEDIA_MODELS.length,
+                  )}
+                  {!isDefaultUnfilteredView && ` · ${ui.matchingCountLabel(heroModelCount)}`}
+                </span>
+                {liveFetchedAt && (
+                  <span dir="ltr" className="font-mono text-[10.5px] tabular-nums">
+                    · {ui.lastCheckedPrefix} {formatCheckedUtcTimestamp(liveFetchedAt)}
+                  </span>
+                )}
+                {liveError && (
+                  <button
+                    type="button"
+                    onClick={retryLiveFeed}
+                    disabled={isLiveLoading}
+                    className="inline-flex cursor-pointer items-center gap-1 font-medium text-degraded underline underline-offset-4 hover:text-foreground"
+                  >
+                    <RefreshCw className={cn('size-3', isLiveLoading && 'animate-spin')} />
+                    <span>{ui.retryFeedBtn}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
               <button
                 type="button"
                 data-hero-chain="true"
@@ -2492,14 +2781,15 @@ export function BeamSplitModels() {
 
         {/* Borderless Flush Category Baseline + Access-Method & ZDR Filter Bar */}
         <div className="mb-7 space-y-3">
-          <div className="border-b border-border">
+          <div className="min-w-0 max-w-full overflow-hidden border-b border-border">
             <LayoutGroup id="catalog-filter-underline">
-              <div className="relative min-w-0 max-w-full">
+              <div className="relative min-w-0 max-w-full overflow-hidden">
                 <div
                   role="tablist"
+                  tabIndex={0}
                   aria-label="Filter models by category"
                   onKeyDown={handleTabListKeyDown}
-                  className="no-scrollbar flex max-w-full items-center gap-5 overflow-x-auto overflow-y-hidden pr-8 md:pr-0"
+                  className="no-scrollbar flex max-w-full items-center gap-4 overflow-x-auto overflow-y-hidden pr-8 sm:gap-5 md:pr-0"
                 >
                   {LLM_CATEGORIES.map((cat) => {
                     const active = category === cat.id;
@@ -2734,6 +3024,40 @@ export function BeamSplitModels() {
               )}
             </div>
           </div>
+
+          {hiddenOfflineSearchCount > 0 && (
+            <div
+              data-hidden-offline-banner="true"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-degraded-border bg-degraded-bg/40 px-3.5 py-2 text-xs text-secondary-foreground"
+            >
+              <span className="flex items-center gap-2">
+                <AlertTriangle className="size-3.5 shrink-0 text-degraded" aria-hidden="true" />
+                <span>{ui.hiddenOfflineSearchBanner(hiddenOfflineSearchCount)}</span>
+              </span>
+              <button
+                type="button"
+                data-show-offline-btn="true"
+                onClick={() => setShowOffline(true)}
+                className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified"
+              >
+                {ui.showOfflineModelsBtn}
+              </button>
+            </div>
+          )}
+
+          {showOffline && !isMyAccessView && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3.5 py-2 text-xs text-muted-foreground">
+              <span>{ui.showingOfflineNotice}</span>
+              <button
+                type="button"
+                data-hide-offline-btn="true"
+                onClick={() => setShowOffline(false)}
+                className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified"
+              >
+                {ui.hideOfflineModelsBtn}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Main Catalog View Swap (My Access vs Media tabs vs LLM tabs) */}
@@ -2844,21 +3168,54 @@ export function BeamSplitModels() {
               </div>
 
               {filteredUnlockedLlms.length === 0 && filteredUnlockedMedia.length === 0 ? (
-                <div className="py-16 text-center text-xs text-muted-foreground">
-                  <p>{t.home.noModels}</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReadyNowOnly(false);
-                      setZdrOnly(false);
-                      setAccessFilter(null);
-                      setSearchQuery('');
-                    }}
-                    className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
+                isNoSignupZdrZeroMatch ? (
+                  <div
+                    data-no-signup-zdr-empty="true"
+                    className="mx-auto max-w-xl rounded-2xl border border-border bg-surface px-5 py-10 text-center text-xs"
                   >
-                    {t.home.resetFilters}
-                  </button>
-                </div>
+                    <ShieldCheck className="mx-auto mb-3 size-5 text-verified" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold text-foreground">
+                      {ui.noSignupZdrEmptyTitle}
+                    </h2>
+                    <p className="mt-2 leading-relaxed text-muted-foreground">
+                      {ui.noSignupZdrEmptyBody}
+                    </p>
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                      <button
+                        type="button"
+                        data-relax-no-signup="true"
+                        onClick={() => setAccessFilter(null)}
+                        className="cursor-pointer rounded-full bg-primary px-4 py-1.5 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                      >
+                        {ui.relaxNoSignupBtn}
+                      </button>
+                      <button
+                        type="button"
+                        data-turn-off-zdr="true"
+                        onClick={() => setZdrOnly(false)}
+                        className="cursor-pointer rounded-full border border-border-strong px-4 py-1.5 font-medium text-foreground hover:bg-surface-hover instrument-press"
+                      >
+                        {ui.turnOffZdrBtn}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-16 text-center text-xs text-muted-foreground">
+                    <p>{t.home.noModels}</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReadyNowOnly(false);
+                        setZdrOnly(false);
+                        setAccessFilter(null);
+                        setSearchQuery('');
+                      }}
+                      className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
+                    >
+                      {t.home.resetFilters}
+                    </button>
+                  </div>
+                )
               ) : (
                 <div className="space-y-10">
                   {myAccessLlmGroups.length > 0 && (
@@ -3065,22 +3422,56 @@ export function BeamSplitModels() {
           )
         ) : activeMediaView ? (
           filteredMediaModels.length === 0 ? (
-            <div className="py-16 text-center text-xs text-muted-foreground">
-              <p>{t.home.noModels}</p>
-              <button
-                type="button"
-                onClick={() => {
-                  setCategory('all');
-                  setReadyNowOnly(false);
-                  setZdrOnly(false);
-                  setAccessFilter(null);
-                  setSearchQuery('');
-                }}
-                className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
+            isNoSignupZdrZeroMatch ? (
+              <div
+                data-no-signup-zdr-empty="true"
+                className="mx-auto max-w-xl rounded-2xl border border-border bg-surface px-5 py-10 text-center text-xs"
               >
-                {t.home.resetFilters}
-              </button>
-            </div>
+                <ShieldCheck className="mx-auto mb-3 size-5 text-verified" aria-hidden="true" />
+                <h2 className="text-sm font-semibold text-foreground">
+                  {ui.noSignupZdrEmptyTitle}
+                </h2>
+                <p className="mt-2 leading-relaxed text-muted-foreground">
+                  {ui.noSignupZdrEmptyBody}
+                </p>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    data-relax-no-signup="true"
+                    onClick={() => setAccessFilter(null)}
+                    className="cursor-pointer rounded-full bg-primary px-4 py-1.5 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                  >
+                    {ui.relaxNoSignupBtn}
+                  </button>
+                  <button
+                    type="button"
+                    data-turn-off-zdr="true"
+                    onClick={() => setZdrOnly(false)}
+                    className="cursor-pointer rounded-full border border-border-strong px-4 py-1.5 font-medium text-foreground hover:bg-surface-hover instrument-press"
+                  >
+                    {ui.turnOffZdrBtn}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="py-16 text-center text-xs text-muted-foreground">
+                <p>{t.home.noModels}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategory('all');
+                    setReadyNowOnly(false);
+                    setZdrOnly(false);
+                    setAccessFilter(null);
+                    setSearchQuery('');
+                    setShowOffline(false);
+                  }}
+                  className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
+                >
+                  {t.home.resetFilters}
+                </button>
+              </div>
+            )
           ) : (
             <div className="space-y-9">
               {mediaBrandGroups.map((group, groupIdx) => {
@@ -3259,23 +3650,57 @@ export function BeamSplitModels() {
 
         {/* Sorted Flat Leaderboard OR Brand-Grouped Precision Rows + 3C Inline Ledger */}
         {visibleModels.length === 0 && inlineMediaMatches.length === 0 ? (
-          <div className="py-16 text-center text-xs text-muted-foreground">
-            <p>{t.home.noModels}</p>
-            <button
-              type="button"
-              onClick={() => {
-                setCategory('all');
-                setReadyNowOnly(false);
-                setZdrOnly(false);
-                setAccessFilter(null);
-                setSearchQuery('');
-                setSortKey(null);
-              }}
-              className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
+          isNoSignupZdrZeroMatch ? (
+            <div
+              data-no-signup-zdr-empty="true"
+              className="mx-auto max-w-xl rounded-2xl border border-border bg-surface px-5 py-10 text-center text-xs"
             >
-              {t.home.resetFilters}
-            </button>
-          </div>
+              <ShieldCheck className="mx-auto mb-3 size-5 text-verified" aria-hidden="true" />
+              <h2 className="text-sm font-semibold text-foreground">
+                {ui.noSignupZdrEmptyTitle}
+              </h2>
+              <p className="mt-2 leading-relaxed text-muted-foreground">
+                {ui.noSignupZdrEmptyBody}
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  data-relax-no-signup="true"
+                  onClick={() => setAccessFilter(null)}
+                  className="cursor-pointer rounded-full bg-primary px-4 py-1.5 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                >
+                  {ui.relaxNoSignupBtn}
+                </button>
+                <button
+                  type="button"
+                  data-turn-off-zdr="true"
+                  onClick={() => setZdrOnly(false)}
+                  className="cursor-pointer rounded-full border border-border-strong px-4 py-1.5 font-medium text-foreground hover:bg-surface-hover instrument-press"
+                >
+                  {ui.turnOffZdrBtn}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="py-16 text-center text-xs text-muted-foreground">
+              <p>{t.home.noModels}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setCategory('all');
+                  setReadyNowOnly(false);
+                  setZdrOnly(false);
+                  setAccessFilter(null);
+                  setSearchQuery('');
+                  setSortKey(null);
+                  setShowOffline(false);
+                }}
+                className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
+              >
+                {t.home.resetFilters}
+              </button>
+            </div>
+          )
         ) : isSortedFlatView ? (
           <div key={`sorted-${sortKey}-${sortDir}`} role="list" className="border-t border-border/60">
             {sortedFlatModels.map((entry) => renderModelRow(entry, true))}

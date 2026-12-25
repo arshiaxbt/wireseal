@@ -14,6 +14,7 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
+import type { ModelHealthEntry } from '@wireseal/shared';
 import {
   ALL_MODELS,
   getModelById,
@@ -21,6 +22,7 @@ import {
   PROVIDER_METADATA,
   SEMANTIC_ALIASES,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
+  type UpstreamProviderId,
   type WiresealModel,
 } from '@wireseal/shared/models';
 import {
@@ -36,15 +38,30 @@ import {
   resolveModelFromSlugSegments,
   type ResolvedCatalogModel,
 } from '@/lib/model-slugs';
-import { getWiresealDirectoryData, type EnrichedModelEntry } from '@/lib/wireseal-data';
-import { readRuntimeEnvVar } from '@/lib/runtime-env';
+import {
+  evaluateLlmModelAvailability,
+  evaluateMediaModelAvailability,
+  type LiveModelAvailability,
+  type OfferAvailabilitySchemaUrl,
+} from '@/lib/live-availability';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
+import { getCloudflareEnv } from '@/lib/runtime-env';
+import {
+  KV_CATALOG_LIVE_KEY,
+  KV_MODELS_HEALTH_KEY,
+  KV_PROVIDER_OUTAGES_KEY,
+  parseActiveProviderOutages,
+  parseCatalogLiveFallback,
+  parseModelsHealthSnapshot,
+} from '@/lib/wireseal-data';
 import { formatContextLength, formatModalitiesLabel, formatPrivacyPolicyBadge, getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 import { formatProviderShort, getModelDirectOAuthStart } from '@/lib/catalog-utils';
 import { BRAND_META, BrandIcon, getModelBrandKey } from '@/components/brand-icon';
 import { CopyButton } from '@/components/copy-button';
 import { ModelDetailSnippets } from '@/components/model-detail-snippets';
+import { ModelLiveAvailability } from '@/components/model-live-availability';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 300;
 
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
 const PRODUCTION_API_URL = 'https://api.wireseal.dev';
@@ -178,7 +195,7 @@ export async function generateMetadata({ params }: ModelPageProps): Promise<Meta
       description,
       images: [
         {
-          url: '/og-image.png',
+          url: OG_IMAGE_URL,
           width: 1200,
           height: 630,
           alt: `${resolved.model.name} on Wireseal — Verified Free AI API Access`,
@@ -191,7 +208,7 @@ export async function generateMetadata({ params }: ModelPageProps): Promise<Meta
       creator: '@Wireseal',
       title: fullTitle,
       description,
-      images: ['/og-image.png'],
+      images: [OG_IMAGE_URL],
     },
   };
 }
@@ -237,7 +254,7 @@ function buildModelFaqs(
     return [
       {
         question: `How do I use ${model.name} (${model.id}) free without a credit card via Wireseal?`,
-        answer: `Create a wsl_live_ key at /keys using ${accessSummary}. Then point any OpenAI SDK, Anthropic SDK, Claude Code, Cursor, or cURL client to ${apiBaseUrl}/v1 with model "${model.id}". Wireseal enforces 100% Zero-Operator-AI-Spend and 0% BYOK markup forever.`,
+        answer: `Create a wsl_live_ key at /keys using ${accessSummary}. Then point any OpenAI SDK, Anthropic SDK, Claude Code, Cursor, or cURL client to ${apiBaseUrl}/v1 with model "${model.id}". As of Dec 2026, Wireseal enforces 100% Zero-Operator-AI-Spend and 0% BYOK markup (with advance notice before any policy change).`,
       },
       {
         question: `What are ${model.name}'s specifications, context window, and upstream provider limits?`,
@@ -270,7 +287,7 @@ function buildModelFaqs(
   return [
     {
       question: `How do I use ${model.name} (${model.id}) free without a credit card via Wireseal?`,
-      answer: `Issue a free wsl_live_ key at /keys with ${accessSummary}, then send authenticated POST requests to ${apiBaseUrl}${model.endpoint} with model "${model.id}". Wireseal charges $0 platform fees and 0% BYOK markup forever.`,
+      answer: `Issue a free wsl_live_ key at /keys with ${accessSummary}, then send authenticated POST requests to ${apiBaseUrl}${model.endpoint} with model "${model.id}". As of Dec 2026, Wireseal charges $0 platform fees and 0% BYOK markup (with advance notice before any policy change).`,
     },
     {
       question: `What are ${model.name}'s specifications, capabilities, and free provider limits?`,
@@ -289,6 +306,7 @@ function buildModelJsonLd(
   apiBaseUrl: string,
   canonicalPath: string,
   faqs: readonly FaqItem[],
+  offerAvailability: OfferAvailabilitySchemaUrl,
 ): string {
   const pageUrl = `${appUrl}${canonicalPath}`;
   const endpoint = resolved.kind === 'llm' ? '/v1/chat/completions' : resolved.model.endpoint;
@@ -371,7 +389,7 @@ function buildModelJsonLd(
           '@type': 'Offer',
           price: '0',
           priceCurrency: 'USD',
-          availability: 'https://schema.org/InStock',
+          availability: offerAvailability,
         },
         publisher: {
           '@id': `${appUrl}/#organization`,
@@ -488,17 +506,14 @@ function getRelatedMediaModels(current: WiresealMediaModel): readonly WiresealMe
   return picked;
 }
 
-function formatVerificationBadge(entry: EnrichedModelEntry | undefined): {
+function formatVerificationBadge(availability: LiveModelAvailability): {
   readonly label: string;
   readonly isLive: boolean;
 } {
-  if (!entry) {
-    return { label: 'Catalog Live', isLive: true };
-  }
-  if (entry.healthState === 'pruned' || !entry.liveAvailable) {
+  if (!availability.liveAvailable) {
     return { label: 'Pruned / Offline', isLive: false };
   }
-  switch (entry.verificationState) {
+  switch (availability.verificationState) {
     case 'challenge-verified':
       return { label: 'Challenge Verified', isLive: true };
     case 'traffic-observed':
@@ -506,7 +521,7 @@ function formatVerificationBadge(entry: EnrichedModelEntry | undefined): {
     case 'catalog-live':
       return { label: 'Catalog Live', isLive: true };
     default:
-      return { label: 'Monitoring', isLive: entry.liveAvailable };
+      return { label: 'Monitoring', isLive: availability.liveAvailable };
   }
 }
 
@@ -530,6 +545,43 @@ async function resolveWithTimeout<T>(
   }
 }
 
+async function readSafeKvLiveSnapshot(modelId: string): Promise<{
+  readonly hasSnapshot: boolean;
+  readonly offlineProviders: ReadonlySet<UpstreamProviderId>;
+  readonly modelHealth: ModelHealthEntry | null;
+}> {
+  try {
+    const cfEnv = await resolveWithTimeout(getCloudflareEnv(), 250, null);
+    const kv = cfEnv?.GATEWAY_KV;
+    if (!kv) {
+      return { hasSnapshot: false, offlineProviders: new Set(), modelHealth: null };
+    }
+    const [rawCatalog, rawOutages, rawHealth] = await resolveWithTimeout(
+      Promise.all([
+        kv.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null),
+        kv.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null),
+        kv.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null),
+      ]),
+      300,
+      [null, null, null] as [string | null, string | null, string | null],
+    );
+    const catalog = parseCatalogLiveFallback(rawCatalog);
+    const outages = parseActiveProviderOutages(rawOutages);
+    const health = parseModelsHealthSnapshot(rawHealth);
+    const offlineProviders = new Set<UpstreamProviderId>([
+      ...(catalog?.offlineProviders ?? []),
+      ...outages,
+    ]);
+    return {
+      hasSnapshot: Boolean(catalog || outages.size > 0 || health),
+      offlineProviders,
+      modelHealth: health?.models?.[modelId] ?? null,
+    };
+  } catch {
+    return { hasSnapshot: false, offlineProviders: new Set(), modelHealth: null };
+  }
+}
+
 export default async function ModelDetailPage({ params }: ModelPageProps) {
   const { slug } = await params;
   const resolved = resolveModelFromSlugSegments(slug);
@@ -543,32 +595,32 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
     permanentRedirect(canonicalPath);
   }
 
-  const [runtimeAppUrl, runtimeApiBase, directory] = await Promise.all([
-    resolveWithTimeout(readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'), 1500, undefined),
-    resolveWithTimeout(readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'), 1500, undefined),
-    resolved.kind === 'llm'
-      ? resolveWithTimeout(getWiresealDirectoryData(), 2500, null)
-      : Promise.resolve(null),
-  ]);
+  const snapshot = await readSafeKvLiveSnapshot(resolved.model.id);
 
-  const rawAppUrl = (runtimeAppUrl || getPublicAppUrl()).replace(/\/+$/, '');
-  const rawApiBase = (runtimeApiBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
+  const rawAppUrl = getPublicAppUrl().replace(/\/+$/, '');
+  const rawApiBase = getPublicApiBaseUrl().replace(/\/+$/, '');
   const jsonLdAppUrl = rawAppUrl.includes('.workers.dev') ? PRODUCTION_APP_URL : rawAppUrl;
   const jsonLdApiUrl = rawApiBase.includes('.workers.dev') ? PRODUCTION_API_URL : rawApiBase;
 
   const { model } = resolved;
   const brandKey = getModelBrandKey(model.id);
   const brandMeta = BRAND_META[brandKey] ?? BRAND_META.openrouter;
+  const liveAvailability =
+    resolved.kind === 'llm'
+      ? evaluateLlmModelAvailability(resolved.model, {
+          offlineProviders: snapshot.offlineProviders,
+          modelHealth: snapshot.modelHealth,
+        })
+      : evaluateMediaModelAvailability(resolved.model, {
+          offlineProviders: snapshot.offlineProviders,
+          modelHealth: snapshot.modelHealth,
+        });
   const hasZdrRoute = model.routes.some((r) => r.privacyPolicy === 'zdr');
   const modelPrivacyInfo = formatPrivacyPolicyBadge(model.privacyPolicy);
   const uniqueProviderCount = new Set(model.routes.map((r) => r.provider)).size;
   const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
 
-  const liveEntry =
-    resolved.kind === 'llm'
-      ? directory?.models.find((entry) => entry.model.id === model.id)
-      : undefined;
-  const statusInfo = formatVerificationBadge(liveEntry);
+  const statusInfo = formatVerificationBadge(liveAvailability);
 
   const neverStopChainIds =
     resolved.kind === 'llm' ? getNeverStopChainForModel(model.id) : [];
@@ -598,7 +650,14 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
     : [];
 
   const faqs = buildModelFaqs(resolved, jsonLdApiUrl, neverStopChainIds);
-  const jsonLd = buildModelJsonLd(resolved, jsonLdAppUrl, jsonLdApiUrl, canonicalPath, faqs);
+  const jsonLd = buildModelJsonLd(
+    resolved,
+    jsonLdAppUrl,
+    jsonLdApiUrl,
+    canonicalPath,
+    faqs,
+    liveAvailability.offerAvailability,
+  );
 
   const relatedLlms = resolved.kind === 'llm' ? getRelatedLlmModels(resolved.model) : [];
   const relatedMedia = resolved.kind === 'media' ? getRelatedMediaModels(resolved.model) : [];
@@ -631,17 +690,9 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
             detail: `Reasoning ${resolved.model.scores.reasoning} · Code ${resolved.model.scores.coding}`,
           },
           {
-            label: '24h Telemetry / Trust',
-            value:
-              liveEntry?.trustScore != null
-                ? `${liveEntry.trustScore.total}/100 Trust`
-                : liveEntry?.passive.p50TtftMs != null
-                  ? `${Math.round(liveEntry.passive.p50TtftMs)}ms p50 TTFT`
-                  : 'Ed25519 Sealed',
-            detail:
-              liveEntry?.passive.p50TtftMs != null && liveEntry?.trustScore != null
-                ? `${Math.round(liveEntry.passive.p50TtftMs)}ms p50 TTFT`
-                : `${statusInfo.label} · C2SP Merkle`,
+            label: 'Verification & Receipt',
+            value: liveAvailability.liveAvailable ? 'Ed25519 Sealed' : 'Offline / Pruned',
+            detail: `${statusInfo.label} · C2SP Merkle`,
             accent: statusInfo.isLive ? 'verified' : 'muted',
           },
           {
@@ -809,14 +860,14 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                   {model.id}
                 </code>
                 <CopyButton value={model.id} label="Copy" copiedLabel="Copied" />
-                {resolved.kind === 'llm' && (
+                {snapshot.hasSnapshot && (
                   <>
                     <span className="text-border-strong">·</span>
                     <span
                       className={
                         statusInfo.isLive
                           ? 'inline-flex items-center gap-1.5 font-medium text-verified'
-                          : 'inline-flex items-center gap-1.5 font-medium text-degraded'
+                          : 'inline-flex items-center gap-1.5 font-medium text-failed'
                       }
                     >
                       <span
@@ -824,7 +875,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                         className={
                           statusInfo.isLive
                             ? 'size-1.5 rounded-full bg-verified'
-                            : 'size-1.5 rounded-full bg-degraded'
+                            : 'size-1.5 rounded-full bg-failed'
                         }
                       />
                       {statusInfo.label}
@@ -886,6 +937,13 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
         </div>
       </header>
 
+      {/* Live Availability Panel (Client-fetched with UTC timestamp, Retry & error fallback) */}
+      <ModelLiveAvailability
+        modelId={model.id}
+        kind={resolved.kind}
+        initialAvailability={snapshot.hasSnapshot ? liveAvailability : null}
+      />
+
       {/* Key Specs Strip — Hairline Architectural Ledger (Zero Gray Cards) */}
       <section aria-label="Model specifications">
         <dl className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
@@ -903,12 +961,12 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                 }
               >
                 {spec.value}
+                {spec.detail && (
+                  <span className="mt-0.5 block line-clamp-2 font-sans text-[11px] font-normal leading-snug text-muted-foreground">
+                    {spec.detail}
+                  </span>
+                )}
               </dd>
-              {spec.detail && (
-                <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
-                  {spec.detail}
-                </p>
-              )}
             </div>
           ))}
         </dl>
@@ -942,7 +1000,12 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
           </span>
         </div>
 
-        <div className="overflow-x-auto border-y border-border">
+        <div
+          className="overflow-x-auto border-y border-border"
+          tabIndex={0}
+          role="region"
+          aria-label="Zero-card upstream routes table"
+        >
           <table className="w-full min-w-[760px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[11px] text-muted-foreground">

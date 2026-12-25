@@ -20,7 +20,7 @@ import {
 import { PROVIDER_METADATA, type UpstreamProviderId } from '@wireseal/shared/models';
 import type { KeysUiStrings } from '../keys-console-locales/types';
 import { BrandIcon, getModelBrandKey } from '../brand-icon';
-import { ProviderMark } from './provider-badges';
+import { CoArenaDataLicensingNotice, PrivacyPolicyPill, ProviderMark } from './provider-badges';
 import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -304,6 +304,9 @@ export function UnlockedModelsInspector({
                   >
                     <ProviderMark providerId={source.providerId} size={12} />
                     <span dir="ltr">{source.shortName}</span>
+                    {source.providerId === 'coarena' && (
+                      <PrivacyPolicyPill policy={PROVIDER_METADATA[source.providerId].privacyPolicy} />
+                    )}
                     <span aria-hidden="true" className="opacity-45">
                       ·
                     </span>
@@ -314,6 +317,10 @@ export function UnlockedModelsInspector({
                 );
               })}
             </div>
+          )}
+
+          {connectedSourceSummaries.some((s) => s.providerId === 'coarena') && (
+            <CoArenaDataLicensingNotice message={ui.coarenaPreSelectWarning} compact />
           )}
 
           {/* Top Unlocked Flagship Copy-on-Click Chips */}

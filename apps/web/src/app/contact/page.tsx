@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 
 const CONTACT_TITLE = 'Contact & Support — Wireseal';
 const CONTACT_DESCRIPTION =
@@ -25,7 +26,7 @@ export const metadata: Metadata = {
     siteName: 'Wireseal',
     title: CONTACT_TITLE,
     description: CONTACT_DESCRIPTION,
-    images: [{ url: '/og-image.png', width: 1200, height: 630, alt: 'Contact Wireseal' }],
+    images: [{ url: OG_IMAGE_URL, width: 1200, height: 630, alt: 'Contact Wireseal' }],
   },
   twitter: {
     card: 'summary_large_image',
@@ -33,7 +34,7 @@ export const metadata: Metadata = {
     creator: '@Wireseal',
     title: CONTACT_TITLE,
     description: CONTACT_DESCRIPTION,
-    images: ['/og-image.png'],
+    images: [OG_IMAGE_URL],
   },
 };
 

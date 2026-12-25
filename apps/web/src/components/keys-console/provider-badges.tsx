@@ -2,6 +2,7 @@
 'use client';
 
 import * as React from 'react';
+import { AlertTriangle } from 'lucide-react';
 import type { UpstreamProviderId } from '@wireseal/shared/models';
 import type { PrivacyPolicy } from '@wireseal/shared/headers';
 import { BrandIcon, type BrandKey } from '../brand-icon';
@@ -83,6 +84,29 @@ export function PrivacyPolicyPill({ policy }: { readonly policy: PrivacyPolicy }
     >
       Non-ZDR / Trains
     </span>
+  );
+}
+
+export function CoArenaDataLicensingNotice({
+  message,
+  compact = false,
+}: {
+  readonly message: string;
+  readonly compact?: boolean;
+}) {
+  return (
+    <div
+      data-coarena-warning="true"
+      role="note"
+      className={
+        compact
+          ? 'flex items-start gap-2 rounded-lg border border-degraded/45 bg-degraded/10 px-2.5 py-1.5 text-[11px] text-degraded'
+          : 'flex items-start gap-2 rounded-lg border border-degraded/50 bg-degraded/10 px-3 py-2 text-xs text-degraded'
+      }
+    >
+      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+      <span className="leading-snug">{message}</span>
+    </div>
   );
 }
 

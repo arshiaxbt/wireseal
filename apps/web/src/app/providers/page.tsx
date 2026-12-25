@@ -16,7 +16,7 @@ import {
   type ProviderMetadata,
 } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
-import { readRuntimeEnvVar } from '@/lib/runtime-env';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { getPublicAppUrl } from '@/lib/utils';
 import {
   getProviderAccessSummary,
@@ -32,7 +32,7 @@ import {
 } from '@/lib/seo-providers';
 import { BrandIcon } from '@/components/brand-icon';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 300;
 
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
 const PAGE_TITLE = 'Free AI API Providers — Zero-Card Directory';
@@ -53,7 +53,7 @@ export const metadata: Metadata = {
     description: PAGE_DESCRIPTION,
     images: [
       {
-        url: '/og-image.png',
+        url: OG_IMAGE_URL,
         width: 1200,
         height: 630,
         alt: 'Wireseal Directory of Zero-Card Free AI API Providers',
@@ -66,7 +66,7 @@ export const metadata: Metadata = {
     creator: '@Wireseal',
     title: `${PAGE_TITLE} · Wireseal`,
     description: PAGE_DESCRIPTION,
-    images: ['/og-image.png'],
+    images: [OG_IMAGE_URL],
   },
 };
 
@@ -131,9 +131,8 @@ function buildProvidersDirectoryJsonLd(appUrl: string): string {
   return JSON.stringify(graph).replace(/</g, '\\u003c');
 }
 
-export default async function ProvidersDirectoryPage() {
-  const runtimeAppUrl = await readRuntimeEnvVar('NEXT_PUBLIC_APP_URL');
-  const rawAppUrl = (runtimeAppUrl || getPublicAppUrl()).replace(/\/+$/, '');
+export default function ProvidersDirectoryPage() {
+  const rawAppUrl = getPublicAppUrl().replace(/\/+$/, '');
   const jsonLdAppUrl = rawAppUrl.includes('.workers.dev') ? PRODUCTION_APP_URL : rawAppUrl;
   const jsonLd = buildProvidersDirectoryJsonLd(jsonLdAppUrl);
 
@@ -248,7 +247,7 @@ export default async function ProvidersDirectoryPage() {
                 className="inline-flex items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
                 <span>{meta.shortTitle}</span>
-                <span className="font-mono text-[10.5px] opacity-70 tabular-nums">
+                <span className="font-mono text-[10.5px] text-secondary-foreground tabular-nums">
                   {count}
                 </span>
               </a>
@@ -280,7 +279,7 @@ export default async function ProvidersDirectoryPage() {
                     >
                       {groupMeta.title}
                     </h2>
-                    <span className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                    <span className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-secondary-foreground tabular-nums">
                       {groupProviders.length}
                     </span>
                   </div>
@@ -290,7 +289,12 @@ export default async function ProvidersDirectoryPage() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto border-y border-border">
+              <div
+                className="overflow-x-auto border-y border-border"
+                tabIndex={0}
+                role="region"
+                aria-label={`${groupMeta.title} table`}
+              >
                 <table className="w-full min-w-[820px] border-collapse text-start text-xs">
                   <thead>
                     <tr className="border-b border-border text-[11px] text-muted-foreground">

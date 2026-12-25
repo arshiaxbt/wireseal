@@ -33,7 +33,7 @@ import { useWireseal } from './app-providers';
 import { CopyButton } from './copy-button';
 import { RoutingSimulator } from './routing-simulator';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
-import { formatMessage } from '@/lib/i18n';
+import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn, formatModelMaker, formatRelativeTime, truncateMiddle } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
@@ -48,13 +48,44 @@ interface RowCheckState {
 }
 
 interface ReceiptLookupState {
-  readonly status: 'idle' | 'loading' | 'verified' | 'invalid' | 'error';
+  readonly status: 'idle' | 'loading' | 'verified' | 'invalid' | 'sample' | 'error';
   readonly receipt?: WiresealReceipt;
   readonly ed25519Ms?: number;
   readonly kid?: string;
   readonly merkle?: BrowserMerkleVerifyResult;
   readonly message?: string;
 }
+
+const ILLUSTRATIVE_SAMPLE_RECEIPT: WiresealReceipt = {
+  version: '1',
+  receiptId: 'rcpt_01JWG8K4Q9sample01',
+  issuedAt: '2026-12-25T12:00:00.000Z',
+  keyId: 'wireseal-ed25519-sample',
+  modelRequested: 'wireseal/never-stop',
+  modelServed: 'deepseek/deepseek-v4.1-flash-1214',
+  upstreamProvider: 'bazaarlink',
+  upstreamRequestId: 'req_sample_429_recovery_01',
+  proofTier: 'T1-Audited',
+  quotaSource: 'oauth-bazaarlink',
+  stream: true,
+  requestSha256: '4f3c9b2e8a71d0f5c4196b8e307a21d48f6e09a2b7c3d1e5f80a2c4b6d8e01f2',
+  responseSha256: '9a1e7d5c3b04f826d19a4c7e52b03f68d4a1e9c2b5f7083d6a2c4e8f0b1d35a7',
+  promptTokens: 48,
+  completionTokens: 126,
+  ttftMs: 185,
+  latencyMs: 640,
+  upstreamModelRequested: 'deepseek/deepseek-v4.1-flash-1214',
+  upstreamModelReturned: 'deepseek/deepseek-v4.1-flash-1214',
+  silentSwapDetected: false,
+  toolCallSafety: 'no-tools',
+  zdrEnforced: true,
+  privacyPolicy: 'zdr',
+  failoverCount: 1,
+  failoverReason: 'upstream_429',
+  attemptedProviders: ['openrouter', 'bazaarlink'],
+  neverStopActive: true,
+  signature: 'sample_ed25519_sig_preview_only',
+};
 
 const CLI_COMMANDS = [
   {
@@ -86,6 +117,61 @@ function incidentBadgeLabel(type: IncidentRecord['type']): string {
   }
 }
 
+const RECEIPT_LIFECYCLE_COPY: Readonly<
+  Record<
+    Locale,
+    {
+      readonly catalogLiveTitle: string;
+      readonly catalogLiveDesc: string;
+      readonly signedResponseTitle: string;
+      readonly signedResponseDesc: string;
+      readonly savedReceiptTitle: string;
+      readonly savedReceiptDesc: string;
+    }
+  >
+> = {
+  en: {
+    catalogLiveTitle: 'Catalog Live',
+    catalogLiveDesc: 'Route availability status only — not a proof of inference.',
+    signedResponseTitle: 'Signed response (100%)',
+    signedResponseDesc:
+      'Every response carries Ed25519 signature & SHA-256 digest headers (Zero-Silent-Swap · signed model & digest verification).',
+    savedReceiptTitle: 'Saved receipt (D1 · 7d)',
+    savedReceiptDesc:
+      'Persisted for rcpt_ lookup (7d D1 retention; permanent C2SP Merkle leaf hashes) on errors/incidents, 1% default sampling, or X-Wireseal-Persist-Receipt: true.',
+  },
+  es: {
+    catalogLiveTitle: 'Catalog Live',
+    catalogLiveDesc: 'Solo disponibilidad de ruta en catálogo — no prueba inferencia previa.',
+    signedResponseTitle: 'Respuesta firmada (100%)',
+    signedResponseDesc:
+      'Cada respuesta incluye firma Ed25519 y resúmenes SHA-256 en cabeceras (Zero-Silent-Swap · verificación de modelo y digest).',
+    savedReceiptTitle: 'Recibo guardado (D1 · 7d)',
+    savedReceiptDesc:
+      'Persistido para consulta rcpt_ (retención de 7 días en D1; hashes Merkle C2SP permanentes) en errores/incidentes, muestreo del 1% o X-Wireseal-Persist-Receipt: true.',
+  },
+  zh: {
+    catalogLiveTitle: 'Catalog Live（目录在线）',
+    catalogLiveDesc: '仅表示目录与路由在线状态，不作为历史推理证明。',
+    signedResponseTitle: '签名响应（100%）',
+    signedResponseDesc:
+      '每次网关响应均附带 Ed25519 签名与 SHA-256 摘要响应头（Zero-Silent-Swap · 模型与摘要签名校验）。',
+    savedReceiptTitle: '已保存回执（D1 · 7 天）',
+    savedReceiptDesc:
+      '在发生错误/异常、默认 1% 采样或显式传入 X-Wireseal-Persist-Receipt: true 时写入 D1（保留 7 天，并定期归入永久 C2SP Merkle 树）。',
+  },
+  fa: {
+    catalogLiveTitle: 'Catalog Live (در دسترس)',
+    catalogLiveDesc: 'فقط نشان‌دهنده در دسترس بودن مسیر در کاتالوگ است و گواهی استنتاج گذشته نیست.',
+    signedResponseTitle: 'پاسخ امضاشده (۱۰۰٪)',
+    signedResponseDesc:
+      'همه پاسخ‌ها دارای هدر امضای Ed25519 و چکیده SHA-256 هستند (تأیید مدل و digest بدون جایگزینی پنهان).',
+    savedReceiptTitle: 'رسید ذخیره‌شده (D1 · ۷ روز)',
+    savedReceiptDesc:
+      'در خطاها/رخدادها، نمونه‌برداری ۱٪ پیش‌فرض یا با X-Wireseal-Persist-Receipt: true برای ۷ روز در D1 ذخیره و در درخت Merkle C2SP ثبت می‌شود.',
+  },
+};
+
 export function VerifyLedger({
   initialRecentReceipts,
 }: {
@@ -93,7 +179,8 @@ export function VerifyLedger({
 } = {}) {
   const searchParams = useSearchParams();
   const { directory, apiBaseUrl, githubRepoUrl, openProofForModel } = useWireseal();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const lifecycleCopy = RECEIPT_LIFECYCLE_COPY[locale];
   const reduceMotion = useReducedMotion();
   const [accessFilter, setAccessFilter] = React.useState<AccessFilter>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
@@ -132,6 +219,7 @@ export function VerifyLedger({
   const [lookupId, setLookupId] = React.useState('');
   const [lookupState, setLookupState] = React.useState<ReceiptLookupState>({ status: 'idle' });
   const lastHandledReceiptRef = React.useRef<string | null>(null);
+  const lastHandledSampleRef = React.useRef<boolean>(false);
 
   // Live Cryptographic Drift, Quantization & Tool-Hijack Radar
   const [incidents, setIncidents] = React.useState<readonly IncidentRecord[]>(directory.incidents);
@@ -223,8 +311,48 @@ export function VerifyLedger({
     };
   }, []);
 
+  const latestRealReceipt =
+    directory.recentReceipts[0] ??
+    initialRecentReceipts?.[0] ??
+    directory.models.find((m) => m.latestReceipt)?.latestReceipt ??
+    null;
+
+  const latestRealReceiptId =
+    latestRealReceipt?.receiptId ??
+    directory.models.find((m) => m.latestReceiptId)?.latestReceiptId ??
+    null;
+
+  const verifyReceiptLocally = React.useCallback(
+    async (receipt: WiresealReceipt, seq: number, signal?: AbortSignal) => {
+      const [sigCheck, merkleCheck] = await Promise.all([
+        verifyReceiptInBrowser(receipt, directory.jwks),
+        verifyReceiptMerkleInclusionInBrowser(receipt, directory.jwks, undefined, apiBaseUrl),
+      ]);
+      if (signal?.aborted || lookupSeqRef.current !== seq) return;
+
+      if (!sigCheck.ok) {
+        setLookupState({
+          status: 'invalid',
+          receipt,
+          merkle: merkleCheck,
+          message: sigCheck.reason,
+        });
+        return;
+      }
+
+      setLookupState({
+        status: 'verified',
+        receipt,
+        ed25519Ms: sigCheck.durationMs,
+        kid: sigCheck.kid,
+        merkle: merkleCheck,
+      });
+    },
+    [directory.jwks, apiBaseUrl],
+  );
+
   const runReceiptLookup = React.useCallback(
-    async (targetIdRaw: string) => {
+    async (targetIdRaw: string, options?: { readonly fallbackToSample?: boolean }) => {
       const targetId = targetIdRaw.trim();
       if (!targetId) return;
 
@@ -240,6 +368,14 @@ export function VerifyLedger({
         });
         if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
         if (!res.ok) {
+          if (options?.fallbackToSample) {
+            setLookupId(ILLUSTRATIVE_SAMPLE_RECEIPT.receiptId);
+            setLookupState({
+              status: 'sample',
+              receipt: ILLUSTRATIVE_SAMPLE_RECEIPT,
+            });
+            return;
+          }
           const errJson = (await res.json().catch(() => ({}))) as { error?: string };
           if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
           setLookupState({
@@ -251,49 +387,68 @@ export function VerifyLedger({
 
         const receipt = (await res.json()) as WiresealReceipt;
         if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
-        // True browser WebCrypto Ed25519 signature + RFC 6962 tile inclusion verification!
-        const [sigCheck, merkleCheck] = await Promise.all([
-          verifyReceiptInBrowser(receipt, directory.jwks),
-          verifyReceiptMerkleInclusionInBrowser(receipt, directory.jwks, undefined, apiBaseUrl),
-        ]);
+        await verifyReceiptLocally(receipt, seq, controller.signal);
+      } catch {
         if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
-
-        if (!sigCheck.ok) {
+        if (options?.fallbackToSample) {
+          setLookupId(ILLUSTRATIVE_SAMPLE_RECEIPT.receiptId);
           setLookupState({
-            status: 'invalid',
-            receipt,
-            merkle: merkleCheck,
-            message: sigCheck.reason,
+            status: 'sample',
+            receipt: ILLUSTRATIVE_SAMPLE_RECEIPT,
           });
           return;
         }
-
-        setLookupState({
-          status: 'verified',
-          receipt,
-          ed25519Ms: sigCheck.durationMs,
-          kid: sigCheck.kid,
-          merkle: merkleCheck,
-        });
-      } catch {
-        if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
         setLookupState({
           status: 'error',
           message: 'Network error while fetching receipt.',
         });
       }
     },
-    [directory.jwks, apiBaseUrl],
+    [verifyReceiptLocally],
   );
 
-  // Auto-lookup `?receipt=rcpt_...` query param (supports client-side param changes cleanly)
+  // Auto-lookup `?receipt=rcpt_...` or `?sample=1` query param (supports client-side param changes cleanly)
   const receiptParam = searchParams.get('receipt')?.trim() ?? null;
+  const sampleParam = searchParams.get('sample')?.trim() ?? null;
   React.useEffect(() => {
-    if (!receiptParam || lastHandledReceiptRef.current === receiptParam) return;
-    lastHandledReceiptRef.current = receiptParam;
-    setLookupId(receiptParam);
-    void runReceiptLookup(receiptParam);
-  }, [receiptParam, runReceiptLookup]);
+    if (receiptParam) {
+      if (lastHandledReceiptRef.current === receiptParam) return;
+      lastHandledReceiptRef.current = receiptParam;
+      lastHandledSampleRef.current = false;
+      setLookupId(receiptParam);
+      void runReceiptLookup(receiptParam);
+      return;
+    }
+
+    if (sampleParam === '1') {
+      if (lastHandledSampleRef.current) return;
+      lastHandledSampleRef.current = true;
+      if (latestRealReceipt) {
+        const seq = ++lookupSeqRef.current;
+        setLookupId(latestRealReceipt.receiptId);
+        setLookupState({ status: 'loading' });
+        void verifyReceiptLocally(latestRealReceipt, seq);
+      } else if (latestRealReceiptId) {
+        setLookupId(latestRealReceiptId);
+        void runReceiptLookup(latestRealReceiptId, { fallbackToSample: true });
+      } else {
+        setLookupId(ILLUSTRATIVE_SAMPLE_RECEIPT.receiptId);
+        setLookupState({
+          status: 'sample',
+          receipt: ILLUSTRATIVE_SAMPLE_RECEIPT,
+        });
+      }
+    } else {
+      lastHandledSampleRef.current = false;
+    }
+  }, [
+    receiptParam,
+    sampleParam,
+    latestRealReceipt,
+    latestRealReceiptId,
+    runReceiptLookup,
+    verifyReceiptLocally,
+  ]);
 
   async function handleRefreshRadar() {
     setRefreshingRadar(true);
@@ -347,12 +502,6 @@ export function VerifyLedger({
       }));
     }
   }
-
-  const latestRealReceiptId =
-    directory.recentReceipts[0]?.receiptId ??
-    initialRecentReceipts?.[0]?.receiptId ??
-    directory.models.find((m) => m.latestReceiptId)?.latestReceiptId ??
-    null;
 
   const quantizationEntries = React.useMemo(
     () =>
@@ -521,6 +670,36 @@ export function VerifyLedger({
           </button>
         </form>
 
+        <div
+          data-receipt-lifecycle="true"
+          className="grid gap-3 pt-1 text-[11px] sm:grid-cols-3"
+        >
+          <div className="rounded-lg border border-border/80 bg-surface/40 px-3 py-2">
+            <div className="font-mono font-semibold text-muted-foreground">
+              {lifecycleCopy.catalogLiveTitle}
+            </div>
+            <p className="mt-0.5 leading-relaxed text-muted-foreground">
+              {lifecycleCopy.catalogLiveDesc}
+            </p>
+          </div>
+          <div className="rounded-lg border border-border/80 bg-surface/40 px-3 py-2">
+            <div className="font-mono font-semibold text-foreground">
+              {lifecycleCopy.signedResponseTitle}
+            </div>
+            <p className="mt-0.5 leading-relaxed text-muted-foreground">
+              {lifecycleCopy.signedResponseDesc}
+            </p>
+          </div>
+          <div className="rounded-lg border border-verified-border/60 bg-verified-bg/20 px-3 py-2">
+            <div className="font-mono font-semibold text-verified">
+              {lifecycleCopy.savedReceiptTitle}
+            </div>
+            <p className="mt-0.5 leading-relaxed text-muted-foreground">
+              {lifecycleCopy.savedReceiptDesc}
+            </p>
+          </div>
+        </div>
+
         <AnimatePresence initial={false} mode="wait">
           {lookupState.status === 'error' && (
             <motion.div
@@ -545,7 +724,9 @@ export function VerifyLedger({
             </motion.div>
           )}
 
-          {(lookupState.status === 'verified' || lookupState.status === 'invalid') &&
+          {(lookupState.status === 'verified' ||
+            lookupState.status === 'invalid' ||
+            lookupState.status === 'sample') &&
             lookupState.receipt && (
               <motion.div
                 key={`lookup-${lookupState.status}-${lookupState.receipt.receiptId}`}
@@ -563,9 +744,14 @@ export function VerifyLedger({
                 className="overflow-hidden"
               >
                 <div
+                  data-receipt-sample={lookupState.status === 'sample' ? 'true' : undefined}
                   className={cn(
                     'space-y-3 border-s-2 ps-4 pt-1 text-xs',
-                    lookupState.status === 'invalid' ? 'border-failed' : 'border-verified',
+                    lookupState.status === 'invalid'
+                      ? 'border-failed'
+                      : lookupState.status === 'sample'
+                        ? 'border-degraded'
+                        : 'border-verified',
                   )}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -573,6 +759,11 @@ export function VerifyLedger({
                       <span className="inline-flex items-center gap-1.5 font-medium text-verified">
                         <CheckCircle2 className="size-3.5" />
                         Signature valid ({lookupState.ed25519Ms}ms)
+                      </span>
+                    ) : lookupState.status === 'sample' ? (
+                      <span className="inline-flex items-center gap-1.5 font-medium text-degraded">
+                        <ShieldCheck className="size-3.5" />
+                        Sample 429 recovery receipt (illustrative demo — no live D1 receipt saved yet)
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 font-medium text-failed">
@@ -582,7 +773,11 @@ export function VerifyLedger({
                     )}
 
                     <div className="flex items-center gap-3">
-                      {lookupState.merkle?.status === 'verified' ? (
+                      {lookupState.status === 'sample' ? (
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          Demo payload · Failover {lookupState.receipt.failoverCount ?? 1}x
+                        </span>
+                      ) : lookupState.merkle?.status === 'verified' ? (
                         <span className="font-mono text-[11px] text-verified">
                           Merkle #{lookupState.merkle.merkleIndex}/{lookupState.merkle.treeSize}
                         </span>
@@ -887,14 +1082,14 @@ export function VerifyLedger({
                       </span>
                     );
                   })()}
-                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  <span dir="ltr" className="font-mono text-[11px] text-muted-foreground tabular-nums">
                     {!entry.liveAvailable
                       ? 'Offline'
                       : receipt
-                        ? `Signed · ed25519:${truncateMiddle(receipt.signature, 6, 4)}`
+                        ? `Saved receipt · ed25519:${truncateMiddle(receipt.signature, 6, 4)}`
                         : entry.passive.observedCalls24h > 0
-                          ? `${entry.passive.observedCalls24h} calls (24h)`
-                          : 'Signed on call'}
+                          ? `${entry.passive.observedCalls24h} calls (24h) · Signed response`
+                          : 'Catalog Live · 100% Signed response'}
                   </span>
                   {check?.status === 'error' && check.message && (
                     <span className="text-xs text-failed">{check.message}</span>

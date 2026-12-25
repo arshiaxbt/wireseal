@@ -9,7 +9,10 @@ import {
   UPSTREAM_PROVIDER_IDS,
   type UpstreamProviderId,
 } from '@wireseal/shared';
+import { formatMessage } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { EN_KEYS_UI } from '../keys-console-locales/en';
+import type { KeysUiStrings } from '../keys-console-locales/types';
 import { PrivacyPolicyPill } from './provider-badges';
 
 interface DetectedEnvEntry {
@@ -129,11 +132,13 @@ export function EnvImportModal({
   onClose,
   onImported,
   authHeaders,
+  ui = EN_KEYS_UI,
 }: {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onImported: () => Promise<void> | void;
   readonly authHeaders?: () => HeadersInit;
+  readonly ui?: KeysUiStrings;
 }) {
   const [rawText, setRawText] = React.useState('');
   const [entries, setEntries] = React.useState<DetectedEnvEntry[]>([]);
@@ -190,7 +195,7 @@ export function EnvImportModal({
 
   const handleFile = async (file: File) => {
     if (file.size > 256_000) {
-      setStatusMsg('File exceeds 256 KB limit.');
+      setStatusMsg(ui.envImportFileTooLarge);
       setStatusFailed(true);
       return;
     }
@@ -245,8 +250,8 @@ export function EnvImportModal({
     setStatusFailed(failed > 0);
     setStatusMsg(
       failed === 0
-        ? `Imported ${saved} key${saved === 1 ? '' : 's'} into AES-256-GCM vault.`
-        : `Imported ${saved}, failed ${failed}. Check highlighted rows below.`,
+        ? formatMessage(ui.envImportSuccessMsg, { count: saved })
+        : formatMessage(ui.envImportPartialMsg, { saved, failed }),
     );
     if (saved > 0) {
       await onImported();
@@ -261,23 +266,23 @@ export function EnvImportModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Import .env keys"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      aria-label={ui.envImportAria}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-xs sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
-      <div className="w-full max-w-lg rounded-xl border border-border-strong bg-surface-solid p-5 shadow-2xl">
+      <div className="max-h-[calc(100dvh-1.5rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-border-strong bg-surface-solid p-4 shadow-2xl sm:p-5">
         <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-            <FileUp className="size-4 text-verified" />
-            <span>Import .env</span>
+          <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground">
+            <FileUp className="size-4 shrink-0 text-verified" />
+            <span className="truncate">{ui.envImportTitle}</span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
-            className="cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+            aria-label={ui.editModalCloseAria}
+            className="shrink-0 cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
           >
             <X className="size-4" />
           </button>
@@ -301,6 +306,7 @@ export function EnvImportModal({
           )}
         >
           <textarea
+            dir="ltr"
             value={rawText}
             onChange={(e) => setRawText(e.target.value)}
             rows={5}
@@ -308,11 +314,13 @@ export function EnvImportModal({
             placeholder={`GROQ_API_KEY=gsk_...\nGEMINI_API_KEY=AIza...\nNVIDIA_API_KEY=nvapi-...`}
             className="w-full resize-none bg-transparent font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
-          <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>Auto-detects all {UPSTREAM_PROVIDER_IDS.length} Wireseal providers locally before saving</span>
-            <label className="inline-flex cursor-pointer items-center gap-1 font-medium text-foreground hover:underline">
-              <Upload className="size-3" />
-              <span>Choose file</span>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <span className="min-w-0 leading-snug">
+              {formatMessage(ui.envImportDetectHint, { count: UPSTREAM_PROVIDER_IDS.length })}
+            </span>
+            <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-foreground hover:underline">
+              <Upload className="size-3 shrink-0" />
+              <span>{ui.envImportChooseFile}</span>
               <input
                 type="file"
                 accept=".env,.txt,text/plain"
@@ -336,13 +344,13 @@ export function EnvImportModal({
                 <label
                   key={`${item.provider}-${item.keyLabel}-${idx}`}
                   className={cn(
-                    'flex cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs hover:bg-surface-hover',
+                    'flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs hover:bg-surface-hover sm:flex-nowrap',
                     outcome === 'failed'
                       ? 'border-failed/60 bg-failed/5'
                       : 'border-border/70',
                   )}
                 >
-                  <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2">
                     <input
                       type="checkbox"
                       checked={item.selected}
@@ -353,9 +361,10 @@ export function EnvImportModal({
                           ),
                         )
                       }
-                      className="accent-verified"
+                      className="shrink-0 accent-verified"
                     />
                     <span
+                      dir="ltr"
                       className={cn(
                         'truncate font-medium',
                         outcome === 'failed' ? 'text-failed' : 'text-foreground',
@@ -364,11 +373,15 @@ export function EnvImportModal({
                       {item.providerName}
                     </span>
                     <PrivacyPolicyPill policy={meta.privacyPolicy} />
-                    <span className="rounded border border-border px-1 font-mono text-[10px] text-muted-foreground">
+                    <span
+                      dir="ltr"
+                      className="shrink-0 rounded border border-border px-1 font-mono text-[10px] text-muted-foreground"
+                    >
                       {item.keyLabel}
                     </span>
                   </div>
                   <span
+                    dir={outcome === 'idle' ? 'ltr' : undefined}
                     className={cn(
                       'shrink-0 font-mono text-[11px]',
                       outcome === 'failed'
@@ -378,7 +391,11 @@ export function EnvImportModal({
                           : 'text-muted-foreground',
                     )}
                   >
-                    {outcome === 'failed' ? 'Failed' : outcome === 'saved' ? 'Saved' : item.masked}
+                    {outcome === 'failed'
+                      ? ui.envImportFailedBadge
+                      : outcome === 'saved'
+                        ? ui.envImportSavedBadge
+                        : item.masked}
                   </span>
                 </label>
               );
@@ -397,12 +414,13 @@ export function EnvImportModal({
             <span className="leading-relaxed">
               <span className="inline-flex items-center gap-1 font-semibold text-degraded">
                 <AlertTriangle className="size-3 shrink-0" />
-                Provider terms acknowledgement required:
+                {ui.envImportComplianceTitle}
               </span>{' '}
-              I acknowledge the non-ZDR, data-logging, non-commercial, or regional free-tier terms
-              for <span className="font-medium">{gatedSelectedProviders.join(', ')}</span> (non-ZDR
-              pools are automatically blocked when <code className="font-mono">:zdr</code> is
-              active).
+              {ui.envImportCompliancePrefix}{' '}
+              <span dir="ltr" className="font-medium">
+                {gatedSelectedProviders.join(', ')}
+              </span>{' '}
+              {ui.envImportComplianceSuffix}
             </span>
           </label>
         )}
@@ -413,13 +431,13 @@ export function EnvImportModal({
           </p>
         )}
 
-        <div className="mt-4 flex items-center justify-end gap-2">
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
             className="cursor-pointer rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
           >
-            Cancel
+            {ui.envImportCancelBtn}
           </button>
           <button
             type="button"
@@ -428,7 +446,14 @@ export function EnvImportModal({
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-40"
           >
             {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-            <span>Import {selectedCount > 0 ? `(${selectedCount})` : ''}</span>
+            <span>
+              {ui.envImportSubmitBtn}{' '}
+              {selectedCount > 0 ? (
+                <span dir="ltr" className="font-mono tabular-nums">
+                  ({selectedCount})
+                </span>
+              ) : null}
+            </span>
           </button>
         </div>
       </div>

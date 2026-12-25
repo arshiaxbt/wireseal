@@ -623,8 +623,10 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
       const llms = await llmsRes.text();
       const llmsFull = await llmsFullRes.text();
 
+      expect(llms).toMatch(/5\.[01]\.0/);
+      expect(llmsFull).toContain('5.1.0');
+
       for (const doc of [llms, llmsFull]) {
-        expect(doc).toContain('5.0.0');
         expect(doc).toContain(':redact');
         expect(doc).toContain(':compact');
         expect(doc).toContain(':cache');

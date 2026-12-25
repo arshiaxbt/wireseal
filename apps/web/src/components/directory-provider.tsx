@@ -31,6 +31,15 @@ import {
   type ResolvedDirectorySlice,
 } from './app-providers';
 
+export interface DirectoryContextValue extends ResolvedDirectorySlice {
+  readonly liveFetchedAt: string | null;
+  readonly liveError: string | null;
+  readonly isLiveLoading: boolean;
+  readonly retryLiveFeed: () => void;
+}
+
+const DirectoryContext = React.createContext<DirectoryContextValue | null>(null);
+
 const ELITE_MODEL_ID_SET = new Set(ELITE_MODELS.map((m) => m.id));
 const OPTIONAL_BYOK_MODEL_ID_SET = new Set(OPTIONAL_BYOK_MODELS.map((m) => m.id));
 const ALIASES_BY_MODEL_ID = new Map<string, readonly string[]>();
@@ -262,11 +271,96 @@ function adaptMediaModelToEntry(media: WiresealMediaModel): EnrichedModelEntry {
   };
 }
 
+function hydrateFromApiPayload(raw: unknown): WiresealDirectoryPayload | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const payload = raw as Partial<WiresealDirectoryPayload>;
+  if (!Array.isArray(payload.models)) return null;
+
+  const byId = new Map<string, Partial<EnrichedModelEntry>>();
+  for (const item of payload.models) {
+    if (!item || typeof item !== 'object') continue;
+    const candidateId =
+      typeof item.id === 'string'
+        ? item.id
+        : typeof item.modelId === 'string'
+          ? item.modelId
+          : typeof item.model?.id === 'string'
+            ? item.model.id
+            : null;
+    if (candidateId) {
+      byId.set(candidateId, item);
+    }
+  }
+
+  const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
+    const remote = byId.get(model.id);
+    const { activeProvider, quotaBadge, quotaSource } = deriveClientQuotaInfo(
+      model,
+      remote?.activeProvider,
+    );
+    return {
+      id: model.id,
+      modelId: model.id,
+      model,
+      aliasIds: ALIASES_BY_MODEL_ID.get(model.id) ?? [],
+      activeProvider,
+      quotaBadge,
+      quotaSource,
+      liveAvailable: remote?.liveAvailable ?? true,
+      verificationState: remote?.verificationState ?? 'catalog-live',
+      ...(remote?.healthState !== undefined ? { healthState: remote.healthState } : {}),
+      ...(remote?.prunedReason !== undefined ? { prunedReason: remote.prunedReason } : {}),
+      ...(remote?.healthyRoutes !== undefined ? { healthyRoutes: remote.healthyRoutes } : {}),
+      trustScore: remote?.trustScore ?? null,
+      passive: remote?.passive ?? EMPTY_PASSIVE_METRICS,
+      hourly24h: Array.isArray(remote?.hourly24h) ? remote.hourly24h : [],
+      quantization: remote?.quantization ?? null,
+      latestReceiptId: remote?.latestReceiptId ?? null,
+      latestReceiptAt: remote?.latestReceiptAt ?? null,
+      latestReceipt: remote?.latestReceipt ?? null,
+    };
+  }).sort((a, b) => a.model.popularityRank - b.model.popularityRank);
+
+  const receiptsById = new Map<string, WiresealReceipt>();
+  for (const entry of models) {
+    if (entry.latestReceipt?.receiptId) {
+      receiptsById.set(entry.latestReceipt.receiptId, entry.latestReceipt);
+    }
+  }
+  if (Array.isArray(payload.recentReceipts)) {
+    for (const receipt of payload.recentReceipts) {
+      if (receipt && typeof receipt.receiptId === 'string' && !receiptsById.has(receipt.receiptId)) {
+        receiptsById.set(receipt.receiptId, receipt);
+      }
+    }
+  }
+
+  const recentReceipts = Array.from(receiptsById.values()).sort(
+    (a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt),
+  );
+
+  return {
+    source: payload.source ?? 'gateway-live',
+    generatedAt: typeof payload.generatedAt === 'string' ? payload.generatedAt : new Date().toISOString(),
+    keyId: payload.keyId ?? null,
+    jwks: payload.jwks ?? { keys: [] },
+    checkpoint: payload.checkpoint ?? null,
+    models,
+    eliteModels: models.filter((e) => ELITE_MODEL_ID_SET.has(e.model.id)),
+    optionalByokModels: models.filter((e) => OPTIONAL_BYOK_MODEL_ID_SET.has(e.model.id)),
+    providers: PROVIDER_LIST,
+    aliases: SEMANTIC_ALIASES,
+    incidents: Array.isArray(payload.incidents) ? payload.incidents : [],
+    recentReceipts,
+    offlineProviders: Array.isArray(payload.offlineProviders) ? payload.offlineProviders : [],
+  };
+}
+
 /**
  * Route-scoped directory hydrator that keeps `@wireseal/shared/models` (~177 KB) completely out
- * of `/` and static SEO/docs pages while delivering synchronous SSR + hydration on the 6
- * interactive app routes (`/models`, `/keys`, `/playground`, `/verify`, `/status`, `/connect`),
- * and lazy on-demand hydration for global overlays when triggered from `/` or SEO routes.
+ * of `/` and static SEO/docs pages while delivering instant static SSR + non-blocking client
+ * `/api/models?include_offline=true` live hydration on interactive routes, plus lazy on-demand
+ * hydration for global overlays when triggered from `/` or SEO routes.
  */
 export function DirectoryProvider({
   slimDirectory,
@@ -284,32 +378,106 @@ export function DirectoryProvider({
     [slimDirectory],
   );
 
+  const [liveDirectory, setLiveDirectory] = React.useState<WiresealDirectoryPayload | null>(null);
+  const [liveFetchedAt, setLiveFetchedAt] = React.useState<string | null>(() =>
+    slimDirectory?.generatedAt ? slimDirectory.generatedAt : null,
+  );
+  const [liveError, setLiveError] = React.useState<string | null>(null);
+  const [isLiveLoading, setIsLiveLoading] = React.useState<boolean>(false);
+  const [fetchNonce, setFetchNonce] = React.useState<number>(0);
+  const manualRetryRef = React.useRef<boolean>(false);
+
+  React.useEffect(() => {
+    if (slimDirectory) {
+      setLiveDirectory(null);
+      setLiveFetchedAt(slimDirectory.generatedAt || null);
+      setLiveError(null);
+    }
+  }, [slimDirectory]);
+
+  React.useEffect(() => {
+    const shouldAutoFetch = !slimDirectory || fetchNonce > 0;
+    if (!shouldAutoFetch) return;
+    if (typeof fetch !== 'function') return;
+
+    const controller = new AbortController();
+    const forceFresh = manualRetryRef.current;
+    manualRetryRef.current = false;
+    setIsLiveLoading(true);
+    setLiveError(null);
+
+    fetch('/api/models?include_offline=true', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: forceFresh ? 'no-store' : 'default',
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`Live availability check failed (HTTP ${res.status}).`);
+        }
+        const raw: unknown = await res.json();
+        const hydrated = hydrateFromApiPayload(raw);
+        if (!hydrated) {
+          throw new Error('Live availability feed returned an invalid payload.');
+        }
+        if (controller.signal.aborted) return;
+        setLiveDirectory(hydrated);
+        setLiveFetchedAt(hydrated.generatedAt || new Date().toISOString());
+        setLiveError(null);
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to reach live availability feed.';
+        setLiveError(message);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLiveLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [slimDirectory, fetchNonce]);
+
+  const retryLiveFeed = React.useCallback(() => {
+    manualRetryRef.current = true;
+    setFetchNonce((n) => n + 1);
+  }, []);
+
+  const baseDirectory = liveDirectory ?? initialDirectory;
+
   const directory = React.useMemo<WiresealDirectoryPayload>(() => {
     const mintedEntries = Object.values(core.mintedReceiptsByModel);
     if (mintedEntries.length === 0) {
-      return initialDirectory;
+      return baseDirectory;
     }
 
-    const models = initialDirectory.models.map((entry) =>
+    const models = baseDirectory.models.map((entry) =>
       applyMintedReceiptToEntry(entry, core.mintedReceiptsByModel),
     );
     const byId = new Map(models.map((m) => [m.model.id, m]));
     const mapSubset = (subset: readonly EnrichedModelEntry[]) =>
       subset.map((entry) => byId.get(entry.model.id) ?? entry);
 
-    const existingIds = new Set(initialDirectory.recentReceipts.map((r) => r.receiptId));
+    const existingIds = new Set(baseDirectory.recentReceipts.map((r) => r.receiptId));
     const newlyMinted = mintedEntries
       .filter((r) => !existingIds.has(r.receiptId))
       .sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
 
     return {
-      ...initialDirectory,
+      ...baseDirectory,
       models,
-      eliteModels: mapSubset(initialDirectory.eliteModels),
-      optionalByokModels: mapSubset(initialDirectory.optionalByokModels),
-      recentReceipts: [...newlyMinted, ...initialDirectory.recentReceipts],
+      eliteModels: mapSubset(baseDirectory.eliteModels),
+      optionalByokModels: mapSubset(baseDirectory.optionalByokModels),
+      recentReceipts: [...newlyMinted, ...baseDirectory.recentReceipts],
     };
-  }, [initialDirectory, core.mintedReceiptsByModel]);
+  }, [baseDirectory, core.mintedReceiptsByModel]);
 
   const resolveEntry = React.useCallback(
     (modelId?: string): EnrichedModelEntry | undefined => {
@@ -373,6 +541,17 @@ export function DirectoryProvider({
     [directory, keyModalModel, proofTarget, liveModelsCount],
   );
 
+  const contextValue = React.useMemo<DirectoryContextValue>(
+    () => ({
+      ...slice,
+      liveFetchedAt,
+      liveError,
+      isLiveLoading,
+      retryLiveFeed,
+    }),
+    [slice, liveFetchedAt, liveError, isLiveLoading, retryLiveFeed],
+  );
+
   React.useEffect(() => {
     if (!registerGlobally) return;
     core.registerDirectorySlice(slice);
@@ -386,6 +565,30 @@ export function DirectoryProvider({
   }, [registerGlobally, core.registerDirectorySlice]);
 
   return (
-    <DirectorySliceContext.Provider value={slice}>{children}</DirectorySliceContext.Provider>
+    <DirectoryContext.Provider value={contextValue}>
+      <DirectorySliceContext.Provider value={slice}>{children}</DirectorySliceContext.Provider>
+    </DirectoryContext.Provider>
   );
+}
+
+const NOOP_RETRY = () => {};
+
+export function useDirectory(): DirectoryContextValue {
+  const ctx = React.useContext(DirectoryContext);
+  if (ctx) return ctx;
+  const fallbackSlice = React.useContext(DirectorySliceContext);
+  const directory = React.useMemo(
+    () => fallbackSlice?.directory ?? buildStaticClientDirectory(),
+    [fallbackSlice?.directory],
+  );
+  return {
+    directory,
+    keyModalModel: fallbackSlice?.keyModalModel ?? null,
+    proofTarget: fallbackSlice?.proofTarget ?? null,
+    liveModelsCount: fallbackSlice?.liveModelsCount ?? directory.models.length + MEDIA_MODELS.length,
+    liveFetchedAt: directory.generatedAt || null,
+    liveError: null,
+    isLiveLoading: false,
+    retryLiveFeed: NOOP_RETRY,
+  };
 }

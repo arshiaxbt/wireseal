@@ -46,9 +46,40 @@ function serializeClearCookie(name: string, attributes: ClearCookieAttributes): 
   return parts.join('; ');
 }
 
+const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
+
+function withPrivateCacheHeaders<T extends Response>(response: T): T {
+  const existingVary = response.headers.get('vary');
+  const tokens = existingVary
+    ? existingVary
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+  for (const req of ['Cookie', 'Authorization']) {
+    if (!tokens.some((t) => t.toLowerCase() === req.toLowerCase())) {
+      tokens.push(req);
+    }
+  }
+  try {
+    response.headers.set('Cache-Control', PRIVATE_CACHE_CONTROL);
+    response.headers.set('Vary', tokens.join(', '));
+    return response;
+  } catch {
+    const headers = new Headers(response.headers);
+    headers.set('Cache-Control', PRIVATE_CACHE_CONTROL);
+    headers.set('Vary', tokens.join(', '));
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    }) as T;
+  }
+}
+
 function redirect303(location: string, clearCookieHeader?: string): NextResponse {
   const response = NextResponse.redirect(location, 303);
-  response.headers.set('Cache-Control', 'no-store');
+  withPrivateCacheHeaders(response);
   if (clearCookieHeader) {
     response.headers.append('Set-Cookie', clearCookieHeader);
   }
@@ -70,13 +101,22 @@ function isAutomatedPrefetchRequest(headers: Headers): boolean {
 
 export async function HEAD() {
   // Never consume single-use verification tokens on email-scanner HEAD probes!
-  return new NextResponse(null, { status: 200, headers: { 'Cache-Control': 'no-store' } });
+  return withPrivateCacheHeaders(new NextResponse(null, { status: 200 }));
 }
 
 export async function GET(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handleGet(request));
+  } catch {
+    const fallbackUrl = new URL(request.url);
+    return redirect303(`${fallbackUrl.origin}/keys?link_error=invalid_or_expired`);
+  }
+}
+
+async function handleGet(request: Request) {
   if (isAutomatedPrefetchRequest(request.headers)) {
     // Protect single-use tokens against email-scanner SafeLinks / browser prefetch consumption
-    return new NextResponse(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+    return new NextResponse(null, { status: 204 });
   }
   const requestUrl = new URL(request.url);
   const [baseUrl, databaseUrl] = await Promise.all([

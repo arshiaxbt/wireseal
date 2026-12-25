@@ -16,7 +16,7 @@ export interface LocaleMeta {
 
 export const LOCALE_META: Readonly<Record<Locale, LocaleMeta>> = {
   en: { code: 'en', shortLabel: 'EN', nativeName: 'English', dir: 'ltr' },
-  fa: { code: 'fa', shortLabel: 'فا', nativeName: 'فارسی', dir: 'ltr' },
+  fa: { code: 'fa', shortLabel: 'فا', nativeName: 'فارسی', dir: 'rtl' },
   zh: { code: 'zh', shortLabel: '中文', nativeName: '简体中文', dir: 'ltr' },
   es: { code: 'es', shortLabel: 'ES', nativeName: 'Español', dir: 'ltr' },
 } as const;
@@ -26,16 +26,15 @@ export function isValidLocale(raw: unknown): raw is Locale {
 }
 
 /**
- * Page geometry stays LTR across all locales (including Persian) so navigation,
- * sidebars, columns, and drawers never mirror; Persian text flows naturally RTL
- * in place via CSS `unicode-bidi: plaintext`.
+ * Persian (`fa`) uses full `dir="rtl"` document layout, while code snippets,
+ * model IDs, HTTP headers, and numeric metrics remain isolated in `dir="ltr"`.
  */
-export function isRtlLocale(_locale: Locale): boolean {
-  return false;
+export function isRtlLocale(locale: Locale): boolean {
+  return locale === 'fa';
 }
 
-export function getLocaleDirection(_locale: Locale): 'ltr' | 'rtl' {
-  return 'ltr';
+export function getLocaleDirection(locale: Locale): 'ltr' | 'rtl' {
+  return isRtlLocale(locale) ? 'rtl' : 'ltr';
 }
 
 export interface Messages {
@@ -484,11 +483,25 @@ export interface Messages {
   readonly landing: {
     readonly openModels: string;
     readonly getFreeKey: string;
+    readonly inspectSampleReceipt: string;
     readonly scrollCue: string;
     readonly ch1Eyebrow: string;
     readonly ch1Line1: string;
     readonly ch1Line2: string;
     readonly ch1Subtitle: string;
+    readonly demoEyebrow: string;
+    readonly demoRunBtn: string;
+    readonly demoRunningBtn: string;
+    readonly demoReplayBtn: string;
+    readonly demoZdrLabel: string;
+    readonly demoPrimaryLabel: string;
+    readonly demoFailoverLabel: string;
+    readonly demoReceiptLabel: string;
+    readonly demoIdleHint: string;
+    readonly demo429Title: string;
+    readonly demoRecoveredTitle: string;
+    readonly demoZdrBlockedTitle: string;
+    readonly demoReceiptSummary: string;
     readonly ch2Eyebrow: string;
     readonly ch2Headline: string;
     readonly ch2Subtitle: string;

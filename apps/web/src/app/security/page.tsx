@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 
 const SECURITY_TITLE = 'Security Architecture & Ed25519 Proofs';
 const SECURITY_DESCRIPTION =
@@ -34,7 +35,7 @@ export const metadata: Metadata = {
     description: SECURITY_DESCRIPTION,
     images: [
       {
-        url: '/og-image.png',
+        url: OG_IMAGE_URL,
         width: 1200,
         height: 630,
         alt: 'Wireseal Security Architecture',
@@ -47,7 +48,7 @@ export const metadata: Metadata = {
     creator: '@Wireseal',
     title: `${SECURITY_TITLE} · Wireseal`,
     description: SECURITY_DESCRIPTION,
-    images: ['/og-image.png'],
+    images: [OG_IMAGE_URL],
   },
 };
 

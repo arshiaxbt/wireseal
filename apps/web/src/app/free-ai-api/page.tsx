@@ -11,6 +11,9 @@ import {
 } from 'lucide-react';
 import { PROVIDER_LIST } from '@wireseal/shared/models';
 import { getModelPageHref } from '@/lib/model-slugs';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
+import { MODEL_FAMILY_HUBS } from '@/app/free/family-catalog';
+import { MULTIMODAL_HUB_LIST } from '@/app/free/modality-hub';
 import {
   buildArticleGraphJsonLd,
   buildSeoMetadata,
@@ -35,7 +38,7 @@ const PILLAR_TITLE = 'Free AI APIs — Zero-Card Recurring Providers';
 const PILLAR_DESCRIPTION =
   'Compare recurring $0.00 free AI APIs across zero-card providers — 0% BYOK markup, fail-closed ZDR routing, auto-failover, and Ed25519 receipts.';
 
-export const metadata: Metadata = buildSeoMetadata({
+const BASE_PILLAR_METADATA = buildSeoMetadata({
   title: PILLAR_TITLE,
   description: PILLAR_DESCRIPTION,
   canonicalPath: '/free-ai-api',
@@ -49,6 +52,25 @@ export const metadata: Metadata = buildSeoMetadata({
     'Zero Data Retention free LLM API',
   ],
 });
+
+export const metadata: Metadata = {
+  ...BASE_PILLAR_METADATA,
+  openGraph: {
+    ...BASE_PILLAR_METADATA.openGraph,
+    images: [
+      {
+        url: OG_IMAGE_URL,
+        width: 1200,
+        height: 630,
+        alt: 'Free AI APIs — Zero-Card Recurring Providers & Verified Models on Wireseal',
+      },
+    ],
+  },
+  twitter: {
+    ...BASE_PILLAR_METADATA.twitter,
+    images: [OG_IMAGE_URL],
+  },
+};
 
 const CURL_QUICKSTART = `curl ${SEO_API_URL}/v1/chat/completions \\
   -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
@@ -246,7 +268,12 @@ export default function FreeAiApiPillarPage() {
           </Link>
         </div>
 
-        <div className="overflow-x-auto border-y border-border">
+        <div
+          className="overflow-x-auto border-y border-border"
+          tabIndex={0}
+          role="region"
+          aria-label="Flagship free models table"
+        >
           <table className="w-full min-w-[760px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[11px] text-muted-foreground">
@@ -352,7 +379,12 @@ export default function FreeAiApiPillarPage() {
           </Link>
         </div>
 
-        <div className="overflow-x-auto border-y border-border">
+        <div
+          className="overflow-x-auto border-y border-border"
+          tabIndex={0}
+          role="region"
+          aria-label="Zero-card providers directory table"
+        >
           <table className="w-full min-w-[820px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[11px] text-muted-foreground">
@@ -441,6 +473,55 @@ export default function FreeAiApiPillarPage() {
               })}
             </tbody>
           </table>
+        </div>
+      </section>
+
+      {/* Dedicated Free Model-Family & Modality API Hubs (all 10 /free* hubs) */}
+      <section aria-labelledby="dedicated-hubs-heading" className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <h2 id="dedicated-hubs-heading" className="text-sm font-semibold text-foreground">
+            Free Model-Family &amp; Modality API Hubs
+          </h2>
+          <Link href="/models" className="text-xs font-medium text-verified hover:underline">
+            Interactive Catalog →
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-1 gap-px border-y border-border bg-border sm:grid-cols-2 lg:grid-cols-5">
+          {MODEL_FAMILY_HUBS.map((hub) => (
+            <Link
+              key={hub.family}
+              href={`/free/${hub.family}`}
+              className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground group-hover:text-verified">
+                  {hub.shortTitle}
+                </span>
+                <ArrowUpRight className="size-3.5 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
+              </div>
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                {hub.familyLabel} zero-card routes
+              </p>
+            </Link>
+          ))}
+          {MULTIMODAL_HUB_LIST.map((hub) => (
+            <Link
+              key={hub.slug}
+              href={`/${hub.slug}`}
+              className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground group-hover:text-verified">
+                  {hub.shortTitle}
+                </span>
+                <ArrowUpRight className="size-3.5 text-muted-foreground group-hover:text-foreground" aria-hidden="true" />
+              </div>
+              <code dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
+                {hub.endpointLabel}
+              </code>
+            </Link>
+          ))}
         </div>
       </section>
 

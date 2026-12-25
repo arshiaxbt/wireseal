@@ -29,6 +29,7 @@ const SKIP_PREFIXES = ['/_next/', '/api/', '/.well-known/', '/oauth/'];
 
 const PUBLIC_CONTENT_EXACT_PATHS = new Set([
   '/',
+  '/pricing',
   '/models',
   '/guides',
   '/compare',
@@ -165,14 +166,36 @@ export function buildAgentDiscoveryLinkHeader(pathname: string): string {
   ].join(', ');
 }
 
+function isStagingOrWorkersDevRequest(request: NextRequest): boolean {
+  const envName = (process.env.ENVIRONMENT || '').trim().toLowerCase();
+  if (envName === 'staging') return true;
+  // Strictly inspect trusted Host / request hostname (never untrusted X-Forwarded-Host)
+  const host = (request.headers.get('host') || request.nextUrl.hostname || '')
+    .trim()
+    .toLowerCase();
+  const hostname = host.split(':')[0] ?? '';
+  return hostname.endsWith('.workers.dev') || hostname === 'workers.dev';
+}
+
+function withStagingRobotsTag(
+  response: NextResponse,
+  isStaging: boolean,
+): NextResponse {
+  if (isStaging) {
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  }
+  return response;
+}
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const isStaging = isStagingOrWorkersDevRequest(request);
 
   if (
     SKIP_EXACT_PATHS.has(pathname) ||
     SKIP_PREFIXES.some((prefix) => pathname.startsWith(prefix))
   ) {
-    return NextResponse.next();
+    return withStagingRobotsTag(NextResponse.next(), isStaging);
   }
 
   const isGetOrHead = request.method === 'GET' || request.method === 'HEAD';
@@ -185,7 +208,10 @@ export function proxy(request: NextRequest) {
       targetSlug === '' || targetSlug === '/index' ? '/api/markdown' : `/api/markdown${targetSlug}`;
     rewriteUrl.search = '';
     const response = NextResponse.rewrite(rewriteUrl);
-    response.headers.set('X-Robots-Tag', 'noindex, follow');
+    response.headers.set(
+      'X-Robots-Tag',
+      isStaging ? 'noindex, nofollow, noarchive' : 'noindex, follow',
+    );
     response.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
     appendVaryTokens(response.headers, ['Accept', 'User-Agent']);
     return response;
@@ -201,15 +227,22 @@ export function proxy(request: NextRequest) {
 
   // 2. Accept: text/markdown negotiation OR Bot-UA Markdown serving
   if (isGetOrHead && (prefersMarkdownResponse(acceptHeader) || shouldServeBotMarkdown)) {
+    const cleanPath =
+      pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
     const rewriteUrl = request.nextUrl.clone();
-    rewriteUrl.pathname = pathname === '/' ? '/api/markdown' : `/api/markdown${pathname}`;
+    rewriteUrl.pathname =
+      cleanPath === '/pricing'
+        ? '/pricing.md'
+        : cleanPath === '/'
+          ? '/api/markdown'
+          : `/api/markdown${cleanPath}`;
     rewriteUrl.search = '';
     const response = NextResponse.rewrite(rewriteUrl);
     appendVaryTokens(response.headers, ['Accept', 'User-Agent']);
-    return response;
+    return withStagingRobotsTag(response, isStaging);
   }
 
-  return NextResponse.next();
+  return withStagingRobotsTag(NextResponse.next(), isStaging);
 }
 
 export const config = {

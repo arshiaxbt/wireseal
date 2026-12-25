@@ -64,7 +64,7 @@ export async function GET() {
   const providerCount = PROVIDER_LIST.length;
 
   const lines = [
-    '# Wireseal (v5.0.0)',
+    '# Wireseal (v5.1.0)',
     '',
     `> Open-source OpenAI, Anthropic, and MCP gateway unifying zero-card $0.00 AI providers with Ed25519 receipts, C2SP Merkle logs, and 0% BYOK markup.`,
     '',
@@ -94,8 +94,8 @@ export async function GET() {
     `- [Authenticity Center & Browser Verifier](${appUrl}/verify): Client-side WebCrypto Ed25519 signature verifier and RFC 6962 C2SP Merkle inclusion proof checker, live silent-swap and tool-hijack drift radar, failover simulator, and public JWKS inspector.`,
     `- [Live Free LLM Registry & Status](${appUrl}/status): Continuous availability telemetry, 24-hour uptime sparklines, p50 time-to-first-token (TTFT), active quantization audit status, provider ZDR posture, and per-provider free-tier limits.`,
     `- [Concise AI Summary (llms.txt)](${appUrl}/llms.txt): Compact high-level overview of Wireseal V5.0 designed for rapid single-pass ingestion by AI assistants and search crawlers.`,
-    `- [OpenAPI 3.1 Specification](${appUrl}/openapi.json): Complete OpenAPI 3.1 (v5.0.0) JSON schema covering chat completions, Anthropic messages, OpenAI responses, MCP, Calibrated Decisions (/v1/decisions), all 8 media/RAG routes, Scoped Keys, Multi-Day Telemetry, receipts, status, incidents, and C2SP checkpoints.`,
-    `- [MCP Registry Server Manifest (server.json)](${appUrl}/server.json): Official MCP registry descriptor (v5.0.0) for Streamable HTTP (${apiBase}/mcp) and the zero-dependency wireseal-verify stdio bridge.`,
+    `- [OpenAPI 3.1 Specification](${appUrl}/openapi.json): Complete OpenAPI 3.1 (v5.1.0) JSON schema covering chat completions, Anthropic messages, OpenAI responses, MCP, Calibrated Decisions (/v1/decisions), all 8 media/RAG routes, Scoped Keys, Multi-Day Telemetry, receipts, status, incidents, and C2SP checkpoints.`,
+    `- [MCP Registry Server Manifest (server.json)](${appUrl}/server.json): Official MCP registry descriptor (v5.1.0) for Streamable HTTP (${apiBase}/mcp) and the zero-dependency wireseal-verify stdio bridge.`,
     `- [OAuth 2.1 Discovery Metadata](${appUrl}/.well-known/oauth-authorization-server): RFC 8414 OAuth 2.1 Authorization Server metadata supporting PKCE & Dynamic Client Registration for MCP clients.`,
     `- [Kilo Gateway OAuth 2.1 CIMD](${appUrl}/oauth/kilo-client.json): Zero-registration OAuth 2.1 Client ID Metadata Document for 1-Click Kilo Gateway authentication with automatic rotating token refresh.`,
     `- [Security Architecture](${appUrl}/security): Deep dive into canonical Ed25519 receipt signing, 15-minute C2SP tlog-tiles Merkle compaction, :redact RAM-only secret shield, Anti-StealC tool-call schema validation, AES-256-GCM credential encryption, and SSRF egress filtering.`,
@@ -220,7 +220,7 @@ export async function GET() {
     '',
     '## Key Facts',
     `- Catalog Size: ${totalModels} verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} multimodal & decision models, including ${DECISION_MODELS.length} calibrated Decision models) across ${providerCount} zero-card providers.`,
-    '- Cost & Business Model: 100% truly $0.00 recurring free tiers only (zero finite starter-credit traps, zero credit card), $0 to use, 0% BYOK markup forever, 100% Zero-Operator-AI-Spend — Wireseal does not sell tokens or pool operator-funded keys.',
+    '- Cost & Business Model: 100% truly $0.00 recurring free tiers only (zero finite starter-credit traps, zero credit card), as of Dec 2026 $0.00 with 0% BYOK markup (advance notice provided before any fee policy change), 100% Zero-Operator-AI-Spend — Wireseal does not sell tokens or pool operator-funded keys. Note: for Groq Free ZDR, verify data logging is disabled in Groq Data Controls (https://console.groq.com/settings/data-controls).',
     '- Open-Source Licensing: Hybrid Open-Core — AGPL-3.0-only for `apps/gateway`, `apps/verifier`, `apps/web`, and `packages/db`; Apache-2.0 for `@wireseal/shared`, `@wireseal/sdk`, Python `wireseal`, and standalone `wireseal-verify` CLI.',
     '- Edge Runtime: Cloudflare Workers (Hono gateway, Durable Object quota & 30d analytics coordinator, Edge Cache API, D1 receipts, KV ciphertext cache, Next.js 16 OpenNext portal) + Neon Postgres Free ($0/mo up to ~48K req/day).',
     '- Internationalization: Portal localized in English (EN), Persian/Farsi (FA), Chinese (ZH), and Spanish (ES).',

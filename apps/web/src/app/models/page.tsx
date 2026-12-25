@@ -3,11 +3,10 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { BeamSplitModels } from '@/components/beam-split-models';
 import { ServerDirectoryProvider } from '@/components/server-directory-provider';
 import { getModelPageHref } from '@/lib/model-slugs';
-
-export const dynamic = 'force-dynamic';
 
 const MODELS_TITLE = 'Verified Free AI Models — LLMs & Media';
 const MODELS_DESCRIPTION =
@@ -51,7 +50,7 @@ export const metadata: Metadata = {
     description: MODELS_DESCRIPTION,
     images: [
       {
-        url: '/og-image.png',
+        url: OG_IMAGE_URL,
         width: 1200,
         height: 630,
         alt: 'Wireseal — Verified Free AI Models',
@@ -64,7 +63,7 @@ export const metadata: Metadata = {
     creator: '@Wireseal',
     title: `${MODELS_TITLE} · Wireseal`,
     description: MODELS_DESCRIPTION,
-    images: ['/og-image.png'],
+    images: [OG_IMAGE_URL],
   },
 };
 

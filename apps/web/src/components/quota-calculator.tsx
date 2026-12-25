@@ -4,6 +4,7 @@
 import * as React from 'react';
 import { Calculator, Check, Link2, X } from 'lucide-react';
 import {
+  ALL_MODELS,
   PROVIDER_LIST,
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
@@ -42,6 +43,20 @@ const DEFAULT_FREE_STACK: readonly UpstreamProviderId[] = [
   'requesty',
 ];
 
+const PER_MODEL_QUOTA_PROVIDERS: ReadonlySet<UpstreamProviderId> = new Set<UpstreamProviderId>([
+  'groq',
+  'modelscope',
+  'runcrate',
+]);
+
+function getQuotaScopeLabel(id: UpstreamProviderId): 'Per-model' | 'Shared pool' {
+  return PER_MODEL_QUOTA_PROVIDERS.has(id) ? 'Per-model' : 'Shared pool';
+}
+
+const STATIC_LLM_PROVIDER_IDS = new Set<UpstreamProviderId>(
+  ALL_MODELS.flatMap((model) => model.routes.map((route) => route.provider)),
+);
+
 function formatCompact(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
@@ -62,15 +77,16 @@ export function QuotaCalculator({
   const { directory } = useWireseal();
   const { t } = useI18n();
 
-  // Only list LLM providers that actively serve >= 1 curated LLM model in the live catalog.
+  // List LLM-capable providers dynamically from @wireseal/shared (ALL_MODELS) & live directory
+  // while comparing against PROVIDER_LIST.length (total incl. media/OCR-only providers).
+  const totalProviderCount = PROVIDER_LIST.length;
   const activeProviders = React.useMemo(() => {
-    const activeIds = new Set<string>();
+    const activeIds = new Set<string>(STATIC_LLM_PROVIDER_IDS);
     for (const entry of directory.models) {
       for (const route of entry.model.routes) {
         activeIds.add(route.provider);
       }
     }
-    if (activeIds.size === 0) return PROVIDER_LIST;
     return PROVIDER_LIST.filter((p) => activeIds.has(p.id));
   }, [directory.models]);
 
@@ -150,22 +166,41 @@ export function QuotaCalculator({
   const preset = WORKLOAD_PRESETS.find((p) => p.id === presetId) ?? WORKLOAD_PRESETS[1]!;
 
   const metrics = React.useMemo(() => {
-    let dailyRequests = 0;
-    let dailyTokens = 0;
+    let baselineDailyRequests = 0;
+    let baselineDailyTokens = 0;
+    let ceilingDailyRequests = 0;
+    let ceilingDailyTokens = 0;
     let zdrDailyRequests = 0;
     let zdrProviderCount = 0;
+    let perModelCount = 0;
+    let sharedPoolCount = 0;
 
     for (const id of selectedProviders) {
       const meta = PROVIDER_METADATA[id];
-      const req = meta.estimatedDailyRequests * keysPerProvider;
-      const tok = meta.estimatedDailyTokens * keysPerProvider;
-      dailyRequests += req;
-      dailyTokens += tok;
+      const baseReq = meta.estimatedDailyRequests;
+      const baseTok = meta.estimatedDailyTokens;
+      const scaledReq = baseReq * keysPerProvider;
+      const scaledTok = baseTok * keysPerProvider;
+
+      baselineDailyRequests += baseReq;
+      baselineDailyTokens += baseTok;
+      ceilingDailyRequests += scaledReq;
+      ceilingDailyTokens += scaledTok;
+
+      if (PER_MODEL_QUOTA_PROVIDERS.has(id)) {
+        perModelCount += 1;
+      } else {
+        sharedPoolCount += 1;
+      }
+
       if (meta.privacyPolicy === 'zdr') {
-        zdrDailyRequests += req;
+        zdrDailyRequests += scaledReq;
         zdrProviderCount += 1;
       }
     }
+
+    const dailyRequests = keysPerProvider > 1 ? ceilingDailyRequests : baselineDailyRequests;
+    const dailyTokens = keysPerProvider > 1 ? ceilingDailyTokens : baselineDailyTokens;
 
     const zdrSharePct =
       dailyRequests > 0 ? Math.round((zdrDailyRequests / dailyRequests) * 100) : 0;
@@ -181,10 +216,16 @@ export function QuotaCalculator({
     const monthlyValueUsd = ((usableDailyTokens * 30) / 1_000_000) * preset.paidPricePer1MTokens;
 
     return {
+      baselineDailyRequests,
+      baselineDailyTokens,
+      ceilingDailyRequests,
+      ceilingDailyTokens,
       dailyRequests,
       dailyTokens,
       zdrSharePct,
       zdrProviderCount,
+      perModelCount,
+      sharedPoolCount,
       agentSessionsPerDay,
       monthlyValueUsd,
     };
@@ -251,46 +292,69 @@ export function QuotaCalculator({
         </div>
       )}
 
-      {/* 4 Honest Engineering Capacity Metrics (Crisp 1px Grid Seams + Spring Counters) */}
-      <div className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
-        <div className="bg-background px-3 py-3">
-          <div className="text-[10.5px] text-muted-foreground">{t.calculator.estReqDay}</div>
-          <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-            <AnimatedNumber value={metrics.dailyRequests} format={formatCompact} />
-          </div>
-        </div>
-
-        <div className="bg-background px-3 py-3">
-          <div className="text-[10.5px] text-muted-foreground">{t.calculator.estTokDay}</div>
-          <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-            <AnimatedNumber value={metrics.dailyTokens} format={formatCompact} />
-          </div>
-        </div>
-
-        <div className="bg-background px-3 py-3">
-          <div className="text-[10.5px] text-muted-foreground">{t.calculator.zdrShare}</div>
-          <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
-            <span
-              dir="ltr"
-              className={cn(
-                'text-lg font-semibold',
-                metrics.zdrSharePct >= 50 ? 'text-verified' : 'text-foreground',
-              )}
-            >
-              <AnimatedNumber value={metrics.zdrSharePct} format={(n) => `${Math.round(n)}%`} />
+      {/* 4 Honest Engineering Capacity Metrics (Conservative Baseline vs Theoretical Ceiling) */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
+          <span>
+            Mode:{' '}
+            <strong className="font-semibold text-foreground">
+              {keysPerProvider === 1
+                ? 'Conservative baseline (1x key/provider)'
+                : `Theoretical multi-key ceiling (${keysPerProvider}x keys)`}
+            </strong>{' '}
+            · {metrics.sharedPoolCount} shared-pool · {metrics.perModelCount} per-model
+          </span>
+          {keysPerProvider > 1 && (
+            <span dir="ltr" className="font-mono text-[10px]">
+              1x baseline: {formatCompact(metrics.baselineDailyRequests)} req/d ·{' '}
+              {formatCompact(metrics.baselineDailyTokens)} tok/d
             </span>
-            <span dir="ltr" className="text-[10px] text-muted-foreground">
-              reqs · {metrics.zdrProviderCount}/{selectedProviders.length} ZDR pools
-            </span>
-          </div>
+          )}
         </div>
-
-        <div className="bg-background px-3 py-3">
-          <div className="text-[10.5px] text-muted-foreground">
-            {t.calculator.agentSessionsDay}
+        <div className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
+          <div className="bg-background px-3 py-3">
+            <div className="text-[10.5px] text-muted-foreground">
+              {keysPerProvider === 1 ? `${t.calculator.estReqDay} (Baseline)` : `${t.calculator.estReqDay} (Ceiling)`}
+            </div>
+            <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
+              <AnimatedNumber value={metrics.dailyRequests} format={formatCompact} />
+            </div>
           </div>
-          <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-            <AnimatedNumber value={metrics.agentSessionsPerDay} format={formatCompact} />
+
+          <div className="bg-background px-3 py-3">
+            <div className="text-[10.5px] text-muted-foreground">
+              {keysPerProvider === 1 ? `${t.calculator.estTokDay} (Baseline)` : `${t.calculator.estTokDay} (Ceiling)`}
+            </div>
+            <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
+              <AnimatedNumber value={metrics.dailyTokens} format={formatCompact} />
+            </div>
+          </div>
+
+          <div className="bg-background px-3 py-3">
+            <div className="text-[10.5px] text-muted-foreground">{t.calculator.zdrShare}</div>
+            <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
+              <span
+                dir="ltr"
+                className={cn(
+                  'text-lg font-semibold',
+                  metrics.zdrSharePct >= 50 ? 'text-verified' : 'text-foreground',
+                )}
+              >
+                <AnimatedNumber value={metrics.zdrSharePct} format={(n) => `${Math.round(n)}%`} />
+              </span>
+              <span dir="ltr" className="text-[10px] text-muted-foreground">
+                reqs · {metrics.zdrProviderCount}/{selectedProviders.length} ZDR pools
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-background px-3 py-3">
+            <div className="text-[10.5px] text-muted-foreground">
+              {t.calculator.agentSessionsDay}
+            </div>
+            <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
+              <AnimatedNumber value={metrics.agentSessionsPerDay} format={formatCompact} />
+            </div>
           </div>
         </div>
       </div>
@@ -337,14 +401,18 @@ export function QuotaCalculator({
 
       {/* Provider Toggles */}
       <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
           <span>
-            {t.calculator.providersLabel} ({selectedProviders.length}/{activeProviders.length})
+            {t.calculator.providersLabel} ({selectedProviders.length}/{activeProviders.length} LLM-capable · {totalProviderCount} total)
+          </span>
+          <span className="normal-case tracking-normal text-[10px]">
+            Groq = 100 req / 200K tok/d (Qwen3.8 27B; STT/TTS separate)
           </span>
         </div>
         <div className={cn('grid gap-1.5 sm:grid-cols-2', compact && 'max-h-52 overflow-y-auto pe-1')}>
           {activeProviders.map((provider) => {
             const checked = selectedProviders.includes(provider.id);
+            const quotaScope = getQuotaScopeLabel(provider.id);
             return (
               <button
                 key={provider.id}
@@ -401,6 +469,9 @@ export function QuotaCalculator({
                         Non-ZDR
                       </span>
                     )}
+                    <span className="shrink-0 font-mono text-[9px] text-muted-foreground">
+                      · {quotaScope}
+                    </span>
                   </div>
                 </div>
                 <span dir="ltr" className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
@@ -453,12 +524,18 @@ export function QuotaCalculator({
         </div>
       </div>
 
-      {/* Quiet, Muted Equivalent Paid Footnote */}
-      <p className="text-[11px] text-muted-foreground">
-        {formatMessage(t.calculator.paidEstimateFootnote, {
-          amount: Math.round(metrics.monthlyValueUsd),
-        })}
-      </p>
+      {/* Quiet, Muted Equivalent Paid Footnote & Conservative Baseline Note */}
+      <div className="space-y-1 text-[11px] text-muted-foreground">
+        <p>
+          {formatMessage(t.calculator.paidEstimateFootnote, {
+            amount: Math.round(metrics.monthlyValueUsd),
+          })}
+        </p>
+        <p>
+          Conservative baseline counts 1x key/provider using pool-deduped limits (shared-pool
+          providers share one quota across models; per-model limits apply per chat model).
+        </p>
+      </div>
     </div>
   );
 }

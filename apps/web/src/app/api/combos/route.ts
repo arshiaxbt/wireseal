@@ -20,6 +20,25 @@ import { getCloudflareEnv } from '@/lib/runtime-env';
 
 const VALID_MODEL_IDS = new Set<string>(ALL_MODELS.map((m) => m.id));
 const MODEL_BY_ID = new Map(ALL_MODELS.map((m) => [m.id, m]));
+const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
+
+function withPrivateCacheHeaders<T extends Response>(response: T): T {
+  const existingVary = response.headers.get('vary');
+  const tokens = existingVary
+    ? existingVary
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+  for (const req of ['Cookie', 'Authorization']) {
+    if (!tokens.some((t) => t.toLowerCase() === req.toLowerCase())) {
+      tokens.push(req);
+    }
+  }
+  response.headers.set('Cache-Control', PRIVATE_CACHE_CONTROL);
+  response.headers.set('Vary', tokens.join(', '));
+  return response;
+}
 
 const ComboStepSchema = z
   .object({
@@ -147,7 +166,21 @@ function mapRowToPreset(row: {
   };
 }
 
+export function HEAD() {
+  return withPrivateCacheHeaders(new NextResponse(null, { status: 200 }));
+}
+
 export async function GET(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handleGet(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to load custom combos.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handleGet(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
@@ -192,6 +225,16 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handlePost(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to create custom combo.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handlePost(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
@@ -306,6 +349,16 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handlePut(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to update custom combo.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handlePut(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
@@ -415,6 +468,16 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handleDelete(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Unable to delete custom combo.' }, { status: 500 }),
+    );
+  }
+}
+
+async function handleDelete(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });

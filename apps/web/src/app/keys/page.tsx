@@ -8,6 +8,7 @@ import {
   isLocalDemoAllowed,
   readRuntimeEnvVar,
 } from '@/lib/credentials-store';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { KeysConsole } from '@/components/keys-console';
 import { DirectoryProvider } from '@/components/directory-provider';
 
@@ -45,7 +46,7 @@ export const metadata: Metadata = {
     description: KEYS_DESCRIPTION,
     images: [
       {
-        url: '/og-image.png',
+        url: OG_IMAGE_URL,
         width: 1200,
         height: 630,
         alt: 'Wireseal API Keys & Encrypted BYOK Vault',
@@ -58,7 +59,7 @@ export const metadata: Metadata = {
     creator: '@Wireseal',
     title: `${KEYS_TITLE} · Wireseal`,
     description: KEYS_DESCRIPTION,
-    images: ['/og-image.png'],
+    images: [OG_IMAGE_URL],
   },
 };
 
@@ -99,7 +100,8 @@ export default async function KeysPage() {
                 Mint free scoped <code className="font-mono">wsl_live_...</code> keys with custom
                 expiry, 1–120 RPM limits, 1-Click OAuth (OpenRouter, Kilo, BazaarLink, OrcaRouter,
                 Cloudflare Workers AI, Kado), zero-signup pools (AI Horde, BlockRun, Kilo Gateway), and up to{' '}
-                {MAX_CREDENTIALS_PER_USER} AES-256-GCM encrypted BYOK slots at 0% markup forever.
+                {MAX_CREDENTIALS_PER_USER} AES-256-GCM encrypted BYOK slots with 0% BYOK markup (as
+                of Dec 2026; advance notice provided before any policy change).
               </p>
             </div>
           }

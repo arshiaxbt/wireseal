@@ -4,17 +4,21 @@
 import * as React from 'react';
 import { Check, Copy, Loader2, Pause, Play, RefreshCw, X } from 'lucide-react';
 import type { MaskedApiKeyRecord } from '@/lib/credentials-store';
+import { EN_KEYS_UI } from '../keys-console-locales/en';
+import type { KeysUiStrings } from '../keys-console-locales/types';
 
 export function KeyEditModal({
   apiKeyRecord,
   onClose,
   onUpdated,
   authHeaders,
+  ui = EN_KEYS_UI,
 }: {
   readonly apiKeyRecord: MaskedApiKeyRecord | null;
   readonly onClose: () => void;
   readonly onUpdated: (newPlaintextKey?: string) => Promise<void> | void;
   readonly authHeaders?: () => HeadersInit;
+  readonly ui?: KeysUiStrings;
 }) {
   const [name, setName] = React.useState('');
   const [enabled, setEnabled] = React.useState(true);
@@ -67,12 +71,12 @@ export function KeyEditModal({
     let parsedRpd: number | null = null;
     if (rpdTrimmed !== '') {
       if (!/^\d+$/.test(rpdTrimmed)) {
-        setError('Daily RPD must be an integer >= 1 (or blank for unlimited).');
+        setError(ui.editModalErrRpdInt);
         return;
       }
       const n = Number(rpdTrimmed);
       if (!Number.isSafeInteger(n) || n < 1 || n > 1_000_000) {
-        setError('Daily RPD must be between 1 and 1,000,000 (or blank for unlimited).');
+        setError(ui.editModalErrRpdRange);
         return;
       }
       parsedRpd = n;
@@ -82,12 +86,12 @@ export function KeyEditModal({
     let parsedTpd: number | null = null;
     if (tpdTrimmed !== '') {
       if (!/^\d+$/.test(tpdTrimmed)) {
-        setError('Daily TPD must be an integer >= 1,000 (or blank for unlimited).');
+        setError(ui.editModalErrTpdInt);
         return;
       }
       const n = Number(tpdTrimmed);
       if (!Number.isSafeInteger(n) || n < 1000 || n > 1_000_000_000) {
-        setError('Daily TPD must be between 1,000 and 1,000,000,000 (or blank for unlimited).');
+        setError(ui.editModalErrTpdRange);
         return;
       }
       parsedTpd = n;
@@ -117,7 +121,7 @@ export function KeyEditModal({
       });
       const json = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(json.error ?? 'Failed to update key.');
+        setError(json.error ?? ui.editModalErrUpdate);
         return;
       }
       await onUpdated();
@@ -144,7 +148,7 @@ export function KeyEditModal({
         error?: string;
       };
       if (!res.ok || !json.plaintextKey) {
-        setError(json.error ?? 'Failed to rotate key.');
+        setError(json.error ?? ui.editModalErrRotate);
         return;
       }
       setRotatedKey(json.plaintextKey);
@@ -158,51 +162,58 @@ export function KeyEditModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Edit API Key"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      aria-label={ui.editModalAria}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-xs sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget && !saving && !rotating) onClose();
       }}
     >
-      <div className="w-full max-w-md rounded-xl border border-border-strong bg-surface-solid p-5 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-border pb-3">
-          <span className="text-sm font-semibold text-foreground">
-            Edit Key · <span className="font-mono text-xs text-muted-foreground">{apiKeyRecord.start}</span>
+      <div className="max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto rounded-xl border border-border-strong bg-surface-solid p-4 shadow-2xl sm:p-5">
+        <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+          <span className="min-w-0 truncate text-sm font-semibold text-foreground">
+            {ui.editModalTitlePrefix} ·{' '}
+            <span dir="ltr" className="font-mono text-xs text-muted-foreground">
+              {apiKeyRecord.start}
+            </span>
           </span>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
-            className="cursor-pointer rounded p-1 text-muted-foreground hover:text-foreground"
+            aria-label={ui.editModalCloseAria}
+            className="shrink-0 cursor-pointer rounded p-1 text-muted-foreground hover:text-foreground"
           >
             <X className="size-4" />
           </button>
         </div>
 
         <div className="mt-3.5 space-y-3 text-xs">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Key name"
-              className="h-8 flex-1 rounded-md border border-border bg-surface px-2.5 text-foreground"
+              placeholder={ui.editModalNamePlaceholder}
+              aria-label={ui.editModalNamePlaceholder}
+              className="h-8 min-w-[140px] flex-1 rounded-md border border-border bg-surface px-2.5 text-foreground"
             />
             <button
               type="button"
               onClick={() => setEnabled((v) => !v)}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 font-medium text-foreground hover:bg-surface-hover"
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 font-medium text-foreground hover:bg-surface-hover"
             >
-              {enabled ? <Pause className="size-3" /> : <Play className="size-3 text-verified" />}
-              <span>{enabled ? 'Active' : 'Paused'}</span>
+              {enabled ? <Pause className="size-3 shrink-0" /> : <Play className="size-3 shrink-0 text-verified" />}
+              <span>{enabled ? ui.editModalActive : ui.editModalPaused}</span>
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
-            <label className="space-y-1">
-              <span className="text-[10px] uppercase text-muted-foreground">RPM (1-120)</span>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-2">
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="text-[10.5px] font-medium text-muted-foreground">
+                {ui.editModalRpmLabel}
+              </span>
               <input
                 type="number"
+                dir="ltr"
                 min={1}
                 max={120}
                 value={rpm}
@@ -210,10 +221,13 @@ export function KeyEditModal({
                 className="h-8 w-full rounded-md border border-border bg-surface px-2 font-mono text-foreground"
               />
             </label>
-            <label className="space-y-1">
-              <span className="text-[10px] uppercase text-muted-foreground">Daily RPD</span>
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="text-[10.5px] font-medium text-muted-foreground">
+                {ui.editModalRpdLabel}
+              </span>
               <input
                 type="number"
+                dir="ltr"
                 min={1}
                 max={1000000}
                 value={rpd}
@@ -222,10 +236,13 @@ export function KeyEditModal({
                 className="h-8 w-full rounded-md border border-border bg-surface px-2 font-mono text-foreground"
               />
             </label>
-            <label className="space-y-1">
-              <span className="text-[10px] uppercase text-muted-foreground">Daily TPD</span>
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="text-[10.5px] font-medium text-muted-foreground">
+                {ui.editModalTpdLabel}
+              </span>
               <input
                 type="number"
+                dir="ltr"
                 min={1000}
                 max={1000000000}
                 step={1000}
@@ -248,6 +265,7 @@ export function KeyEditModal({
             ).map(([label, val, setter]) => (
               <label
                 key={label}
+                dir="ltr"
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 py-1 font-mono text-[11px]"
               >
                 <input
@@ -263,23 +281,26 @@ export function KeyEditModal({
 
           {/* In-Place Secret Rotation */}
           <div className="border-t border-border pt-3">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Rotate secret in place</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-muted-foreground">{ui.editModalRotateLabel}</span>
               <button
                 type="button"
                 disabled={rotating}
                 onClick={() => void handleRotate()}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover disabled:opacity-40"
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover disabled:opacity-40"
               >
                 <RefreshCw className={rotating ? 'size-3 animate-spin' : 'size-3'} />
-                <span>Rotate Secret</span>
+                <span>{rotating ? ui.editModalRotatingBtn : ui.editModalRotateBtn}</span>
               </button>
             </div>
             {rotatedKey && (
               <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-verified/50 bg-verified/10 px-2.5 py-1.5 font-mono text-[11px] text-verified">
-                <span className="truncate">{rotatedKey}</span>
+                <span dir="ltr" className="min-w-0 flex-1 truncate">
+                  {rotatedKey}
+                </span>
                 <button
                   type="button"
+                  aria-label={ui.editModalCopyRotatedAria}
                   onClick={() => {
                     void navigator.clipboard.writeText(rotatedKey);
                     setCopied(true);
@@ -296,13 +317,13 @@ export function KeyEditModal({
           {error && <p className="text-failed">{error}</p>}
         </div>
 
-        <div className="mt-4 flex items-center justify-end gap-2">
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
             className="cursor-pointer rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
           >
-            Close
+            {ui.editModalCloseBtn}
           </button>
           <button
             type="button"
@@ -311,7 +332,7 @@ export function KeyEditModal({
             className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-40"
           >
             {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-            <span>Save</span>
+            <span>{saving ? ui.editModalSavingBtn : ui.editModalSaveBtn}</span>
           </button>
         </div>
       </div>

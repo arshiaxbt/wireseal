@@ -443,7 +443,7 @@ Model ID:  wireseal/never-stop:redact`,
       {
         question: 'Does Wireseal charge any fee on top of free providers?',
         answer:
-          'No. Wireseal charges $0.00 platform fees and 0% BYOK markup forever.',
+          'No. As of Dec 2026, Wireseal is $0.00 with 0% BYOK markup (advance notice provided before any fee policy change).',
       },
       {
         question: 'How do I revoke Windsurf access without rotating my upstream keys?',
@@ -1233,10 +1233,11 @@ console.log(res.content);`,
         stepNumber: 3,
         title: 'Change two lines in your OpenAI SDK client (baseURL + apiKey)',
         description:
-          'Keep your existing chat.completions.create, embeddings.create, or responses.create code intact. Using wireseal/never-stop also protects you from future upstream 429 rate limits by cascading across distinct healthy providers.',
-        codeTitle: 'Drop-in fix — Python & TypeScript OpenAI SDK',
-        code: `# --- Python (openai SDK) ---
-from openai import OpenAI
+          'Keep your existing chat.completions.create, embeddings.create, or responses.create code intact. Using wireseal/never-stop (8-model flagship cascade) or :never-stop on a pinned model (4-model distinct-provider peer chain, or up to 8-step custom wireseal/combo/<slug> presets) protects you from future upstream 429 rate limits.',
+        codeBlocks: [
+          {
+            title: 'Python (openai SDK)',
+            code: `from openai import OpenAI
 
 client = OpenAI(
     base_url="https://api.wireseal.dev/v1",
@@ -1246,20 +1247,38 @@ res = client.chat.completions.create(
     model="wireseal/never-stop",
     messages=[{"role": "user", "content": "Hello without 429s!"}],
 )
-
-# --- TypeScript / JavaScript (openai SDK) ---
-import OpenAI from "openai";
+print(res.choices[0].message.content)`,
+          },
+          {
+            title: 'TypeScript / JavaScript (openai SDK)',
+            code: `import OpenAI from "openai";
 
 const client = new OpenAI({
   baseURL: "https://api.wireseal.dev/v1",
   apiKey: process.env.WIRESEAL_API_KEY,
-});`,
+});
+
+const res = await client.chat.completions.create({
+  model: "wireseal/never-stop",
+  messages: [{ role: "user", content: "Hello without 429s!" }],
+});
+console.log(res.choices[0]?.message.content);`,
+          },
+        ],
       },
       {
         stepNumber: 4,
-        title: 'Check live provider health and clear temporary cooldowns if needed',
+        title: 'Debug 429 headers with curl -i and clear temporary cooldowns if needed',
         description:
-          'Visit /observatory to inspect live 429 rates and p50 TTFT per provider, or click Clear Cooldowns in /keys (or run wireseal cooldowns clear) after a pool resets at 00:00 UTC.',
+          'Run curl -i to inspect X-Wireseal-Failover-Count, X-Wireseal-Attempted-Providers, RateLimit-*, and Retry-After headers. Visit /observatory for live 429 rates or click Clear Cooldowns in /keys (or run wireseal cooldowns clear) after a pool resets at 00:00 UTC.',
+        codeTitle: 'cURL -i — Inspect 429 & failover response headers',
+        code: `curl -i https://api.wireseal.dev/v1/chat/completions \\
+  -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "wireseal/never-stop",
+    "messages": [{"role": "user", "content": "Check failover headers"}]
+  }'`,
       },
     ] satisfies readonly GuideStep[],
     recommendedModelIds: [
@@ -1353,8 +1372,8 @@ const client = new OpenAI({
       },
       {
         label: 'BYOK Markup',
-        value: '0% Forever',
-        detail: 'vs 5% OpenRouter BYOK fee',
+        value: '0% (Dec 2026 policy)',
+        detail: 'vs 5% OpenRouter BYOK fee above 1M req/mo (Dec 2026)',
       },
     ],
     steps: [
@@ -1394,9 +1413,17 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
       },
       {
         stepNumber: 4,
-        title: 'Track per-pool resets and live 429 reliability',
+        title: 'Inspect 429 headers with curl -i and track per-pool resets',
         description:
-          'Watch your live daily pool reset countdowns in /keys and check real-time 429 rates across all providers on /observatory.',
+          'Use curl -i to verify X-Wireseal-Failover-Count, Retry-After, and RateLimit-* headers when rollover occurs, watch live daily pool reset countdowns in /keys, and check real-time 429 rates across all providers on /observatory.',
+        codeTitle: 'cURL -i — Verify rollover & rate-limit headers',
+        code: `curl -i https://api.wireseal.dev/v1/chat/completions \\
+  -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "deepseek/deepseek-v4.1-flash-1214:never-stop",
+    "messages": [{"role": "user", "content": "Test rollover past 50 RPD"}]
+  }'`,
       },
     ] satisfies readonly GuideStep[],
     recommendedModelIds: [
@@ -1442,12 +1469,12 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
       {
         question: 'Can I keep strict Zero Data Retention after OpenRouter hits 50 RPD?',
         answer:
-          'Yes. Connect ZDR zero-card providers like Cloudflare Workers AI, Groq, Munito EU ZDR, TokenRouter, Vaaya, or CLōD and append :zdr:never-stop so failover stays 100% ZDR.',
+          'Yes. Connect ZDR zero-card providers like Cloudflare Workers AI, Groq (verify data logging is disabled in Groq Data Controls at https://console.groq.com/settings/data-controls), Munito EU ZDR, TokenRouter, Vaaya, or CLōD and append :zdr:never-stop so failover stays 100% ZDR.',
       },
       {
         question: 'Why does Wireseal charge 0% BYOK markup while OpenRouter charges 5%?',
         answer:
-          'Wireseal is open-source infrastructure built on Zero-Operator-AI-Spend (Cloudflare Workers + Neon Free), so we never touch your billing or skim a percentage off your BYOK keys.',
+          'Wireseal is open-source infrastructure built on Zero-Operator-AI-Spend (Cloudflare Workers + Neon Free), so we never touch your billing or skim a percentage off your BYOK keys (as of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change; OpenRouter charges a 5% BYOK fee above 1M req/mo as of Dec 2026).',
       },
     ] satisfies readonly SeoFaqItem[],
   },

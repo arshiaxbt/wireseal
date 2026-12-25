@@ -10,7 +10,7 @@
 
 <p>
   <strong>Let's Encrypt + Certificate Transparency for Free AI Inference.</strong><br />
-  Stack recurring zero-card <code>$0.00</code> free AI tiers across 6 1-Click OAuth providers and BYOK into one OpenAI, Anthropic, Responses, MCP, Decision, and multimodal gateway — with RAM-only <code>:redact</code> secret scrubbing, fail-closed <code>:zdr</code>, Anti-StealC tool firewall, offline-verifiable Ed25519 + RFC 6962 Merkle receipts, and 0% BYOK markup forever.
+  Stack recurring zero-card <code>$0.00</code> free AI tiers across 6 1-Click OAuth providers and BYOK into one OpenAI, Anthropic, Responses, MCP, Decision, and multimodal gateway — with RAM-only <code>:redact</code> secret scrubbing, fail-closed <code>:zdr</code>, Anti-StealC tool firewall, offline-verifiable Ed25519 + RFC 6962 Merkle receipts, and 0% BYOK markup (as of Dec 2026; advance notice provided before any fee policy change).
 </p>
 
 <p>
@@ -58,7 +58,7 @@ npx skills add arshiaxbt/wireseal
 > **The Free Quota Math (`$0.00`, 0 Credit Cards):**
 > - Single free provider (OpenRouter `$0`): **`50 req/day`** — runs out mid-session.
 > - Wireseal 1-Click OAuth Stack (**OpenRouter + Kilo + BazaarLink + OrcaRouter + Cloudflare Workers AI + Kado**): **`2,500–5,500+ req/day`** via automatic `402`/`429` failover (`wireseal/never-stop`).
-> - Add **`:cache`** + **`:compact`** + session-sticky prompt caching: stretches effective daily capacity another **`2x–4x`** while keeping **`0%` BYOK markup forever**.
+> - Add **`:cache`** + **`:compact`** + session-sticky prompt caching: stretches effective daily capacity another **`2x–4x`** while keeping **`0%` BYOK markup** (as of Dec 2026; advance notice provided before any fee policy change).
 
 ---
 
@@ -238,7 +238,7 @@ Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, provid
 | [`@wireseal/sdk`](packages/sdk) | `2.0.x` | [Apache-2.0](packages/sdk/LICENSE) | Zero-dependency TypeScript/JS SDK covering all 17 endpoints + offline `verify()` |
 | [`@wireseal/ai-sdk-provider`](packages/ai-sdk-provider) | `1.0.x` | [Apache-2.0](packages/ai-sdk-provider/LICENSE) | Native Vercel AI SDK v2 provider with per-request `providerMetadata.wireseal` |
 | [`wireseal`](packages/python-sdk) *(PyPI)* | `2.0.x` | [Apache-2.0](packages/python-sdk/LICENSE) | Sync + `AsyncWireseal` Python 3.10+ SDK (`py.typed`, all 17 endpoints) |
-| [`@wireseal/cli`](packages/cli) / [`wireseal-verify`](packages/verify-cli) | `4.0.x` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep CLI (`init`, `login`, `doctor`, `models`, `usage`, `chat`, `diff`, `log-verify`, `mcp`) |
+| [`@wireseal/cli`](packages/cli) / [`wireseal-verify`](packages/verify-cli) | `4.1.0` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep CLI (`init`, `login`, `doctor`, `models`, `usage`, `chat`, `diff`, `log-verify`, `mcp`) |
 | [`@wireseal/db`](packages/db) | `5.1.x` | [AGPL-3.0-only](packages/db/LICENSE) | Drizzle schemas for Neon Postgres, D1 receipt store & R2 NDJSON shards |
 | [`@wireseal/gateway`](apps/gateway) | `5.1.x` | [AGPL-3.0-only](apps/gateway/LICENSE) | Cloudflare Worker OpenAI/Anthropic/MCP/Decision/Multimodal gateway |
 | [`@wireseal/verifier`](apps/verifier) | `5.1.x` | [AGPL-3.0-only](apps/verifier/LICENSE) | C2SP Merkle compactor & opt-in BYOK TrustScore probe verifier |

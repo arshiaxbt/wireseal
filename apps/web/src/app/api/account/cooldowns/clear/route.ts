@@ -7,13 +7,50 @@ import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-sto
 import { getGatewayServiceBinding } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl } from '@/lib/utils';
 
+const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
+
+function withPrivateCacheHeaders<T extends Response>(response: T): T {
+  const existingVary = response.headers.get('vary');
+  const tokens = existingVary
+    ? existingVary
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+  for (const req of ['Cookie', 'Authorization']) {
+    if (!tokens.some((t) => t.toLowerCase() === req.toLowerCase())) {
+      tokens.push(req);
+    }
+  }
+  response.headers.set('Cache-Control', PRIVATE_CACHE_CONTROL);
+  response.headers.set('Vary', tokens.join(', '));
+  return response;
+}
+
 const ClearCooldownSchema = z.object({
   provider: z.enum(UPSTREAM_PROVIDER_IDS).optional(),
   keyLabel: z.string().trim().min(1).max(64).optional(),
   clearAll: z.boolean().optional(),
 });
 
+export function HEAD() {
+  return withPrivateCacheHeaders(new NextResponse(null, { status: 200 }));
+}
+
 export async function POST(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handlePost(request));
+  } catch (err) {
+    return withPrivateCacheHeaders(
+      NextResponse.json(
+        { error: err instanceof Error ? err.message : 'Failed to clear cooldowns.' },
+        { status: 500 },
+      ),
+    );
+  }
+}
+
+async function handlePost(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
@@ -34,10 +71,7 @@ export async function POST(request: Request) {
   }
 
   if (actor.isDemo) {
-    return NextResponse.json(
-      { ok: true, cleared: true, mode: 'demo' },
-      { status: 200, headers: { 'Cache-Control': 'no-store' } },
-    );
+    return NextResponse.json({ ok: true, cleared: true, mode: 'demo' }, { status: 200 });
   }
 
   const internalSecret =
@@ -80,14 +114,11 @@ export async function POST(request: Request) {
       : await fetch(targetUrl, init);
 
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    return NextResponse.json(data, {
-      status: res.status,
-      headers: { 'Cache-Control': 'private, no-store' },
-    });
+    return NextResponse.json(data, { status: res.status });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to clear cooldowns.' },
-      { status: 502, headers: { 'Cache-Control': 'no-store' } },
+      { status: 502 },
     );
   }
 }

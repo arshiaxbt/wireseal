@@ -242,6 +242,7 @@ export function AppShellFrame({
           {/* Brand Logo + Wordmark */}
           <Link
             href="/"
+            prefetch={false}
             aria-label={t.nav.homeAriaLabel}
             className="flex h-10 w-full items-center gap-2.5 overflow-hidden rounded-xl px-2 text-foreground instrument-press"
           >
@@ -281,7 +282,7 @@ export function AppShellFrame({
               <span
                 dir="ltr"
                 className={cn(
-                  'shrink-0 rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-opacity duration-150',
+                  'shrink-0 rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground transition-opacity duration-150',
                   sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
                 )}
               >
@@ -315,6 +316,7 @@ export function AppShellFrame({
                   )}
                   <Link
                     href={item.href}
+                    prefetch={false}
                     aria-current={isActive ? 'page' : undefined}
                     aria-label={item.label}
                     className={cn(
@@ -337,7 +339,7 @@ export function AppShellFrame({
                       <span
                         dir="ltr"
                         className={cn(
-                          'shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums transition-opacity duration-150',
+                          'shrink-0 font-mono text-[10.5px] text-secondary-foreground tabular-nums transition-opacity duration-150',
                           sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
                         )}
                       >
@@ -370,6 +372,7 @@ export function AppShellFrame({
             )}
             <Link
               href="/status"
+              prefetch={false}
               aria-current={isStatusActive ? 'page' : undefined}
               aria-label={t.nav.status}
               className={cn(
@@ -523,6 +526,7 @@ export function AppShellFrame({
       >
         <Link
           href="/"
+          prefetch={false}
           aria-label="Wireseal Home"
           className="flex min-w-0 items-center gap-1.5 text-foreground instrument-press"
         >
@@ -533,6 +537,7 @@ export function AppShellFrame({
         <div className="flex shrink-0 items-center gap-1.5">
           <Link
             href="/status"
+            prefetch={false}
             aria-current={isStatusActive ? 'page' : undefined}
             aria-label={t.nav.status}
             className={cn(
@@ -619,25 +624,25 @@ export function AppShellFrame({
             >
               <span className="font-mono text-[10.5px]">Wireseal</span>
               <nav aria-label="Legal" className="flex flex-wrap items-center gap-3">
-                <Link href="/developers" className="hover:text-foreground">
+                <Link href="/developers" prefetch={false} className="hover:text-foreground">
                   {t.nav.docs}
                 </Link>
                 <span aria-hidden="true" className="opacity-35">
                   ·
                 </span>
-                <Link href="/privacy" className="hover:text-foreground">
+                <Link href="/privacy" prefetch={false} className="hover:text-foreground">
                   {t.common.privacy}
                 </Link>
                 <span aria-hidden="true" className="opacity-35">
                   ·
                 </span>
-                <Link href="/terms" className="hover:text-foreground">
+                <Link href="/terms" prefetch={false} className="hover:text-foreground">
                   {t.common.terms}
                 </Link>
                 <span aria-hidden="true" className="opacity-35">
                   ·
                 </span>
-                <Link href="/security" className="hover:text-foreground">
+                <Link href="/security" prefetch={false} className="hover:text-foreground">
                   {t.common.security}
                 </Link>
                 <span aria-hidden="true" className="h-3 w-px bg-border" />
@@ -685,6 +690,7 @@ export function AppShellFrame({
             <Link
               key={item.href}
               href={item.href}
+              prefetch={false}
               aria-current={isActive ? 'page' : undefined}
               className={cn(
                 'relative flex h-full min-w-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-medium whitespace-nowrap instrument-press',

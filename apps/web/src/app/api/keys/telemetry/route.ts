@@ -115,6 +115,25 @@ export interface AccountTelemetryPayload {
 const DEFAULT_TELEMETRY_DAYS = 7;
 const MIN_TELEMETRY_DAYS = 1;
 const MAX_TELEMETRY_DAYS = 30;
+const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
+
+function withPrivateCacheHeaders<T extends Response>(response: T): T {
+  const existingVary = response.headers.get('vary');
+  const tokens = existingVary
+    ? existingVary
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+  for (const req of ['Cookie', 'Authorization']) {
+    if (!tokens.some((t) => t.toLowerCase() === req.toLowerCase())) {
+      tokens.push(req);
+    }
+  }
+  response.headers.set('Cache-Control', PRIVATE_CACHE_CONTROL);
+  response.headers.set('Vary', tokens.join(', '));
+  return response;
+}
 
 function parseWindowParam(raw: string | null): number | null {
   if (!raw) return null;
@@ -181,7 +200,7 @@ function emptyTelemetry(userId: string, daysRequested: number): AccountTelemetry
  * Authenticated server-side proxy to Gateway `GET /v1/account/telemetry?userId=...&days=...`
  * using `X-Wireseal-Internal-Secret` so the internal secret never leaves the server.
  */
-export async function GET(request: Request) {
+async function handleGet(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
   const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
@@ -201,7 +220,6 @@ export async function GET(request: Request) {
       {
         status: 401,
         headers: {
-          'Cache-Control': 'private, no-store',
           'WWW-Authenticate': `Bearer realm="wireseal", resource_metadata="${resourceOrigin}/.well-known/oauth-protected-resource"`,
         },
       },
@@ -211,10 +229,7 @@ export async function GET(request: Request) {
   const daysRequested = resolveTelemetryDays(requestUrl.searchParams);
 
   if (actor.isDemo) {
-    return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), {
-      status: 200,
-      headers: { 'Cache-Control': 'private, no-store' },
-    });
+    return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), { status: 200 });
   }
 
   const [internalSecret, verifierSecret, configuredBase] = await Promise.all([
@@ -224,10 +239,7 @@ export async function GET(request: Request) {
   ]);
   const secret = internalSecret || verifierSecret;
   if (!secret) {
-    return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), {
-      status: 200,
-      headers: { 'Cache-Control': 'private, no-store' },
-    });
+    return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), { status: 200 });
   }
 
   const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
@@ -256,10 +268,7 @@ export async function GET(request: Request) {
       : await fetch(targetUrl, init);
 
     if (!res.ok) {
-      return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), {
-        status: 200,
-        headers: { 'Cache-Control': 'private, no-store' },
-      });
+      return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), { status: 200 });
     }
 
     const data = (await res.json()) as Partial<Omit<AccountTelemetryPayload, 'available'>>;
@@ -311,27 +320,36 @@ export async function GET(request: Request) {
           : baseWithoutHourly.totalsInWindow,
     };
 
-    return NextResponse.json(payload, {
-      status: 200,
-      headers: { 'Cache-Control': 'private, no-store' },
-    });
+    return NextResponse.json(payload, { status: 200 });
   } catch {
-    return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), {
-      status: 200,
-      headers: { 'Cache-Control': 'private, no-store' },
-    });
+    return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), { status: 200 });
   }
 }
 
+export async function GET(request: Request) {
+  try {
+    return withPrivateCacheHeaders(await handleGet(request));
+  } catch {
+    return withPrivateCacheHeaders(
+      NextResponse.json({ error: 'Telemetry lookup failed.' }, { status: 500 }),
+    );
+  }
+}
+
+export function HEAD() {
+  return withPrivateCacheHeaders(new NextResponse(null, { status: 200 }));
+}
+
 export function OPTIONS() {
-  return new NextResponse(null, {
-    status: 204,
-    headers: {
-      Allow: 'GET, OPTIONS',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept',
-      'Cache-Control': 'no-store',
-    },
-  });
+  return withPrivateCacheHeaders(
+    new NextResponse(null, {
+      status: 204,
+      headers: {
+        Allow: 'GET, HEAD, OPTIONS',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+        'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept',
+      },
+    }),
+  );
 }

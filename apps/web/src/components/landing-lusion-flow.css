@@ -331,11 +331,32 @@ html[lang="fa"] .lusion-root {
 }
 
 .lusion-hero-actions {
-  margin-top: 28px;
+  margin-top: 24px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 10px 12px;
+}
+
+.lusion-cta-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 4px 2px;
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--lusion-ink-soft);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  transition: color 160ms ease;
+}
+
+.lusion-demo-card {
+  max-width: 100%;
+  background: var(--lusion-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -426,8 +447,9 @@ html[lang="fa"] .lusion-root {
 
 .lusion-chapter-inner {
   pointer-events: auto;
-  max-width: 580px;
-  text-align: left;
+  max-width: 620px;
+  width: 100%;
+  text-align: start;
 }
 
 .lusion-chapter-inner.is-active {
@@ -724,7 +746,13 @@ html[lang="fa"] .lusion-emerald-dot {
   }
 
   .lusion-chapter {
-    padding: 76px 34px 66px 18px;
+    padding: 76px 34px 72px 18px;
+  }
+
+  .lusion-chapter--hero {
+    align-items: flex-start;
+    padding-top: 80px;
+    padding-bottom: 76px;
   }
 
   .lusion-chapter--highway {
@@ -795,6 +823,80 @@ html[lang="fa"] .lusion-emerald-dot {
     font-size: 10.5px;
     gap: 6px 10px;
     padding-top: 14px;
+  }
+}
+
+@media (max-width: 400px) {
+  .lusion-topbar {
+    height: 58px;
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .lusion-brand {
+    gap: 6px;
+  }
+
+  .lusion-brand-mark {
+    width: 22px;
+    height: 22px;
+  }
+
+  .lusion-brand-name {
+    font-size: 13.5px;
+  }
+
+  .lusion-nav-actions {
+    gap: 5px;
+  }
+
+  .lusion-icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .lusion-lang-btn {
+    min-width: 32px;
+    height: 32px;
+    padding: 0 7px;
+    font-size: 10px;
+  }
+
+  .lusion-topbar .lusion-cta-pill {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 11.5px;
+    gap: 4px;
+  }
+
+  .lusion-chapter {
+    padding: 72px 28px 68px 12px;
+  }
+
+  .lusion-chapter-rail {
+    right: 4px;
+    gap: 8px;
+  }
+
+  .lusion-rail-dot {
+    width: 18px;
+    height: 18px;
+  }
+
+  .lusion-headline {
+    font-size: clamp(1.85rem, 8.5vw, 2.4rem);
+  }
+
+  .lusion-cta-pill-lg,
+  .lusion-cta-secondary {
+    height: 40px;
+    padding: 0 14px;
+    font-size: 13px;
+    max-width: 100%;
+  }
+
+  .lusion-demo-card {
+    padding: 10px;
   }
 }
 

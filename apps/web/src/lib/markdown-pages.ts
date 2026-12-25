@@ -110,11 +110,11 @@ export function renderHomeMarkdown(): string {
 ## Comparison vs Alternatives
 | Feature | Wireseal | OpenRouter | LiteLLM |
 | :--- | :--- | :--- | :--- |
-| BYOK Markup | 0% forever ($0.00) | 5% above 1M req/mo | Self-hosted / enterprise |
+| BYOK Markup | 0% (Dec 2026 policy; $0.00) | 5% above 1M req/mo (Dec 2026) | Self-hosted / enterprise |
 | Zero-Card Providers | ${PROVIDER_LIST.length} recurring (${totalModels} models) | 1 aggregator | DIY credentials |
 | Cryptographic Receipts | Ed25519 + C2SP Merkle log | None | None |
 | Secret Redaction (\`:redact\`) | Built-in RAM-only reversible shield | None | Custom guardrails |
-| Live Web Search (\`:online\`) | Included ($0.00) | $4 / 1,000 results | External tool |
+| Live Web Search (\`:online\`) | Included ($0.00) | $4 per 1,000 search results | External tool |
 
 ## Flagship Verified Models
 ${flagship.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`): ${m.bestFor} · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${formatModelPrivacyTag(m)}`).join('\n')}
@@ -176,7 +176,7 @@ function renderAboutMarkdown(): string {
 > Wireseal is an open-source, Zero-Operator-AI-Spend gateway that unifies recurring \`$0.00\` zero-card AI providers behind OpenAI, Anthropic, Responses, and MCP APIs with cryptographic proof of authenticity.
 
 ## Mission & Economics
-- **Zero-Operator-AI-Spend:** Wireseal never sells tokens, never takes a BYOK percentage fee (0% forever), and never pools operator-funded keys. Every request runs on the user's own free-tier OAuth PKCE or encrypted AES-256-GCM BYOK credentials.
+- **Zero-Operator-AI-Spend:** Wireseal never sells tokens, charges 0% BYOK markup as of Dec 2026 (advance notice provided before any fee policy change), and never pools operator-funded keys. Every request runs on the user's own free-tier OAuth PKCE or encrypted AES-256-GCM BYOK credentials.
 - **Zero-Card Standard:** Only recurring \`$0.00\` free tiers that require no credit card and no expiring starter-credit trap are eligible for the live catalog.
 - **Hybrid Open-Core License:** AGPL-3.0-only for gateway, verifier, portal, and DB schema; Apache-2.0 for \`@wireseal/shared\`, \`@wireseal/sdk\`, \`@wireseal/ai-sdk-provider\`, \`@wireseal/cli\`, Python \`wireseal\`, and \`wireseal-verify\` CLI.
 
@@ -542,7 +542,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
       status: 200,
       markdown: `# Wireseal Scoped Virtual Keys, Usage Analytics & BYOK Vault
 
-> Mint free Scoped Virtual Keys (\`wsl_live_...\`) with custom expiry (\`1..365\` days), \`1..120\` RPM limits, model allowlists, auto-modifiers, 24h/7d/30d Usage Analytics, 1-Click OAuth, zero-signup cloud pools, and up to ${MAX_CREDENTIALS_PER_USER} AES-256-GCM BYOK slots — 0% markup forever.
+> Mint free Scoped Virtual Keys (\`wsl_live_...\`) with custom expiry (\`1..365\` days), \`1..120\` RPM limits, model allowlists, auto-modifiers, 24h/7d/30d Usage Analytics, 1-Click OAuth, zero-signup cloud pools, and up to ${MAX_CREDENTIALS_PER_USER} AES-256-GCM BYOK slots — as of Dec 2026, $0.00 with 0% BYOK markup (advance notice provided before any fee policy change).
 
 ## How to Get Started in 60 Seconds
 1. **Sign In** at ${APP_URL}/keys with GitHub, Email Magic Link, or 1-Click OpenRouter OAuth (no credit card required).
@@ -556,6 +556,22 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
 - **Canonical URL:** ${APP_URL}/keys
 - **Connect Guide:** ${APP_URL}/connect
 - **Developer Portal:** ${APP_URL}/developers`,
+    };
+  }
+  if (normalized === '/pricing') {
+    const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
+    return {
+      status: 200,
+      markdown: `# Wireseal Pricing — $0.00 Gateway & 0% BYOK Markup
+
+> As of Dec 2026, Wireseal is $0.00/month with 0% BYOK markup and zero credit card required; advance notice provided before any fee policy change.
+
+- **Canonical URL:** ${APP_URL}/pricing
+- **Machine-Readable Pricing (Markdown):** ${APP_URL}/pricing.md
+- **Model Catalog:** ${totalModels} verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision models) across ${PROVIDER_LIST.length} recurring zero-card providers.
+- **Included at $0.00 (Dec 2026 Policy):** OpenAI Chat/Responses, Anthropic \`/v1/messages\`, Calibrated Decisions (\`/v1/decisions\`), Streamable HTTP MCP (\`/mcp\`), Ed25519 receipts + 15-minute C2SP Merkle compaction, Scoped Virtual Keys, and all 8 modifiers (\`:zdr\`, \`:redact\`, \`:compact\`, \`:cache\`, \`:online\`, \`:never-stop\`, \`:fast\`, \`:fallback\`).
+- **Comparison Note:** OpenRouter charges a 5% BYOK fee above 1M req/mo as of Dec 2026 and $4 per 1,000 search results for \`:online\`; Wireseal provides \`:online\` at $0.00 on your connected pools.
+- **Get Started:** ${APP_URL}/keys`,
     };
   }
   if (
@@ -582,12 +598,12 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
       '/privacy': {
         title: 'Wireseal Privacy Policy',
         summary:
-          'Zero prompt logging, ciphertext-only credential caching, 7-day digest-only receipts, and fail-closed :zdr routing guarantees.',
+          'Effective December 25, 2026. Zero server-side prompt logging, ciphertext-only credential caching, optional :cache (bypassed on :zdr/:redact), local IndexedDB /chat storage, Microsoft Clarity analytics disclosure, 7-day digest-only receipts, and privacy@wireseal.dev contact.',
       },
       '/terms': {
         title: 'Wireseal Terms of Service',
         summary:
-          'Zero-Operator-AI-Spend operating model, 0% BYOK markup, user-owned provider credentials, and AGPL-3.0 / Apache-2.0 open-core licensing.',
+          'Effective December 25, 2026. Zero-Operator-AI-Spend operating model, as of Dec 2026 $0.00 with 0% BYOK markup (advance notice before fee changes), virtual-key vs public catalog paths, regional/non-commercial upstream compliance, and AGPL-3.0 / Apache-2.0 open-core licensing.',
       },
     };
     const meta = descriptions[normalized]!;

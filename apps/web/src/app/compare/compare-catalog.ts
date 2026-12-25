@@ -98,7 +98,7 @@ const EXTENDED_COMPARE_PAGES: readonly CompareEntry[] = [
       },
       {
         label: 'BYOK Markup & Cost',
-        wiresealValue: '$0.00 · 0% markup forever',
+        wiresealValue: '$0.00 · 0% markup (Dec 2026 policy)',
         competitorValue: 'Free core · paid logs/DLP tiers',
       },
     ] satisfies readonly ComparisonStat[],
@@ -187,7 +187,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       {
         question: 'Can I still use Cloudflare Workers AI free tier through Wireseal?',
         answer:
-          'Yes. Wireseal supports 1-Click Cloudflare OAuth (and BYOK accountId:apiToken) on your own Cloudflare account, giving you 10,000 ZDR Neurons/day stacked alongside other zero-card providers with 0% markup.',
+          'Yes. Wireseal supports 1-Click Cloudflare OAuth (and BYOK accountId:apiToken) on your own Cloudflare account, giving you 10,000 ZDR Neurons/day stacked alongside other zero-card providers with 0% markup. When stacking Groq Free in ZDR chains, confirm data logging is disabled in Groq Data Controls (https://console.groq.com/settings/data-controls).',
       },
       {
         question: 'Does Wireseal run on Cloudflare Workers too?',
@@ -216,7 +216,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       'zero card Next.js AI gateway',
     ],
     verdictSummary:
-      'Vercel AI Gateway gives Vercel-hosted projects OIDC authentication and unified paid credit billing across commercial labs with zero markup on list token rates. Wireseal focuses on verified $0.00 recurring zero-card free pools with 0% BYOK markup forever, ships a first-class @wireseal/ai-sdk-provider for Vercel AI SDK, and adds Ed25519 receipts compacted every 15 min into a C2SP Merkle log, fail-closed :zdr (HTTP 422), RAM-only :redact, and :compact.',
+      'Vercel AI Gateway gives Vercel-hosted projects OIDC authentication and unified paid credit billing across commercial labs with zero markup on list token rates. Wireseal focuses on verified $0.00 recurring zero-card free pools (As of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change), ships a first-class @wireseal/ai-sdk-provider for Vercel AI SDK, and adds Ed25519 receipts compacted every 15 min into a C2SP Merkle log, fail-closed :zdr (HTTP 422), RAM-only :redact, and :compact.',
     tldrStats: [
       {
         label: 'Recurring $0 Free Pools',
@@ -681,7 +681,7 @@ Model ID:      wireseal/never-stop:compact:redact
     migrationBeforeCode: `import OpenAI from "openai";
 
 const client = new OpenAI({
-  baseURL: "https://oneapi.internal.example.com/v1",
+  baseURL: "http://localhost:3000/v1",
   apiKey: process.env.ONE_API_TOKEN,
 });`,
     migrationAfterLabel: 'After (Wireseal — zero-ops edge, verified receipts & :never-stop)',

@@ -17,11 +17,13 @@ import {
   type WiresealMediaModel,
 } from '@wireseal/shared/media-models';
 import { getModelPageHref } from '@/lib/model-slugs';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import {
   buildArticleGraphJsonLd,
   buildSeoMetadata,
   getProviderAccessLabel,
   SEO_API_URL,
+  SEO_APP_URL,
   SEO_UPDATED_LABEL,
   type SeoFaqItem,
 } from '@/lib/seo-guides-data';
@@ -138,12 +140,14 @@ print(audio.meta.receipt_id, audio.meta.served_provider)`,
 import { readFile } from "node:fs/promises";
 
 const client = createWiresealClient({ apiKey: process.env.WIRESEAL_API_KEY! });
-const bytes = await readFile("meeting.mp3");
+// Download sample: ${SEO_APP_URL}/samples/speech-sample.wav
+const bytes = await readFile("speech-sample.wav");
 
 const { data, meta } = await client.audio.transcriptions({
   model: "openai/whisper-large-v3-turbo:zdr", // or "wireseal/stt"
   file: bytes,
-  filename: "meeting.mp3",
+  filename: "speech-sample.wav",
+  contentType: "audio/wav",
 });
 console.log(data.text, meta.servedProvider, meta.receiptId);`,
     pythonTitle: 'wireseal (Python SDK · 0 deps)',
@@ -151,16 +155,18 @@ console.log(data.text, meta.servedProvider, meta.receiptId);`,
 from wireseal import Wireseal
 
 client = Wireseal(api_key="wsl_live_YOUR_KEY")
+# Sample asset: ${SEO_APP_URL}/samples/speech-sample.wav
 res = client.audio_transcriptions(
-    Path("meeting.mp3"),
+    Path("speech-sample.wav"),
     model="openai/whisper-large-v3-turbo",
     zdr=True,
 )
 print(res.data["text"], res.meta.receipt_id)`,
-    curlCode: `curl ${SEO_API_URL}/v1/audio/transcriptions \\
+    curlCode: `curl -sLO ${SEO_APP_URL}/samples/speech-sample.wav && \\
+curl ${SEO_API_URL}/v1/audio/transcriptions \\
   -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
   -F "model=openai/whisper-large-v3-turbo:zdr" \\
-  -F "file=@meeting.mp3"`,
+  -F "file=@speech-sample.wav"`,
     faqs: [
       {
         question: 'How can I run Whisper Large v3 Turbo free without a credit card?',
@@ -202,7 +208,7 @@ const client = createWiresealClient({ apiKey: process.env.WIRESEAL_API_KEY! });
 
 const { data, meta } = await client.ocr.create({
   model: "moondream/moondream3.1-9b-a2b:zdr", // or "wireseal/ocr"
-  image_url: "https://example.com/invoice.png",
+  image_url: "${SEO_APP_URL}/samples/invoice-sample.png",
 });
 console.log(data.markdown ?? data.text, meta.receiptId);`,
     pythonTitle: 'wireseal (Python SDK · 0 deps)',
@@ -210,7 +216,7 @@ console.log(data.markdown ?? data.text, meta.receiptId);`,
 
 client = Wireseal(api_key="wsl_live_YOUR_KEY")
 res = client.ocr(
-    "https://example.com/invoice.png",
+    "${SEO_APP_URL}/samples/invoice-sample.png",
     model="wireseal/ocr",
     zdr=True,
 )
@@ -218,7 +224,7 @@ print(res.data.get("markdown") or res.data.get("text"), res.meta.receipt_id)`,
     curlCode: `curl ${SEO_API_URL}/v1/ocr \\
   -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"wireseal/ocr:zdr","image_url":"https://example.com/invoice.png"}'`,
+  -d '{"model":"wireseal/ocr:zdr","image_url":"${SEO_APP_URL}/samples/invoice-sample.png"}'`,
     faqs: [
       {
         question: 'Which free OCR APIs support Zero Data Retention for sensitive documents?',
@@ -380,13 +386,31 @@ export const MULTIMODAL_HUB_LIST: readonly ModalityHubConfig[] = Object.values(
 );
 
 export function buildModalityHubMetadata(config: ModalityHubConfig): Metadata {
-  return buildSeoMetadata({
+  const baseMeta = buildSeoMetadata({
     title: config.title,
     description: config.metaDescription,
     canonicalPath: `/${config.slug}`,
     ogImageAlt: `${config.shortTitle} — Verified Free Zero-Card Models on Wireseal`,
     keywords: config.keywords,
   });
+  return {
+    ...baseMeta,
+    openGraph: {
+      ...baseMeta.openGraph,
+      images: [
+        {
+          url: OG_IMAGE_URL,
+          width: 1200,
+          height: 630,
+          alt: `${config.shortTitle} — Verified Free Zero-Card Models on Wireseal`,
+        },
+      ],
+    },
+    twitter: {
+      ...baseMeta.twitter,
+      images: [OG_IMAGE_URL],
+    },
+  };
 }
 
 function getHubModels(modalities: readonly MediaModality[]): readonly WiresealMediaModel[] {
@@ -548,7 +572,12 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
           </Link>
         </div>
 
-        <div className="overflow-x-auto border-y border-border" tabIndex={0}>
+        <div
+          className="overflow-x-auto border-y border-border"
+          tabIndex={0}
+          role="region"
+          aria-label={`Verified ${config.shortTitle} models table`}
+        >
           <table className="w-full min-w-[780px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[11px] text-muted-foreground">
@@ -657,7 +686,12 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
           </Link>
         </div>
 
-        <div className="overflow-x-auto border-y border-border" tabIndex={0}>
+        <div
+          className="overflow-x-auto border-y border-border"
+          tabIndex={0}
+          role="region"
+          aria-label={`Recurring free limits for ${config.shortTitle}`}
+        >
           <table className="w-full min-w-[760px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[11px] text-muted-foreground">
@@ -761,6 +795,7 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
               </div>
               <pre
                 tabIndex={0}
+                aria-label={`${block.title} code snippet`}
                 className="flex-1 overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground"
               >
                 <code dir="ltr">{block.code}</code>

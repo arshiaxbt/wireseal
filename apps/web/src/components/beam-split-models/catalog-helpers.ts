@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
-  PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type ModelCategory,
@@ -10,6 +9,10 @@ import {
   type MediaTabGroup,
   type WiresealMediaModel,
 } from '@wireseal/shared/media-models';
+import {
+  routeMatchesLiveFilters,
+  type EvaluableRoute,
+} from '@/lib/live-availability';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { BRAND_META, getModelBrandKey, type BrandKey, type BrandMeta } from '../brand-icon';
 import type { Locale } from '@/lib/i18n';
@@ -47,6 +50,53 @@ export function matchesAccessFilter(
   }
   // 'api-key': models with at least 1 BYOK API-key route outside zero-signup pools
   return routes.some((r) => !ZERO_SIGNUP_PROVIDERS.has(r.provider));
+}
+
+export interface SingleRouteFilterOptions {
+  readonly accessFilter: AccessFilter | null;
+  readonly zdrOnly: boolean;
+  readonly requireLiveRoute: boolean;
+  readonly offlineProviders?: Iterable<UpstreamProviderId> | ReadonlySet<UpstreamProviderId> | null;
+  readonly readyProviders?: ReadonlySet<UpstreamProviderId> | null;
+}
+
+/**
+ * Evaluates Access (`no-signup` / `oauth` / `api-key`), Privacy (`zdrOnly`),
+ * Live Route Health (`requireLiveRoute`), and Account Readiness (`readyProviders`)
+ * simultaneously on a SINGLE route (never split across two different routes).
+ */
+export function modelMatchesSingleRouteFilters(
+  routes: readonly EvaluableRoute[],
+  options: SingleRouteFilterOptions,
+): boolean {
+  const { accessFilter, zdrOnly, requireLiveRoute, offlineProviders, readyProviders } = options;
+  return routes.some((route) => {
+    if (
+      !routeMatchesLiveFilters(route, {
+        offlineProviders,
+        noSignupOnly: accessFilter === 'no-signup',
+        zdrOnly,
+        readyNowOnly: requireLiveRoute,
+      })
+    ) {
+      return false;
+    }
+    if (accessFilter === 'oauth' && !ONE_CLICK_OAUTH_PROVIDERS.has(route.provider)) {
+      return false;
+    }
+    if (accessFilter === 'api-key' && ZERO_SIGNUP_PROVIDERS.has(route.provider)) {
+      return false;
+    }
+    if (readyProviders && !readyProviders.has(route.provider)) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export function applyZdrSlug(modelId: string, zdrOnly: boolean): string {
+  if (!zdrOnly) return modelId;
+  return modelId.endsWith(':zdr') || modelId.includes(':zdr:') ? modelId : `${modelId}:zdr`;
 }
 
 /**
@@ -169,8 +219,23 @@ export interface ModelsUiCopy {
   readonly sectionMedia: string;
   readonly catalogLiveSigned: string;
   readonly trafficObservedSigned: string;
+  readonly challengeVerifiedSigned: string;
   readonly dataSaleBadge: string;
   readonly dataSaleWarning: string;
+  readonly modelSingular: string;
+  readonly modelPlural: string;
+  readonly noSignupZdrEmptyTitle: string;
+  readonly noSignupZdrEmptyBody: string;
+  readonly relaxNoSignupBtn: string;
+  readonly turnOffZdrBtn: string;
+  readonly hiddenOfflineSearchBanner: (count: number) => string;
+  readonly showOfflineModelsBtn: string;
+  readonly hideOfflineModelsBtn: string;
+  readonly showingOfflineNotice: string;
+  readonly lastCheckedPrefix: string;
+  readonly retryFeedBtn: string;
+  readonly catalogScopeLabel: (total: number, llms: number, media: number) => string;
+  readonly matchingCountLabel: (count: number) => string;
 }
 
 export const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
@@ -200,8 +265,26 @@ export const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     sectionMedia: 'Decision & Multimodal',
     catalogLiveSigned: 'Catalog Live · Ed25519 Signed',
     trafficObservedSigned: 'Traffic Observed · Ed25519 Signed',
+    challengeVerifiedSigned: 'Challenge Verified · Ed25519 Signed',
     dataSaleBadge: 'Data Licensed',
     dataSaleWarning: 'Dataset licensed · avoid private code (use :redact or ZDR).',
+    modelSingular: 'Model',
+    modelPlural: 'Models',
+    noSignupZdrEmptyTitle: '0 live routes satisfy both No Signup and ZDR simultaneously',
+    noSignupZdrEmptyBody:
+      'Zero-signup cloud pools (AI Horde, BlockRun, Kilo Gateway) currently log or train on prompts and do not offer Zero Data Retention. ZDR remains ON so non-ZDR routes stay hidden.',
+    relaxNoSignupBtn: 'Relax No Signup',
+    turnOffZdrBtn: 'Turn off ZDR',
+    hiddenOfflineSearchBanner: (count) =>
+      `${count} offline or pruned ${count === 1 ? 'model matches' : 'models match'} your search and ${count === 1 ? 'is' : 'are'} hidden by live availability filtering.`,
+    showOfflineModelsBtn: 'Show offline models',
+    hideOfflineModelsBtn: 'Hide offline models',
+    showingOfflineNotice: 'Showing offline/pruned models',
+    lastCheckedPrefix: 'Checked',
+    retryFeedBtn: 'Retry',
+    catalogScopeLabel: (total, llms, media) =>
+      `${total} total (${llms} LLMs + ${media} Multimodal & Decision)`,
+    matchingCountLabel: (count) => `${count} ${count === 1 ? 'Model' : 'Models'} matching`,
   },
   fa: {
     myAccessTab: 'دسترسی من',
@@ -229,9 +312,27 @@ export const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     sectionMedia: 'تصمیم‌گیری و چندرسانه‌ای',
     catalogLiveSigned: 'کاتالوگ زنده · امضای Ed25519',
     trafficObservedSigned: 'ترافیک رصدشده · امضای Ed25519',
+    challengeVerifiedSigned: 'تأییدشده با چالش · امضای Ed25519',
     dataSaleBadge: 'داده آموزشی',
     dataSaleWarning:
       'مسیر دیتاست CoArena — کد خصوصی ارسال نکنید. از :redact یا مدل ZDR استفاده کنید.',
+    modelSingular: 'مدل',
+    modelPlural: 'مدل',
+    noSignupZdrEmptyTitle: 'هیچ مسیر زنده‌ای هم‌زمان «بدون ثبت‌نام» و «ZDR» نیست',
+    noSignupZdrEmptyBody:
+      'استخرهای ابری بدون ثبت‌نام (AI Horde، BlockRun، Kilo Gateway) سیاست ZDR ارائه نمی‌دهند. فیلتر ZDR همچنان روشن است تا مسیرهای غیر-ZDR پنهان بمانند.',
+    relaxNoSignupBtn: 'برداشتن فیلتر بدون ثبت‌نام',
+    turnOffZdrBtn: 'خاموش کردن ZDR',
+    hiddenOfflineSearchBanner: (count) =>
+      `${count} مدل آفلاین یا غیرفعال با جستجوی شما مطابقت دارد که به دلیل فیلتر زنده پنهان شده است.`,
+    showOfflineModelsBtn: 'نمایش مدل‌های آفلاین',
+    hideOfflineModelsBtn: 'پنهان کردن مدل‌های آفلاین',
+    showingOfflineNotice: 'در حال نمایش مدل‌های آفلاین',
+    lastCheckedPrefix: 'بررسی:',
+    retryFeedBtn: 'تلاش مجدد',
+    catalogScopeLabel: (total, llms, media) =>
+      `${total} مدل کل (${llms} مدل زبانی + ${media} چندرسانه‌ای و تصمیم‌گیری)`,
+    matchingCountLabel: (count) => `${count} مدل منطبق`,
   },
   zh: {
     myAccessTab: '我的可用',
@@ -259,9 +360,27 @@ export const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     sectionMedia: '决策与多模态',
     catalogLiveSigned: '目录在线 · Ed25519 签名',
     trafficObservedSigned: '已观测流量 · Ed25519 签名',
+    challengeVerifiedSigned: '挑战验证通过 · Ed25519 签名',
     dataSaleBadge: '数据授权',
     dataSaleWarning:
       'CoArena 数据授权通道——切勿发送私有代码，请用 :redact 或 ZDR 模型。',
+    modelSingular: '个模型',
+    modelPlural: '个模型',
+    noSignupZdrEmptyTitle: '暂无同时满足“免注册”和“ZDR”的在线路由',
+    noSignupZdrEmptyBody:
+      '免注册远程云池（AI Horde、BlockRun、Kilo Gateway）不提供零数据留存 (ZDR)。已保持 ZDR 开启以继续屏蔽非 ZDR 路由。',
+    relaxNoSignupBtn: '放宽免注册筛选',
+    turnOffZdrBtn: '关闭 ZDR',
+    hiddenOfflineSearchBanner: (count) =>
+      `有 ${count} 个离线或已摘除的模型匹配当前搜索，已被实时可用性筛选隐藏。`,
+    showOfflineModelsBtn: '显示离线模型',
+    hideOfflineModelsBtn: '隐藏离线模型',
+    showingOfflineNotice: '当前包含离线模型',
+    lastCheckedPrefix: '检查时间',
+    retryFeedBtn: '重试',
+    catalogScopeLabel: (total, llms, media) =>
+      `共 ${total} 个模型（${llms} 个语言模型 + ${media} 个多模态与决策）`,
+    matchingCountLabel: (count) => `${count} 个匹配模型`,
   },
   es: {
     myAccessTab: 'Mi Acceso',
@@ -289,9 +408,27 @@ export const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     sectionMedia: 'Decisión y Multimodal',
     catalogLiveSigned: 'Catálogo vivo · Firma Ed25519',
     trafficObservedSigned: 'Tráfico observado · Firma Ed25519',
+    challengeVerifiedSigned: 'Verificado por reto · Firma Ed25519',
     dataSaleBadge: 'Licencia de datos',
     dataSaleWarning:
       'Licencia de datos CoArena — no envíes código privado. Usa :redact o un modelo ZDR.',
+    modelSingular: 'Modelo',
+    modelPlural: 'Modelos',
+    noSignupZdrEmptyTitle: '0 rutas activas cumplen Sin Registro y ZDR a la vez',
+    noSignupZdrEmptyBody:
+      'Los pools sin registro (AI Horde, BlockRun, Kilo Gateway) no ofrecen retención cero (ZDR). ZDR sigue activado para ocultar rutas no-ZDR.',
+    relaxNoSignupBtn: 'Quitar Sin Registro',
+    turnOffZdrBtn: 'Desactivar ZDR',
+    hiddenOfflineSearchBanner: (count) =>
+      `${count} ${count === 1 ? 'modelo sin conexión coincide' : 'modelos sin conexión coinciden'} con tu búsqueda y ${count === 1 ? 'está oculto' : 'están ocultos'} por el filtro en vivo.`,
+    showOfflineModelsBtn: 'Mostrar modelos offline',
+    hideOfflineModelsBtn: 'Ocultar modelos offline',
+    showingOfflineNotice: 'Mostrando modelos sin conexión',
+    lastCheckedPrefix: 'Comprobado',
+    retryFeedBtn: 'Reintentar',
+    catalogScopeLabel: (total, llms, media) =>
+      `${total} en total (${llms} LLMs + ${media} Multimodal y Decisión)`,
+    matchingCountLabel: (count) => `${count} ${count === 1 ? 'Modelo' : 'Modelos'} coincidentes`,
   },
 };
 
@@ -398,22 +535,28 @@ export function buildUniversalSnippet(
   baseUrl: string,
   apiKey: string,
   fallbackPeers: readonly string[] = [],
+  zdrOnly = false,
 ): string {
+  const effectiveId = applyZdrSlug(modelId, zdrOnly);
   const peerChain = fallbackPeers.length > 0 ? fallbackPeers.join(' → ') : '';
   if (lang === 'python') {
     const comment = peerChain ? `# Never-Stop peers: ${peerChain}\n` : '';
-    return `from openai import OpenAI\n\nclient = OpenAI(\n    base_url="${baseUrl}",\n    api_key="${apiKey}",\n)\n\n${comment}res = client.chat.completions.create(\n    model="${modelId}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(res.choices[0].message.content)`;
+    const hdrs = zdrOnly ? `\n    default_headers={"X-Wireseal-Zdr-Only": "true"},` : '';
+    return `from openai import OpenAI\n\nclient = OpenAI(\n    base_url="${baseUrl}",\n    api_key="${apiKey}",${hdrs}\n)\n\n${comment}res = client.chat.completions.create(\n    model="${effectiveId}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(res.choices[0].message.content)`;
   }
   if (lang === 'js') {
     const comment = peerChain ? `// Never-Stop peers: ${peerChain}\n` : '';
-    return `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  baseURL: "${baseUrl}",\n  apiKey: "${apiKey}",\n});\n\n${comment}const res = await client.chat.completions.create({\n  model: "${modelId}",\n  messages: [{ role: "user", content: "Hello" }],\n});`;
+    const hdrs = zdrOnly ? `\n  defaultHeaders: { "X-Wireseal-Zdr-Only": "true" },` : '';
+    return `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  baseURL: "${baseUrl}",\n  apiKey: "${apiKey}",${hdrs}\n});\n\n${comment}const res = await client.chat.completions.create({\n  model: "${effectiveId}",\n  messages: [{ role: "user", content: "Hello" }],\n});`;
   }
   if (lang === 'curl') {
     const comment = peerChain ? `# Never-Stop peers: ${peerChain}\n` : '';
-    return `${comment}curl ${baseUrl}/chat/completions \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${modelId}","messages":[{"role":"user","content":"Hello"}]}'`;
+    const zdrFlag = zdrOnly ? ` \\\n  -H "X-Wireseal-Zdr-Only: true"` : '';
+    return `${comment}curl ${baseUrl}/chat/completions \\\n  -H "Authorization: Bearer ${apiKey}"${zdrFlag} \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${effectiveId}","messages":[{"role":"user","content":"Hello"}]}'`;
   }
   const comment = peerChain ? `\n# Fallback peers: ${peerChain}` : '';
-  return `Base URL   ${baseUrl}\nAPI Key    ${apiKey}\nModel ID   ${modelId}${comment}`;
+  const zdrNote = zdrOnly ? `\nZDR-Only   true (X-Wireseal-Zdr-Only: true)` : '';
+  return `Base URL   ${baseUrl}\nAPI Key    ${apiKey}\nModel ID   ${effectiveId}${zdrNote}${comment}`;
 }
 
 export function buildMediaSnippet(
@@ -421,85 +564,98 @@ export function buildMediaSnippet(
   lang: CodeLang,
   baseUrl: string,
   apiKey: string,
+  zdrOnly = false,
 ): string {
+  const effectiveId = applyZdrSlug(media.id, zdrOnly);
   const fullEndpoint = `${baseUrl.replace(/\/v1$/, '')}${media.endpoint}`;
+  const zdrHeaderObj = zdrOnly ? `, "X-Wireseal-Zdr-Only": "true"` : '';
+  const zdrCurlFlag = zdrOnly ? ` \\\n  -H "X-Wireseal-Zdr-Only: true"` : '';
+
   if (lang === 'any') {
-    return `Endpoint   POST ${fullEndpoint}\nAPI Key    ${apiKey}\nModel ID   ${media.id}`;
+    const zdrNote = zdrOnly ? `\nZDR-Only   true (X-Wireseal-Zdr-Only: true)` : '';
+    return `Endpoint   POST ${fullEndpoint}\nAPI Key    ${apiKey}\nModel ID   ${effectiveId}${zdrNote}`;
   }
   if (media.endpoint === '/v1/decisions') {
     if (lang === 'python') {
-      return `import requests\n\nres = requests.post(\n    "${fullEndpoint}",\n    headers={"Authorization": "Bearer ${apiKey}"},\n    json={\n        "model": "${media.id}",\n        "input": "User asks to refund an order placed 4 days ago.",\n        "questions": {\n            "eligible": {\n                "type": "noul",\n                "criteria": {"true": "Within 30-day window", "false": "Outside window"},\n            }\n        },\n    },\n).json()\nprint(res)`;
+      return `import requests\n\nres = requests.post(\n    "${fullEndpoint}",\n    headers={"Authorization": "Bearer ${apiKey}"${zdrHeaderObj}},\n    json={\n        "model": "${effectiveId}",\n        "input": "User asks to refund an order placed 4 days ago.",\n        "questions": {\n            "eligible": {\n                "type": "noul",\n                "criteria": {"true": "Within 30-day window", "false": "Outside window"},\n            }\n        },\n    },\n).json()\nprint(res)`;
     }
     if (lang === 'js') {
-      return `const res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}", "Content-Type": "application/json" },\n  body: JSON.stringify({\n    model: "${media.id}",\n    input: "User asks to refund an order placed 4 days ago.",\n    questions: {\n      eligible: {\n        type: "noul",\n        criteria: { true: "Within 30-day window", false: "Outside window" },\n      },\n    },\n  }),\n}).then((r) => r.json());`;
+      return `const res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}", "Content-Type": "application/json"${zdrHeaderObj} },\n  body: JSON.stringify({\n    model: "${effectiveId}",\n    input: "User asks to refund an order placed 4 days ago.",\n    questions: {\n      eligible: {\n        type: "noul",\n        criteria: { true: "Within 30-day window", false: "Outside window" },\n      },\n    },\n  }),\n}).then((r) => r.json());`;
     }
-    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${media.id}","input":"User asks to refund an order placed 4 days ago.","questions":{"eligible":{"type":"noul","criteria":{"true":"Within 30-day window","false":"Outside window"}}}}'`;
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}"${zdrCurlFlag} \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${effectiveId}","input":"User asks to refund an order placed 4 days ago.","questions":{"eligible":{"type":"noul","criteria":{"true":"Within 30-day window","false":"Outside window"}}}}'`;
   }
   if (media.endpoint === '/v1/images/generations') {
+    const pyHdrs = zdrOnly ? `,\n    default_headers={"X-Wireseal-Zdr-Only": "true"}` : '';
+    const jsHdrs = zdrOnly ? `, defaultHeaders: { "X-Wireseal-Zdr-Only": "true" }` : '';
     if (lang === 'python') {
-      return `from openai import OpenAI\n\nclient = OpenAI(base_url="${baseUrl}", api_key="${apiKey}")\nimg = client.images.generate(\n    model="${media.id}",\n    prompt="Minimal emerald prism on obsidian glass",\n    size="1024x1024",\n)\nprint(img.data[0].b64_json[:48])`;
+      return `from openai import OpenAI\n\nclient = OpenAI(base_url="${baseUrl}", api_key="${apiKey}"${pyHdrs})\nimg = client.images.generate(\n    model="${effectiveId}",\n    prompt="Minimal emerald prism on obsidian glass",\n    size="1024x1024",\n)\nprint(img.data[0].b64_json[:48])`;
     }
     if (lang === 'js') {
-      return `import OpenAI from "openai";\n\nconst client = new OpenAI({ baseURL: "${baseUrl}", apiKey: "${apiKey}" });\nconst img = await client.images.generate({\n  model: "${media.id}",\n  prompt: "Minimal emerald prism on obsidian glass",\n  size: "1024x1024",\n});`;
+      return `import OpenAI from "openai";\n\nconst client = new OpenAI({ baseURL: "${baseUrl}", apiKey: "${apiKey}"${jsHdrs} });\nconst img = await client.images.generate({\n  model: "${effectiveId}",\n  prompt: "Minimal emerald prism on obsidian glass",\n  size: "1024x1024",\n});`;
     }
-    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${media.id}","prompt":"Minimal emerald prism","size":"1024x1024"}'`;
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}"${zdrCurlFlag} \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${effectiveId}","prompt":"Minimal emerald prism","size":"1024x1024"}'`;
   }
   if (media.endpoint === '/v1/audio/speech') {
     const voice = media.defaultVoice ?? 'alloy';
+    const pyHdrs = zdrOnly ? `,\n    default_headers={"X-Wireseal-Zdr-Only": "true"}` : '';
+    const jsHdrs = zdrOnly ? `, defaultHeaders: { "X-Wireseal-Zdr-Only": "true" }` : '';
     if (lang === 'python') {
-      return `from openai import OpenAI\n\nclient = OpenAI(base_url="${baseUrl}", api_key="${apiKey}")\nwith client.audio.speech.with_streaming_response.create(\n    model="${media.id}",\n    voice="${voice}",\n    input="Hello from Wireseal verified free TTS.",\n) as res:\n    res.stream_to_file("speech.mp3")`;
+      return `from openai import OpenAI\n\nclient = OpenAI(base_url="${baseUrl}", api_key="${apiKey}"${pyHdrs})\nwith client.audio.speech.with_streaming_response.create(\n    model="${effectiveId}",\n    voice="${voice}",\n    input="Hello from Wireseal verified free TTS.",\n) as res:\n    res.stream_to_file("speech-sample.mp3")`;
     }
     if (lang === 'js') {
-      return `import OpenAI from "openai";\n\nconst client = new OpenAI({ baseURL: "${baseUrl}", apiKey: "${apiKey}" });\nconst audio = await client.audio.speech.create({\n  model: "${media.id}",\n  voice: "${voice}",\n  input: "Hello from Wireseal verified free TTS.",\n});`;
+      return `import OpenAI from "openai";\n\nconst client = new OpenAI({ baseURL: "${baseUrl}", apiKey: "${apiKey}"${jsHdrs} });\nconst audio = await client.audio.speech.create({\n  model: "${effectiveId}",\n  voice: "${voice}",\n  input: "Hello from Wireseal verified free TTS.",\n});`;
     }
-    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${media.id}","voice":"${voice}","input":"Hello from Wireseal."}' \\\n  --output speech.mp3`;
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}"${zdrCurlFlag} \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${effectiveId}","voice":"${voice}","input":"Hello from Wireseal."}' \\\n  --output speech-sample.mp3`;
   }
   if (media.endpoint === '/v1/audio/transcriptions') {
+    const pyHdrs = zdrOnly ? `,\n    default_headers={"X-Wireseal-Zdr-Only": "true"}` : '';
     if (lang === 'python') {
-      return `from openai import OpenAI\n\nclient = OpenAI(base_url="${baseUrl}", api_key="${apiKey}")\nwith open("audio.mp3", "rb") as f:\n    res = client.audio.transcriptions.create(model="${media.id}", file=f)\nprint(res.text)`;
+      return `from openai import OpenAI\n\nclient = OpenAI(base_url="${baseUrl}", api_key="${apiKey}"${pyHdrs})\nwith open("speech-sample.wav", "rb") as f:\n    res = client.audio.transcriptions.create(model="${effectiveId}", file=f)\nprint(res.text)`;
     }
     if (lang === 'js') {
-      return `const form = new FormData();\nform.append("model", "${media.id}");\nform.append("file", audioBlob, "audio.mp3");\nconst res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}" },\n  body: form,\n}).then((r) => r.json());`;
+      return `const form = new FormData();\nform.append("model", "${effectiveId}");\nform.append("file", audioBlob, "speech-sample.wav");\nconst res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}"${zdrHeaderObj} },\n  body: form,\n}).then((r) => r.json());`;
     }
-    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -F "model=${media.id}" \\\n  -F "file=@audio.mp3"`;
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}"${zdrCurlFlag} \\\n  -F "model=${effectiveId}" \\\n  -F "file=@speech-sample.wav"`;
   }
   if (media.endpoint === '/v1/embeddings') {
+    const pyHdrs = zdrOnly ? `,\n    default_headers={"X-Wireseal-Zdr-Only": "true"}` : '';
+    const jsHdrs = zdrOnly ? `, defaultHeaders: { "X-Wireseal-Zdr-Only": "true" }` : '';
     if (lang === 'python') {
-      return `from openai import OpenAI\n\nclient = OpenAI(base_url="${baseUrl}", api_key="${apiKey}")\nres = client.embeddings.create(model="${media.id}", input="Wireseal receipts")\nprint(len(res.data[0].embedding))`;
+      return `from openai import OpenAI\n\nclient = OpenAI(base_url="${baseUrl}", api_key="${apiKey}"${pyHdrs})\nres = client.embeddings.create(model="${effectiveId}", input="Wireseal receipts")\nprint(len(res.data[0].embedding))`;
     }
     if (lang === 'js') {
-      return `import OpenAI from "openai";\n\nconst client = new OpenAI({ baseURL: "${baseUrl}", apiKey: "${apiKey}" });\nconst res = await client.embeddings.create({\n  model: "${media.id}",\n  input: "Wireseal receipts",\n});`;
+      return `import OpenAI from "openai";\n\nconst client = new OpenAI({ baseURL: "${baseUrl}", apiKey: "${apiKey}"${jsHdrs} });\nconst res = await client.embeddings.create({\n  model: "${effectiveId}",\n  input: "Wireseal receipts",\n});`;
     }
-    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${media.id}","input":"Wireseal receipts"}'`;
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}"${zdrCurlFlag} \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${effectiveId}","input":"Wireseal receipts"}'`;
   }
   if (media.endpoint === '/v1/rerank') {
     if (lang === 'python') {
-      return `import requests\n\nres = requests.post(\n    "${fullEndpoint}",\n    headers={"Authorization": "Bearer ${apiKey}"},\n    json={"model": "${media.id}", "query": "Ed25519 receipts", "documents": ["doc A", "Ed25519 signed receipts"]},\n).json()\nprint(res["results"][0])`;
+      return `import requests\n\nres = requests.post(\n    "${fullEndpoint}",\n    headers={"Authorization": "Bearer ${apiKey}"${zdrHeaderObj}},\n    json={"model": "${effectiveId}", "query": "Ed25519 receipts", "documents": ["doc A", "Ed25519 signed receipts"]},\n).json()\nprint(res["results"][0])`;
     }
     if (lang === 'js') {
-      return `const res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}", "Content-Type": "application/json" },\n  body: JSON.stringify({ model: "${media.id}", query: "Ed25519 receipts", documents: ["doc A", "Ed25519 signed receipts"] }),\n}).then((r) => r.json());`;
+      return `const res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}", "Content-Type": "application/json"${zdrHeaderObj} },\n  body: JSON.stringify({ model: "${effectiveId}", query: "Ed25519 receipts", documents: ["doc A", "Ed25519 signed receipts"] }),\n}).then((r) => r.json());`;
     }
-    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${media.id}","query":"Ed25519 receipts","documents":["doc A","Ed25519 signed receipts"]}'`;
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}"${zdrCurlFlag} \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${effectiveId}","query":"Ed25519 receipts","documents":["doc A","Ed25519 signed receipts"]}'`;
   }
   if (media.endpoint === '/v1/ocr') {
     if (lang === 'python') {
-      return `import requests\n\nres = requests.post(\n    "${fullEndpoint}",\n    headers={"Authorization": "Bearer ${apiKey}"},\n    json={"model": "${media.id}", "image_url": "https://example.com/invoice.png"},\n).json()\nprint(res)`;
+      return `import requests\n\nres = requests.post(\n    "${fullEndpoint}",\n    headers={"Authorization": "Bearer ${apiKey}"${zdrHeaderObj}},\n    json={"model": "${effectiveId}", "image_url": "https://wireseal.dev/samples/invoice-sample.png"},\n).json()\nprint(res)`;
     }
     if (lang === 'js') {
-      return `const res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}", "Content-Type": "application/json" },\n  body: JSON.stringify({ model: "${media.id}", image_url: "https://example.com/invoice.png" }),\n}).then((r) => r.json());`;
+      return `const res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}", "Content-Type": "application/json"${zdrHeaderObj} },\n  body: JSON.stringify({ model: "${effectiveId}", image_url: "https://wireseal.dev/samples/invoice-sample.png" }),\n}).then((r) => r.json());`;
     }
-    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${media.id}","image_url":"https://example.com/invoice.png"}'`;
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}"${zdrCurlFlag} \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${effectiveId}","image_url":"https://wireseal.dev/samples/invoice-sample.png"}'`;
   }
   if (media.endpoint === '/v1/3d/generations' || media.endpoint === '/v1/videos/generations') {
     if (lang === 'python') {
-      return `import requests\n\nres = requests.post(\n    "${fullEndpoint}",\n    headers={"Authorization": "Bearer ${apiKey}"},\n    json={"model": "${media.id}", "prompt": "Futuristic emerald crystal prism"},\n)\nprint(res.status_code, res.headers.get("Content-Type"))`;
+      return `import requests\n\nres = requests.post(\n    "${fullEndpoint}",\n    headers={"Authorization": "Bearer ${apiKey}"${zdrHeaderObj}},\n    json={"model": "${effectiveId}", "prompt": "Futuristic emerald crystal prism"},\n)\nprint(res.status_code, res.headers.get("Content-Type"))`;
     }
     if (lang === 'js') {
-      return `const res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}", "Content-Type": "application/json" },\n  body: JSON.stringify({ model: "${media.id}", prompt: "Futuristic emerald crystal prism" }),\n});`;
+      return `const res = await fetch("${fullEndpoint}", {\n  method: "POST",\n  headers: { Authorization: "Bearer ${apiKey}", "Content-Type": "application/json"${zdrHeaderObj} },\n  body: JSON.stringify({ model: "${effectiveId}", prompt: "Futuristic emerald crystal prism" }),\n});`;
     }
-    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${media.id}","prompt":"Futuristic emerald crystal prism"}'`;
+    return `curl ${fullEndpoint} \\\n  -H "Authorization: Bearer ${apiKey}"${zdrCurlFlag} \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${effectiveId}","prompt":"Futuristic emerald crystal prism"}'`;
   }
-  return buildUniversalSnippet(media.id, lang, baseUrl, apiKey);
+  return buildUniversalSnippet(media.id, lang, baseUrl, apiKey, [], zdrOnly);
 }
 
 export interface MediaBrandGroup {

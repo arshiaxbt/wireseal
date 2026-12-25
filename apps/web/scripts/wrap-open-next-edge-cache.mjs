@@ -31,24 +31,49 @@ const BUILD_ID_PATH = path.join(OPEN_NEXT_DIR, 'assets/BUILD_ID');
 const STATIC_HTML_PATHS = [
   '/',
   '/about',
-  '/chat',
   '/compare',
+  '/compare/bifrost-vs-wireseal',
+  '/compare/cloudflare-ai-gateway-vs-wireseal',
+  '/compare/helicone-vs-wireseal',
+  '/compare/kilo-gateway-vs-wireseal',
   '/compare/litellm-vs-wireseal',
+  '/compare/one-api-vs-wireseal',
   '/compare/openrouter-vs-wireseal',
   '/compare/portkey-vs-wireseal',
   '/compare/requesty-vs-wireseal',
+  '/compare/vercel-ai-gateway-vs-wireseal',
   '/connect',
   '/contact',
   '/developers',
   '/free-ai-api',
+  '/free-embeddings-rerank-api',
+  '/free-image-api',
+  '/free-ocr-api',
+  '/free-stt-whisper-api',
+  '/free-tts-api',
+  '/free/deepseek-api',
+  '/free/gemini-api',
+  '/free/glm-api',
+  '/free/gpt-6-api',
+  '/free/qwen-api',
   '/guides',
+  '/guides/fix-openai-429-insufficient-quota-free',
+  '/guides/free-aider-api',
   '/guides/free-claude-code-api',
   '/guides/free-cline-opencode-api',
+  '/guides/free-codex-cli-api',
+  '/guides/free-continue-dev-api',
   '/guides/free-cursor-api',
+  '/guides/free-langchain-api',
+  '/guides/free-librechat-api',
+  '/guides/free-open-webui-api',
+  '/guides/free-vercel-ai-sdk-api',
+  '/guides/free-windsurf-api',
+  '/guides/openrouter-50-requests-per-day-limit',
   '/guides/zero-data-retention-free-llm-api',
-  '/keys',
   '/models',
   '/observatory',
+  '/pricing',
   '/privacy',
   '/providers',
   '/security',
@@ -180,8 +205,14 @@ const CACHEABLE_EXACT_HTML = new Set([
   "/connect",
   "/developers",
   "/free-ai-api",
+  "/free-tts-api",
+  "/free-stt-whisper-api",
+  "/free-ocr-api",
+  "/free-image-api",
+  "/free-embeddings-rerank-api",
   "/models",
   "/observatory",
+  "/pricing",
   "/providers",
   "/compare",
   "/guides",
@@ -198,6 +229,12 @@ const STATIC_SEO_LONG_TTL_PATHS = new Set([
   "/connect",
   "/developers",
   "/free-ai-api",
+  "/free-tts-api",
+  "/free-stt-whisper-api",
+  "/free-ocr-api",
+  "/free-image-api",
+  "/free-embeddings-rerank-api",
+  "/pricing",
   "/providers",
   "/compare",
   "/guides",
@@ -211,6 +248,7 @@ const CACHEABLE_PREFIXES = [
   "/providers/",
   "/compare/",
   "/guides/",
+  "/free/",
   "/.well-known/",
 ];
 
@@ -232,6 +270,75 @@ const CACHE_VERSION = ${JSON.stringify(cacheVersion)};
 const inFlight = new Map();
 const textDecoder = new TextDecoder();
 const textEncoder = new TextEncoder();
+const NO_MODULE_BYTES = textEncoder.encode('noModule=""');
+
+function containsAsciiBytes(haystack, needle) {
+  const nLen = needle.length;
+  if (nLen === 0 || haystack.length < nLen) return false;
+  const first = needle[0];
+  let idx = haystack.indexOf(first);
+  while (idx !== -1 && idx <= haystack.length - nLen) {
+    let matched = true;
+    for (let j = 1; j < nLen; j++) {
+      if (haystack[idx + j] !== needle[j]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+    idx = haystack.indexOf(first, idx + 1);
+  }
+  return false;
+}
+
+function isStagingRequest(url, env) {
+  const host = (url.hostname || "").toLowerCase();
+  const envName = String(env?.ENVIRONMENT || "").trim().toLowerCase();
+  return envName === "staging" || host.endsWith(".workers.dev") || host.includes("staging");
+}
+
+function isPrivateHtmlPath(pathname) {
+  const p = (pathname || "").toLowerCase();
+  return (
+    p === "/keys" ||
+    p.startsWith("/keys/") ||
+    p === "/chat" ||
+    p.startsWith("/chat/")
+  );
+}
+
+function isPrivateApiPath(pathname) {
+  const p = (pathname || "").toLowerCase();
+  return (
+    p === "/api/auth" ||
+    p.startsWith("/api/auth/") ||
+    p === "/api/keys" ||
+    p.startsWith("/api/keys/") ||
+    p === "/api/credentials" ||
+    p.startsWith("/api/credentials/") ||
+    p === "/api/account" ||
+    p.startsWith("/api/account/") ||
+    p === "/api/combos" ||
+    p.startsWith("/api/combos/")
+  );
+}
+
+function isPrivateRoutePath(pathname) {
+  const p = (pathname || "").toLowerCase();
+  return isPrivateHtmlPath(p) || isPrivateApiPath(p);
+}
+
+function enforcePrivateResponseHeaders(headers, pathname) {
+  if (!isPrivateRoutePath(pathname)) return;
+  headers.set("Cache-Control", "private, no-store, no-cache, must-revalidate");
+  appendVaryTokens(headers, ["Cookie", "Authorization"]);
+}
+
+function enforceStagingRobotsHeader(headers, url, env) {
+  if (isStagingRequest(url, env)) {
+    headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+  }
+}
 
 function buildAgentDiscoveryLinkHeader(pathname) {
   const clean = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
@@ -458,11 +565,37 @@ function sanitizeInboundRequest(request, url, overrideUrl) {
 const FULL_HTML_CSP =
   "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://www.clarity.ms https://scripts.clarity.ms; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://api.wireseal.dev https://challenges.cloudflare.com https://*.clarity.ms https://c.bing.com; frame-src 'self' https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
 
-function maybeFastHeadResponse(request, url) {
+function maybeFastHeadResponse(request, url, env) {
   if (request.method !== "HEAD") return null;
-  if (url.hostname !== "wireseal.dev") return null;
 
   const { pathname } = url;
+  if (isPrivateRoutePath(pathname)) {
+    const isHtml = isPrivateHtmlPath(pathname);
+    const privateHeadHeaders = new Headers({
+      "Content-Type": isHtml ? "text/html; charset=utf-8" : "application/json; charset=utf-8",
+      "Cache-Control": "private, no-store, no-cache, must-revalidate",
+      "Vary": "Cookie, Authorization",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "X-Wireseal-Edge-Cache": "HEAD-PRIVATE",
+    });
+    if (isHtml) {
+      privateHeadHeaders.set("X-Frame-Options", "DENY");
+      privateHeadHeaders.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
+      privateHeadHeaders.set("Cross-Origin-Opener-Policy", "same-origin");
+      privateHeadHeaders.set("Cross-Origin-Resource-Policy", "same-site");
+      privateHeadHeaders.set("Content-Security-Policy", FULL_HTML_CSP);
+    }
+    enforceStagingRobotsHeader(privateHeadHeaders, url, env);
+    return new Response(null, {
+      status: 200,
+      headers: privateHeadHeaders,
+    });
+  }
+
+  if (url.hostname !== "wireseal.dev") return null;
+
   if (Object.prototype.hasOwnProperty.call(SPECIAL_CT, pathname)) {
     const specialContentType =
       pathname === "/.well-known/search" && prefersJson(request.headers.get("accept"))
@@ -540,10 +673,11 @@ function patchNoModuleDefer(bodyBuf, contentType) {
   if (!contentType || !contentType.toLowerCase().includes("text/html")) {
     return bodyBuf;
   }
-  const html = textDecoder.decode(bodyBuf);
-  if (!html.includes('noModule=""')) {
+  const bytes = new Uint8Array(bodyBuf);
+  if (!containsAsciiBytes(bytes, NO_MODULE_BYTES)) {
     return bodyBuf;
   }
+  const html = textDecoder.decode(bytes);
   const patched = html.replace(/<script([^>]*?)\\snoModule=""([^>]*)>/g, (match, pre, post) => {
     if (/\\b(?:async|defer)\\b/i.test(match)) return match;
     return \`<script\${pre} noModule="" defer=""\${post}>\`;
@@ -571,7 +705,8 @@ function resolveEdgeTtlSeconds(pathname) {
     pathname.startsWith("/models/") ||
     pathname.startsWith("/providers/") ||
     pathname.startsWith("/compare/") ||
-    pathname.startsWith("/guides/")
+    pathname.startsWith("/guides/") ||
+    pathname.startsWith("/free/")
   ) {
     return STATIC_SEO_TTL_SECONDS;
   }
@@ -598,21 +733,25 @@ export default {
       return staticResp;
     }
 
-    // 1. Ultra-fast 0.05ms HEAD response for all known canonical routes (zero SSR CPU!)
-    const fastHead = maybeFastHeadResponse(safeRequest, url);
+    // 1. Ultra-fast 0.05ms HEAD response for all known canonical & private routes (zero SSR CPU!)
+    const fastHead = maybeFastHeadResponse(safeRequest, url, env);
     if (fastHead) {
       return fastHead;
     }
 
-    // 2. Bypass edge cache for authenticated, RSC, API, or staging requests
+    // 2. Bypass edge cache for authenticated, RSC, API, private, or staging requests
     if (!isCacheablePublicGet(safeRequest, url)) {
       const uncachedResp = await innerWorker.fetch(safeRequest, env, ctx);
       const ct = (uncachedResp.headers.get("content-type") || "").toLowerCase();
-      if (!ct.includes("text/html")) {
+      const isPrivate = isPrivateRoutePath(url.pathname);
+      const isStaging = isStagingRequest(url, env);
+      if (!ct.includes("text/html") && !isPrivate && !isStaging) {
         return uncachedResp;
       }
       const patchedHeaders = new Headers(uncachedResp.headers);
       ensureHtmlAgentAndSecurityHeaders(patchedHeaders, url.pathname);
+      enforcePrivateResponseHeaders(patchedHeaders, url.pathname);
+      enforceStagingRobotsHeader(patchedHeaders, url, env);
       return new Response(uncachedResp.body, {
         status: uncachedResp.status,
         statusText: uncachedResp.statusText,
@@ -687,7 +826,8 @@ export default {
             url.pathname.startsWith("/models/") ||
             url.pathname.startsWith("/providers/") ||
             url.pathname.startsWith("/compare/") ||
-            url.pathname.startsWith("/guides/"));
+            url.pathname.startsWith("/guides/") ||
+            url.pathname.startsWith("/free/"));
         const formatMatches = responseMatchesCacheFormat(url.pathname, fmt, ct);
         const canEdgeCache =
           resp.status === 200 &&

@@ -60,7 +60,7 @@ export function buildSearchCorpus(): readonly SearchDoc[] {
       url: `${SITE_SEARCH_ORIGIN}/compare`,
       category: 'Comparison',
       summary:
-        'Side-by-side comparisons of Wireseal against OpenRouter, LiteLLM, Requesty, Portkey, Cloudflare AI Gateway, Vercel AI Gateway, Helicone, Kilo Gateway, One API / New API, and Bifrost across BYOK markup (0% forever), zero-card free-tier stacking, Ed25519 cryptographic receipts, fail-closed :zdr, and RAM-only :redact secret scrubbing.',
+        'Side-by-side comparisons of Wireseal against OpenRouter (5% BYOK fee above 1M req/mo as of Dec 2026; $4 per 1,000 search results), LiteLLM, Requesty, Portkey, Cloudflare AI Gateway, Vercel AI Gateway, Helicone, Kilo Gateway, One API / New API, and Bifrost across BYOK markup (0% as of Dec 2026), zero-card free-tier stacking, Ed25519 cryptographic receipts, fail-closed :zdr, and RAM-only :redact secret scrubbing.',
       keywords:
         'compare openrouter litellm requesty portkey cloudflare ai gateway vercel ai gateway helicone kilo gateway one api new api bifrost alternative byok fee markup comparison benchmark',
     },
@@ -95,7 +95,7 @@ export function buildSearchCorpus(): readonly SearchDoc[] {
       url: `${SITE_SEARCH_ORIGIN}/pricing.md`,
       category: 'Pricing',
       summary:
-        '$0.00/month platform fee, 0% BYOK markup forever, no credit card required, and self-hostable on Cloudflare Workers Free + Neon Postgres Free.',
+        'As of Dec 2026, $0.00/month platform fee with 0% BYOK markup (advance notice provided before any fee policy change), no credit card required, and self-hostable on Cloudflare Workers Free + Neon Postgres Free.',
       keywords: 'pricing free cost 0% markup byok zero card self host',
     },
     {

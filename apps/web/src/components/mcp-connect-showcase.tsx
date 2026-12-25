@@ -287,6 +287,7 @@ export interface McpConnectShowcaseProps {
   readonly apiKey: string;
   readonly hasMintedKey: boolean;
   readonly modelCount: number;
+  readonly zdrOnly?: boolean;
   readonly onOpenKeyModal: () => void;
 }
 
@@ -295,6 +296,7 @@ export function McpConnectShowcase({
   apiKey,
   hasMintedKey,
   modelCount,
+  zdrOnly = false,
   onOpenKeyModal,
 }: McpConnectShowcaseProps) {
   const { locale, t } = useI18n();
@@ -349,6 +351,7 @@ export function McpConnectShowcase({
             url: mcpUrl,
             headers: {
               Authorization: authHeaderValue,
+              ...(zdrOnly ? { 'X-Wireseal-Zdr-Only': 'true' } : {}),
             },
           }
         : {
@@ -357,11 +360,12 @@ export function McpConnectShowcase({
             env: {
               WIRESEAL_API_KEY: apiKey,
               WIRESEAL_API_URL: apiBase,
+              ...(zdrOnly ? { WIRESEAL_ZDR_ONLY: 'true' } : {}),
             },
           };
     const encoded = encodeBase64Utf8(JSON.stringify(configObj));
     return `cursor://anysphere.cursor-deeplink/mcp/install?name=wireseal&config=${encodeURIComponent(encoded)}`;
-  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport]);
+  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport, zdrOnly]);
 
   // Real VS Code MCP deeplink (Remote HTTP or Local Stdio)
   const vscodeDeeplink = React.useMemo(() => {
@@ -373,6 +377,7 @@ export function McpConnectShowcase({
             url: mcpUrl,
             headers: {
               Authorization: authHeaderValue,
+              ...(zdrOnly ? { 'X-Wireseal-Zdr-Only': 'true' } : {}),
             },
           }
         : {
@@ -383,10 +388,11 @@ export function McpConnectShowcase({
             env: {
               WIRESEAL_API_KEY: apiKey,
               WIRESEAL_API_URL: apiBase,
+              ...(zdrOnly ? { WIRESEAL_ZDR_ONLY: 'true' } : {}),
             },
           };
     return `vscode:mcp/install?${encodeURIComponent(JSON.stringify(configObj))}`;
-  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport]);
+  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport, zdrOnly]);
 
   const cursorSnippet = React.useMemo(() => {
     if (transport === 'http') {
@@ -397,6 +403,7 @@ export function McpConnectShowcase({
               url: mcpUrl,
               headers: {
                 Authorization: authHeaderValue,
+                ...(zdrOnly ? { 'X-Wireseal-Zdr-Only': 'true' } : {}),
               },
             },
           },
@@ -414,6 +421,7 @@ export function McpConnectShowcase({
             env: {
               WIRESEAL_API_KEY: apiKey,
               WIRESEAL_API_URL: apiBase,
+              ...(zdrOnly ? { WIRESEAL_ZDR_ONLY: 'true' } : {}),
             },
           },
         },
@@ -421,7 +429,7 @@ export function McpConnectShowcase({
       null,
       2,
     );
-  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport]);
+  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport, zdrOnly]);
 
   const vscodeSnippet = React.useMemo(() => {
     if (transport === 'http') {
@@ -433,6 +441,7 @@ export function McpConnectShowcase({
               url: mcpUrl,
               headers: {
                 Authorization: authHeaderValue,
+                ...(zdrOnly ? { 'X-Wireseal-Zdr-Only': 'true' } : {}),
               },
             },
           },
@@ -451,6 +460,7 @@ export function McpConnectShowcase({
             env: {
               WIRESEAL_API_KEY: apiKey,
               WIRESEAL_API_URL: apiBase,
+              ...(zdrOnly ? { WIRESEAL_ZDR_ONLY: 'true' } : {}),
             },
           },
         },
@@ -458,14 +468,15 @@ export function McpConnectShowcase({
       null,
       2,
     );
-  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport]);
+  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport, zdrOnly]);
 
   const claudeCodeCommand = React.useMemo(() => {
     if (transport === 'http') {
-      return `claude mcp add --transport http wireseal ${mcpUrl} --header "Authorization: ${authHeaderValue}"`;
+      const zdrHeader = zdrOnly ? ` --header "X-Wireseal-Zdr-Only: true"` : '';
+      return `claude mcp add --transport http wireseal ${mcpUrl} --header "Authorization: ${authHeaderValue}"${zdrHeader}`;
     }
     return `claude mcp add wireseal -- npx --package=wireseal-verify wireseal mcp`;
-  }, [authHeaderValue, mcpUrl, transport]);
+  }, [authHeaderValue, mcpUrl, transport, zdrOnly]);
 
   const claudeDesktopSnippet = React.useMemo(() => {
     if (transport === 'http') {
@@ -476,6 +487,7 @@ export function McpConnectShowcase({
               url: mcpUrl,
               headers: {
                 Authorization: authHeaderValue,
+                ...(zdrOnly ? { 'X-Wireseal-Zdr-Only': 'true' } : {}),
               },
             },
           },
@@ -493,6 +505,7 @@ export function McpConnectShowcase({
             env: {
               WIRESEAL_API_KEY: apiKey,
               WIRESEAL_API_URL: apiBase,
+              ...(zdrOnly ? { WIRESEAL_ZDR_ONLY: 'true' } : {}),
             },
           },
         },
@@ -500,7 +513,7 @@ export function McpConnectShowcase({
       null,
       2,
     );
-  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport]);
+  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport, zdrOnly]);
 
   const windsurfSnippet = React.useMemo(() => {
     if (transport === 'http') {
@@ -511,6 +524,7 @@ export function McpConnectShowcase({
               serverUrl: mcpUrl,
               headers: {
                 Authorization: authHeaderValue,
+                ...(zdrOnly ? { 'X-Wireseal-Zdr-Only': 'true' } : {}),
               },
             },
           },
@@ -528,6 +542,7 @@ export function McpConnectShowcase({
             env: {
               WIRESEAL_API_KEY: apiKey,
               WIRESEAL_API_URL: apiBase,
+              ...(zdrOnly ? { WIRESEAL_ZDR_ONLY: 'true' } : {}),
             },
           },
         },
@@ -535,13 +550,13 @@ export function McpConnectShowcase({
       null,
       2,
     );
-  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport]);
+  }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport, zdrOnly]);
 
   return (
     <section
       aria-label={copy.title}
       data-mcp-showcase="true"
-      className="space-y-4 border-b border-border pb-8"
+      className="space-y-4 border-t border-border pt-7"
     >
       <div className="space-y-4">
         {/* Top Row: Brand Bridge + Title/Pitch | MCP URL Pill + Transport Toggle */}

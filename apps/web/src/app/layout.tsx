@@ -1,22 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
-import { cookies, headers } from 'next/headers';
 import { Geist, Geist_Mono, Vazirmatn } from 'next/font/google';
 import { ALL_MODELS, MAX_CREDENTIALS_PER_USER, PROVIDER_LIST } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import './globals.css';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/public-env';
-import {
-  DEFAULT_LOCALE,
-  getLocaleDirection,
-  isValidLocale,
-  LOCALE_COOKIE_NAME,
-  type Locale,
-} from '@/lib/i18n';
-import { getServerMessages } from '@/lib/i18n/server';
-import { readRuntimeEnvVar } from '@/lib/runtime-env';
+import { DEFAULT_LOCALE, getDefaultMessages } from '@/lib/i18n';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { AppProviders } from '@/components/app-providers';
 import { AppShell } from '@/components/app-shell';
+import { ClarityTracker } from '@/components/clarity-tracker';
 import { LazyOverlays } from '@/components/lazy-overlays';
 import { WebMcpBridge } from '@/components/webmcp-bridge';
 
@@ -39,34 +32,23 @@ const vazirmatn = Vazirmatn({
   preload: false,
 });
 
-export const dynamic = 'force-dynamic';
-
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
 const PRODUCTION_API_URL = 'https://api.wireseal.dev';
 
-function isStagingEnvironment(envName: string, appUrl: string, requestHost: string): boolean {
+function isStagingEnvironment(envName: string, appUrl: string): boolean {
   const normalizedEnv = envName.trim().toLowerCase();
   const normalizedUrl = appUrl.trim().toLowerCase();
-  const normalizedHost = requestHost.trim().toLowerCase();
-  return (
-    normalizedEnv === 'staging' ||
-    normalizedUrl.includes('.workers.dev') ||
-    normalizedHost.includes('.workers.dev')
-  );
+  return normalizedEnv === 'staging' || normalizedUrl.includes('.workers.dev');
 }
 
-export async function generateMetadata(): Promise<Metadata> {
-  const [envName, runtimeAppUrl, reqHeaders] = await Promise.all([
-    readRuntimeEnvVar('ENVIRONMENT'),
-    readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
-    headers(),
-  ]);
-
-  const rawAppUrl = (runtimeAppUrl || getPublicAppUrl() || PRODUCTION_APP_URL).replace(/\/+$/, '');
-  // Strictly read trusted Host header (never untrusted client X-Forwarded-Host -> prevents cache poisoning)
-  const reqHost = reqHeaders.get('host') || '';
-  const staging = isStagingEnvironment(envName ?? '', rawAppUrl, reqHost);
-
+function buildRootMetadata(): Metadata {
+  const envName = process.env.ENVIRONMENT ?? '';
+  const rawAppUrl = (
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    getPublicAppUrl() ||
+    PRODUCTION_APP_URL
+  ).replace(/\/+$/, '');
+  const staging = isStagingEnvironment(envName, rawAppUrl);
   const canonicalBase = staging ? rawAppUrl : rawAppUrl || PRODUCTION_APP_URL;
 
   const defaultTitle = 'Wireseal — Open-Source Verified Free AI Gateway';
@@ -139,7 +121,7 @@ export async function generateMetadata(): Promise<Metadata> {
         'Unified OpenAI, Anthropic, Responses, and MCP gateway across zero-card free AI providers with 1-Click OAuth, Ed25519 receipts, C2SP Merkle logs, and 0% BYOK markup.',
       images: [
         {
-          url: '/og-image.png',
+          url: OG_IMAGE_URL,
           width: 1200,
           height: 630,
           alt: 'Wireseal — Cryptographically verified free AI API gateway with Ed25519 receipts and 0% BYOK markup',
@@ -152,10 +134,12 @@ export async function generateMetadata(): Promise<Metadata> {
       creator: '@Wireseal',
       title: defaultTitle,
       description,
-      images: ['/og-image.png'],
+      images: [OG_IMAGE_URL],
     },
   };
 }
+
+export const metadata: Metadata = buildRootMetadata();
 
 const STRUCTURED_DATA_CACHE = new Map<string, string>();
 
@@ -219,7 +203,7 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         codeRepository: 'https://github.com/arshiaxbt/wireseal',
         programmingLanguage: ['TypeScript', 'Python'],
         license: 'https://www.gnu.org/licenses/agpl-3.0.en.html',
-        version: '5.0.0',
+        version: '5.1.0',
         author: {
           '@id': `${appUrl}/#organization`,
         },
@@ -248,9 +232,9 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         applicationCategory: 'DeveloperApplication',
         applicationSubCategory: 'WebApplication',
         operatingSystem: 'Web, Linux, macOS, Windows',
-        softwareVersion: '5.0.0',
+        softwareVersion: '5.1.0',
         url: appUrl,
-        image: `${appUrl}/og-image.png`,
+        image: `${appUrl}${OG_IMAGE_URL}`,
         license: 'https://github.com/arshiaxbt/wireseal/blob/main/LICENSE',
         isAccessibleForFree: true,
         description:
@@ -297,59 +281,47 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
 
 const THEME_INIT_SCRIPT = `(function(){try{var p=localStorage.getItem('wireseal-theme');var pref=(p==='dark'||p==='light'||p==='system')?p:'system';var resolved=pref==='system'?(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):pref;document.documentElement.dataset.themePref=pref;document.documentElement.dataset.theme=resolved;}catch(e){document.documentElement.dataset.themePref='system';document.documentElement.dataset.theme='dark';}})();`;
 
+const LOCALE_INIT_SCRIPT = `(function(){try{var l=null;var m=document.cookie.match(/(?:^|;\\s*)wireseal-lang=(en|fa|zh|es)(?:;|$)/);if(m&&m[1]){l=m[1];}else{var s=localStorage.getItem('wireseal-lang');if(s==='en'||s==='fa'||s==='zh'||s==='es'){l=s;}}if(l){document.documentElement.lang=l;document.documentElement.dir=(l==='fa'?'rtl':'ltr');}}catch(e){}})();`;
+
 const CLARITY_PROJECT_ID = 'zxsqx9ilvs';
-const CLARITY_DEFERRED_SCRIPT = `(function(){var loaded=false;function load(){if(loaded)return;loaded=true;window.clarity=window.clarity||function(){(window.clarity.q=window.clarity.q||[]).push(arguments);};var s=document.createElement('script');s.async=true;s.src='https://www.clarity.ms/tag/${CLARITY_PROJECT_ID}?ref=bwt';document.head.appendChild(s);}if('requestIdleCallback' in window){window.requestIdleCallback(load,{timeout:3500});}else{window.addEventListener('load',function(){setTimeout(load,1500);},{once:true});}})();`;
 
 const TOTAL_MODEL_COUNT = ALL_MODELS.length + MEDIA_MODELS.length;
 const TOTAL_PROVIDER_COUNT = PROVIDER_LIST.length;
 const DEFAULT_FLAGSHIP_MODEL_ID =
   ALL_MODELS.find((m) => m.accessMode === 'openrouter-free')?.id ?? 'z-ai/glm-5.3:free';
 
-export default async function RootLayout({
+export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const [
-    cookieStore,
-    turnstileSiteKey,
-    runtimeApiBaseUrl,
-    runtimeAppUrl,
-    runtimeGithubUrl,
-    envName,
-    reqHeaders,
-  ] = await Promise.all([
-    cookies(),
-    readRuntimeEnvVar('NEXT_PUBLIC_TURNSTILE_SITE_KEY'),
-    readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
-    readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
-    readRuntimeEnvVar('NEXT_PUBLIC_GITHUB_URL'),
-    readRuntimeEnvVar('ENVIRONMENT'),
-    headers(),
-  ]);
-  const rawLocale = cookieStore.get(LOCALE_COOKIE_NAME)?.value;
-  const locale: Locale = isValidLocale(rawLocale) ? rawLocale : DEFAULT_LOCALE;
-  const dir = getLocaleDirection(locale);
-  const messages = getServerMessages(locale);
+  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() || null;
+  const effectiveApiBaseUrl = (
+    process.env.NEXT_PUBLIC_API_BASE_URL?.trim() || getPublicApiBaseUrl()
+  ).replace(/\/+$/, '');
+  const effectiveGithubUrl = (
+    process.env.NEXT_PUBLIC_GITHUB_URL?.trim() || 'https://github.com/arshiaxbt/wireseal'
+  ).trim();
+  const rawAppUrl = (process.env.NEXT_PUBLIC_APP_URL?.trim() || getPublicAppUrl()).replace(
+    /\/+$/,
+    '',
+  );
+  const envName = process.env.ENVIRONMENT ?? '';
+  const staging = isStagingEnvironment(envName, rawAppUrl);
+  const isProdPublicHost = !staging && rawAppUrl.toLowerCase() === PRODUCTION_APP_URL;
 
-  const effectiveApiBaseUrl = (runtimeApiBaseUrl || getPublicApiBaseUrl()).replace(/\/+$/, '');
-  const effectiveGithubUrl = (runtimeGithubUrl || 'https://github.com/arshiaxbt/wireseal').trim();
-
-  const rawAppUrl = (runtimeAppUrl || getPublicAppUrl()).replace(/\/+$/, '');
-  // Strictly read trusted Host header (never untrusted client X-Forwarded-Host -> prevents cache poisoning)
-  const reqHost = reqHeaders.get('host') || '';
-  const isProdPublicHost =
-    !isStagingEnvironment(envName ?? '', rawAppUrl, reqHost) &&
-    (rawAppUrl === PRODUCTION_APP_URL || reqHost.toLowerCase() === 'wireseal.dev');
   const jsonLdAppUrl = rawAppUrl.includes('.workers.dev') ? PRODUCTION_APP_URL : rawAppUrl;
   const jsonLdApiUrl = effectiveApiBaseUrl.includes('.workers.dev')
     ? PRODUCTION_API_URL
     : effectiveApiBaseUrl;
   const structuredDataJson = buildStructuredDataGraph(jsonLdAppUrl, jsonLdApiUrl);
+  const defaultMessages = getDefaultMessages();
 
   return (
-    <html lang={locale} dir={dir} data-theme="dark" data-theme-pref="system" suppressHydrationWarning>
+    <html lang="en" dir="ltr" data-theme="dark" data-theme-pref="system" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: LOCALE_INIT_SCRIPT }} />
         <meta
           name="agent:instructions"
           content="Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown."
@@ -395,13 +367,11 @@ export default async function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${vazirmatn.variable} font-sans antialiased`}
       >
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <AppProviders
-          initialLocale={locale}
-          initialMessages={locale === 'en' ? undefined : messages}
+          initialLocale={DEFAULT_LOCALE}
           apiBaseUrl={effectiveApiBaseUrl}
           githubRepoUrl={effectiveGithubUrl}
-          turnstileSiteKey={turnstileSiteKey ?? null}
+          turnstileSiteKey={turnstileSiteKey}
           modelCount={TOTAL_MODEL_COUNT}
           providerCount={TOTAL_PROVIDER_COUNT}
           defaultModelId={DEFAULT_FLAGSHIP_MODEL_ID}
@@ -410,15 +380,13 @@ export default async function RootLayout({
             href="#main-content"
             className="sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-50 focus:rounded-md focus:border focus:border-border-strong focus:bg-surface-solid focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-foreground"
           >
-            {messages.common.skipToContent}
+            {defaultMessages.common.skipToContent}
           </a>
           <AppShell>{children}</AppShell>
           <LazyOverlays />
           <WebMcpBridge apiBaseUrl={effectiveApiBaseUrl} />
+          <ClarityTracker isProdPublicHost={isProdPublicHost} projectId={CLARITY_PROJECT_ID} />
         </AppProviders>
-        {isProdPublicHost && (
-          <script dangerouslySetInnerHTML={{ __html: CLARITY_DEFERRED_SCRIPT }} />
-        )}
       </body>
     </html>
   );

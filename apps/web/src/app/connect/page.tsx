@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Suspense } from 'react';
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { ConnectGuide } from '@/components/connect-guide';
 import { ServerDirectoryProvider } from '@/components/server-directory-provider';
 
@@ -34,7 +36,7 @@ export const metadata: Metadata = {
     description: CONNECT_DESCRIPTION,
     images: [
       {
-        url: '/og-image.png',
+        url: OG_IMAGE_URL,
         width: 1200,
         height: 630,
         alt: 'Wireseal Connect Guide for OpenAI, Anthropic, Claude Code & MCP',
@@ -47,7 +49,7 @@ export const metadata: Metadata = {
     creator: '@Wireseal',
     title: `${CONNECT_TITLE} · Wireseal`,
     description: CONNECT_DESCRIPTION,
-    images: ['/og-image.png'],
+    images: [OG_IMAGE_URL],
   },
 };
 
@@ -61,7 +63,29 @@ export default function ConnectPage() {
       <ServerDirectoryProvider>
         <Suspense
           fallback={
-            <div className="p-8 text-xs text-muted-foreground">Loading Connect Guide...</div>
+            <section className="mx-auto w-full max-w-[1360px] space-y-5 px-5 py-8 sm:px-8 lg:px-10">
+              <header className="space-y-2 border-b border-border pb-5">
+                <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">
+                  {CONNECT_TITLE}
+                </h1>
+                <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
+                  {CONNECT_DESCRIPTION}
+                </p>
+              </header>
+              <div className="rounded-xl border border-border bg-surface p-4 text-xs text-muted-foreground">
+                <p>
+                  Base URL: <code className="font-mono text-foreground">https://api.wireseal.dev/v1</code>{' '}
+                  · Anthropic Messages:{' '}
+                  <code className="font-mono text-foreground">https://api.wireseal.dev/v1/messages</code>{' '}
+                  · MCP: <code className="font-mono text-foreground">https://api.wireseal.dev/mcp</code>.{' '}
+                  Mint a free key in{' '}
+                  <Link href="/keys" prefetch={false} className="underline hover:text-foreground">
+                    API Keys
+                  </Link>
+                  .
+                </p>
+              </div>
+            </section>
           }
         >
           <ConnectGuide />

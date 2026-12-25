@@ -71,8 +71,8 @@ const OVERVIEW_COPY: Readonly<Record<Locale, OverviewStrings>> = {
     rows: [
       {
         feature: 'BYOK markup',
-        wireseal: '0% forever ($0.00)',
-        openrouter: '5% BYOK fee (above free quota)',
+        wireseal: '0% (Dec 2026 policy; $0.00)',
+        openrouter: '5% BYOK fee above 1M req/mo (Dec 2026)',
         litellm: 'Self-hosted / paid enterprise',
       },
       {
@@ -116,8 +116,8 @@ const OVERVIEW_COPY: Readonly<Record<Locale, OverviewStrings>> = {
     rows: [
       {
         feature: 'کارمزد BYOK',
-        wireseal: '۰٪ همیشگی (رایگان)',
-        openrouter: '۵٪ کارمزد BYOK',
+        wireseal: '۰٪ (سیاست دسامبر ۲۰۲۶؛ رایگان)',
+        openrouter: '۵٪ کارمزد BYOK بالای ۱M درخواست/ماه (دسامبر ۲۰۲۶)',
         litellm: 'نیاز به میزبانی شخصی / سازمانی',
       },
       {
@@ -161,8 +161,8 @@ const OVERVIEW_COPY: Readonly<Record<Locale, OverviewStrings>> = {
     rows: [
       {
         feature: 'BYOK 加价',
-        wireseal: '永久 0%（$0.00）',
-        openrouter: '5% BYOK 抽成',
+        wireseal: '0%（2026 年 12 月政策；$0.00）',
+        openrouter: '超过 100 万次/月收 5% BYOK 费（2026 年 12 月）',
         litellm: '自托管 / 付费企业版',
       },
       {
@@ -206,8 +206,8 @@ const OVERVIEW_COPY: Readonly<Record<Locale, OverviewStrings>> = {
     rows: [
       {
         feature: 'Comisión BYOK',
-        wireseal: '0% para siempre ($0.00)',
-        openrouter: '5% tarifa BYOK',
+        wireseal: '0% (política dic. 2026; $0.00)',
+        openrouter: '5% tarifa BYOK > 1M req/mes (dic. 2026)',
         litellm: 'Autoalojado / plan de pago',
       },
       {
@@ -490,7 +490,40 @@ const useIsomorphicLayoutEffect =
 export function LandingLusionFlow() {
   const router = useRouter();
   const { theme, themePreference, cycleTheme, openKeyModal, githubRepoUrl } = useWireseal();
-  const { locale, setLocale, t } = useI18n();
+  const { locale, isRtl, setLocale, t } = useI18n();
+
+  const [demoPhase, setDemoPhase] = React.useState<'idle' | 'running-429' | 'done'>('idle');
+  const [demoZdrOnly, setDemoZdrOnly] = React.useState(false);
+  const demoTimersRef = React.useRef<number[]>([]);
+
+  React.useEffect(() => {
+    return () => {
+      for (const id of demoTimersRef.current) {
+        window.clearTimeout(id);
+      }
+      demoTimersRef.current = [];
+    };
+  }, []);
+
+  const runRecoveryDemo = React.useCallback(() => {
+    for (const id of demoTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    demoTimersRef.current = [];
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      setDemoPhase('done');
+      return;
+    }
+    setDemoPhase('running-429');
+    const tDone = window.setTimeout(() => {
+      setDemoPhase('done');
+    }, 520);
+    demoTimersRef.current.push(tDone);
+  }, []);
 
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const scrollCueRef = React.useRef<HTMLDivElement | null>(null);
@@ -731,8 +764,9 @@ export function LandingLusionFlow() {
 
     let width = window.innerWidth;
     let height = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, width <= 640 ? 1.5 : 2);
-    let activeN = width <= 640 ? 640 : width <= 1024 ? 1150 : N;
+    let isNarrowMobile = width < 768;
+    let dpr = Math.min(window.devicePixelRatio || 1, isNarrowMobile ? 1 : 2);
+    let activeN = isNarrowMobile ? 160 : width <= 1024 ? 900 : N;
     let cachedMaxScroll = 1;
 
     const recomputeScrollBounds = () => {
@@ -744,8 +778,9 @@ export function LandingLusionFlow() {
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, width <= 640 ? 1.5 : 2);
-      activeN = width <= 640 ? 640 : width <= 1024 ? 1150 : N;
+      isNarrowMobile = width < 768;
+      dpr = Math.min(window.devicePixelRatio || 1, isNarrowMobile ? 1 : 2);
+      activeN = isNarrowMobile ? 160 : width <= 1024 ? 900 : N;
       canvas.width = Math.max(1, Math.floor(width * dpr));
       canvas.height = Math.max(1, Math.floor(height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -766,6 +801,7 @@ export function LandingLusionFlow() {
     const motionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
     let reducedMotion = motionMq.matches;
     let overviewOccludesCanvas = false;
+    let canvasInView = true;
 
     const readScrollRatio = () => clamp(window.scrollY / cachedMaxScroll, 0, 1);
 
@@ -1427,7 +1463,7 @@ export function LandingLusionFlow() {
         let sx = proj.sx;
         let sy = proj.sy;
 
-        if (pointerActive && !reducedMotion) {
+        if (!isNarrowMobile && pointerActive && !reducedMotion) {
           const mdx = sx - ptrX;
           const mdy = sy - ptrY;
           const dist2 = mdx * mdx + mdy * mdy;
@@ -1447,43 +1483,45 @@ export function LandingLusionFlow() {
           continue;
         }
 
-        const base = i * TRAIL_LEN;
-        if (!trailReady[i] || reducedMotion || forceStatic) {
-          for (let k = 0; k < TRAIL_LEN; k++) {
-            txHist[base + k] = sx;
-            tyHist[base + k] = sy;
-          }
-          trailReady[i] = 1;
-        } else {
-          for (let k = TRAIL_LEN - 1; k > 0; k--) {
-            txHist[base + k] = txHist[base + k - 1] ?? sx;
-            tyHist[base + k] = tyHist[base + k - 1] ?? sy;
-          }
-          txHist[base] = sx;
-          tyHist[base] = sy;
-        }
-
-        const tailX = txHist[base + TRAIL_LEN - 1] ?? sx;
-        const tailY = tyHist[base + TRAIL_LEN - 1] ?? sy;
-        const trailDx = sx - tailX;
-        const trailDy = sy - tailY;
-        const trailDist2 = trailDx * trailDx + trailDy * trailDy;
-
         const em = pEmWeight[i] ?? 0;
-        if (trailDist2 > 1.8 && trailDist2 < 12000 && !reducedMotion) {
-          const dist = Math.sqrt(trailDist2);
-          const stretch = 1.35 + w1 * 1.15 + w2 * 0.65 + w3 * 0.75 + scrollBoost * 0.35;
-          const maxTrail = w1 > 0.4 ? 38 : 26;
-          const targetLen = Math.min(dist * stretch, maxTrail);
-          const scaleT = targetLen / dist;
-          const ex = sx - trailDx * scaleT;
-          const ey = sy - trailDy * scaleT;
-          if (em > 0.45) {
-            if (em > 0.72) trailEmBright.push(sx, sy, ex, ey);
-            else trailEmSoft.push(sx, sy, ex, ey);
-          } else if (dimFactor < 0.4) {
-            if (proj.persp > 1.0) trailSilBright.push(sx, sy, ex, ey);
-            else trailSilSoft.push(sx, sy, ex, ey);
+        if (!isNarrowMobile) {
+          const base = i * TRAIL_LEN;
+          if (!trailReady[i] || reducedMotion || forceStatic) {
+            for (let k = 0; k < TRAIL_LEN; k++) {
+              txHist[base + k] = sx;
+              tyHist[base + k] = sy;
+            }
+            trailReady[i] = 1;
+          } else {
+            for (let k = TRAIL_LEN - 1; k > 0; k--) {
+              txHist[base + k] = txHist[base + k - 1] ?? sx;
+              tyHist[base + k] = tyHist[base + k - 1] ?? sy;
+            }
+            txHist[base] = sx;
+            tyHist[base] = sy;
+          }
+
+          const tailX = txHist[base + TRAIL_LEN - 1] ?? sx;
+          const tailY = tyHist[base + TRAIL_LEN - 1] ?? sy;
+          const trailDx = sx - tailX;
+          const trailDy = sy - tailY;
+          const trailDist2 = trailDx * trailDx + trailDy * trailDy;
+
+          if (trailDist2 > 1.8 && trailDist2 < 12000 && !reducedMotion) {
+            const dist = Math.sqrt(trailDist2);
+            const stretch = 1.35 + w1 * 1.15 + w2 * 0.65 + w3 * 0.75 + scrollBoost * 0.35;
+            const maxTrail = w1 > 0.4 ? 38 : 26;
+            const targetLen = Math.min(dist * stretch, maxTrail);
+            const scaleT = targetLen / dist;
+            const ex = sx - trailDx * scaleT;
+            const ey = sy - trailDy * scaleT;
+            if (em > 0.45) {
+              if (em > 0.72) trailEmBright.push(sx, sy, ex, ey);
+              else trailEmSoft.push(sx, sy, ex, ey);
+            } else if (dimFactor < 0.4) {
+              if (proj.persp > 1.0) trailSilBright.push(sx, sy, ex, ey);
+              else trailSilSoft.push(sx, sy, ex, ey);
+            }
           }
         }
 
@@ -1545,11 +1583,24 @@ export function LandingLusionFlow() {
       ctx.restore();
     };
 
+    let lastMobileDraw = 0;
+
     const tick = (now: number) => {
-      if (disposed || document.hidden || reducedMotion || overviewOccludesCanvas) {
+      if (
+        disposed ||
+        document.hidden ||
+        reducedMotion ||
+        overviewOccludesCanvas ||
+        !canvasInView
+      ) {
         rafId = null;
         return;
       }
+      if (isNarrowMobile && now - lastMobileDraw < 42) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+      lastMobileDraw = now;
       renderFrame(now, false);
       rafId = window.requestAnimationFrame(tick);
     };
@@ -1560,14 +1611,33 @@ export function LandingLusionFlow() {
         renderFrame(performance.now(), true);
         return;
       }
-      if (!document.hidden && !overviewOccludesCanvas && rafId === null) {
+      if (!document.hidden && !overviewOccludesCanvas && canvasInView && rafId === null) {
         lastNow = performance.now();
+        lastMobileDraw = lastNow;
         rafId = window.requestAnimationFrame(tick);
       }
     };
 
     let overviewObserver: IntersectionObserver | null = null;
+    let canvasObserver: IntersectionObserver | null = null;
     let overviewResizeObserver: ResizeObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      canvasObserver = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (!entry) return;
+          canvasInView = entry.isIntersecting;
+          if (!canvasInView && rafId !== null) {
+            window.cancelAnimationFrame(rafId);
+            rafId = null;
+          } else if (canvasInView) {
+            startLoop();
+          }
+        },
+        { threshold: 0.01 },
+      );
+      canvasObserver.observe(canvas);
+    }
     if (typeof IntersectionObserver !== 'undefined' && overviewRef.current) {
       overviewObserver = new IntersectionObserver(
         (entries) => {
@@ -1668,15 +1738,38 @@ export function LandingLusionFlow() {
     document.addEventListener('visibilitychange', onVisibilityChange);
     motionMq.addEventListener('change', onMotionChange);
 
-    // Render frame 0 synchronously so there is NEVER a blank or black frame
+    // Render frame 0 synchronously so there is NEVER a blank or black frame;
+    // defer continuous rAF startup on narrow mobile viewports to cut initial TBT.
     renderFrame(performance.now(), true);
-    startLoop();
+    let mobileIdleHandle: number | null = null;
+    let mobileDelayTimer: number | null = null;
+    if (isNarrowMobile && !reducedMotion) {
+      const winWithIdle = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      };
+      if (typeof winWithIdle.requestIdleCallback === 'function') {
+        mobileIdleHandle = winWithIdle.requestIdleCallback(() => startLoop(), { timeout: 600 });
+      } else {
+        mobileDelayTimer = window.setTimeout(() => startLoop(), 250);
+      }
+    } else {
+      startLoop();
+    }
 
     return () => {
       disposed = true;
       themeSyncRef.current = null;
+      canvasObserver?.disconnect();
       overviewObserver?.disconnect();
       overviewResizeObserver?.disconnect();
+      if (mobileIdleHandle !== null) {
+        const winWithIdle = window as Window & { cancelIdleCallback?: (id: number) => void };
+        winWithIdle.cancelIdleCallback?.(mobileIdleHandle);
+      }
+      if (mobileDelayTimer !== null) {
+        window.clearTimeout(mobileDelayTimer);
+      }
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;
@@ -1759,6 +1852,7 @@ export function LandingLusionFlow() {
           <Link
             key={mod.href}
             href={mod.href}
+            prefetch={false}
             ref={(el) => {
               orbitLabelRefs.current[idx] = el;
             }}
@@ -1848,7 +1942,7 @@ export function LandingLusionFlow() {
             <ThemeIcon className="size-4" aria-hidden="true" />
           </button>
 
-          <Link href="/models" className="lusion-cta-pill">
+          <Link href="/models" prefetch={false} className="lusion-cta-pill">
             <span>{t.landing.openModels}</span>
             <span className="lusion-cta-arrow" aria-hidden="true">
               &rarr;
@@ -1895,6 +1989,7 @@ export function LandingLusionFlow() {
             ref={(el) => {
               chapterInnerRefs.current[0] = el;
             }}
+            dir={isRtl ? 'rtl' : 'ltr'}
             className="lusion-chapter-inner"
           >
             <div className="lusion-chapter-index">
@@ -1909,7 +2004,7 @@ export function LandingLusionFlow() {
             </h1>
             <p className="lusion-subtitle">{t.landing.ch1Subtitle}</p>
             <div className="lusion-hero-actions">
-              <Link href="/models" className="lusion-cta-pill lusion-cta-pill-lg">
+              <Link href="/models" prefetch={false} className="lusion-cta-pill lusion-cta-pill-lg">
                 <span>{t.landing.openModels}</span>
                 <span className="lusion-cta-arrow" aria-hidden="true">
                   &rarr;
@@ -1922,8 +2017,15 @@ export function LandingLusionFlow() {
               >
                 {t.landing.getFreeKey}
               </button>
+              <Link
+                href="/verify?sample=1"
+                prefetch={false}
+                className="lusion-cta-link"
+              >
+                {t.landing.inspectSampleReceipt} →
+              </Link>
             </div>
-            <ul className="mt-4 flex flex-wrap items-center justify-start gap-x-4 gap-y-1.5 pb-6 font-mono text-[11px] text-muted-foreground sm:pb-0">
+            <ul className="mt-4 flex flex-wrap items-center justify-start gap-x-4 gap-y-1.5 font-mono text-[11px] text-muted-foreground">
               {HERO_ACCESS_STRIP[locale].map((label) => (
                 <li key={label} className="inline-flex items-center gap-1.5">
                   <span
@@ -1934,6 +2036,105 @@ export function LandingLusionFlow() {
                 </li>
               ))}
             </ul>
+
+            {/* Interactive 20-Second No-Account 429 Recovery Demo */}
+            <div
+              data-hero-429-demo="true"
+              className="lusion-demo-card mt-5 rounded-xl border border-border-strong/70 p-3.5 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2.5">
+                <span className="font-mono text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
+                  {t.landing.demoEyebrow}
+                </span>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-secondary-foreground">
+                  <input
+                    type="checkbox"
+                    checked={demoZdrOnly}
+                    onChange={(e) => setDemoZdrOnly(e.target.checked)}
+                    className="size-3.5 accent-emerald-500"
+                  />
+                  <span>{t.landing.demoZdrLabel}</span>
+                </label>
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                <code
+                  dir="ltr"
+                  className="max-w-full truncate font-mono text-[11px] text-foreground"
+                >
+                  POST /v1/chat/completions · wireseal/never-stop{demoZdrOnly ? ':zdr' : ''}
+                </code>
+                <button
+                  type="button"
+                  onClick={runRecoveryDemo}
+                  data-hero-429-demo-trigger="true"
+                  className="inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-[11.5px] font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+                >
+                  {demoPhase === 'idle'
+                    ? t.landing.demoRunBtn
+                    : demoPhase === 'running-429'
+                      ? t.landing.demoRunningBtn
+                      : t.landing.demoReplayBtn}
+                </button>
+              </div>
+
+              {demoPhase === 'idle' ? (
+                <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+                  {t.landing.demoIdleHint}
+                </p>
+              ) : (
+                <div className="mt-2.5 space-y-2 border-t border-border/60 pt-2.5 text-[11px]">
+                  <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+                    <span className="font-medium text-foreground">{t.landing.demoPrimaryLabel}</span>
+                    <span dir="ltr" className="font-mono text-failed">
+                      {t.landing.demo429Title}
+                    </span>
+                  </div>
+
+                  {demoPhase === 'done' && (
+                    <>
+                      <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+                        <span className="font-medium text-foreground">{t.landing.demoFailoverLabel}</span>
+                        <span
+                          dir="ltr"
+                          className={demoZdrOnly ? 'font-mono text-degraded' : 'font-mono text-verified'}
+                        >
+                          {demoZdrOnly
+                            ? t.landing.demoZdrBlockedTitle
+                            : t.landing.demoRecoveredTitle}
+                        </span>
+                      </div>
+
+                      {!demoZdrOnly && (
+                        <div className="space-y-1 rounded-lg border border-verified-border/50 bg-verified-bg/15 p-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-medium text-verified">
+                              {t.landing.demoReceiptLabel}
+                            </span>
+                            <Link
+                              href="/verify?sample=1"
+                              prefetch={false}
+                              className="font-mono text-[10.5px] text-foreground underline underline-offset-4 hover:text-verified"
+                            >
+                              {t.landing.inspectSampleReceipt} →
+                            </Link>
+                          </div>
+                          <div
+                            dir="ltr"
+                            className="break-all font-mono text-[10.5px] text-secondary-foreground"
+                          >
+                            X-Wireseal-Receipt-Id: rcpt_01JWG8K4Q9 · Model-Served: deepseek/deepseek-v4.1-flash-1214 · Failover-Count: 1 · X-Wireseal-Signature: ed25519:7f9c…4a12
+                          </div>
+                          <p className="text-[10.5px] text-muted-foreground">
+                            {t.landing.demoReceiptSummary}
+                          </p>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </section>
 
@@ -1949,6 +2150,7 @@ export function LandingLusionFlow() {
             ref={(el) => {
               chapterInnerRefs.current[1] = el;
             }}
+            dir={isRtl ? 'rtl' : 'ltr'}
             className="lusion-chapter-inner"
           >
             <div className="lusion-chapter-index">
@@ -1975,6 +2177,7 @@ export function LandingLusionFlow() {
             ref={(el) => {
               chapterInnerRefs.current[2] = el;
             }}
+            dir={isRtl ? 'rtl' : 'ltr'}
             className="lusion-chapter-inner"
           >
             <div className="lusion-chapter-index">
@@ -2018,7 +2221,7 @@ export function LandingLusionFlow() {
               <span className="lusion-emerald-dot">.</span>
             </h2>
             <p className="lusion-subtitle">{t.landing.ch4Subtitle}</p>
-            <Link href="/models" className="lusion-cta-pill lusion-cta-pill-portal">
+            <Link href="/models" prefetch={false} className="lusion-cta-pill lusion-cta-pill-portal">
               <span>{t.landing.openModels}</span>
               <span className="lusion-cta-arrow" aria-hidden="true">
                 &rarr;
@@ -2031,6 +2234,7 @@ export function LandingLusionFlow() {
         <section
           id="overview"
           ref={overviewRef}
+          dir={isRtl ? 'rtl' : 'ltr'}
           aria-label="Wireseal Overview & Directory"
           className="pointer-events-auto relative z-20 w-full border-t border-border bg-background"
         >
@@ -2044,7 +2248,7 @@ export function LandingLusionFlow() {
               </div>
 
               <div className="overflow-x-auto border-y border-border" tabIndex={0}>
-                <table className="w-full min-w-[540px] border-collapse text-left text-xs">
+                <table className="w-full min-w-[540px] border-collapse text-start text-xs">
                   <thead>
                     <tr className="border-b border-border font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
                       <th className="py-2.5 pe-4 font-medium">{overviewCopy.colCapability}</th>
@@ -2080,11 +2284,11 @@ export function LandingLusionFlow() {
                   {overviewCopy.colPlatform}
                 </h3>
                 <ul className="space-y-1 text-secondary-foreground">
-                  <li><Link href="/models" className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.models}</Link></li>
-                  <li><Link href="/keys" className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.keys}</Link></li>
-                  <li><Link href="/connect" className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.connect}</Link></li>
-                  <li><Link href="/verify" className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.verify}</Link></li>
-                  <li><Link href="/status" className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.status}</Link></li>
+                  <li><Link href="/models" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.models}</Link></li>
+                  <li><Link href="/keys" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.keys}</Link></li>
+                  <li><Link href="/connect" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.connect}</Link></li>
+                  <li><Link href="/verify" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.verify}</Link></li>
+                  <li><Link href="/status" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.status}</Link></li>
                 </ul>
               </div>
 
@@ -2125,10 +2329,11 @@ export function LandingLusionFlow() {
                 <ul className="space-y-1 text-secondary-foreground">
                   <li><a href="/openapi.json" className="inline-flex min-h-6 items-center hover:text-foreground">OpenAPI 3.1</a></li>
                   <li><a href="/llms.txt" className="inline-flex min-h-6 items-center hover:text-foreground">llms.txt</a></li>
-                  <li><a href="/pricing.md" className="inline-flex min-h-6 items-center hover:text-foreground">{overviewCopy.pricingLabel}</a></li>
-                  <li><Link href="/security" className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.security}</Link></li>
-                  <li><Link href="/privacy" className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.privacy}</Link></li>
-                  <li><Link href="/terms" className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.terms}</Link></li>
+                  <li><Link href="/pricing" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{overviewCopy.pricingLabel}</Link></li>
+                  <li><a href="/pricing.md" className="inline-flex min-h-6 items-center hover:text-foreground">pricing.md</a></li>
+                  <li><Link href="/security" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.security}</Link></li>
+                  <li><Link href="/privacy" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.privacy}</Link></li>
+                  <li><Link href="/terms" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.terms}</Link></li>
                   <li>
                     <a href={githubRepoUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-6 items-center hover:text-foreground">
                       GitHub

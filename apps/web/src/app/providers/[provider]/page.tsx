@@ -13,13 +13,28 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
+import type { ModelHealthEntry } from '@wireseal/shared';
 import {
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
   type ProviderMetadata,
+  type UpstreamProviderId,
 } from '@wireseal/shared/models';
 import { getModelPageHref } from '@/lib/model-slugs';
-import { readRuntimeEnvVar } from '@/lib/runtime-env';
+import {
+  evaluateProviderLiveStatus,
+  type OfferAvailabilitySchemaUrl,
+} from '@/lib/live-availability';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
+import { getCloudflareEnv } from '@/lib/runtime-env';
+import {
+  KV_CATALOG_LIVE_KEY,
+  KV_MODELS_HEALTH_KEY,
+  KV_PROVIDER_OUTAGES_KEY,
+  parseActiveProviderOutages,
+  parseCatalogLiveFallback,
+  parseModelsHealthSnapshot,
+} from '@/lib/wireseal-data';
 import { formatContextLength, getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
 import {
@@ -41,7 +56,7 @@ import {
 } from '@/lib/seo-providers';
 import { BrandIcon, getModelBrandKey } from '@/components/brand-icon';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 300;
 
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
 const PRODUCTION_API_URL = 'https://api.wireseal.dev';
@@ -106,9 +121,11 @@ function buildProviderFaqs(
 function buildProviderJsonLd(
   provider: ProviderMetadata,
   appUrl: string,
+  apiBaseUrl: string,
   canonicalPath: string,
   description: string,
   faqs: readonly ProviderFaqItem[],
+  offerAvailability: OfferAvailabilitySchemaUrl,
 ): string {
   const pageUrl = `${appUrl}${canonicalPath}`;
 
@@ -145,6 +162,7 @@ function buildProviderJsonLd(
         headline: `${formatProviderBaseName(provider.name)} Free API — Limits & Models`,
         description,
         url: pageUrl,
+        image: `${appUrl}${OG_IMAGE_URL}`,
         datePublished: '2026-01-01',
         dateModified: SEO_LAST_UPDATED_ISO,
         inLanguage: 'en',
@@ -157,6 +175,35 @@ function buildProviderJsonLd(
         mainEntityOfPage: {
           '@type': 'WebPage',
           '@id': pageUrl,
+        },
+      },
+      {
+        '@type': 'SoftwareApplication',
+        '@id': `${pageUrl}#software`,
+        name: `${provider.name} via Wireseal`,
+        applicationCategory: 'DeveloperApplication',
+        operatingSystem: 'Web, Linux, macOS, Windows',
+        url: pageUrl,
+        isAccessibleForFree: true,
+        offers: {
+          '@type': 'Offer',
+          price: '0',
+          priceCurrency: 'USD',
+          availability: offerAvailability,
+        },
+        publisher: {
+          '@id': `${appUrl}/#organization`,
+        },
+      },
+      {
+        '@type': 'WebAPI',
+        '@id': `${pageUrl}#webapi`,
+        name: `${provider.name} Free API`,
+        description,
+        url: `${apiBaseUrl}/v1`,
+        documentation: `${appUrl}/openapi.json`,
+        provider: {
+          '@id': `${appUrl}/#organization`,
         },
       },
       {
@@ -209,7 +256,7 @@ export async function generateMetadata({ params }: ProviderPageProps): Promise<M
       description,
       images: [
         {
-          url: '/og-image.png',
+          url: OG_IMAGE_URL,
           width: 1200,
           height: 630,
           alt: `${formatProviderBaseName(provider.name)} Free API Limits & Models on Wireseal`,
@@ -222,9 +269,63 @@ export async function generateMetadata({ params }: ProviderPageProps): Promise<M
       creator: '@Wireseal',
       title: fullTitle,
       description,
-      images: ['/og-image.png'],
+      images: [OG_IMAGE_URL],
     },
   };
+}
+
+async function resolveWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallback: T,
+): Promise<T> {
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise.catch(() => fallback),
+      new Promise<T>((resolve) => {
+        timerId = setTimeout(() => resolve(fallback), timeoutMs);
+      }),
+    ]);
+  } catch {
+    return fallback;
+  } finally {
+    if (timerId !== undefined) clearTimeout(timerId);
+  }
+}
+
+async function readSafeProviderKvSnapshot(): Promise<{
+  readonly offlineProviders: ReadonlySet<UpstreamProviderId>;
+  readonly modelHealthById: Readonly<Record<string, ModelHealthEntry>>;
+}> {
+  try {
+    const cfEnv = await resolveWithTimeout(getCloudflareEnv(), 250, null);
+    const kv = cfEnv?.GATEWAY_KV;
+    if (!kv) {
+      return { offlineProviders: new Set(), modelHealthById: {} };
+    }
+    const [rawCatalog, rawOutages, rawHealth] = await resolveWithTimeout(
+      Promise.all([
+        kv.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null),
+        kv.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null),
+        kv.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null),
+      ]),
+      300,
+      [null, null, null] as [string | null, string | null, string | null],
+    );
+    const catalog = parseCatalogLiveFallback(rawCatalog);
+    const outages = parseActiveProviderOutages(rawOutages);
+    const health = parseModelsHealthSnapshot(rawHealth);
+    return {
+      offlineProviders: new Set<UpstreamProviderId>([
+        ...(catalog?.offlineProviders ?? []),
+        ...outages,
+      ]),
+      modelHealthById: health?.models ?? {},
+    };
+  } catch {
+    return { offlineProviders: new Set(), modelHealthById: {} };
+  }
 }
 
 export default async function ProviderDetailPage({ params }: ProviderPageProps) {
@@ -233,29 +334,41 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
     notFound();
   }
 
-  const [runtimeAppUrl, runtimeApiBase] = await Promise.all([
-    readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
-    readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
-  ]);
-
-  const rawAppUrl = (runtimeAppUrl || getPublicAppUrl()).replace(/\/+$/, '');
-  const rawApiBase = (runtimeApiBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
+  const rawAppUrl = getPublicAppUrl().replace(/\/+$/, '');
+  const rawApiBase = getPublicApiBaseUrl().replace(/\/+$/, '');
   const jsonLdAppUrl = rawAppUrl.includes('.workers.dev') ? PRODUCTION_APP_URL : rawAppUrl;
   const displayApiBase = rawApiBase.includes('.workers.dev') ? PRODUCTION_API_URL : rawApiBase;
 
+  const snapshot = await readSafeProviderKvSnapshot();
   const provider = PROVIDER_METADATA[rawProvider];
   const models = getProviderModels(provider.id);
+  const liveStatus = evaluateProviderLiveStatus(provider.id, {
+    offlineProviders: snapshot.offlineProviders,
+    modelHealthById: snapshot.modelHealthById,
+  });
+  const liveLlmSet = new Set(liveStatus.liveLlms.map((m) => m.id));
+  const liveMediaSet = new Set(liveStatus.liveMedia.map((m) => m.id));
+  const liveTotalCount = liveStatus.liveLlms.length + liveStatus.liveMedia.length;
+
   const access = getProviderAccessSummary(provider);
   const group = getProviderGroup(provider);
   const groupMeta = PROVIDER_GROUP_META[group];
   const brandKey = getProviderBrandKey(provider.id);
   const relatedProviders = getRelatedProviders(provider.id, 6);
-  const snippets = buildProviderCodeSnippets(provider, models, displayApiBase);
+  const snippets = buildProviderCodeSnippets(provider, models, displayApiBase, liveStatus);
 
   const canonicalPath = getProviderPageHref(provider.id);
   const metaDescription = buildProviderMetaDescription(provider, models.total);
   const faqs = buildProviderFaqs(provider, access, models);
-  const jsonLd = buildProviderJsonLd(provider, jsonLdAppUrl, canonicalPath, metaDescription, faqs);
+  const jsonLd = buildProviderJsonLd(
+    provider,
+    jsonLdAppUrl,
+    displayApiBase,
+    canonicalPath,
+    metaDescription,
+    faqs,
+    liveStatus.offerAvailability,
+  );
 
   const encodedProviderId = encodeURIComponent(provider.id);
 
@@ -322,7 +435,10 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
               {formatProviderBaseName(provider.name)} Free API
             </h1>
             <p className="text-xs text-muted-foreground">
-              {models.total} verified {models.total === 1 ? 'model' : 'models'} · {access.accessLabel} · $0.00 recurring · 0% BYOK markup.
+              {liveStatus.hasAnyLiveRoute
+                ? `${liveTotalCount}/${models.total} live ${models.total === 1 ? 'model' : 'models'}`
+                : `0/${models.total} live models (Offline)`}{' '}
+              · {access.accessLabel} · $0.00 recurring · 0% BYOK markup.
             </p>
           </div>
 
@@ -394,6 +510,31 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
         </dl>
 
         {/* Subtle 1-Line Disclosures */}
+        {!liveStatus.hasAnyLiveRoute && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-xl border border-failed-border bg-failed-bg/40 px-4 py-3 text-xs text-foreground"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-failed" aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="font-semibold text-failed">
+                All routes on {provider.name} are currently offline or pruned.
+              </p>
+              <p className="text-secondary-foreground">
+                Wireseal marks offline providers unavailable instead of serving stale routes. Use{' '}
+                <code dir="ltr" className="font-mono text-foreground">
+                  wireseal/never-stop
+                </code>{' '}
+                or inspect{' '}
+                <Link href="/status" className="font-medium text-foreground underline underline-offset-2">
+                  Live Status
+                </Link>{' '}
+                for active alternatives.
+              </p>
+            </div>
+          </div>
+        )}
+
         {access.complianceNote && (
           <p className="flex items-start gap-2 text-xs text-degraded">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
@@ -490,7 +631,12 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                 Language &amp; Reasoning Models ({models.llms.length})
               </h3>
             )}
-            <div className="overflow-x-auto border-y border-border">
+            <div
+              className="overflow-x-auto border-y border-border"
+              tabIndex={0}
+              role="region"
+              aria-label={`Language models on ${provider.name}`}
+            >
               <table className="w-full min-w-[740px] border-collapse text-start text-xs">
                 <thead>
                   <tr className="border-b border-border text-[11px] text-muted-foreground">
@@ -508,6 +654,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                     const uniquePools = new Set(model.routes.map((r) => r.provider)).size;
                     const modelBrand = getModelBrandKey(model.id);
                     const routeIsZdr = route?.privacyPolicy === 'zdr';
+                    const isRouteLive = liveLlmSet.has(model.id);
 
                     return (
                       <tr
@@ -530,6 +677,11 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                                 <span className="font-semibold text-foreground transition-colors group-hover:text-verified">
                                   {model.name}
                                 </span>
+                                {!isRouteLive && (
+                                  <span className="rounded border border-failed-border bg-failed-bg px-1 py-0.5 font-mono text-[9px] font-medium uppercase text-failed">
+                                    Offline
+                                  </span>
+                                )}
                                 {model.isFlagship && (
                                   <span className="rounded border border-border-strong bg-surface px-1 py-0.5 text-[9px] font-medium uppercase tracking-wider text-foreground">
                                     Flagship
@@ -594,7 +746,12 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                 Multimodal, Audio, OCR &amp; Decision Models ({models.media.length})
               </h3>
             )}
-            <div className="overflow-x-auto border-y border-border">
+            <div
+              className="overflow-x-auto border-y border-border"
+              tabIndex={0}
+              role="region"
+              aria-label={`Multimodal and decision models on ${provider.name}`}
+            >
               <table className="w-full min-w-[740px] border-collapse text-start text-xs">
                 <thead>
                   <tr className="border-b border-border text-[11px] text-muted-foreground">
@@ -612,6 +769,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                     const uniquePools = new Set(model.routes.map((r) => r.provider)).size;
                     const modelBrand = getModelBrandKey(model.id);
                     const routeIsZdr = route?.privacyPolicy === 'zdr';
+                    const isRouteLive = liveMediaSet.has(model.id);
 
                     return (
                       <tr
@@ -630,8 +788,15 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                               className="text-muted-foreground group-hover:text-foreground"
                             />
                             <div className="min-w-0">
-                              <div className="font-semibold text-foreground transition-colors group-hover:text-verified">
-                                {model.name}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-foreground transition-colors group-hover:text-verified">
+                                  {model.name}
+                                </span>
+                                {!isRouteLive && (
+                                  <span className="rounded border border-failed-border bg-failed-bg px-1 py-0.5 font-mono text-[9px] font-medium uppercase text-failed">
+                                    Offline
+                                  </span>
+                                )}
                               </div>
                               <div
                                 dir="ltr"

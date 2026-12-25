@@ -23,6 +23,8 @@ import {
   SEO_UPDATED_LABEL,
 } from '@/lib/seo-guides-data';
 import { ALL_GUIDE_PAGES, getAllGuidePageBySlug } from '../guides-catalog';
+import { MODEL_FAMILY_HUBS } from '@/app/free/family-catalog';
+import { MULTIMODAL_HUB_LIST } from '@/app/free/modality-hub';
 import { formatContextLength, formatModalitiesLabel } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
 import { BrandIcon, getModelBrandKey } from '@/components/brand-icon';
@@ -159,7 +161,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
               >
                 {spec.value}
               </dd>
-              <p className="mt-0.5 text-[10.5px] text-muted-foreground">{spec.detail}</p>
+              <dd className="mt-0.5 text-[10.5px] text-muted-foreground">{spec.detail}</dd>
             </div>
           ))}
         </dl>
@@ -197,6 +199,27 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
                   <pre className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground">
                     <code dir="ltr">{step.code}</code>
                   </pre>
+                </div>
+              )}
+
+              {step.codeBlocks && step.codeBlocks.length > 0 && (
+                <div className="ms-8 grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {step.codeBlocks.map((block) => (
+                    <div
+                      key={block.title}
+                      className="min-w-0 overflow-hidden rounded-xl border border-border bg-inset"
+                    >
+                      <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-2">
+                        <span className="font-mono text-[11px] font-medium text-foreground">
+                          {block.title}
+                        </span>
+                        <CopyButton value={block.code} label="Copy" copiedLabel="Copied" />
+                      </div>
+                      <pre className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground">
+                        <code dir="ltr">{block.code}</code>
+                      </pre>
+                    </div>
+                  ))}
                 </div>
               )}
             </li>
@@ -512,6 +535,28 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
               <p className="text-[11px] leading-relaxed text-muted-foreground">
                 {sib.metaDescription}
               </p>
+            </Link>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-2 text-[11px] text-muted-foreground">
+          <span className="font-medium text-foreground">Free Model &amp; Multimodal Hubs:</span>
+          {MODEL_FAMILY_HUBS.map((hub) => (
+            <Link
+              key={hub.family}
+              href={`/free/${hub.family}`}
+              className="rounded border border-border bg-surface px-2 py-0.5 font-mono text-secondary-foreground hover:border-border-strong hover:text-foreground"
+            >
+              {hub.shortTitle}
+            </Link>
+          ))}
+          {MULTIMODAL_HUB_LIST.map((hub) => (
+            <Link
+              key={hub.slug}
+              href={`/${hub.slug}`}
+              className="rounded border border-border bg-surface px-2 py-0.5 font-mono text-secondary-foreground hover:border-border-strong hover:text-foreground"
+            >
+              {hub.shortTitle}
             </Link>
           ))}
         </div>

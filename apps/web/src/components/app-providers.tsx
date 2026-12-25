@@ -150,6 +150,24 @@ function applyThemeToDocument(pref: ThemePreference, resolved: ThemeMode, persis
   }
 }
 
+const ZDR_STORAGE_KEY = 'wireseal:zdr-only';
+
+function readPersistedZdrPreference(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const zdrParam = params.get('zdr')?.trim().toLowerCase();
+    if (zdrParam === '1' || zdrParam === 'true') {
+      window.localStorage.setItem(ZDR_STORAGE_KEY, 'true');
+      return true;
+    }
+    const stored = window.localStorage.getItem(ZDR_STORAGE_KEY);
+    return stored === 'true' || stored === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function AppProviders({
   initialLocale = DEFAULT_LOCALE,
   initialMessages,
@@ -174,7 +192,28 @@ export function AppProviders({
   const apiBaseUrl = initialApiBaseUrl ?? getPublicApiBaseUrl();
   const [themePreference, setThemePreferenceState] = React.useState<ThemePreference>('system');
   const [theme, setTheme] = React.useState<ThemeMode>('dark');
-  const [zdrOnly, setZdrOnly] = React.useState(false);
+  const [zdrOnly, setZdrOnlyState] = React.useState(false);
+
+  React.useEffect(() => {
+    setZdrOnlyState(readPersistedZdrPreference());
+  }, []);
+
+  const setZdrOnly = React.useCallback<React.Dispatch<React.SetStateAction<boolean>>>(
+    (action) => {
+      setZdrOnlyState((prev) => {
+        const next = typeof action === 'function' ? action(prev) : action;
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.setItem(ZDR_STORAGE_KEY, next ? 'true' : 'false');
+          } catch {
+            // Ignore storage errors in restricted environments
+          }
+        }
+        return next;
+      });
+    },
+    [],
+  );
   const [activeModelId, setActiveModelId] = React.useState<string>(defaultModelId);
   const [keyModalRequest, setKeyModalRequest] = React.useState<KeyModalRequest | null>(null);
   const [proofTargetRequest, setProofTargetRequest] = React.useState<ProofTargetRequest | null>(

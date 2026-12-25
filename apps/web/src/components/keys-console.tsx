@@ -69,7 +69,11 @@ import {
 import { EnvImportModal } from './keys-console/env-import-modal';
 import { KeyEditModal } from './keys-console/key-edit-modal';
 import { ObservabilityPanel } from './keys-console/observability-panel';
-import { PrivacyPolicyPill, ProviderMark } from './keys-console/provider-badges';
+import {
+  CoArenaDataLicensingNotice,
+  PrivacyPolicyPill,
+  ProviderMark,
+} from './keys-console/provider-badges';
 import { UnlockedModelsInspector } from './keys-console/unlocked-models-inspector';
 import { EN_KEYS_UI } from './keys-console-locales/en';
 
@@ -691,10 +695,15 @@ export function KeysConsole({
   const modelParam = searchParams.get('model')?.trim() ?? null;
   const [noticeDismissed, setNoticeDismissed] = React.useState(false);
   const [linkBannerDismissed, setLinkBannerDismissed] = React.useState(false);
+  const [focusedProviderDismissed, setFocusedProviderDismissed] = React.useState(false);
 
   React.useEffect(() => {
     setLinkBannerDismissed(false);
   }, [linkedParam, linkErrorParam]);
+
+  React.useEffect(() => {
+    setFocusedProviderDismissed(false);
+  }, [focusedProviderParam]);
 
   const [consoleTab, setConsoleTab] = React.useState<ConsoleTab>(() => {
     if (tabParam === 'usage') return 'usage';
@@ -815,6 +824,12 @@ export function KeysConsole({
   const apiBase = apiBaseUrl;
   const baseEndpoint = `${apiBase}/v1`;
   const totalCatalogModels = TOTAL_CATALOG_MODELS;
+  const focusedProviderMeta: ProviderMetadata | null =
+    focusedProviderParam &&
+    !focusedProviderDismissed &&
+    Object.prototype.hasOwnProperty.call(PROVIDER_METADATA, focusedProviderParam)
+      ? PROVIDER_METADATA[focusedProviderParam as UpstreamProviderId]
+      : null;
   const modelQuerySuffix = modelParam ? `?model=${encodeURIComponent(modelParam)}` : '';
   const connectGuideHref =
     autoMintedModel || modelParam
@@ -1093,19 +1108,30 @@ export function KeysConsole({
         }
         setExpandedProviderId(focusedProviderParam);
       }
-      if (focusedProviderParam && typeof window !== 'undefined') {
-        window.requestAnimationFrame(() => {
-          document
-            .querySelector<HTMLElement>(
-              `[data-provider-row="${CSS.escape(focusedProviderParam)}"]`,
-            )
-            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        });
-      }
     } else if (tabParam === 'keys') {
       setConsoleTab('keys');
     }
   }, [comboParam, focusedProviderParam, tabParam]);
+
+  React.useEffect(() => {
+    if (
+      !isAuthenticated ||
+      consoleTab !== 'sources' ||
+      !focusedProviderParam ||
+      focusedProviderDismissed ||
+      typeof window === 'undefined'
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      document
+        .querySelector<HTMLElement>(
+          `[data-provider-row="${CSS.escape(focusedProviderParam)}"]`,
+        )
+        ?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [consoleTab, focusedProviderDismissed, focusedProviderParam, isAuthenticated, reduceMotion]);
 
   React.useEffect(() => {
     const useDemo = Boolean(localDemoAllowed && !session?.user && connectedParam);
@@ -2291,7 +2317,91 @@ export function KeysConsole({
 
       {/* Signed-Out Gate — Clean, Breathable 2-Column Split (All 4 Zero-Reg 1-Click OAuth Providers!) */}
       {(!sessionPending || !hasInitialSessionCookie) && !isAuthenticated && (
-        <section className="grid gap-10 pt-2 lg:grid-cols-12">
+        <div className="space-y-6 pt-2">
+          {focusedProviderMeta && (
+            <section
+              data-focused-provider-handoff={focusedProviderMeta.id}
+              aria-label={formatMessage(ui.focusedProviderTitle, {
+                provider: focusedProviderMeta.name,
+              })}
+              className="space-y-3 rounded-xl border border-verified-border/70 bg-verified-bg/25 px-4 py-4 sm:px-5"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-strong bg-background/70">
+                    <ProviderMark
+                      providerId={focusedProviderMeta.id}
+                      size={16}
+                      className="text-foreground"
+                    />
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-sm font-semibold text-foreground">
+                        {formatMessage(ui.focusedProviderTitle, {
+                          provider: focusedProviderMeta.name,
+                        })}
+                      </h2>
+                      <PrivacyPolicyPill policy={focusedProviderMeta.privacyPolicy} />
+                      <span dir="ltr" className="font-mono text-[11px] text-muted-foreground">
+                        {modelCountsByProvider.get(focusedProviderMeta.id) ?? 0}{' '}
+                        {(modelCountsByProvider.get(focusedProviderMeta.id) ?? 0) === 1
+                          ? ui.modelSingular
+                          : ui.modelPlural}
+                      </span>
+                    </div>
+                    <p dir="ltr" className="text-[11.5px] text-secondary-foreground">
+                      {focusedProviderMeta.freeLimits}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {formatMessage(ui.focusedProviderSignInHint, {
+                        provider: focusedProviderMeta.shortName,
+                      })}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {(() => {
+                    const oauthCard = visibleOAuthCards.find(
+                      (c) => c.providerId === focusedProviderMeta.id,
+                    );
+                    if (oauthCard) {
+                      return (
+                        <a
+                          href={`${oauthCard.startPath}${modelQuerySuffix}`}
+                          className="cta-glint inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                        >
+                          <Zap className="size-3 shrink-0" aria-hidden="true" />
+                          <span>
+                            {ui.connectVerb} {focusedProviderMeta.shortName}
+                          </span>
+                          <ArrowRight className="size-3 shrink-0" aria-hidden="true" />
+                        </a>
+                      );
+                    }
+                    return (
+                      <a
+                        href={focusedProviderMeta.signupUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border-strong bg-background/70 px-3.5 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
+                      >
+                        <span>{ui.getFreeKey}</span>
+                        <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+                      </a>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              {focusedProviderMeta.id === 'coarena' && (
+                <CoArenaDataLicensingNotice message={ui.coarenaPreSelectWarning} />
+              )}
+            </section>
+          )}
+
+        <section className="grid gap-10 lg:grid-cols-12">
           {/* Left: Primary 1-Click Instant Free Key */}
           <div className="min-w-0 space-y-5 lg:col-span-7">
             <div className="space-y-1">
@@ -2545,6 +2655,7 @@ export function KeysConsole({
             )}
           </div>
         </section>
+        </div>
       )}
 
       {/* Authenticated Console — 3 Focused Top-Level Tabs */}
@@ -3463,7 +3574,7 @@ export function KeysConsole({
                                             )}
                                             {key.enabled === false && (
                                               <span className="inline-flex items-center rounded-full border border-degraded-border bg-degraded-bg px-2 py-px font-mono text-[10px] text-degraded">
-                                                Paused
+                                                {ui.keyBadgePaused}
                                               </span>
                                             )}
                                             {expiryBadge && (
@@ -3533,7 +3644,7 @@ export function KeysConsole({
                                         className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
                                       >
                                         <Pencil className="size-3" />
-                                        <span>Edit</span>
+                                        <span>{ui.editKeyBtn}</span>
                                       </button>
                                       <button
                                         type="button"
@@ -3641,6 +3752,9 @@ export function KeysConsole({
                             <Star className="size-3" aria-hidden="true" />
                             <span>Star</span>
                           </a>
+                          <span className="basis-full text-[11px] text-muted-foreground">
+                            {ui.pingReceiptNote}
+                          </span>
                         </div>
                       ) : activeConnectedProviderCount > 0 ? (
                         <span className="text-muted-foreground">
@@ -3800,6 +3914,96 @@ export function KeysConsole({
               {/* TAB 2: FREE SOURCES */}
               {consoleTab === 'sources' && (
                 <div className="space-y-8">
+                  {focusedProviderMeta && (
+                    <section
+                      data-focused-provider-handoff={focusedProviderMeta.id}
+                      aria-label={formatMessage(ui.focusedProviderTitle, {
+                        provider: focusedProviderMeta.name,
+                      })}
+                      className="space-y-3 rounded-xl border border-verified-border/70 bg-verified-bg/25 px-4 py-3.5 sm:px-5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <span className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-strong bg-background/70">
+                            <ProviderMark
+                              providerId={focusedProviderMeta.id}
+                              size={16}
+                              className="text-foreground"
+                            />
+                          </span>
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h2 className="text-sm font-semibold text-foreground">
+                                {formatMessage(ui.focusedProviderTitle, {
+                                  provider: focusedProviderMeta.name,
+                                })}
+                              </h2>
+                              <PrivacyPolicyPill policy={focusedProviderMeta.privacyPolicy} />
+                              <span dir="ltr" className="font-mono text-[11px] text-muted-foreground">
+                                {modelCountsByProvider.get(focusedProviderMeta.id) ?? 0}{' '}
+                                {(modelCountsByProvider.get(focusedProviderMeta.id) ?? 0) === 1
+                                  ? ui.modelSingular
+                                  : ui.modelPlural}
+                              </span>
+                            </div>
+                            <p dir="ltr" className="text-[11.5px] text-secondary-foreground">
+                              {focusedProviderMeta.freeLimits}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          <a
+                            href={focusedProviderMeta.signupUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex h-8 items-center gap-1 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                          >
+                            <span>{ui.getFreeKey}</span>
+                            <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isByokProviderId(focusedProviderMeta.id)) {
+                                setByokFilter('all');
+                                const grp = getGroupForByokProvider(focusedProviderMeta.id);
+                                if (grp) setOpenGroups((prev) => ({ ...prev, [grp]: true }));
+                                setExpandedProviderId(focusedProviderMeta.id);
+                              }
+                              document
+                                .querySelector<HTMLElement>(
+                                  `[data-provider-row="${CSS.escape(focusedProviderMeta.id)}"]`,
+                                )
+                                ?.scrollIntoView({
+                                  behavior: reduceMotion ? 'auto' : 'smooth',
+                                  block: 'center',
+                                });
+                            }}
+                            className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-border-strong bg-background/70 px-3 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
+                          >
+                            <span>
+                              {formatMessage(ui.focusedProviderJumpBtn, {
+                                provider: focusedProviderMeta.shortName,
+                              })}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFocusedProviderDismissed(true)}
+                            className="cursor-pointer px-2 text-xs text-muted-foreground hover:text-foreground"
+                          >
+                            {ui.focusedProviderDismissBtn}
+                          </button>
+                        </div>
+                      </div>
+
+                      {focusedProviderMeta.id === 'coarena' && (
+                        <CoArenaDataLicensingNotice message={ui.coarenaPreSelectWarning} compact />
+                      )}
+                    </section>
+                  )}
+
                   {/* Compact Single-Line PoolResetHud Strip */}
                   <PoolResetHud
                     connectedProviderCount={activeConnectedProviderCount}
@@ -3827,7 +4031,7 @@ export function KeysConsole({
                           className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:border-foreground/40 hover:bg-surface-hover instrument-press"
                         >
                           <FileUp className="size-3 text-verified" />
-                          <span>Import .env</span>
+                          <span>{ui.importEnvBtn}</span>
                         </button>
                         <AnimatePresence initial={false}>
                           {quickDetectedProvider && byokMode === 'vault' && (
@@ -4056,7 +4260,9 @@ export function KeysConsole({
                           </div>
 
                           <AnimatePresence initial={false}>
-                            {quickCompliance && quickKey.trim().length > 0 && (
+                            {quickCompliance &&
+                              (quickKey.trim().length > 0 ||
+                                quickEffectiveProvider === 'coarena') && (
                               <motion.div
                                 key={`quick-compliance-${quickEffectiveProvider}`}
                                 initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
@@ -4078,8 +4284,14 @@ export function KeysConsole({
                                         transition: { duration: 0.13, ease: EASE_OUT },
                                       }
                                 }
-                                className="overflow-hidden"
+                                className="space-y-2 overflow-hidden"
                               >
+                                {quickEffectiveProvider === 'coarena' && (
+                                  <CoArenaDataLicensingNotice
+                                    message={quickCompliance.body}
+                                    compact
+                                  />
+                                )}
                                 <label className="flex cursor-pointer items-start gap-2 border-s-2 border-degraded ps-3 text-xs text-foreground">
                                   <input
                                     type="checkbox"
@@ -4345,7 +4557,7 @@ export function KeysConsole({
                                           {card.autoRefresh &&
                                             cred.credentialType.startsWith('oauth-') && (
                                               <span className="font-mono text-[10px] text-verified">
-                                                · Auto-Refresh
+                                                · {ui.autoRefreshLabel}
                                               </span>
                                             )}
                                           {expiry && (
@@ -4636,21 +4848,21 @@ export function KeysConsole({
                                   <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
                                     <CheckCircle2 className="size-2.5" />
                                     {storedList[0]?.credentialType === 'oauth-kilo'
-                                      ? '1-Click OAuth Active'
-                                      : 'Personal Key Active'}
+                                      ? ui.poolOAuthActive
+                                      : ui.poolPersonalKeyActive}
                                   </span>
                                 ) : isEnabled ? (
                                   <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
                                     <CheckCircle2 className="size-2.5" />
-                                    Enabled by Default
+                                    {ui.poolEnabledByDefault}
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                    Disabled
+                                    {ui.poolDisabled}
                                   </span>
                                 )}
                                 <span className="font-mono text-[10px] text-muted-foreground">
-                                  Non-ZDR · Blocked on :zdr
+                                  {ui.poolNonZdrBlocked}
                                 </span>
                               </div>
 
@@ -4763,10 +4975,10 @@ export function KeysConsole({
                                 )}
                                 <span>
                                   {togglingPool
-                                    ? 'Updating...'
+                                    ? ui.poolUpdatingBtn
                                     : !isDisabled
-                                      ? 'Disable'
-                                      : 'Enable'}
+                                      ? ui.poolDisableBtn
+                                      : ui.poolEnableBtn}
                                 </span>
                               </button>
 
@@ -4776,7 +4988,7 @@ export function KeysConsole({
                                   className="inline-flex items-center gap-1 text-[11px] font-medium text-verified hover:underline underline-offset-4"
                                 >
                                   <Zap className="size-3" />
-                                  <span>1-Click OAuth upgrade</span>
+                                  <span>{ui.poolOAuthUpgrade}</span>
                                 </a>
                               )}
 
@@ -5281,6 +5493,7 @@ export function KeysConsole({
         open={envImportOpen}
         onClose={() => setEnvImportOpen(false)}
         authHeaders={authHeaders}
+        ui={ui}
         onImported={async () => {
           await loadConsoleData();
           await loadBalances();
@@ -5315,6 +5528,7 @@ export function KeysConsole({
         }
         onClose={() => setEditingKey(null)}
         authHeaders={authHeaders}
+        ui={ui}
         onUpdated={async (newPlaintextKey) => {
           if (newPlaintextKey) {
             setRevealedKey(newPlaintextKey);
@@ -5459,7 +5673,11 @@ function ProviderLedgerRow({
               <span>{modelCount === 1 ? ui.modelSingular : ui.modelPlural}</span>
             </span>
 
-            <span className="hidden sm:inline-flex">
+            <span
+              className={
+                providerMeta.id === 'coarena' ? 'inline-flex' : 'hidden sm:inline-flex'
+              }
+            >
               <PrivacyPolicyPill policy={providerMeta.privacyPolicy} />
             </span>
 
@@ -5489,6 +5707,13 @@ function ProviderLedgerRow({
             />
           </div>
         </button>
+
+        {/* Pre-selection CoArena Data-Licensing & Opt-Out Warning (always visible before expanding/enabling) */}
+        {providerMeta.id === 'coarena' && (
+          <div className="px-3 pb-3 sm:px-4">
+            <CoArenaDataLicensingNotice message={ui.coarenaPreSelectWarning} compact />
+          </div>
+        )}
       </div>
 
       {/* Expanded 3C · Inline Drawer */}
@@ -5570,7 +5795,10 @@ function ProviderLedgerRow({
                 <div className="divide-y divide-border/60 border-y border-border/60">
                   <div className="flex items-center justify-between py-1.5 text-[10.5px] text-muted-foreground">
                     <span>
-                      Multi-key rotation ({storedList.length} slot{storedList.length === 1 ? '' : 's'})
+                      {formatMessage(ui.multiKeyRotation, {
+                        count: storedList.length,
+                        unit: storedList.length === 1 ? ui.keySingular : ui.keyPlural,
+                      })}
                     </span>
                     <button
                       type="button"
@@ -5658,7 +5886,7 @@ function ProviderLedgerRow({
                     onChange={(e) => onInputChange(e.target.value)}
                     placeholder={
                       providerMeta.id === 'cloudflare-workers-ai'
-                        ? 'Cloudflare API Token (or accountId:apiToken)'
+                        ? ui.cfTokenPlaceholder
                         : storedList.length > 0
                           ? formatMessage(ui.addSlotPlaceholder, {
                               label: suggestedLabel,

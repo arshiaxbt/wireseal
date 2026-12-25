@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import { ObservatoryView, type ObservatorySnapshot } from '@/components/observatory-view';
+import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { getGatewayServiceBinding } from '@/lib/runtime-env';
 import {
   buildSeoMetadata,
@@ -9,13 +10,13 @@ import {
 } from '@/lib/seo-guides-data';
 import { getPublicApiBaseUrl } from '@/lib/utils';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 60;
 
 const OBSERVATORY_TITLE = 'Free AI Observatory — Live Speed, TTFT & Reliability';
 const OBSERVATORY_DESCRIPTION =
   'Live 24-hour p50/p95 TTFT, token throughput, success rate, and 429 rate-limit telemetry across zero-card free AI providers feeding Wireseal dynamic routing.';
 
-export const metadata: Metadata = buildSeoMetadata({
+const BASE_OBSERVATORY_METADATA = buildSeoMetadata({
   title: OBSERVATORY_TITLE,
   description: OBSERVATORY_DESCRIPTION,
   canonicalPath: '/observatory',
@@ -28,6 +29,25 @@ export const metadata: Metadata = buildSeoMetadata({
     'Wireseal observatory',
   ],
 });
+
+export const metadata: Metadata = {
+  ...BASE_OBSERVATORY_METADATA,
+  openGraph: {
+    ...BASE_OBSERVATORY_METADATA.openGraph,
+    images: [
+      {
+        url: OG_IMAGE_URL,
+        width: 1200,
+        height: 630,
+        alt: 'Wireseal Free AI Observatory — Live Speed, TTFT & 429 Reliability Leaderboard',
+      },
+    ],
+  },
+  twitter: {
+    ...BASE_OBSERVATORY_METADATA.twitter,
+    images: [OG_IMAGE_URL],
+  },
+};
 
 const OBSERVATORY_JSON_LD = serializeJsonLd({
   '@context': 'https://schema.org',
@@ -87,7 +107,7 @@ async function fetchInitialObservatory(): Promise<ObservatorySnapshot | null> {
       : await fetch(targetUrl, {
           method: 'GET',
           headers: { Accept: 'application/json' },
-          cache: 'no-store',
+          next: { revalidate: 60 },
           signal: AbortSignal.timeout(4_500),
         });
     if (!res.ok) return null;

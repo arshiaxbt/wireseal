@@ -32,6 +32,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { CopyButton } from './copy-button';
 import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
+import type { Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn, formatPrivacyPolicyBadge, formatRelativeTime, truncateMiddle } from '@/lib/utils';
 import { formatProviderName, formatProviderShort, getModelDirectOAuthStart } from '@/lib/catalog-utils';
@@ -60,9 +61,56 @@ function formatVerificationStateLabel(state: string): string {
   }
 }
 
+const PROOF_DRAWER_RECEIPT_COPY: Readonly<
+  Record<
+    Locale,
+    {
+      readonly noSavedSubtitle: string;
+      readonly noSavedBody: string;
+      readonly savedBadge: string;
+      readonly modelMatchedBadge: string;
+      readonly zeroSilentSwapNote: string;
+    }
+  >
+> = {
+  en: {
+    noSavedSubtitle: 'Catalog Live · No saved receipt yet',
+    noSavedBody:
+      'Catalog Live reflects route availability only. Every Gateway call emits 100% Ed25519 Signed response headers (Zero-Silent-Swap & digest verification); Saved receipts are persisted to D1 for 7 days on errors/incidents, 1% default sampling, or X-Wireseal-Persist-Receipt: true. Run a live check below to mint & inspect one.',
+    savedBadge: 'Saved receipt (7d D1)',
+    modelMatchedBadge: 'Model matched',
+    zeroSilentSwapNote: 'Zero-Silent-Swap',
+  },
+  es: {
+    noSavedSubtitle: 'Catalog Live · Aún sin recibo guardado',
+    noSavedBody:
+      'Catalog Live refleja solo disponibilidad de ruta. Cada llamada emite cabeceras Ed25519 de Respuesta firmada al 100% (Zero-Silent-Swap y verificación de modelo/digest); los Recibos guardados se conservan 7 días en D1 en errores/incidentes, muestreo del 1% o X-Wireseal-Persist-Receipt: true.',
+    savedBadge: 'Recibo guardado (7d D1)',
+    modelMatchedBadge: 'Modelo verificado',
+    zeroSilentSwapNote: 'Zero-Silent-Swap',
+  },
+  zh: {
+    noSavedSubtitle: 'Catalog Live · 暂无已保存回执',
+    noSavedBody:
+      'Catalog Live 仅代表路由在线状态。所有网关响应均包含 100% Ed25519 签名响应头（Zero-Silent-Swap 与模型摘要校验）；已保存回执会在错误/异常、默认 1% 采样或 X-Wireseal-Persist-Receipt: true 时于 D1 保留 7 天。可在下方运行实时检测生成回执。',
+    savedBadge: '已保存回执（7天 D1）',
+    modelMatchedBadge: '模型一致',
+    zeroSilentSwapNote: 'Zero-Silent-Swap',
+  },
+  fa: {
+    noSavedSubtitle: 'Catalog Live · هنوز رسید ذخیره‌شده‌ای نیست',
+    noSavedBody:
+      'Catalog Live فقط وضعیت در دسترس بودن مسیر است. ۱۰۰٪ پاسخ‌ها دارای هدر امضای Ed25519 (تأیید مدل و digest بدون جایگزینی پنهان) هستند؛ رسید ذخیره‌شده در خطاها/رخدادها، نمونه‌برداری ۱٪ یا با X-Wireseal-Persist-Receipt: true به مدت ۷ روز در D1 نگهداری می‌شود.',
+    savedBadge: 'رسید ذخیره‌شده (۷ روز D1)',
+    modelMatchedBadge: 'مدل منطبق',
+    zeroSilentSwapNote: 'بدون جایگزینی پنهان',
+  },
+};
+
 export function ProofDrawer() {
   const { proofTarget, closeProof, directory, apiBaseUrl, onReceiptMinted } = useWireseal();
-  const { isRtl } = useI18n();
+  const { isRtl, locale } = useI18n();
+  const receiptCopy = PROOF_DRAWER_RECEIPT_COPY[locale];
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
   const liveAbortRef = React.useRef<AbortController | null>(null);
@@ -339,7 +387,7 @@ export function ProofDrawer() {
                       <span suppressHydrationWarning>{formatRelativeTime(receipt.issuedAt)}</span>
                     </>
                   ) : (
-                    <span>No persisted receipt yet</span>
+                    <span>{receiptCopy.noSavedSubtitle}</span>
                   )}
                 </p>
               </div>
@@ -388,8 +436,11 @@ export function ProofDrawer() {
                   </div>
 
                   {!receipt ? (
-                    <p className="text-xs text-muted-foreground">
-                      No persisted receipt yet. Run a live check below to mint &amp; verify one.
+                    <p
+                      data-receipt-lifecycle="true"
+                      className="text-xs leading-relaxed text-muted-foreground"
+                    >
+                      {receiptCopy.noSavedBody}
                     </p>
                   ) : (
                     <>
@@ -488,7 +539,16 @@ export function ProofDrawer() {
                           label="Receipt ID"
                           value={receipt.receiptId}
                           mono
-                          badge="Persisted"
+                          status={
+                            receipt.signature === 'sample_ed25519_sig_preview_only'
+                              ? 'degraded'
+                              : undefined
+                          }
+                          badge={
+                            receipt.signature === 'sample_ed25519_sig_preview_only'
+                              ? 'Demo sample'
+                              : receiptCopy.savedBadge
+                          }
                         />
                         {receipt.upstreamOrigin && (
                           <ReceiptRow
@@ -515,9 +575,7 @@ export function ProofDrawer() {
                               ? 'Silent Swap'
                               : !isValidReceiptModelMatch(receipt).ok
                                 ? 'Mismatch'
-                                : receipt.modelRequested === receipt.modelServed
-                                  ? 'Exact'
-                                  : 'Matched'
+                                : receiptCopy.modelMatchedBadge
                           }
                         />
                         {receipt.toolCallSafety && (
@@ -615,7 +673,7 @@ export function ProofDrawer() {
                         <span className="font-mono text-[10.5px] text-verified tabular-nums">
                           {entry.passive.modelMatchPct !== null
                             ? `${entry.passive.modelMatchPct}%`
-                            : '0 swaps'}
+                            : receiptCopy.zeroSilentSwapNote}
                         </span>
                       </div>
                     </div>

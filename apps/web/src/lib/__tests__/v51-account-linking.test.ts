@@ -311,12 +311,13 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
   });
 
   describe('2. GET /api/account/identities', () => {
-    it('returns 401 with Cache-Control: no-store when unauthenticated', async () => {
+    it('returns 401 with private no-store Cache-Control when unauthenticated', async () => {
       mockResolveCredentialActor.mockResolvedValue(null);
 
       const res = await getIdentities(new Request('http://localhost:3000/api/account/identities'));
       expect(res.status).toBe(401);
-      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('cache-control')).toBe('private, no-store, no-cache, must-revalidate');
+      expect(res.headers.get('vary')).toBe('Cookie, Authorization');
       const body = (await res.json()) as { error: string };
       expect(body.error).toBeTruthy();
     });
@@ -326,7 +327,8 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
 
       const res = await getIdentities(new Request('http://localhost:3000/api/account/identities'));
       expect(res.status).toBe(200);
-      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('cache-control')).toBe('private, no-store, no-cache, must-revalidate');
+      expect(res.headers.get('vary')).toBe('Cookie, Authorization');
       expect(await res.json()).toEqual({
         userId: 'demo-user-local',
         email: 'demo@wireseal.local',
@@ -359,7 +361,8 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
 
       const res = await getIdentities(new Request('http://localhost:3000/api/account/identities'));
       expect(res.status).toBe(200);
-      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('cache-control')).toBe('private, no-store, no-cache, must-revalidate');
+      expect(res.headers.get('vary')).toBe('Cookie, Authorization');
       expect(await res.json()).toEqual({
         userId: 'usr_oauth_1',
         email: 'or_abc123@oauth.wireseal.dev',
@@ -393,7 +396,8 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
 
       const res = await getIdentities(new Request('http://localhost:3000/api/account/identities'));
       expect(res.status).toBe(200);
-      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('cache-control')).toBe('private, no-store, no-cache, must-revalidate');
+      expect(res.headers.get('vary')).toBe('Cookie, Authorization');
       expect(await res.json()).toEqual({
         userId: 'usr_real_1',
         email: 'alice@example.com',
@@ -417,7 +421,8 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
         }),
       );
       expect(res.status).toBe(401);
-      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('cache-control')).toBe('private, no-store, no-cache, must-revalidate');
+      expect(res.headers.get('vary')).toBe('Cookie, Authorization');
     });
 
     it('rejects invalid and synthetic/local emails with 400', async () => {
@@ -550,7 +555,8 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
         }),
       );
       expect(res.status).toBe(200);
-      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('cache-control')).toBe('private, no-store, no-cache, must-revalidate');
+      expect(res.headers.get('vary')).toBe('Cookie, Authorization');
 
       const body = (await res.json()) as {
         ok: boolean;
@@ -766,7 +772,10 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       const verifyRes = await getVerifyLinkEmail(new Request(previewUrl));
       expect(verifyRes.status).toBe(303);
       expect(verifyRes.headers.get('location')).toBe('http://localhost:3000/keys?linked=email');
-      expect(verifyRes.headers.get('cache-control')).toBe('no-store');
+      expect(verifyRes.headers.get('cache-control')).toBe(
+        'private, no-store, no-cache, must-revalidate',
+      );
+      expect(verifyRes.headers.get('vary')).toBe('Cookie, Authorization');
 
       // Token deleted BEFORE user update (atomic single-use ordering)
       const deleteIdx = store.operations.indexOf('delete:verification');

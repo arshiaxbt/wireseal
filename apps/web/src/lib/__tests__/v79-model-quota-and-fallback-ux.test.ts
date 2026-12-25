@@ -576,7 +576,10 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
         }),
       );
       expect(res.status).toBe(200);
-      expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(res.headers.get('Cache-Control')).toBe(
+        'private, no-store, no-cache, must-revalidate',
+      );
+      expect(res.headers.get('Vary')).toBe('Cookie, Authorization');
 
       const json = (await res.json()) as AccountQuotaSnapshot;
       expect(json.signedIn).toBe(false);

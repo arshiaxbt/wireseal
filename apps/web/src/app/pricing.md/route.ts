@@ -13,11 +13,11 @@ const PROVIDER_COUNT = PROVIDER_LIST.length;
 
 const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.1.0)
 
-> Last verified: 2026-12-24 · Wireseal is 100% free ($0.00/month) with 0% BYOK markup forever and zero credit card required.
+> Last verified: 2026-12-25 · As of Dec 2026, Wireseal is $0.00/month with 0% BYOK markup and zero credit card required; advance notice provided before any fee policy change.
 
 ## Hosted Public Gateway (https://wireseal.dev)
-- **Price:** $0.00 / month (forever)
-- **BYOK Markup:** 0% (Wireseal never charges a platform fee, token surcharge, or credit-card deposit)
+- **Price:** $0.00 / month (As of Dec 2026; advance notice provided before any fee policy change)
+- **BYOK Markup:** 0% (Wireseal never charges a platform fee, token surcharge, or credit-card deposit as of Dec 2026)
 - **Credit Card Required:** No
 - **Model Catalog:** ${TOTAL_MODELS} verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision models, including ${DECISION_MODELS.length} calibrated Decision models)
 - **Upstream Providers:** ${PROVIDER_COUNT} strictly recurring $0.00 zero-card providers (zero finite starter-credit traps)
@@ -31,7 +31,7 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.1.0)
 - **Included Features ($0.00):**
   - OpenAI Chat Completions (\`/v1/chat/completions\`), Responses (\`/v1/responses\`), Anthropic Messages (\`/v1/messages\`), Calibrated Decisions (\`/v1/decisions\`), Multimodal routes, and Streamable HTTP MCP (\`/mcp\`)
   - Per-response Ed25519 cryptographic receipts (100% signed; persisted to D1 on incidents, 1% default sampling, or \`X-Wireseal-Persist-Receipt: true\`) + RFC 6962 C2SP Merkle compactor (15-minute cadence, up to 500 persisted receipts per batch)
-  - All 8 composable modifiers: \`:zdr\`, \`:fast\`, \`:fallback\`, \`:never-stop\`, \`:redact\`, \`:compact\`, \`:online\` (live web search included at $0.00 vs $4/1K on paid routers), \`:cache\` ($0 edge exact-match caching)
+  - All 8 composable modifiers: \`:zdr\`, \`:fast\`, \`:fallback\`, \`:never-stop\`, \`:redact\`, \`:compact\`, \`:online\` (live web search included at $0.00 vs $4 per 1,000 search results on OpenRouter), \`:cache\` ($0 edge exact-match caching)
   - 24h / 7d / 30d Usage Analytics Dashboard (zero prompt logging)
   - Broadcast Observability & Smart Alerts (zero-PII OTLP, Langfuse, Helicone, PostHog, Sentry, Discord, signed Webhooks) + Live Free AI Observatory (\`/observatory\`)
   - Official Apache-2.0 TypeScript (\`@wireseal/sdk\`), native Vercel AI SDK (\`@wireseal/ai-sdk-provider\`), Python (\`wireseal\` + \`AsyncWireseal\`), and CLI (\`@wireseal/cli\` / \`wireseal-verify\`)
@@ -45,8 +45,8 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.1.0)
 ## Comparison Summary
 | Capability | Wireseal | OpenRouter | LiteLLM |
 | :--- | :--- | :--- | :--- |
-| Platform / BYOK Markup | 0% forever ($0.00) | 5% BYOK fee above 1M req/mo | Self-hosted / paid enterprise |
-| Live Web Search (\`:online\`) | $0.00 included | $4 / 1,000 search results | External tool setup |
+| Platform / BYOK Markup | 0% (Dec 2026 policy; $0.00) | 5% BYOK fee above 1M req/mo (Dec 2026) | Self-hosted / paid enterprise |
+| Live Web Search (\`:online\`) | $0.00 included | $4 per 1,000 search results | External tool setup |
 | Cryptographic Receipts | Ed25519 + C2SP Merkle log | None | None |
 | Credit Card Required | Never | For paid / high-tier usage | Depends on upstream |
 

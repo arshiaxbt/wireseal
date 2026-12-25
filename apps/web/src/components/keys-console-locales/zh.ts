@@ -212,6 +212,7 @@ export const ZH_KEYS_UI: KeysUiStrings = {
   dismiss: '关闭',
   copyKey: '复制密钥',
   openConnectGuide: '打开接入指南',
+  keyMintedStarPrefix: '免费开源 —',
   keyLabelPlaceholder: '密钥标签（如 Cursor、Claude Code）',
   createKeyBtn: '创建密钥',
   zdrToggleShort: '仅限 ZDR',

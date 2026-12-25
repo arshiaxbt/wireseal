@@ -212,6 +212,7 @@ export const ES_KEYS_UI: KeysUiStrings = {
   dismiss: 'Cerrar',
   copyKey: 'Copiar clave',
   openConnectGuide: 'Abrir guía de conexión',
+  keyMintedStarPrefix: 'Gratis y de código abierto —',
   keyLabelPlaceholder: 'Etiqueta (ej. Cursor, Claude Code)',
   createKeyBtn: 'Crear clave',
   zdrToggleShort: 'Solo ZDR',

@@ -212,6 +212,7 @@ export const FA_KEYS_UI: KeysUiStrings = {
   dismiss: 'بستن',
   copyKey: 'کپی کلید',
   openConnectGuide: 'راهنمای اتصال',
+  keyMintedStarPrefix: 'رایگان و متن‌باز —',
   keyLabelPlaceholder: 'نام کلید (مثلاً Cursor، Claude Code)',
   createKeyBtn: 'ساخت کلید',
   zdrToggleShort: 'فقط ZDR',

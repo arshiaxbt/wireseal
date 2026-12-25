@@ -14,6 +14,7 @@ import {
   Loader2,
   Plus,
   Shield,
+  Star,
   X,
   Zap,
 } from 'lucide-react';
@@ -82,10 +83,17 @@ function GetKeyModalDialog({
   readonly reduceMotion: boolean | null;
 }) {
   const { data: session } = useSession();
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const copy = GET_KEY_MODAL_COPY[locale] ?? GET_KEY_MODAL_COPY.en;
-  const { apiBaseUrl, setLastMintedKey, zdrOnly, setZdrOnly, directory, lastMintedKey } =
-    useWireseal();
+  const {
+    apiBaseUrl,
+    githubRepoUrl,
+    setLastMintedKey,
+    zdrOnly,
+    setZdrOnly,
+    directory,
+    lastMintedKey,
+  } = useWireseal();
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
 
   useDialogFocusTrap(dialogRef, true);
@@ -614,6 +622,21 @@ function GetKeyModalDialog({
                     <span dir="ltr">/connect</span>
                   </Link>
                   {copy.shownOnceAfterLink}
+                </p>
+                <p
+                  data-modal-minted-star-cta="true"
+                  className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-muted-foreground"
+                >
+                  <span>{copy.mintedKeyStarPrefix}</span>
+                  <a
+                    href={githubRepoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-foreground/85 transition-colors hover:text-foreground hover:underline underline-offset-4"
+                  >
+                    <Star className="size-3 shrink-0" aria-hidden="true" />
+                    <span>{t.chat.starCta}</span>
+                  </a>
                 </p>
               </div>
             ) : isSignedIn ? (

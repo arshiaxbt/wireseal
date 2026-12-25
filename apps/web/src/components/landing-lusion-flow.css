@@ -234,6 +234,7 @@ html[lang="fa"] .lusion-root {
 .lusion-icon-btn {
   width: 38px;
   padding: 0;
+  text-decoration: none;
 }
 
 .lusion-lang-btn {
@@ -706,6 +707,10 @@ html[lang="fa"] .lusion-emerald-dot {
   .lusion-icon-btn {
     width: 34px;
     height: 34px;
+  }
+
+  .lusion-github-btn {
+    display: none;
   }
 
   .lusion-lang-btn {

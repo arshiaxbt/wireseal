@@ -212,6 +212,7 @@ export const EN_KEYS_UI: KeysUiStrings = {
   dismiss: 'Dismiss',
   copyKey: 'Copy Key',
   openConnectGuide: 'Open Connect Guide',
+  keyMintedStarPrefix: 'Free & open source —',
   keyLabelPlaceholder: 'Key label (e.g. Cursor, Claude Code)',
   createKeyBtn: 'Create Key',
   zdrToggleShort: 'ZDR-Only',

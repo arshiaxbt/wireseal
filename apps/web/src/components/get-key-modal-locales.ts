@@ -25,6 +25,7 @@ export interface GetKeyModalCopy {
   readonly zdrOnlineExclusionNote: string;
   readonly shownOnceBeforeLink: string;
   readonly shownOnceAfterLink: string;
+  readonly mintedKeyStarPrefix: string;
   readonly loadingKeysVault: string;
   readonly clickCreateKeyHint: string;
   readonly manageVault: string;
@@ -79,6 +80,7 @@ export const GET_KEY_MODAL_COPY: Readonly<Record<Locale, GetKeyModalCopy>> = {
       'Note: :zdr and :online cannot be combined (fails closed with HTTP 422 zdr_online_conflict).',
     shownOnceBeforeLink: 'Shown once. Stored as SHA-256 only · auto-filled in',
     shownOnceAfterLink: '.',
+    mintedKeyStarPrefix: 'Free & open source —',
     loadingKeysVault: 'Loading keys & vault...',
     clickCreateKeyHint: 'Click Create Key to mint instantly.',
     manageVault: 'Manage Vault',
@@ -132,6 +134,7 @@ export const GET_KEY_MODAL_COPY: Readonly<Record<Locale, GetKeyModalCopy>> = {
       'Nota: :zdr y :online son excluyentes (fallan cerrado con HTTP 422 zdr_online_conflict).',
     shownOnceBeforeLink: 'Se muestra una vez. Guardada solo como SHA-256 · autocompletada en',
     shownOnceAfterLink: '.',
+    mintedKeyStarPrefix: 'Gratis y de código abierto —',
     loadingKeysVault: 'Cargando claves y bóveda...',
     clickCreateKeyHint: 'Pulsa Crear clave para generarla al instante.',
     manageVault: 'Gestionar bóveda',
@@ -185,6 +188,7 @@ export const GET_KEY_MODAL_COPY: Readonly<Record<Locale, GetKeyModalCopy>> = {
       '提示：:zdr 与 :online 互斥（同时使用会以 HTTP 422 zdr_online_conflict 严格失败）。',
     shownOnceBeforeLink: '仅显示一次，服务端仅存 SHA-256 哈希 · 已自动填入',
     shownOnceAfterLink: '。',
+    mintedKeyStarPrefix: '免费开源 —',
     loadingKeysVault: '正在加载密钥与保险库...',
     clickCreateKeyHint: '点击“创建密钥”即可立即生成。',
     manageVault: '管理保险库',
@@ -237,6 +241,7 @@ export const GET_KEY_MODAL_COPY: Readonly<Record<Locale, GetKeyModalCopy>> = {
       'توجه: گزینه‌های :zdr و :online هم‌زمان مجاز نیستند (توقف امن با HTTP 422 zdr_online_conflict).',
     shownOnceBeforeLink: 'فقط یک‌بار نمایش داده می‌شود. ذخیره به‌صورت SHA-256 · جای‌گذاری خودکار در',
     shownOnceAfterLink: '.',
+    mintedKeyStarPrefix: 'رایگان و متن‌باز —',
     loadingKeysVault: 'در حال بارگذاری کلیدها و خزانه...',
     clickCreateKeyHint: 'برای ساخت فوری، روی ساخت کلید بزنید.',
     manageVault: 'مدیریت خزانه',

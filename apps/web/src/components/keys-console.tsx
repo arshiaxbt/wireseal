@@ -2846,6 +2846,22 @@ export function KeysConsole({
                               <ArrowRight className="size-3" />
                             </Link>
                           </div>
+
+                          <div
+                            data-minted-key-star-cta="true"
+                            className="flex flex-wrap items-center gap-1.5 border-t border-verified-border/40 pt-2 text-[11px] text-muted-foreground"
+                          >
+                            <span>{ui.keyMintedStarPrefix}</span>
+                            <a
+                              href={githubRepoUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-medium text-foreground/85 transition-colors hover:text-foreground hover:underline underline-offset-4"
+                            >
+                              <Star className="size-3 shrink-0" aria-hidden="true" />
+                              <span>{t.chat.starCta}</span>
+                            </a>
+                          </div>
                         </section>
                       </motion.div>
                     )}

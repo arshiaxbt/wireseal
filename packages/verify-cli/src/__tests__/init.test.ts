@@ -19,7 +19,7 @@ import {
   type WiresealReceipt,
 } from '@wireseal/shared';
 import { CLI_VERSION, runCli } from '../cli.js';
-import { deriveWebBaseUrl, runInit } from '../commands/init.js';
+import { deriveWebBaseUrl, formatInitResult, runInit } from '../commands/init.js';
 import type { FetchLike } from '../lib/http.js';
 
 const tempDirs: string[] = [];
@@ -592,5 +592,40 @@ describe('wireseal init', () => {
       const diskContent = await fs.readFile(secretFile, 'utf8');
       expect(diskContent).toContain(secretKey);
     }
+  });
+
+  it('formatInitResult prints a quiet GitHub star hint only on successful non-dry-run init', async () => {
+    const { cwd, homeDir } = await makeTempSandbox({ withGit: false });
+    const mockFetch: FetchLike = async () =>
+      new Response(JSON.stringify({ ok: true }), { status: 200 });
+
+    const okResult = await runInit({
+      client: 'env',
+      apiKey: 'wsl_live_test_key_for_format_check_1234',
+      nonInteractive: true,
+      cwd,
+      homeDir,
+      fetchFn: mockFetch,
+      env: { NO_COLOR: '1' },
+    });
+    expect(okResult.ok).toBe(true);
+    expect(formatInitResult(okResult, true)).toContain(
+      'Star on GitHub: https://github.com/arshiaxbt/wireseal',
+    );
+
+    const dryResult = await runInit({
+      client: 'env',
+      apiKey: 'wsl_live_test_key_for_format_check_1234',
+      nonInteractive: true,
+      dryRun: true,
+      cwd,
+      homeDir,
+      fetchFn: mockFetch,
+      env: { NO_COLOR: '1' },
+    });
+    expect(formatInitResult(dryResult, true)).not.toContain('Star on GitHub');
+
+    const failedFormatted = formatInitResult({ ...okResult, ok: false }, true);
+    expect(failedFormatted).not.toContain('Star on GitHub');
   });
 });

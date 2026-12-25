@@ -1528,5 +1528,10 @@ export function formatInitResult(result: InitResult, noColor?: boolean): string 
       'Zero-Operator-AI-Spend: every call runs on your own OAuth PKCE or Free BYOK provider credential.',
     ),
   );
+  if (result.ok && !result.dryRun) {
+    lines.push(
+      s.dim('Open source (0% markup) · Star on GitHub: https://github.com/arshiaxbt/wireseal'),
+    );
+  }
   return lines.join('\n');
 }

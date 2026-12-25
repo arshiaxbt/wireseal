@@ -129,6 +129,7 @@ export interface KeysUiStrings {
   readonly dismiss: string;
   readonly copyKey: string;
   readonly openConnectGuide: string;
+  readonly keyMintedStarPrefix: string;
   readonly keyLabelPlaceholder: string;
   readonly createKeyBtn: string;
   readonly zdrToggleShort: string;

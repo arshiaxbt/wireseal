@@ -14,3 +14,5 @@ overrides:
   domutils: ">=4.1.0"
   terser: ">=5.51.3"
   esbuild: ">=0.25.0"
+  undici@<6.29.2: ">=6.29.2"
+  "@fastify/busboy@<3.2.2": ">=3.2.2"

@@ -179,8 +179,9 @@ html[lang="fa"] :not([dir="ltr"]) {
 }
 
 /* Keep Persian badges, buttons, and table headers cursive-joined even when .font-mono is applied,
-   while explicit [dir="ltr"] code snippets, model slugs, and numeric metrics stay monospace. */
-html[lang="fa"] .font-mono:not([dir="ltr"]):not([dir="ltr"] *) {
+   while explicit body [dir="ltr"] code snippets, model slugs, and numeric metrics stay monospace.
+   Note: <html lang="fa" dir="ltr"> itself carries dir="ltr", so we scope the exclusion to body descendants. */
+html[lang="fa"] body .font-mono:not([dir="ltr"]):not(body [dir="ltr"] *) {
   font-family: var(--font-vazirmatn), var(--font-sans);
 }
 

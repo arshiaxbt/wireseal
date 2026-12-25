@@ -540,7 +540,7 @@ describe('V7.6 Web Security Fixes (F-07, F-08, F-12, F-14, F-16), Perf & AI Chat
 
     it('preserves Persian cursive joining for .font-mono elements outside [dir="ltr"]', () => {
       const css = readFileSync(resolve(import.meta.dirname, '../../app/globals.css'), 'utf8');
-      expect(css).toContain('html[lang="fa"] .font-mono:not([dir="ltr"])');
+      expect(css).toContain('html[lang="fa"] body .font-mono:not([dir="ltr"]):not(body [dir="ltr"] *)');
       expect(css).toContain('var(--font-vazirmatn), var(--font-sans)');
     });
   });

@@ -25,8 +25,8 @@ const distDir = path.resolve(__dirname, '../../dist');
 const builtBinPath = path.resolve(distDir, 'cli.js');
 
 describe('@wireseal/cli wrapper', () => {
-  it('exposes CLI v4.1.0 and runs init dry-run cleanly with masked key', async () => {
-    expect(CLI_VERSION).toBe('4.1.0');
+  it('exposes CLI v4.1.1 and runs init dry-run cleanly with masked key', async () => {
+    expect(CLI_VERSION).toBe('4.1.1');
     const out: string[] = [];
     const err: string[] = [];
 
@@ -35,7 +35,7 @@ describe('@wireseal/cli wrapper', () => {
       stderr: (t) => err.push(t),
     });
     expect(verCode).toBe(0);
-    expect(out.join('\n')).toBe('4.1.0');
+    expect(out.join('\n')).toBe('4.1.1');
 
     out.length = 0;
     const initCode = await runCli(
@@ -79,7 +79,7 @@ describe('@wireseal/cli wrapper', () => {
     const directOutput = execFileSync(process.execPath, [builtBinPath, '--version'], {
       encoding: 'utf8',
     }).trim();
-    expect(directOutput).toBe('4.1.0');
+    expect(directOutput).toBe('4.1.1');
 
     const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'wireseal-cli-symlink-bin-'));
     try {
@@ -88,7 +88,7 @@ describe('@wireseal/cli wrapper', () => {
       const symlinkOutput = execFileSync(process.execPath, [symlinkPath, '--version'], {
         encoding: 'utf8',
       }).trim();
-      expect(symlinkOutput).toBe('4.1.0');
+      expect(symlinkOutput).toBe('4.1.1');
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

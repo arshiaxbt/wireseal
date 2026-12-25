@@ -363,7 +363,7 @@ describe('wireseal CLI v4 subcommands & expanded init targets', () => {
       const out = execFileSync(process.execPath, [binLink, '--version'], {
         encoding: 'utf8',
       }).trim();
-      expect(out).toBe('4.1.0');
+      expect(out).toBe('4.1.1');
     }
   });
 

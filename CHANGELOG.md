@@ -2,6 +2,18 @@
 
 All notable changes to Wireseal are documented in this file.
 
+## [v7.7.0] - 2026-12-25
+
+### Added
+- **Usable-Only Model Discovery & Live Per-Model Quota HUD:** `GET /v1/models` and MCP `wireseal_list_models` default to returning only models live and usable right now on the caller's connected pools/keys (`?include_unconnected=true` for the full catalog), paired with upstream `x-ratelimit-*` quota & cooldown capture in `QuotaCoordinatorDO` (`GET /v1/account/quotas`) and per-model readiness indicators in `/chat` and `/models`.
+- **Self-Healing Catalog Pruning & Default-On Zero-Signup Pools:** Automated E2E health pruning hysteresis in Verifier + Gateway automatically hides offline or maintenance-mode providers from default listings (transparently surfaced on `/status`), while default-on zero-signup cloud pools work immediately with zero extra signups (auto-blocked under `:zdr`).
+- **Zero-Auth Docs MCP & External Grader Hardening:** Added public zero-auth Docs MCP (`/docs/mcp`), SEP-2127 server cards, RFC 9728 `WWW-Authenticate` metadata, A+ security response headers (`HSTS`, strict CSP, `Permissions-Policy`), and a 0-error OpenAPI 3.1 specification.
+- **Minimal UI Declutter & Non-Intrusive OSS Links:** Restored minimal editorial landing flow, de-duplicated `/models`, `/connect`, `/verify`, `/pricing`, and `/chat`, and added quiet non-intrusive GitHub star links in the desktop landing topbar, freshly-minted API key banners, and successful `wireseal init` CLI output (`@wireseal/shared@3.5.2`, `wireseal-verify@4.1.1`, `@wireseal/cli@4.1.1`).
+
+### Fixed
+- **Cloudflare Workers `fetch()` Redirect Compatibility:** Replaced `redirect: 'error'` with `redirect: 'manual'` + explicit `3xx` rejection across all Worker upstream fetch call sites.
+- **Catalog & Quota Accuracy:** Aligned Groq daily quota estimates, fixed `:never-stop` cooldown reporting on unconnected primaries, and fixed `/keys` offline modal defaults.
+
 ## [v7.6.0] - 2026-12-25
 
 ### Added

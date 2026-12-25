@@ -1062,6 +1062,7 @@ interface OpenAiSseChunk {
     readonly message?: string;
     readonly blocked_tools?: readonly string[];
     readonly receipt_id?: string;
+    readonly wireseal?: unknown;
   };
   readonly choices?: ReadonlyArray<{
     readonly index?: number;
@@ -1313,6 +1314,7 @@ export function createOpenAiToAnthropicSseStream(
           message: chunk.error.message ?? 'Upstream streaming error.',
           ...(chunk.error.blocked_tools ? { blocked_tools: chunk.error.blocked_tools } : {}),
           ...(chunk.error.receipt_id ? { receipt_id: chunk.error.receipt_id } : {}),
+          ...(chunk.error.wireseal !== undefined ? { wireseal: chunk.error.wireseal } : {}),
         },
       });
       finished = true;

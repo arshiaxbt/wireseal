@@ -30,6 +30,7 @@ import {
   UPSTREAM_PROVIDER_IDS,
   type ModelCategory,
   type UpstreamProviderId,
+  ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
 } from '@wireseal/shared/models';
 import {
   MEDIA_MODELS,
@@ -258,7 +259,10 @@ export function BeamSplitModels() {
           signal: controller.signal,
         });
         if (!active || !res.ok) return;
-        const data = (await res.json()) as { readonly credentials?: unknown };
+        const data = (await res.json()) as {
+          readonly authenticated?: boolean;
+          readonly credentials?: unknown;
+        };
         if (!active || !Array.isArray(data?.credentials)) return;
 
         const nowMs = Date.now();
@@ -275,7 +279,35 @@ export function BeamSplitModels() {
           }
           nextSet.add(provider as UpstreamProviderId);
         }
-        setConnectedProviders(nextSet);
+
+        if (data.authenticated) {
+          const disabledSet = new Set<UpstreamProviderId>();
+          try {
+            const prefsRes = await fetch('/api/account/pool-preferences', {
+              credentials: 'include',
+              signal: controller.signal,
+            });
+            if (prefsRes.ok) {
+              const prefsJson = (await prefsRes.json()) as {
+                readonly disabledZeroSignupPools?: readonly UpstreamProviderId[];
+              };
+              for (const id of prefsJson.disabledZeroSignupPools ?? []) {
+                disabledSet.add(id);
+              }
+            }
+          } catch {
+            // Non-fatal: assume default-on zero-signup pools
+          }
+          for (const poolId of ZERO_SIGNUP_CLOUD_PROVIDER_IDS) {
+            if (!disabledSet.has(poolId)) {
+              nextSet.add(poolId);
+            }
+          }
+        }
+
+        if (active) {
+          setConnectedProviders(nextSet);
+        }
       } catch {
         // Treat network errors, aborts, or auth failures silently as logged-out
       } finally {

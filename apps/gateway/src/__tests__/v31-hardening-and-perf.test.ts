@@ -1328,9 +1328,9 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
     });
     expect(creds1.get('openrouter')?.[0]?.apiKey).toBe(secretOr);
     expect(creds1.get('groq')?.[0]?.apiKey).toBe(secretGroq);
-    expect(kv.getCount - kvGetsBeforeCreds).toBe(1);
+    expect(kv.getCount - kvGetsBeforeCreds).toBe(2);
 
-    // Second call within 30s hits isolate RAM cache (0 KV reads!)
+    // Second call within 15s hits isolate RAM cache (0 extra KV reads!)
     const creds2 = await resolveAllUserProviderCredentials({
       principal: {
         userId: 'user_perf_1',
@@ -1343,7 +1343,7 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
       nowMs: t0 + 5_000,
     });
     expect(creds2.get('openrouter')?.[0]?.apiKey).toBe(secretOr);
-    expect(kv.getCount - kvGetsBeforeCreds).toBe(1);
+    expect(kv.getCount - kvGetsBeforeCreds).toBe(2);
 
     // Stateless X-Provider-Key on pinned model skips vault/KV creds lookup completely!
     resetAuthCachesForTests();

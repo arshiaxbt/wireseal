@@ -406,6 +406,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       googKey: string | null;
       clientAgent: string | null;
       kadoWebSearch: string | null;
+      inpherioFreeOnly: string | null;
       body: Record<string, unknown>;
     }> = [];
     const mockFetch = async (input: string | URL, init?: RequestInit) => {
@@ -419,6 +420,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         googKey: headers.get('x-goog-api-key'),
         clientAgent: headers.get('client-agent'),
         kadoWebSearch: headers.get('x-kado-web-search'),
+        inpherioFreeOnly: headers.get('x-inpherio-free-only'),
         body,
       });
       if (url.includes('generativelanguage.googleapis.com')) {
@@ -492,6 +494,8 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       malibu: 'malibu-test-key',
       synap402: 'synap402-test-key',
       moondream: 'moondream-test-key',
+      inpherio: 'inpherio-test-key',
+      siliconflow: 'sk-siliconflow-test-key',
     });
 
     const providerCases: Array<{
@@ -762,9 +766,23 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         expectLogprobs: false,
         expectedQuotaSource: 'byok',
       },
+      {
+        provider: 'inpherio',
+        model: 'gemma4:e4b',
+        expectedUrl: 'https://inpherio.co.uk/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'siliconflow',
+        model: 'PaddlePaddle/PaddleOCR-VL-1.5',
+        expectedUrl: 'https://api.siliconflow.cn/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
     ];
 
-    expect(providerCases).toHaveLength(37);
+    expect(providerCases).toHaveLength(39);
     expect(providerCases.map((c) => c.provider)).toEqual([...LLM_PROVIDER_IDS]);
 
     // Personal non-sentinel keys on aihorde / blockrun cleanly map to 'byok', while anonymous/keyless map to 'zero-signup-cloud'
@@ -772,6 +790,8 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(resolveQuotaSourceForProvider('aihorde', 'personal-horde-key-xyz')).toBe('byok');
     expect(resolveQuotaSourceForProvider('blockrun', 'keyless')).toBe('zero-signup-cloud');
     expect(resolveQuotaSourceForProvider('blockrun', 'br-personal-key-xyz')).toBe('byok');
+    expect(resolveQuotaSourceForProvider('kilo-gateway', 'keyless')).toBe('zero-signup-cloud');
+    expect(resolveQuotaSourceForProvider('kilo-gateway', 'kilo_pat_test')).toBe('oauth-kilo');
 
     for (const c of providerCases) {
       expect(resolveQuotaSourceForProvider(c.provider)).toBe(c.expectedQuotaSource);
@@ -811,10 +831,25 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         expect(call.kadoWebSearch).toBe('off');
         expect(call.body['safety_identifier']).toBe('wireseal-verifier');
         expect(call.auth).toBe('Bearer kado_live_test_key');
+      } else if (c.provider === 'inpherio') {
+        expect(call.inpherioFreeOnly).toBe('1');
+        expect(call.auth).toBe('Bearer inpherio-test-key');
       } else {
         expect(call.auth).toMatch(/^Bearer /);
       }
     });
+
+    // Keyless Kilo Gateway omits Authorization header completely!
+    const kiloKeylessInvoker = createUpstreamInvoker({}, mockFetch, {
+      'kilo-gateway': 'keyless',
+    });
+    await kiloKeylessInvoker.invoke({
+      provider: 'kilo-gateway',
+      upstreamModelId: 'upstage/solar-mini-4-5-free',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 16,
+    });
+    expect(seen[seen.length - 1]?.auth).toBeNull();
   });
 
   it('serves fast GET /health & GET /.well-known/wireseal-jwks.json and protects POST /internal/live-proof with timing-safe secret & X-Provider-Key', async () => {
@@ -1292,10 +1327,10 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(await verifyReceipt(unmerklized[0]!.receipt, keyFixture.publicKey)).toBe(true);
   });
 
-  it('resolves valid routes and adaptive probe tracks across all 48 V4.2 LLMs (41 providers), handles upstream-logs-no-train & zero-signup-cloud live proofs cleanly, and runs Track-B canaries for frontier models', async () => {
-    expect(ALL_MODELS).toHaveLength(48);
-    expect(LLM_PROVIDER_IDS).toHaveLength(37);
-    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(41);
+  it('resolves valid routes and adaptive probe tracks across all 51 V4.2 LLMs (43 providers), handles upstream-logs-no-train & zero-signup-cloud live proofs cleanly, and runs Track-B canaries for frontier models', async () => {
+    expect(ALL_MODELS).toHaveLength(51);
+    expect(LLM_PROVIDER_IDS).toHaveLength(39);
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(43);
 
     const allProviderKeys = Object.fromEntries(LLM_PROVIDER_IDS.map((p) => [p, `key_${p}`]));
     for (const model of ALL_MODELS) {

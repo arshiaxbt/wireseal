@@ -70,7 +70,7 @@ function buildPillarFaqs(): readonly SeoFaqItem[] {
   return [
     {
       question: 'Which AI APIs are free without a credit card?',
-      answer: `Wireseal tracks recurring $0.00 zero-card AI providers with no finite starter-credit traps. Highlights include 1-Click OAuth pools (${oauthNames}), zero-signup remote cloud pools (AI Horde, BlockRun), and recurring free BYOK tiers such as Google AI Studio, Groq Free, NVIDIA NIM, Munito EU ZDR, Vaaya AI, CLōD, and Cohere Trial.`,
+      answer: `Wireseal tracks recurring $0.00 zero-card AI providers with no finite starter-credit traps. Highlights include 1-Click OAuth pools (${oauthNames}), zero-signup remote cloud pools (AI Horde, BlockRun, Kilo Gateway), and recurring free BYOK tiers such as Google AI Studio, Groq Free, NVIDIA NIM, Munito EU ZDR, Vaaya AI, CLōD, and Cohere Trial.`,
     },
     {
       question: 'How do you avoid hitting free AI API rate limits?',

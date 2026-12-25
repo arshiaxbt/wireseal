@@ -147,9 +147,19 @@ export function AppShellFrame({
   const navItems = React.useMemo(
     () =>
       [
-        { href: '/models', label: t.nav.models, icon: Layers, count: liveModelsCount },
+        {
+          href: '/models',
+          label: t.nav.models,
+          icon: Layers,
+          count: liveModelsCount > 0 ? liveModelsCount : null,
+        },
         { href: '/chat', label: t.nav.chat, icon: MessageSquare, count: null },
-        { href: '/keys', label: t.nav.keys, icon: KeyRound, count: providerCount },
+        {
+          href: '/keys',
+          label: t.nav.keys,
+          icon: KeyRound,
+          count: providerCount > 0 ? providerCount : null,
+        },
         { href: '/verify', label: t.nav.verify, icon: ShieldCheck, count: null },
         { href: '/connect', label: t.nav.connect, icon: Code2, count: null },
       ] as const,

@@ -4,6 +4,7 @@ import {
   ALL_MODELS,
   createEmptyPassiveModelMetrics,
   UPSTREAM_PROVIDER_IDS,
+  ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
   type HourlyMetricBucket,
   type IncidentRecord,
   type ModelStatusRecord,
@@ -19,12 +20,19 @@ import {
   safeWaitUntil,
   type AppEnv,
 } from '../env.js';
-import { authenticateRequest, hasInferenceScope, verifyInternalSecretHeader } from '../lib/auth.js';
+import {
+  authenticateRequest,
+  hasInferenceScope,
+  loadUserPoolPreferences,
+  saveUserPoolPreferences,
+  verifyInternalSecretHeader,
+} from '../lib/auth.js';
 import {
   fetchLiveMultiProviderCatalogSync,
   isModelLiveAvailable,
   isRouteLiveAvailable,
   readActiveProviderOutages,
+  readModelHealthSnapshot,
 } from '../lib/catalog-sync.js';
 import {
   buildObservatorySnapshot,
@@ -121,6 +129,13 @@ const ClearCooldownBodySchema = z
     message: 'Either "provider" or "clearAll: true" is required.',
   });
 
+const PoolPreferencesBodySchema = z
+  .object({
+    userId: z.string().trim().min(1).max(200).optional(),
+    disabledZeroSignupPools: z.array(z.enum(UPSTREAM_PROVIDER_IDS)).max(32),
+  })
+  .strict();
+
 export const statusRoute = new Hono<AppEnv>()
   .get('/v1/status', async (c) => {
     const runtime = c.get('runtime');
@@ -199,7 +214,7 @@ export const statusRoute = new Hono<AppEnv>()
       }
     } else {
       source = 'live-fallback';
-      const [catalogSync, activeOutages, windowSummary] = await Promise.all([
+      const [catalogSync, activeOutages, healthSnapshot, windowSummary] = await Promise.all([
         fetchLiveMultiProviderCatalogSync({
           env: c.env,
           fetchImpl: runtime.fetchImpl,
@@ -207,6 +222,7 @@ export const statusRoute = new Hono<AppEnv>()
           onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
         }),
         readActiveProviderOutages(c.env, nowMs),
+        readModelHealthSnapshot(c.env, nowMs),
         receiptStore?.getCompactionWindowSummary24h
           ? receiptStore
               .getCompactionWindowSummary24h(since24hIso)
@@ -235,7 +251,25 @@ export const statusRoute = new Hono<AppEnv>()
       }
 
       for (const model of ALL_MODELS) {
-        const liveAvailable = isModelLiveAvailable(model, catalogSync, activeOutages, nowMs);
+        const healthEntry = healthSnapshot?.models[model.id];
+        const healthPruned =
+          healthEntry !== undefined &&
+          (healthEntry.state === 'pruned' ||
+            (healthEntry.totalRoutes > 0 && healthEntry.healthyRoutes === 0));
+        const isHealthyRoute = (r: (typeof model.routes)[number]) =>
+          healthEntry?.routes[`${r.provider}:${r.upstreamModelId}`]?.state !== 'pruned' &&
+          isRouteLiveAvailable(r, catalogSync, activeOutages, nowMs);
+        const allRoutesPrunedInHealth =
+          healthEntry !== undefined &&
+          model.routes.length > 0 &&
+          model.routes.every(
+            (r) => healthEntry.routes[`${r.provider}:${r.upstreamModelId}`]?.state === 'pruned',
+          );
+        const liveAvailable =
+          !healthPruned &&
+          !allRoutesPrunedInHealth &&
+          isModelLiveAvailable(model, catalogSync, activeOutages, nowMs) &&
+          (!healthEntry || model.routes.some(isHealthyRoute));
         const passive = passiveMetrics[model.id] ?? createEmptyPassiveModelMetrics();
         const quantization = catalogSync.quantization[model.id] ?? null;
         const hourly24h = (hourlyMetrics[model.id] ?? []).slice(-24);
@@ -250,7 +284,10 @@ export const statusRoute = new Hono<AppEnv>()
         }
 
         const activeRoute =
-          model.routes.find((r) => isRouteLiveAvailable(r, catalogSync, activeOutages, nowMs)) ??
+          model.routes.find(isHealthyRoute) ??
+          model.routes.find(
+            (r) => healthEntry?.routes[`${r.provider}:${r.upstreamModelId}`]?.state !== 'pruned',
+          ) ??
           model.routes[0]!;
 
         records.push({
@@ -692,6 +729,268 @@ export const statusRoute = new Hono<AppEnv>()
         ok: true,
         userId: targetUserId,
         ...result,
+      }),
+      {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'private, no-store',
+        },
+      },
+    );
+  })
+  .get('/v1/account/pool-preferences', async (c) => {
+    const runtime = c.get('runtime');
+    const nowMs = runtime.now();
+    const internalAuth = await verifyInternalSecretHeader(c.req.raw.headers, c.env);
+
+    let targetUserId: string;
+    if (internalAuth.present) {
+      if (!internalAuth.configured) {
+        return c.json(
+          {
+            error: {
+              message: 'Internal auth secret is not configured on gateway.',
+              type: 'server_error',
+              code: 'internal_secret_unconfigured',
+            },
+          },
+          503,
+        );
+      }
+      if (!internalAuth.valid) {
+        return c.json(
+          {
+            error: {
+              message: 'Invalid X-Wireseal-Internal-Secret header.',
+              type: 'authentication_error',
+              code: 'invalid_internal_secret',
+            },
+          },
+          401,
+        );
+      }
+      const queryOrHeaderUserId =
+        c.req.query('userId')?.trim() || c.req.header('x-wireseal-user-id')?.trim() || '';
+      if (!queryOrHeaderUserId) {
+        return c.json(
+          {
+            error: {
+              message:
+                'Query parameter "userId" or header "X-Wireseal-User-Id" is required when authenticating with X-Wireseal-Internal-Secret.',
+              type: 'invalid_request_error',
+              code: 'missing_user_id',
+            },
+          },
+          400,
+        );
+      }
+      targetUserId = queryOrHeaderUserId;
+    } else {
+      const auth = await authenticateRequest(c);
+      if (!auth.ok) {
+        return c.json(
+          {
+            error: {
+              message: auth.message,
+              type: 'authentication_error',
+              code: auth.code,
+            },
+          },
+          auth.status,
+        );
+      }
+      if (auth.principal.isPlayground) {
+        return c.json(
+          {
+            error: {
+              message: 'Personal Wireseal API key (wsl_live_...) is required to read pool preferences.',
+              type: 'authentication_error',
+              code: 'api_key_required',
+            },
+          },
+          401,
+        );
+      }
+      targetUserId = auth.principal.userId;
+    }
+
+    const prefs = await loadUserPoolPreferences({
+      userId: targetUserId,
+      env: c.env,
+      nowMs,
+    });
+    const disabledSet = new Set(prefs.disabledZeroSignupPools);
+    const enabledZeroSignupPools = ZERO_SIGNUP_CLOUD_PROVIDER_IDS.filter(
+      (pid) => !disabledSet.has(pid),
+    );
+
+    return new Response(
+      JSON.stringify({
+        userId: targetUserId,
+        disabledZeroSignupPools: prefs.disabledZeroSignupPools,
+        enabledZeroSignupPools,
+      }),
+      {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'private, no-store',
+        },
+      },
+    );
+  })
+  .put('/v1/account/pool-preferences', async (c) => {
+    const runtime = c.get('runtime');
+    const nowMs = runtime.now();
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json(
+        {
+          error: {
+            message: 'Request body must be valid JSON.',
+            type: 'invalid_request_error',
+            code: 'invalid_json',
+          },
+        },
+        400,
+      );
+    }
+
+    const parsed = PoolPreferencesBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: {
+            message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+            type: 'invalid_request_error',
+            code: 'invalid_request_schema',
+          },
+        },
+        400,
+      );
+    }
+
+    const internalAuth = await verifyInternalSecretHeader(c.req.raw.headers, c.env);
+    let targetUserId: string;
+
+    if (internalAuth.present) {
+      if (!internalAuth.configured) {
+        return c.json(
+          {
+            error: {
+              message: 'Internal auth secret is not configured on gateway.',
+              type: 'server_error',
+              code: 'internal_secret_unconfigured',
+            },
+          },
+          503,
+        );
+      }
+      if (!internalAuth.valid) {
+        return c.json(
+          {
+            error: {
+              message: 'Invalid X-Wireseal-Internal-Secret header.',
+              type: 'authentication_error',
+              code: 'invalid_internal_secret',
+            },
+          },
+          401,
+        );
+      }
+      const resolvedInternalUserId =
+        parsed.data.userId ||
+        c.req.header('x-wireseal-user-id')?.trim() ||
+        c.req.query('userId')?.trim() ||
+        '';
+      if (!resolvedInternalUserId) {
+        return c.json(
+          {
+            error: {
+              message:
+                'Field "userId" or header "X-Wireseal-User-Id" is required when authenticating with X-Wireseal-Internal-Secret.',
+              type: 'invalid_request_error',
+              code: 'missing_user_id',
+            },
+          },
+          400,
+        );
+      }
+      targetUserId = resolvedInternalUserId;
+    } else {
+      const auth = await authenticateRequest(c);
+      if (!auth.ok) {
+        return c.json(
+          {
+            error: {
+              message: auth.message,
+              type: 'authentication_error',
+              code: auth.code,
+            },
+          },
+          auth.status,
+        );
+      }
+      if (auth.principal.isPlayground) {
+        return c.json(
+          {
+            error: {
+              message: 'Personal Wireseal API key (wsl_live_...) is required to update pool preferences.',
+              type: 'authentication_error',
+              code: 'api_key_required',
+            },
+          },
+          401,
+        );
+      }
+      if (!hasInferenceScope(auth.principal)) {
+        return c.json(
+          {
+            error: {
+              message:
+                'This OAuth token is restricted to read-only MCP scopes (mcp:read) and cannot modify pool preferences.',
+              type: 'permission_error',
+              code: 'insufficient_scope',
+            },
+          },
+          403,
+        );
+      }
+      if (parsed.data.userId && parsed.data.userId !== auth.principal.userId) {
+        return c.json(
+          {
+            error: {
+              message: 'Callers may only modify pool preferences belonging to their own userId.',
+              type: 'permission_error',
+              code: 'forbidden_user_id',
+            },
+          },
+          403,
+        );
+      }
+      targetUserId = auth.principal.userId;
+    }
+
+    const saved = await saveUserPoolPreferences({
+      userId: targetUserId,
+      env: c.env,
+      disabledZeroSignupPools: parsed.data.disabledZeroSignupPools,
+      nowMs,
+    });
+    const disabledSet = new Set(saved.disabledZeroSignupPools);
+    const enabledZeroSignupPools = ZERO_SIGNUP_CLOUD_PROVIDER_IDS.filter(
+      (pid) => !disabledSet.has(pid),
+    );
+
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        userId: targetUserId,
+        disabledZeroSignupPools: saved.disabledZeroSignupPools,
+        enabledZeroSignupPools,
       }),
       {
         status: 200,

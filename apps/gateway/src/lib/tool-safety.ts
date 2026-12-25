@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { ToolCallSafety } from '@wireseal/shared';
+import type { ToolCallSafety, UpstreamProviderId, WiresealErrorContext } from '@wireseal/shared';
 import { validateAgainstJsonSchema } from './structured-output.js';
 import type { OpenAiChatCompletion } from './upstreams/types.js';
 
@@ -342,6 +342,16 @@ export interface StreamingSafeEgressReport {
   readonly toolCallSafety: ToolCallSafety;
   readonly blockedToolNames: readonly string[];
   readonly malformedToolNames: readonly string[];
+  readonly midStreamErrorStatus?: number;
+  readonly midStreamErrorCode?: string;
+  readonly midStreamErrorMessage?: string;
+}
+
+export interface SafeEgressErrorContext {
+  readonly provider: UpstreamProviderId;
+  readonly requiredProviders?: readonly UpstreamProviderId[];
+  readonly connectedProviders?: readonly UpstreamProviderId[];
+  readonly nowMs?: () => number;
 }
 
 export interface SafeEgressStreamHandle {
@@ -372,6 +382,14 @@ interface SseDeltaLegacyFunctionCall {
 
 interface OpenAiSsePayload {
   readonly model?: unknown;
+  readonly error?: {
+    type?: string;
+    code?: string | number;
+    status?: number;
+    message?: string;
+    wireseal?: WiresealErrorContext;
+    [key: string]: unknown;
+  };
   readonly choices?: ReadonlyArray<{
     readonly index?: number;
     readonly finish_reason?: string | null;
@@ -405,12 +423,16 @@ export function createSafeEgressOpenAiSseStream(options: {
   readonly upstreamModelRequested: string;
   readonly canonicalModelId: string;
   readonly rawModelOverridePromise?: Promise<string | null>;
+  readonly errorContext?: SafeEgressErrorContext;
 }): SafeEgressStreamHandle {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
 
   let buffer = '';
   let upstreamModelReturned: string | null = null;
+  let midStreamErrorStatus: number | undefined;
+  let midStreamErrorCode: string | undefined;
+  let midStreamErrorMessage: string | undefined;
   let blocked = false;
   let cancelled = false;
   let enqueuedCount = 0;
@@ -460,6 +482,9 @@ export function createSafeEgressOpenAiSseStream(options: {
         toolCallSafety: 'blocked-undeclared',
         blockedToolNames: [...blockedToolNames],
         malformedToolNames: [],
+        ...(midStreamErrorStatus !== undefined ? { midStreamErrorStatus } : {}),
+        ...(midStreamErrorCode ? { midStreamErrorCode } : {}),
+        ...(midStreamErrorMessage ? { midStreamErrorMessage } : {}),
       });
       return;
     }
@@ -504,6 +529,9 @@ export function createSafeEgressOpenAiSseStream(options: {
       toolCallSafety,
       blockedToolNames: [...blockedToolNames],
       malformedToolNames,
+      ...(midStreamErrorStatus !== undefined ? { midStreamErrorStatus } : {}),
+      ...(midStreamErrorCode ? { midStreamErrorCode } : {}),
+      ...(midStreamErrorMessage ? { midStreamErrorMessage } : {}),
     });
   };
 
@@ -683,6 +711,53 @@ export function createSafeEgressOpenAiSseStream(options: {
       upstreamModelReturned = parsed.model.trim();
     }
 
+    if (parsed.error && typeof parsed.error === 'object' && options.errorContext) {
+      const errObj = parsed.error;
+      const numericCode =
+        typeof errObj.status === 'number'
+          ? errObj.status
+          : typeof errObj.code === 'number'
+            ? errObj.code
+            : Number(errObj.code);
+      const errTypeLower = typeof errObj.type === 'string' ? errObj.type.toLowerCase() : '';
+      const errMsg = typeof errObj.message === 'string' ? errObj.message : 'Upstream stream error.';
+      const is402 = numericCode === 402 || /balance|insufficient.*credits?/i.test(errMsg);
+      const is429 =
+        numericCode === 429 ||
+        errTypeLower.includes('rate_limit') ||
+        /rate[_ ]?limit|429|quota/i.test(errMsg);
+      const status = is402 ? 402 : is429 ? 429 : numericCode >= 400 ? numericCode : 502;
+      midStreamErrorStatus = status;
+      midStreamErrorCode =
+        typeof errObj.code === 'string' ? errObj.code : `upstream_${status}`;
+      midStreamErrorMessage = errMsg;
+
+      if (!errObj.wireseal) {
+        const now = options.errorContext.nowMs ? options.errorContext.nowMs() : Date.now();
+        const retryAfterSec = is402 ? 900 : 45;
+        errObj.wireseal = {
+          code: is402 ? 'upstream_balance_exhausted' : 'upstream_rate_limited',
+          limitType: is402 ? 'balance_exhausted' : 'rpm',
+          ...(options.errorContext.requiredProviders
+            ? { requiredProviders: options.errorContext.requiredProviders }
+            : {}),
+          ...(options.errorContext.connectedProviders
+            ? { connectedProviders: options.errorContext.connectedProviders }
+            : {}),
+          exhaustedProviders: [
+            {
+              provider: options.errorContext.provider,
+              reason: errMsg.slice(0, 160),
+              retryAfterSeconds: retryAfterSec,
+              cooldownUntilMs: now + retryAfterSec * 1000,
+            },
+          ],
+          suggestedModifiers: [':never-stop'],
+        };
+        frameMutated = true;
+      }
+    }
+
     if (Array.isArray(parsed.choices)) {
       for (let arrIdx = 0; arrIdx < parsed.choices.length; arrIdx++) {
         const choice = parsed.choices[arrIdx];
@@ -779,11 +854,12 @@ export function createSafeEgressOpenAiSseStream(options: {
     }
 
     // Fast-path ONLY for single-data-line plain text deltas after upstream model ID is captured,
-    // with no tool calls, no RFC 8259 \uXXXX JSON key escapes, and no active accumulators.
+    // with no tool calls, no error frames, no RFC 8259 \uXXXX JSON key escapes, and no active accumulators.
     const needsParse =
       dataLines.length > 1 ||
       upstreamModelReturned === null ||
       containsSuspiciousToolMarkers(dataContent) ||
+      (Boolean(options.errorContext) && dataContent.includes('"error"')) ||
       (toolAccumulators.size > 0 && dataContent.includes('finish_reason'));
 
     if (!needsParse) {
@@ -954,7 +1030,47 @@ export function createSafeEgressOpenAiSseStream(options: {
         }
         await finalizeReport();
         if (!cancelled) {
-          controller.error(err);
+          if (options.errorContext) {
+            const errMsg =
+              err instanceof Error ? err.message : 'Upstream stream interrupted unexpectedly.';
+            midStreamErrorStatus = 502;
+            midStreamErrorCode = 'upstream_stream_error';
+            midStreamErrorMessage = errMsg;
+            const now = options.errorContext.nowMs ? options.errorContext.nowMs() : Date.now();
+            const errPayload = {
+              error: {
+                type: 'upstream_error',
+                code: 'upstream_stream_error',
+                message: errMsg,
+                wireseal: {
+                  code: 'upstream_rate_limited',
+                  limitType: 'cooldown',
+                  ...(options.errorContext.requiredProviders
+                    ? { requiredProviders: options.errorContext.requiredProviders }
+                    : {}),
+                  ...(options.errorContext.connectedProviders
+                    ? { connectedProviders: options.errorContext.connectedProviders }
+                    : {}),
+                  exhaustedProviders: [
+                    {
+                      provider: options.errorContext.provider,
+                      reason: errMsg.slice(0, 160),
+                      retryAfterSeconds: 30,
+                      cooldownUntilMs: now + 30_000,
+                    },
+                  ],
+                  suggestedModifiers: [':never-stop'],
+                } satisfies WiresealErrorContext,
+              },
+            };
+            enqueueText(
+              controller,
+              `data: ${JSON.stringify(errPayload)}\n\ndata: [DONE]\n\n`,
+            );
+            controller.close();
+          } else {
+            controller.error(err);
+          }
         }
       }
     },

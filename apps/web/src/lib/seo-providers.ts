@@ -4,6 +4,7 @@ import {
   MEDIA_ONLY_PROVIDER_IDS,
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type ComplianceGate,
   type ProviderMetadata,
   type QuotaResetSchedule,
@@ -143,8 +144,12 @@ export interface ProviderCodeSnippets {
 
 const VALID_PROVIDER_SET: ReadonlySet<string> = new Set<string>(UPSTREAM_PROVIDER_IDS);
 const MEDIA_ONLY_SET: ReadonlySet<string> = new Set<string>(MEDIA_ONLY_PROVIDER_IDS);
-const ZERO_SIGNUP_SET: ReadonlySet<string> = new Set<string>(['aihorde', 'blockrun']);
-const REGIONAL_SET: ReadonlySet<string> = new Set<string>(['amd-token-factory', 'modelscope']);
+const ZERO_SIGNUP_SET: ReadonlySet<UpstreamProviderId> = ZERO_SIGNUP_CLOUD_PROVIDER_SET;
+const REGIONAL_SET: ReadonlySet<string> = new Set<string>([
+  'amd-token-factory',
+  'modelscope',
+  'siliconflow',
+]);
 
 const OAUTH_START_PATHS: Readonly<Partial<Record<UpstreamProviderId, string>>> = {
   openrouter: '/api/oauth/openrouter/start',
@@ -197,6 +202,8 @@ const PROVIDER_BRAND_KEYS: Readonly<Record<UpstreamProviderId, BrandKey>> = {
   cartesia: 'cartesia',
   inworld: 'inworld',
   'fish-audio': 'fish-audio',
+  inpherio: 'inpherio',
+  siliconflow: 'siliconflow',
 };
 
 const COMPLIANCE_DISCLOSURES: Readonly<
@@ -359,18 +366,20 @@ export function getProviderAccessSummary(provider: ProviderMetadata): ProviderAc
   const oauthStartPath = OAUTH_START_PATHS[provider.id] ?? null;
   const isZeroSignup = ZERO_SIGNUP_SET.has(provider.id);
 
-  const accessLabel: ProviderAccessLabel = provider.oauthSupported
-    ? '1-Click OAuth'
-    : isZeroSignup
-      ? 'Zero-Signup Remote Cloud'
+  const accessLabel: ProviderAccessLabel = isZeroSignup
+    ? 'Zero-Signup Remote Cloud'
+    : provider.oauthSupported
+      ? '1-Click OAuth'
       : 'Free BYOK (No Card)';
 
-  const accessDetail = provider.oauthSupported
-    ? provider.tokenExpiryDays
-      ? `1-Click OAuth PKCE (${provider.tokenExpiryDays}-day token TTL) or encrypted BYOK vault key.`
-      : '1-Click OAuth PKCE directly inside Wireseal or encrypted BYOK vault key.'
-    : isZeroSignup
-      ? 'Instant remote cloud execution with zero upstream signup; optional personal key supported.'
+  const accessDetail = isZeroSignup
+    ? provider.oauthSupported
+      ? 'Enabled by default for zero-signup remote cloud execution; optional 1-Click OAuth PKCE or personal key.'
+      : 'Enabled by default for instant remote cloud execution with zero upstream signup; optional personal key supported.'
+    : provider.oauthSupported
+      ? provider.tokenExpiryDays
+        ? `1-Click OAuth PKCE (${provider.tokenExpiryDays}-day token TTL) or encrypted BYOK vault key.`
+        : '1-Click OAuth PKCE directly inside Wireseal or encrypted BYOK vault key.'
       : 'Store your free upstream key in Wireseal AES-256-GCM vault or send statelessly via X-Provider-Key.';
 
   const isZdr = provider.privacyPolicy === 'zdr';

@@ -30,6 +30,7 @@ import {
 } from '@/lib/seo-guides-data';
 import { formatContextLength, formatModalitiesLabel } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
+import { getWiresealDirectoryData } from '@/lib/wireseal-data';
 import { BrandIcon, getModelBrandKey } from '@/components/brand-icon';
 import { CopyButton } from '@/components/copy-button';
 import {
@@ -98,7 +99,15 @@ export default async function ModelFamilyHubPage({ params }: ModelFamilyPageProp
     notFound();
   }
 
-  const familyModels = getFamilyModels(hub);
+  const staticFamilyModels = getFamilyModels(hub);
+  const directory = await getWiresealDirectoryData().catch(() => null);
+  const prunedIds = new Set(
+    (directory?.models ?? [])
+      .filter((entry) => entry.healthState === 'pruned' || entry.liveAvailable === false)
+      .map((entry) => entry.model.id),
+  );
+  const activeFamilyModels = staticFamilyModels.filter((m) => !prunedIds.has(m.id));
+  const familyModels = activeFamilyModels.length > 0 ? activeFamilyModels : staticFamilyModels;
   const familyMedia = getFamilyMediaModels(hub);
   const providers = collectFamilyProviders(familyModels);
   const flagshipModel = familyModels[0];

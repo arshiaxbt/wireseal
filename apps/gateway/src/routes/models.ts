@@ -10,6 +10,7 @@ import {
   PROVIDER_METADATA,
   SEMANTIC_ALIASES,
   UPSTREAM_PROVIDER_IDS,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type MediaModality,
   type MediaTabGroup,
   type ModelAccessMode,
@@ -33,6 +34,7 @@ import {
   isProviderOfflineInCatalogOrOutages,
   isRouteLiveAvailable,
   readActiveProviderOutages,
+  readModelHealthSnapshot,
 } from '../lib/catalog-sync.js';
 import { loadUserRoutingPresets } from '../lib/combos.js';
 import { maybeTriggerPiggybackCompaction } from '../lib/piggyback-compactor.js';
@@ -114,8 +116,6 @@ function buildVerificationBlock(
     latest_merkle_index: null,
   };
 }
-
-const ZERO_SIGNUP_PROVIDERS = new Set<UpstreamProviderId>(['aihorde', 'blockrun']);
 
 function buildPrivacyBlock(model: WiresealModel) {
   const hasZdrRoute = model.routes.some((r) => r.privacyPolicy === 'zdr');
@@ -236,7 +236,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       ? (rawProvider as UpstreamProviderId)
       : undefined;
 
-  const [statusSnapshot, catalogSync, activeOutages, userCredsMap, userCombos] = await Promise.all([
+  const [statusSnapshot, catalogSync, activeOutages, healthSnapshot, userCredsMap, userCombos] = await Promise.all([
     loadUnifiedModelStatusSnapshot(c.env, nowMs),
     fetchLiveMultiProviderCatalogSync({
       env: c.env,
@@ -247,6 +247,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         c.env?.ENVIRONMENT === 'production' || c.env?.ENVIRONMENT === 'staging',
     }),
     readActiveProviderOutages(c.env, nowMs),
+    readModelHealthSnapshot(c.env, nowMs),
     principal
       ? resolveAllUserProviderCredentials({
           principal,
@@ -303,8 +304,14 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     })
     .map((model) => {
       const statusEntry = statusMap.get(model.id);
-      const liveAvailable =
-        statusEntry?.liveAvailable === false
+      const healthEntry = healthSnapshot?.models[model.id];
+      const healthPruned =
+        healthEntry !== undefined &&
+        (healthEntry.state === 'pruned' ||
+          (healthEntry.totalRoutes > 0 && healthEntry.healthyRoutes === 0));
+      const liveAvailable = healthPruned
+        ? false
+        : statusEntry?.liveAvailable === false
           ? false
           : isModelLiveAvailable(model, catalogSync, activeOutages, nowMs);
       const accessible = principal
@@ -345,7 +352,13 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           supports_vision: model.supportsVision,
         },
         routes: model.routes.map((r) => {
-          const isZeroSignup = ZERO_SIGNUP_PROVIDERS.has(r.provider);
+          const isZeroSignup = ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider);
+          const routeKey = `${r.provider}:${r.upstreamModelId}`;
+          const routeHealth = healthEntry?.routes?.[routeKey];
+          const routeLiveAvailable =
+            routeHealth?.state === 'pruned'
+              ? false
+              : isRouteLiveAvailable(r, catalogSync, activeOutages, nowMs);
           return {
             provider: r.provider,
             zero_kyc: r.zeroKyc,
@@ -358,9 +371,18 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
             privacy_policy: r.privacyPolicy,
             compliance_gate: r.complianceGate ?? null,
             priority: r.priority,
-            live_available: isRouteLiveAvailable(r, catalogSync, activeOutages, nowMs),
+            live_available: routeLiveAvailable,
           };
         }),
+        wireseal_meta: {
+          available: liveAvailable,
+          health_state: healthEntry?.state ?? (liveAvailable ? 'healthy' : 'pruned'),
+          ...(healthEntry?.prunedReason
+            ? { pruned_reason: healthEntry.prunedReason }
+            : !liveAvailable
+              ? { pruned_reason: 'offline' }
+              : {}),
+        },
         x_accessible: accessible,
         x_zdr: model.routes.length > 0 && model.routes.every((r) => r.privacyPolicy === 'zdr'),
         x_zdr_capable: model.routes.some((r) => r.privacyPolicy === 'zdr'),
@@ -424,9 +446,12 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     const statusEntry = statusMap.get(target.id);
     const liveAvailable = chainModels.some((m) => {
       const mStatus = statusMap.get(m.id);
-      return mStatus?.liveAvailable === false
-        ? false
-        : isModelLiveAvailable(m, catalogSync, activeOutages, nowMs);
+      const mHealth = healthSnapshot?.models[m.id];
+      const mHealthPruned =
+        mHealth !== undefined &&
+        (mHealth.state === 'pruned' || (mHealth.totalRoutes > 0 && mHealth.healthyRoutes === 0));
+      if (mHealthPruned || mStatus?.liveAvailable === false) return false;
+      return isModelLiveAvailable(m, catalogSync, activeOutages, nowMs);
     });
     if (!includeOffline && !liveAvailable) return null;
     const primaryProvider = target.routes[0]!.provider;
@@ -505,9 +530,12 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
 
       const comboLiveAvailable = resolvedSteps.some(({ model }) => {
         const entry = statusMap.get(model.id);
-        return entry?.liveAvailable === false
-          ? false
-          : isModelLiveAvailable(model, catalogSync, activeOutages, nowMs);
+        const mHealth = healthSnapshot?.models[model.id];
+        const mHealthPruned =
+          mHealth !== undefined &&
+          (mHealth.state === 'pruned' || (mHealth.totalRoutes > 0 && mHealth.healthyRoutes === 0));
+        if (mHealthPruned || entry?.liveAvailable === false) return false;
+        return isModelLiveAvailable(model, catalogSync, activeOutages, nowMs);
       });
       if (!includeOffline && !comboLiveAvailable) return null;
 
@@ -666,7 +694,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const enrichedProviders = Object.fromEntries(
     UPSTREAM_PROVIDER_IDS.map((pid) => {
       const meta = PROVIDER_METADATA[pid];
-      const isZeroSignup = ZERO_SIGNUP_PROVIDERS.has(pid);
+      const isZeroSignup = ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(pid);
       return [
         pid,
         {

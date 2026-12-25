@@ -579,8 +579,8 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
     });
   });
 
-  describe('P0-5 & P2-20: EnvImportModal recognizes all 41 Wireseal providers', () => {
-    it('detects all 41 UPSTREAM_PROVIDER_IDS from env var names', () => {
+  describe('P0-5 & P2-20: EnvImportModal recognizes all Wireseal providers', () => {
+    it('detects all UPSTREAM_PROVIDER_IDS from env var names', () => {
       const envLines = UPSTREAM_PROVIDER_IDS.map((pid, idx) => {
         const envKey = `${pid.toUpperCase().replace(/-/g, '_')}_API_KEY`;
         return `${envKey}=generic_provider_token_${String(idx).padStart(4, '0')}_abcdef`;
@@ -591,7 +591,7 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
       for (const pid of UPSTREAM_PROVIDER_IDS) {
         expect(detected.has(pid), `Missing env hint for provider: ${pid}`).toBe(true);
       }
-      expect(detected.size).toBe(41);
+      expect(detected.size).toBe(UPSTREAM_PROVIDER_IDS.length);
     });
   });
 

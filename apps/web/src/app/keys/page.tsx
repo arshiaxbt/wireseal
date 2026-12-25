@@ -97,7 +97,7 @@ export default async function KeysPage() {
               <p>
                 Mint free scoped <code className="font-mono">wsl_live_...</code> keys with custom
                 expiry, 1–120 RPM limits, 1-Click OAuth (OpenRouter, Kilo, BazaarLink, OrcaRouter,
-                Cloudflare Workers AI, Kado), zero-signup pools (AI Horde, BlockRun), and up to{' '}
+                Cloudflare Workers AI, Kado), zero-signup pools (AI Horde, BlockRun, Kilo Gateway), and up to{' '}
                 {MAX_CREDENTIALS_PER_USER} AES-256-GCM encrypted BYOK slots at 0% markup forever.
               </p>
             </div>

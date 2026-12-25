@@ -4,6 +4,7 @@ import {
   ALL_MODELS,
   ELITE_MODELS,
   IncidentRecordSchema,
+  ModelHealthSnapshotV1Schema,
   ModelStatusRecordSchema,
   OPTIONAL_BYOK_MODELS,
   PROVIDER_LIST,
@@ -11,10 +12,14 @@ import {
   SEMANTIC_ALIASES,
   UPSTREAM_PROVIDER_IDS,
   WiresealReceiptSchema,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   createEmptyPassiveModelMetrics,
   type Ed25519PublicJwk,
   type HourlyMetricBucket,
   type IncidentRecord,
+  type ModelHealthEntry,
+  type ModelHealthSnapshotV1,
+  type ModelHealthState,
   type ModelStatusRecord,
   type PassiveModelMetrics,
   type ProviderMetadata,
@@ -38,6 +43,7 @@ import {
 import { getPublicApiBaseUrl } from './utils';
 
 export const KV_MODELS_STATUS_KEY = 'models:status:latest';
+export const KV_MODELS_HEALTH_KEY = 'models:health:v1';
 export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
 export const KV_PROVIDER_OUTAGES_KEY = 'provider:outage:v1';
 export const KV_QUARANTINE_INCIDENTS_KEY = 'quarantine:incidents:v1';
@@ -73,6 +79,9 @@ export interface EnrichedModelEntry {
   readonly quotaSource: QuotaSource;
   readonly liveAvailable: boolean;
   readonly verificationState: VerificationState;
+  readonly healthState?: ModelHealthState;
+  readonly prunedReason?: string | null;
+  readonly healthyRoutes?: number;
   readonly trustScore: TrustScoreBreakdown | null;
   readonly passive: PassiveModelMetrics;
   readonly hourly24h: readonly HourlyMetricBucket[];
@@ -88,6 +97,9 @@ export interface SlimModelDynamicState {
   readonly activeProvider: UpstreamProviderId;
   readonly liveAvailable: boolean;
   readonly verificationState: VerificationState;
+  readonly healthState?: ModelHealthState;
+  readonly prunedReason?: string | null;
+  readonly healthyRoutes?: number;
   readonly trustScore: TrustScoreBreakdown | null;
   readonly passive: PassiveModelMetrics;
   readonly hourly24h: readonly HourlyMetricBucket[];
@@ -131,6 +143,9 @@ export function toSlimDirectoryPayload(
       activeProvider: entry.activeProvider,
       liveAvailable: entry.liveAvailable,
       verificationState: entry.verificationState,
+      ...(entry.healthState !== undefined ? { healthState: entry.healthState } : {}),
+      ...(entry.prunedReason !== undefined ? { prunedReason: entry.prunedReason } : {}),
+      ...(entry.healthyRoutes !== undefined ? { healthyRoutes: entry.healthyRoutes } : {}),
       trustScore: entry.trustScore,
       passive: entry.passive,
       hourly24h: entry.hourly24h,
@@ -152,7 +167,7 @@ export interface WiresealDirectoryPayload {
   readonly keyId: string | null;
   readonly jwks: WiresealJwks;
   readonly checkpoint: StoredCheckpoint | null;
-  /** Complete curated V4.1 46-model LLM roster across 41 zero-card recurring providers (ordered by popularityRank). */
+  /** Complete curated LLM roster across zero-card recurring providers (ordered by popularityRank). */
   readonly models: readonly EnrichedModelEntry[];
   /** Tier 1 — 1-Click OpenRouter Free PKCE models. */
   readonly eliteModels: readonly EnrichedModelEntry[];
@@ -172,6 +187,7 @@ function aliasesForModel(modelId: string): string[] {
 function deriveQuotaInfo(
   model: WiresealModel,
   activeProviderOverride?: UpstreamProviderId,
+  receiptQuotaSource?: QuotaSource | null,
 ): {
   readonly activeProvider: UpstreamProviderId;
   readonly quotaBadge: 'PKCE' | 'BYOK';
@@ -188,10 +204,10 @@ function deriveQuotaInfo(
   if (activeProvider === 'orcarouter') {
     return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-orcarouter' };
   }
-  if (activeProvider === 'kilo-gateway') {
+  if (activeProvider === 'kilo-gateway' && receiptQuotaSource === 'oauth-kilo') {
     return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-kilo' };
   }
-  if (activeProvider === 'aihorde' || activeProvider === 'blockrun') {
+  if (ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(activeProvider)) {
     return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'zero-signup-cloud' };
   }
   return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
@@ -331,6 +347,17 @@ function parseModelsStatusSnapshot(rawJson: string | null): Record<string, Model
   }
 }
 
+export function parseModelsHealthSnapshot(rawJson: string | null): ModelHealthSnapshotV1 | null {
+  if (!rawJson) return null;
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    const checked = ModelHealthSnapshotV1Schema.safeParse(parsed);
+    return checked.success ? checked.data : null;
+  } catch {
+    return null;
+  }
+}
+
 export function parseActiveProviderOutages(
   rawJson: string | null,
   nowMs = Date.now(),
@@ -444,9 +471,17 @@ function classifyRouteRealtime(
   route: WiresealModel['routes'][number],
   catalog: ParsedCatalogFallback | null,
   offlineProviderSet: ReadonlySet<UpstreamProviderId>,
+  healthEntry?: ModelHealthEntry,
 ): RealtimeRouteVerdict {
   if (offlineProviderSet.has(route.provider)) {
     return 'offline';
+  }
+  if (healthEntry) {
+    const routeKey = `${route.provider}:${route.upstreamModelId}`;
+    const routeHealth = healthEntry.routes[routeKey];
+    if (routeHealth?.state === 'pruned') {
+      return 'offline';
+    }
   }
   const providerCatalog = catalog?.providers.get(route.provider);
   if (providerCatalog && providerCatalog.liveChecked) {
@@ -463,10 +498,14 @@ function evaluateRealtimeModelHealth(
   catalog: ParsedCatalogFallback | null,
   offlineProviderSet: ReadonlySet<UpstreamProviderId>,
   realReceipt: WiresealReceipt | null,
+  healthEntry?: ModelHealthEntry,
 ): {
   readonly liveAvailable: boolean;
   readonly activeProvider: UpstreamProviderId;
   readonly verificationState: VerificationState;
+  readonly healthState: ModelHealthState;
+  readonly prunedReason: string | null;
+  readonly healthyRoutes: number;
   readonly trustScore: TrustScoreBreakdown | null;
   readonly quantization: QuantizationSummary | null;
 } {
@@ -475,31 +514,55 @@ function evaluateRealtimeModelHealth(
 
   const classified = sortedRoutes.map((route) => ({
     route,
-    verdict: classifyRouteRealtime(model.id, route, catalog, offlineProviderSet),
+    verdict: classifyRouteRealtime(model.id, route, catalog, offlineProviderSet, healthEntry),
   }));
 
+  const healthyCount =
+    healthEntry !== undefined
+      ? Math.min(
+          healthEntry.healthyRoutes,
+          classified.filter((item) => item.verdict !== 'offline').length,
+        )
+      : classified.filter((item) => item.verdict !== 'offline').length;
+
+  const explicitlyPruned =
+    healthEntry !== undefined &&
+    (healthEntry.state === 'pruned' || healthEntry.healthyRoutes === 0);
+
   const allRoutesOffline =
-    classified.length > 0 && classified.every((item) => item.verdict === 'offline');
+    explicitlyPruned ||
+    (classified.length > 0 && classified.every((item) => item.verdict === 'offline'));
   const firstConfirmedLive = classified.find((item) => item.verdict === 'confirmed-live')?.route;
   const firstNonOffline = classified.find((item) => item.verdict !== 'offline')?.route;
 
-  if (rec) {
-    if (allRoutesOffline) {
-      return {
-        liveAvailable: false,
-        activeProvider: rec.activeProvider,
-        verificationState: 'offline',
-        trustScore: null,
-        quantization: rec.quantization ?? catalogQuantization,
-      };
-    }
+  if (allRoutesOffline) {
+    return {
+      liveAvailable: false,
+      activeProvider: rec?.activeProvider ?? sortedRoutes[0]?.provider ?? 'openrouter',
+      verificationState: 'offline',
+      healthState: 'pruned',
+      prunedReason:
+        healthEntry?.prunedReason ??
+        'All upstream routes for this model are currently pruned or offline.',
+      healthyRoutes: 0,
+      trustScore: null,
+      quantization: rec?.quantization ?? catalogQuantization,
+    };
+  }
 
+  const effectiveHealthState: ModelHealthState = healthEntry?.state ?? 'healthy';
+  const effectivePrunedReason = healthEntry?.prunedReason ?? null;
+
+  if (rec) {
     if (!rec.liveAvailable) {
       if (firstConfirmedLive) {
         return {
           liveAvailable: true,
           activeProvider: firstConfirmedLive.provider,
           verificationState: realReceipt ? 'traffic-observed' : 'catalog-live',
+          healthState: effectiveHealthState,
+          prunedReason: effectivePrunedReason,
+          healthyRoutes: healthyCount,
           trustScore: null,
           quantization: rec.quantization ?? catalogQuantization,
         };
@@ -508,6 +571,9 @@ function evaluateRealtimeModelHealth(
         liveAvailable: false,
         activeProvider: rec.activeProvider,
         verificationState: rec.verificationState,
+        healthState: 'pruned',
+        prunedReason: effectivePrunedReason ?? 'Upstream route unavailable',
+        healthyRoutes: 0,
         trustScore: null,
         quantization: rec.quantization ?? catalogQuantization,
       };
@@ -519,6 +585,9 @@ function evaluateRealtimeModelHealth(
         liveAvailable: true,
         activeProvider: firstNonOffline.provider,
         verificationState: realReceipt ? 'traffic-observed' : 'catalog-live',
+        healthState: effectiveHealthState,
+        prunedReason: effectivePrunedReason,
+        healthyRoutes: healthyCount,
         trustScore: null,
         quantization: rec.quantization ?? catalogQuantization,
       };
@@ -528,18 +597,11 @@ function evaluateRealtimeModelHealth(
       liveAvailable: true,
       activeProvider: rec.activeProvider,
       verificationState: rec.verificationState,
+      healthState: effectiveHealthState,
+      prunedReason: effectivePrunedReason,
+      healthyRoutes: healthyCount,
       trustScore: rec.verificationState === 'challenge-verified' ? rec.trustScore : null,
       quantization: rec.quantization ?? catalogQuantization,
-    };
-  }
-
-  if (allRoutesOffline) {
-    return {
-      liveAvailable: false,
-      activeProvider: sortedRoutes[0]?.provider ?? 'openrouter',
-      verificationState: 'offline',
-      trustScore: null,
-      quantization: catalogQuantization,
     };
   }
 
@@ -553,6 +615,9 @@ function evaluateRealtimeModelHealth(
     liveAvailable: true,
     activeProvider: chosenProvider,
     verificationState: realReceipt ? 'traffic-observed' : 'catalog-live',
+    healthState: effectiveHealthState,
+    prunedReason: effectivePrunedReason,
+    healthyRoutes: healthyCount,
     trustScore: null,
     quantization: catalogQuantization,
   };
@@ -736,7 +801,7 @@ interface RawRecentReceiptRow {
 
 async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
   const nowIso = new Date().toISOString();
-  const cfEnv = await getCloudflareEnv();
+  const cfEnv = await getCloudflareEnv().catch(() => null);
 
   const d1Store = cfEnv?.RECEIPTS_D1
     ? createReceiptStore({ driver: 'd1', d1: cfEnv.RECEIPTS_D1 })
@@ -744,11 +809,12 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
 
   const since24hIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-  // Phase 1: Single parallel Promise.all across KV snapshots (`models:status:latest`, `catalog:live:v2`, `provider:outage:v1`), JWKS, D1 telemetry, and Neon quarantine incidents.
+  // Phase 1: Single parallel Promise.all across KV snapshots (`models:status:latest`, `models:health:v1`, `catalog:live:v2`, `provider:outage:v1`), JWKS, D1 telemetry, and Neon quarantine incidents.
   // Skip expensive full 24h D1 `getHourlyMetrics24h` scan unless KV `models:status:latest` lacks hourly buckets!
   const nowMs = Date.now();
   const [
     rawStatusKv,
+    rawHealthKv,
     rawCatalogKv,
     rawOutagesKv,
     jwks,
@@ -761,12 +827,15 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
       ? cfEnv.GATEWAY_KV.get(KV_MODELS_STATUS_KEY, 'text').catch(() => null)
       : Promise.resolve(null),
     cfEnv?.GATEWAY_KV
+      ? cfEnv.GATEWAY_KV.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null)
+      : Promise.resolve(null),
+    cfEnv?.GATEWAY_KV
       ? cfEnv.GATEWAY_KV.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null)
       : Promise.resolve(null),
     cfEnv?.GATEWAY_KV
       ? cfEnv.GATEWAY_KV.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null)
       : Promise.resolve(null),
-    fetchPublicJwks(cfEnv),
+    fetchPublicJwks(cfEnv).catch(() => ({ keys: [] })),
     d1Store ? d1Store.getCheckpoint().catch(() => null) : Promise.resolve(null),
     d1Store ? d1Store.listIncidents(50).catch((): IncidentRecord[] => []) : Promise.resolve<IncidentRecord[]>([]),
     cfEnv?.RECEIPTS_D1
@@ -782,11 +851,12 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
           .all<RawRecentReceiptRow>()
           .catch(() => ({ results: [] as RawRecentReceiptRow[] }))
       : Promise.resolve({ results: [] as RawRecentReceiptRow[] }),
-    loadQuarantineIncidents(cfEnv, 50),
+    loadQuarantineIncidents(cfEnv, 50).catch((): IncidentRecord[] => []),
   ]);
 
   let source: WiresealDirectoryPayload['source'] = 'static-catalog';
   let statusByModel: Record<string, ModelStatusRecord> | null = parseModelsStatusSnapshot(rawStatusKv);
+  const healthSnapshot: ModelHealthSnapshotV1 | null = parseModelsHealthSnapshot(rawHealthKv);
   const catalogFallback: ParsedCatalogFallback | null = parseCatalogLiveFallback(rawCatalogKv);
   const activeProviderOutages = parseActiveProviderOutages(rawOutagesKv, nowMs);
   let d1HourlyMap: Record<string, readonly HourlyMetricBucket[]> = {};
@@ -940,9 +1010,10 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
     }
   }
 
-  // Assemble honest EnrichedModelEntry across all curated models (with real-time catalog:live:v2 & provider:outage:v1 overlay)
+  // Assemble honest EnrichedModelEntry across all curated models (with real-time models:health:v1, catalog:live:v2 & provider:outage:v1 overlay)
   const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
     const rec = statusByModel?.[model.id];
+    const healthEntry = healthSnapshot?.models[model.id];
     const realReceipt = latestReceiptByModel.get(model.id) ?? null;
     const fallbackHourly: readonly HourlyMetricBucket[] = d1HourlyMap[model.id] ?? [];
     const realtime = evaluateRealtimeModelHealth(
@@ -951,10 +1022,12 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
       catalogFallback,
       offlineProviderSet,
       realReceipt,
+      healthEntry,
     );
     const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(
       model,
       realtime.activeProvider,
+      realReceipt?.quotaSource,
     );
 
     if (rec) {
@@ -970,6 +1043,9 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
         quotaSource,
         liveAvailable: realtime.liveAvailable,
         verificationState: realtime.verificationState,
+        healthState: realtime.healthState,
+        prunedReason: realtime.prunedReason,
+        healthyRoutes: realtime.healthyRoutes,
         trustScore: realtime.trustScore,
         passive: rec.passive,
         hourly24h,
@@ -990,6 +1066,9 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
       quotaSource,
       liveAvailable: realtime.liveAvailable,
       verificationState: realtime.verificationState,
+      healthState: realtime.healthState,
+      prunedReason: realtime.prunedReason,
+      healthyRoutes: realtime.healthyRoutes,
       trustScore: null,
       passive: createEmptyPassiveModelMetrics(),
       hourly24h: fallbackHourly,
@@ -1109,26 +1188,30 @@ export function resetWiresealDirectoryCacheForTests(): void {
  * - NEVER fabricates `85/100` trust scores, fake Merkle indices, or fake drift receipts.
  */
 export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPayload> {
-  const now = Date.now();
-  const cached = globalThis.__wiresealDirectoryCache;
-  if (cached) {
-    const ageMs = now - cached.fetchedAt;
-    if (ageMs < DIRECTORY_FRESH_TTL_MS) {
-      return cached.data;
-    }
-    if (ageMs < DIRECTORY_STALE_TTL_MS) {
-      const refreshPromise = startDirectoryRefresh().catch(() => cached.data);
-      const ctx = await getCloudflareExecutionContext();
-      if (ctx) {
-        ctx.waitUntil(refreshPromise);
-      } else {
-        void refreshPromise;
+  try {
+    const now = Date.now();
+    const cached = globalThis.__wiresealDirectoryCache;
+    if (cached) {
+      const ageMs = now - cached.fetchedAt;
+      if (ageMs < DIRECTORY_FRESH_TTL_MS) {
+        return cached.data;
       }
-      return cached.data;
+      if (ageMs < DIRECTORY_STALE_TTL_MS) {
+        const refreshPromise = startDirectoryRefresh().catch(() => cached.data);
+        const ctx = await getCloudflareExecutionContext().catch(() => null);
+        if (ctx) {
+          ctx.waitUntil(refreshPromise);
+        } else {
+          void refreshPromise;
+        }
+        return cached.data;
+      }
     }
-  }
 
-  return startDirectoryRefresh();
+    return await startDirectoryRefresh();
+  } catch {
+    return globalThis.__wiresealDirectoryCache?.data ?? buildStaticDirectoryFallback();
+  }
 }
 
 /**

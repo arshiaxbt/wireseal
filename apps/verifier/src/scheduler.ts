@@ -14,6 +14,7 @@ import {
 import type { VerifierSigningKeyMaterial } from './lib/crypto-keys.js';
 import { isProviderConfigured, type FetchLike } from './lib/upstream-client.js';
 import type { TelemetryDbWriter } from './merkle-publisher.js';
+import { runZeroSignupHealthSweep } from './probes/runner.js';
 import type {
   CallerProviderKeys,
   CronRunSummary,
@@ -47,6 +48,9 @@ export interface RunScheduledTaskOptions {
   readonly retentionDays?: number;
   readonly nowMs?: number;
   readonly challengeReceiptIds?: ReadonlySet<string>;
+  readonly maxActiveProbes?: number;
+  readonly probeTimeoutMs?: number;
+  readonly aiHordePollDelayMs?: number;
 }
 
 /**
@@ -120,6 +124,16 @@ export async function runScheduledTask(
     };
   }
 
+  const healthSweep = await runZeroSignupHealthSweep({
+    env: options.env,
+    invoker: options.invoker,
+    fetchFn: options.fetchFn,
+    maxProbes: options.maxActiveProbes,
+    timeoutMs: options.probeTimeoutMs,
+    nowMs,
+    aiHordePollDelayMs: options.aiHordePollDelayMs,
+  });
+
   const compaction = await runBatchCompaction({
     env: options.env,
     store: options.store,
@@ -136,16 +150,16 @@ export async function runScheduledTask(
     action: 'compact-batch',
     startedAt: compaction.startedAt,
     finishedAt: compaction.finishedAt,
-    probesExecuted: 0,
-    probesPassed: 0,
-    probesFailed: 0,
-    quarantinedEvents: 0,
+    probesExecuted: healthSweep.probesExecuted,
+    probesPassed: healthSweep.probesPassed,
+    probesFailed: healthSweep.probesFailed,
+    quarantinedEvents: healthSweep.newlyPrunedRoutes,
     deletedExpiredReceipts: compaction.receiptsPruned,
     receiptsCompacted: compaction.receiptsCompacted,
     modelsPublished: compaction.modelsPublished,
     incidentsObserved: compaction.incidentsObserved,
     treeSize: compaction.treeSize,
-    kvWrites: compaction.kvWrites,
+    kvWrites: healthSweep.kvWrites + compaction.kvWrites,
     compaction,
   };
 }

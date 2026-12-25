@@ -127,6 +127,26 @@ export interface ChatTurnProps {
   readonly githubRepoUrl: string;
   readonly onInspectReceipt: (modelId: string, receiptId: string) => Promise<void>;
   readonly onRegenerate?: () => void;
+  readonly onRetryNeverStop?: () => void;
+}
+
+function formatLimitTypeLabel(limitType: string | undefined, code: string | undefined): string | null {
+  if (limitType === 'rpd' || code === 'user_rpd_exceeded' || code === 'global_rpd_exceeded') {
+    return 'Daily RPD exhausted';
+  }
+  if (limitType === 'tpd' || code === 'user_tpd_exceeded' || code === 'global_tpd_exceeded') {
+    return 'Daily TPD exhausted';
+  }
+  if (limitType === 'rpm' || code === 'user_rpm_exceeded') {
+    return 'RPM window limit';
+  }
+  if (limitType === 'balance_exhausted' || code === 'upstream_balance_exhausted') {
+    return '$0 balance exhausted';
+  }
+  if (limitType === 'cooldown' || code === 'provider_cooldown_exhausted' || code === 'upstream_rate_limited') {
+    return '429 cooldown';
+  }
+  return null;
 }
 
 export const ChatTurn = React.memo(function ChatTurn({
@@ -137,6 +157,7 @@ export const ChatTurn = React.memo(function ChatTurn({
   githubRepoUrl,
   onInspectReceipt,
   onRegenerate,
+  onRetryNeverStop,
 }: ChatTurnProps) {
   const { t } = useI18n();
   const [thinkingOpen, setThinkingOpen] = React.useState(false);
@@ -351,31 +372,107 @@ export const ChatTurn = React.memo(function ChatTurn({
         </div>
       )}
 
-      {/* Error State */}
-      {message.error && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 border-s-2 border-failed ps-3 text-xs text-failed"
-        >
-          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          <div className="min-w-0 space-y-1">
-            <p dir="auto" className="break-words">
-              {message.error}
-            </p>
-            {(message.error.toLowerCase().includes('credential') ||
-              message.error.toLowerCase().includes('provider') ||
-              message.error.toLowerCase().includes('unauthorized')) && (
-              <Link
-                href="/keys"
-                className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:text-verified"
-              >
-                <span>{t.chat.connectProvidersHint}</span>
-                <ArrowUpRight className="size-3" aria-hidden="true" />
-              </Link>
-            )}
+      {/* Structured Limit-Exhaustion / Provider-Accurate Error Banner */}
+      {message.error && (() => {
+        const errCtx = message.errorContext;
+        const exhausted = errCtx?.exhaustedProviders ?? [];
+        const required = errCtx?.requiredProviders ?? [];
+        const connected = errCtx?.connectedProviders ?? [];
+        const limitLabel = formatLimitTypeLabel(errCtx?.limitType, errCtx?.code);
+        const primaryTargetProvider = required[0] ?? exhausted[0]?.provider;
+        const keysHref = primaryTargetProvider
+          ? `/keys?provider=${encodeURIComponent(primaryTargetProvider)}`
+          : '/keys';
+        const showNeverStopRetry = Boolean(
+          onRetryNeverStop &&
+            (errCtx?.suggestedModifiers?.includes(':never-stop') ||
+              exhausted.length > 0 ||
+              errCtx?.code === 'provider_cooldown_exhausted' ||
+              errCtx?.code === 'upstream_rate_limited' ||
+              errCtx?.code === 'upstream_balance_exhausted' ||
+              message.error!.includes('429') ||
+              message.error!.includes('402')),
+        );
+        const showAddKeyLink =
+          errCtx?.code === 'user_credential_required' ||
+          required.length > 0 ||
+          exhausted.length > 0 ||
+          message.error!.toLowerCase().includes('credential') ||
+          message.error!.toLowerCase().includes('provider') ||
+          message.error!.toLowerCase().includes('unauthorized');
+        const openRouterUnsupported =
+          errCtx?.code === 'user_credential_required' &&
+          required.length > 0 &&
+          !required.includes('openrouter') &&
+          connected.includes('openrouter');
+
+        return (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-r-lg border-s-2 border-failed bg-failed/5 px-3 py-2.5 text-xs text-failed"
+          >
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              {(exhausted.length > 0 || limitLabel || required.length > 0) && (
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+                  {exhausted.map((item) => (
+                    <span
+                      key={item.provider}
+                      dir="ltr"
+                      className="rounded border border-failed/35 bg-failed/10 px-1.5 py-0.5 font-semibold text-failed"
+                    >
+                      {formatProviderShort(item.provider)} {item.reason.includes('402') ? '402' : '429'} cooldown · resets in {Math.max(1, item.retryAfterSeconds)}s
+                    </span>
+                  ))}
+                  {exhausted.length === 0 && limitLabel && (
+                    <span className="rounded border border-failed/35 bg-failed/10 px-1.5 py-0.5 font-semibold text-failed">
+                      {limitLabel}
+                    </span>
+                  )}
+                  {required.length > 0 && (
+                    <span className="rounded border border-degraded/45 bg-degraded/10 px-1.5 py-0.5 font-semibold text-degraded">
+                      Requires {required.slice(0, 3).map((p) => formatProviderShort(p)).join(' / ')}
+                      {openRouterUnsupported ? ' — OpenRouter not supported' : ''}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <p dir="auto" className="break-words text-foreground/90">
+                {message.error}
+              </p>
+
+              {(showNeverStopRetry || showAddKeyLink) && (
+                <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                  {showNeverStopRetry && onRetryNeverStop && (
+                    <button
+                      type="button"
+                      onClick={onRetryNeverStop}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2.5 py-0.5 font-mono text-[11px] font-medium text-verified hover:opacity-90 instrument-press"
+                    >
+                      <RefreshCw className="size-3" aria-hidden="true" />
+                      <span>Retry with :never-stop</span>
+                    </button>
+                  )}
+                  {showAddKeyLink && (
+                    <Link
+                      href={keysHref}
+                      className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:text-verified"
+                    >
+                      <span>
+                        {primaryTargetProvider
+                          ? `Add Free ${formatProviderShort(primaryTargetProvider)} Key`
+                          : t.chat.connectProvidersHint}
+                      </span>
+                      <ArrowUpRight className="size-3" aria-hidden="true" />
+                    </Link>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Ed25519 Verified Receipt Footer */}
       {!isStreaming && (meta?.receiptId || message.content.trim().length > 0) && (

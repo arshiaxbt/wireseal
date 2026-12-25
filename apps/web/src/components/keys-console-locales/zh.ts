@@ -269,7 +269,7 @@ export const ZH_KEYS_UI: KeysUiStrings = {
   backupKey: '+ 备用密钥',
   oauthSectionSub: '一键 PKCE 登录',
   remoteCloudTitle: '免注册远程云池',
-  remoteCloudSubtitle: '远程 GPU · 免注册 · 非 ZDR',
+  remoteCloudSubtitle: '默认开启 · 免注册 · 非 ZDR（:zdr 自动拦截）',
   enableRemotePool: '启用免费远程池',
   enablingRemotePool: '启用中...',
   enabledBadge: '已启用',

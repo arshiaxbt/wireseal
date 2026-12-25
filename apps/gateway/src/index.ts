@@ -58,6 +58,7 @@ const DEFAULT_ALLOWED_CORS_HEADERS = [
   WIRESEAL_HEADERS.PROVIDER_KEY,
   WIRESEAL_HEADERS.ALLOW_FALLBACK,
   WIRESEAL_HEADERS.ZDR_ONLY,
+  'X-Wireseal-Zdr',
   WIRESEAL_HEADERS.PERSIST_RECEIPT,
   WIRESEAL_HEADERS.NEVER_STOP,
   WIRESEAL_HEADERS.CACHE,
@@ -106,14 +107,20 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         const fallbackResetSec = String(
           Math.max(1, Math.ceil((60_000 - (runtimeDeps.now() % 60_000)) / 1000)),
         );
+        const keyRateLimitRpm = typeof c.get === 'function' ? c.get('rateLimitRpm') : undefined;
+        const effectiveLimit =
+          typeof keyRateLimitRpm === 'number' && keyRateLimitRpm > 0 ? keyRateLimitRpm : 120;
         if (!headers.has('RateLimit-Policy')) {
-          headers.set('RateLimit-Policy', '120;w=60');
+          headers.set('RateLimit-Policy', `${effectiveLimit};w=60`);
         }
         if (!headers.has('RateLimit-Limit')) {
-          headers.set('RateLimit-Limit', '120');
+          headers.set('RateLimit-Limit', String(effectiveLimit));
         }
         if (!headers.has('RateLimit-Remaining')) {
-          headers.set('RateLimit-Remaining', c.res.status === 429 ? '0' : '119');
+          headers.set(
+            'RateLimit-Remaining',
+            c.res.status === 429 ? '0' : String(Math.max(0, effectiveLimit - 1)),
+          );
         }
         if (!headers.has('RateLimit-Reset')) {
           headers.set('RateLimit-Reset', headers.get('Retry-After') || fallbackResetSec);
@@ -156,7 +163,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     '*',
     cors({
       origin: '*',
-      allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+      allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
       exposeHeaders: EXPOSED_CORS_HEADERS,
       maxAge: 86400,
     }),

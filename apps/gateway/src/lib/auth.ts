@@ -23,10 +23,13 @@ import {
   decryptSecret,
   detectProviderFromKeyPrefix,
   encryptSecret,
+  PROVIDER_METADATA,
   sha256Hex,
   UPSTREAM_PROVIDER_IDS,
   utf8ToBytes,
   WIRESEAL_HEADERS,
+  ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type QuotaSource,
   type UpstreamProviderId,
 } from '@wireseal/shared';
@@ -237,10 +240,34 @@ export function getPendingApiKeyUsageCountForTests(apiKeyId: string): number {
   return pendingApiKeyUsage.get(apiKeyId)?.delta ?? 0;
 }
 
+export const KV_POOL_PREFERENCES_PREFIX = 'prefs:pools:v1:';
+export const POOL_PREFERENCES_ISOLATE_TTL_MS = 15_000;
+const POOL_PREFERENCES_ISOLATE_MAX_ENTRIES = 512;
+
+export interface UserPoolPreferences {
+  readonly disabledZeroSignupPools: readonly UpstreamProviderId[];
+}
+
+interface IsolatePoolPreferencesEntry {
+  readonly prefs: UserPoolPreferences;
+  readonly cachedAtMs: number;
+}
+
+const poolPreferencesIsolateCache = new Map<string, IsolatePoolPreferencesEntry>();
+
+export function invalidatePoolPreferencesCache(userId?: string): void {
+  if (userId) {
+    poolPreferencesIsolateCache.delete(userId);
+  } else {
+    poolPreferencesIsolateCache.clear();
+  }
+}
+
 export function resetAuthCachesForTests(): void {
   apiKeyIsolateCache.clear();
   invalidApiKeyIsolateCache.clear();
   encryptedCredsIsolateCache.clear();
+  poolPreferencesIsolateCache.clear();
   pendingApiKeyUsage.clear();
   lastFlushedApiKeyUsageAt.clear();
   inFlightOAuthRefreshes.clear();
@@ -702,11 +729,13 @@ function parseStatelessProviderAuth(
 
 export function parseHeaderZdrOnly(headers: Headers): boolean {
   const noTraining = headers.get('x-wireseal-no-training')?.trim().toLowerCase();
-  const zdrHeader = headers.get(WIRESEAL_HEADERS.ZDR_ONLY)?.trim().toLowerCase();
+  const zdrOnlyHeader = headers.get(WIRESEAL_HEADERS.ZDR_ONLY)?.trim().toLowerCase();
+  const zdrAliasHeader = headers.get('x-wireseal-zdr')?.trim().toLowerCase();
   const privacyHeader = headers.get('x-wireseal-privacy')?.trim().toLowerCase();
   return (
     noTraining === 'true' ||
-    zdrHeader === 'true' ||
+    zdrOnlyHeader === 'true' ||
+    zdrAliasHeader === 'true' ||
     privacyHeader === 'zdr-only' ||
     privacyHeader === 'zdr'
   );
@@ -883,6 +912,9 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
     }
 
     const recordZdr = record.zdrOnly === true || record.scopePreset === 'zdr';
+    if (record.rateLimitMax && record.rateLimitMax > 0 && typeof c.set === 'function') {
+      c.set('rateLimitRpm', record.rateLimitMax);
+    }
 
     return {
       ok: true,
@@ -941,6 +973,9 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
 
     const identitySeed = remoteIp ? `ip:${remoteIp}` : `tok:${playgroundToken}`;
     const anonDigest = await sha256Hex(identitySeed);
+    if (typeof c.set === 'function') {
+      c.set('rateLimitRpm', 6);
+    }
 
     return {
       ok: true,
@@ -1418,11 +1453,100 @@ function resolveStatelessQuotaSource(
   if (
     statelessProviderAuth === 'zero-signup-cloud' ||
     (targetProvider === 'blockrun' && statelessProviderKey.trim().toLowerCase() === 'keyless') ||
+    (targetProvider === 'kilo-gateway' && statelessProviderKey.trim().toLowerCase() === 'keyless') ||
     (targetProvider === 'aihorde' && statelessProviderKey.trim() === '0000000000')
   ) {
     return 'zero-signup-cloud';
   }
   return 'byok';
+}
+
+function normalizeDisabledZeroSignupPools(raw: unknown): UpstreamProviderId[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<UpstreamProviderId>();
+  const out: UpstreamProviderId[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const norm = item.trim().toLowerCase() as UpstreamProviderId;
+    if (ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(norm) && !seen.has(norm)) {
+      seen.add(norm);
+      out.push(norm);
+    }
+  }
+  return out;
+}
+
+export async function loadUserPoolPreferences(options: {
+  readonly userId: string;
+  readonly env: GatewayBindings;
+  readonly nowMs?: number;
+}): Promise<UserPoolPreferences> {
+  const { userId, env } = options;
+  const nowMs = options.nowMs ?? Date.now();
+
+  const isolateHit = poolPreferencesIsolateCache.get(userId);
+  if (
+    isolateHit &&
+    nowMs >= isolateHit.cachedAtMs &&
+    nowMs - isolateHit.cachedAtMs < POOL_PREFERENCES_ISOLATE_TTL_MS
+  ) {
+    return isolateHit.prefs;
+  }
+
+  let prefs: UserPoolPreferences = { disabledZeroSignupPools: [] };
+  if (env.GATEWAY_KV) {
+    try {
+      const raw = await env.GATEWAY_KV.get<{ disabledZeroSignupPools?: unknown }>(
+        `${KV_POOL_PREFERENCES_PREFIX}${userId}`,
+        'json',
+      );
+      if (raw && typeof raw === 'object') {
+        prefs = {
+          disabledZeroSignupPools: normalizeDisabledZeroSignupPools(raw.disabledZeroSignupPools),
+        };
+      }
+    } catch {
+      // Non-fatal KV read error; default to all enabled
+    }
+  }
+
+  setBoundedMapEntry(
+    poolPreferencesIsolateCache,
+    userId,
+    { prefs, cachedAtMs: nowMs },
+    POOL_PREFERENCES_ISOLATE_MAX_ENTRIES,
+  );
+  return prefs;
+}
+
+export async function saveUserPoolPreferences(options: {
+  readonly userId: string;
+  readonly env: GatewayBindings;
+  readonly disabledZeroSignupPools: readonly string[];
+  readonly nowMs?: number;
+}): Promise<UserPoolPreferences> {
+  const { userId, env } = options;
+  const nowMs = options.nowMs ?? Date.now();
+  const normalized: UserPoolPreferences = {
+    disabledZeroSignupPools: normalizeDisabledZeroSignupPools(options.disabledZeroSignupPools),
+  };
+
+  if (env.GATEWAY_KV) {
+    // Stored durably WITHOUT expirationTtl so user opt-outs never silently expire.
+    await env.GATEWAY_KV.put(
+      `${KV_POOL_PREFERENCES_PREFIX}${userId}`,
+      JSON.stringify(normalized),
+    );
+  }
+
+  setBoundedMapEntry(
+    poolPreferencesIsolateCache,
+    userId,
+    { prefs: normalized, cachedAtMs: nowMs },
+    POOL_PREFERENCES_ISOLATE_MAX_ENTRIES,
+  );
+
+  return normalized;
 }
 
 function normalizeEntries(
@@ -1466,6 +1590,8 @@ export async function resolveAllUserProviderCredentials(options: {
   readonly skipVaultLookup?: boolean;
   /** Optional provider allowlist to avoid decrypting/refreshing unrelated vault slots (M14). */
   readonly candidateProviders?: ReadonlySet<UpstreamProviderId>;
+  /** Optional providers ignored by the caller's routing preferences (`X-Wireseal-Provider-Ignore`). */
+  readonly ignoredProviders?: ReadonlySet<UpstreamProviderId>;
   readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
   readonly runtimeResolver?: ProviderCredentialResolver;
   readonly runtimeListResolver?: UserCredentialsListResolver;
@@ -1476,6 +1602,7 @@ export async function resolveAllUserProviderCredentials(options: {
     defaultStatelessProvider,
     skipVaultLookup,
     candidateProviders,
+    ignoredProviders,
     onBackgroundWrite,
     runtimeResolver,
     runtimeListResolver,
@@ -1756,6 +1883,51 @@ export async function resolveAllUserProviderCredentials(options: {
         if (cred) {
           pushUnique(cred);
         }
+      }
+    }
+  }
+
+  // 5. Default-On Zero-Signup Remote Cloud Pools (`aihorde`, `blockrun`, `kilo-gateway`):
+  //    Enabled automatically on standard authenticated requests unless:
+  //    - `principal.isPlayground` is true
+  //    - `principal.statelessProviderKey` is set (caller explicitly supplied stateless X-Provider-Key)
+  //    - `skipVaultLookup` is true (stateless X-Provider-Key already satisfies pinned request)
+  //    - an explicit `runtimeListResolver` / `runtimeResolver` test override is forcing a closed vault
+  //    - provider is disabled in `prefs:pools:v1:${userId}` or `ignoredProviders`
+  //    - user already has an authenticated OAuth / BYOK / stateless credential for that provider
+  const hasExplicitTestResolverOverride = Boolean(runtimeListResolver || runtimeResolver);
+  if (
+    !principal.isPlayground &&
+    !principal.statelessProviderKey &&
+    !skipVaultLookup &&
+    !hasExplicitTestResolverOverride
+  ) {
+    const candidateZeroSignup = ZERO_SIGNUP_CLOUD_PROVIDER_IDS.filter((pid) => {
+      if (byProvider.has(pid)) return false;
+      if (ignoredProviders?.has(pid)) return false;
+      if (candidateProviders && candidateProviders.size > 0 && !candidateProviders.has(pid)) {
+        return false;
+      }
+      return true;
+    });
+
+    if (candidateZeroSignup.length > 0) {
+      const prefs = await loadUserPoolPreferences({
+        userId: principal.userId,
+        env,
+        nowMs,
+      });
+      const disabledSet = new Set<UpstreamProviderId>(prefs.disabledZeroSignupPools);
+      for (const pid of candidateZeroSignup) {
+        if (disabledSet.has(pid)) continue;
+        const defaultSecret = PROVIDER_METADATA[pid].zeroSignupDefaultSecret;
+        if (!defaultSecret) continue;
+        pushUnique({
+          provider: pid,
+          keyLabel: 'zero-signup-default',
+          apiKey: defaultSecret,
+          quotaSource: 'zero-signup-cloud',
+        });
       }
     }
   }

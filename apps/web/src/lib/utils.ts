@@ -147,6 +147,10 @@ export function formatModelMaker(model: Pick<WiresealModel, 'id'>): string {
       return 'Malibu';
     case 'synap402':
       return 'Synap402';
+    case 'inpherio':
+      return 'Inpherio';
+    case 'siliconflow':
+      return 'SiliconFlow';
     case 'x-ai':
       return 'xAI';
     case 'mistralai':

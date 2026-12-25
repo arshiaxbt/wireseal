@@ -49,6 +49,7 @@ import {
   streamWiresealChat,
   type ChatModifierFlags,
   type ChatRequestMessage,
+  type WiresealErrorContext,
 } from '@/lib/chat-stream';
 import { formatProviderShort } from '@/lib/catalog-utils';
 import { formatMessage } from '@/lib/i18n';
@@ -183,6 +184,9 @@ export function ChatWorkspace() {
   const [streamingMessageId, setStreamingMessageId] = React.useState<string | null>(null);
   const [thinkingActiveId, setThinkingActiveId] = React.useState<string | null>(null);
   const [firstVerifiedMessageId, setFirstVerifiedMessageId] = React.useState<string | null>(null);
+  const [providerCooldowns, setProviderCooldowns] = React.useState<
+    Record<string, { readonly reason: string; readonly cooldownUntilMs: number }>
+  >({});
 
   const abortRef = React.useRef<AbortController | null>(null);
   const messagesScrollRef = React.useRef<HTMLDivElement | null>(null);
@@ -289,6 +293,77 @@ export function ChatWorkspace() {
       // Ignore storage errors
     }
   }, [rememberInTab, effectiveApiKey]);
+
+  // Poll Gateway account telemetry (cooldowns/exhaustion) with active wsl_live_ key
+  const refreshChatTelemetry = React.useCallback(async () => {
+    if (!effectiveApiKey || !effectiveApiKey.startsWith('wsl_live_')) return;
+    try {
+      const base = apiBaseUrl.replace(/\/+$/, '');
+      const res = await fetch(`${base}/v1/account/telemetry`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${effectiveApiKey}`,
+          Accept: 'application/json',
+        },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        activeCooldowns?: ReadonlyArray<{
+          readonly provider?: string;
+          readonly reason?: string;
+          readonly cooldownUntilMs?: number;
+        }>;
+      };
+      if (!Array.isArray(json.activeCooldowns)) return;
+      const nowMs = Date.now();
+      const next: Record<string, { readonly reason: string; readonly cooldownUntilMs: number }> = {};
+      for (const cd of json.activeCooldowns) {
+        if (
+          cd &&
+          typeof cd.provider === 'string' &&
+          typeof cd.cooldownUntilMs === 'number' &&
+          cd.cooldownUntilMs > nowMs
+        ) {
+          const existing = next[cd.provider];
+          if (!existing || cd.cooldownUntilMs > existing.cooldownUntilMs) {
+            next[cd.provider] = {
+              reason: typeof cd.reason === 'string' ? cd.reason : 'cooldown',
+              cooldownUntilMs: cd.cooldownUntilMs,
+            };
+          }
+        }
+      }
+      setProviderCooldowns(next);
+    } catch {
+      // Non-fatal optional telemetry
+    }
+  }, [apiBaseUrl, effectiveApiKey]);
+
+  React.useEffect(() => {
+    void refreshChatTelemetry();
+  }, [refreshChatTelemetry, selectedModelId]);
+
+  const recordExhaustedErrorCooldowns = React.useCallback(
+    (errCtx?: WiresealErrorContext) => {
+      const exhausted = errCtx?.exhaustedProviders;
+      if (!exhausted || exhausted.length === 0) return;
+      const nowMs = Date.now();
+      setProviderCooldowns((prev) => {
+        const next = { ...prev };
+        for (const item of exhausted) {
+          const until =
+            item.cooldownUntilMs > nowMs
+              ? item.cooldownUntilMs
+              : nowMs + Math.max(1, item.retryAfterSeconds) * 1000;
+          next[item.provider] = { reason: item.reason, cooldownUntilMs: until };
+        }
+        return next;
+      });
+    },
+    [],
+  );
 
   // Quietly load user's custom combos when signed in
   React.useEffect(() => {
@@ -534,6 +609,25 @@ export function ChatWorkspace() {
     return found ? found.model.name : selectedModelId;
   }, [directory.models, selectedModelId, userCombos, virtualRouters]);
 
+  const activeModelCooldownLabel = React.useMemo(() => {
+    if (selectedModelId.startsWith('wireseal/') || selectedModelId.startsWith(COMBO_MODEL_PREFIX)) {
+      return null;
+    }
+    const found = directory.models.find((m) => m.model.id === selectedModelId);
+    if (!found) return null;
+    const nowMs = Date.now();
+    const providers = Array.from(new Set(found.model.routes.map((r) => r.provider)));
+    const cooled = providers
+      .map((pid) => ({ pid, cd: providerCooldowns[pid] }))
+      .filter((x) => x.cd && x.cd.cooldownUntilMs > nowMs);
+    if (cooled.length === 0) return null;
+    const first = cooled[0]!;
+    const sec = Math.max(1, Math.ceil((first.cd!.cooldownUntilMs - nowMs) / 1000));
+    return cooled.length === providers.length
+      ? `${formatProviderShort(first.pid)} cooldown · ${sec}s`
+      : `${formatProviderShort(first.pid)} ${sec}s cooldown`;
+  }, [directory.models, providerCooldowns, selectedModelId]);
+
   const handleToggleModifier = React.useCallback((key: keyof ChatModifierFlags) => {
     setModifiers((prev) => {
       const nextValue = !prev[key];
@@ -665,6 +759,7 @@ export function ChatWorkspace() {
     readonly existingThreadId: string | null;
     readonly priorMessages: readonly ChatMessage[];
     readonly skipSavingUserMessage?: boolean;
+    readonly modifiersOverride?: ChatModifierFlags;
   }) {
     const trimmedPrompt = options.promptText.trim();
     if (!trimmedPrompt && !options.pendingImage) return;
@@ -673,6 +768,7 @@ export function ChatWorkspace() {
       setKeyPopoverOpen(true);
       return;
     }
+    const effectiveModifiers = options.modifiersOverride ?? modifiers;
 
     const now = Date.now();
     const isNewThread = !options.existingThreadId;
@@ -801,7 +897,7 @@ export function ChatWorkspace() {
           apiKey: effectiveApiKey,
           threadId,
           prompt: imaginePrompt,
-          modifiers,
+          modifiers: effectiveModifiers,
           signal: controller.signal,
         });
 
@@ -826,12 +922,16 @@ export function ChatWorkspace() {
           ];
         }
 
+        if (imgRes.errorContext) {
+          recordExhaustedErrorCooldowns(imgRes.errorContext);
+        }
         const finalMsg: ChatMessage = {
           ...initialAssistantMsg,
           content: imgRes.revisedPrompt ? imgRes.revisedPrompt : '',
           ...(generatedAttachments ? { attachments: generatedAttachments } : {}),
           receiptMeta: imgRes.meta,
           ...(imgRes.error ? { error: imgRes.error } : {}),
+          ...(imgRes.errorContext ? { errorContext: imgRes.errorContext } : {}),
         };
         if (await getThread(threadId)) {
           await putMessage(finalMsg);
@@ -851,15 +951,19 @@ export function ChatWorkspace() {
           threadId,
           imageDataUrl: options.pendingImage.dataUrl,
           prompt: trimmedPrompt || undefined,
-          modifiers,
+          modifiers: effectiveModifiers,
           signal: controller.signal,
         });
 
+        if (ocrRes.errorContext) {
+          recordExhaustedErrorCooldowns(ocrRes.errorContext);
+        }
         const finalMsg: ChatMessage = {
           ...initialAssistantMsg,
           content: ocrRes.text,
           receiptMeta: ocrRes.meta,
           ...(ocrRes.error ? { error: ocrRes.error } : {}),
+          ...(ocrRes.errorContext ? { errorContext: ocrRes.errorContext } : {}),
         };
         if (await getThread(threadId)) {
           await putMessage(finalMsg);
@@ -905,7 +1009,7 @@ export function ChatWorkspace() {
         threadId,
         model: selectedModelId,
         messages: wireMessages,
-        modifiers,
+        modifiers: effectiveModifiers,
         signal: controller.signal,
         onHeaders: ({ meta, citations }) => {
           accumulatedReceiptMeta = meta;
@@ -973,6 +1077,10 @@ export function ChatWorkspace() {
         },
       });
 
+      if (result.errorContext) {
+        recordExhaustedErrorCooldowns(result.errorContext);
+      }
+
       const finalMsg: ChatMessage = {
         ...initialAssistantMsg,
         content: result.content,
@@ -983,6 +1091,7 @@ export function ChatWorkspace() {
         ...(result.citations.length > 0 ? { citations: result.citations } : {}),
         receiptMeta: result.meta,
         ...(result.error ? { error: result.error } : {}),
+        ...(result.errorContext ? { errorContext: result.errorContext } : {}),
       };
       if (await getThread(threadId)) {
         await putMessage(finalMsg);
@@ -1063,7 +1172,7 @@ export function ChatWorkspace() {
     });
   }
 
-  async function handleRegenerate(assistantMsgIndex: number) {
+  async function handleRegenerate(assistantMsgIndex: number, forceNeverStop = false) {
     if (isStreaming || !activeThreadId) return;
     const targetAssistant = messages[assistantMsgIndex];
     const precedingUser = messages[assistantMsgIndex - 1];
@@ -1083,6 +1192,11 @@ export function ChatWorkspace() {
       return;
     }
 
+    const nextModifiers = forceNeverStop ? { ...modifiers, neverStop: true } : modifiers;
+    if (forceNeverStop && !modifiers.neverStop) {
+      setModifiers(nextModifiers);
+    }
+
     setKeyError(null);
     await deleteMessage(targetAssistant.id);
     const trimmedHistory = messages.slice(0, assistantMsgIndex);
@@ -1094,6 +1208,7 @@ export function ChatWorkspace() {
       existingThreadId: activeThreadId,
       priorMessages: trimmedHistory,
       skipSavingUserMessage: true,
+      modifiersOverride: nextModifiers,
     });
   }
 
@@ -1350,6 +1465,26 @@ export function ChatWorkspace() {
                           const active = selectedModelId === entry.model.id;
                           const highlighted = highlightedPickerIdx === flatIdx;
                           const hasZdr = entry.model.routes.some((r) => r.privacyPolicy === 'zdr');
+                          const nowMs = Date.now();
+                          const routeProviders = Array.from(
+                            new Set(entry.model.routes.map((r) => r.provider)),
+                          );
+                          const activeCools = routeProviders
+                            .map((pid) => providerCooldowns[pid])
+                            .filter((cd) => cd && cd.cooldownUntilMs > nowMs);
+                          const allRoutesCooling =
+                            routeProviders.length > 0 &&
+                            activeCools.length === routeProviders.length;
+                          const maxWaitSec = allRoutesCooling
+                            ? Math.max(
+                                1,
+                                Math.ceil(
+                                  (Math.min(...activeCools.map((c) => c!.cooldownUntilMs)) -
+                                    nowMs) /
+                                    1000,
+                                ),
+                              )
+                            : 0;
                           return (
                             <button
                               key={entry.model.id}
@@ -1381,6 +1516,14 @@ export function ChatWorkspace() {
                                       className="shrink-0 font-mono text-[9.5px] font-medium text-verified"
                                     >
                                       ZDR
+                                    </span>
+                                  )}
+                                  {allRoutesCooling && (
+                                    <span
+                                      dir="ltr"
+                                      className="shrink-0 rounded border border-degraded/45 bg-degraded/10 px-1 py-px font-mono text-[9px] font-medium text-degraded"
+                                    >
+                                      429 · {maxWaitSec}s
                                     </span>
                                   )}
                                 </div>
@@ -1659,6 +1802,11 @@ export function ChatWorkspace() {
                       ? () => void handleRegenerate(idx)
                       : undefined
                   }
+                  onRetryNeverStop={
+                    msg.role === 'assistant' && !isStreaming && idx === messages.length - 1
+                      ? () => void handleRegenerate(idx, true)
+                      : undefined
+                  }
                 />
               ))}
             </div>
@@ -1672,6 +1820,7 @@ export function ChatWorkspace() {
           modifiers={modifiers}
           onToggleModifier={handleToggleModifier}
           zdrOnlineNotice={zdrOnlineNotice}
+          activeModelCooldownLabel={activeModelCooldownLabel}
           attachment={attachment}
           onAttachmentChange={setAttachment}
           isStreaming={isStreaming}

@@ -454,7 +454,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. Without user X-Provider-Key -> MUST reject with 401 user_credential_required!
+    // 1. Without user X-Provider-Key (and zero-signup pools ignored) -> MUST reject with 401 user_credential_required!
     const noCredRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -462,6 +462,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_IGNORE]: 'aihorde,blockrun,kilo-gateway',
         },
         body: JSON.stringify({
           model: 'wireseal/coding',

@@ -16,30 +16,54 @@
  * Strictly internal output only (stdout / `--out` for GitHub Actions tracking Issue).
  *
  * Usage:
- *   node scripts/scan-free-models.mjs [--json] [--markdown] [--synthetic-paid-flip] [--out <file>]
+ *   node scripts/scan-free-models.mjs [--json] [--markdown] [--synthetic-paid-flip] [--verify-candidates] [--apply] [--no-artifact] [--out <file>]
  */
 
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import {
+  BANNED_PROVIDER_SET,
+  extractLiveBlockRunFreeIds,
+  extractLiveRuncrateFreeIds,
+  hasPositiveNonZeroPrice,
+  isBlockRunFreeRow,
+  isKiloFreeRow,
+  isOpenRouterFreeRow,
+  isZeroPrice,
+  unwrapPriceValue,
+} from '../packages/shared/dist/catalog-filters.js';
 
+export { isKiloFreeRow, isOpenRouterFreeRow };
+
+const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 
-const USER_AGENT = 'Wireseal-Catalog-Scanner/2.0 (+https://wireseal.dev)';
+const USER_AGENT = 'Wireseal-Catalog-Scanner/3.0 (+https://wireseal.dev)';
 const FETCH_TIMEOUT_MS = 12_000;
 const SCAN_CONCURRENCY = 8;
+const MAX_VERIFY_CANDIDATES = 12;
+const DEFAULT_ARTIFACT_PATH = path.join(ROOT, 'artifacts', 'discovered-free-models.json');
 
-/** Known retired/low-signal or legacy prefixes to skip from noisy new-model suggestions. */
+/** Known retired/low-signal, rolling alias, or legacy prefixes to skip from noisy new-model suggestions. */
 const NOISE_MODEL_PATTERNS = [
   /\/auto$/i,
+  /^auto:free$/i,
   /^openrouter\//i,
+  /^orcarouter\/free$/i,
   /^kilo-auto\//i,
+  /^~/,
   /:extended$/i,
   /guard|moderation|shield/i,
   /llama-3\.0|llama-3\.1|llama-3\.2|qwen-2|qwen2\.5|mistral-7b|gemma-2|gemma-3-|deepseek-r1-0528|deepseek-v3-0324/i,
 ];
+
+const STARTER_CREDIT_DOMAIN_RE =
+  /pollinations|chutes\.ai|aihubmix|inferbase|opencode-zen|llm7\.io|bynara|agentrouter|freemodel|beatapi|freepi|axforge|aionlabs/i;
 
 const PAID_FLIP_ERROR_RE =
   /payment[\s_-]?required|insufficient[\s_-]?(?:credits|balance|quota)|billing[\s_-]?required|upgrade[\s_-]?(?:plan|tier)|paid[\s_-]?only|credit[\s_-]?card[\s_-]?required/i;
@@ -134,7 +158,8 @@ const PROVIDER_SCAN_CONFIG = {
     envVars: ['CLOD_API_KEY', 'BYOK_CLOD_API_KEY'],
   },
   freeinference: {
-    strategy: 'openai-keyed-or-probe',
+    strategy: 'account-quota-openai',
+    modelsUrl: 'https://freeinference.org/v1/models',
     envVars: ['FREEINFERENCE_API_KEY', 'BYOK_FREEINFERENCE_API_KEY'],
   },
   'nous-portal': {
@@ -182,12 +207,25 @@ const PROVIDER_SCAN_CONFIG = {
     envVars: ['ZRO_API_KEY', 'BYOK_ZRO_API_KEY'],
   },
   gonka: {
-    strategy: 'openai-keyed-or-probe',
+    strategy: 'account-quota-openai',
+    modelsUrl: 'https://proxy.gonkabroker.com/v1/models',
     envVars: ['GONKA_API_KEY', 'BYOK_GONKA_API_KEY'],
   },
   runcrate: {
-    strategy: 'openai-keyed-or-probe',
+    strategy: 'account-quota-openai',
+    modelsUrl: 'https://api.runcrate.ai/v1/models',
     envVars: ['RUNCRATE_API_KEY', 'BYOK_RUNCRATE_API_KEY'],
+  },
+  inpherio: {
+    strategy: 'inpherio',
+    marketplaceUrl: 'https://inpherio.co.uk/api/public/marketplace',
+    modelsUrl: 'https://inpherio.co.uk/v1/models',
+    envVars: ['INPHERIO_API_KEY', 'BYOK_INPHERIO_API_KEY'],
+  },
+  siliconflow: {
+    strategy: 'openai-keyed-or-probe',
+    modelsUrl: 'https://api.siliconflow.cn/v1/models',
+    envVars: ['SILICONFLOW_API_KEY', 'BYOK_SILICONFLOW_API_KEY'],
   },
   merkium: {
     strategy: 'openai-keyed-or-probe',
@@ -235,26 +273,6 @@ const PROVIDER_SCAN_CONFIG = {
     envVars: ['FISH_AUDIO_API_KEY', 'BYOK_FISH_AUDIO_API_KEY'],
   },
 };
-
-function unwrapPriceValue(val) {
-  if (val !== null && typeof val === 'object') {
-    if ('price_per_million_t' in val) return val.price_per_million_t;
-    if ('price' in val) return val.price;
-    if ('amount' in val) return val.amount;
-    if ('cost' in val) return val.cost;
-  }
-  return val;
-}
-
-function isZeroPrice(val) {
-  const unwrapped = unwrapPriceValue(val);
-  if (unwrapped === 0 || unwrapped === '0' || unwrapped === '0.0' || unwrapped === '0.00') return true;
-  if (typeof unwrapped === 'string') {
-    const parsed = Number.parseFloat(unwrapped);
-    return Number.isFinite(parsed) && parsed === 0;
-  }
-  return false;
-}
 
 function readFirstEnv(envVars = []) {
   for (const name of envVars) {
@@ -489,9 +507,27 @@ async function loadCurrentCatalog() {
   const mediaMod = await import(pathToFileURL(mediaModPath).href);
   const routesByProvider = new Map();
   const zdrMismatches = [];
+  const schemaIssues = [];
+
+  if (typeof modelsMod.ALL_MODELS !== 'undefined') {
+    const expectedRanks = Array.from({ length: modelsMod.ALL_MODELS.length }, (_, i) => i + 1);
+    const actualRanks = modelsMod.ALL_MODELS.map((m) => m.popularityRank);
+    if (JSON.stringify(actualRanks) !== JSON.stringify(expectedRanks)) {
+      schemaIssues.push('ALL_MODELS popularityRank is not contiguous 1..N');
+    }
+  }
 
   for (const model of modelsMod.ALL_MODELS) {
+    if (!model.releasedAt?.startsWith('2026-')) {
+      schemaIssues.push(`Non-2026 model in ALL_MODELS: ${model.id} (${model.releasedAt ?? 'missing'})`);
+    }
     for (const route of model.routes) {
+      if (BANNED_PROVIDER_SET.has(route.provider)) {
+        schemaIssues.push(`Banned provider route in ALL_MODELS: ${model.id} -> ${route.provider}`);
+      }
+      if (route.requiresUserCredential !== true) {
+        schemaIssues.push(`Route missing requiresUserCredential=true: ${model.id} -> ${route.provider}`);
+      }
       const providerPolicy = modelsMod.PROVIDER_METADATA?.[route.provider]?.privacyPolicy;
       if (providerPolicy && route.privacyPolicy !== providerPolicy) {
         zdrMismatches.push({
@@ -514,6 +550,9 @@ async function loadCurrentCatalog() {
 
   for (const model of mediaMod.MEDIA_MODELS) {
     for (const route of model.routes) {
+      if (BANNED_PROVIDER_SET.has(route.provider)) {
+        schemaIssues.push(`Banned provider route in MEDIA_MODELS: ${model.id} -> ${route.provider}`);
+      }
       const providerPolicy = modelsMod.PROVIDER_METADATA?.[route.provider]?.privacyPolicy;
       if (providerPolicy && route.privacyPolicy !== providerPolicy) {
         zdrMismatches.push({
@@ -539,32 +578,12 @@ async function loadCurrentCatalog() {
     mediaCount: mediaMod.MEDIA_MODELS.length,
     providerCount: modelsMod.PROVIDER_LIST.length,
     providers: modelsMod.PROVIDER_LIST,
+    providerMetadata: modelsMod.PROVIDER_METADATA,
+    allModels: modelsMod.ALL_MODELS,
     routesByProvider,
     zdrMismatches,
+    schemaIssues,
   };
-}
-
-export function isOpenRouterFreeRow(row) {
-  const pricing = row?.pricing && typeof row.pricing === 'object' ? row.pricing : null;
-  if (!pricing) return false;
-  const promptZero = isZeroPrice(pricing.prompt);
-  const compZero = isZeroPrice(pricing.completion ?? 0);
-  const reqFree =
-    pricing.request === undefined || pricing.request === null || isZeroPrice(pricing.request);
-  return promptZero && compZero && reqFree;
-}
-
-export function isKiloFreeRow(row) {
-  const id = String(row?.id ?? '');
-  const pricing = row?.pricing && typeof row.pricing === 'object' ? row.pricing : null;
-  if (pricing) {
-    const promptZero = isZeroPrice(pricing.prompt);
-    const compZero = isZeroPrice(pricing.completion ?? 0);
-    const reqZero =
-      pricing.request === undefined || pricing.request === null || isZeroPrice(pricing.request);
-    return promptZero && compZero && reqZero;
-  }
-  return id.endsWith(':free');
 }
 
 async function scanOpenRouter(providerMeta, existingRoutes, syntheticPaidFlip) {
@@ -603,7 +622,17 @@ async function scanOpenRouter(providerMeta, existingRoutes, syntheticPaidFlip) {
       retired.push(route);
       continue;
     }
-    if (!isOpenRouterFreeRow(row)) {
+    const pricing = row?.pricing && typeof row.pricing === 'object' ? row.pricing : null;
+    const isMediaRoute = route.kind !== 'llm';
+    const routeIsFree = isMediaRoute
+      ? Boolean(
+          pricing &&
+            isZeroPrice(pricing.prompt) &&
+            isZeroPrice(pricing.completion ?? 0) &&
+            (pricing.request === undefined || pricing.request === null || isZeroPrice(pricing.request)),
+        )
+      : isOpenRouterFreeRow(row);
+    if (!routeIsFree) {
       paidFlips.push({
         ...route,
         promptPrice: row?.pricing?.prompt,
@@ -660,7 +689,20 @@ async function scanKiloGateway(providerMeta, existingRoutes, syntheticPaidFlip) 
 
   const existingSet = new Set(existingRoutes.map((r) => r.upstreamModelId));
   const retired = existingRoutes.filter((r) => !byId.has(r.upstreamModelId));
-  const paidFlips = detectPaidFlipsFromRows(existingRoutes, byId);
+  const paidFlips = [];
+  for (const route of existingRoutes) {
+    const row = byId.get(route.upstreamModelId);
+    if (!row) continue;
+    if (!isKiloFreeRow(row)) {
+      paidFlips.push({
+        ...route,
+        promptPrice: row?.pricing?.prompt ?? (row?.isFree === false ? 'isFree=false' : null),
+        completionPrice: row?.pricing?.completion ?? null,
+        requestPrice: row?.pricing?.request ?? null,
+        source: 'kilo-catalog-pricing',
+      });
+    }
+  }
 
   const envKey = readFirstEnv(PROVIDER_SCAN_CONFIG['kilo-gateway'].envVars);
   if (syntheticPaidFlip && envKey) {
@@ -675,7 +717,7 @@ async function scanKiloGateway(providerMeta, existingRoutes, syntheticPaidFlip) 
       id,
       name: String(row?.name ?? id),
       contextLength: Number(row?.context_length ?? 0),
-      created: null,
+      created: row?.created ? new Date(Number(row.created) * 1000).toISOString().slice(0, 10) : null,
     });
   }
 
@@ -697,27 +739,172 @@ async function scanBlockRun(existingRoutes) {
   const rows = Array.isArray(payload?.data) ? payload.data : [];
   const byId = new Map(rows.map((r) => [String(r.id), r]));
 
-  const liveFreeIds = new Set();
-  for (const row of rows) {
-    const id = String(row.id ?? '');
-    if (
-      id.includes('free') ||
-      (row?.pricing && isZeroPrice(row.pricing.prompt) && isZeroPrice(row.pricing.completion))
-    ) {
-      liveFreeIds.add(id);
-    }
-  }
+  const liveFreeIds = new Set(extractLiveBlockRunFreeIds(payload));
 
   const existingSet = new Set(existingRoutes.map((r) => r.upstreamModelId));
   const retired = existingRoutes.filter((r) => !byId.has(r.upstreamModelId));
-  const paidFlips = detectPaidFlipsFromRows(existingRoutes, byId);
+  const paidFlips = [];
+  for (const route of existingRoutes) {
+    const row = byId.get(route.upstreamModelId);
+    if (!row) continue;
+    if (!isBlockRunFreeRow(row)) {
+      paidFlips.push({
+        ...route,
+        promptPrice: row?.pricing?.input ?? row?.billing_mode ?? null,
+        completionPrice: row?.pricing?.output ?? null,
+        source: `blockrun-billing-mode:${String(row?.billing_mode ?? 'unknown')}`,
+      });
+    }
+  }
   const newModels = [...liveFreeIds]
     .filter((id) => !existingSet.has(id) && !isNoisySuggestion(id))
-    .map((id) => ({ id, name: id, contextLength: 0, created: null }));
+    .map((id) => {
+      const row = byId.get(id);
+      return {
+        id,
+        name: String(row?.name ?? id),
+        contextLength: Number(row?.context_length ?? 0),
+        created: row?.created ? new Date(Number(row.created) * 1000).toISOString().slice(0, 10) : null,
+      };
+    });
 
   return {
     provider: 'blockrun',
     mode: 'public-catalog',
+    ok: true,
+    httpStatus: 200,
+    liveFreeCount: liveFreeIds.size,
+    trackedCount: existingRoutes.length,
+    newModels,
+    retired,
+    paidFlips,
+  };
+}
+
+async function scanAccountQuotaCatalog(providerMeta, cfg, existingRoutes, syntheticPaidFlip) {
+  const modelsUrl = cfg.modelsUrl ?? `${providerMeta.inferenceBaseUrl.replace(/\/+$/, '')}/models`;
+  const envKey = readFirstEnv(cfg.envVars);
+  const headers = envKey ? { Authorization: `Bearer ${envKey.value}` } : {};
+  const payload = await fetchJson(modelsUrl, headers);
+  const rows = extractRowsFromCatalogPayload(payload);
+  const byId = new Map(rows.map((r) => [extractModelId(r), r]));
+  const liveIds =
+    providerMeta.id === 'runcrate'
+      ? extractLiveRuncrateFreeIds(payload)
+      : rows.map((r) => extractModelId(r)).filter(Boolean);
+  const existingSet = new Set(existingRoutes.map((r) => r.upstreamModelId));
+  const retired = existingRoutes.filter((r) => !byId.has(r.upstreamModelId));
+
+  // Account-quota providers (Runcrate weekly GitHub quota, Harvard FreeInference daily quota,
+  // Gonka monthly quota) expose reference prices in /v1/models; only missing/retired routes or
+  // real HTTP 402 / billing errors on synthetic probes indicate loss of free access.
+  const paidFlips = [];
+  if (syntheticPaidFlip && envKey) {
+    paidFlips.push(...(await runOptionalSyntheticPaidFlipCheck(providerMeta, envKey.value, existingRoutes)));
+  }
+
+  const newModels = liveIds
+    .filter((id) => !existingSet.has(id) && !isNoisySuggestion(id))
+    .slice(0, 15)
+    .map((id) => {
+      const row = byId.get(id);
+      return {
+        id,
+        name: String(row?.name ?? id),
+        contextLength: Number(row?.context_length ?? 0),
+        created: row?.created ? new Date(Number(row.created) * 1000).toISOString().slice(0, 10) : null,
+      };
+    });
+
+  return {
+    provider: providerMeta.id,
+    mode: 'public-catalog-free-workspace',
+    ok: true,
+    httpStatus: 200,
+    liveFreeCount: liveIds.length,
+    trackedCount: existingRoutes.length,
+    newModels,
+    retired,
+    paidFlips,
+  };
+}
+
+async function scanInpherio(providerMeta, existingRoutes, syntheticPaidFlip) {
+  const [marketplace, modelsPayload] = await Promise.all([
+    fetchJson('https://inpherio.co.uk/api/public/marketplace').catch(() => null),
+    fetchJson('https://inpherio.co.uk/v1/models').catch(() => null),
+  ]);
+  const marketRows = Array.isArray(marketplace) ? marketplace : [];
+  const modelRows = extractRowsFromCatalogPayload(modelsPayload);
+  const modelById = new Map(modelRows.map((r) => [extractModelId(r), r]));
+
+  if (marketRows.length === 0) {
+    const probe = await probePublicReachability(providerMeta, 'https://inpherio.co.uk/v1/models');
+    return {
+      provider: 'inpherio',
+      mode: probe.kind === 'alive' ? probe.mode : 'unreachable',
+      ok: probe.kind === 'alive',
+      httpStatus: probe.httpStatus ?? null,
+      error: probe.error,
+      liveFreeCount: modelRows.length || null,
+      trackedCount: existingRoutes.length,
+      newModels: [],
+      retired: [],
+      paidFlips: [],
+    };
+  }
+
+  const marketById = new Map(marketRows.map((r) => [String(r?.model_id ?? r?.id ?? ''), r]));
+  const trulyFreeRows = marketRows.filter(
+    (r) => r && r.type === 'llm' && r.free_tier && r.free_tier.credit_only === false,
+  );
+  const liveFreeIds = new Set(
+    trulyFreeRows.map((r) => String(r.model_id ?? r.id ?? '')).filter(Boolean),
+  );
+  const existingSet = new Set(existingRoutes.map((r) => r.upstreamModelId));
+
+  const retired = [];
+  const paidFlips = [];
+  for (const route of existingRoutes) {
+    const mRow = marketById.get(route.upstreamModelId);
+    if (!mRow && !modelById.has(route.upstreamModelId)) {
+      retired.push(route);
+      continue;
+    }
+    if (mRow && (!mRow.free_tier || mRow.free_tier.credit_only === true)) {
+      paidFlips.push({
+        ...route,
+        promptPrice: mRow.free_tier?.credit_only ? 'Free-with-credit-only' : 'No free_tier',
+        completionPrice: null,
+        source: 'inpherio-marketplace',
+      });
+    }
+  }
+
+  const envKey = readFirstEnv(PROVIDER_SCAN_CONFIG.inpherio.envVars);
+  if (syntheticPaidFlip && envKey) {
+    paidFlips.push(
+      ...(await runOptionalSyntheticPaidFlipCheck(providerMeta, envKey.value, existingRoutes, {
+        'X-Inpherio-Free-Only': '1',
+      })),
+    );
+  }
+
+  const newModels = [...liveFreeIds]
+    .filter((id) => !existingSet.has(id) && !isNoisySuggestion(id))
+    .map((id) => {
+      const mInfo = modelById.get(id);
+      return {
+        id,
+        name: id,
+        contextLength: Number(mInfo?.context_length ?? 0),
+        created: null,
+      };
+    });
+
+  return {
+    provider: 'inpherio',
+    mode: 'public-marketplace-free-tier',
     ok: true,
     httpStatus: 200,
     liveFreeCount: liveFreeIds.size,
@@ -848,6 +1035,20 @@ async function scanProvider(providerMeta, existingRoutes, syntheticPaidFlip) {
     envVars: [`${providerMeta.id.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_API_KEY`],
   };
 
+  if (BANNED_PROVIDER_SET.has(providerMeta.id) || STARTER_CREDIT_DOMAIN_RE.test(providerMeta.inferenceBaseUrl)) {
+    return {
+      provider: providerMeta.id,
+      mode: 'banned-excluded',
+      ok: false,
+      error: `Provider ${providerMeta.id} is banned or matches starter-credit domain guardrail.`,
+      liveFreeCount: 0,
+      trackedCount: existingRoutes.length,
+      newModels: [],
+      retired: [],
+      paidFlips: [],
+    };
+  }
+
   if (cfg.strategy === 'openrouter') {
     return scanOpenRouter(providerMeta, existingRoutes, syntheticPaidFlip);
   }
@@ -856,6 +1057,12 @@ async function scanProvider(providerMeta, existingRoutes, syntheticPaidFlip) {
   }
   if (cfg.strategy === 'blockrun') {
     return scanBlockRun(existingRoutes);
+  }
+  if (cfg.strategy === 'account-quota-openai') {
+    return scanAccountQuotaCatalog(providerMeta, cfg, existingRoutes, syntheticPaidFlip);
+  }
+  if (cfg.strategy === 'inpherio') {
+    return scanInpherio(providerMeta, existingRoutes, syntheticPaidFlip);
   }
   if (cfg.strategy === 'google-ai-studio') {
     return scanGoogleAiStudio(providerMeta, existingRoutes);
@@ -1011,7 +1218,14 @@ function formatMarkdown(summary) {
     `- **Retired upstream routes:** ${summary.totals.retired}`,
     `- **Unreachable providers:** ${summary.totals.unreachable}`,
     `- **ZDR policy mismatches:** ${summary.zdrMismatches?.length ?? 0}`,
+    `- **Schema audit issues:** ${summary.schemaIssues?.length ?? 0}`,
     `- **Candidate new free models:** ${summary.totals.newModels}`,
+    ...(summary.verifyCandidatesEnabled
+      ? [`- **Stage 2 verified candidates:** ${summary.totals.verifiedCandidates ?? 0} (rejected=${summary.totals.rejectedCandidates ?? 0})`]
+      : []),
+    ...(summary.applyResult
+      ? [`- **Stage 4 --apply result:** ${summary.applyResult.status} (applied=${summary.applyResult.appliedCount})`]
+      : []),
     '',
   ];
 
@@ -1094,6 +1308,233 @@ function formatMarkdown(summary) {
   return lines.join('\n') + '\n';
 }
 
+function normalizeModelTokenSet(rawId) {
+  const cleaned = String(rawId ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/:free$/i, '')
+    .replace(/^[^/]+\//, '')
+    .replace(/[-_.]?(?:fp8|bf16|instruct|chat|it|preview)$/gi, '');
+  return cleaned.replace(/[^a-z0-9]/g, '');
+}
+
+export function isSilentModelSwap(requestedId, returnedModel) {
+  if (!returnedModel || typeof returnedModel !== 'string') return false;
+  const reqNorm = normalizeModelTokenSet(requestedId);
+  const retNorm = normalizeModelTokenSet(returnedModel);
+  if (!reqNorm || !retNorm) return false;
+  if (reqNorm === retNorm) return false;
+  // Exact containment with matching core size/version digits (e.g. nemotron-3.5-lightning vs nemotron-3-nano-omni)
+  if (retNorm.includes(reqNorm) || reqNorm.includes(retNorm)) return false;
+  return true;
+}
+
+async function verifyCandidateE2E(providerMeta, candidate, envKey) {
+  const providerId = providerMeta.id;
+  const isZeroSignup =
+    providerId === 'kilo-gateway' || providerId === 'blockrun' || providerId === 'aihorde';
+  if (!isZeroSignup && !envKey) {
+    return { ...candidate, verificationStatus: 'unverified-no-key' };
+  }
+
+  const chatUrl = `${providerMeta.inferenceBaseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (providerId === 'aihorde') {
+    headers.Authorization = `Bearer ${envKey?.value || '0000000000'}`;
+    headers['Client-Agent'] = 'wireseal-scanner:3.0:https://wireseal.dev';
+  } else if (envKey) {
+    headers.Authorization = `Bearer ${envKey.value}`;
+  }
+  if (providerId === 'inpherio') {
+    headers['X-Inpherio-Free-Only'] = '1';
+  }
+
+  try {
+    const res = await fetchWithTimeout(chatUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: candidate.id,
+        messages: [{ role: 'user', content: 'Reply with OK' }],
+        max_tokens: 16,
+        temperature: 0,
+      }),
+    });
+
+    if (res.status === 402) {
+      return { ...candidate, verificationStatus: 'rejected-paid-flip', httpStatus: 402 };
+    }
+    const rawText = await res.text().catch(() => '');
+    if (res.status === 400 || res.status === 403) {
+      if (PAID_FLIP_ERROR_RE.test(rawText)) {
+        return { ...candidate, verificationStatus: 'rejected-paid-flip', httpStatus: res.status };
+      }
+    }
+    if (!res.ok) {
+      return { ...candidate, verificationStatus: 'rejected-http-error', httpStatus: res.status };
+    }
+    const json = JSON.parse(rawText);
+    const content = json?.choices?.[0]?.message?.content;
+    if (typeof content !== 'string' || content.trim().length === 0) {
+      return { ...candidate, verificationStatus: 'rejected-empty-output', httpStatus: 200 };
+    }
+    const returnedModel = typeof json?.model === 'string' ? json.model : null;
+    if (returnedModel && isSilentModelSwap(candidate.id, returnedModel)) {
+      return {
+        ...candidate,
+        verificationStatus: 'rejected-silent-swap',
+        httpStatus: 200,
+        returnedModel,
+      };
+    }
+    return {
+      ...candidate,
+      verificationStatus: 'verified',
+      httpStatus: 200,
+      returnedModel: returnedModel ?? candidate.id,
+    };
+  } catch (err) {
+    return {
+      ...candidate,
+      verificationStatus: 'rejected-http-error',
+      error: scrubKnownEnvSecrets(err instanceof Error ? err.message : String(err)),
+    };
+  }
+}
+
+async function runStage2CandidateVerification(catalog, results) {
+  const metaMap = new Map(catalog.providers.map((p) => [p.id, p]));
+  // Prioritize Kilo Gateway & BlockRun before volunteer AI Horde fine-tunes
+  const priorityOrder = (providerId) =>
+    providerId === 'kilo-gateway' ? 0 : providerId === 'blockrun' ? 1 : providerId === 'aihorde' ? 3 : 2;
+  const sortedResults = [...results].sort(
+    (a, b) => priorityOrder(a.provider) - priorityOrder(b.provider),
+  );
+  const tasks = [];
+  for (const r of sortedResults) {
+    const meta = metaMap.get(r.provider);
+    if (!meta || !Array.isArray(r.newModels)) continue;
+    const cfg = PROVIDER_SCAN_CONFIG[r.provider] ?? { envVars: [] };
+    const envKey = readFirstEnv(cfg.envVars);
+    for (let i = 0; i < r.newModels.length; i++) {
+      if (tasks.length >= MAX_VERIFY_CANDIDATES) {
+        r.newModels[i] = { ...r.newModels[i], verificationStatus: 'skipped-cap' };
+        continue;
+      }
+      const cand = r.newModels[i];
+      if (
+        r.provider === 'kilo-gateway' ||
+        r.provider === 'blockrun' ||
+        r.provider === 'aihorde' ||
+        envKey
+      ) {
+        tasks.push({ result: r, index: i, meta, cand, envKey });
+      } else {
+        r.newModels[i] = { ...cand, verificationStatus: 'unverified-no-key' };
+      }
+    }
+  }
+
+  await runPool(tasks, 3, async (task) => {
+    task.result.newModels[task.index] = await verifyCandidateE2E(
+      task.meta,
+      task.cand,
+      task.envKey,
+    );
+  });
+}
+
+function findMatchingCanonicalModel(catalog, providerId, upstreamCandidateId) {
+  const normCand = normalizeModelTokenSet(upstreamCandidateId);
+  if (!normCand) return null;
+  for (const model of catalog.allModels) {
+    if (model.routes.some((r) => r.provider === providerId)) continue;
+    const normModel = normalizeModelTokenSet(model.id);
+    if (normModel === normCand) {
+      return model;
+    }
+  }
+  return null;
+}
+
+function collectStage3AdmissibleRoutes(catalog, results) {
+  const admissible = [];
+  for (const r of results) {
+    if (BANNED_PROVIDER_SET.has(r.provider)) continue;
+    const providerMeta = catalog.providerMetadata?.[r.provider];
+    if (!providerMeta) continue;
+    for (const cand of r.newModels ?? []) {
+      if (cand.verificationStatus !== 'verified') continue;
+      if (cand.created && !String(cand.created).startsWith('2026-')) continue;
+      const targetModel = findMatchingCanonicalModel(catalog, r.provider, cand.id);
+      if (!targetModel) continue;
+      admissible.push({
+        wiresealModelId: targetModel.id,
+        provider: r.provider,
+        upstreamModelId: cand.id,
+        privacyPolicy: providerMeta.privacyPolicy,
+        complianceGate: providerMeta.complianceGate,
+        nextPriority: targetModel.routes.length + 1,
+      });
+    }
+  }
+  return admissible;
+}
+
+async function applyVerifiedCandidatesWithRollback(admissibleRoutes) {
+  if (admissibleRoutes.length === 0) {
+    return { status: 'no-op', appliedCount: 0, rolledBack: false };
+  }
+  const modelsPath = path.join(ROOT, 'packages/shared/src/models.ts');
+  const originalSource = await fs.readFile(modelsPath, 'utf8');
+  let updatedSource = originalSource;
+  let appliedCount = 0;
+
+  for (const item of admissibleRoutes) {
+    const modelMarker = `id: '${item.wiresealModelId}',`;
+    const modelIdx = updatedSource.indexOf(modelMarker);
+    if (modelIdx === -1) continue;
+    const routesEndMarker = '\n      ],\n    },';
+    const routesEndIdx = updatedSource.indexOf(routesEndMarker, modelIdx);
+    if (routesEndIdx === -1) continue;
+
+    const gateLine = item.complianceGate
+      ? `\n          complianceGate: '${item.complianceGate}',`
+      : '';
+    const routeBlock = `\n        {\n          provider: '${item.provider}',\n          upstreamModelId: '${item.upstreamModelId}',\n          zeroKyc: false,\n          requiresUserCredential: true,\n          supportsLogprobs: false,\n          probeTrack: 'track-b-behavioral',\n          privacyPolicy: '${item.privacyPolicy}',${gateLine}\n          priority: ${item.nextPriority},\n        },`;
+
+    updatedSource =
+      updatedSource.slice(0, routesEndIdx) + routeBlock + updatedSource.slice(routesEndIdx);
+    appliedCount++;
+  }
+
+  if (appliedCount === 0) {
+    return { status: 'no-op', appliedCount: 0, rolledBack: false };
+  }
+
+  await fs.writeFile(modelsPath, updatedSource, 'utf8');
+  try {
+    await execFileAsync('pnpm', ['--filter', '@wireseal/shared', 'run', 'build'], { cwd: ROOT });
+    await execFileAsync('pnpm', ['--filter', '@wireseal/shared', 'test'], { cwd: ROOT });
+    await execFileAsync('pnpm', ['run', 'check:oss'], { cwd: ROOT });
+    return { status: 'applied', appliedCount, rolledBack: false };
+  } catch (err) {
+    await fs.writeFile(modelsPath, originalSource, 'utf8');
+    await execFileAsync('pnpm', ['--filter', '@wireseal/shared', 'run', 'build'], { cwd: ROOT }).catch(
+      () => {},
+    );
+    return {
+      status: 'rolled-back',
+      appliedCount: 0,
+      rolledBack: true,
+      error: scrubKnownEnvSecrets(err instanceof Error ? err.message : String(err)),
+    };
+  }
+}
+
 async function main() {
   const args = new Set(process.argv.slice(2));
   const readArgValue = (flag) => {
@@ -1103,6 +1544,9 @@ async function main() {
   const outPath = readArgValue('--out');
   const jsonOutPath = readArgValue('--json-out');
   const mdOutPath = readArgValue('--md-out');
+  const noArtifact = args.has('--no-artifact');
+  const applyMode = args.has('--apply');
+  const verifyCandidates = args.has('--verify-candidates') || applyMode;
   const syntheticPaidFlip =
     args.has('--synthetic-paid-flip') || process.env.WIRESEAL_SCAN_SYNTHETIC_PROBE === '1';
 
@@ -1127,15 +1571,46 @@ async function main() {
     }
   });
 
+  if (verifyCandidates) {
+    await runStage2CandidateVerification(catalog, results);
+  }
+
+  const admissibleRoutes = collectStage3AdmissibleRoutes(catalog, results);
+  let applyResult = null;
+  if (applyMode) {
+    if (catalog.zdrMismatches.length > 0 || catalog.schemaIssues.length > 0) {
+      applyResult = {
+        status: 'aborted-audit-failed',
+        appliedCount: 0,
+        rolledBack: false,
+      };
+    } else {
+      applyResult = await applyVerifiedCandidatesWithRollback(admissibleRoutes);
+    }
+  }
+
+  const allNewCandidates = results.flatMap((r) => r.newModels ?? []);
+  const verifiedCandidatesCount = allNewCandidates.filter(
+    (c) => c.verificationStatus === 'verified',
+  ).length;
+  const rejectedCandidatesCount = allNewCandidates.filter((c) =>
+    String(c.verificationStatus ?? '').startsWith('rejected-'),
+  ).length;
+
   const summary = {
     scannedAt: new Date().toISOString(),
     syntheticPaidFlipEnabled: syntheticPaidFlip,
+    verifyCandidatesEnabled: verifyCandidates,
+    applyModeEnabled: applyMode,
     catalog: {
       llmCount: catalog.llmCount,
       mediaCount: catalog.mediaCount,
       providerCount: catalog.providerCount,
     },
     zdrMismatches: catalog.zdrMismatches,
+    schemaIssues: catalog.schemaIssues,
+    admissibleRouteAdditions: admissibleRoutes,
+    ...(applyResult ? { applyResult } : {}),
     totals: {
       providersScanned: results.length,
       providersHealthy: results.filter((r) => r.ok).length,
@@ -1143,12 +1618,22 @@ async function main() {
       paidFlips: results.reduce((s, r) => s + r.paidFlips.length, 0),
       retired: results.reduce((s, r) => s + r.retired.length, 0),
       newModels: results.reduce((s, r) => s + r.newModels.length, 0),
+      ...(verifyCandidates
+        ? {
+            verifiedCandidates: verifiedCandidatesCount,
+            rejectedCandidates: rejectedCandidatesCount,
+          }
+        : {}),
     },
     results,
   };
 
   const jsonOutput = JSON.stringify(summary, null, 2) + '\n';
   const mdOutput = formatMarkdown(summary);
+  if (!noArtifact) {
+    await fs.mkdir(path.dirname(DEFAULT_ARTIFACT_PATH), { recursive: true });
+    await fs.writeFile(DEFAULT_ARTIFACT_PATH, jsonOutput, 'utf8');
+  }
   if (jsonOutPath) {
     await fs.writeFile(jsonOutPath, jsonOutput, 'utf8');
   }

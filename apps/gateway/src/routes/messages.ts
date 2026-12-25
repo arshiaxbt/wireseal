@@ -9,6 +9,8 @@ import {
   resolveModelOrAlias,
   sha256Hex,
   WIRESEAL_HEADERS,
+  type WiresealErrorCode,
+  type WiresealErrorContext,
 } from '@wireseal/shared';
 import { Hono } from 'hono';
 import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
@@ -35,6 +37,7 @@ import {
   resolveEdgeCacheDecision,
   writeEdgeResponseCache,
 } from '../lib/edge-cache.js';
+import { recordLiveTelemetryFailure } from '../lib/live-telemetry.js';
 import {
   acquireQuotaLease,
   buildRateLimitHeadersFromInfo,
@@ -196,6 +199,16 @@ export const messagesRoute = new Hono<AppEnv>()
       },
     });
     if (!countQuota.allowed) {
+      const countQuotaCtx: WiresealErrorContext = {
+        code: countQuota.reason as WiresealErrorCode,
+        limitType:
+          countQuota.reason === 'user_rpm_exceeded'
+            ? 'rpm'
+            : countQuota.reason === 'user_rpd_exceeded' || countQuota.reason === 'global_rpd_exceeded'
+              ? 'rpd'
+              : 'tpd',
+        suggestedModifiers: [':never-stop'],
+      };
       return anthropicErrorResponse(
         429,
         'rate_limit_error',
@@ -203,6 +216,7 @@ export const messagesRoute = new Hono<AppEnv>()
         countQuota.retryAfterSeconds,
         countQuota.reason,
         buildRateLimitHeadersFromInfo(countQuota.rateLimit),
+        { wireseal: countQuotaCtx },
       );
     }
     safeWaitUntil(
@@ -505,6 +519,16 @@ export const messagesRoute = new Hono<AppEnv>()
           },
         });
         if (!hitQuota.allowed) {
+          const hitQuotaCtx: WiresealErrorContext = {
+            code: hitQuota.reason as WiresealErrorCode,
+            limitType:
+              hitQuota.reason === 'user_rpm_exceeded'
+                ? 'rpm'
+                : hitQuota.reason === 'user_rpd_exceeded' || hitQuota.reason === 'global_rpd_exceeded'
+                  ? 'rpd'
+                  : 'tpd',
+            suggestedModifiers: [':never-stop'],
+          };
           return anthropicErrorResponse(
             429,
             'rate_limit_error',
@@ -512,6 +536,7 @@ export const messagesRoute = new Hono<AppEnv>()
             hitQuota.retryAfterSeconds,
             hitQuota.reason,
             buildRateLimitHeadersFromInfo(hitQuota.rateLimit),
+            { wireseal: hitQuotaCtx },
           );
         }
 
@@ -718,7 +743,13 @@ export const messagesRoute = new Hono<AppEnv>()
           err.message,
           err.retryAfterSeconds,
           err.code,
-          err.rateLimit ? buildRateLimitHeadersFromInfo(err.rateLimit) : undefined,
+          err.rateLimit
+            ? {
+                ...buildRateLimitHeadersFromInfo(err.rateLimit),
+                ...(err.status === 429 ? { 'RateLimit-Remaining': '0' } : {}),
+              }
+            : undefined,
+          err.wireseal ? { wireseal: err.wireseal } : undefined,
         );
       }
       throw err;
@@ -767,22 +798,44 @@ export const messagesRoute = new Hono<AppEnv>()
         return anthropicErrorResponse(403, 'permission_error', err.message, null, err.code);
       }
       if (err instanceof UpstreamHttpError) {
+        const rlHeaders = plan.quotaLease?.rateLimit
+          ? {
+              ...buildRateLimitHeadersFromInfo(plan.quotaLease.rateLimit),
+              ...(err.status === 429 ? { 'RateLimit-Remaining': '0' } : {}),
+              ...(err.retryAfterSeconds
+                ? { 'RateLimit-Reset': String(Math.max(1, Math.ceil(err.retryAfterSeconds))) }
+                : {}),
+            }
+          : undefined;
         return anthropicErrorResponse(
           err.status,
           mapStatusToAnthropicErrorType(err.status),
           err.message,
           err.retryAfterSeconds,
           err.code,
+          rlHeaders,
+          err.wireseal ? { wireseal: err.wireseal } : undefined,
         );
       }
       if (err instanceof RouteResolutionError) {
+        const effectiveRateLimit = err.rateLimit ?? plan.quotaLease?.rateLimit;
+        const rlHeaders = effectiveRateLimit
+          ? {
+              ...buildRateLimitHeadersFromInfo(effectiveRateLimit),
+              ...(err.status === 429 ? { 'RateLimit-Remaining': '0' } : {}),
+              ...(err.retryAfterSeconds
+                ? { 'RateLimit-Reset': String(Math.max(1, Math.ceil(err.retryAfterSeconds))) }
+                : {}),
+            }
+          : undefined;
         return anthropicErrorResponse(
           err.status,
           mapStatusToAnthropicErrorType(err.status),
           err.message,
           err.retryAfterSeconds,
           err.code,
-          err.rateLimit ? buildRateLimitHeadersFromInfo(err.rateLimit) : undefined,
+          rlHeaders,
+          err.wireseal ? { wireseal: err.wireseal } : undefined,
         );
       }
       throw err;
@@ -1087,6 +1140,12 @@ export const messagesRoute = new Hono<AppEnv>()
       upstreamModelRequested: upstreamStream.upstreamModelRequested,
       canonicalModelId: routed.servedModelId,
       rawModelOverridePromise: upstreamStream.rawModelPromise,
+      errorContext: {
+        provider: routed.candidate.route.provider,
+        ...(plan.requiredProviders ? { requiredProviders: plan.requiredProviders } : {}),
+        ...(plan.connectedProviders ? { connectedProviders: plan.connectedProviders } : {}),
+        nowMs: runtime.now,
+      },
     });
 
     const unmaskedOpenAiStream = createUnmaskingOpenAiSseStream(
@@ -1108,6 +1167,36 @@ export const messagesRoute = new Hono<AppEnv>()
       willPersistReceipt: Boolean(shouldPersist && receiptStore),
       signFinalReceipt: async (streamTelemetry) => {
         const egress = await safeEgress.reportPromise;
+
+        if (egress.silentSwapDetected) {
+          await (
+            recordLiveTelemetryFailure(c.env, {
+              provider: routed.candidate.route.provider,
+              modelId: routed.servedModelId,
+              status: 502,
+              silentSwap: true,
+              errorCode: 'silent_swap',
+              errorMessage: `Requested ${upstreamStream.upstreamModelRequested}, returned ${egress.upstreamModelReturned ?? 'unknown'}`,
+              nowMs: runtime.now(),
+            }) ?? Promise.resolve()
+          ).catch(() => {});
+        } else if (
+          egress.midStreamErrorStatus &&
+          (egress.midStreamErrorStatus === 402 ||
+            egress.midStreamErrorStatus === 429 ||
+            egress.midStreamErrorStatus >= 500)
+        ) {
+          await (
+            recordLiveTelemetryFailure(c.env, {
+              provider: routed.candidate.route.provider,
+              modelId: routed.servedModelId,
+              status: egress.midStreamErrorStatus,
+              errorCode: egress.midStreamErrorCode,
+              errorMessage: egress.midStreamErrorMessage,
+              nowMs: runtime.now(),
+            }) ?? Promise.resolve()
+          ).catch(() => {});
+        }
         return createSignedWiresealReceipt({
           env: c.env,
           receiptId,
@@ -1217,6 +1306,36 @@ export const messagesRoute = new Hono<AppEnv>()
         }
 
         const egress = await safeEgress.reportPromise;
+
+        if (egress.silentSwapDetected) {
+          await (
+            recordLiveTelemetryFailure(c.env, {
+              provider: routed.candidate.route.provider,
+              modelId: routed.servedModelId,
+              status: 502,
+              silentSwap: true,
+              errorCode: 'silent_swap',
+              errorMessage: `Requested ${upstreamStream.upstreamModelRequested}, returned ${egress.upstreamModelReturned ?? 'unknown'}`,
+              nowMs: runtime.now(),
+            }) ?? Promise.resolve()
+          ).catch(() => {});
+        } else if (
+          egress.midStreamErrorStatus &&
+          (egress.midStreamErrorStatus === 402 ||
+            egress.midStreamErrorStatus === 429 ||
+            egress.midStreamErrorStatus >= 500)
+        ) {
+          await (
+            recordLiveTelemetryFailure(c.env, {
+              provider: routed.candidate.route.provider,
+              modelId: routed.servedModelId,
+              status: egress.midStreamErrorStatus,
+              errorCode: egress.midStreamErrorCode,
+              errorMessage: egress.midStreamErrorMessage,
+              nowMs: runtime.now(),
+            }) ?? Promise.resolve()
+          ).catch(() => {});
+        }
 
         const signedReceipt =
           telemetry.signedReceipt ??

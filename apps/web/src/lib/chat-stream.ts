@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
+import {
+  WIRESEAL_HEADERS,
+  type WiresealErrorContext,
+} from '@wireseal/shared/header-constants';
 import type { ChatTurnReceiptMeta, WebCitation } from './chat-db';
+
+export type { WiresealErrorContext };
 
 export const HEADER_WIRESEAL_WEB_CITATIONS = 'X-Wireseal-Web-Citations';
 
@@ -348,6 +353,14 @@ export interface ParsedSseEvent {
   readonly promptTokens?: number;
   readonly completionTokens?: number;
   readonly errorMessage?: string;
+  readonly errorContext?: WiresealErrorContext;
+}
+
+function parseWiresealErrorContext(raw: unknown): WiresealErrorContext | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.code !== 'string' || !obj.code) return undefined;
+  return obj as unknown as WiresealErrorContext;
 }
 
 /**
@@ -370,12 +383,24 @@ export function parseChatSseLine(rawLine: string): ParsedSseEvent {
     // Also handle bare JSON error envelopes emitted mid-stream without `data:` prefix
     if (line.startsWith('{') && line.includes('"error"')) {
       try {
-        const parsed = JSON.parse(line) as { error?: { message?: string } | string };
+        const parsed = JSON.parse(line) as {
+          error?: { message?: string; wireseal?: unknown } | string;
+        };
         const msg =
           typeof parsed.error === 'string'
             ? parsed.error
             : parsed.error?.message;
-        if (msg) return { kind: 'error', errorMessage: msg };
+        const errorContext =
+          typeof parsed.error === 'object' && parsed.error !== null
+            ? parseWiresealErrorContext(parsed.error.wireseal)
+            : undefined;
+        if (msg) {
+          return {
+            kind: 'error',
+            errorMessage: msg,
+            ...(errorContext ? { errorContext } : {}),
+          };
+        }
       } catch {
         // Ignore malformed non-SSE lines
       }
@@ -394,7 +419,7 @@ export function parseChatSseLine(rawLine: string): ParsedSseEvent {
     return { kind: 'ignore' };
   }
 
-  // Mid-stream OpenAI/Gateway error envelope: `data: {"error": {"message": "..."}}`
+  // Mid-stream OpenAI/Gateway error envelope: `data: {"error": {"message": "...", "wireseal": ...}}`
   if (parsed.error) {
     const errObj = parsed.error;
     const errorMessage =
@@ -405,7 +430,15 @@ export function parseChatSseLine(rawLine: string): ParsedSseEvent {
             typeof (errObj as { message?: unknown }).message === 'string'
           ? (errObj as { message: string }).message
           : 'Stream interrupted by upstream error.';
-    return { kind: 'error', errorMessage };
+    const errorContext =
+      typeof errObj === 'object' && errObj !== null
+        ? parseWiresealErrorContext((errObj as { wireseal?: unknown }).wireseal)
+        : undefined;
+    return {
+      kind: 'error',
+      errorMessage,
+      ...(errorContext ? { errorContext } : {}),
+    };
   }
 
   const choices = Array.isArray(parsed.choices)
@@ -486,24 +519,49 @@ export interface StreamChatResult {
   readonly meta: ChatTurnReceiptMeta;
   readonly thinkingDurationMs?: number;
   readonly error?: string;
+  readonly errorContext?: WiresealErrorContext;
+  readonly httpStatus?: number;
 }
 
-function extractGatewayErrorMessage(rawText: string, status: number): string {
+export function extractGatewayErrorDetails(
+  rawText: string,
+  status: number,
+): { readonly message: string; readonly context?: WiresealErrorContext } {
   try {
     const parsed = JSON.parse(rawText) as {
-      error?: { message?: string; code?: string } | string;
+      error?: { message?: string; code?: string; wireseal?: unknown } | string;
       message?: string;
     };
-    if (typeof parsed.error === 'string' && parsed.error.trim()) return parsed.error.trim();
-    if (parsed.error && typeof parsed.error === 'object' && typeof parsed.error.message === 'string') {
-      return parsed.error.message.trim();
+    if (typeof parsed.error === 'string' && parsed.error.trim()) {
+      return { message: parsed.error.trim() };
     }
-    if (typeof parsed.message === 'string' && parsed.message.trim()) return parsed.message.trim();
+    if (parsed.error && typeof parsed.error === 'object') {
+      const context = parseWiresealErrorContext(parsed.error.wireseal);
+      if (typeof parsed.error.message === 'string' && parsed.error.message.trim()) {
+        return {
+          message: parsed.error.message.trim(),
+          ...(context ? { context } : {}),
+        };
+      }
+      if (context) {
+        return {
+          message: `Gateway returned HTTP ${status}.`,
+          context,
+        };
+      }
+    }
+    if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      return { message: parsed.message.trim() };
+    }
   } catch {
     // Plain text fallback
   }
   const snippet = rawText.trim().slice(0, 240);
-  return snippet || `Gateway returned HTTP ${status}.`;
+  return { message: snippet || `Gateway returned HTTP ${status}.` };
+}
+
+export function extractGatewayErrorMessage(rawText: string, status: number): string {
+  return extractGatewayErrorDetails(rawText, status).message;
 }
 
 /**
@@ -536,7 +594,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    const errorMessage = extractGatewayErrorMessage(errText, res.status);
+    const details = extractGatewayErrorDetails(errText, res.status);
     return {
       content: '',
       reasoning: '',
@@ -545,7 +603,9 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
         ...meta,
         latencyMs: Math.max(1, Math.round(performance.now() - startedAt)),
       },
-      error: errorMessage,
+      error: details.message,
+      ...(details.context ? { errorContext: details.context } : {}),
+      httpStatus: res.status,
     };
   }
 
@@ -561,6 +621,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
   let promptTokens: number | null = null;
   let completionTokens: number | null = null;
   let streamError: string | undefined;
+  let streamErrorContext: WiresealErrorContext | undefined;
 
   const recordTokenDelta = (contentPiece: string, reasoningPiece: string) => {
     const now = performance.now();
@@ -597,6 +658,11 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
           typeof json.error === 'string'
             ? json.error
             : json.error.message ?? 'Upstream returned an error.';
+        if (typeof json.error === 'object' && json.error !== null) {
+          streamErrorContext = parseWiresealErrorContext(
+            (json.error as { wireseal?: unknown }).wireseal,
+          );
+        }
       } else {
         const msg = json.choices?.[0]?.message;
         const explicitReasoning = msg?.reasoning_content ?? msg?.reasoning ?? '';
@@ -631,6 +697,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
         ? { thinkingDurationMs: Math.max(100, Math.round((thinkingEndedAt ?? performance.now()) - thinkingStartedAt)) }
         : {}),
       ...(streamError ? { error: streamError } : {}),
+      ...(streamErrorContext ? { errorContext: streamErrorContext } : {}),
     };
   }
 
@@ -667,6 +734,9 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
       options.onReceiptTrailer?.(evt.trailer);
     } else if (evt.kind === 'error' && evt.errorMessage) {
       streamError = evt.errorMessage;
+      if (evt.errorContext) {
+        streamErrorContext = evt.errorContext;
+      }
     }
   };
 
@@ -719,6 +789,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
         }
       : {}),
     ...(streamError ? { error: streamError } : {}),
+    ...(streamErrorContext ? { errorContext: streamErrorContext } : {}),
   };
 }
 
@@ -820,6 +891,7 @@ export async function runWiresealOcr(options: {
   readonly text: string;
   readonly meta: ChatTurnReceiptMeta;
   readonly error?: string;
+  readonly errorContext?: WiresealErrorContext;
 }> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const apiBase = options.apiBaseUrl.replace(/\/+$/, '');
@@ -849,7 +921,13 @@ export async function runWiresealOcr(options: {
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    return { text: '', meta, error: extractGatewayErrorMessage(errText, res.status) };
+    const details = extractGatewayErrorDetails(errText, res.status);
+    return {
+      text: '',
+      meta,
+      error: details.message,
+      ...(details.context ? { errorContext: details.context } : {}),
+    };
   }
 
   let json: unknown = null;
@@ -881,6 +959,7 @@ export async function generateWiresealImage(options: {
   readonly revisedPrompt?: string;
   readonly meta: ChatTurnReceiptMeta;
   readonly error?: string;
+  readonly errorContext?: WiresealErrorContext;
 }> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const apiBase = options.apiBaseUrl.replace(/\/+$/, '');
@@ -911,11 +990,13 @@ export async function generateWiresealImage(options: {
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
+    const details = extractGatewayErrorDetails(errText, res.status);
     return {
       blob: null,
       mimeType: 'image/png',
       meta,
-      error: extractGatewayErrorMessage(errText, res.status),
+      error: details.message,
+      ...(details.context ? { errorContext: details.context } : {}),
     };
   }
 

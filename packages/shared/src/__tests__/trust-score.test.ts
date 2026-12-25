@@ -5,6 +5,7 @@ import {
   createEmptyPassiveModelMetrics,
   HourlyMetricBucketSchema,
   IncidentRecordSchema,
+  ModelHealthSnapshotV1Schema,
   ModelStatusRecordSchema,
   PassiveModelMetricsSchema,
   QuantizationSummarySchema,
@@ -220,5 +221,44 @@ describe('Deterministic Wireseal Trust Score formula', () => {
         hourly24h: tooManyBuckets,
       }),
     ).toThrow();
+  });
+
+  it('validates ModelHealthSnapshotV1Schema for continuous route-first hysteresis health tracking', () => {
+    const snapshot = ModelHealthSnapshotV1Schema.parse({
+      version: 1,
+      updatedAt: '2026-12-25T09:00:00.000Z',
+      probesExecuted: 6,
+      models: {
+        'nvidia/nemotron-3.5-lightning:free': {
+          modelId: 'nvidia/nemotron-3.5-lightning:free',
+          state: 'healthy',
+          healthyRoutes: 7,
+          totalRoutes: 8,
+          consecutivePasses: 3,
+          consecutiveFailures: 0,
+          lastCheckedAt: '2026-12-25T09:00:00.000Z',
+          routes: {
+            'blockrun:nvidia/nemotron-3.5-lightning': {
+              routeKey: 'blockrun:nvidia/nemotron-3.5-lightning',
+              state: 'pruned',
+              consecutivePasses: 0,
+              consecutiveFailures: 2,
+              lastCheckedAt: '2026-12-25T09:00:00.000Z',
+              lastErrorCode: 'silent_swap',
+              lastErrorMessage: 'Upstream swapped model to nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+              lastLatencyMs: 620,
+              checkSource: 'synthetic-zero-signup',
+            },
+          },
+        },
+      },
+    });
+    expect(snapshot.version).toBe(1);
+    expect(snapshot.models['nvidia/nemotron-3.5-lightning:free']?.state).toBe('healthy');
+    expect(
+      snapshot.models['nvidia/nemotron-3.5-lightning:free']?.routes[
+        'blockrun:nvidia/nemotron-3.5-lightning'
+      ]?.state,
+    ).toBe('pruned');
   });
 });

@@ -2,6 +2,7 @@
 import {
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type ModelCategory,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
@@ -22,10 +23,7 @@ export type SortDir = 'asc' | 'desc';
 
 export const VALID_UPSTREAM_PROVIDER_SET: ReadonlySet<string> = new Set<string>(UPSTREAM_PROVIDER_IDS);
 
-export const ZERO_SIGNUP_PROVIDERS: ReadonlySet<UpstreamProviderId> = new Set<UpstreamProviderId>([
-  'aihorde',
-  'blockrun',
-]);
+export const ZERO_SIGNUP_PROVIDERS: ReadonlySet<UpstreamProviderId> = ZERO_SIGNUP_CLOUD_PROVIDER_SET;
 
 export const ONE_CLICK_OAUTH_PROVIDERS: ReadonlySet<UpstreamProviderId> = new Set<UpstreamProviderId>([
   'openrouter',
@@ -180,7 +178,7 @@ export const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     myAccessTab: 'My Access',
     unlockedBadge: 'Unlocked',
     filterNoSignup: 'No Signup',
-    filterNoSignupTitle: 'Zero-signup remote cloud pools (AI Horde, BlockRun)',
+    filterNoSignupTitle: 'Zero-signup remote cloud pools (AI Horde, BlockRun, Kilo Gateway)',
     filterOAuth: '1-Click OAuth',
     filterOAuthTitle:
       '1-Click OAuth providers (OpenRouter, Kilo, BazaarLink, OrcaRouter, Cloudflare Workers AI, Kado)',
@@ -209,7 +207,7 @@ export const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     myAccessTab: 'دسترسی من',
     unlockedBadge: 'فعال',
     filterNoSignup: 'بدون ثبت‌نام',
-    filterNoSignupTitle: 'استخرهای ابری بدون ثبت‌نام (AI Horde، BlockRun)',
+    filterNoSignupTitle: 'استخرهای ابری بدون ثبت‌نام (AI Horde، BlockRun، Kilo Gateway)',
     filterOAuth: 'اتصال یک‌کلیکی',
     filterOAuthTitle:
       'اتصال یک‌کلیکی OAuth (OpenRouter، Kilo، BazaarLink، OrcaRouter، Cloudflare Workers AI، Kado)',
@@ -239,7 +237,7 @@ export const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     myAccessTab: '我的可用',
     unlockedBadge: '已解锁',
     filterNoSignup: '免注册',
-    filterNoSignupTitle: '免注册远程云池（AI Horde、BlockRun）',
+    filterNoSignupTitle: '免注册远程云池（AI Horde、BlockRun、Kilo Gateway）',
     filterOAuth: '一键 OAuth',
     filterOAuthTitle:
       '一键 OAuth 服务商（OpenRouter、Kilo、BazaarLink、OrcaRouter、Cloudflare Workers AI、Kado）',
@@ -269,7 +267,7 @@ export const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
     myAccessTab: 'Mi Acceso',
     unlockedBadge: 'Disponible',
     filterNoSignup: 'Sin Registro',
-    filterNoSignupTitle: 'Pools remotos sin registro (AI Horde, BlockRun)',
+    filterNoSignupTitle: 'Pools remotos sin registro (AI Horde, BlockRun, Kilo Gateway)',
     filterOAuth: 'OAuth 1-Clic',
     filterOAuthTitle:
       'Proveedores OAuth 1-Clic (OpenRouter, Kilo, BazaarLink, OrcaRouter, Cloudflare Workers AI, Kado)',

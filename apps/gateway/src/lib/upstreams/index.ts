@@ -69,6 +69,8 @@ const OPENAI_COMPAT_BASE_URL_ENV_KEYS: Readonly<
   malibu: 'MALIBU_BASE_URL',
   synap402: 'SYNAP402_BASE_URL',
   moondream: 'MOONDREAM_BASE_URL',
+  inpherio: 'INPHERIO_BASE_URL',
+  siliconflow: 'SILICONFLOW_BASE_URL',
 };
 
 function isOpenAiCompatProvider(provider: string): provider is OpenAiCompatProviderId {
@@ -93,10 +95,11 @@ export async function dispatchToUpstream(
   } = options;
 
   const userKey = apiKey?.trim();
-  const isBlockRunKeyless =
-    route.provider === 'blockrun' && (!userKey || userKey.toLowerCase() === 'keyless');
+  const isZeroSignupKeyless =
+    (route.provider === 'blockrun' || route.provider === 'kilo-gateway') &&
+    (!userKey || userKey.toLowerCase() === 'keyless');
 
-  if (!userKey && !isBlockRunKeyless) {
+  if (!userKey && !isZeroSignupKeyless) {
     throw new UpstreamHttpError({
       status: 401,
       message: `Provider "${route.provider}" requires a user-owned OAuth PKCE or BYOK credential.`,

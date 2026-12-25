@@ -82,7 +82,7 @@ export default function TermsPage() {
           </p>
           <ul className="max-w-[68ch] list-disc space-y-1.5 ps-5 text-xs leading-relaxed text-secondary-foreground">
             <li><strong className="font-medium text-foreground">1-Click OAuth</strong> (OpenRouter, Kilo, BazaarLink, OrcaRouter, Cloudflare, Kado): subject to each provider&apos;s recurring free-tier quotas.</li>
-            <li><strong className="font-medium text-foreground">Zero-Signup Remote Pools</strong> (AI Horde, BlockRun): non-ZDR volunteer/community GPUs; do not send private PII (auto-blocked under <code className="font-mono text-foreground">:zdr</code>).</li>
+            <li><strong className="font-medium text-foreground">Zero-Signup Remote Pools</strong> (AI Horde, BlockRun, Kilo Gateway): non-ZDR volunteer/community GPUs; do not send private PII (auto-blocked under <code className="font-mono text-foreground">:zdr</code>).</li>
             <li><strong className="font-medium text-foreground">Non-ZDR &amp; Ad/Data-Funded Pools</strong> (CoArena, Kado, TokenHarbor, Zro, Kitani, etc.): require explicit opt-in and are strictly excluded under <code className="font-mono text-foreground">:zdr</code>.</li>
             <li><strong className="font-medium text-foreground">Non-Commercial &amp; Regional Tiers</strong> (NVIDIA NIM, Cohere, ElevenLabs, Cartesia, Fish Audio, AMD ROCm, ModelScope, Google AI Studio, Harvard): subject to non-commercial or regional eligibility rules.</li>
             <li><strong className="font-medium text-foreground">ZDR Cloud Pools</strong> (Groq, Cloudflare, Vaaya, CLōD, Nous, Munito, TokenRouter, Merkium, Synap402, Moondream): zero-training free tiers under published hard-stop limits.</li>

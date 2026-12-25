@@ -70,6 +70,8 @@ export const SUPPORTED_DIFF_PROVIDERS = [
   'malibu',
   'synap402',
   'moondream',
+  'inpherio',
+  'siliconflow',
   'openai',
   'deepseek',
 ] as const;
@@ -261,6 +263,10 @@ function getOfficialEndpoint(
       return 'https://synap402.com/v1/chat/completions';
     case 'moondream':
       return 'https://api.moondream.ai/v1/chat/completions';
+    case 'inpherio':
+      return 'https://inpherio.co.uk/v1/chat/completions';
+    case 'siliconflow':
+      return 'https://api.siliconflow.cn/v1/chat/completions';
     case 'openai':
       return 'https://api.openai.com/v1/chat/completions';
     case 'deepseek':
@@ -436,6 +442,8 @@ async function callOfficialUpstream(
     headers['Client-Agent'] = 'wireseal:1.0:https://wireseal.dev';
   } else if (provider === 'kado') {
     headers['x-kado-web-search'] = 'off';
+  } else if (provider === 'inpherio') {
+    headers['X-Inpherio-Free-Only'] = '1';
   }
 
   const startedAt = performance.now();

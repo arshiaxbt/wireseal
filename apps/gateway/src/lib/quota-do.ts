@@ -14,8 +14,8 @@ export interface ProviderRateWindowDefault {
 }
 
 /**
- * Per-provider conservative rate/window defaults across all 37 recurring `$0.00` LLM/Multi providers
- * (derived from live-verified V4.1 zero-card free tiers).
+ * Per-provider conservative rate/window defaults across all 39 recurring `$0.00` LLM/Multi providers
+ * (derived from live-verified V4.1+ zero-card free tiers).
  */
 export const PROVIDER_RATE_WINDOW_DEFAULTS: Readonly<
   Record<LlmUpstreamProviderId, ProviderRateWindowDefault>
@@ -57,6 +57,8 @@ export const PROVIDER_RATE_WINDOW_DEFAULTS: Readonly<
   malibu: { rpm: 20, rpd: 250, defaultCooldownSeconds: 45 },
   synap402: { rpm: 10, rpd: 30, defaultCooldownSeconds: 45 },
   moondream: { rpm: 60, rpd: 150, defaultCooldownSeconds: 30 },
+  inpherio: { rpm: 10, rpd: 25, defaultCooldownSeconds: 60 },
+  siliconflow: { rpm: 20, rpd: 200, defaultCooldownSeconds: 60 },
 };
 
 export const DEFAULT_LEASE_TTL_MS = 60_000;

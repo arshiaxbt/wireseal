@@ -24,6 +24,7 @@ export async function GET(request: Request) {
     headers: {
       'Content-Type': 'application/json',
       'Cache-Control': 'public, max-age=3600',
+      'X-Robots-Tag': 'noindex, follow',
     },
   });
 }

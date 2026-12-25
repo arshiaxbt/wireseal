@@ -269,7 +269,7 @@ export const EN_KEYS_UI: KeysUiStrings = {
   backupKey: '+ Backup key',
   oauthSectionSub: '1-click PKCE sign-in',
   remoteCloudTitle: 'Zero-Signup Remote Cloud Pools',
-  remoteCloudSubtitle: 'Remote GPUs · No signup · Non-ZDR',
+  remoteCloudSubtitle: 'Enabled by default · No signup · Non-ZDR (auto-blocked on :zdr)',
   enableRemotePool: 'Enable Free Remote Pool',
   enablingRemotePool: 'Enabling...',
   enabledBadge: 'Enabled',

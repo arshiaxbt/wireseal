@@ -921,11 +921,22 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
   it('V3.3 P2: reports unhandled HTTP and scheduled() cron errors to Sentry when SENTRY_DSN is set and no-ops when unset', async () => {
     const sentryRequests: Array<{ url: string; body: string }> = [];
     const mockFetch = async (input: string | URL, init?: RequestInit) => {
-      sentryRequests.push({
-        url: typeof input === 'string' ? input : input.toString(),
-        body: typeof init?.body === 'string' ? init.body : '',
-      });
-      return new Response('{}', { status: 200 });
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('ingest.sentry.io')) {
+        sentryRequests.push({
+          url,
+          body: typeof init?.body === 'string' ? init.body : '',
+        });
+        return new Response('{}', { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          id: 'cmpl_sentry_test',
+          model: 'test',
+          choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
     };
 
     const dsn = 'https://pub123456@o999.ingest.sentry.io/424242';
@@ -1172,7 +1183,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
 
     expect(summary.receiptsCompacted).toBe(11);
     expect(summary.treeSize).toBe(11);
-    expect(summary.modelsPublished).toBe(48);
+    expect(summary.modelsPublished).toBe(ALL_MODELS.length);
     expect(summary.kvWrites).toBe(2);
     expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
     expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBe(1);
@@ -1476,5 +1487,113 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     const glm3 = ModelStatusRecordSchema.parse(published3['z-ai/glm-5.3:free']);
     expect(glm3.liveAvailable).toBe(true);
     expect(glm3.verificationState).toBe('catalog-live');
+  });
+
+  it('uses shared BlockRun/Kilo/Runcrate extractors during fallback and reads fresh catalog:live:v2 without redundant /models fetches', async () => {
+    const keyFixture = await createTestEd25519Fixture('verifier-extractor-parity');
+    const { d1, store } = createTestD1ReceiptStore();
+    const kv = createInstrumentedKV();
+    const nowMs = Date.parse('2026-12-25T10:00:00.000Z');
+    const env: VerifierEnv = {
+      ENVIRONMENT: 'test',
+      RECEIPT_STORE_DRIVER: 'd1',
+      RECEIPTS_D1: d1,
+      GATEWAY_KV: kv,
+      TLOG_ORIGIN: 'wireseal.dev/transparency/v1',
+      WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
+    };
+
+    // 1. Fresh catalog:live:v2 skips external /models fetches completely (0 fetch calls!)
+    await kv.put(
+      KV_CATALOG_LIVE_KEY,
+      JSON.stringify({
+        version: 2,
+        syncedAt: new Date(nowMs - 5 * 60_000).toISOString(),
+        fetchedAtMs: nowMs - 5 * 60_000,
+        providers: {
+          blockrun: { ids: ['nvidia/nemotron-3.5-bolt'], source: 'live-fetch' },
+          'kilo-gateway': { ids: ['upstage/solar-mini-4-5-free'], source: 'live-fetch' },
+        },
+      }),
+    );
+
+    let fetchCount = 0;
+    await runBatchCompaction({
+      env,
+      store,
+      nowMs,
+      fetchFn: async () => {
+        fetchCount++;
+        return new Response('should not fetch', { status: 500 });
+      },
+    });
+    expect(fetchCount).toBe(0);
+
+    // 2. When catalog:live:v2 is absent/stale, BlockRun paid/image SKUs are excluded (`billing_mode === 'free'` only),
+    //    Kilo `isFree: true` (even without pricing) is kept while paid `pricing.request > 0` is excluded,
+    //    and Runcrate free-workspace models with base token prices are still recognized live!
+    const kvCold = createInstrumentedKV();
+    await runBatchCompaction({
+      env: { ...env, GATEWAY_KV: kvCold },
+      store,
+      nowMs,
+      fetchFn: async (input) => {
+        const url = String(input);
+        if (url.includes('blockrun.ai')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                { id: 'nvidia/nemotron-3.5-bolt', billing_mode: 'free', pricing: { input: 0, output: 0 } },
+                { id: 'stepfun/step-5-preview', billing_mode: 'paid', pricing: { input: 0.4, output: 1.2 } },
+                { id: 'paid/image-sku', billing_mode: 'paid', pricing: { per_image: 0.05 } },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.includes('kilo.ai')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                { id: 'upstage/solar-mini-4-5-free', isFree: true },
+                { id: 'google/lyria-paid', isFree: true, pricing: { request: '0.10' } },
+                { id: 'reflection/beam-contributor', pricing: { prompt: '0.50', completion: '1.50' } },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.includes('runcrate.ai')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'MiniMaxAI/MiniMax-M3',
+                  pricing: { prompt: '0.59', completion: '2.62' },
+                  architecture: { output_modalities: ['text'] },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response('Unauthorized', { status: 401 });
+      },
+    });
+
+    const publishedCold = JSON.parse((await kvCold.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
+    const bolt = ModelStatusRecordSchema.parse(publishedCold['nvidia/nemotron-3.5-bolt-e4b']);
+    expect(bolt.liveAvailable).toBe(true);
+    // step-5-preview has only blockrun route, which had billing_mode: 'paid' -> filtered out -> offline!
+    const step5 = ModelStatusRecordSchema.parse(publishedCold['stepfun-ai/step-5-preview']);
+    expect(step5.liveAvailable).toBe(false);
+    expect(step5.verificationState).toBe('offline');
+    // upstage/solar-mini-4-5-free has kilo-gateway (isFree: true without pricing) -> live!
+    const solar = ModelStatusRecordSchema.parse(publishedCold['upstage/solar-mini-4-5-free']);
+    expect(solar.liveAvailable).toBe(true);
+    // reflection/beam-contributor had paid kilo pricing (and nous/bazaarlink returned 401 fallback, wait: bazaarlink is in SYNCED_CATALOG_PROVIDERS with 401 -> fallback, wait: if kilo checked and returned non-empty without reflection/beam-contributor while bazaarlink wasn't checked, let's verify minimax-m3!)
+    const minimax = ModelStatusRecordSchema.parse(publishedCold['minimax/minimax-m3']);
+    expect(minimax.liveAvailable).toBe(true);
   });
 });

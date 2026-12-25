@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { UpstreamProviderId } from './models.js';
+
 /**
  * Pure zero-Zod canonical Wireseal HTTP headers.
  * Safe for client bundles without pulling in Zod schemas.
@@ -116,3 +118,43 @@ export const HEADER_WIRESEAL_PROVIDER_ORDER = WIRESEAL_HEADERS.PROVIDER_ORDER;
 export const HEADER_WIRESEAL_PROVIDER_IGNORE = WIRESEAL_HEADERS.PROVIDER_IGNORE;
 export const HEADER_WIRESEAL_PROVIDER_ONLY = WIRESEAL_HEADERS.PROVIDER_ONLY;
 export const HEADER_WIRESEAL_SORT = WIRESEAL_HEADERS.SORT;
+
+export type WiresealErrorCode =
+  | 'user_credential_required'
+  | 'provider_cooldown_exhausted'
+  | 'upstream_rate_limited'
+  | 'upstream_balance_exhausted'
+  | 'model_offline'
+  | 'zdr_route_unavailable'
+  | 'provider_routing_no_match'
+  | 'user_rpm_exceeded'
+  | 'user_rpd_exceeded'
+  | 'user_tpd_exceeded'
+  | 'global_rpd_exceeded'
+  | 'global_tpd_exceeded';
+
+export type WiresealErrorLimitType =
+  | 'rpm'
+  | 'rpd'
+  | 'tpd'
+  | 'balance_exhausted'
+  | 'cooldown'
+  | 'credential_required'
+  | 'model_offline';
+
+export interface WiresealExhaustedProviderInfo {
+  readonly provider: UpstreamProviderId;
+  readonly reason: string;
+  readonly retryAfterSeconds: number;
+  readonly cooldownUntilMs: number;
+}
+
+export interface WiresealErrorContext {
+  readonly code: WiresealErrorCode;
+  readonly limitType?: WiresealErrorLimitType;
+  readonly requiredProviders?: readonly UpstreamProviderId[];
+  readonly connectedProviders?: readonly UpstreamProviderId[];
+  readonly exhaustedProviders?: readonly WiresealExhaustedProviderInfo[];
+  readonly supportsOAuth?: boolean;
+  readonly suggestedModifiers?: readonly string[];
+}

@@ -45,6 +45,8 @@ import {
   PROVIDER_LIST,
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
+  ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type ProviderMetadata,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
@@ -249,13 +251,14 @@ const ENV_GATED_OAUTH_CARDS: readonly OAuthCardDef[] = [
 ];
 
 interface ZeroSignupCloudPoolDef {
-  readonly providerId: 'aihorde' | 'blockrun';
+  readonly providerId: (typeof ZERO_SIGNUP_CLOUD_PROVIDER_IDS)[number];
   readonly defaultSecret: string;
   readonly defaultLabel: string;
   readonly subtitle: string;
   readonly specs: string;
   readonly supportsPersonalKey: boolean;
   readonly personalKeyPlaceholder: string;
+  readonly oauthStartPath?: string;
 }
 
 const ZERO_SIGNUP_REMOTE_POOLS: readonly ZeroSignupCloudPoolDef[] = [
@@ -263,7 +266,7 @@ const ZERO_SIGNUP_REMOTE_POOLS: readonly ZeroSignupCloudPoolDef[] = [
     providerId: 'aihorde',
     defaultSecret: '0000000000',
     defaultLabel: 'Remote Volunteer GPUs · 0000000000',
-    subtitle: 'Haidra remote GPUs · 90 RPM',
+    subtitle: 'Haidra remote GPUs · 90 RPM · Enabled by default',
     specs: '90 RPM · Anonymous 0000000000',
     supportsPersonalKey: true,
     personalKeyPlaceholder: 'Optional personal AI Horde API key',
@@ -272,10 +275,20 @@ const ZERO_SIGNUP_REMOTE_POOLS: readonly ZeroSignupCloudPoolDef[] = [
     providerId: 'blockrun',
     defaultSecret: 'keyless',
     defaultLabel: 'HF0/NVIDIA Remote Pool · keyless',
-    subtitle: 'HF0/NVIDIA pool · 9 free models',
+    subtitle: 'HF0/NVIDIA pool · 9 free models · Enabled by default',
     specs: '10 RPM · 100 RPH · Keyless',
     supportsPersonalKey: false,
     personalKeyPlaceholder: 'Optional BlockRun API key',
+  },
+  {
+    providerId: 'kilo-gateway',
+    defaultSecret: 'keyless',
+    defaultLabel: 'Kilo Gateway Remote Cloud · keyless',
+    subtitle: '17+ free models · Enabled by default · Optional 1-Click OAuth',
+    specs: 'Keyless default · Optional OAuth 2.1 CIMD',
+    supportsPersonalKey: false,
+    personalKeyPlaceholder: 'Optional Kilo Gateway token',
+    oauthStartPath: '/api/oauth/kilo/start',
   },
 ];
 
@@ -315,11 +328,13 @@ const NON_ZDR_HIGH_QUOTA_BYOK_IDS: readonly UpstreamProviderId[] = [
   'plugsky',
   'malibu',
   'freeinference',
+  'inpherio',
 ];
 
 const OPTIN_REGIONAL_BYOK_IDS: readonly UpstreamProviderId[] = [
   'amd-token-factory',
   'modelscope',
+  'siliconflow',
 ];
 
 const CORE_CLOUD_BYOK_PROVIDERS: readonly ProviderMetadata[] = CORE_CLOUD_BYOK_IDS.map(
@@ -385,6 +400,8 @@ const SHORT_FREE_LIMITS: Readonly<Record<UpstreamProviderId, string>> = {
   cartesia: '20,000 credits/mo Sonic 3.6 & Ink-2',
   inworld: '70 min/mo TTS + 400 min/mo STT · Monthly',
   'fish-audio': '8,000 credits/mo (~7m S3 Pro Free TTS) · Monthly',
+  inpherio: '25 RPD · 20K TPD Free* open grid · Email + 2FA · 00:00 UTC',
+  siliconflow: 'Permanent ¥0 / $0.00 free open-weight & VLM pool · CN KYC',
 };
 
 const keysUiLocaleCache = new Map<Locale, KeysUiStrings>([['en', EN_KEYS_UI]]);
@@ -765,6 +782,10 @@ export function KeysConsole({
   const [oauthBackupOpen, setOauthBackupOpen] = React.useState<Record<string, boolean>>({});
   const [hordePersonalKeyOpen, setHordePersonalKeyOpen] = React.useState(false);
   const [credentials, setCredentials] = React.useState<StoredCredentialItem[]>([]);
+  const [disabledZeroSignupPools, setDisabledZeroSignupPools] = React.useState<
+    UpstreamProviderId[]
+  >([]);
+  const [poolPrefsSaving, setPoolPrefsSaving] = React.useState<Record<string, boolean>>({});
   const [providerInputs, setProviderInputs] = React.useState<Record<string, string>>({});
   const [providerLabels, setProviderLabels] = React.useState<Record<string, string>>({});
   const [providerAttested, setProviderAttested] = React.useState<Record<string, boolean>>({});
@@ -838,15 +859,23 @@ export function KeysConsole({
     return map;
   }, [credentials]);
 
+  const disabledZeroSignupSet = React.useMemo(
+    () => new Set<UpstreamProviderId>(disabledZeroSignupPools),
+    [disabledZeroSignupPools],
+  );
+
   const activeConnectedProviderIds = React.useMemo<readonly UpstreamProviderId[]>(() => {
     const out: UpstreamProviderId[] = [];
     for (const provider of PROVIDER_LIST) {
       const list = credsByProvider.get(provider.id) ?? [];
       const hasValid = list.some((c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs);
-      if (hasValid) out.push(provider.id);
+      const isDefaultEnabledZeroSignup =
+        ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(provider.id) &&
+        !disabledZeroSignupSet.has(provider.id);
+      if (hasValid || isDefaultEnabledZeroSignup) out.push(provider.id);
     }
     return out;
-  }, [credsByProvider, nowMs]);
+  }, [credsByProvider, disabledZeroSignupSet, nowMs]);
 
   const activeConnectedProviderCount = activeConnectedProviderIds.length;
 
@@ -976,9 +1005,10 @@ export function KeysConsole({
     if (!isAuthenticated) return;
     setLoadingKeys(true);
     try {
-      const [keysRes, credsRes, telemetryRes, identitiesRes] = await Promise.all([
+      const [keysRes, credsRes, prefsRes, telemetryRes, identitiesRes] = await Promise.all([
         fetch('/api/keys', { headers: authHeaders() }),
         fetch('/api/credentials', { headers: authHeaders() }),
+        fetch('/api/account/pool-preferences', { headers: authHeaders() }).catch(() => null),
         fetch('/api/keys/telemetry?days=7', { headers: authHeaders() }).catch(() => null),
         fetch('/api/account/identities', { headers: authHeaders() }).catch(() => null),
       ]);
@@ -1004,6 +1034,14 @@ export function KeysConsole({
             cloudflare: Boolean(data.oauthAvailability.cloudflare),
             kado: Boolean(data.oauthAvailability.kado),
           });
+        }
+      }
+      if (prefsRes?.ok) {
+        const prefsData = (await prefsRes.json()) as {
+          disabledZeroSignupPools?: readonly UpstreamProviderId[];
+        };
+        if (Array.isArray(prefsData.disabledZeroSignupPools)) {
+          setDisabledZeroSignupPools([...prefsData.disabledZeroSignupPools]);
         }
       }
       if (telemetryRes?.ok) {
@@ -1559,6 +1597,55 @@ export function KeysConsole({
     await loadConsoleData();
   }
 
+  async function handleToggleZeroSignupPool(providerId: UpstreamProviderId, enable: boolean) {
+    setPoolPrefsSaving((prev) => ({ ...prev, [providerId]: true }));
+    const nextDisabled = enable
+      ? disabledZeroSignupPools.filter((id) => id !== providerId)
+      : Array.from(new Set<UpstreamProviderId>([...disabledZeroSignupPools, providerId]));
+    try {
+      const res = await fetch('/api/account/pool-preferences', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ disabledZeroSignupPools: nextDisabled }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          disabledZeroSignupPools?: readonly UpstreamProviderId[];
+        };
+        setDisabledZeroSignupPools(
+          Array.isArray(data.disabledZeroSignupPools)
+            ? [...data.disabledZeroSignupPools]
+            : nextDisabled,
+        );
+        setProviderFeedback((prev) => ({
+          ...prev,
+          [providerId]: {
+            status: 'valid',
+            message: enable
+              ? `${PROVIDER_METADATA[providerId].shortName} enabled for standard requests.`
+              : `${PROVIDER_METADATA[providerId].shortName} disabled.`,
+          },
+        }));
+      } else {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setProviderFeedback((prev) => ({
+          ...prev,
+          [providerId]: {
+            status: 'error',
+            message: err.error ?? 'Failed to update pool preference.',
+          },
+        }));
+      }
+    } catch {
+      setProviderFeedback((prev) => ({
+        ...prev,
+        [providerId]: { status: 'error', message: ui.networkErrorSave },
+      }));
+    } finally {
+      setPoolPrefsSaving((prev) => ({ ...prev, [providerId]: false }));
+    }
+  }
+
   const hasActiveOAuthBalanceTarget = React.useMemo(() => {
     const balanceProviders = [
       'openrouter',
@@ -1569,6 +1656,8 @@ export function KeysConsole({
       'cartesia',
       'aihorde',
       'cloudflare-workers-ai',
+      'inpherio',
+      'siliconflow',
     ] as const;
     return balanceProviders.some((pid) =>
       (credsByProvider.get(pid) ?? []).some((c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs),
@@ -1660,7 +1749,8 @@ export function KeysConsole({
     const effectiveLabel = suggestNextKeyLabel(existingList);
     const isZeroSignup =
       (quickEffectiveProvider === 'aihorde' && trimmed === '0000000000') ||
-      (quickEffectiveProvider === 'blockrun' && trimmed === 'keyless');
+      ((quickEffectiveProvider === 'blockrun' || quickEffectiveProvider === 'kilo-gateway') &&
+        trimmed.toLowerCase() === 'keyless');
 
     setQuickSaving(true);
     setQuickFeedback(null);
@@ -4426,7 +4516,7 @@ export function KeysConsole({
                     </div>
                   </section>
 
-                  {/* SECTION 2 — ZERO-SIGNUP REMOTE CLOUD POOLS (AI Horde & BlockRun — Remote GPUs, NOT local!) */}
+                  {/* SECTION 2 — ZERO-SIGNUP REMOTE CLOUD POOLS (AI Horde, BlockRun & Kilo Gateway — Remote GPUs, NOT local!) */}
                   <section ref={zeroSignupSectionRef} className="scroll-mt-6 space-y-3 border-t border-border pt-6">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="space-y-0.5">
@@ -4447,14 +4537,15 @@ export function KeysConsole({
                       </div>
                     </div>
 
-                    <div className="grid gap-3.5 md:grid-cols-2">
+                    <div className="grid gap-3.5 md:grid-cols-2 lg:grid-cols-3">
                       {ZERO_SIGNUP_REMOTE_POOLS.map((pool) => {
                         const meta = PROVIDER_METADATA[pool.providerId];
                         const storedList = credsByProvider.get(pool.providerId) ?? [];
-                        const isEnabled = storedList.length > 0;
-                        const compliance = getComplianceForProvider(pool.providerId, ui);
+                        const isDisabled = disabledZeroSignupSet.has(pool.providerId);
+                        const isEnabled = storedList.length > 0 || !isDisabled;
                         const attested = Boolean(providerAttested[pool.providerId]);
                         const saving = Boolean(providerSaving[pool.providerId]);
+                        const togglingPool = Boolean(poolPrefsSaving[pool.providerId]);
                         const feedback = providerFeedback[pool.providerId];
                         const modelCount = modelCountsByProvider.get(pool.providerId) ?? 0;
                         const personalVal = providerInputs[pool.providerId] ?? '';
@@ -4500,19 +4591,39 @@ export function KeysConsole({
                                 {pool.subtitle}
                               </p>
 
-                              {/* Enabled slot strip */}
+                              {/* Default-On / Opt-Out Status Pill + Non-ZDR disclosure */}
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-y border-border/70 py-1.5 text-xs">
+                                {storedList.length > 0 ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
+                                    <CheckCircle2 className="size-2.5" />
+                                    {storedList[0]?.credentialType === 'oauth-kilo'
+                                      ? '1-Click OAuth Active'
+                                      : 'Personal Key Active'}
+                                  </span>
+                                ) : isEnabled ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
+                                    <CheckCircle2 className="size-2.5" />
+                                    Enabled by Default
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                    Disabled
+                                  </span>
+                                )}
+                                <span className="font-mono text-[10px] text-muted-foreground">
+                                  Non-ZDR · Blocked on :zdr
+                                </span>
+                              </div>
+
+                              {/* Optional stored personal / OAuth slots */}
                               {storedList.length > 0 && (
-                                <div className="divide-y divide-border/70 border-y border-border/70">
+                                <div className="divide-y divide-border/70 border-b border-border/70">
                                   {storedList.map((cred) => (
                                     <div
                                       key={cred.id}
                                       className="flex items-center justify-between gap-2 py-1.5 text-xs"
                                     >
                                       <div className="flex min-w-0 items-center gap-2">
-                                        <span className="inline-flex items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
-                                          <CheckCircle2 className="size-2.5" />
-                                          {ui.enabledBadge}
-                                        </span>
                                         <span dir="ltr" className="font-mono text-[11px] text-foreground">
                                           {cred.keyLabel}
                                         </span>
@@ -4537,34 +4648,16 @@ export function KeysConsole({
                                 </div>
                               )}
 
-                              {/* Transparent Non-ZDR Notice Checkbox */}
-                              {compliance && (
-                                <label className="flex cursor-pointer items-start gap-2 text-[11px] text-secondary-foreground">
-                                  <input
-                                    type="checkbox"
-                                    checked={attested}
-                                    onChange={(e) =>
-                                      setProviderAttested((prev) => ({
-                                        ...prev,
-                                        [pool.providerId]: e.target.checked,
-                                      }))
-                                    }
-                                    className="mt-0.5 size-3.5 shrink-0 accent-current"
-                                  />
-                                  <span className="leading-snug">{compliance.checkbox}</span>
-                                </label>
-                              )}
-
                               {/* Optional personal AI Horde API key input */}
                               {pool.supportsPersonalKey && hordePersonalKeyOpen && (
                                 <form
                                   onSubmit={(e) => {
                                     e.preventDefault();
-                                    if (personalVal.trim() && attested && !saving) {
+                                    if (personalVal.trim() && !saving) {
                                       void handleSaveProviderKey(pool.providerId, {
                                         secretOverride: personalVal.trim(),
                                         credentialType: 'byok',
-                                        complianceOverride: attested,
+                                        complianceOverride: true,
                                       });
                                     }
                                   }}
@@ -4586,7 +4679,7 @@ export function KeysConsole({
                                   />
                                   <button
                                     type="submit"
-                                    disabled={!personalVal.trim() || !attested || saving}
+                                    disabled={!personalVal.trim() || saving}
                                     className="cursor-pointer text-xs font-semibold text-verified hover:underline underline-offset-4 disabled:opacity-45"
                                   >
                                     {saving ? ui.savingBtn : ui.saveBtn}
@@ -4613,30 +4706,40 @@ export function KeysConsole({
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                               <button
                                 type="button"
-                                disabled={!attested || saving}
+                                disabled={togglingPool}
                                 onClick={() =>
-                                  void handleSaveProviderKey(pool.providerId, {
-                                    secretOverride: pool.defaultSecret,
-                                    credentialType: 'zero-signup-cloud',
-                                    complianceOverride: true,
-                                  })
+                                  void handleToggleZeroSignupPool(pool.providerId, isDisabled)
                                 }
                                 className={cn(
                                   'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-opacity disabled:cursor-not-allowed disabled:opacity-40 instrument-press',
-                                  isEnabled
-                                    ? 'border border-border-strong bg-transparent text-foreground hover:bg-surface-hover'
+                                  !isDisabled
+                                    ? 'border border-border-strong bg-transparent text-foreground hover:border-failed/50 hover:text-failed'
                                     : 'bg-primary text-primary-foreground hover:opacity-90',
                                 )}
                               >
-                                {saving ? (
+                                {togglingPool ? (
                                   <Loader2 className="size-3 animate-spin" />
                                 ) : (
                                   <Cloud className="size-3" />
                                 )}
                                 <span>
-                                  {saving ? ui.enablingRemotePool : ui.enableRemotePool}
+                                  {togglingPool
+                                    ? 'Updating...'
+                                    : !isDisabled
+                                      ? 'Disable'
+                                      : 'Enable'}
                                 </span>
                               </button>
+
+                              {pool.oauthStartPath && storedList.length === 0 && (
+                                <a
+                                  href={`${pool.oauthStartPath}${modelQuerySuffix}`}
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-verified hover:underline underline-offset-4"
+                                >
+                                  <Zap className="size-3" />
+                                  <span>1-Click OAuth upgrade</span>
+                                </a>
+                              )}
 
                               {pool.supportsPersonalKey && (
                                 <button

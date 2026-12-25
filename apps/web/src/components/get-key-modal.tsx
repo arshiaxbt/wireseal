@@ -24,6 +24,7 @@ import { TurnstileWidget } from './turnstile-widget';
 import { EASE_OUT } from '@/lib/motion';
 import { formatContextLength } from '@/lib/utils';
 import { formatModelUnlockHint, formatProviderName, formatProviderShort, getModelDirectOAuthStart } from '@/lib/catalog-utils';
+import { ZERO_SIGNUP_CLOUD_PROVIDER_IDS, ZERO_SIGNUP_CLOUD_PROVIDER_SET, type UpstreamProviderId } from '@wireseal/shared/models';
 
 interface ModalKeySummary {
   readonly id: string;
@@ -73,6 +74,9 @@ function GetKeyModalDialog({
 
   const [existingKeys, setExistingKeys] = React.useState<ModalKeySummary[]>([]);
   const [credentials, setCredentials] = React.useState<ModalCredentialSummary[]>([]);
+  const [disabledZeroSignupPools, setDisabledZeroSignupPools] = React.useState<
+    readonly UpstreamProviderId[]
+  >([]);
   const [loadingKeys, setLoadingKeys] = React.useState(false);
   const [creating, setCreating] = React.useState(false);
   const [mintedKey, setMintedKey] = React.useState<string | null>(null);
@@ -108,14 +112,24 @@ function GetKeyModalDialog({
           ? ((await res.json()) as { credentials?: ModalCredentialSummary[] })
           : { credentials: [] },
       ),
+      fetch('/api/account/pool-preferences')
+        .then(async (res) =>
+          res.ok
+            ? ((await res.json()) as { disabledZeroSignupPools?: UpstreamProviderId[] })
+            : { disabledZeroSignupPools: [] },
+        )
+        .catch(() => ({ disabledZeroSignupPools: [] })),
     ])
-      .then(([keysData, credsData]) => {
+      .then(([keysData, credsData, prefsData]) => {
         if (cancelled) return;
         if (Array.isArray(keysData.keys)) {
           setExistingKeys(keysData.keys);
         }
         if (Array.isArray(credsData.credentials)) {
           setCredentials(credsData.credentials);
+        }
+        if (Array.isArray(prefsData.disabledZeroSignupPools)) {
+          setDisabledZeroSignupPools(prefsData.disabledZeroSignupPools);
         }
       })
       .catch(() => {
@@ -137,7 +151,7 @@ function GetKeyModalDialog({
   const primaryProviderName = formatProviderName(unlockHint.primaryProvider);
   const providerSetupHref = `/keys?provider=${encodeURIComponent(unlockHint.primaryProvider)}&model=${encodeURIComponent(model.id)}`;
 
-  // Compute exact per-model vault readiness when signed in
+  // Compute exact per-model vault + default-on zero-signup readiness when signed in
   const activeVaultProviders = React.useMemo(() => {
     const nowMs = Date.now();
     const set = new Set<string>();
@@ -145,12 +159,25 @@ function GetKeyModalDialog({
       if (c.expiresAt && Date.parse(c.expiresAt) <= nowMs) continue;
       set.add(c.provider);
     }
+    if (!modalZdrOnly) {
+      const disabledSet = new Set<string>(disabledZeroSignupPools);
+      for (const poolId of ZERO_SIGNUP_CLOUD_PROVIDER_IDS) {
+        if (!disabledSet.has(poolId)) {
+          set.add(poolId);
+        }
+      }
+    }
     return set;
-  }, [credentials]);
+  }, [credentials, disabledZeroSignupPools, modalZdrOnly]);
 
   const connectedModelRoutes = React.useMemo(
-    () => model.routes.filter((r) => activeVaultProviders.has(r.provider)),
-    [model.routes, activeVaultProviders],
+    () =>
+      model.routes.filter(
+        (r) =>
+          activeVaultProviders.has(r.provider) &&
+          (!modalZdrOnly || r.privacyPolicy === 'zdr'),
+      ),
+    [model.routes, activeVaultProviders, modalZdrOnly],
   );
 
   // Direct OAuth options strictly scoped to zero-registration providers that ACTUALLY serve this model
@@ -329,9 +356,13 @@ function GetKeyModalDialog({
                   <>
                     <span className="flex items-center gap-1.5 font-medium">
                       <CheckCircle2 className="size-3.5 shrink-0" />
-                      Connected via{' '}
-                      {connectedModelRoutes.map((r) => formatProviderShort(r.provider)).join(' · ')}{' '}
-                      ✓
+                      Ready via{' '}
+                      {connectedModelRoutes.map((r) => formatProviderShort(r.provider)).join(' · ')}
+                      {connectedModelRoutes.every((r) =>
+                        ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider),
+                      )
+                        ? ' (Zero-Signup · Non-ZDR)'
+                        : ' ✓'}
                     </span>
                     <span className="font-mono text-[10px]">Ready</span>
                   </>

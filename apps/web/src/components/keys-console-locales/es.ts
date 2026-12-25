@@ -269,7 +269,7 @@ export const ES_KEYS_UI: KeysUiStrings = {
   backupKey: '+ Clave respaldo',
   oauthSectionSub: 'Acceso PKCE en 1 clic',
   remoteCloudTitle: 'Pools Remotos Sin Registro',
-  remoteCloudSubtitle: 'GPUs remotas · Sin registro · No-ZDR',
+  remoteCloudSubtitle: 'Activos por defecto · Sin registro · No-ZDR',
   enableRemotePool: 'Activar Pool Remoto',
   enablingRemotePool: 'Activando...',
   enabledBadge: 'Activo',

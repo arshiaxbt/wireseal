@@ -25,6 +25,7 @@ export async function GET(request: Request) {
     headers: {
       ...CORS_HEADERS,
       'Cache-Control': 'public, max-age=300',
+      'X-Robots-Tag': 'noindex, follow',
     },
   });
 }

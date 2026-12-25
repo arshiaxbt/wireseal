@@ -60,7 +60,21 @@ const OPENAI_COMPAT_ENDPOINTS: Readonly<
   malibu: 'https://api.malibu.tech/v1/chat/completions',
   synap402: 'https://synap402.com/v1/chat/completions',
   moondream: 'https://api.moondream.ai/v1/chat/completions',
+  inpherio: 'https://inpherio.co.uk/v1/chat/completions',
+  siliconflow: 'https://api.siliconflow.cn/v1/chat/completions',
 };
+
+export class UpstreamHttpStatusError extends Error {
+  readonly status: number;
+  readonly provider: UpstreamProviderId;
+
+  constructor(provider: UpstreamProviderId, status: number, message: string) {
+    super(message);
+    this.name = 'UpstreamHttpStatusError';
+    this.provider = provider;
+    this.status = status;
+  }
+}
 
 const AIHORDE_CLIENT_AGENT = 'wireseal:1.0:https://wireseal.dev';
 const AIHORDE_MIN_MAX_TOKENS = 16;
@@ -88,8 +102,10 @@ export function resolveQuotaSourceForProvider(
       return 'oauth-bazaarlink';
     case 'orcarouter':
       return 'oauth-orcarouter';
-    case 'kilo-gateway':
-      return 'oauth-kilo';
+    case 'kilo-gateway': {
+      const trimmed = apiKey?.trim().toLowerCase();
+      return trimmed === 'keyless' ? 'zero-signup-cloud' : 'oauth-kilo';
+    }
     case 'cloudflare-workers-ai':
       return 'oauth-cloudflare';
     case 'kado':
@@ -290,7 +306,11 @@ async function invokeGoogleAiStudio(
     const rawResponseBody = await response.text();
     if (!response.ok) {
       const safeBody = scrubSecretFromText(rawResponseBody, apiKey).slice(0, 240);
-      throw new Error(`Google AI Studio HTTP ${response.status}: ${safeBody}`);
+      throw new UpstreamHttpStatusError(
+        'google-ai-studio',
+        response.status,
+        `Google AI Studio HTTP ${response.status}: ${safeBody}`,
+      );
     }
 
     const parsed = JSON.parse(rawResponseBody) as Record<string, unknown>;
@@ -386,7 +406,8 @@ async function invokeOpenAiCompatible(
   }
 
   const omitAuthorizationHeader =
-    request.provider === 'blockrun' && effectiveBearerToken.toLowerCase() === 'keyless';
+    (request.provider === 'blockrun' || request.provider === 'kilo-gateway') &&
+    effectiveBearerToken.toLowerCase() === 'keyless';
   const isAnonymousZeroSignupSentinel =
     omitAuthorizationHeader ||
     (request.provider === 'aihorde' && effectiveBearerToken === '0000000000');
@@ -452,6 +473,8 @@ async function invokeOpenAiCompatible(
     headers['Client-Agent'] = AIHORDE_CLIENT_AGENT;
   } else if (request.provider === 'kado') {
     headers['x-kado-web-search'] = 'off';
+  } else if (request.provider === 'inpherio') {
+    headers['X-Inpherio-Free-Only'] = '1';
   }
 
   const startedAt = Date.now();
@@ -479,7 +502,11 @@ async function invokeOpenAiCompatible(
             scrubSecretFromText(rawResponseBody, apiKey),
             effectiveBearerToken,
           ).slice(0, 240);
-      throw new Error(`Upstream ${request.provider} HTTP ${response.status}: ${safeBody}`);
+      throw new UpstreamHttpStatusError(
+        request.provider,
+        response.status,
+        `Upstream ${request.provider} HTTP ${response.status}: ${safeBody}`,
+      );
     }
 
     const parsed = JSON.parse(rawResponseBody) as Record<string, unknown>;

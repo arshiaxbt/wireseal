@@ -13,11 +13,14 @@ import {
   ModelStatusSnapshotSchema,
   parseInlineModelChain,
   parseModelSlugModifiers,
+  PROVIDER_METADATA,
   resolveModelOrAlias,
   sha256Hex,
   UPSTREAM_PROVIDER_IDS,
   WIRESEAL_HEADERS,
   type LlmUpstreamProviderId,
+  type ModelHealthEntry,
+  type ModelHealthSnapshotV1,
   type ModelStatusRecord,
   type ModelStatusSnapshot,
   type ProofTier,
@@ -28,6 +31,10 @@ import {
   type SemanticAlias,
   type UpstreamProviderId,
   type UpstreamRoute,
+  type WiresealErrorCode,
+  type WiresealErrorContext,
+  type WiresealErrorLimitType,
+  type WiresealExhaustedProviderInfo,
   type WiresealModel,
 } from '@wireseal/shared';
 import type {
@@ -50,6 +57,7 @@ import {
   isRouteLiveAvailable,
   readActiveProviderOutages,
   readCachedCatalogSyncV2,
+  readModelHealthSnapshot,
   recordProviderMaintenanceOutage,
   type MultiProviderCatalogSyncResult,
   type ProviderOutageEntry,
@@ -63,6 +71,7 @@ import {
 import {
   getLiveProviderSpeedMap,
   getWarmLiveProviderSpeedMapSync,
+  recordLiveTelemetryFailure,
   type LiveProviderSpeedScore,
 } from './live-telemetry.js';
 import {
@@ -106,36 +115,134 @@ function isBalanceCooldownReason(reason: string): boolean {
   );
 }
 
+function mapQuotaReasonToLimitType(reason: string): WiresealErrorLimitType {
+  if (reason === 'user_rpm_exceeded') return 'rpm';
+  if (reason === 'user_rpd_exceeded' || reason === 'global_rpd_exceeded') return 'rpd';
+  return 'tpd';
+}
+
+function getConnectedProvidersList(
+  userCreds: ReadonlyMap<UpstreamProviderId, ResolvedProviderCredential[]>,
+): UpstreamProviderId[] {
+  const connected: UpstreamProviderId[] = [];
+  for (const [provider, creds] of userCreds.entries()) {
+    if (creds.length > 0) {
+      connected.push(provider);
+    }
+  }
+  return connected;
+}
+
+function formatProviderCredentialLabel(provider: UpstreamProviderId): string {
+  const meta = PROVIDER_METADATA[provider];
+  return meta.oauthSupported ? `${meta.name} (1-Click OAuth)` : `${meta.name} (Free BYOK)`;
+}
+
+function buildCredentialRequiredError(options: {
+  readonly subjectLabel: string;
+  readonly requiredProviders: readonly UpstreamProviderId[];
+  readonly connectedProviders: readonly UpstreamProviderId[];
+  readonly isAlias: boolean;
+  readonly customDefaultMessage?: string;
+}): RouteResolutionError {
+  const required = [...new Set(options.requiredProviders)];
+  const connected = [...new Set(options.connectedProviders)];
+  const supportsOAuth = required.some((p) => PROVIDER_METADATA[p].oauthSupported);
+  const hasOpenRouter = required.includes('openrouter');
+  const openRouterConnected = connected.includes('openrouter');
+  const nonOpenRouter = required.filter((p) => p !== 'openrouter');
+  const providerListText =
+    required.length > 0
+      ? required.slice(0, 5).map(formatProviderCredentialLabel).join(', ') +
+        (required.length > 5 ? `, +${required.length - 5} more` : '')
+      : 'a supported free provider';
+  const nonOpenRouterText =
+    nonOpenRouter.length > 0
+      ? nonOpenRouter.slice(0, 4).map(formatProviderCredentialLabel).join(', ') +
+        (nonOpenRouter.length > 4 ? `, +${nonOpenRouter.length - 4} more` : '')
+      : '';
+
+  let message: string;
+  if (!hasOpenRouter) {
+    if (openRouterConnected) {
+      message = `${options.subjectLabel} is not served by OpenRouter — it requires your own free credential for ${providerListText}. Pass X-Provider-Key or connect one in /keys. Wireseal never uses operator API keys.`;
+    } else {
+      message = `${options.subjectLabel} requires your own free provider credential for ${providerListText} (OpenRouter does not offer a free route for this model). Wireseal never uses operator API keys.`;
+    }
+  } else if (openRouterConnected) {
+    message = `${options.subjectLabel} has no active route on your connected providers (${connected.join(', ')}); connect ${nonOpenRouterText || providerListText} or pass X-Provider-Key. Wireseal never uses operator API keys.`;
+  } else if (options.customDefaultMessage) {
+    message = options.customDefaultMessage;
+  } else {
+    message = `${options.subjectLabel} requires your own free provider credential (connect 1-Click OpenRouter OAuth${nonOpenRouterText ? `, ${nonOpenRouterText},` : ''} or pass X-Provider-Key). Wireseal never uses operator API keys.`;
+  }
+
+  return new RouteResolutionError({
+    status: 401,
+    code: 'user_credential_required',
+    message,
+    wireseal: {
+      code: 'user_credential_required',
+      limitType: 'credential_required',
+      requiredProviders: required,
+      connectedProviders: connected,
+      supportsOAuth,
+      suggestedModifiers: options.isAlias ? [':never-stop'] : [':never-stop', ':fallback'],
+    },
+  });
+}
+
 function buildCooldownExhaustedError(
   subject: string,
   minCooldownSeconds: number | null,
   reasons: ReadonlySet<string>,
+  context?: {
+    readonly exhaustedProviders?: readonly WiresealExhaustedProviderInfo[];
+    readonly requiredProviders?: readonly UpstreamProviderId[];
+    readonly connectedProviders?: readonly UpstreamProviderId[];
+  },
 ): RouteResolutionError {
   const retryAfter = minCooldownSeconds ?? 30;
   const hasBalance = [...reasons].some(isBalanceCooldownReason);
   const hasNonBalance = [...reasons].some((r) => !isBalanceCooldownReason(r));
+  const exhausted = context?.exhaustedProviders ?? [];
+  const exhaustedNames = [...new Set(exhausted.map((e) => PROVIDER_METADATA[e.provider]?.name ?? e.provider))];
+  const exhaustedSuffix =
+    exhaustedNames.length > 0 ? ` (${exhaustedNames.join(', ')})` : '';
+
+  const wireseal: WiresealErrorContext = {
+    code: 'provider_cooldown_exhausted',
+    limitType: hasBalance && !hasNonBalance ? 'balance_exhausted' : 'cooldown',
+    ...(context?.requiredProviders ? { requiredProviders: context.requiredProviders } : {}),
+    ...(context?.connectedProviders ? { connectedProviders: context.connectedProviders } : {}),
+    ...(exhausted.length > 0 ? { exhaustedProviders: exhausted } : {}),
+    suggestedModifiers: [':never-stop'],
+  };
 
   if (hasBalance && !hasNonBalance) {
     return new RouteResolutionError({
       status: 402,
       code: 'all_provider_routes_balance_exhausted',
-      message: `All connected routes for ${subject} are in 402 balance-exhausted cooldown. Retry after ${retryAfter}s or top up / clear cooldown.`,
+      message: `All connected routes for ${subject}${exhaustedSuffix} are in 402 balance-exhausted cooldown. Retry after ${retryAfter}s or top up / clear cooldown.`,
       retryAfterSeconds: retryAfter,
+      wireseal,
     });
   }
   if (hasBalance && hasNonBalance) {
     return new RouteResolutionError({
       status: 429,
       code: 'all_provider_routes_rate_limited',
-      message: `All connected routes for ${subject} are in 429/402 cooldown. Retry after ${retryAfter}s.`,
+      message: `All connected routes for ${subject}${exhaustedSuffix} are in 429/402 cooldown. Retry after ${retryAfter}s.`,
       retryAfterSeconds: retryAfter,
+      wireseal,
     });
   }
   return new RouteResolutionError({
     status: 429,
     code: 'all_provider_routes_rate_limited',
-    message: `All connected routes for ${subject} are in 429 cooldown. Retry after ${retryAfter}s.`,
+    message: `All connected routes for ${subject}${exhaustedSuffix} are in 429 cooldown. Retry after ${retryAfter}s.`,
     retryAfterSeconds: retryAfter,
+    wireseal,
   });
 }
 
@@ -189,7 +296,8 @@ export class RouteResolutionError extends Error {
   readonly status: 401 | 402 | 403 | 404 | 422 | 429 | 503;
   readonly code: string;
   readonly retryAfterSeconds: number | null;
-  readonly rateLimit?: QuotaRateLimitInfo;
+  rateLimit?: QuotaRateLimitInfo;
+  readonly wireseal?: WiresealErrorContext;
 
   constructor(options: {
     status: 401 | 402 | 403 | 404 | 422 | 429 | 503;
@@ -197,6 +305,7 @@ export class RouteResolutionError extends Error {
     message: string;
     retryAfterSeconds?: number | null;
     rateLimit?: QuotaRateLimitInfo;
+    wireseal?: WiresealErrorContext;
   }) {
     super(options.message);
     this.name = 'RouteResolutionError';
@@ -205,6 +314,9 @@ export class RouteResolutionError extends Error {
     this.retryAfterSeconds = options.retryAfterSeconds ?? null;
     if (options.rateLimit) {
       this.rateLimit = options.rateLimit;
+    }
+    if (options.wireseal) {
+      this.wireseal = options.wireseal;
     }
   }
 }
@@ -749,7 +861,9 @@ const PROVIDER_STATIC_SPEED_RANK: Partial<Record<UpstreamProviderId, number>> = 
   malibu: 34,
   'amd-token-factory': 35,
   modelscope: 36,
-  aihorde: 37,
+  inpherio: 37,
+  siliconflow: 38,
+  aihorde: 39,
 };
 
 const TRIVIAL_BOOST_MODELS = new Set<string>([
@@ -1061,6 +1175,7 @@ function scoreModelForSemanticAlias(
 function expandCandidatesForModel(options: {
   readonly model: WiresealModel;
   readonly status: NormalizedModelStatusEntry | undefined;
+  readonly healthEntry?: ModelHealthEntry;
   readonly cachedCatalog: MultiProviderCatalogSyncResult | null;
   readonly providerOutages?: ReadonlyMap<string, ProviderOutageEntry>;
   readonly userCreds: ReadonlyMap<UpstreamProviderId, ResolvedProviderCredential[]>;
@@ -1081,15 +1196,19 @@ function expandCandidatesForModel(options: {
   readonly skippedQuarantined: boolean;
   readonly skippedZdr: boolean;
   readonly skippedOffline: boolean;
+  readonly skippedPruned: boolean;
+  readonly prunedReason?: string;
   readonly skippedCooldown: boolean;
   readonly skippedProviderFilter: boolean;
   readonly skippedCooldownReasons: readonly string[];
+  readonly exhaustedProviders: readonly WiresealExhaustedProviderInfo[];
   readonly minCooldownSeconds: number | null;
   readonly missingCredential: boolean;
 } {
   const {
     model,
     status,
+    healthEntry,
     cachedCatalog,
     providerOutages,
     userCreds,
@@ -1111,11 +1230,35 @@ function expandCandidatesForModel(options: {
   let skippedQuarantined = false;
   let skippedZdr = false;
   let skippedOffline = false;
+  let skippedPruned = false;
+  let prunedReason: string | undefined = healthEntry?.prunedReason;
   let skippedCooldown = false;
   let skippedProviderFilter = false;
   const skippedCooldownReasons: string[] = [];
+  const exhaustedProviders: WiresealExhaustedProviderInfo[] = [];
   let minCooldownSeconds: number | null = null;
   let missingCredential = false;
+
+  const modelPrunedByHealth =
+    healthEntry !== undefined &&
+    (healthEntry.state === 'pruned' ||
+      (healthEntry.totalRoutes > 0 && healthEntry.healthyRoutes === 0));
+  if (modelPrunedByHealth) {
+    return {
+      candidates,
+      skippedQuarantined: false,
+      skippedZdr: false,
+      skippedOffline: true,
+      skippedPruned: true,
+      ...(prunedReason ? { prunedReason } : {}),
+      skippedCooldown: false,
+      skippedProviderFilter: false,
+      skippedCooldownReasons,
+      exhaustedProviders,
+      minCooldownSeconds: null,
+      missingCredential: false,
+    };
+  }
 
   if (isModelMarkedOffline(model, status, cachedCatalog, providerOutages, nowMs)) {
     return {
@@ -1123,9 +1266,11 @@ function expandCandidatesForModel(options: {
       skippedQuarantined: false,
       skippedZdr: false,
       skippedOffline: true,
+      skippedPruned: false,
       skippedCooldown: false,
       skippedProviderFilter: false,
       skippedCooldownReasons,
+      exhaustedProviders,
       minCooldownSeconds: null,
       missingCredential: false,
     };
@@ -1137,8 +1282,9 @@ function expandCandidatesForModel(options: {
 
   if (providerPrefs?.hasExplicitOnly) {
     const onlySet = new Set<UpstreamProviderId>(providerPrefs.only ?? []);
+    const hadCredsBeforeOnly = baseRoutes.some((r) => (userCreds.get(r.provider)?.length ?? 0) > 0);
     const filtered = baseRoutes.filter((r) => onlySet.has(r.provider));
-    if (filtered.length < baseRoutes.length) {
+    if (filtered.length === 0 || (filtered.length < baseRoutes.length && hadCredsBeforeOnly)) {
       skippedProviderFilter = true;
     }
     baseRoutes = filtered;
@@ -1146,8 +1292,11 @@ function expandCandidatesForModel(options: {
 
   if (providerPrefs?.ignore && providerPrefs.ignore.length > 0) {
     const ignoreSet = new Set<UpstreamProviderId>(providerPrefs.ignore);
+    const removedCredRoute = baseRoutes.some(
+      (r) => ignoreSet.has(r.provider) && (userCreds.get(r.provider)?.length ?? 0) > 0,
+    );
     const filtered = baseRoutes.filter((r) => !ignoreSet.has(r.provider));
-    if (filtered.length < baseRoutes.length) {
+    if (filtered.length === 0 || removedCredRoute) {
       skippedProviderFilter = true;
     }
     baseRoutes = filtered;
@@ -1169,6 +1318,13 @@ function expandCandidatesForModel(options: {
     if (preferredProvider) {
       if (a.provider === preferredProvider && b.provider !== preferredProvider) return -1;
       if (b.provider === preferredProvider && a.provider !== preferredProvider) return 1;
+    }
+    if (healthEntry) {
+      const aDeg =
+        healthEntry.routes[`${a.provider}:${a.upstreamModelId}`]?.state === 'degraded' ? 1 : 0;
+      const bDeg =
+        healthEntry.routes[`${b.provider}:${b.upstreamModelId}`]?.state === 'degraded' ? 1 : 0;
+      if (aDeg !== bDeg) return aDeg - bDeg;
     }
     if (providerPrefs?.sort === 'zdr') {
       const aZdr = a.privacyPolicy === 'zdr' ? 0 : 1;
@@ -1206,6 +1362,16 @@ function expandCandidatesForModel(options: {
       continue;
     }
 
+    const routeHealth = healthEntry?.routes[`${route.provider}:${route.upstreamModelId}`];
+    if (routeHealth?.state === 'pruned') {
+      skippedOffline = true;
+      skippedPruned = true;
+      if (!prunedReason && routeHealth.lastErrorMessage) {
+        prunedReason = routeHealth.lastErrorMessage;
+      }
+      continue;
+    }
+
     const activeOutage = providerOutages?.get(route.provider);
     if (activeOutage && activeOutage.expiresAtMs > nowMs) {
       skippedOffline = true;
@@ -1237,6 +1403,12 @@ function expandCandidatesForModel(options: {
       if (blockedByCooldown) {
         skippedCooldown = true;
         skippedCooldownReasons.push(cd.reason);
+        exhaustedProviders.push({
+          provider: route.provider,
+          reason: cd.reason,
+          retryAfterSeconds: cd.remainingSeconds,
+          cooldownUntilMs: cd.cooldownUntilMs,
+        });
         minCooldownSeconds =
           minCooldownSeconds === null
             ? cd.remainingSeconds
@@ -1261,9 +1433,12 @@ function expandCandidatesForModel(options: {
     skippedQuarantined,
     skippedZdr,
     skippedOffline,
+    skippedPruned,
+    ...(prunedReason ? { prunedReason } : {}),
     skippedCooldown,
     skippedProviderFilter,
     skippedCooldownReasons,
+    exhaustedProviders,
     minCooldownSeconds,
     missingCredential,
   };
@@ -1277,7 +1452,8 @@ export interface RoutePlan {
   readonly neverStop?: boolean;
   readonly zdrOnly: boolean;
   readonly candidates: readonly RouteCandidate[];
-  /** V3.2 transparent micro-router complexity tier (populated for wireseal/auto, wireseal/auto-code & wireseal/never-stop). */
+  readonly requiredProviders?: readonly UpstreamProviderId[];
+  readonly connectedProviders?: readonly UpstreamProviderId[];
   readonly routeTier?: RouteComplexityTier;
   readonly routeReason?: string;
   /** V3.2 user custom combo slug (populated for wireseal/combo/<slug>). */
@@ -1444,6 +1620,11 @@ export async function planRouteExecution(options: {
       ? new Set(resolved.model.routes.map((r) => r.provider))
       : undefined;
 
+  const ignoredProviders =
+    providerPrefs?.ignore && providerPrefs.ignore.length > 0
+      ? new Set<UpstreamProviderId>(providerPrefs.ignore)
+      : undefined;
+
   const settled = await Promise.allSettled([
     loadUnifiedModelStatusMap(options.env, nowMs),
     readCachedCatalogSyncV2(options.env, nowMs),
@@ -1456,6 +1637,7 @@ export async function planRouteExecution(options: {
       defaultStatelessProvider,
       skipVaultLookup,
       ...(pinnedCandidateProviders ? { candidateProviders: pinnedCandidateProviders } : {}),
+      ...(ignoredProviders ? { ignoredProviders } : {}),
       onBackgroundWrite: options.onBackgroundWrite,
       runtimeResolver: options.resolveProviderCredential,
       runtimeListResolver: options.resolveUserCredentials,
@@ -1481,9 +1663,11 @@ export async function planRouteExecution(options: {
     preferFast || providerPrefs?.sort === 'latency' || providerPrefs?.sort === 'throughput'
       ? getLiveProviderSpeedMap(options.env, nowMs).catch(() => null)
       : Promise.resolve(getWarmLiveProviderSpeedMapSync(nowMs)),
+    readModelHealthSnapshot(options.env, nowMs),
   ]);
 
-  const [statusRes, catalogRes, outagesRes, credsRes, doRes, combosRes, speedMapRes] = settled;
+  const [statusRes, catalogRes, outagesRes, credsRes, doRes, combosRes, speedMapRes, healthRes] =
+    settled;
   const firstRejection = settled.find(
     (item): item is PromiseRejectedResult => item.status === 'rejected',
   );
@@ -1525,6 +1709,11 @@ export async function planRouteExecution(options: {
     speedMapRes.status === 'fulfilled'
       ? (speedMapRes.value as ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null)
       : null;
+  const healthSnapshot =
+    healthRes.status === 'fulfilled'
+      ? (healthRes.value as ModelHealthSnapshotV1 | null)
+      : null;
+  const connectedProviders = getConnectedProvidersList(userCreds);
 
   let acquiredLease: Extract<AcquireQuotaResult, { readonly allowed: true }> | undefined;
   let activeCooldowns: readonly CooldownRecord[];
@@ -1536,6 +1725,12 @@ export async function planRouteExecution(options: {
         message: `Quota exceeded (${doResult.res.lease.reason}). Retry after ${doResult.res.lease.retryAfterSeconds}s.`,
         retryAfterSeconds: doResult.res.lease.retryAfterSeconds,
         rateLimit: doResult.res.lease.rateLimit,
+        wireseal: {
+          code: doResult.res.lease.reason as WiresealErrorCode,
+          limitType: mapQuotaReasonToLimitType(doResult.res.lease.reason),
+          connectedProviders,
+          suggestedModifiers: [':never-stop'],
+        },
       });
     }
     acquiredLease = doResult.res.lease;
@@ -1575,8 +1770,19 @@ export async function planRouteExecution(options: {
     let anySkippedProviderFilter = false;
     let anyDisallowedByKeyScope = false;
     const skippedCooldownReasons = new Set<string>();
+    const chainExhaustedProviders: WiresealExhaustedProviderInfo[] = [];
     let minCooldownSeconds: number | null = null;
     let anyConnectedRouteFound = false;
+
+    const inlineRequiredProviders = [
+      ...new Set(
+        inlineChain.steps.flatMap((step) =>
+          step.model.routes
+            .filter((r) => !effectiveZdrOnly || r.privacyPolicy === 'zdr')
+            .map((r) => r.provider),
+        ),
+      ),
+    ];
 
     const expandInlineChain = (ignoreCooldowns: boolean): RouteCandidate[] => {
       const list: RouteCandidate[] = [];
@@ -1592,6 +1798,7 @@ export async function planRouteExecution(options: {
         const res = expandCandidatesForModel({
           model: stepModel,
           status: statusMap.get(stepModel.id),
+          healthEntry: healthSnapshot?.models[stepModel.id],
           cachedCatalog,
           providerOutages,
           userCreds,
@@ -1613,6 +1820,11 @@ export async function planRouteExecution(options: {
           if (res.skippedCooldown) {
             anySkippedCooldown = true;
             for (const r of res.skippedCooldownReasons) skippedCooldownReasons.add(r);
+            for (const ep of res.exhaustedProviders) {
+              if (!chainExhaustedProviders.some((x) => x.provider === ep.provider)) {
+                chainExhaustedProviders.push(ep);
+              }
+            }
             if (res.minCooldownSeconds !== null) {
               minCooldownSeconds =
                 minCooldownSeconds === null
@@ -1662,6 +1874,12 @@ export async function planRouteExecution(options: {
           status: 422,
           code: 'zdr_route_unavailable',
           message: `No Zero-Data-Retention (ZDR) route is currently connected or available for chain "${inlineChain.raw}".`,
+          wireseal: {
+            code: 'zdr_route_unavailable',
+            requiredProviders: inlineRequiredProviders,
+            connectedProviders,
+            suggestedModifiers: [],
+          },
         });
       }
       if (anySkippedProviderFilter && !anySkippedCooldown) {
@@ -1669,6 +1887,11 @@ export async function planRouteExecution(options: {
           status: 422,
           code: 'provider_routing_no_match',
           message: `No route matched the requested provider routing preferences for chain "${inlineChain.raw}".`,
+          wireseal: {
+            code: 'provider_routing_no_match',
+            requiredProviders: inlineRequiredProviders,
+            connectedProviders,
+          },
         });
       }
       if (anySkippedCooldown) {
@@ -1676,6 +1899,11 @@ export async function planRouteExecution(options: {
           `chain "${inlineChain.raw}"`,
           minCooldownSeconds,
           skippedCooldownReasons,
+          {
+            exhaustedProviders: chainExhaustedProviders,
+            requiredProviders: inlineRequiredProviders,
+            connectedProviders,
+          },
         );
       }
       if (anySkippedQuarantined && anyConnectedRouteFound) {
@@ -1684,12 +1912,20 @@ export async function planRouteExecution(options: {
           code: 'route_quarantined',
           message: `All connected routes in chain "${inlineChain.raw}" are currently quarantined by authenticity verification.`,
           retryAfterSeconds: 60,
+          wireseal: {
+            code: 'model_offline',
+            limitType: 'model_offline',
+            requiredProviders: inlineRequiredProviders,
+            connectedProviders,
+            suggestedModifiers: [':never-stop'],
+          },
         });
       }
-      throw new RouteResolutionError({
-        status: 401,
-        code: 'user_credential_required',
-        message: `Inline failover chain "${inlineChain.raw}" requires at least one connected free provider credential matching its models. Wireseal never uses operator API keys.`,
+      throw buildCredentialRequiredError({
+        subjectLabel: `Inline failover chain "${inlineChain.raw}"`,
+        requiredProviders: inlineRequiredProviders,
+        connectedProviders,
+        isAlias: true,
       });
     }
 
@@ -1701,6 +1937,8 @@ export async function planRouteExecution(options: {
       ...(effectiveNeverStop ? { neverStop: true } : {}),
       zdrOnly: effectiveZdrOnly,
       candidates: allCandidates,
+      requiredProviders: inlineRequiredProviders,
+      connectedProviders,
       ...(preQueueWaitMs !== undefined ? { preQueueWaitMs } : {}),
       ...(acquiredLease ? { quotaLease: acquiredLease } : {}),
     };
@@ -1725,8 +1963,25 @@ export async function planRouteExecution(options: {
     let anySkippedProviderFilter = false;
     let anyDisallowedByKeyScope = false;
     const skippedCooldownReasons = new Set<string>();
+    const comboExhaustedProviders: WiresealExhaustedProviderInfo[] = [];
     let minCooldownSeconds: number | null = null;
     let anyConnectedRouteFound = false;
+
+    const comboRequiredProviders = [
+      ...new Set(
+        preset.steps.flatMap((step) => {
+          const stepModel = getModelById(step.modelId) ?? resolveModelOrAlias(step.modelId)?.model;
+          if (!stepModel) return [];
+          return stepModel.routes
+            .filter(
+              (r) =>
+                (!step.provider || r.provider === step.provider) &&
+                (!comboZdrOnly || r.privacyPolicy === 'zdr'),
+            )
+            .map((r) => r.provider);
+        }),
+      ),
+    ];
 
     const expandComboSteps = (ignoreCooldowns: boolean): RouteCandidate[] => {
       const list: RouteCandidate[] = [];
@@ -1746,6 +2001,7 @@ export async function planRouteExecution(options: {
         const res = expandCandidatesForModel({
           model: stepModel,
           status: statusMap.get(stepModel.id),
+          healthEntry: healthSnapshot?.models[stepModel.id],
           cachedCatalog,
           providerOutages,
           userCreds,
@@ -1768,6 +2024,11 @@ export async function planRouteExecution(options: {
           if (res.skippedCooldown) {
             anySkippedCooldown = true;
             for (const r of res.skippedCooldownReasons) skippedCooldownReasons.add(r);
+            for (const ep of res.exhaustedProviders) {
+              if (!comboExhaustedProviders.some((x) => x.provider === ep.provider)) {
+                comboExhaustedProviders.push(ep);
+              }
+            }
             if (res.minCooldownSeconds !== null) {
               minCooldownSeconds =
                 minCooldownSeconds === null
@@ -1818,6 +2079,12 @@ export async function planRouteExecution(options: {
           status: 422,
           code: 'zdr_route_unavailable',
           message: `No Zero-Data-Retention (ZDR) route is currently connected or available for combo "${preset.slug}".`,
+          wireseal: {
+            code: 'zdr_route_unavailable',
+            requiredProviders: comboRequiredProviders,
+            connectedProviders,
+            suggestedModifiers: [],
+          },
         });
       }
       if (anySkippedProviderFilter && !anySkippedCooldown) {
@@ -1825,6 +2092,11 @@ export async function planRouteExecution(options: {
           status: 422,
           code: 'provider_routing_no_match',
           message: `No route matched the requested provider routing preferences for combo "${preset.slug}".`,
+          wireseal: {
+            code: 'provider_routing_no_match',
+            requiredProviders: comboRequiredProviders,
+            connectedProviders,
+          },
         });
       }
       if (anySkippedCooldown) {
@@ -1832,6 +2104,11 @@ export async function planRouteExecution(options: {
           `combo "${preset.slug}"`,
           minCooldownSeconds,
           skippedCooldownReasons,
+          {
+            exhaustedProviders: comboExhaustedProviders,
+            requiredProviders: comboRequiredProviders,
+            connectedProviders,
+          },
         );
       }
       if (anySkippedQuarantined && anyConnectedRouteFound) {
@@ -1840,12 +2117,20 @@ export async function planRouteExecution(options: {
           code: 'route_quarantined',
           message: `All connected routes in combo "${preset.slug}" are currently quarantined by authenticity verification.`,
           retryAfterSeconds: 60,
+          wireseal: {
+            code: 'model_offline',
+            limitType: 'model_offline',
+            requiredProviders: comboRequiredProviders,
+            connectedProviders,
+            suggestedModifiers: [':never-stop'],
+          },
         });
       }
-      throw new RouteResolutionError({
-        status: 401,
-        code: 'user_credential_required',
-        message: `Combo "${preset.slug}" requires at least one connected free provider credential matching its steps. Wireseal never uses operator API keys.`,
+      throw buildCredentialRequiredError({
+        subjectLabel: `Combo "${preset.slug}"`,
+        requiredProviders: comboRequiredProviders,
+        connectedProviders,
+        isAlias: true,
       });
     }
 
@@ -1857,6 +2142,8 @@ export async function planRouteExecution(options: {
       ...(effectiveNeverStop ? { neverStop: true } : {}),
       zdrOnly: comboZdrOnly,
       candidates: allCandidates,
+      requiredProviders: comboRequiredProviders,
+      connectedProviders,
       comboSlug: preset.slug,
       ...(preQueueWaitMs !== undefined ? { preQueueWaitMs } : {}),
       ...(acquiredLease ? { quotaLease: acquiredLease } : {}),
@@ -1897,11 +2184,22 @@ export async function planRouteExecution(options: {
       return a.popularityRank - b.popularityRank;
     });
 
+    const aliasRequiredProviders = [
+      ...new Set(
+        eligibleModels.flatMap((m) =>
+          m.routes
+            .filter((r) => !effectiveZdrOnly || r.privacyPolicy === 'zdr')
+            .map((r) => r.provider),
+        ),
+      ),
+    ];
+
     let anySkippedZdr = false;
     let anySkippedQuarantined = false;
     let anySkippedCooldown = false;
     let anySkippedProviderFilter = false;
     const skippedCooldownReasons = new Set<string>();
+    const aliasExhaustedProviders: WiresealExhaustedProviderInfo[] = [];
     let minCooldownSeconds: number | null = null;
     let anyConnectedRouteFound = false;
 
@@ -1914,6 +2212,7 @@ export async function planRouteExecution(options: {
         const res = expandCandidatesForModel({
           model,
           status: statusMap.get(model.id),
+          healthEntry: healthSnapshot?.models[model.id],
           cachedCatalog,
           providerOutages,
           userCreds,
@@ -1935,6 +2234,11 @@ export async function planRouteExecution(options: {
           if (res.skippedCooldown) {
             anySkippedCooldown = true;
             for (const r of res.skippedCooldownReasons) skippedCooldownReasons.add(r);
+            for (const ep of res.exhaustedProviders) {
+              if (!aliasExhaustedProviders.some((x) => x.provider === ep.provider)) {
+                aliasExhaustedProviders.push(ep);
+              }
+            }
             if (res.minCooldownSeconds !== null) {
               minCooldownSeconds =
                 minCooldownSeconds === null
@@ -2004,6 +2308,12 @@ export async function planRouteExecution(options: {
           status: 422,
           code: 'zdr_route_unavailable',
           message: `No Zero-Data-Retention (ZDR) route is currently connected or available for "${alias.id}". Connect a ZDR provider (OpenRouter, Groq, Cloudflare Workers AI, Vaaya, CLōD, Nous Portal, Munito, TokenRouter, Merkium, or Synap402).`,
+          wireseal: {
+            code: 'zdr_route_unavailable',
+            requiredProviders: aliasRequiredProviders,
+            connectedProviders,
+            suggestedModifiers: [],
+          },
         });
       }
       if (anySkippedProviderFilter && !anySkippedCooldown) {
@@ -2011,6 +2321,11 @@ export async function planRouteExecution(options: {
           status: 422,
           code: 'provider_routing_no_match',
           message: `No route matched the requested provider routing preferences for "${alias.id}".`,
+          wireseal: {
+            code: 'provider_routing_no_match',
+            requiredProviders: aliasRequiredProviders,
+            connectedProviders,
+          },
         });
       }
       if (anySkippedCooldown) {
@@ -2018,6 +2333,11 @@ export async function planRouteExecution(options: {
           `"${alias.id}"`,
           minCooldownSeconds,
           skippedCooldownReasons,
+          {
+            exhaustedProviders: aliasExhaustedProviders,
+            requiredProviders: aliasRequiredProviders,
+            connectedProviders,
+          },
         );
       }
       if (anySkippedQuarantined && anyConnectedRouteFound) {
@@ -2026,12 +2346,20 @@ export async function planRouteExecution(options: {
           code: 'route_quarantined',
           message: `All connected routes for "${alias.id}" are currently quarantined by authenticity verification.`,
           retryAfterSeconds: 60,
+          wireseal: {
+            code: 'model_offline',
+            limitType: 'model_offline',
+            requiredProviders: aliasRequiredProviders,
+            connectedProviders,
+            suggestedModifiers: [':never-stop'],
+          },
         });
       }
-      throw new RouteResolutionError({
-        status: 401,
-        code: 'user_credential_required',
-        message: `Alias "${alias.id}" requires at least one connected free provider credential (1-Click OpenRouter OAuth or X-Provider-Key). Wireseal never uses operator API keys.`,
+      throw buildCredentialRequiredError({
+        subjectLabel: `Alias "${alias.id}"`,
+        requiredProviders: aliasRequiredProviders,
+        connectedProviders,
+        isAlias: true,
       });
     }
 
@@ -2043,6 +2371,8 @@ export async function planRouteExecution(options: {
       ...(effectiveNeverStop ? { neverStop: true } : {}),
       zdrOnly: effectiveZdrOnly,
       candidates: allCandidates,
+      requiredProviders: aliasRequiredProviders,
+      connectedProviders,
       ...(complexity ? { routeTier: complexity.tier, routeReason: complexity.reason } : {}),
       ...(preQueueWaitMs !== undefined ? { preQueueWaitMs } : {}),
       ...(acquiredLease ? { quotaLease: acquiredLease } : {}),
@@ -2053,18 +2383,32 @@ export async function planRouteExecution(options: {
   const targetModel = resolved!.model;
   const allowModelFailover = !disableFallbacksByPref && (effectiveAllowFallback || effectiveNeverStop);
   const targetProviderSet = new Set<UpstreamProviderId>(targetModel.routes.map((r) => r.provider));
+  const pinnedEligibleRoutes = targetModel.routes.filter((r) => {
+    if (effectiveZdrOnly && r.privacyPolicy !== 'zdr') return false;
+    if (providerPrefs?.hasExplicitOnly && !(providerPrefs.only ?? []).includes(r.provider)) return false;
+    if (providerPrefs?.ignore && providerPrefs.ignore.includes(r.provider)) return false;
+    return true;
+  });
+  const pinnedRequiredProviders = [...new Set(pinnedEligibleRoutes.map((r) => r.provider))];
   const hasAnyZdrRoute = targetModel.routes.some((r) => r.privacyPolicy === 'zdr');
   if (effectiveZdrOnly && !hasAnyZdrRoute && !allowModelFailover) {
     throw new RouteResolutionError({
       status: 422,
       code: 'zdr_route_unavailable',
       message: `Model "${targetModel.id}" has zero Zero-Data-Retention (ZDR) upstream routes.`,
+      wireseal: {
+        code: 'zdr_route_unavailable',
+        requiredProviders: [],
+        connectedProviders,
+        suggestedModifiers: [],
+      },
     });
   }
 
   const primary = expandCandidatesForModel({
     model: targetModel,
     status: statusMap.get(targetModel.id),
+    healthEntry: healthSnapshot?.models[targetModel.id],
     cachedCatalog,
     providerOutages,
     userCreds,
@@ -2088,6 +2432,7 @@ export async function planRouteExecution(options: {
   let anyFallbackSkippedCooldown = false;
   let fallbackMinCooldownSeconds: number | null = null;
   const fallbackCooldownReasons = new Set<string>();
+  const fallbackExhaustedProviders: WiresealExhaustedProviderInfo[] = [];
 
   const expandFallbackCandidates = (
     ignoreCooldowns: boolean,
@@ -2102,6 +2447,7 @@ export async function planRouteExecution(options: {
       const fb = expandCandidatesForModel({
         model: fallbackModel,
         status: statusMap.get(fallbackModel.id),
+        healthEntry: healthSnapshot?.models[fallbackModel.id],
         cachedCatalog,
         providerOutages,
         userCreds,
@@ -2121,6 +2467,11 @@ export async function planRouteExecution(options: {
         anyFallbackSkippedCooldown = true;
         for (const r of fb.skippedCooldownReasons) {
           fallbackCooldownReasons.add(r);
+        }
+        for (const ep of fb.exhaustedProviders) {
+          if (!fallbackExhaustedProviders.some((x) => x.provider === ep.provider)) {
+            fallbackExhaustedProviders.push(ep);
+          }
         }
         if (fb.minCooldownSeconds !== null) {
           fallbackMinCooldownSeconds =
@@ -2232,6 +2583,7 @@ export async function planRouteExecution(options: {
     const cooledPrimary = expandCandidatesForModel({
       model: targetModel,
       status: statusMap.get(targetModel.id),
+      healthEntry: healthSnapshot?.models[targetModel.id],
       cachedCatalog,
       providerOutages,
       userCreds,
@@ -2283,11 +2635,35 @@ export async function planRouteExecution(options: {
   }
 
   if (allCandidates.length === 0) {
+    let effectiveConnectedProviders = connectedProviders;
+    if (pinnedCandidateProviders && !options.principal.isPlayground) {
+      const fullCreds = await resolveAllUserProviderCredentials({
+        principal: options.principal,
+        env: options.env,
+        nowMs,
+        fetchImpl: options.fetchImpl,
+        skipVaultLookup,
+        ...(ignoredProviders ? { ignoredProviders } : {}),
+        onBackgroundWrite: options.onBackgroundWrite,
+        runtimeResolver: options.resolveProviderCredential,
+        runtimeListResolver: options.resolveUserCredentials,
+      }).catch(() => null);
+      if (fullCreds) {
+        effectiveConnectedProviders = getConnectedProvidersList(fullCreds);
+      }
+    }
+
     if (effectiveZdrOnly && (primary.skippedZdr || !hasAnyZdrRoute)) {
       throw new RouteResolutionError({
         status: 422,
         code: 'zdr_route_unavailable',
         message: `No Zero-Data-Retention (ZDR) upstream route is currently available for "${targetModel.id}".`,
+        wireseal: {
+          code: 'zdr_route_unavailable',
+          requiredProviders: pinnedRequiredProviders,
+          connectedProviders: effectiveConnectedProviders,
+          suggestedModifiers: [],
+        },
       });
     }
     if (primary.skippedProviderFilter && !anyEffectiveCooldown) {
@@ -2295,13 +2671,29 @@ export async function planRouteExecution(options: {
         status: 422,
         code: 'provider_routing_no_match',
         message: `No route matched the requested provider routing preferences for "${targetModel.id}".`,
+        wireseal: {
+          code: 'provider_routing_no_match',
+          requiredProviders: pinnedRequiredProviders,
+          connectedProviders: effectiveConnectedProviders,
+        },
       });
     }
     if (anyEffectiveCooldown) {
+      const combinedExhausted: WiresealExhaustedProviderInfo[] = [...primary.exhaustedProviders];
+      for (const ep of fallbackExhaustedProviders) {
+        if (!combinedExhausted.some((x) => x.provider === ep.provider)) {
+          combinedExhausted.push(ep);
+        }
+      }
       throw buildCooldownExhaustedError(
         `"${targetModel.id}"`,
         combinedMinCooldownSeconds,
         combinedCooldownReasons,
+        {
+          exhaustedProviders: combinedExhausted,
+          requiredProviders: pinnedRequiredProviders,
+          connectedProviders: effectiveConnectedProviders,
+        },
       );
     }
     if (primary.skippedQuarantined && !primary.missingCredential) {
@@ -2310,20 +2702,41 @@ export async function planRouteExecution(options: {
         code: 'route_quarantined',
         message: `All upstream routes for "${targetModel.id}" are currently quarantined by authenticity verification. Pass X-Wireseal-Allow-Fallback: true to allow explicit fallback.`,
         retryAfterSeconds: 60,
+        wireseal: {
+          code: 'model_offline',
+          limitType: 'model_offline',
+          requiredProviders: pinnedRequiredProviders,
+          connectedProviders: effectiveConnectedProviders,
+          suggestedModifiers: [':never-stop', ':fallback'],
+        },
       });
     }
-    if (primary.skippedOffline) {
+    const primaryHealth = healthSnapshot?.models[targetModel.id];
+    const modelFullyPruned =
+      primaryHealth !== undefined &&
+      (primaryHealth.state === 'pruned' ||
+        (primaryHealth.totalRoutes > 0 && primaryHealth.healthyRoutes === 0));
+    if (primary.skippedOffline && (!primary.missingCredential || modelFullyPruned)) {
+      const reasonSuffix = primary.prunedReason ? ` (${primary.prunedReason})` : '';
       throw new RouteResolutionError({
         status: 503,
         code: 'model_offline',
-        message: `Model "${targetModel.id}" is currently offline at upstream providers.`,
+        message: `Model "${targetModel.id}" is currently offline at upstream providers${reasonSuffix}.`,
         retryAfterSeconds: 60,
+        wireseal: {
+          code: 'model_offline',
+          limitType: 'model_offline',
+          requiredProviders: pinnedRequiredProviders,
+          connectedProviders: effectiveConnectedProviders,
+          suggestedModifiers: [':never-stop', ':fallback'],
+        },
       });
     }
-    throw new RouteResolutionError({
-      status: 401,
-      code: 'user_credential_required',
-      message: `Model "${targetModel.id}" requires your own free provider credential (connect 1-Click OpenRouter OAuth or pass X-Provider-Key). Wireseal never uses operator API keys.`,
+    throw buildCredentialRequiredError({
+      subjectLabel: `Model "${targetModel.id}"`,
+      requiredProviders: pinnedRequiredProviders,
+      connectedProviders: effectiveConnectedProviders,
+      isAlias: false,
     });
   }
 
@@ -2335,11 +2748,16 @@ export async function planRouteExecution(options: {
     ...(effectiveNeverStop ? { neverStop: true } : {}),
     zdrOnly: effectiveZdrOnly,
     candidates: allCandidates,
+    requiredProviders: pinnedRequiredProviders,
+    connectedProviders,
     ...(preQueueWaitMs !== undefined ? { preQueueWaitMs } : {}),
     ...(acquiredLease ? { quotaLease: acquiredLease } : {}),
   };
   } catch (err) {
     releaseAcquiredLeaseOnAbort();
+    if (err instanceof RouteResolutionError && !err.rateLimit && acquiredLease?.rateLimit) {
+      err.rateLimit = acquiredLease.rateLimit;
+    }
     throw err;
   }
 }
@@ -2495,6 +2913,26 @@ export async function executeRoutedInference(options: {
         recordSessionStickyProvider(sessionKey, candidate.route.provider, nowMs + queuedMs);
       }
 
+      if (!upstream.stream && upstream.silentSwapDetected) {
+        const swapTelemetry = recordLiveTelemetryFailure(env, {
+          provider: candidate.route.provider,
+          modelId: candidate.model.id,
+          status: 502,
+          silentSwap: true,
+          errorCode: 'silent_swap',
+          errorMessage: `Requested ${upstream.upstreamModelRequested}, returned ${upstream.upstreamModelReturned ?? 'unknown'}`,
+          nowMs: nowMs + queuedMs,
+        });
+        if (swapTelemetry) {
+          const safeSwap = swapTelemetry.catch(() => {});
+          if (onBackgroundWrite) {
+            onBackgroundWrite(safeSwap);
+          } else {
+            void safeSwap;
+          }
+        }
+      }
+
       return {
         requestedModelId: plan.requestedModelId,
         servedModelId: candidate.model.id,
@@ -2514,6 +2952,25 @@ export async function executeRoutedInference(options: {
         throw err;
       }
       lastError = err;
+
+      if (err.status === 402 || err.status === 429 || err.status >= 500) {
+        const failTelemetry = recordLiveTelemetryFailure(env, {
+          provider: candidate.route.provider,
+          modelId: candidate.model.id,
+          status: err.status,
+          errorCode: err.code,
+          errorMessage: err.message,
+          nowMs: nowMs + queuedMs,
+        });
+        if (failTelemetry) {
+          const safeFail = failTelemetry.catch(() => {});
+          if (onBackgroundWrite) {
+            onBackgroundWrite(safeFail);
+          } else {
+            void safeFail;
+          }
+        }
+      }
 
       // Passive real-time maintenance / gone outage circuit breaker (shared KV + 30s RAM cache)
       const maintenanceReason = isExplicitMaintenanceUpstreamError(
@@ -2650,39 +3107,95 @@ export async function executeRoutedInference(options: {
     }
   }
 
-  if (attemptedErrors.length > 1) {
-    const allBalanceExhausted = attemptedErrors.every((entry) => entry.status === 402);
-    const anyRateLimited = attemptedErrors.some((entry) => entry.status === 429);
-    const retryAfterCandidates = attemptedErrors
-      .map((entry) => entry.retryAfterSeconds)
-      .filter((sec): sec is number => sec !== null && Number.isFinite(sec) && sec > 0);
-    const retryAfterSeconds =
-      retryAfterCandidates.length > 0 ? Math.min(...retryAfterCandidates) : 30;
-    const providersSummary = attemptedErrors
-      .map((entry) =>
-        entry.maintenanceReason
-          ? `${entry.provider} (${entry.status}: ${entry.maintenanceReason})`
-          : `${entry.provider} (${entry.status})`,
-      )
-      .join(', ');
+  if (attemptedErrors.length > 0) {
+    const exhaustedProviders: WiresealExhaustedProviderInfo[] = attemptedErrors.map((entry) => {
+      const retryAfterSec =
+        entry.retryAfterSeconds !== null &&
+        Number.isFinite(entry.retryAfterSeconds) &&
+        entry.retryAfterSeconds > 0
+          ? Math.ceil(entry.retryAfterSeconds)
+          : entry.status === 402
+            ? BALANCE_EXHAUSTED_COOLDOWN_SECONDS
+            : 30;
+      return {
+        provider: entry.provider,
+        reason: entry.message.slice(0, 160),
+        retryAfterSeconds: retryAfterSec,
+        cooldownUntilMs: nowMs + queuedMs + retryAfterSec * 1000,
+      };
+    });
 
-    if (allBalanceExhausted) {
+    const buildWiresealCtx = (status: number, message: string): WiresealErrorContext => ({
+      code:
+        status === 402
+          ? 'upstream_balance_exhausted'
+          : status === 429
+            ? 'upstream_rate_limited'
+            : 'model_offline',
+      limitType:
+        status === 402
+          ? 'balance_exhausted'
+          : status === 429
+            ? /\bdaily\b|\brpd\b|per day/i.test(message)
+              ? 'rpd'
+              : 'rpm'
+            : 'model_offline',
+      ...(plan.requiredProviders ? { requiredProviders: plan.requiredProviders } : {}),
+      ...(plan.connectedProviders ? { connectedProviders: plan.connectedProviders } : {}),
+      exhaustedProviders,
+      suggestedModifiers: [':never-stop'],
+    });
+
+    if (attemptedErrors.length > 1) {
+      const allBalanceExhausted = attemptedErrors.every((entry) => entry.status === 402);
+      const anyRateLimited = attemptedErrors.some((entry) => entry.status === 429);
+      const retryAfterCandidates = attemptedErrors
+        .map((entry) => entry.retryAfterSeconds)
+        .filter((sec): sec is number => sec !== null && Number.isFinite(sec) && sec > 0);
+      const retryAfterSeconds =
+        retryAfterCandidates.length > 0 ? Math.min(...retryAfterCandidates) : 30;
+      const providersSummary = attemptedErrors
+        .map((entry) =>
+          entry.maintenanceReason
+            ? `${entry.provider} (${entry.status}: ${entry.maintenanceReason})`
+            : `${entry.provider} (${entry.status})`,
+        )
+        .join(', ');
+
+      if (allBalanceExhausted) {
+        const msg = `All connected provider routes for "${plan.targetModel.id}" returned balance exhaustion (${providersSummary}). Retry after ${retryAfterSeconds}s or top up balance.`;
+        throw new UpstreamHttpError({
+          status: 402,
+          code: 'all_provider_routes_balance_exhausted',
+          provider: lastError?.provider ?? plan.candidates[0]!.route.provider,
+          retryAfterSeconds,
+          message: msg,
+          wireseal: buildWiresealCtx(402, msg),
+        });
+      }
+
+      const finalStatus = anyRateLimited ? 429 : (lastError?.status ?? 503);
+      const msg = `All connected provider routes for "${plan.targetModel.id}" are currently busy (${providersSummary}). Retry after ${retryAfterSeconds}s.`;
       throw new UpstreamHttpError({
-        status: 402,
-        code: 'all_provider_routes_balance_exhausted',
+        status: finalStatus,
+        code: anyRateLimited ? 'all_provider_routes_rate_limited' : 'all_provider_routes_unavailable',
         provider: lastError?.provider ?? plan.candidates[0]!.route.provider,
         retryAfterSeconds,
-        message: `All connected provider routes for "${plan.targetModel.id}" returned balance exhaustion (${providersSummary}). Retry after ${retryAfterSeconds}s or top up balance.`,
+        message: msg,
+        wireseal: buildWiresealCtx(finalStatus, msg),
       });
     }
 
-    throw new UpstreamHttpError({
-      status: anyRateLimited ? 429 : (lastError?.status ?? 503),
-      code: anyRateLimited ? 'all_provider_routes_rate_limited' : 'all_provider_routes_unavailable',
-      provider: lastError?.provider ?? plan.candidates[0]!.route.provider,
-      retryAfterSeconds,
-      message: `All connected provider routes for "${plan.targetModel.id}" are currently busy (${providersSummary}). Retry after ${retryAfterSeconds}s.`,
-    });
+    if (lastError && (lastError.status === 402 || lastError.status === 429 || lastError.status >= 500)) {
+      throw new UpstreamHttpError({
+        status: lastError.status,
+        code: lastError.code,
+        provider: lastError.provider,
+        retryAfterSeconds: lastError.retryAfterSeconds,
+        message: lastError.message,
+        wireseal: buildWiresealCtx(lastError.status, lastError.message),
+      });
+    }
   }
 
   throw (
@@ -2692,6 +3205,13 @@ export async function executeRoutedInference(options: {
       code: 'all_routes_exhausted',
       message: `All candidate routes for "${plan.requestedModelId}" failed.`,
       retryAfterSeconds: 30,
+      wireseal: {
+        code: 'model_offline',
+        limitType: 'model_offline',
+        ...(plan.requiredProviders ? { requiredProviders: plan.requiredProviders } : {}),
+        ...(plan.connectedProviders ? { connectedProviders: plan.connectedProviders } : {}),
+        suggestedModifiers: [':never-stop'],
+      },
     })
   );
 }

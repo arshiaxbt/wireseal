@@ -7,6 +7,7 @@ import {
   bytesToBase64Url,
   sha256Hex,
   WIRESEAL_HEADERS,
+  ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
   type WiresealReceipt,
 } from '@wireseal/shared';
 import {
@@ -360,8 +361,12 @@ export async function POST(request: Request) {
 
   // Real Gateway Verification Ping (ZERO hardcoded latency or fake receipts!)
   if (parsed.data.action === 'ping') {
-    const connectedCreds = await listUserCredentials(actor);
-    const activeProviderIds = Array.from(
+    const [connectedCreds, cfEnv, gatewayService] = await Promise.all([
+      listUserCredentials(actor),
+      getCloudflareEnv(),
+      getGatewayServiceBinding(),
+    ]);
+    const storedProviderIds = Array.from(
       new Set(
         connectedCreds
           .filter(
@@ -373,13 +378,90 @@ export async function POST(request: Request) {
       ),
     );
 
+    let zdrOnly = Boolean(parsed.data.zdrOnly);
+    let verifiedKeyId: string | null = null;
+    if (parsed.data.keyId && !actor.isDemo && databaseUrl) {
+      const db = createNeonHttpDb(databaseUrl);
+      const rows = await db
+        .select({ id: apikey.id, metadata: apikey.metadata })
+        .from(apikey)
+        .where(and(eq(apikey.id, parsed.data.keyId), eq(apikey.userId, actor.userId)))
+        .limit(1);
+      if (rows[0]) {
+        verifiedKeyId = rows[0].id;
+        zdrOnly = zdrOnly || isApiKeyZdrOnly(rows[0].metadata);
+      }
+    }
+
+    // Resolve default-on zero-signup remote cloud pools (excluded on ZDR-only or explicit opt-out)
+    const disabledPools = new Set<string>();
+    if (!zdrOnly) {
+      if (cfEnv?.GATEWAY_KV) {
+        try {
+          const rawPrefs = await cfEnv.GATEWAY_KV.get(`prefs:pools:v1:${actor.userId}`, 'text');
+          if (rawPrefs) {
+            const parsedPrefs = JSON.parse(rawPrefs) as {
+              disabledZeroSignupPools?: readonly string[];
+            };
+            for (const p of parsedPrefs.disabledZeroSignupPools ?? []) {
+              disabledPools.add(p);
+            }
+          }
+        } catch {
+          // Non-fatal: assume default-on
+        }
+      } else if (!actor.isDemo) {
+        try {
+          const [internalSecret, verifierSecret, configuredBase] = await Promise.all([
+            readRuntimeEnvVar('WIRESEAL_INTERNAL_SECRET'),
+            readRuntimeEnvVar('INTERNAL_VERIFIER_SECRET'),
+            readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
+          ]);
+          const secret = internalSecret || verifierSecret;
+          if (secret) {
+            const base = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
+            const prefUrl = `${base}/v1/account/pool-preferences?userId=${encodeURIComponent(actor.userId)}`;
+            const prefInit: RequestInit = {
+              method: 'GET',
+              headers: {
+                Accept: 'application/json',
+                'X-Wireseal-Internal-Secret': secret,
+              },
+              signal: AbortSignal.timeout(2_500),
+            };
+            const prefRes = gatewayService
+              ? await gatewayService.fetch(prefUrl, prefInit)
+              : await fetch(prefUrl, prefInit);
+            if (prefRes.ok) {
+              const prefJson = (await prefRes.json()) as {
+                disabledZeroSignupPools?: readonly string[];
+              };
+              for (const p of prefJson.disabledZeroSignupPools ?? []) {
+                disabledPools.add(p);
+              }
+            }
+          }
+        } catch {
+          // Non-fatal: assume default-on
+        }
+      }
+    }
+
+    const enabledZeroSignupPools = zdrOnly
+      ? []
+      : ZERO_SIGNUP_CLOUD_PROVIDER_IDS.filter((id) => !disabledPools.has(id));
+    const activeProviderIds = Array.from(
+      new Set<string>([...storedProviderIds, ...enabledZeroSignupPools]),
+    );
+
     if (activeProviderIds.length === 0) {
       return NextResponse.json(
         {
           connected: false,
           code: 'no_connected_providers',
-          error:
-            'No active free provider credentials connected yet. Connect OpenRouter Free or a $0.00 recurring BYOK key below before running a live Gateway test ping.',
+          error: zdrOnly
+            ? 'No active ZDR provider credentials connected yet. Connect a ZDR free provider (or disable ZDR-Only) before running a live Gateway test ping.'
+            : 'All zero-signup pools are disabled and no free provider credentials are connected yet. Enable a zero-signup pool or connect a $0.00 provider below.',
         },
         { status: 400, headers: { 'Cache-Control': 'no-store' } },
       );
@@ -387,12 +469,7 @@ export async function POST(request: Request) {
 
     const configuredBase = await readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL');
     const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
-    const [cfEnv, gatewayService] = await Promise.all([
-      getCloudflareEnv(),
-      getGatewayServiceBinding(),
-    ]);
 
-    let zdrOnly = Boolean(parsed.data.zdrOnly);
     let bearerKey = parsed.data.apiKey?.trim() || null;
     let ephemeralKvKey: string | null = null;
     let ephemeralNeonKeyId: string | null = null;
@@ -418,21 +495,6 @@ export async function POST(request: Request) {
         const ephemeralToken = `wsl_live_ping_${bytesToBase64Url(rawBytes)}`;
         const ephemeralHash = await sha256Hex(ephemeralToken);
         const expiresAt = new Date(Date.now() + 60_000);
-
-        // Look up target key's ZDR setting and verify ownership if `keyId` was provided
-        let verifiedKeyId: string | null = null;
-        if (parsed.data.keyId && databaseUrl) {
-          const db = createNeonHttpDb(databaseUrl);
-          const rows = await db
-            .select({ id: apikey.id, metadata: apikey.metadata })
-            .from(apikey)
-            .where(and(eq(apikey.id, parsed.data.keyId), eq(apikey.userId, actor.userId)))
-            .limit(1);
-          if (rows[0]) {
-            verifiedKeyId = rows[0].id;
-            zdrOnly = isApiKeyZdrOnly(rows[0].metadata);
-          }
-        }
 
         if (cfEnv?.GATEWAY_KV) {
           const kvKey = `apikey:sha256:${ephemeralHash}`;

@@ -48,6 +48,8 @@ export const PROVIDER_BRAND_KEY_MAP: Readonly<Record<UpstreamProviderId, BrandKe
   cartesia: 'cartesia',
   inworld: 'inworld',
   'fish-audio': 'fish-audio',
+  inpherio: 'inpherio',
+  siliconflow: 'siliconflow',
 };
 
 export function PrivacyPolicyPill({ policy }: { readonly policy: PrivacyPolicy }) {

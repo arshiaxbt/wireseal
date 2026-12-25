@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ALL_MODELS,
+  UPSTREAM_PROVIDER_IDS,
   createEmptyPassiveModelMetrics,
   type ModelStatusRecord,
 } from '@wireseal/shared';
@@ -401,7 +402,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       const html = renderToStaticMarkup(
         React.createElement(AppProviders, {
           modelCount: totalCount,
-          providerCount: 41,
+          providerCount: UPSTREAM_PROVIDER_IDS.length,
           children: React.createElement(DirectoryProvider, {
             slimDirectory: slimDir,
             children: React.createElement(AppShellFrame, {
@@ -421,7 +422,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       const unhydratedHtml = renderToStaticMarkup(
         React.createElement(AppProviders, {
           modelCount: totalCount,
-          providerCount: 41,
+          providerCount: UPSTREAM_PROVIDER_IDS.length,
           children: React.createElement(AppShellFrame, {
             pathname: '/developers',
             children: React.createElement('div', null, 'Docs'),

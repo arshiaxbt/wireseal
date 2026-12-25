@@ -65,7 +65,7 @@ export default function AboutPage() {
         <section className="space-y-1.5 py-5">
           <h2 className="text-sm font-semibold text-foreground">User-Owned Quotas &amp; 0% Fee</h2>
           <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
-            Wireseal never resells tokens or adds a BYOK surcharge. Every request runs on your own 1-Click OAuth sessions, AES-256-GCM encrypted BYOK keys, or zero-signup community pools (AI Horde, BlockRun).
+            Wireseal never resells tokens or adds a BYOK surcharge. Every request runs on your own 1-Click OAuth sessions, AES-256-GCM encrypted BYOK keys, or zero-signup remote cloud pools (AI Horde, BlockRun, Kilo Gateway).
           </p>
         </section>
 

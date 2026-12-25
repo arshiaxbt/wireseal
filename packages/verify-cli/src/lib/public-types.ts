@@ -70,7 +70,9 @@ export type WiresealLlmProviderId =
   | 'plugsky'
   | 'malibu'
   | 'synap402'
-  | 'moondream';
+  | 'moondream'
+  | 'inpherio'
+  | 'siliconflow';
 
 export interface WiresealVerifiedReceipt {
   readonly version: '1';

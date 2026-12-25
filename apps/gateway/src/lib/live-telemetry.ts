@@ -4,6 +4,7 @@ import {
   MEDIA_MODELS,
   PROVIDER_LIST,
   PROVIDER_METADATA,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type PassiveModelMetrics,
   type ReceiptStore,
   type UpstreamProviderId,
@@ -18,6 +19,8 @@ const OBSERVATORY_KV_TTL_SECONDS = 86_400;
  * keeping KV writes strictly inside Cloudflare Workers Free's 1,000 puts/day cap.
  */
 export const OBSERVATORY_FLUSH_INTERVAL_MS = 900_000;
+/** Short failure flush debounce (10s) after immediate cold-isolate flush so short-lived workers don't drop failure streaks. */
+export const OBSERVATORY_FAILURE_FLUSH_DEBOUNCE_MS = 10_000;
 const OBSERVATORY_MAX_PENDING_BUFFER = 500;
 const OBSERVATORY_MAX_MODEL_PROVIDER_KEYS = 250;
 const OBSERVATORY_READ_ISOLATE_TTL_MS = 30_000;
@@ -29,6 +32,10 @@ export interface ProviderRollingTelemetry {
   rateLimit429Count24h: number;
   balance402Count24h: number;
   error5xxCount24h: number;
+  silentSwapCount24h?: number;
+  consecutiveFailures?: number;
+  lastErrorCode?: string | null;
+  lastErrorMessage?: string | null;
   totalLatencyMs: number;
   totalOutputTokens: number;
   ttftSamplesMs: number[];
@@ -111,6 +118,9 @@ interface PendingObservation {
   readonly latencyMs: number;
   readonly completionTokens: number;
   readonly observedAtIso: string;
+  readonly silentSwap?: boolean;
+  readonly errorCode?: string;
+  readonly errorMessage?: string;
 }
 
 let pendingBuffer: PendingObservation[] = [];
@@ -125,6 +135,10 @@ export function resetLiveTelemetryForTests(): void {
   cachedSpeedMap = null;
 }
 
+export function getLiveTelemetrySnapshotForTests(): LiveTelemetryStorePayload | null {
+  return cachedSnapshot?.payload ?? null;
+}
+
 function createEmptyRollingBucket(): ProviderRollingTelemetry {
   return {
     calls24h: 0,
@@ -132,6 +146,10 @@ function createEmptyRollingBucket(): ProviderRollingTelemetry {
     rateLimit429Count24h: 0,
     balance402Count24h: 0,
     error5xxCount24h: 0,
+    silentSwapCount24h: 0,
+    consecutiveFailures: 0,
+    lastErrorCode: null,
+    lastErrorMessage: null,
     totalLatencyMs: 0,
     totalOutputTokens: 0,
     ttftSamplesMs: [],
@@ -158,14 +176,31 @@ export function computePercentile(values: readonly number[], pct: number): numbe
 
 function applyObservationToBucket(bucket: ProviderRollingTelemetry, obs: PendingObservation): void {
   bucket.calls24h += 1;
-  if (obs.status >= 200 && obs.status < 300) {
+  if (obs.silentSwap) {
+    bucket.silentSwapCount24h = (bucket.silentSwapCount24h ?? 0) + 1;
+    bucket.consecutiveFailures = (bucket.consecutiveFailures ?? 0) + 1;
+    bucket.lastErrorCode = (obs.errorCode ?? 'silent_swap').slice(0, 64);
+    if (obs.errorMessage) {
+      bucket.lastErrorMessage = obs.errorMessage.slice(0, 200);
+    }
+  } else if (obs.status >= 200 && obs.status < 300) {
     bucket.successes24h += 1;
-  } else if (obs.status === 429) {
-    bucket.rateLimit429Count24h += 1;
-  } else if (obs.status === 402) {
-    bucket.balance402Count24h += 1;
-  } else if (obs.status >= 500) {
-    bucket.error5xxCount24h += 1;
+    bucket.consecutiveFailures = 0;
+  } else {
+    if (obs.status === 429) {
+      bucket.rateLimit429Count24h += 1;
+    } else if (obs.status === 402) {
+      bucket.balance402Count24h += 1;
+    } else if (obs.status >= 500) {
+      bucket.error5xxCount24h += 1;
+    }
+    if (obs.status === 402 || obs.status === 429 || obs.status >= 500) {
+      bucket.consecutiveFailures = (bucket.consecutiveFailures ?? 0) + 1;
+      bucket.lastErrorCode = (obs.errorCode ?? `upstream_${obs.status}`).slice(0, 64);
+      if (obs.errorMessage) {
+        bucket.lastErrorMessage = obs.errorMessage.slice(0, 200);
+      }
+    }
   }
   if (obs.latencyMs > 0) {
     bucket.totalLatencyMs += obs.latencyMs;
@@ -173,7 +208,7 @@ function applyObservationToBucket(bucket: ProviderRollingTelemetry, obs: Pending
   if (obs.completionTokens > 0) {
     bucket.totalOutputTokens += obs.completionTokens;
   }
-  if (obs.status >= 200 && obs.status < 300 && obs.ttftMs > 0) {
+  if (!obs.silentSwap && obs.status >= 200 && obs.status < 300 && obs.ttftMs > 0) {
     pushReservoirSample(bucket.ttftSamplesMs, obs.ttftMs);
     if (obs.completionTokens >= 8 && obs.latencyMs > 50) {
       const tokPerSec = (obs.completionTokens / obs.latencyMs) * 1000;
@@ -226,6 +261,10 @@ function cloneRollingBucket(src: ProviderRollingTelemetry): ProviderRollingTelem
     rateLimit429Count24h: src.rateLimit429Count24h,
     balance402Count24h: src.balance402Count24h,
     error5xxCount24h: src.error5xxCount24h,
+    silentSwapCount24h: src.silentSwapCount24h ?? 0,
+    consecutiveFailures: src.consecutiveFailures ?? 0,
+    lastErrorCode: src.lastErrorCode ?? null,
+    lastErrorMessage: src.lastErrorMessage ?? null,
     totalLatencyMs: src.totalLatencyMs,
     totalOutputTokens: src.totalOutputTokens,
     ttftSamplesMs: [...(src.ttftSamplesMs ?? [])],
@@ -358,7 +397,14 @@ export function recordLiveProviderObservation(
     readonly ttftMs: number;
     readonly latencyMs: number;
     readonly completionTokens: number;
+    readonly silentSwap?: boolean;
+    readonly errorCode?: string;
+    readonly errorMessage?: string;
     readonly nowMs?: number;
+  },
+  options?: {
+    readonly flushOnColdStart?: boolean;
+    readonly minFlushIntervalMs?: number;
   },
 ): Promise<void> {
   const nowMs = input.nowMs ?? Date.now();
@@ -370,6 +416,9 @@ export function recordLiveProviderObservation(
     latencyMs: input.latencyMs,
     completionTokens: input.completionTokens,
     observedAtIso: new Date(nowMs).toISOString(),
+    ...(input.silentSwap ? { silentSwap: true } : {}),
+    ...(input.errorCode ? { errorCode: input.errorCode } : {}),
+    ...(input.errorMessage ? { errorMessage: input.errorMessage } : {}),
   };
 
   // Update warm in-isolate snapshot immediately so subsequent requests benefit right away
@@ -410,10 +459,14 @@ export function recordLiveProviderObservation(
     pendingBuffer.shift();
   }
   pendingBuffer.push(obs);
-  if (lastFlushMs === 0) {
+  const isColdIsolate = lastFlushMs === 0;
+  const effectiveFlushIntervalMs = options?.minFlushIntervalMs ?? OBSERVATORY_FLUSH_INTERVAL_MS;
+  const shouldFlush =
+    (options?.flushOnColdStart === true && isColdIsolate) ||
+    (!isColdIsolate && nowMs - lastFlushMs >= effectiveFlushIntervalMs);
+  if (isColdIsolate && !shouldFlush) {
     lastFlushMs = nowMs;
   }
-  const shouldFlush = nowMs - lastFlushMs >= OBSERVATORY_FLUSH_INTERVAL_MS;
 
   if (!shouldFlush) {
     return Promise.resolve();
@@ -453,6 +506,50 @@ export function recordLiveProviderObservation(
       // Non-fatal telemetry write
     }
   })();
+}
+
+/**
+ * Records passive route failure telemetry (`402`, `429`, `5xx`, `silent_swap`) into the bounded
+ * `observatory:telemetry:v1` rolling buffer for continuous Verifier health fusion.
+ */
+export function recordLiveTelemetryFailure(
+  env: GatewayBindings,
+  input: {
+    readonly provider: string;
+    readonly modelId: string;
+    readonly status: number;
+    readonly silentSwap?: boolean;
+    readonly errorCode?: string;
+    readonly errorMessage?: string;
+    readonly latencyMs?: number;
+    readonly nowMs?: number;
+  },
+): Promise<void> | null {
+  const nowMs = input.nowMs ?? Date.now();
+  const willFlushKv = Boolean(
+    env.GATEWAY_KV &&
+      (lastFlushMs === 0 || nowMs - lastFlushMs >= OBSERVATORY_FAILURE_FLUSH_DEBOUNCE_MS),
+  );
+  const promise = recordLiveProviderObservation(
+    env,
+    {
+      provider: input.provider,
+      modelId: input.modelId,
+      status: input.silentSwap ? 502 : input.status,
+      ttftMs: 0,
+      latencyMs: input.latencyMs ?? 0,
+      completionTokens: 0,
+      silentSwap: input.silentSwap,
+      errorCode: input.errorCode,
+      errorMessage: input.errorMessage,
+      nowMs,
+    },
+    {
+      flushOnColdStart: true,
+      minFlushIntervalMs: OBSERVATORY_FAILURE_FLUSH_DEBOUNCE_MS,
+    },
+  );
+  return willFlushKv ? promise : null;
 }
 
 interface AeSqlRow {
@@ -662,7 +759,7 @@ export async function buildObservatorySnapshot(options: {
 
     const authMode: ObservatoryProviderRow['authMode'] = provMeta.oauthSupported
       ? 'oauth'
-      : pid === 'aihorde' || pid === 'blockrun'
+      : ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(pid)
         ? 'zero-signup'
         : 'byok';
 

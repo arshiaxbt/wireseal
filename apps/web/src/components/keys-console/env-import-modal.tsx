@@ -6,6 +6,7 @@ import { AlertTriangle, Check, FileUp, Loader2, Upload, X } from 'lucide-react';
 import {
   detectProviderFromKeyPrefix,
   PROVIDER_METADATA,
+  UPSTREAM_PROVIDER_IDS,
   type UpstreamProviderId,
 } from '@wireseal/shared';
 import { cn } from '@/lib/utils';
@@ -65,6 +66,8 @@ const ENV_VAR_PROVIDER_HINTS: ReadonlyArray<readonly [RegExp, UpstreamProviderId
   [/CARTESIA/i, 'cartesia'],
   [/INWORLD/i, 'inworld'],
   [/FISH_AUDIO|FISHAUDIO/i, 'fish-audio'],
+  [/INPHERIO/i, 'inpherio'],
+  [/SILICONFLOW|SILICON_FLOW/i, 'siliconflow'],
 ];
 
 function maskKey(raw: string): string {
@@ -306,7 +309,7 @@ export function EnvImportModal({
             className="w-full resize-none bg-transparent font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
           <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>Auto-detects all 41 Wireseal providers locally before saving</span>
+            <span>Auto-detects all {UPSTREAM_PROVIDER_IDS.length} Wireseal providers locally before saving</span>
             <label className="inline-flex cursor-pointer items-center gap-1 font-medium text-foreground hover:underline">
               <Upload className="size-3" />
               <span>Choose file</span>

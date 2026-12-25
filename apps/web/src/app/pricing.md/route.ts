@@ -23,7 +23,7 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.1.0)
 - **Upstream Providers:** ${PROVIDER_COUNT} strictly recurring $0.00 zero-card providers (zero finite starter-credit traps)
 - **Connect Modes:**
   - 1-Click OAuth PKCE (OpenRouter, Kilo Gateway CIMD, BazaarLink, OrcaRouter, Cloudflare Workers AI, Kado)
-  - Zero-signup remote cloud pools (AI Horde, BlockRun)
+  - Zero-signup remote cloud pools (AI Horde, BlockRun, Kilo Gateway)
   - Encrypted AES-256-GCM BYOK vault (up to ${MAX_CREDENTIALS_PER_USER} credential slots per account)
   - Stateless per-request passthrough via \`X-Provider-Key\` header (zero storage)
 - **Scoped Virtual Keys:** Up to 25 active \`wsl_live_...\` keys per account, configurable expiry (\`1..365\` days or never), custom rate limits (\`1..120\` RPM + optional daily RPD/TPD budgets per key), pause/resume, in-place secret rotation, scope presets (\`all\`, \`zdr\`, \`fast\`, \`flagship\`, \`custom\`), and up to 50 allowed model IDs per key
@@ -63,6 +63,7 @@ export async function GET() {
     headers: {
       'Content-Type': 'text/markdown; charset=utf-8',
       'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
+      'X-Robots-Tag': 'noindex, follow',
     },
   });
 }
@@ -73,6 +74,7 @@ export async function HEAD() {
     headers: {
       'Content-Type': 'text/markdown; charset=utf-8',
       'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
+      'X-Robots-Tag': 'noindex, follow',
     },
   });
 }

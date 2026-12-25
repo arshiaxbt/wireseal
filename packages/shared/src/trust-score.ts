@@ -235,3 +235,49 @@ export function computeTrustScore(input: TrustScoreInput): TrustScoreBreakdown {
     status,
   };
 }
+
+export const ModelHealthStateSchema = z.enum(['healthy', 'degraded', 'pruned']);
+export type ModelHealthState = z.infer<typeof ModelHealthStateSchema>;
+
+export const RouteHealthCheckSourceSchema = z.enum(['synthetic-zero-signup', 'passive-gateway']);
+export type RouteHealthCheckSource = z.infer<typeof RouteHealthCheckSourceSchema>;
+
+export const RouteHealthEntrySchema = z
+  .object({
+    routeKey: z.string().min(1),
+    state: ModelHealthStateSchema,
+    consecutivePasses: z.number().int().nonnegative(),
+    consecutiveFailures: z.number().int().nonnegative(),
+    lastCheckedAt: z.string().datetime({ offset: true }),
+    lastErrorCode: z.string().min(1).optional(),
+    lastErrorMessage: z.string().min(1).optional(),
+    lastLatencyMs: z.number().nonnegative().optional(),
+    checkSource: RouteHealthCheckSourceSchema,
+  })
+  .strict();
+export type RouteHealthEntry = z.infer<typeof RouteHealthEntrySchema>;
+
+export const ModelHealthEntrySchema = z
+  .object({
+    modelId: z.string().min(1),
+    state: ModelHealthStateSchema,
+    healthyRoutes: z.number().int().nonnegative(),
+    totalRoutes: z.number().int().nonnegative(),
+    consecutivePasses: z.number().int().nonnegative(),
+    consecutiveFailures: z.number().int().nonnegative(),
+    lastCheckedAt: z.string().datetime({ offset: true }),
+    prunedReason: z.string().min(1).optional(),
+    routes: z.record(z.string().min(1), RouteHealthEntrySchema),
+  })
+  .strict();
+export type ModelHealthEntry = z.infer<typeof ModelHealthEntrySchema>;
+
+export const ModelHealthSnapshotV1Schema = z
+  .object({
+    version: z.literal(1),
+    updatedAt: z.string().datetime({ offset: true }),
+    probesExecuted: z.number().int().nonnegative(),
+    models: z.record(z.string().min(1), ModelHealthEntrySchema),
+  })
+  .strict();
+export type ModelHealthSnapshotV1 = z.infer<typeof ModelHealthSnapshotV1Schema>;

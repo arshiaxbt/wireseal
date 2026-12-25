@@ -4,11 +4,21 @@ import {
   ALL_MODELS,
   computeTrustScore,
   createEmptyPassiveModelMetrics,
+  extractLiveBlockRunFreeIds,
+  extractLiveKiloGatewayFreeIds,
+  extractLiveModelScopeIds,
+  extractLiveNvidiaNimIds,
+  extractLiveOpenAiCompatFreeIds,
+  extractLiveOpenRouterFreeIds,
+  extractLiveRequestyFreeIds,
+  extractLiveRuncrateFreeIds,
   ModelStatusRecordSchema,
   QuantizationSummarySchema,
   UPSTREAM_PROVIDER_IDS,
   type HourlyMetricBucket,
   type IncidentRecord,
+  type ModelHealthEntry,
+  type ModelHealthSnapshotV1,
   type ModelStatusRecord,
   type QuantizationSummary,
   type ReceiptStore,
@@ -26,6 +36,11 @@ import {
   KV_MODELS_STATUS_KEY,
   publishGenesisCheckpoint,
 } from '../merkle-publisher.js';
+import {
+  KV_MODELS_HEALTH_KEY,
+  makeRouteKey,
+  parseModelsHealthSnapshot,
+} from '../probes/health-state.js';
 import type { CompactionSummary, KVNamespaceLike, VerifierEnv } from '../types.js';
 
 export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
@@ -128,6 +143,8 @@ interface ParsedCatalogLiveV2 {
   readonly providers: ReadonlyMap<UpstreamProviderId, ParsedProviderCatalogEntry>;
   readonly modelLiveOverrides: ReadonlyMap<string, boolean>;
   readonly quantizations: ReadonlyMap<string, QuantizationSummary>;
+  readonly fetchedAtMs?: number | null;
+  readonly syncedAt?: string | null;
 }
 
 function parseQuantization(raw: unknown): QuantizationSummary | null {
@@ -166,21 +183,26 @@ export function parseCatalogLiveV2(rawJson: string | null): ParsedCatalogLiveV2 
   const quantizations = new Map<string, QuantizationSummary>();
 
   if (!rawJson) {
-    return { providers, modelLiveOverrides, quantizations };
+    return { providers, modelLiveOverrides, quantizations, fetchedAtMs: null, syncedAt: null };
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
   } catch {
-    return { providers, modelLiveOverrides, quantizations };
+    return { providers, modelLiveOverrides, quantizations, fetchedAtMs: null, syncedAt: null };
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { providers, modelLiveOverrides, quantizations };
+    return { providers, modelLiveOverrides, quantizations, fetchedAtMs: null, syncedAt: null };
   }
 
   const root = parsed as Record<string, unknown>;
+  const fetchedAtMs =
+    typeof root.fetchedAtMs === 'number' && Number.isFinite(root.fetchedAtMs)
+      ? root.fetchedAtMs
+      : null;
+  const syncedAt = typeof root.syncedAt === 'string' && root.syncedAt.trim() ? root.syncedAt : null;
 
   // 1. Provider-keyed live ID lists (`providers` or `liveIdsByProvider` or `liveIds`)
   const providerMaps = [root.providers, root.liveIdsByProvider, root.liveIds];
@@ -246,175 +268,27 @@ export function parseCatalogLiveV2(rawJson: string | null): ParsedCatalogLiveV2 
   addQuantizationsFromRecord(quantizations, root.endpoints);
   addQuantizationsFromRecord(quantizations, root.openrouterEndpoints);
 
-  return { providers, modelLiveOverrides, quantizations };
+  return { providers, modelLiveOverrides, quantizations, fetchedAtMs, syncedAt };
 }
 
-function isZeroPrice(value: unknown): boolean {
-  if (value === 0) return true;
-  if (typeof value !== 'string') return false;
-  const trimmed = value.trim();
-  if (!trimmed) return false;
-  if (trimmed === '0') return true;
-  const numeric = Number(trimmed);
-  return Number.isFinite(numeric) && numeric === 0;
-}
-
-function hasPositiveNonZeroPrice(value: unknown): boolean {
-  if (value === undefined || value === null || value === '') return false;
-  if (typeof value === 'number') return Number.isFinite(value) && value > 0;
-  if (typeof value === 'string') {
-    const numeric = Number(value.trim());
-    return Number.isFinite(numeric) && numeric > 0;
+export function isCatalogLiveV2Fresh(
+  catalog: ParsedCatalogLiveV2,
+  nowMs: number,
+  maxAgeMs = DAY_MS,
+): boolean {
+  if (catalog.providers.size === 0 && catalog.modelLiveOverrides.size === 0) {
+    return false;
   }
-  return false;
-}
-
-function extractFreePricingModelIds(payload: unknown): string[] {
-  if (!payload || typeof payload !== 'object') return [];
-  const data = (payload as { data?: unknown }).data;
-  if (!Array.isArray(data)) return [];
-  const ids: string[] = [];
-  for (const item of data) {
-    if (!item || typeof item !== 'object') continue;
-    const record = item as {
-      id?: unknown;
-      isFree?: unknown;
-      is_free?: unknown;
-      pricing?: { prompt?: unknown; completion?: unknown; request?: unknown };
-      architecture?: { output_modalities?: unknown };
-    };
-    if (typeof record.id !== 'string') continue;
-    const id = record.id.trim();
-    if (!id || id.toLowerCase().includes('lyria')) continue;
-    if (hasPositiveNonZeroPrice(record.pricing?.request)) continue;
-    const explicitFree = record.isFree === true || record.is_free === true;
-    const zeroPriced =
-      isZeroPrice(record.pricing?.prompt) && isZeroPrice(record.pricing?.completion);
-    if (!zeroPriced && !explicitFree) continue;
-    if (
-      explicitFree &&
-      (hasPositiveNonZeroPrice(record.pricing?.prompt) ||
-        hasPositiveNonZeroPrice(record.pricing?.completion))
-    ) {
-      continue;
+  if (typeof catalog.fetchedAtMs === 'number' && Number.isFinite(catalog.fetchedAtMs)) {
+    return nowMs - catalog.fetchedAtMs <= maxAgeMs;
+  }
+  if (typeof catalog.syncedAt === 'string') {
+    const syncedMs = Date.parse(catalog.syncedAt);
+    if (Number.isFinite(syncedMs)) {
+      return nowMs - syncedMs <= maxAgeMs;
     }
-    const outMods = record.architecture?.output_modalities;
-    if (Array.isArray(outMods) && outMods.length > 0) {
-      const hasTextOut = outMods.some(
-        (m) => typeof m === 'string' && m.trim().toLowerCase() === 'text',
-      );
-      if (!hasTextOut) continue;
-    }
-    ids.push(id);
   }
-  return ids;
-}
-
-function isFreeRequestyPricingObject(obj: Record<string, unknown>): boolean {
-  if (hasPositiveNonZeroPrice(obj.request)) return false;
-  const promptVal = obj.prompt ?? obj.input ?? obj.input_price ?? obj.input_token_price;
-  const completionVal = obj.completion ?? obj.output ?? obj.output_price ?? obj.output_token_price;
-  if (promptVal !== undefined || completionVal !== undefined) {
-    return isZeroPrice(promptVal) && isZeroPrice(completionVal);
-  }
-  const singleVal = obj.price ?? obj.cost ?? obj.amount ?? obj.rate;
-  if (singleVal !== undefined) {
-    return isZeroPrice(singleVal);
-  }
-  return false;
-}
-
-function extractRequestyFreeModelIds(payload: unknown): string[] {
-  if (!payload || typeof payload !== 'object') return [];
-  const data = (payload as { data?: unknown }).data;
-  if (!Array.isArray(data)) return [];
-  const ids: string[] = [];
-  for (const item of data) {
-    if (!item || typeof item !== 'object') continue;
-    const record = item as {
-      id?: unknown;
-      input_price?: unknown;
-      output_price?: unknown;
-      pricing?: unknown;
-      architecture?: { output_modalities?: unknown };
-    };
-    if (typeof record.id !== 'string') continue;
-    const id = record.id.trim();
-    if (!id || id.toLowerCase().includes('lyria')) continue;
-    let isFree = false;
-    if (Array.isArray(record.pricing)) {
-      if (record.pricing.length > 0) {
-        isFree = record.pricing.every((entry) => {
-          if (typeof entry === 'number' || typeof entry === 'string') {
-            return isZeroPrice(entry);
-          }
-          if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
-            return isFreeRequestyPricingObject(entry as Record<string, unknown>);
-          }
-          return false;
-        });
-      } else if ('input_price' in record || 'output_price' in record) {
-        isFree = isZeroPrice(record.input_price) && isZeroPrice(record.output_price);
-      }
-    } else if (record.pricing && typeof record.pricing === 'object') {
-      isFree = isFreeRequestyPricingObject(record.pricing as Record<string, unknown>);
-    } else if ('input_price' in record || 'output_price' in record) {
-      isFree = isZeroPrice(record.input_price) && isZeroPrice(record.output_price);
-    }
-    if (!isFree) continue;
-    const outMods = record.architecture?.output_modalities;
-    if (Array.isArray(outMods) && outMods.length > 0) {
-      const hasTextOut = outMods.some(
-        (m) => typeof m === 'string' && m.trim().toLowerCase() === 'text',
-      );
-      if (!hasTextOut) continue;
-    }
-    ids.push(id);
-  }
-  return ids;
-}
-
-function extractOpenAiModelIds(payload: unknown): string[] {
-  const data = Array.isArray(payload)
-    ? payload
-    : payload && typeof payload === 'object' && Array.isArray((payload as { data?: unknown }).data)
-      ? (payload as { data: unknown[] }).data
-      : null;
-  if (!data) return [];
-  const ids: string[] = [];
-  for (const item of data) {
-    if (!item || typeof item !== 'object') continue;
-    const record = item as {
-      id?: unknown;
-      isFree?: unknown;
-      is_free?: unknown;
-      pricing?: {
-        prompt?: unknown;
-        completion?: unknown;
-        request?: unknown;
-        input?: unknown;
-        output?: unknown;
-      };
-    };
-    if (typeof record.id !== 'string' || record.id.trim().length === 0) continue;
-    const id = record.id.trim();
-    if (id.toLowerCase().includes('lyria')) continue;
-    if (record.isFree === false || record.is_free === false) continue;
-    if (
-      record.pricing &&
-      typeof record.pricing === 'object' &&
-      !Array.isArray(record.pricing) &&
-      (hasPositiveNonZeroPrice(record.pricing.prompt) ||
-        hasPositiveNonZeroPrice(record.pricing.completion) ||
-        hasPositiveNonZeroPrice(record.pricing.request) ||
-        hasPositiveNonZeroPrice(record.pricing.input) ||
-        hasPositiveNonZeroPrice(record.pricing.output))
-    ) {
-      continue;
-    }
-    ids.push(id);
-  }
-  return ids;
+  return true;
 }
 
 const EXPLICIT_MAINTENANCE_HEADER_VALUES = new Set([
@@ -510,138 +384,138 @@ async function fetchLightweightLiveCatalogFallback(
     {
       provider: 'openrouter',
       url: env.OPENROUTER_MODELS_URL?.trim() || OPENROUTER_MODELS_API_URL,
-      extract: extractFreePricingModelIds,
+      extract: extractLiveOpenRouterFreeIds,
     },
     {
       provider: 'nvidia-nim',
       url: env.NVIDIA_NIM_MODELS_URL?.trim() || NVIDIA_NIM_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveNvidiaNimIds,
     },
     {
       provider: 'kilo-gateway',
       url: env.KILO_GATEWAY_MODELS_URL?.trim() || KILO_GATEWAY_MODELS_API_URL,
-      extract: extractFreePricingModelIds,
+      extract: extractLiveKiloGatewayFreeIds,
     },
     {
       provider: 'requesty',
       url: env.REQUESTY_MODELS_URL?.trim() || REQUESTY_MODELS_API_URL,
-      extract: extractRequestyFreeModelIds,
+      extract: extractLiveRequestyFreeIds,
     },
     {
       provider: 'modelscope',
       url: env.MODELSCOPE_MODELS_URL?.trim() || MODELSCOPE_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveModelScopeIds,
     },
     {
       provider: 'vaaya',
       url: env.VAAYA_MODELS_URL?.trim() || VAAYA_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'clod',
       url: env.CLOD_MODELS_URL?.trim() || CLOD_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'freeinference',
       url: env.FREEINFERENCE_MODELS_URL?.trim() || FREEINFERENCE_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'orcarouter',
       url: env.ORCAROUTER_MODELS_URL?.trim() || ORCAROUTER_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'bazaarlink',
       url: env.BAZAARLINK_MODELS_URL?.trim() || BAZAARLINK_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'nous-portal',
       url: env.NOUS_PORTAL_MODELS_URL?.trim() || NOUS_PORTAL_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'coarena',
       url: env.COARENA_MODELS_URL?.trim() || COARENA_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'kado',
       url: env.KADO_MODELS_URL?.trim() || KADO_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'aihorde',
       url: env.AIHORDE_MODELS_URL?.trim() || AIHORDE_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
       headers: { 'Client-Agent': 'wireseal:1.0:https://wireseal.dev' },
     },
     {
       provider: 'blockrun',
       url: env.BLOCKRUN_MODELS_URL?.trim() || BLOCKRUN_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveBlockRunFreeIds,
     },
     {
       provider: 'munito',
       url: env.MUNITO_MODELS_URL?.trim() || MUNITO_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'kitani',
       url: env.KITANI_MODELS_URL?.trim() || KITANI_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'waterfall',
       url: env.WATERFALL_MODELS_URL?.trim() || WATERFALL_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'llmtr',
       url: env.LLMTR_MODELS_URL?.trim() || LLMTR_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'gonka',
       url: env.GONKA_MODELS_URL?.trim() || GONKA_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'runcrate',
       url: env.RUNCRATE_MODELS_URL?.trim() || RUNCRATE_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveRuncrateFreeIds,
     },
     {
       provider: 'routeway',
       url: env.ROUTEWAY_MODELS_URL?.trim() || ROUTEWAY_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'opentyphoon',
       url: env.OPENTYPHOON_MODELS_URL?.trim() || OPENTYPHOON_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'plugsky',
       url: env.PLUGSKY_MODELS_URL?.trim() || PLUGSKY_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'malibu',
       url: env.MALIBU_MODELS_URL?.trim() || MALIBU_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'synap402',
       url: env.SYNAP402_MODELS_URL?.trim() || SYNAP402_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
     {
       provider: 'moondream',
       url: env.MOONDREAM_MODELS_URL?.trim() || MOONDREAM_MODELS_API_URL,
-      extract: extractOpenAiModelIds,
+      extract: extractLiveOpenAiCompatFreeIds,
     },
   ];
 
@@ -694,6 +568,7 @@ async function fetchLightweightLiveCatalogFallback(
 function resolveModelCatalogState(
   model: WiresealModel,
   catalog: ParsedCatalogLiveV2,
+  healthEntry?: ModelHealthEntry,
 ): {
   readonly liveAvailable: boolean;
   readonly activeProvider: UpstreamProviderId;
@@ -716,9 +591,17 @@ function resolveModelCatalogState(
     }
   }
 
-  // Determine first live route for activeProvider
+  const isRoutePruned = (provider: UpstreamProviderId, upstreamModelId: string): boolean => {
+    if (!healthEntry) return false;
+    return healthEntry.routes[makeRouteKey(provider, upstreamModelId)]?.state === 'pruned';
+  };
+
+  // Determine first live & non-pruned route for activeProvider
   let activeProvider: UpstreamProviderId = fallbackProvider;
   for (const route of sortedRoutes) {
+    if (isRoutePruned(route.provider, route.upstreamModelId)) {
+      continue;
+    }
     const providerCatalog = catalog.providers.get(route.provider);
     if (!providerCatalog || !providerCatalog.liveChecked) {
       activeProvider = route.provider;
@@ -728,6 +611,14 @@ function resolveModelCatalogState(
       activeProvider = route.provider;
       break;
     }
+  }
+
+  if (healthEntry?.state === 'pruned') {
+    return {
+      liveAvailable: false,
+      activeProvider,
+      quantization,
+    };
   }
 
   // Direct per-model liveAvailable override wins when present
@@ -740,9 +631,12 @@ function resolveModelCatalogState(
     };
   }
 
-  // Otherwise match Gateway's `isModelLiveAvailable` semantics across all routes
+  // Otherwise match Gateway's `isModelLiveAvailable` semantics across all non-pruned routes
   let anyLiveSyncedProviderChecked = false;
   for (const route of sortedRoutes) {
+    if (isRoutePruned(route.provider, route.upstreamModelId)) {
+      continue;
+    }
     const providerCatalog = catalog.providers.get(route.provider);
     if (!SYNCED_CATALOG_PROVIDERS.has(route.provider)) {
       if (providerCatalog && providerCatalog.liveChecked) {
@@ -1039,6 +933,7 @@ export async function runBatchCompaction(
     rawCatalogJson,
     rawProviderOutagesJson,
     existingQuarantineJson,
+    rawHealthSnapshotJson,
   ] = await Promise.all([
     typeof store.getCompactionWindowSummary24h === 'function'
       ? store.getCompactionWindowSummary24h(since24hIso)
@@ -1065,6 +960,9 @@ export async function runBatchCompaction(
       : Promise.resolve(null),
     options.env.GATEWAY_KV
       ? options.env.GATEWAY_KV.get(KV_QUARANTINE_INCIDENTS_KEY, 'text').catch(() => null)
+      : Promise.resolve(null),
+    options.env.GATEWAY_KV
+      ? options.env.GATEWAY_KV.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null)
       : Promise.resolve(null),
   ]);
 
@@ -1099,13 +997,12 @@ export async function runBatchCompaction(
     }
   }
 
-  // 5. Build honest Record<string, ModelStatusRecord> across all 46 curated models.
-  //    If `catalog:live:v2` is absent on compaction, perform a lightweight 0-token GET /models fetch
-  //    instead of blindly marking offline models online!
+  // 5. Build honest Record<string, ModelStatusRecord> across all curated models.
+  //    Read `catalog:live:v2` when fresh before re-fetching external `/models` endpoints so we
+  //    respect Cloudflare Workers Free's 50-subrequest limit and preserve filtered counts.
   let catalog = parseCatalogLiveV2(rawCatalogJson);
-  const catalogIsEmpty =
-    catalog.providers.size === 0 && catalog.modelLiveOverrides.size === 0;
-  if (catalogIsEmpty) {
+  const catalogIsFresh = isCatalogLiveV2Fresh(catalog, nowMs);
+  if (!catalogIsFresh) {
     const fallbackFetch: FetchLike | undefined =
       options.fetchFn ??
       ((options.env.ENVIRONMENT ?? '').trim().toLowerCase() !== 'test'
@@ -1115,6 +1012,9 @@ export async function runBatchCompaction(
       catalog = await fetchLightweightLiveCatalogFallback(options.env, fallbackFetch);
     }
   }
+
+  const healthSnapshot: ModelHealthSnapshotV1 | null =
+    parseModelsHealthSnapshot(rawHealthSnapshotJson);
 
   // Merge active unexpired passive maintenance outages (`provider:outage:v1`) into catalog providers
   const activeOutageProviders = parseActiveProviderOutagesV1(rawProviderOutagesJson, nowMs);
@@ -1164,7 +1064,11 @@ export async function runBatchCompaction(
       : new Map();
 
   for (const model of ALL_MODELS) {
-    const { liveAvailable, activeProvider, quantization } = resolveModelCatalogState(model, catalog);
+    const { liveAvailable, activeProvider, quantization } = resolveModelCatalogState(
+      model,
+      catalog,
+      healthSnapshot?.models[model.id],
+    );
     const passive = passiveByModel[model.id] ?? createEmptyPassiveModelMetrics();
     const existing = existingRecords[model.id];
     const latestFromStore = latestByModel.get(model.id);

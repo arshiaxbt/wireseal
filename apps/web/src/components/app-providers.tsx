@@ -156,8 +156,8 @@ export function AppProviders({
   apiBaseUrl: initialApiBaseUrl,
   githubRepoUrl = 'https://github.com/arshiaxbt/wireseal',
   turnstileSiteKey = null,
-  modelCount = 94,
-  providerCount = 41,
+  modelCount = 0,
+  providerCount = 0,
   defaultModelId = 'openai/gpt-6.2-sol',
   children,
 }: {

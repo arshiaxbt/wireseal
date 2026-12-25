@@ -125,7 +125,13 @@ describe('Wireseal V4.0 — 100% Zero-Card Forever Backward Compatibility & Quot
       env,
       nowMs: Date.parse('2026-12-23T10:00:00.000Z'),
     });
-    expect([...resolved.keys()].sort()).toEqual(['openrouter', 'vaaya']);
+    expect([...resolved.keys()].sort()).toEqual([
+      'aihorde',
+      'blockrun',
+      'kilo-gateway',
+      'openrouter',
+      'vaaya',
+    ]);
     expect(resolved.get('openrouter')?.[0]?.apiKey).toBe('sk-or-v1-surviving-v4-key');
     expect(resolved.get('vaaya')?.[0]?.apiKey).toBe('vaaya_sk_surviving_v4_key');
 
@@ -193,9 +199,9 @@ describe('Wireseal V4.0 — 100% Zero-Card Forever Backward Compatibility & Quot
     expect(seenUrls).toEqual(['https://vaaya.ai/api/llm/v1/chat/completions']);
   });
 
-  it('defines quota rate/window defaults for all 37 V4.1 LLM providers and aligns with @wireseal/shared 41-provider roster', () => {
-    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(41);
-    expect(ALL_37_LLM_PROVIDERS).toHaveLength(37);
+  it('defines quota rate/window defaults for all 39 LLM providers and aligns with @wireseal/shared 43-provider roster', () => {
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(43);
+    expect(ALL_37_LLM_PROVIDERS).toHaveLength(39);
     expect(Object.keys(PROVIDER_RATE_WINDOW_DEFAULTS).sort()).toEqual(
       [...ALL_37_LLM_PROVIDERS].sort(),
     );

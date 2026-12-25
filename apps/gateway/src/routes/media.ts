@@ -12,6 +12,9 @@ import {
   type MediaUpstreamRoute,
   type QuotaSource,
   type UpstreamProviderId,
+  type WiresealErrorCode,
+  type WiresealErrorContext,
+  type WiresealExhaustedProviderInfo,
   type WiresealMediaModel,
 } from '@wireseal/shared';
 import { Hono, type Context } from 'hono';
@@ -21,6 +24,7 @@ import {
   hasInferenceScope,
   incrementApiKeyUsageAsync,
   isModelAllowedForPrincipal,
+  parseHeaderZdrOnly,
   resolveAllUserProviderCredentials,
   type AuthenticatedPrincipal,
   type ResolvedProviderCredential,
@@ -44,6 +48,7 @@ import {
   releaseQuotaLease,
   setProviderCooldown,
 } from '../lib/quota-do.js';
+import { recordLiveTelemetryFailure } from '../lib/live-telemetry.js';
 import { assertSafeMediaInputUrl } from '../lib/upstreams/google-gemini.js';
 import { SecurityPolicyError } from '../lib/upstreams/types.js';
 import {
@@ -610,12 +615,18 @@ async function buildMediaCandidates(options: {
   readonly zdrOnly: boolean;
   readonly allowFallback: boolean;
 }): Promise<
-  | { readonly ok: true; readonly candidates: readonly MediaCandidate[] }
+  | {
+      readonly ok: true;
+      readonly candidates: readonly MediaCandidate[];
+      readonly requiredProviders: readonly UpstreamProviderId[];
+      readonly connectedProviders: readonly UpstreamProviderId[];
+    }
   | {
       readonly ok: false;
       readonly status: 400 | 401 | 403 | 404 | 422;
       readonly code: string;
       readonly message: string;
+      readonly wireseal?: WiresealErrorContext;
     }
 > {
   const { c, principal, requestedModel, expectedModalities, zdrOnly, allowFallback } = options;
@@ -761,6 +772,19 @@ async function buildMediaCandidates(options: {
   }
 
   const candidates = [...healthy, ...cooled];
+  const requiredProviders = [
+    ...new Set(
+      targetModels.flatMap((m) =>
+        m.routes
+          .filter((r) => !zdrOnly || r.privacyPolicy === 'zdr')
+          .map((r) => r.provider),
+      ),
+    ),
+  ];
+  const connectedProviders = Array.from(credsByProvider.entries())
+    .filter(([, list]) => list.length > 0)
+    .map(([provider]) => provider);
+
   if (candidates.length === 0) {
     if (zdrOnly && skippedZdr) {
       return {
@@ -768,20 +792,34 @@ async function buildMediaCandidates(options: {
         status: 422,
         code: 'zdr_route_unavailable',
         message: `No Zero-Data-Retention (ZDR) media route is available for "${resolved.model.id}".`,
+        wireseal: {
+          code: 'zdr_route_unavailable',
+          requiredProviders,
+          connectedProviders,
+          suggestedModifiers: [],
+        },
       };
     }
-    const neededProviders = [
-      ...new Set(targetModels.flatMap((m) => m.routes.map((r) => PROVIDER_METADATA[r.provider].name))),
-    ].join(', ');
+    const neededProviders = requiredProviders
+      .map((p) => PROVIDER_METADATA[p].name)
+      .join(', ');
+    const supportsOAuth = requiredProviders.some((p) => PROVIDER_METADATA[p].oauthSupported);
     return {
       ok: false,
       status: 401,
       code: 'missing_provider_credential',
       message: `No connected free credential found for "${resolved.model.id}". Connect one of [${neededProviders}] in /keys or send ${WIRESEAL_HEADERS.PROVIDER_KEY}.`,
+      wireseal: {
+        code: 'user_credential_required',
+        limitType: 'credential_required',
+        requiredProviders,
+        connectedProviders,
+        supportsOAuth,
+      },
     };
   }
 
-  return { ok: true, candidates };
+  return { ok: true, candidates, requiredProviders, connectedProviders };
 }
 
 async function requireMediaAuth(
@@ -849,7 +887,7 @@ async function runMediaPipeline(options: {
   const zdrOnly =
     principal.zdrOnly ||
     parsedSlug.modifiers.zdr ||
-    c.req.header(WIRESEAL_HEADERS.ZDR_ONLY)?.toLowerCase() === 'true';
+    parseHeaderZdrOnly(c.req.raw.headers);
   const allowFallback =
     parsedSlug.modifiers.fallback ||
     c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.toLowerCase() === 'true';
@@ -901,6 +939,16 @@ async function runMediaPipeline(options: {
   });
   if (!mediaQuota.allowed) {
     const retryAfter = Math.max(1, Math.ceil(mediaQuota.retryAfterSeconds));
+    const mediaQuotaCtx: WiresealErrorContext = {
+      code: mediaQuota.reason as WiresealErrorCode,
+      limitType:
+        mediaQuota.reason === 'user_rpm_exceeded'
+          ? 'rpm'
+          : mediaQuota.reason === 'user_rpd_exceeded' || mediaQuota.reason === 'global_rpd_exceeded'
+            ? 'rpd'
+            : 'tpd',
+      suggestedModifiers: [':never-stop'],
+    };
     return c.json(
       {
         error: {
@@ -908,6 +956,7 @@ async function runMediaPipeline(options: {
           type: 'rate_limit_error',
           code: mediaQuota.reason,
           retry_after: retryAfter,
+          wireseal: mediaQuotaCtx,
         },
       },
       429,
@@ -1133,6 +1182,7 @@ async function runMediaPipeline(options: {
                 ? 'permission_error'
                 : 'invalid_request_error',
           code: plan.code,
+          ...(plan.wireseal ? { wireseal: plan.wireseal } : {}),
         },
       },
       plan.status,
@@ -1140,6 +1190,7 @@ async function runMediaPipeline(options: {
   }
 
   const attemptedProviders: string[] = [];
+  const exhaustedProviders: WiresealExhaustedProviderInfo[] = [];
   let failoverCount = 0;
   let lastFailoverReason: string | undefined;
   let lastError: MediaUpstreamError | null = null;
@@ -1376,12 +1427,32 @@ async function runMediaPipeline(options: {
             });
       lastError = mediaErr;
 
+      if (mediaErr.status === 402 || mediaErr.status === 429 || mediaErr.status >= 500) {
+        const failTelemetry = recordLiveTelemetryFailure(c.env, {
+          provider: candidate.route.provider,
+          modelId: candidate.model.id,
+          status: mediaErr.status,
+          errorCode: mediaErr.code,
+          errorMessage: mediaErr.message,
+          nowMs: runtime.now(),
+        });
+        if (failTelemetry) {
+          safeWaitUntil(c, failTelemetry.catch(() => {}));
+        }
+      }
+
       if (mediaErr.status === 402 || mediaErr.status === 429) {
         const is402 = mediaErr.status === 402;
         const durationSeconds = is402
           ? BALANCE_EXHAUSTED_COOLDOWN_SECONDS
           : Math.max(15, Math.min(300, mediaErr.retryAfterSeconds ?? 60));
         lastFailoverReason = is402 ? BALANCE_EXHAUSTED_COOLDOWN_REASON : 'upstream_429_rate_limited';
+        exhaustedProviders.push({
+          provider: candidate.route.provider,
+          reason: mediaErr.message.slice(0, 160),
+          retryAfterSeconds: durationSeconds,
+          cooldownUntilMs: runtime.now() + durationSeconds * 1000,
+        });
         safeWaitUntil(
           c,
           setProviderCooldown(c.env, {
@@ -1395,6 +1466,14 @@ async function runMediaPipeline(options: {
         );
       } else {
         lastFailoverReason = `upstream_${mediaErr.status}`;
+        if (mediaErr.status >= 500) {
+          exhaustedProviders.push({
+            provider: candidate.route.provider,
+            reason: mediaErr.message.slice(0, 160),
+            retryAfterSeconds: 30,
+            cooldownUntilMs: runtime.now() + 30_000,
+          });
+        }
       }
 
       if (i < plan.candidates.length - 1 && isFailoverStatus(mediaErr.status)) {
@@ -1427,7 +1506,7 @@ async function runMediaPipeline(options: {
   ) as 400 | 401 | 402 | 403 | 404 | 408 | 422 | 429 | 500 | 502 | 503 | 504;
 
   const errHeaders: Record<string, string> = {};
-  if (errStatus === 429) {
+  if (errStatus === 429 || errStatus === 402) {
     if (
       lastError?.retryAfterSeconds !== null &&
       lastError?.retryAfterSeconds !== undefined &&
@@ -1437,8 +1516,32 @@ async function runMediaPipeline(options: {
       errHeaders['Retry-After'] = String(Math.ceil(lastError.retryAfterSeconds));
     } else if (lastError?.retryAfterHeader && lastError.retryAfterHeader.trim().length > 0) {
       errHeaders['Retry-After'] = lastError.retryAfterHeader.trim();
+    } else if (exhaustedProviders.length > 0) {
+      errHeaders['Retry-After'] = String(exhaustedProviders[0]!.retryAfterSeconds);
     }
   }
+
+  const wiresealContext: WiresealErrorContext | undefined =
+    errStatus === 402 || errStatus === 429 || errStatus >= 500
+      ? {
+          code:
+            errStatus === 402
+              ? 'upstream_balance_exhausted'
+              : errStatus === 429
+                ? 'upstream_rate_limited'
+                : 'model_offline',
+          limitType:
+            errStatus === 402
+              ? 'balance_exhausted'
+              : errStatus === 429
+                ? 'rpm'
+                : 'model_offline',
+          requiredProviders: plan.requiredProviders,
+          connectedProviders: plan.connectedProviders,
+          ...(exhaustedProviders.length > 0 ? { exhaustedProviders } : {}),
+          suggestedModifiers: [':never-stop'],
+        }
+      : undefined;
 
   return c.json(
     {
@@ -1453,6 +1556,7 @@ async function runMediaPipeline(options: {
         code: lastError?.code ?? 'upstream_failed',
         provider: lastError?.provider ?? null,
         attempted_providers: attemptedProviders,
+        ...(wiresealContext ? { wireseal: wiresealContext } : {}),
       },
     },
     errStatus,

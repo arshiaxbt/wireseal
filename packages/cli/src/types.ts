@@ -564,6 +564,8 @@ export type DiffProvider =
   | 'malibu'
   | 'synap402'
   | 'moondream'
+  | 'inpherio'
+  | 'siliconflow'
   | 'openai'
   | 'deepseek';
 

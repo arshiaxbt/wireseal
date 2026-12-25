@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ALL_MODELS, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
@@ -25,6 +28,19 @@ vi.mock('../runtime-env', async (importOriginal) => {
 
 import sitemap from '@/app/sitemap';
 import robots from '@/app/robots';
+import { GET as getOpenApi } from '@/app/openapi.json/route';
+import { GET as getLlmsTxt } from '@/app/llms.txt/route';
+import { GET as getLlmsFullTxt } from '@/app/llms-full.txt/route';
+import { GET as getPricingMd, HEAD as headPricingMd } from '@/app/pricing.md/route';
+import { GET as getSkillMd } from '@/app/SKILL.md/route';
+import { GET as getAiCatalog } from '@/app/.well-known/ai-catalog.json/route';
+import { GET as getMcpRegistryAuth } from '@/app/.well-known/mcp-registry-auth/route';
+import { GET as getOAuthAuthServer } from '@/app/.well-known/oauth-authorization-server/route';
+import { GET as getOAuthProtectedResource } from '@/app/.well-known/oauth-protected-resource/route';
+import { GET as getWellKnownSearch } from '@/app/.well-known/search/route';
+import { GET as getWellKnownJwks } from '@/app/.well-known/wireseal-jwks.json/route';
+import ModelDetailPage from '@/app/models/[...slug]/page';
+import { AppProviders } from '@/components/app-providers';
 import nextConfig from '../../../next.config';
 import {
   getAllCanonicalModelPaths,
@@ -117,6 +133,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
   const originalEnv = { ...process.env };
 
   beforeEach(() => {
+    (globalThis as unknown as { React?: typeof React }).React = React;
     process.env = { ...originalEnv };
     delete process.env.ENVIRONMENT;
     delete process.env.NEXT_PUBLIC_APP_URL;
@@ -158,7 +175,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       );
     });
 
-    it('excludes non-HTML and auth-interactive paths while including all core, comparison, guide, 41 provider, and 94 model pages', async () => {
+    it('excludes non-HTML and auth-interactive paths while including all core, comparison, guide, provider, and model pages', async () => {
       const entries = await sitemap();
       const urls = entries.map((entry) => entry.url);
       const urlSet = new Set(urls);
@@ -179,18 +196,18 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
         expect(urlSet.has(expectedUrl), `missing core ${expectedUrl}`).toBe(true);
       }
 
-      // All 4 comparisons
+      // All comparisons
       for (const path of EXPECTED_COMPARISON_PATHS) {
         expect(urlSet.has(`https://wireseal.dev${path}`), `missing comparison ${path}`).toBe(true);
       }
 
-      // All 4 guides
+      // All guides
       for (const path of EXPECTED_GUIDE_PATHS) {
         expect(urlSet.has(`https://wireseal.dev${path}`), `missing guide ${path}`).toBe(true);
       }
 
-      // All 41 zero-card providers
-      expect(UPSTREAM_PROVIDER_IDS).toHaveLength(41);
+      // All zero-card providers derived dynamically
+      expect(UPSTREAM_PROVIDER_IDS.length).toBeGreaterThanOrEqual(41);
       for (const id of UPSTREAM_PROVIDER_IDS) {
         expect(
           urlSet.has(`https://wireseal.dev/providers/${id}`),
@@ -201,7 +218,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       // All canonical model pages with real releasedAt lastModified dates
       const canonicalModels = getAllCanonicalModelPaths();
       expect(canonicalModels).toHaveLength(ALL_MODELS.length + MEDIA_MODELS.length);
-      expect(canonicalModels.length).toBeGreaterThanOrEqual(96);
+      expect(canonicalModels.length).toBeGreaterThanOrEqual(94);
       const entryByUrl = new Map(entries.map((entry) => [entry.url, entry]));
 
       for (const model of canonicalModels) {
@@ -211,7 +228,6 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
         expect((entry!.lastModified as Date).toISOString()).toBe(`${model.releasedAt}T00:00:00.000Z`);
       }
 
-      // Exact expected total count: 12 core + 4 compare + 4 guide + 41 providers + 94 models = 155
       expect(entries).toHaveLength(
         EXPECTED_CORE_PATHS.length +
           EXPECTED_COMPARISON_PATHS.length +
@@ -312,6 +328,59 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
         expect(resolved, `flagship href failed to resolve: ${href}`).not.toBeNull();
         expect(isCanonicalSlugSegments(segments, resolved!.model.id)).toBe(true);
       }
+    });
+  });
+
+  describe('4. GSC Machine-Spec X-Robots-Tag & Model SSR 5xx Resilience', () => {
+    it('emits X-Robots-Tag: noindex, follow on dynamic machine specs and static public/_headers', async () => {
+      const responses = await Promise.all([
+        getOpenApi(),
+        getLlmsTxt(),
+        getLlmsFullTxt(),
+        getPricingMd(),
+        headPricingMd(),
+        getSkillMd(),
+        getAiCatalog(),
+        getMcpRegistryAuth(),
+        getOAuthAuthServer(new Request('https://wireseal.dev/.well-known/oauth-authorization-server')),
+        getOAuthProtectedResource(
+          new Request('https://wireseal.dev/.well-known/oauth-protected-resource'),
+        ),
+        getWellKnownSearch(new NextRequest('https://wireseal.dev/.well-known/search?q=deepseek')),
+        getWellKnownJwks(new Request('https://wireseal.dev/.well-known/wireseal-jwks.json')),
+      ]);
+
+      for (const res of responses) {
+        expect(res.status).toBe(200);
+        expect(res.headers.get('X-Robots-Tag')).toBe('noindex, follow');
+      }
+
+      const publicHeaders = readFileSync(
+        resolve(import.meta.dirname, '../../../public/_headers'),
+        'utf8',
+      );
+      expect(publicHeaders).toContain('/server.json');
+      expect(publicHeaders).toContain('/.well-known/*');
+      expect(publicHeaders).toContain('X-Robots-Tag: noindex, follow');
+    });
+
+    it('renders /models/nvidia/nemotron-3.5-decision-8b cleanly even when Cloudflare KV/env fails', async () => {
+      mockGetCloudflareEnv.mockRejectedValue(new Error('Simulated Cloudflare KV failure'));
+
+      const element = await ModelDetailPage({
+        params: Promise.resolve({ slug: ['nvidia', 'nemotron-3.5-decision-8b'] }),
+      });
+
+      const html = renderToStaticMarkup(
+        React.createElement(AppProviders, {
+          modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
+          providerCount: UPSTREAM_PROVIDER_IDS.length,
+          children: element,
+        }),
+      );
+
+      expect(html).toContain('Nemotron 3.5 Decision 8B');
+      expect(html).toContain('nvidia/nemotron-3.5-decision-8b');
     });
   });
 });

@@ -317,6 +317,7 @@ function buildSearchResponse(request: NextRequest, rawQuery: string, rawLimit: s
           'Cache-Control': 'public, max-age=300',
           Vary: 'Accept',
           'Access-Control-Allow-Origin': '*',
+          'X-Robots-Tag': 'noindex, follow',
         },
       },
     );
@@ -329,6 +330,7 @@ function buildSearchResponse(request: NextRequest, rawQuery: string, rawLimit: s
       'Cache-Control': 'public, max-age=300',
       Vary: 'Accept',
       'Access-Control-Allow-Origin': '*',
+      'X-Robots-Tag': 'noindex, follow',
     },
   });
 }

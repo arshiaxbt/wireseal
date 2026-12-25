@@ -20,6 +20,7 @@ import {
   getNeverStopChainForModel,
   PROVIDER_METADATA,
   SEMANTIC_ALIASES,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type WiresealModel,
 } from '@wireseal/shared/models';
 import {
@@ -215,8 +216,8 @@ function buildModelFaqs(
     const ctx = formatContextLength(model.contextLength);
     const maxOut = formatContextLength(model.maxOutputTokens);
     const directOAuth = getModelDirectOAuthStart(model);
-    const hasZeroSignup = model.routes.some(
-      (r) => r.provider === 'aihorde' || r.provider === 'blockrun',
+    const hasZeroSignup = model.routes.some((r) =>
+      ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider),
     );
     const accessSummary = directOAuth
       ? `1-click ${directOAuth.providerName} OAuth (zero credit card, $0.00 recurring)`
@@ -494,8 +495,8 @@ function formatVerificationBadge(entry: EnrichedModelEntry | undefined): {
   if (!entry) {
     return { label: 'Catalog Live', isLive: true };
   }
-  if (!entry.liveAvailable) {
-    return { label: 'Degraded', isLive: false };
+  if (entry.healthState === 'pruned' || !entry.liveAvailable) {
+    return { label: 'Pruned / Offline', isLive: false };
   }
   switch (entry.verificationState) {
     case 'challenge-verified':
@@ -506,6 +507,26 @@ function formatVerificationBadge(entry: EnrichedModelEntry | undefined): {
       return { label: 'Catalog Live', isLive: true };
     default:
       return { label: 'Monitoring', isLive: entry.liveAvailable };
+  }
+}
+
+async function resolveWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallback: T,
+): Promise<T> {
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise.catch(() => fallback),
+      new Promise<T>((resolve) => {
+        timerId = setTimeout(() => resolve(fallback), timeoutMs);
+      }),
+    ]);
+  } catch {
+    return fallback;
+  } finally {
+    if (timerId !== undefined) clearTimeout(timerId);
   }
 }
 
@@ -523,9 +544,11 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
   }
 
   const [runtimeAppUrl, runtimeApiBase, directory] = await Promise.all([
-    readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
-    readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
-    resolved.kind === 'llm' ? getWiresealDirectoryData() : Promise.resolve(null),
+    resolveWithTimeout(readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'), 1500, undefined),
+    resolveWithTimeout(readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'), 1500, undefined),
+    resolved.kind === 'llm'
+      ? resolveWithTimeout(getWiresealDirectoryData(), 2500, null)
+      : Promise.resolve(null),
   ]);
 
   const rawAppUrl = (runtimeAppUrl || getPublicAppUrl()).replace(/\/+$/, '');
@@ -535,7 +558,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
 
   const { model } = resolved;
   const brandKey = getModelBrandKey(model.id);
-  const brandMeta = BRAND_META[brandKey];
+  const brandMeta = BRAND_META[brandKey] ?? BRAND_META.openrouter;
   const hasZdrRoute = model.routes.some((r) => r.privacyPolicy === 'zdr');
   const modelPrivacyInfo = formatPrivacyPolicyBadge(model.privacyPolicy);
   const uniqueProviderCount = new Set(model.routes.map((r) => r.provider)).size;

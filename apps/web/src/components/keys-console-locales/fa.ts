@@ -269,7 +269,7 @@ export const FA_KEYS_UI: KeysUiStrings = {
   backupKey: '+ کلید پشتیبان',
   oauthSectionSub: 'ورود یک‌کلیکی PKCE',
   remoteCloudTitle: 'منابع ابری بدون ثبت‌نام',
-  remoteCloudSubtitle: 'GPU ابری · بدون ثبت‌نام · غیر ZDR',
+  remoteCloudSubtitle: 'فعال به‌صورت پیش‌فرض · بدون ثبت‌نام · غیر ZDR',
   enableRemotePool: 'فعال‌سازی منبع ابری',
   enablingRemotePool: 'در حال فعال‌سازی...',
   enabledBadge: 'فعال',

@@ -125,6 +125,10 @@ function formatCompactLimitSummary(
       return 'Synap402 · Free BYOK ZDR';
     case 'moondream':
       return 'Moondream · 5K req/d Vision/OCR';
+    case 'inpherio':
+      return 'Inpherio · 25 req/d (00:00 UTC)';
+    case 'siliconflow':
+      return 'SiliconFlow · Opt-in CN BYOK';
     default:
       return primaryMeta
         ? `${provider} · ${reset}`
@@ -167,17 +171,24 @@ export function StatusRegistry() {
   const summary = React.useMemo(() => {
     let online = 0;
     let offline = 0;
+    let pruned = 0;
     let zdr = 0;
     let oauth = 0;
     let observedCalls = 0;
     for (const entry of directory.models) {
-      if (entry.liveAvailable) online++;
-      else offline++;
+      if (entry.healthState === 'pruned') {
+        pruned++;
+        offline++;
+      } else if (entry.liveAvailable) {
+        online++;
+      } else {
+        offline++;
+      }
       if (entry.model.routes.some((r) => r.privacyPolicy === 'zdr')) zdr++;
       if (isModelOAuthAccessible(entry.model)) oauth++;
       observedCalls += entry.passive.observedCalls24h;
     }
-    return { online, offline, zdr, oauth, observedCalls };
+    return { online, offline, pruned, zdr, oauth, observedCalls };
   }, [directory.models]);
 
   const filteredModels = React.useMemo(() => {
@@ -482,30 +493,50 @@ export function StatusRegistry() {
 
                   {/* Clean Status */}
                   <td className="whitespace-nowrap px-3 py-3">
-                    <button
-                      type="button"
-                      onClick={() => openProofForModel(entry.model.id)}
-                      className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-xs hover:underline underline-offset-4"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          'size-1.5 shrink-0 rounded-full',
-                          entry.liveAvailable ? 'bg-verified' : 'border border-failed bg-transparent',
+                    <div className="space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => openProofForModel(entry.model.id)}
+                        title={entry.prunedReason ?? undefined}
+                        className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-xs hover:underline underline-offset-4"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'size-1.5 shrink-0 rounded-full',
+                            entry.liveAvailable && entry.healthState !== 'pruned'
+                              ? entry.healthState === 'degraded'
+                                ? 'bg-degraded'
+                                : 'bg-verified'
+                              : 'border border-failed bg-transparent',
+                          )}
+                        />
+                        {entry.healthState === 'pruned' ? (
+                          <span className="text-failed">Pruned / Offline</span>
+                        ) : !entry.liveAvailable ? (
+                          <span className="text-failed">{t.common.offline}</span>
+                        ) : entry.healthState === 'degraded' ? (
+                          <span className="text-degraded">Degraded</span>
+                        ) : entry.verificationState === 'challenge-verified' ? (
+                          <span className="text-verified">Verified</span>
+                        ) : entry.verificationState === 'traffic-observed' ? (
+                          <span className="text-verified">
+                            Online ({entry.passive.observedCalls24h})
+                          </span>
+                        ) : (
+                          <span className="text-foreground">{t.common.online}</span>
                         )}
-                      />
-                      {!entry.liveAvailable ? (
-                        <span className="text-failed">{t.common.offline}</span>
-                      ) : entry.verificationState === 'challenge-verified' ? (
-                        <span className="text-verified">Verified</span>
-                      ) : entry.verificationState === 'traffic-observed' ? (
-                        <span className="text-verified">
-                          Online ({entry.passive.observedCalls24h})
-                        </span>
-                      ) : (
-                        <span className="text-foreground">{t.common.online}</span>
+                      </button>
+                      {entry.prunedReason && (entry.healthState === 'pruned' || !entry.liveAvailable) && (
+                        <div
+                          dir="ltr"
+                          className="max-w-[200px] truncate font-mono text-[10px] text-muted-foreground"
+                          title={entry.prunedReason}
+                        >
+                          {entry.prunedReason}
+                        </div>
                       )}
-                    </button>
+                    </div>
                   </td>
 
                   {/* 24h Sparkline */}

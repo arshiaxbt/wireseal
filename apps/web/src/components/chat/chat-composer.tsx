@@ -136,6 +136,7 @@ export interface ChatComposerProps {
   readonly modifiers: ChatModifierFlags;
   readonly onToggleModifier: (key: keyof ChatModifierFlags) => void;
   readonly zdrOnlineNotice: boolean;
+  readonly activeModelCooldownLabel?: string | null;
   readonly attachment: PendingImageAttachment | null;
   readonly onAttachmentChange: (next: PendingImageAttachment | null) => void;
   readonly isStreaming: boolean;
@@ -161,6 +162,7 @@ export function ChatComposer({
   modifiers,
   onToggleModifier,
   zdrOnlineNotice,
+  activeModelCooldownLabel,
   attachment,
   onAttachmentChange,
   isStreaming,
@@ -285,9 +287,21 @@ export function ChatComposer({
             })}
           </div>
 
-          <span dir="ltr" className="hidden font-mono text-[10px] text-muted-foreground sm:inline">
-            /imagine &lt;prompt&gt;
-          </span>
+          <div className="flex items-center gap-2">
+            {activeModelCooldownLabel && (
+              <span
+                role="status"
+                dir="ltr"
+                className="inline-flex items-center gap-1 rounded-full border border-degraded/45 bg-degraded/10 px-2 py-0.5 font-mono text-[10px] font-medium text-degraded"
+              >
+                <span className="size-1.5 rounded-full bg-degraded" aria-hidden="true" />
+                {activeModelCooldownLabel}
+              </span>
+            )}
+            <span dir="ltr" className="hidden font-mono text-[10px] text-muted-foreground sm:inline">
+              /imagine &lt;prompt&gt;
+            </span>
+          </div>
         </div>
 
         {/* Clean 1-line conflict note when :zdr and :online toggle each other */}

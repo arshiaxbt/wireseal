@@ -74,7 +74,9 @@ export type BrandKey =
   | 'routeway'
   | 'plugsky'
   | 'malibu'
-  | 'synap402';
+  | 'synap402'
+  | 'inpherio'
+  | 'siliconflow';
 
 export interface BrandMeta {
   readonly key: BrandKey;
@@ -443,6 +445,16 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
     name: 'Synap402',
     tagline: 'US Self-Hosted ZDR Free Pool',
   },
+  inpherio: {
+    key: 'inpherio',
+    name: 'Inpherio',
+    tagline: '25 RPD / 20K TPD Free Open Grid',
+  },
+  siliconflow: {
+    key: 'siliconflow',
+    name: 'SiliconFlow',
+    tagline: 'Opt-In Regional Open-Weight Pool',
+  },
 };
 
 const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
@@ -700,6 +712,14 @@ const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
     fillRule: 'evenodd',
     d: 'M6 4.5a3 3 0 1 1 2.7 4.3l4.6 2.6a3 3 0 0 1 4.7-1.4 3 3 0 1 1-4.5 3.5l-4.6 2.6A3 3 0 1 1 6 13.5c.6 0 1.2.2 1.7.5l4.4-2.5-4.4-2.5c-.5.3-1.1.5-1.7.5a3 3 0 0 1 0-5Z',
   },
+  inpherio: {
+    fillRule: 'evenodd',
+    d: 'M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5Zm0 2.9L6.1 8.5v7L12 18.6l5.9-3.1v-7L12 5.4Zm-1.2 3.2h2.4v6.8h-2.4V8.6Z',
+  },
+  siliconflow: {
+    fillRule: 'evenodd',
+    d: 'M4 6.5C4 4.6 5.6 3 7.5 3h9C18.4 3 20 4.6 20 6.5c0 1.3-.7 2.4-1.8 3H8.4a1.4 1.4 0 0 0 0 2.8h8.1A3.5 3.5 0 0 1 20 15.8v1.7c0 1.9-1.6 3.5-3.5 3.5h-9A3.5 3.5 0 0 1 4 17.5c0-1.3.7-2.4 1.8-3h9.8a1.4 1.4 0 0 0 0-2.8H7.5A3.5 3.5 0 0 1 4 8.2V6.5Z',
+  },
 };
 
 export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): BrandKey {
@@ -838,6 +858,10 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
       return 'malibu';
     case 'synap402':
       return 'synap402';
+    case 'inpherio':
+      return 'inpherio';
+    case 'siliconflow':
+      return 'siliconflow';
     case 'black-forest-labs':
       return 'bfl';
     case 'elevenlabs':

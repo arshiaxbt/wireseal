@@ -50,6 +50,8 @@ export const LLM_PROVIDER_IDS = [
   'malibu',
   'synap402',
   'moondream',
+  'inpherio',
+  'siliconflow',
 ] as const;
 
 export type LlmUpstreamProviderId = (typeof LLM_PROVIDER_IDS)[number];
@@ -69,6 +71,21 @@ export const UPSTREAM_PROVIDER_IDS = [
 ] as const;
 
 export type UpstreamProviderId = (typeof UPSTREAM_PROVIDER_IDS)[number];
+
+/**
+ * Single source of truth for Zero-Signup Remote Cloud pools enabled by default on standard
+ * non-`:zdr` requests (unless explicitly disabled by user preference or `:zdr`).
+ */
+export const ZERO_SIGNUP_CLOUD_PROVIDER_IDS = [
+  'aihorde',
+  'blockrun',
+  'kilo-gateway',
+] as const satisfies readonly UpstreamProviderId[];
+
+export type ZeroSignupCloudProviderId = (typeof ZERO_SIGNUP_CLOUD_PROVIDER_IDS)[number];
+
+export const ZERO_SIGNUP_CLOUD_PROVIDER_SET: ReadonlySet<UpstreamProviderId> =
+  new Set<UpstreamProviderId>(ZERO_SIGNUP_CLOUD_PROVIDER_IDS);
 
 export type ComplianceGate =
   | 'google-geo'
@@ -149,6 +166,8 @@ export interface ProviderMetadata {
   readonly tokenExpiryDays: number | null;
   readonly privacyPolicy: PrivacyPolicy;
   readonly complianceGate?: ComplianceGate;
+  /** Default secret / sentinel injected for zero-signup remote cloud pools (`'0000000000'` or `'keyless'`). */
+  readonly zeroSignupDefaultSecret?: string;
   /** True when the upstream free tier enforces a hard stop (zero credit card / zero surprise overage billing). */
   readonly hardStopGuaranteed: boolean;
   readonly badgeLabel: string;
@@ -273,15 +292,17 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://app.kilo.ai/profile',
     oauthUrl: 'https://uts.kiloapps.io/authorize',
     keyPrefixHint: 'kilo_pat_...',
-    freeLimits: '1-Click OAuth 2.1 CIMD or PAT: per-account free-model request allowance ($0.00 free tier; zero card)',
+    freeLimits:
+      'Zero-signup keyless remote cloud OR 1-Click OAuth 2.1 CIMD / PAT ($0.00 free tier; zero card)',
     resetSchedule: 'Rolling 24h',
     estimatedDailyRequests: 150,
     estimatedDailyTokens: 350_000,
     resetScheduleType: 'rolling-rpm',
     tokenExpiryDays: null,
     privacyPolicy: 'upstream-trains',
+    zeroSignupDefaultSecret: 'keyless',
     hardStopGuaranteed: true,
-    badgeLabel: '1-Click OAuth',
+    badgeLabel: 'Zero-Signup + OAuth',
   },
   requesty: {
     id: 'requesty',
@@ -611,6 +632,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     tokenExpiryDays: null,
     privacyPolicy: 'upstream-logs-no-train',
     complianceGate: 'volunteer-gpu-non-zdr',
+    zeroSignupDefaultSecret: '0000000000',
     hardStopGuaranteed: true,
     badgeLabel: 'Zero-Signup Cloud',
   },
@@ -632,6 +654,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     tokenExpiryDays: null,
     privacyPolicy: 'upstream-trains',
     complianceGate: 'upstream-free-non-zdr',
+    zeroSignupDefaultSecret: 'keyless',
     hardStopGuaranteed: true,
     badgeLabel: 'Zero-Signup Cloud',
   },
@@ -1007,6 +1030,48 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     complianceGate: 'fish-non-commercial',
     hardStopGuaranteed: true,
     badgeLabel: '8K cr/mo TTS',
+  },
+  inpherio: {
+    id: 'inpherio',
+    name: 'Inpherio Free Grid',
+    shortName: 'Inpherio',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://inpherio.co.uk/v1',
+    signupUrl: 'https://inpherio.co.uk/free-models',
+    keyPrefixHint: 'inpherio-api-key',
+    freeLimits:
+      '25 RPD / 20K TPD across Free* open-grid models (1 concurrent, verified email + 2FA, zero card, X-Inpherio-Free-Only: 1)',
+    resetSchedule: '00:00 UTC',
+    estimatedDailyRequests: 25,
+    estimatedDailyTokens: 20_000,
+    resetScheduleType: 'utc-midnight',
+    tokenExpiryDays: null,
+    privacyPolicy: 'upstream-logs-no-train',
+    complianceGate: 'upstream-free-non-zdr',
+    hardStopGuaranteed: true,
+    badgeLabel: '25 RPD Free Grid',
+  },
+  siliconflow: {
+    id: 'siliconflow',
+    name: 'SiliconFlow Free',
+    shortName: 'SiliconFlow',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://api.siliconflow.cn/v1',
+    signupUrl: 'https://siliconflow.cn/pricing',
+    keyPrefixHint: 'sk-...',
+    freeLimits:
+      'Permanent ¥0 / $0.00 recurring free open-weight & OCR VLMs (opt-in CN KYC / phone, zero card)',
+    resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 200,
+    estimatedDailyTokens: 500_000,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
+    privacyPolicy: 'upstream-trains',
+    complianceGate: 'upstream-free-non-zdr',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Opt-in CN BYOK',
   },
 } as const;
 
@@ -2444,6 +2509,17 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           complianceGate: 'upstream-free-non-zdr',
           priority: 3,
         },
+        {
+          provider: 'llmtr',
+          upstreamModelId: 'liquid/lfm3-1.7b-free',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-trains',
+          complianceGate: 'upstream-free-non-zdr',
+          priority: 4,
+        },
       ],
     },
   ] satisfies readonly WiresealModel[]
@@ -3229,7 +3305,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'minimax/minimax-m3',
       name: 'MiniMax M3',
       family: 'minimax-m3',
-      bestFor: 'Flagship Coding',
+      bestFor: '2-Pool Coding',
       category: 'coding',
       scores: { reasoning: 91, coding: 93, speed: 82 },
       typicalTokPerSec: 110,
@@ -3248,11 +3324,11 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: true,
       inputModalities: ['text', 'image'],
-      privacyPolicy: 'upstream-trains',
+      privacyPolicy: 'upstream-logs-no-train',
       complianceGate: 'modelscope-cn-kyc',
       probeTrack: 'track-b-behavioral',
       description:
-        'MiniMax M3 flagship multimodal coding powerhouse with 512K context via ModelScope Inference Free BYOK.',
+        'MiniMax M3 flagship multimodal coding powerhouse with 512K context and 2-provider failover across Runcrate (weekly GitHub free workspace) and ModelScope Inference Free BYOK.',
       routes: [
         {
           provider: 'modelscope',
@@ -3264,6 +3340,17 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           privacyPolicy: 'upstream-trains',
           complianceGate: 'modelscope-cn-kyc',
           priority: 1,
+        },
+        {
+          provider: 'runcrate',
+          upstreamModelId: 'MiniMaxAI/MiniMax-M3',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-logs-no-train',
+          complianceGate: 'upstream-free-non-zdr',
+          priority: 2,
         },
       ],
     },
@@ -4434,12 +4521,149 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
         },
       ],
     },
+    {
+      id: 'google/gemma-4-e4b',
+      name: 'Gemma 4 E4B',
+      family: 'gemma-4',
+      bestFor: '2-Pool Edge Vision',
+      category: 'fast',
+      scores: { reasoning: 76, coding: 75, speed: 97 },
+      typicalTokPerSec: 290,
+      accessMode: 'free-byok',
+      resetSchedule: '00:00 UTC',
+      estimatedListPricePer1M: { input: 0.04, output: 0.12 },
+      contextLength: 131_072,
+      maxOutputTokens: 16_384,
+      license: 'Apache-2.0',
+      releasedAt: '2026-04-02',
+      popularityRank: 49,
+      isFeaturedTop: false,
+      isElite: false,
+      isSubagent: true,
+      supportsLogprobs: false,
+      supportsTools: true,
+      supportsVision: true,
+      inputModalities: ['text', 'image', 'video'],
+      privacyPolicy: 'upstream-logs-no-train',
+      complianceGate: 'upstream-free-non-zdr',
+      probeTrack: 'track-b-behavioral',
+      description:
+        'Apache-2.0 Gemma 4 E4B multimodal edge subagent (128K context, tools, vision) with 2-provider $0 failover across Inpherio Free Grid (25 RPD / 20K TPD) and AI Horde zero-signup cloud.',
+      routes: [
+        {
+          provider: 'inpherio',
+          upstreamModelId: 'gemma4:e4b',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-logs-no-train',
+          complianceGate: 'upstream-free-non-zdr',
+          priority: 1,
+        },
+        {
+          provider: 'aihorde',
+          upstreamModelId: 'koboldcpp/gemma-4-E4B-it',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-logs-no-train',
+          complianceGate: 'volunteer-gpu-non-zdr',
+          priority: 2,
+        },
+      ],
+    },
+    {
+      id: 'qwen/qwen3.5-2b',
+      name: 'Qwen3.5 2B',
+      family: 'qwen3.5',
+      bestFor: '256K Micro Vision',
+      category: 'fast',
+      scores: { reasoning: 75, coding: 74, speed: 98 },
+      typicalTokPerSec: 320,
+      accessMode: 'free-byok',
+      resetSchedule: '00:00 UTC',
+      estimatedListPricePer1M: { input: 0.03, output: 0.09 },
+      contextLength: 262_144,
+      maxOutputTokens: 16_384,
+      license: 'Apache-2.0',
+      releasedAt: '2026-03-02',
+      popularityRank: 50,
+      isFeaturedTop: false,
+      isElite: false,
+      isSubagent: true,
+      supportsLogprobs: false,
+      supportsTools: true,
+      supportsVision: true,
+      inputModalities: ['text', 'image'],
+      privacyPolicy: 'upstream-logs-no-train',
+      complianceGate: 'upstream-free-non-zdr',
+      probeTrack: 'track-b-behavioral',
+      description:
+        'Apache-2.0 Qwen3.5 2B compact multimodal reasoning and tool-calling subagent (256K context) on Inpherio Free Grid (25 RPD / 20K TPD, verified email + 2FA, zero card).',
+      routes: [
+        {
+          provider: 'inpherio',
+          upstreamModelId: 'qwen3.5:2b',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-logs-no-train',
+          complianceGate: 'upstream-free-non-zdr',
+          priority: 1,
+        },
+      ],
+    },
+    {
+      id: 'paddlepaddle/paddleocr-vl-1.5',
+      name: 'PaddleOCR-VL 1.5',
+      family: 'paddleocr',
+      bestFor: '111-Lang Vision OCR',
+      category: 'vision',
+      scores: { reasoning: 82, coding: 76, speed: 94 },
+      typicalTokPerSec: 220,
+      accessMode: 'free-byok',
+      resetSchedule: 'Rolling 24h',
+      estimatedListPricePer1M: { input: 0.05, output: 0.15 },
+      contextLength: 32_768,
+      maxOutputTokens: 8_192,
+      license: 'Apache-2.0',
+      releasedAt: '2026-01-29',
+      popularityRank: 51,
+      isFeaturedTop: false,
+      isElite: false,
+      isSubagent: true,
+      supportsLogprobs: false,
+      supportsTools: false,
+      supportsVision: true,
+      inputModalities: ['text', 'image'],
+      privacyPolicy: 'upstream-trains',
+      complianceGate: 'upstream-free-non-zdr',
+      probeTrack: 'track-b-behavioral',
+      description:
+        'Apache-2.0 Jan 2026 PaddleOCR-VL 1.5 multimodal document-parsing and OCR VLM supporting 111 languages at permanent ¥0 / $0.00 via opt-in regional SiliconFlow CN Free BYOK.',
+      routes: [
+        {
+          provider: 'siliconflow',
+          upstreamModelId: 'PaddlePaddle/PaddleOCR-VL-1.5',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-trains',
+          complianceGate: 'upstream-free-non-zdr',
+          priority: 1,
+        },
+      ],
+    },
   ] satisfies readonly WiresealModel[]
 )
   .slice()
   .sort((a, b) => a.popularityRank - b.popularityRank);
 
-/** Complete Curated 46-model 2026-only 100% $0.00 recurring LLM roster (Main Flagships + Subagents; calibrated System One Decision models live in `MEDIA_MODELS` under `tabGroup: 'decision'`) across all 37 zero-card LLM/Multi providers, ranked by popularityRank ascending. */
+/** Complete Curated 51-model 2026-only 100% $0.00 recurring LLM roster (Main Flagships + Subagents; calibrated System One Decision models live in `MEDIA_MODELS` under `tabGroup: 'decision'`) across all 39 zero-card LLM/Multi providers, ranked by popularityRank ascending. */
 export const ALL_MODELS: readonly WiresealModel[] = [
   ...ELITE_MODELS,
   ...OPTIONAL_BYOK_MODELS,
@@ -4733,7 +4957,11 @@ export interface NeverStopChainOptions {
 }
 
 const NEVER_STOP_PEER_CHAIN_LENGTH = 4;
-const OPT_IN_REGIONAL_PROVIDERS = new Set<UpstreamProviderId>(['modelscope', 'amd-token-factory']);
+const OPT_IN_REGIONAL_PROVIDERS = new Set<UpstreamProviderId>([
+  'modelscope',
+  'amd-token-factory',
+  'siliconflow',
+]);
 
 /**
  * Computes a deterministic 4-model ordered Never-Stop peer chain starting with `modelId`,
@@ -4848,7 +5076,7 @@ export function getNeverStopChainForModel(
       if (hasGlobalRoute) {
         score += 18;
       }
-      score += (50 - candidate.popularityRank) * 0.6;
+      score += (55 - candidate.popularityRank) * 0.6;
 
       if (
         score > bestScore ||

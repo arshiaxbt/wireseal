@@ -194,7 +194,7 @@ export async function POST(request: Request) {
   let secretToStore = rawSecret;
   let effectiveCredentialType: StoredCredentialType = parsed.data.credentialType ?? 'byok';
 
-  // Zero-Signup Remote Cloud pools (`aihorde` anonymous `0000000000` or personal key; `blockrun` `keyless` or personal key)
+  // Zero-Signup Remote Cloud pools (`aihorde` anonymous `0000000000` or personal key; `blockrun`/`kilo-gateway` `keyless` or personal/OAuth key)
   if (provider === 'aihorde') {
     if (
       secretToStore === '0000000000' ||
@@ -203,14 +203,13 @@ export async function POST(request: Request) {
     ) {
       effectiveCredentialType = 'zero-signup-cloud';
     }
-  } else if (provider === 'blockrun') {
+  } else if (provider === 'blockrun' || provider === 'kilo-gateway') {
     if (secretToStore.toLowerCase() === 'keyless') {
       secretToStore = 'keyless';
       effectiveCredentialType = 'zero-signup-cloud';
-    } else if (
-      parsed.data.credentialType === 'zero-signup-cloud' ||
-      !parsed.data.credentialType
-    ) {
+    } else if (parsed.data.credentialType === 'zero-signup-cloud') {
+      effectiveCredentialType = 'zero-signup-cloud';
+    } else if (provider === 'blockrun' && !parsed.data.credentialType) {
       effectiveCredentialType = 'zero-signup-cloud';
     }
   }
@@ -235,7 +234,7 @@ export async function POST(request: Request) {
     }
   }
 
-  // Enforce mandatory legal/compliance attestations across all 41 V4.1 providers
+  // Enforce mandatory legal/compliance attestations across all Wireseal providers
   const providerMeta = PROVIDER_METADATA[provider];
   const complianceGate: ComplianceGate | null = providerMeta.complianceGate ?? null;
   if (complianceGate && !complianceAccepted) {

@@ -34,6 +34,9 @@ function toCompactTierEntry(entry: EnrichedModelEntry) {
     quotaSource: entry.quotaSource,
     liveAvailable: entry.liveAvailable,
     verificationState: entry.verificationState,
+    ...(entry.healthState !== undefined ? { healthState: entry.healthState } : {}),
+    ...(entry.prunedReason !== undefined ? { prunedReason: entry.prunedReason } : {}),
+    ...(entry.healthyRoutes !== undefined ? { healthyRoutes: entry.healthyRoutes } : {}),
     latestReceiptId: entry.latestReceiptId,
     latestReceiptAt: entry.latestReceiptAt,
   };
@@ -89,7 +92,9 @@ export async function GET(request: Request) {
 
   const models = includeOffline
     ? matchingModels
-    : matchingModels.filter((entry) => entry.liveAvailable !== false);
+    : matchingModels.filter(
+        (entry) => entry.liveAvailable !== false && entry.healthState !== 'pruned',
+      );
   const hiddenOfflineCount = matchingModels.length - models.length;
 
   const filteredIds =

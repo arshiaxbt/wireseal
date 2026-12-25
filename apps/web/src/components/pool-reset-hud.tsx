@@ -465,7 +465,7 @@ export function PoolResetHud({
                             {formatProviderShort(cd.provider)}
                           </span>{' '}
                           <span className="font-mono text-[10px] text-muted-foreground">
-                            {cd.keyLabel} · {cd.liveRemainingSec}s
+                            {cd.keyLabel} · {cd.reason || '429'} · {cd.liveRemainingSec}s
                           </span>
                         </div>
                         <button

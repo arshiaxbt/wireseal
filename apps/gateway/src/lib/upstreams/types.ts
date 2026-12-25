@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { UpstreamProviderId } from '@wireseal/shared';
+import type { UpstreamProviderId, WiresealErrorContext } from '@wireseal/shared';
 import type { RateLimitHints } from '../rate-limit-headers.js';
 
 export type ReasoningEffort = 'low' | 'medium' | 'high';
@@ -179,6 +179,7 @@ export class UpstreamHttpError extends Error {
   readonly provider: UpstreamProviderId;
   readonly retryAfterSeconds: number | null;
   readonly code: string;
+  readonly wireseal?: WiresealErrorContext;
 
   constructor(options: {
     status: number;
@@ -186,6 +187,7 @@ export class UpstreamHttpError extends Error {
     provider: UpstreamProviderId;
     retryAfterSeconds?: number | null;
     code?: string;
+    wireseal?: WiresealErrorContext;
   }) {
     super(options.message);
     this.name = 'UpstreamHttpError';
@@ -193,6 +195,9 @@ export class UpstreamHttpError extends Error {
     this.provider = options.provider;
     this.retryAfterSeconds = options.retryAfterSeconds ?? null;
     this.code = options.code ?? `upstream_${options.status}`;
+    if (options.wireseal) {
+      this.wireseal = options.wireseal;
+    }
   }
 }
 

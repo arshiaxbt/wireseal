@@ -149,6 +149,10 @@ export interface GatewayBindings {
   SYNAP402_MODELS_URL?: string;
   MOONDREAM_BASE_URL?: string;
   MOONDREAM_MODELS_URL?: string;
+  INPHERIO_BASE_URL?: string;
+  INPHERIO_MODELS_URL?: string;
+  SILICONFLOW_BASE_URL?: string;
+  SILICONFLOW_MODELS_URL?: string;
   /** Optional OAuth client secrets & token endpoint overrides for user-owned OAuth refresh flows. */
   CLOUDFLARE_OAUTH_CLIENT_SECRET?: string;
   KADO_OAUTH_CLIENT_SECRET?: string;
@@ -215,6 +219,7 @@ export interface GatewayRuntimeDeps {
 
 export interface AppVariables {
   readonly runtime: GatewayRuntimeDeps;
+  rateLimitRpm?: number;
 }
 
 export type AppEnv = {

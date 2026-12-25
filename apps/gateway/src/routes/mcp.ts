@@ -1867,6 +1867,7 @@ async function dispatchMcpMediaTool(options: {
     WIRESEAL_HEADERS.PROVIDER_KEY,
     'x-wireseal-provider-auth',
     WIRESEAL_HEADERS.ZDR_ONLY,
+    'x-wireseal-zdr',
     'x-wireseal-privacy',
     'x-wireseal-no-training',
     'x-wireseal-provider',

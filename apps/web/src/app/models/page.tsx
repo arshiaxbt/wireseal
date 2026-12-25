@@ -79,7 +79,7 @@ export default function ModelsPage() {
         <BeamSplitModels />
       </ServerDirectoryProvider>
 
-      {/* Server-Rendered Full Catalog Index: collapsible 3C hairline ledger preserving 100% SSR SEO discovery without a 94-card gray wall */}
+      {/* Server-Rendered Full Catalog Index: collapsible 3C hairline ledger preserving 100% SSR SEO discovery */}
       <section
         aria-label="Verified Model & Provider Directory"
         className="mx-auto w-full max-w-[1360px] px-5 pb-12 sm:px-8 lg:px-10"

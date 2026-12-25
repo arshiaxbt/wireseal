@@ -792,7 +792,10 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
           return new Response(JSON.stringify({ data: [{ id: 'deepseek-ai/deepseek-v4.1-flash-1214' }] }), { status: 200 });
         }
         if (url === 'https://blockrun.ai/api/v1/models') {
-          return new Response(JSON.stringify({ data: [{ id: 'thinkingmachines/inkling-2-small' }] }), { status: 200 });
+          return new Response(
+            JSON.stringify({ data: [{ id: 'thinkingmachines/inkling-2-small', billing_mode: 'free' }] }),
+            { status: 200 },
+          );
         }
         if (url === 'https://api.kado.so/v1/models') {
           // Simulate auth-gated /models (HTTP 401) -> stays fallback-catalog (zero false positives)

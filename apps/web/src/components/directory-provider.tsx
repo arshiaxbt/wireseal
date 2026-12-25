@@ -8,6 +8,7 @@ import {
   OPTIONAL_BYOK_MODELS,
   PROVIDER_LIST,
   SEMANTIC_ALIASES,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type UpstreamProviderId,
   type WiresealModel,
 } from '@wireseal/shared/models';
@@ -73,16 +74,13 @@ function deriveClientQuotaInfo(
   if (activeProvider === 'orcarouter') {
     return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-orcarouter' };
   }
-  if (activeProvider === 'kilo-gateway') {
-    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-kilo' };
-  }
   if (activeProvider === 'cloudflare-workers-ai') {
     return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'oauth-cloudflare' };
   }
   if (activeProvider === 'kado') {
     return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'oauth-kado' };
   }
-  if (activeProvider === 'aihorde' || activeProvider === 'blockrun') {
+  if (ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(activeProvider)) {
     return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'zero-signup-cloud' };
   }
   return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
@@ -146,6 +144,9 @@ function hydrateSlimDirectory(slim: SlimWiresealDirectoryPayload): WiresealDirec
       quotaSource,
       liveAvailable: state?.liveAvailable ?? true,
       verificationState: state?.verificationState ?? 'catalog-live',
+      ...(state?.healthState !== undefined ? { healthState: state.healthState } : {}),
+      ...(state?.prunedReason !== undefined ? { prunedReason: state.prunedReason } : {}),
+      ...(state?.healthyRoutes !== undefined ? { healthyRoutes: state.healthyRoutes } : {}),
       trustScore: state?.trustScore ?? null,
       passive: state?.passive ?? EMPTY_PASSIVE_METRICS,
       hourly24h: state?.hourly24h ?? [],

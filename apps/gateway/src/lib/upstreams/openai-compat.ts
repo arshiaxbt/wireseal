@@ -82,6 +82,8 @@ const STREAM_OPTIONS_CAPABLE_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'plugsky',
   'malibu',
   'synap402',
+  'inpherio',
+  'siliconflow',
 ]);
 
 /** Providers that accept `reasoning_effort` across reasoning-capable models. */
@@ -126,6 +128,8 @@ const STRICT_TOOL_REJECTING_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'malibu',
   'synap402',
   'moondream',
+  'inpherio',
+  'siliconflow',
 ]);
 
 /** Strict providers that reject `seed` and `user` request parameters. */
@@ -161,6 +165,8 @@ const SEED_USER_UNSUPPORTED_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'malibu',
   'synap402',
   'moondream',
+  'inpherio',
+  'siliconflow',
 ]);
 
 /** Providers that reject `response_format: { type: 'json_schema', ... }` and require `json_object`. */
@@ -196,6 +202,8 @@ const JSON_SCHEMA_DOWNGRADE_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'malibu',
   'synap402',
   'moondream',
+  'inpherio',
+  'siliconflow',
 ]);
 
 /** Providers that reject `assistant.content: null` even when `tool_calls` is present. */
@@ -231,6 +239,8 @@ const COERCE_NULL_ASSISTANT_CONTENT_PROVIDERS = new Set<OpenAiCompatProviderId>(
   'malibu',
   'synap402',
   'moondream',
+  'inpherio',
+  'siliconflow',
 ]);
 
 const CLOUDFLARE_DEFAULT_MAX_TOKENS = 4096;
@@ -278,6 +288,8 @@ const DEFAULT_ENDPOINTS: Record<OpenAiCompatProviderId, string> = {
   malibu: 'https://api.malibu.tech/v1/chat/completions',
   synap402: 'https://synap402.com/v1/chat/completions',
   moondream: 'https://api.moondream.ai/v1/chat/completions',
+  inpherio: 'https://inpherio.co.uk/v1/chat/completions',
+  siliconflow: 'https://api.siliconflow.cn/v1/chat/completions',
 };
 
 const BALANCE_EXHAUSTED_TEXT_REGEX =
@@ -1208,11 +1220,11 @@ export async function invokeOpenAiCompat(
   options: InvokeOpenAiCompatOptions,
 ): Promise<UpstreamInvocationResult> {
   const trimmedKey = options.apiKey?.trim() ?? '';
-  const isKeylessBlockRun =
-    options.provider === 'blockrun' &&
+  const isZeroSignupKeyless =
+    (options.provider === 'blockrun' || options.provider === 'kilo-gateway') &&
     (trimmedKey.length === 0 || trimmedKey.toLowerCase() === 'keyless');
 
-  if (!trimmedKey && !isKeylessBlockRun) {
+  if (!trimmedKey && !isZeroSignupKeyless) {
     throw new UpstreamHttpError({
       status: 401,
       message: `Missing user-owned API credential for provider "${options.provider}". Wireseal never uses operator API keys.`,
@@ -1243,7 +1255,7 @@ export async function invokeOpenAiCompat(
 
   const upstreamOrigin = extractUrlOrigin(endpoint);
   const scrubSecrets = (text: string): string => {
-    if (isKeylessBlockRun) return text;
+    if (isZeroSignupKeyless) return text;
     let sanitized = scrubSecretFromText(text, trimmedKey);
     if (effectiveBearerToken !== trimmedKey) {
       sanitized = scrubSecretFromText(sanitized, effectiveBearerToken);
@@ -1256,7 +1268,7 @@ export async function invokeOpenAiCompat(
     Accept: options.request.stream ? 'text/event-stream' : 'application/json',
   };
 
-  if (!isKeylessBlockRun) {
+  if (!isZeroSignupKeyless) {
     headers.Authorization = `Bearer ${effectiveBearerToken}`;
   }
 
@@ -1268,6 +1280,8 @@ export async function invokeOpenAiCompat(
   } else if (options.provider === 'kado') {
     const webSearchPreference = options.request.kado_web_search?.trim();
     headers['x-kado-web-search'] = webSearchPreference || 'off';
+  } else if (options.provider === 'inpherio') {
+    headers['X-Inpherio-Free-Only'] = '1';
   }
 
   const ttfbTimeoutMs =

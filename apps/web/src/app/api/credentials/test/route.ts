@@ -129,7 +129,7 @@ async function probeBearerModelsEndpoint(input: {
 }
 
 /**
- * Auth-enforcing live key validation across ALL 41 V4.1 zero-card recurring providers:
+ * Auth-enforcing live key validation across all Wireseal zero-card recurring providers:
  * - `HTTP 429` on probes is treated as `{ valid: true, warning: 'rate_limited' }`.
  * - Google AI Studio strictly uses `x-goog-api-key` header (NEVER `?key=` in URL).
  * - Cloudflare Workers AI auto-discovers `accountId` when a bare API token (no `:`) is tested.
@@ -833,6 +833,25 @@ async function probeProviderCredential(
       }
       return { valid: false, error: `Fish Audio check failed (HTTP ${walletRes.status}).` };
     }
+
+    case 'inpherio':
+      return probeBearerModelsEndpoint({
+        url: 'https://inpherio.co.uk/v1/models',
+        apiKey,
+        providerLabel: 'Inpherio',
+        successDetail: 'Inpherio Free Grid key verified (25 RPD / 20K TPD).',
+        signal,
+        extraHeaders: { 'X-Inpherio-Free-Only': '1' },
+      });
+
+    case 'siliconflow':
+      return probeBearerModelsEndpoint({
+        url: 'https://api.siliconflow.cn/v1/models?sub_type=chat',
+        apiKey,
+        providerLabel: 'SiliconFlow',
+        successDetail: 'SiliconFlow CN BYOK key verified (permanent ¥0 free pool).',
+        signal,
+      });
   }
 }
 

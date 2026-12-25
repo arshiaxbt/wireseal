@@ -1,6 +1,8 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { WiresealErrorContext } from '@wireseal/shared/header-constants';
+
 export interface WebCitation {
   readonly title: string;
   readonly url: string;
@@ -54,6 +56,7 @@ export interface ChatMessage {
   readonly receiptMeta?: ChatTurnReceiptMeta;
   readonly modelId?: string;
   readonly error?: string;
+  readonly errorContext?: WiresealErrorContext;
   readonly createdAt: number;
 }
 

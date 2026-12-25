@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  ALL_MODELS,
   computeTrustScore,
   generateReceiptId,
   ProbeResultSchema,
@@ -7,6 +8,8 @@ import {
   resolveModelOrAlias,
   sha256Hex,
   signReceipt,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
+  type ModelHealthSnapshotV1,
   type ProbeResult,
   type ProbeTrack,
   type ProofTier,
@@ -16,12 +19,20 @@ import {
   type UpstreamRoute,
   type WiresealModel,
 } from '@wireseal/shared';
+import {
+  KV_CATALOG_LIVE_KEY,
+  KV_PROVIDER_OUTAGES_KEY,
+  parseActiveProviderOutagesV1,
+  parseCatalogLiveV2,
+} from '../cron/compactor.js';
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from '../lib/crypto-keys.js';
 import {
   createUpstreamInvoker,
   getCallerProviderApiKey,
   isProviderConfigured,
   resolveQuotaSourceForProvider,
+  UpstreamHttpStatusError,
+  type FetchLike,
 } from '../lib/upstream-client.js';
 import type {
   BehavioralProbeOutcome,
@@ -36,6 +47,16 @@ import type {
 } from '../types.js';
 import { detectSilentModelFallback } from './baselines.js';
 import { runBehavioralProbe, runNeedleRecallProbe } from './behavioral-probe.js';
+import {
+  KV_MODELS_HEALTH_KEY,
+  KV_MODELS_HEALTH_TTL_SECONDS,
+  KV_OBSERVATORY_TELEMETRY_KEY,
+  makeRouteKey,
+  parseModelsHealthSnapshot,
+  parsePassiveTelemetryObservations,
+  reconcileModelHealthSnapshot,
+  type RouteProbeOutcome,
+} from './health-state.js';
 import { runLogprobTracker } from './logprob-tracker.js';
 import { runToolVerifier } from './tool-verifier.js';
 
@@ -446,5 +467,461 @@ export async function runModelProbe(
     ttftMs: representativeResponse?.ttftMs ?? null,
     tokensPerSec: estimateTokensPerSec(representativeResponse),
     latencyMs: totalLatencyMs,
+  };
+}
+
+export const DEFAULT_ACTIVE_PROBE_CAP = 8;
+export const ACTIVE_PROBE_TIMEOUT_MS = 6_000;
+export const MAX_AIHORDE_PROBES_PER_TICK = 1;
+const ACTIVE_PROBE_CONCURRENCY = 4;
+const AIHORDE_POLL_DELAY_MS = 500;
+
+export interface ActiveZeroSignupProbeTarget {
+  readonly model: WiresealModel;
+  readonly route: UpstreamRoute;
+  readonly routeKey: string;
+}
+
+/**
+ * Enumerates all keyless zero-signup remote cloud routes (`aihorde`, `blockrun`, `kilo-gateway`)
+ * across the catalog. Enforces Zero-Operator-AI-Spend: never includes OAuth or operator-paid routes.
+ */
+export function buildZeroSignupProbeTargets(
+  models: readonly WiresealModel[] = ALL_MODELS,
+): ActiveZeroSignupProbeTarget[] {
+  const targets: ActiveZeroSignupProbeTarget[] = [];
+  for (const model of models) {
+    const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
+    for (const route of sortedRoutes) {
+      if (!ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(route.provider)) {
+        continue;
+      }
+      targets.push({
+        model,
+        route,
+        routeKey: makeRouteKey(route.provider, route.upstreamModelId),
+      });
+    }
+  }
+  return targets;
+}
+
+/**
+ * Selects a bounded rotating batch (`<= 8` completions per 15m tick, `<= 1` AI Horde probe)
+ * prioritizing unchecked routes first, then degraded/pruned routes needing recovery checks,
+ * then least-recently-checked healthy routes.
+ */
+export function selectRotatingProbeBatch(options: {
+  readonly targets: readonly ActiveZeroSignupProbeTarget[];
+  readonly previousSnapshot: ModelHealthSnapshotV1 | null;
+  readonly maxProbes?: number;
+  readonly maxAiHordeProbes?: number;
+}): ActiveZeroSignupProbeTarget[] {
+  const cap = Math.max(0, Math.min(DEFAULT_ACTIVE_PROBE_CAP, Math.floor(options.maxProbes ?? DEFAULT_ACTIVE_PROBE_CAP)));
+  const maxAiHorde = Math.max(0, Math.min(MAX_AIHORDE_PROBES_PER_TICK, options.maxAiHordeProbes ?? MAX_AIHORDE_PROBES_PER_TICK));
+  if (cap === 0 || options.targets.length === 0) {
+    return [];
+  }
+
+  const ranked = options.targets.map((target, index) => {
+    const prev = options.previousSnapshot?.models[target.model.id]?.routes[target.routeKey];
+    let priorityBucket = 0; // 0 = never checked
+    let lastCheckedMs = 0;
+    if (prev) {
+      priorityBucket = prev.state === 'healthy' ? 2 : 1; // 1 = pruned/degraded, 2 = healthy
+      const parsedMs = Date.parse(prev.lastCheckedAt);
+      lastCheckedMs = Number.isFinite(parsedMs) ? parsedMs : 0;
+    }
+    return { target, index, priorityBucket, lastCheckedMs };
+  });
+
+  ranked.sort((a, b) => {
+    if (a.priorityBucket !== b.priorityBucket) {
+      return a.priorityBucket - b.priorityBucket;
+    }
+    if (a.lastCheckedMs !== b.lastCheckedMs) {
+      return a.lastCheckedMs - b.lastCheckedMs;
+    }
+    return a.index - b.index;
+  });
+
+  const selected: ActiveZeroSignupProbeTarget[] = [];
+  let aiHordeCount = 0;
+  for (const item of ranked) {
+    if (selected.length >= cap) break;
+    if (item.target.route.provider === 'aihorde') {
+      if (aiHordeCount >= maxAiHorde) continue;
+      aiHordeCount++;
+    }
+    selected.push(item.target);
+  }
+  return selected;
+}
+
+function classifyProbeError(err: unknown): {
+  readonly errorCode: string;
+  readonly errorMessage: string;
+  readonly immediatePrune: boolean;
+} {
+  const message = err instanceof Error ? err.message : String(err);
+  let status: number | null = err instanceof UpstreamHttpStatusError ? err.status : null;
+  if (status === null) {
+    const match = message.match(/\bHTTP\s+(\d{3})\b/i);
+    if (match?.[1]) {
+      status = Number.parseInt(match[1], 10);
+    }
+  }
+
+  if (status === 402) {
+    return { errorCode: 'upstream_402', errorMessage: message, immediatePrune: true };
+  }
+  if (status === 503) {
+    return { errorCode: 'upstream_503', errorMessage: message, immediatePrune: true };
+  }
+  if (status === 410) {
+    return { errorCode: 'upstream_410', errorMessage: message, immediatePrune: true };
+  }
+  if (status === 429) {
+    return { errorCode: 'upstream_429', errorMessage: message, immediatePrune: false };
+  }
+  if (status !== null && status >= 500) {
+    return { errorCode: `upstream_${status}`, errorMessage: message, immediatePrune: false };
+  }
+  if (status !== null) {
+    return { errorCode: `upstream_${status}`, errorMessage: message, immediatePrune: false };
+  }
+  if ((err instanceof Error && err.name === 'AbortError') || /abort|timed?\s*out/i.test(message)) {
+    return { errorCode: 'timeout', errorMessage: message, immediatePrune: false };
+  }
+  return { errorCode: 'upstream_error', errorMessage: message, immediatePrune: false };
+}
+
+function wrapFetchForZeroSignupProbe(
+  baseFetch: FetchLike,
+  provider: UpstreamProviderId,
+  options: {
+    readonly tryConsumeAiHordePoll: () => boolean;
+    readonly pollDelayMs: number;
+    readonly timeoutMs: number;
+  },
+): FetchLike {
+  if (provider !== 'aihorde') {
+    return baseFetch;
+  }
+
+  return async (input, init) => {
+    const res = await baseFetch(input, init);
+    if (res.status !== 202) {
+      return res;
+    }
+
+    // AI Horde async poll capped to strictly 1 poll per tick!
+    if (!options.tryConsumeAiHordePoll()) {
+      return res;
+    }
+    const raw202 = await res.text().catch(() => '');
+    let pollUrl: string | null = null;
+    const location = res.headers.get('location')?.trim();
+    if (location) {
+      try {
+        const resolved = new URL(location, typeof input === 'string' ? input : input.toString());
+        if (resolved.origin === 'https://oai.aihorde.net') {
+          pollUrl = resolved.toString();
+        }
+      } catch {
+        pollUrl = null;
+      }
+    }
+    if (!pollUrl && raw202) {
+      try {
+        const parsed = JSON.parse(raw202) as Record<string, unknown>;
+        const candidate =
+          typeof parsed.status_url === 'string'
+            ? parsed.status_url
+            : typeof parsed.id === 'string' && parsed.id.trim().length > 0
+              ? `https://oai.aihorde.net/v1/chat/completions/${encodeURIComponent(parsed.id.trim())}`
+              : null;
+        if (candidate) {
+          const resolved = new URL(candidate, typeof input === 'string' ? input : input.toString());
+          if (resolved.origin === 'https://oai.aihorde.net') {
+            pollUrl = resolved.toString();
+          }
+        }
+      } catch {
+        pollUrl = null;
+      }
+    }
+
+    if (!pollUrl) {
+      return new Response(raw202 || '{"error":"AI Horde async 202 without poll URL"}', {
+        status: 202,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+
+    if (options.pollDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, options.pollDelayMs));
+    }
+
+    const pollRes = await baseFetch(pollUrl, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        'Client-Agent': 'wireseal:1.0:https://wireseal.dev',
+      },
+      redirect: 'manual',
+      signal: init?.signal ?? AbortSignal.timeout(options.timeoutMs),
+    });
+    if (pollRes.status >= 300 && pollRes.status < 400) {
+      await pollRes.body?.cancel().catch(() => {});
+      return new Response('{"error":"AI Horde poll redirect blocked"}', {
+        status: 502,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return pollRes;
+  };
+}
+
+export interface ExecuteZeroSignupProbeOptions {
+  readonly target: ActiveZeroSignupProbeTarget;
+  readonly env: VerifierEnv;
+  readonly fetchFn?: FetchLike;
+  readonly invoker?: UpstreamInvoker;
+  readonly timeoutMs?: number;
+  readonly nowMs?: number;
+  readonly tryConsumeAiHordePoll?: () => boolean;
+  readonly aiHordePollDelayMs?: number;
+}
+
+/**
+ * Executes a single `$0.00`-compliant keyless zero-signup E2E completion probe (`max_tokens: 16`,
+ * timeout `<= 6s`) verifying HTTP 200, non-empty content, and zero silent model swap.
+ */
+export async function executeZeroSignupE2EProbe(
+  options: ExecuteZeroSignupProbeOptions,
+): Promise<RouteProbeOutcome> {
+  const { target } = options;
+  if (!ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(target.route.provider)) {
+    throw new Error(
+      `Zero-Operator-AI-Spend violation: active background probe refused non-zero-signup provider "${target.route.provider}"`,
+    );
+  }
+
+  const nowMs = options.nowMs ?? Date.now();
+  const checkedAt = new Date(nowMs).toISOString();
+  const timeoutMs = Math.max(500, Math.min(ACTIVE_PROBE_TIMEOUT_MS, options.timeoutMs ?? ACTIVE_PROBE_TIMEOUT_MS));
+  const defaultSecret =
+    PROVIDER_METADATA[target.route.provider].zeroSignupDefaultSecret ?? 'keyless';
+  const providerKeys: CallerProviderKeys = { [target.route.provider]: defaultSecret };
+
+  const baseFetch: FetchLike =
+    options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
+  const wrappedFetch = wrapFetchForZeroSignupProbe(baseFetch, target.route.provider, {
+    tryConsumeAiHordePoll: options.tryConsumeAiHordePoll ?? (() => true),
+    pollDelayMs: options.aiHordePollDelayMs ?? AIHORDE_POLL_DELAY_MS,
+    timeoutMs,
+  });
+
+  const invoker =
+    options.invoker ?? createUpstreamInvoker(options.env, wrappedFetch, providerKeys);
+
+  const startedAt = Date.now();
+  try {
+    const response = await invoker.invoke({
+      provider: target.route.provider,
+      upstreamModelId: target.route.upstreamModelId,
+      messages: [{ role: 'user', content: 'Reply with the single word ok.' }],
+      maxTokens: 16,
+      temperature: 0,
+      timeoutMs,
+      apiKey: defaultSecret,
+    });
+
+    if (response.text.trim().length === 0) {
+      return {
+        modelId: target.model.id,
+        routeKey: target.routeKey,
+        passed: false,
+        checkedAt,
+        checkSource: 'synthetic-zero-signup',
+        errorCode: 'empty_completion',
+        errorMessage: 'Upstream returned HTTP 200 with empty choices[0].message.content',
+        latencyMs: response.latencyMs,
+      };
+    }
+
+    if (detectSilentModelFallback(target.route.upstreamModelId, response.modelServed)) {
+      return {
+        modelId: target.model.id,
+        routeKey: target.routeKey,
+        passed: false,
+        checkedAt,
+        checkSource: 'synthetic-zero-signup',
+        errorCode: 'silent_swap',
+        errorMessage: `Silent upstream model swap: requested "${target.route.upstreamModelId}", served "${response.modelServed}"`,
+        latencyMs: response.latencyMs,
+        immediatePrune: true,
+      };
+    }
+
+    return {
+      modelId: target.model.id,
+      routeKey: target.routeKey,
+      passed: true,
+      checkedAt,
+      checkSource: 'synthetic-zero-signup',
+      latencyMs: response.latencyMs,
+    };
+  } catch (err) {
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    const classified = classifyProbeError(err);
+    return {
+      modelId: target.model.id,
+      routeKey: target.routeKey,
+      passed: false,
+      checkedAt,
+      checkSource: 'synthetic-zero-signup',
+      errorCode: classified.errorCode,
+      errorMessage: classified.errorMessage,
+      latencyMs,
+      immediatePrune: classified.immediatePrune,
+    };
+  }
+}
+
+export interface RunZeroSignupHealthSweepOptions {
+  readonly env: VerifierEnv;
+  readonly invoker?: UpstreamInvoker;
+  readonly fetchFn?: FetchLike;
+  readonly maxProbes?: number;
+  readonly timeoutMs?: number;
+  readonly nowMs?: number;
+  readonly models?: readonly WiresealModel[];
+  readonly targetsOverride?: readonly ActiveZeroSignupProbeTarget[];
+  readonly aiHordePollDelayMs?: number;
+}
+
+export interface ZeroSignupHealthSweepSummary {
+  readonly snapshot: ModelHealthSnapshotV1;
+  readonly probesExecuted: number;
+  readonly probesPassed: number;
+  readonly probesFailed: number;
+  readonly newlyPrunedRoutes: number;
+  readonly newlyPrunedModels: number;
+  readonly aiHordePollsUsed: number;
+  readonly kvWrites: number;
+}
+
+/**
+ * Executes a Workers-Free-bounded rotating `$0.00` active E2E health sweep across keyless
+ * zero-signup remote cloud routes, fuses passive Gateway telemetry (`observatory:telemetry:v1`)
+ * and provider outages (`provider:outage:v1` / `catalog:live:v2`), and persists `models:health:v1`
+ * atomically in `GATEWAY_KV`.
+ */
+export async function runZeroSignupHealthSweep(
+  options: RunZeroSignupHealthSweepOptions,
+): Promise<ZeroSignupHealthSweepSummary> {
+  const nowMs = options.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const models = options.models ?? ALL_MODELS;
+  const kv = options.env.GATEWAY_KV;
+
+  const [rawHealthJson, rawCatalogJson, rawOutagesJson, rawObservatoryJson] = await Promise.all([
+    kv ? kv.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null) : Promise.resolve(null),
+    kv ? kv.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null) : Promise.resolve(null),
+    kv ? kv.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null) : Promise.resolve(null),
+    kv ? kv.get(KV_OBSERVATORY_TELEMETRY_KEY, 'text').catch(() => null) : Promise.resolve(null),
+  ]);
+
+  const previousSnapshot = parseModelsHealthSnapshot(rawHealthJson);
+  const parsedCatalog = parseCatalogLiveV2(rawCatalogJson);
+  const offlineProviders = new Set<UpstreamProviderId>(
+    parseActiveProviderOutagesV1(rawOutagesJson, nowMs),
+  );
+  for (const [provider, entry] of parsedCatalog.providers.entries()) {
+    if (entry.liveChecked && entry.ids.size === 0) {
+      offlineProviders.add(provider);
+    }
+  }
+
+  const isTestEnvWithoutMocks =
+    (options.env.ENVIRONMENT ?? '').trim().toLowerCase() === 'test' &&
+    !options.invoker &&
+    !options.fetchFn;
+
+  const probeOutcomes: RouteProbeOutcome[] = [];
+  let aiHordePollsUsed = 0;
+
+  if (!isTestEnvWithoutMocks) {
+    const allTargets = options.targetsOverride
+      ? [...options.targetsOverride]
+      : buildZeroSignupProbeTargets(models);
+    const batch = selectRotatingProbeBatch({
+      targets: allTargets,
+      previousSnapshot,
+      maxProbes: options.maxProbes ?? DEFAULT_ACTIVE_PROBE_CAP,
+      maxAiHordeProbes: MAX_AIHORDE_PROBES_PER_TICK,
+    });
+
+    for (let i = 0; i < batch.length; i += ACTIVE_PROBE_CONCURRENCY) {
+      const slice = batch.slice(i, i + ACTIVE_PROBE_CONCURRENCY);
+      const outcomes = await Promise.all(
+        slice.map((target) =>
+          executeZeroSignupE2EProbe({
+            target,
+            env: options.env,
+            fetchFn: options.fetchFn,
+            invoker: options.invoker,
+            timeoutMs: options.timeoutMs,
+            nowMs,
+            tryConsumeAiHordePoll: () => {
+              if (aiHordePollsUsed >= MAX_AIHORDE_PROBES_PER_TICK) {
+                return false;
+              }
+              aiHordePollsUsed++;
+              return true;
+            },
+            aiHordePollDelayMs: options.aiHordePollDelayMs,
+          }),
+        ),
+      );
+      probeOutcomes.push(...outcomes);
+    }
+  }
+
+  const passiveObservations = parsePassiveTelemetryObservations(rawObservatoryJson, models);
+  const probesExecuted = probeOutcomes.length;
+  const probesPassed = probeOutcomes.filter((o) => o.passed).length;
+  const probesFailed = probesExecuted - probesPassed;
+
+  const reconciled = reconcileModelHealthSnapshot({
+    previous: previousSnapshot,
+    probeOutcomes,
+    passiveObservations,
+    offlineProviders,
+    nowIso,
+    probesExecuted,
+    models,
+  });
+
+  let kvWrites = 0;
+  if (kv && (probesExecuted > 0 || reconciled.changed)) {
+    await kv.put(KV_MODELS_HEALTH_KEY, JSON.stringify(reconciled.snapshot), {
+      expirationTtl: KV_MODELS_HEALTH_TTL_SECONDS,
+      metadata: { updatedAt: nowIso },
+    });
+    kvWrites = 1;
+  }
+
+  return {
+    snapshot: reconciled.snapshot,
+    probesExecuted,
+    probesPassed,
+    probesFailed,
+    newlyPrunedRoutes: reconciled.newlyPrunedRoutes,
+    newlyPrunedModels: reconciled.newlyPrunedModels,
+    aiHordePollsUsed,
+    kvWrites,
   };
 }

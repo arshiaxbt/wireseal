@@ -17,7 +17,9 @@ export async function GET(request: Request) {
   if (edgeCache) {
     const cached = await edgeCache.match(cacheKey).catch(() => undefined);
     if (cached) {
-      return cloneMutableCachedResponse(cached);
+      const cloned = cloneMutableCachedResponse(cached);
+      cloned.headers.set('X-Robots-Tag', 'noindex, follow');
+      return cloned;
     }
   }
 
@@ -28,6 +30,7 @@ export async function GET(request: Request) {
       'Cache-Control': hasKeys
         ? 'public, max-age=60, s-maxage=300, stale-while-revalidate=600'
         : 'no-store',
+      'X-Robots-Tag': 'noindex, follow',
     },
   });
 

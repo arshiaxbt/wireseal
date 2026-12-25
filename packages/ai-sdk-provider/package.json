@@ -1,6 +1,6 @@
 {
   "name": "@wireseal/ai-sdk-provider",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": false,
   "description": "Zero-dependency native Vercel AI SDK v2 (ProviderV2 / LanguageModelV2) provider for Wireseal AI Gateway with concurrency-safe Ed25519 receipt metadata",
   "license": "Apache-2.0",

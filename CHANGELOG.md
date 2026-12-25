@@ -2,6 +2,20 @@
 
 All notable changes to Wireseal are documented in this file.
 
+## [v7.6.0] - 2026-12-25
+
+### Added
+- **Local-Only AI Chat Workspace (`/chat`):** Full multi-thread streaming chat UI backed exclusively by browser IndexedDB (zero server-side message storage), with collapsible `<think>` reasoning traces, clickable `:online` web citations, Vision/OCR attachments, `/imagine` image generation (`b64_json` offline storage), inline Ed25519 receipt verification, 4-locale UI (EN/FA/ZH/ES), and `/playground -> /chat` redirect.
+- **Interactive Terminal Chat REPL (`wireseal chat`):** Zero-dependency streaming terminal chat in `wireseal-verify` and `@wireseal/cli` (`v4.1.0`) supporting `/model`, `/zdr`, `/online`, `/redact`, `/verify` (with `Ctrl+C` cancellation), `/clear`, `/exit`, and piped stdin.
+- **Native Vercel AI SDK Embeddings & Images (`@wireseal/ai-sdk-provider` `v1.1.0`):** Added `WiresealEmbeddingModel` (with base64 Float32 decoding) and `WiresealImageModel` (with SSRF-hardened image URL fallback), strict `@ai-sdk/provider@2.0.5` assignability, and `APICallError` retry markers.
+- **Gateway Protocol Superpowers:** Frame-1 SSE failover (`peekFirstSseEvent` with TTFB timeout & client abort propagation), structured `X-Wireseal-Web-Citations` header (exposed across Gateway, Web, TS SDK `v2.1.0`, AI SDK provider, Python SDK `v2.1.0`, and CLI), streaming `:cache` synthetic SSE replay with routing-posture isolation and Zero-Silent-Swap enforcement, real `RateLimit-*` headers from `QuotaCoordinatorDO`, normalized NVIDIA NIM `/v1/ocr`, and OpenRouter `/v1/rerank`.
+- **Late-2026 Zero-Card Catalog Updates:** Repaired 8 stale upstream slugs (`vaaya`, `gonka`, `runcrate`, `llmtr`), reconciled 4 OpenRouter decision routes to ZDR, added `nvidia/nemotron-3.5-rerank-8b:free`, `stealth/glyph-cluster`, `qwen/qwen3.7-flash:free`, and 5 missing waterfall failover routes (96 verified zero-card models).
+
+### Security & Reliability
+- **Supply-Chain & CI Hardening:** Resolved all 18 Dependabot alerts (`undici >= 6.29.2`, `@fastify/busboy >= 3.2.2`, `pnpm audit`: 0 vulnerabilities), SHA-pinned every GitHub Action and Docker base image (`node:22-alpine@sha256:...`), and scoped `packages: write` to job level in `docker.yml`.
+- **Red-Team & Cross-Model Audit Remediation:** Hardened `:redact` with 128-bit CSPRNG nonces, JSON tool/arg scrubbing, media/STT prompt redaction, and search-query nonce stripping; hardened Anti-StealC SSE inspection (strict multi-`data:` parsing, immediate `[DONE]` halt, doubled-prefix tool-name parity); unified canonical 8-hextet IPv6 SSRF protection; enforced `BETTER_AUTH_URL` and canonical origins across all OAuth start/callback/CIMD/MCP endpoints; added Merkle compactor roll-forward recovery and `QuotaCoordinatorDO` 35-day retention + legacy counter hydration.
+- **Performance, RTL & Accessibility:** Eliminated `/keys` cold-load latency (`11.6s -> <300ms` via zero-cookie fast-path on `GET /api/auth/get-session` and static directory layout), fixed Persian cursive `.font-mono` rendering and RTL icon/table alignment, and resolved mobile `/connect` Axe `scrollable-region-focusable` violations.
+
 ## [v7.5.0] - 2026-12-24
 
 ### Added

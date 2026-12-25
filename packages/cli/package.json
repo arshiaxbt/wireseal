@@ -1,6 +1,6 @@
 {
   "name": "@wireseal/cli",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "private": false,
   "description": "Official zero-dependency CLI for Wireseal AI Gateway — login, init, chat, models, usage, combos, cooldowns, MCP bridge, and Ed25519 receipt verification",
   "license": "Apache-2.0",

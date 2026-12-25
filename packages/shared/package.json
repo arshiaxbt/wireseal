@@ -1,6 +1,6 @@
 {
   "name": "@wireseal/shared",
-  "version": "3.5.0",
+  "version": "3.5.1",
   "private": false,
   "description": "Shared cryptographic receipt, C2SP Merkle transparency log, Trust Score, and model catalog SDK for Wireseal",
   "license": "Apache-2.0",

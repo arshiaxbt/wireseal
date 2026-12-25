@@ -1,7 +1,7 @@
 {
   "name": "wireseal-verify",
   "mcpName": "dev.wireseal/gateway",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Wireseal AI Gateway CLI — setup, login, chat, usage, models, combos, MCP bridge, and independent Ed25519/Merkle verifier",
   "license": "Apache-2.0",
   "homepage": "https://wireseal.dev",

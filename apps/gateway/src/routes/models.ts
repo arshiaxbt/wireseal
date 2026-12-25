@@ -13,11 +13,16 @@ import {
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type MediaModality,
   type MediaTabGroup,
+  type MediaUpstreamRoute,
   type ModelAccessMode,
   type ModelCategory,
+  type ModelHealthEntry,
+  type ModelHealthSnapshotV1,
   type QuantizationSummary,
   type UpstreamProviderId,
+  type UpstreamRoute,
   type UserRoutingPreset,
+  type WiresealMediaModel,
   type WiresealModel,
 } from '@wireseal/shared';
 import { Hono, type Context } from 'hono';
@@ -25,6 +30,7 @@ import { cloneMutableResponse, getEdgeCache, safeWaitUntil, type AppEnv } from '
 import {
   authenticateRequest,
   hasAuthHeader,
+  isModelAllowedForPrincipal,
   resolveAllUserProviderCredentials,
   type AuthenticatedPrincipal,
 } from '../lib/auth.js';
@@ -35,15 +41,20 @@ import {
   isRouteLiveAvailable,
   readActiveProviderOutages,
   readModelHealthSnapshot,
+  type MultiProviderCatalogSyncResult,
+  type ProviderOutageEntry,
 } from '../lib/catalog-sync.js';
 import { loadUserRoutingPresets } from '../lib/combos.js';
 import { maybeTriggerPiggybackCompaction } from '../lib/piggyback-compactor.js';
 import {
+  isWiresealModelAllowedByPrincipal,
   loadUnifiedModelStatusSnapshot,
   type NormalizedModelStatusEntry,
 } from '../lib/router.js';
 
 const MODELS_CACHE_CONTROL = 'public, s-maxage=30, stale-while-revalidate=60';
+const MODELS_VARY_HEADER =
+  'Authorization, X-API-Key, X-Wireseal-Playground-Token, X-Turnstile-Token, CF-Turnstile-Response, X-Provider-Key';
 const CATALOG_CREATED_EPOCH = 1766275200; // 2026-12-21T00:00:00Z
 const VALID_PROVIDER_SET = new Set<string>(UPSTREAM_PROVIDER_IDS);
 
@@ -165,20 +176,180 @@ function resolveAliasCategory(aliasId: string, targetCategory: ModelCategory): M
   }
 }
 
+function isModelHealthPruned(healthEntry: ModelHealthEntry | undefined): boolean {
+  return (
+    healthEntry !== undefined &&
+    (healthEntry.state === 'pruned' ||
+      (healthEntry.totalRoutes > 0 && healthEntry.healthyRoutes === 0))
+  );
+}
+
+interface LiveRouteCheckContext {
+  readonly statusMap: ReadonlyMap<string, NormalizedModelStatusEntry>;
+  readonly healthSnapshot: ModelHealthSnapshotV1 | null;
+  readonly catalogSync: MultiProviderCatalogSyncResult;
+  readonly activeOutages: ReadonlyMap<string, ProviderOutageEntry>;
+  readonly nowMs: number;
+  readonly includeOffline: boolean;
+}
+
+function isLlmRouteLive(
+  route: UpstreamRoute,
+  healthEntry: ModelHealthEntry | undefined,
+  ctx: LiveRouteCheckContext,
+): boolean {
+  const routeKey = `${route.provider}:${route.upstreamModelId}`;
+  const routeHealth = healthEntry?.routes?.[routeKey];
+  if (routeHealth?.state === 'pruned') return false;
+  return isRouteLiveAvailable(route, ctx.catalogSync, ctx.activeOutages, ctx.nowMs);
+}
+
+function isLlmModelLive(
+  model: WiresealModel,
+  ctx: LiveRouteCheckContext,
+  opts?: { readonly zdrOnly?: boolean; readonly restrictProvider?: UpstreamProviderId },
+): boolean {
+  const statusEntry = ctx.statusMap.get(model.id);
+  const healthEntry = ctx.healthSnapshot?.models[model.id];
+  if (isModelHealthPruned(healthEntry)) return false;
+  if (statusEntry?.liveAvailable === false) return false;
+  if (!isModelLiveAvailable(model, ctx.catalogSync, ctx.activeOutages, ctx.nowMs)) {
+    return false;
+  }
+  const zdrOnly = opts?.zdrOnly === true;
+  const restrictProvider = opts?.restrictProvider;
+  return model.routes.some(
+    (r) =>
+      (!zdrOnly || r.privacyPolicy === 'zdr') &&
+      (!restrictProvider || r.provider === restrictProvider) &&
+      isLlmRouteLive(r, healthEntry, ctx),
+  );
+}
+
 function isModelAccessibleForUser(
   model: WiresealModel,
+  principal: AuthenticatedPrincipal,
   connectedProviders: ReadonlySet<UpstreamProviderId>,
   zdrOnly: boolean,
+  ctx: LiveRouteCheckContext,
+  restrictProvider?: UpstreamProviderId,
 ): boolean {
+  if (!isWiresealModelAllowedByPrincipal(principal, model)) {
+    return false;
+  }
+  if (!ctx.includeOffline && !isLlmModelLive(model, ctx, { zdrOnly, restrictProvider })) {
+    return false;
+  }
+  const healthEntry = ctx.healthSnapshot?.models[model.id];
   return model.routes.some((r) => {
+    if (restrictProvider && r.provider !== restrictProvider) return false;
     if (zdrOnly && r.privacyPolicy !== 'zdr') return false;
-    return connectedProviders.has(r.provider);
+    if (!connectedProviders.has(r.provider)) return false;
+    if (!ctx.includeOffline && !isLlmRouteLive(r, healthEntry, ctx)) {
+      return false;
+    }
+    return true;
+  });
+}
+
+function isMediaModelAllowedByPrincipal(
+  principal: AuthenticatedPrincipal,
+  model: WiresealMediaModel,
+): boolean {
+  return isModelAllowedForPrincipal(principal, model.id, {
+    isZdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
+    isFlagship: false,
+    isSubagent: false,
+    category: model.modality,
+  });
+}
+
+function isMediaRouteLive(
+  route: MediaUpstreamRoute,
+  healthEntry: ModelHealthEntry | undefined,
+  ctx: LiveRouteCheckContext,
+): boolean {
+  const routeKey = `${route.provider}:${route.upstreamModelId}`;
+  const routeHealth = healthEntry?.routes?.[routeKey];
+  if (routeHealth?.state === 'pruned') return false;
+  return !isProviderOfflineInCatalogOrOutages(
+    route.provider,
+    ctx.catalogSync,
+    ctx.activeOutages,
+    ctx.nowMs,
+  );
+}
+
+function isMediaModelLive(
+  model: WiresealMediaModel,
+  ctx: LiveRouteCheckContext,
+  opts?: { readonly zdrOnly?: boolean; readonly restrictProvider?: UpstreamProviderId },
+): boolean {
+  const healthEntry = ctx.healthSnapshot?.models[model.id];
+  if (isModelHealthPruned(healthEntry)) return false;
+  const zdrOnly = opts?.zdrOnly === true;
+  const restrictProvider = opts?.restrictProvider;
+  return (
+    model.routes.length > 0 &&
+    model.routes.some(
+      (r) =>
+        (!zdrOnly || r.privacyPolicy === 'zdr') &&
+        (!restrictProvider || r.provider === restrictProvider) &&
+        isMediaRouteLive(r, healthEntry, ctx),
+    )
+  );
+}
+
+function isMediaModelAccessibleForUser(
+  model: WiresealMediaModel,
+  principal: AuthenticatedPrincipal,
+  connectedProviders: ReadonlySet<UpstreamProviderId>,
+  zdrOnly: boolean,
+  ctx: LiveRouteCheckContext,
+  restrictProvider?: UpstreamProviderId,
+): boolean {
+  if (!isMediaModelAllowedByPrincipal(principal, model)) {
+    return false;
+  }
+  const healthEntry = ctx.healthSnapshot?.models[model.id];
+  if (!ctx.includeOffline && isModelHealthPruned(healthEntry)) {
+    return false;
+  }
+  return model.routes.some((r) => {
+    if (restrictProvider && r.provider !== restrictProvider) return false;
+    if (zdrOnly && r.privacyPolicy !== 'zdr') return false;
+    if (!connectedProviders.has(r.provider)) return false;
+    if (!ctx.includeOffline && !isMediaRouteLive(r, healthEntry, ctx)) {
+      return false;
+    }
+    return true;
   });
 }
 
 async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const isAuthAttempt = hasAuthHeader(c.req.raw.headers);
-  const connectedOnly = c.req.query('connected_only')?.toLowerCase() === 'true';
+  const rawConnectedOnly = c.req.query('connected_only')?.trim().toLowerCase();
+  const rawIncludeUnconnected = (
+    c.req.query('include_unconnected')?.trim() || c.req.query('all')?.trim()
+  )?.toLowerCase();
+
+  if (!isAuthAttempt && rawConnectedOnly === 'true') {
+    return c.json(
+      {
+        error: {
+          message:
+            'Missing authentication. Provide Authorization: Bearer wsl_live_... or x-api-key to filter by connected models.',
+          type: 'authentication_error',
+          code: 'missing_api_key',
+        },
+      },
+      401,
+      {
+        'Cache-Control': 'private, no-store',
+        Vary: MODELS_VARY_HEADER,
+      },
+    );
+  }
 
   // Only read public Edge Cache on unauthenticated requests!
   const edgeCache = !isAuthAttempt ? getEdgeCache() : null;
@@ -187,7 +358,11 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   if (edgeCache) {
     const cached = await edgeCache.match(cacheKey);
     if (cached) {
-      return cloneMutableResponse(cached);
+      const mutable = cloneMutableResponse(cached);
+      if (!mutable.headers.has('Vary')) {
+        mutable.headers.set('Vary', MODELS_VARY_HEADER);
+      }
+      return mutable;
     }
   }
 
@@ -204,14 +379,32 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           },
         },
         auth.status,
+        {
+          'Cache-Control': 'private, no-store',
+          Vary: MODELS_VARY_HEADER,
+        },
       );
     }
     principal = auth.principal;
   }
 
+  // Authenticated personal API keys default to usable-only filtering so IDE / agent clients
+  // only see models ready right now via active Free Cloud pools + connected OAuth/BYOK keys.
+  // Playground anonymous tokens cannot use zero-signup cloud pools or vault keys, so they keep
+  // the full catalog unless ?connected_only=true is explicitly requested.
+  const filterToConnected =
+    rawConnectedOnly === 'true'
+      ? true
+      : rawConnectedOnly === 'false'
+        ? false
+        : rawIncludeUnconnected === 'true' || rawIncludeUnconnected === '1'
+          ? false
+          : Boolean(principal && !principal.isPlayground);
+
   const runtime = c.get('runtime');
   const nowMs = runtime.now();
-  const includeByok = c.req.query('include_byok')?.toLowerCase() !== 'false';
+  const rawIncludeByok = c.req.query('include_byok')?.trim().toLowerCase();
+  const explicitExcludeByok = rawIncludeByok === 'false';
   const includeMedia = c.req.query('include_media')?.toLowerCase() === 'true';
   const includeOffline = c.req.query('include_offline')?.toLowerCase() === 'true';
   const modalityFilter = c.req.query('modality')?.trim().toLowerCase() as MediaModality | undefined;
@@ -280,16 +473,25 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     }
   }
 
+  const liveRouteCtx: LiveRouteCheckContext = {
+    statusMap,
+    healthSnapshot,
+    catalogSync,
+    activeOutages,
+    nowMs,
+    includeOffline,
+  };
+
   const sourceModels =
     accessMode === 'free-byok'
       ? ALL_MODELS.filter((m) => m.accessMode === 'free-byok')
-      : accessMode === 'openrouter-free'
+      : accessMode === 'openrouter-free' || explicitExcludeByok
         ? ELITE_MODELS
-        : includeByok || flagshipOnly || featuredOnly || subagentOnly || providerFilter || connectedOnly
-          ? ALL_MODELS
-          : ELITE_MODELS;
+        : ALL_MODELS;
 
-  const modelEntries = sourceModels
+  const liveOpts = { zdrOnly, restrictProvider: providerFilter };
+
+  const allMappedModelEntries = sourceModels
     .filter((model) => {
       if (zdrOnly && !model.routes.some((r) => r.privacyPolicy === 'zdr')) return false;
       if (category && model.category !== category) return false;
@@ -297,25 +499,21 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       if (featuredOnly && !model.isFeaturedTop) return false;
       if (subagentOnly && !model.isSubagent) return false;
       if (providerFilter && !model.routes.some((r) => r.provider === providerFilter)) return false;
-      if (connectedOnly && !isModelAccessibleForUser(model, connectedProviders, zdrOnly)) {
-        return false;
-      }
       return true;
     })
     .map((model) => {
       const statusEntry = statusMap.get(model.id);
       const healthEntry = healthSnapshot?.models[model.id];
-      const healthPruned =
-        healthEntry !== undefined &&
-        (healthEntry.state === 'pruned' ||
-          (healthEntry.totalRoutes > 0 && healthEntry.healthyRoutes === 0));
-      const liveAvailable = healthPruned
-        ? false
-        : statusEntry?.liveAvailable === false
-          ? false
-          : isModelLiveAvailable(model, catalogSync, activeOutages, nowMs);
+      const liveAvailable = isLlmModelLive(model, liveRouteCtx, liveOpts);
       const accessible = principal
-        ? isModelAccessibleForUser(model, connectedProviders, zdrOnly)
+        ? isModelAccessibleForUser(
+            model,
+            principal,
+            connectedProviders,
+            zdrOnly,
+            liveRouteCtx,
+            providerFilter,
+          )
         : false;
       const primaryProvider = model.routes[0]!.provider;
       const freeLimits = PROVIDER_METADATA[primaryProvider].freeLimits;
@@ -353,12 +551,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         },
         routes: model.routes.map((r) => {
           const isZeroSignup = ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider);
-          const routeKey = `${r.provider}:${r.upstreamModelId}`;
-          const routeHealth = healthEntry?.routes?.[routeKey];
-          const routeLiveAvailable =
-            routeHealth?.state === 'pruned'
-              ? false
-              : isRouteLiveAvailable(r, catalogSync, activeOutages, nowMs);
+          const routeLiveAvailable = isLlmRouteLive(r, healthEntry, liveRouteCtx);
           return {
             provider: r.provider,
             zero_kyc: r.zeroKyc,
@@ -397,8 +590,12 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         x_verification: buildVerificationBlock(model, statusEntry),
         x_privacy: buildPrivacyBlock(model),
       };
-    })
-    .filter((entry) => includeOffline || entry.liveAvailable);
+    });
+
+  const liveLlmCount = allMappedModelEntries.filter((entry) => entry.liveAvailable).length;
+  const modelEntries = allMappedModelEntries.filter(
+    (entry) => (includeOffline || entry.liveAvailable) && (!filterToConnected || entry.x_accessible),
+  );
 
   const aliasEntries = SEMANTIC_ALIASES.map((alias) => {
     const target = getModelById(alias.targetModelId);
@@ -433,26 +630,34 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     if (subagentOnly && alias.id !== 'wireseal/subagent' && !target.isSubagent) return null;
     if (providerFilter && !chainModels.some((m) => m.routes.some((r) => r.provider === providerFilter))) return null;
 
-    // Under V3.0 OmniRoute, a semantic alias is accessible if ANY compatible model is accessible
+    const isCompatibleForAlias = (m: WiresealModel): boolean =>
+      alias.id !== 'wireseal/vision' || m.supportsVision;
+
+    // Under V3.0 OmniRoute, a semantic alias routes across all compatible live models in ALL_MODELS
     const aliasAccessible = principal
-      ? ALL_MODELS.some((m) => {
-          if (alias.id === 'wireseal/vision' && !m.supportsVision) return false;
-          return isModelAccessibleForUser(m, connectedProviders, zdrOnly);
-        })
+      ? ALL_MODELS.some(
+          (m) =>
+            isCompatibleForAlias(m) &&
+            isModelAccessibleForUser(
+              m,
+              principal,
+              connectedProviders,
+              zdrOnly,
+              liveRouteCtx,
+              providerFilter,
+            ),
+        )
       : false;
 
-    if (connectedOnly && !aliasAccessible) return null;
+    if (filterToConnected && !aliasAccessible) return null;
 
     const statusEntry = statusMap.get(target.id);
-    const liveAvailable = chainModels.some((m) => {
-      const mStatus = statusMap.get(m.id);
-      const mHealth = healthSnapshot?.models[m.id];
-      const mHealthPruned =
-        mHealth !== undefined &&
-        (mHealth.state === 'pruned' || (mHealth.totalRoutes > 0 && mHealth.healthyRoutes === 0));
-      if (mHealthPruned || mStatus?.liveAvailable === false) return false;
-      return isModelLiveAvailable(m, catalogSync, activeOutages, nowMs);
-    });
+    const chainLiveAvailable = chainModels.some((m) =>
+      isLlmModelLive(m, liveRouteCtx, liveOpts),
+    );
+    const liveAvailable =
+      chainLiveAvailable ||
+      ALL_MODELS.some((m) => isCompatibleForAlias(m) && isLlmModelLive(m, liveRouteCtx, liveOpts));
     if (!includeOffline && !liveAvailable) return null;
     const primaryProvider = target.routes[0]!.provider;
 
@@ -519,23 +724,38 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       );
       if (zdrOnly && !hasZdrStep) return null;
 
-      const comboAccessible = resolvedSteps.some(({ step, model }) =>
-        model.routes.some((r) => {
-          if (effectiveComboZdr && r.privacyPolicy !== 'zdr') return false;
-          if (step.provider && r.provider !== step.provider) return false;
-          return connectedProviders.has(r.provider);
-        }),
-      );
-      if (connectedOnly && !comboAccessible) return null;
+      if (
+        providerFilter &&
+        !resolvedSteps.some(
+          ({ step, model }) =>
+            (!step.provider || step.provider === providerFilter) &&
+            model.routes.some((r) => r.provider === providerFilter),
+        )
+      ) {
+        return null;
+      }
 
-      const comboLiveAvailable = resolvedSteps.some(({ model }) => {
-        const entry = statusMap.get(model.id);
-        const mHealth = healthSnapshot?.models[model.id];
-        const mHealthPruned =
-          mHealth !== undefined &&
-          (mHealth.state === 'pruned' || (mHealth.totalRoutes > 0 && mHealth.healthyRoutes === 0));
-        if (mHealthPruned || entry?.liveAvailable === false) return false;
-        return isModelLiveAvailable(model, catalogSync, activeOutages, nowMs);
+      const comboAccessible = principal
+        ? resolvedSteps.some(({ step, model }) => {
+            if (providerFilter && step.provider && step.provider !== providerFilter) return false;
+            return isModelAccessibleForUser(
+              model,
+              principal,
+              connectedProviders,
+              effectiveComboZdr,
+              liveRouteCtx,
+              step.provider ?? providerFilter,
+            );
+          })
+        : false;
+      if (filterToConnected && !comboAccessible) return null;
+
+      const comboLiveAvailable = resolvedSteps.some(({ step, model }) => {
+        if (providerFilter && step.provider && step.provider !== providerFilter) return false;
+        return isLlmModelLive(model, liveRouteCtx, {
+          zdrOnly: effectiveComboZdr,
+          restrictProvider: step.provider ?? providerFilter,
+        });
       });
       if (!includeOffline && !comboLiveAvailable) return null;
 
@@ -596,7 +816,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
 
-  const mediaEntries =
+  const allMappedMediaEntries =
     includeMedia || modalityFilter || tabGroupFilter
       ? MEDIA_MODELS.filter((m) => {
           if (modalityFilter && m.modality !== modalityFilter) return false;
@@ -605,86 +825,128 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           if (flagshipOnly && !m.isFlagship) return false;
           if (providerFilter && !m.routes.some((r) => r.provider === providerFilter)) return false;
           return true;
+        }).map((m) => {
+          const healthEntry = healthSnapshot?.models[m.id];
+          const liveAvailable = isMediaModelLive(m, liveRouteCtx, liveOpts);
+          const accessible = principal
+            ? isMediaModelAccessibleForUser(
+                m,
+                principal,
+                connectedProviders,
+                zdrOnly,
+                liveRouteCtx,
+                providerFilter,
+              )
+            : false;
+          return {
+            id: m.id,
+            object: 'model' as const,
+            created: CATALOG_CREATED_EPOCH,
+            owned_by: m.family,
+            name: m.name,
+            best_for: m.bestFor,
+            modality: m.modality,
+            tab_group: m.tabGroup,
+            endpoint: m.endpoint,
+            power_score: m.powerScore,
+            spec_label: m.specLabel,
+            speed_label: m.speedLabel,
+            access_mode: m.accessMode,
+            released_at: m.releasedAt,
+            license: m.license,
+            is_media: true,
+            is_alias: false,
+            is_flagship: Boolean(m.isFlagship),
+            is_subagent: Boolean(m.isSubagent),
+            liveAvailable,
+            live_available: liveAvailable,
+            x_live_available: liveAvailable,
+            x_accessible: accessible,
+            description: m.description,
+            routes: m.routes.map((r) => ({
+              provider: r.provider,
+              zero_kyc: r.zeroKyc,
+              requires_user_credential: r.requiresUserCredential,
+              privacy_policy: r.privacyPolicy,
+              compliance_gate: r.complianceGate ?? null,
+              priority: r.priority,
+              live_available: isMediaRouteLive(r, healthEntry, liveRouteCtx),
+            })),
+          };
         })
-          .map((m) => {
-            const liveAvailable =
-              m.routes.length > 0 &&
-              m.routes.some(
-                (r) =>
-                  !isProviderOfflineInCatalogOrOutages(
-                    r.provider,
-                    catalogSync,
-                    activeOutages,
-                    nowMs,
-                  ),
-              );
-            return {
-              id: m.id,
-              object: 'model' as const,
-              created: CATALOG_CREATED_EPOCH,
-              owned_by: m.family,
-              name: m.name,
-              best_for: m.bestFor,
-              modality: m.modality,
-              tab_group: m.tabGroup,
-              endpoint: m.endpoint,
-              power_score: m.powerScore,
-              spec_label: m.specLabel,
-              speed_label: m.speedLabel,
-              access_mode: m.accessMode,
-              released_at: m.releasedAt,
-              license: m.license,
-              is_media: true,
-              is_alias: false,
-              is_flagship: Boolean(m.isFlagship),
-              is_subagent: Boolean(m.isSubagent),
-              liveAvailable,
-              live_available: liveAvailable,
-              x_live_available: liveAvailable,
-              description: m.description,
-              routes: m.routes.map((r) => ({
-                provider: r.provider,
-                zero_kyc: r.zeroKyc,
-                requires_user_credential: r.requiresUserCredential,
-                privacy_policy: r.privacyPolicy,
-                compliance_gate: r.complianceGate ?? null,
-                priority: r.priority,
-                live_available: !isProviderOfflineInCatalogOrOutages(
-                  r.provider,
-                  catalogSync,
-                  activeOutages,
-                  nowMs,
-                ),
-              })),
-            };
-          })
-          .filter((entry) => includeOffline || entry.liveAvailable)
       : [];
+
+  const liveMediaCount = allMappedMediaEntries.filter((entry) => entry.liveAvailable).length;
+  const mediaEntries = allMappedMediaEntries.filter(
+    (entry) => (includeOffline || entry.liveAvailable) && (!filterToConnected || entry.x_accessible),
+  );
 
   const mediaAliasEntries =
     includeMedia || modalityFilter || tabGroupFilter
-      ? MEDIA_SEMANTIC_ALIASES.filter((a) => {
-          if (modalityFilter && a.modality !== modalityFilter) return false;
-          if (tabGroupFilter) {
-            const target = getMediaModelById(a.targetModelId);
-            if (!target || target.tabGroup !== tabGroupFilter) return false;
+      ? MEDIA_SEMANTIC_ALIASES.map((a) => {
+          if (modalityFilter && a.modality !== modalityFilter) return null;
+          const target = getMediaModelById(a.targetModelId);
+          if (tabGroupFilter && (!target || target.tabGroup !== tabGroupFilter)) return null;
+
+          const chainModels: WiresealMediaModel[] = [
+            a.targetModelId,
+            ...a.fallbackModelIds,
+          ]
+            .map((id) => getMediaModelById(id))
+            .filter((m): m is WiresealMediaModel => Boolean(m));
+
+          if (zdrOnly && !chainModels.some((m) => m.routes.some((r) => r.privacyPolicy === 'zdr'))) {
+            return null;
           }
-          return true;
-        }).map((a) => ({
-          id: a.id,
-          object: 'model' as const,
-          created: CATALOG_CREATED_EPOCH,
-          owned_by: 'wireseal',
-          name: a.id,
-          modality: a.modality,
-          endpoint: a.endpoint,
-          target_model_id: a.targetModelId,
-          fallback_model_ids: a.fallbackModelIds,
-          is_media: true,
-          is_alias: true,
-          description: a.description,
-        }))
+          if (
+            providerFilter &&
+            !chainModels.some((m) => m.routes.some((r) => r.provider === providerFilter))
+          ) {
+            return null;
+          }
+
+          const aliasAccessible = principal
+            ? chainModels.some((m) =>
+                isMediaModelAccessibleForUser(
+                  m,
+                  principal,
+                  connectedProviders,
+                  zdrOnly,
+                  liveRouteCtx,
+                  providerFilter,
+                ),
+              )
+            : false;
+          if (filterToConnected && !aliasAccessible) return null;
+
+          const aliasLiveAvailable = chainModels.some((m) =>
+            isMediaModelLive(m, liveRouteCtx, liveOpts),
+          );
+          if (!includeOffline && !aliasLiveAvailable) return null;
+
+          return {
+            id: a.id,
+            object: 'model' as const,
+            created: CATALOG_CREATED_EPOCH,
+            owned_by: 'wireseal',
+            name: a.id,
+            modality: a.modality,
+            endpoint: a.endpoint,
+            target_model_id: a.targetModelId,
+            fallback_model_ids: a.fallbackModelIds,
+            is_media: true,
+            is_alias: true,
+            liveAvailable: aliasLiveAvailable,
+            live_available: aliasLiveAvailable,
+            x_live_available: aliasLiveAvailable,
+            x_accessible: aliasAccessible,
+            description: a.description,
+          };
+        }).filter((item): item is NonNullable<typeof item> => item !== null)
       : [];
+
+  const totalLiveModels =
+    modalityFilter || tabGroupFilter ? liveMediaCount : liveLlmCount + liveMediaCount;
 
   const responseData =
     modalityFilter || tabGroupFilter
@@ -713,6 +975,8 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const response = new Response(
     JSON.stringify({
       object: 'list',
+      catalog_filter: filterToConnected ? 'usable_only' : 'all',
+      total_live_models: totalLiveModels,
       ...(principal ? { authenticated_user: principal.userId, connected_providers: Array.from(connectedProviders) } : {}),
       openrouter_sync: {
         source: catalogSync.openrouter.source,
@@ -728,6 +992,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': principal ? 'private, no-store' : MODELS_CACHE_CONTROL,
+        Vary: MODELS_VARY_HEADER,
       },
     },
   );

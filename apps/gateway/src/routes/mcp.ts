@@ -23,7 +23,10 @@ import {
   verifyReceipt,
   WIRESEAL_HEADERS,
   type ModelCategory,
+  type ModelHealthEntry,
   type UpstreamProviderId,
+  type UpstreamRoute,
+  type WiresealModel,
 } from '@wireseal/shared';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
@@ -64,6 +67,9 @@ import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
   fetchLiveMultiProviderCatalogSync,
   isModelLiveAvailable,
+  isRouteLiveAvailable,
+  readActiveProviderOutages,
+  readModelHealthSnapshot,
 } from '../lib/catalog-sync.js';
 import { loadUserRoutingPresets } from '../lib/combos.js';
 import {
@@ -174,7 +180,8 @@ const ToolsCallParamsSchema = z.object({
 const ListLiveModelsArgsSchema = z.object({
   category: z.enum(['reasoning', 'coding', 'vision', 'fast']).optional(),
   zdr_only: z.boolean().optional().default(false),
-  connected_only: z.boolean().optional().default(false),
+  connected_only: z.boolean().optional(),
+  include_unconnected: z.boolean().optional(),
 });
 
 const VerifyReceiptArgsSchema = z.object({
@@ -240,7 +247,7 @@ export const MCP_TOOL_DEFINITIONS = [
   {
     name: 'wireseal_list_live_models',
     description:
-      'List live Wireseal free models, semantic aliases (including wireseal/auto-code), live availability, quantization, p50 TTFT, and p50 tokens/sec.',
+      'List live Wireseal free models, semantic aliases (including wireseal/auto-code), live availability, quantization, p50 TTFT, and p50 tokens/sec. Authenticated callers default to usable-only models ready right now with active Free Cloud pools + connected provider keys (pass include_unconnected: true to list the full live catalog).',
     annotations: {
       title: 'List Live Verified Models',
       readOnlyHint: true,
@@ -260,9 +267,15 @@ export const MCP_TOOL_DEFINITIONS = [
           type: 'boolean',
           description: 'When true, only return Zero-Data-Retention (ZDR) models.',
         },
+        include_unconnected: {
+          type: 'boolean',
+          description:
+            'When true (authenticated callers), return the full live catalog including models that require connecting additional free provider keys. Defaults to false (usable-only) when authenticated.',
+        },
         connected_only: {
           type: 'boolean',
-          description: 'When true (requires auth), only return models accessible via your connected provider keys.',
+          description:
+            'Legacy filter flag: defaults to true for authenticated callers (set false or pass include_unconnected=true to list all live models). Requires auth when set to true.',
         },
       },
       additionalProperties: false,
@@ -764,7 +777,7 @@ async function handleListLiveModelsTool(
       );
     }
     principal = auth.principal;
-  } else if (!principal && args.connected_only) {
+  } else if (!principal && args.connected_only === true) {
     return mcpUnauthorizedError(
       c,
       id,
@@ -775,36 +788,47 @@ async function handleListLiveModelsTool(
   }
 
   const effectiveZdrOnly = args.zdr_only || principal?.zdrOnly === true;
+  const filterToConnected =
+    args.connected_only === true
+      ? true
+      : args.connected_only === false
+        ? false
+        : args.include_unconnected === true
+          ? false
+          : Boolean(principal && !principal.isPlayground);
 
-  const [statusMap, catalogSync, userCredsMap, userCombos] = await Promise.all([
-    loadUnifiedModelStatusMap(c.env, nowMs),
-    fetchLiveMultiProviderCatalogSync({
-      env: c.env,
-      fetchImpl: runtime.fetchImpl,
-      nowMs,
-      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
-    }),
-    principal
-      ? resolveAllUserProviderCredentials({
-          principal,
-          env: c.env,
-          nowMs,
-          fetchImpl: runtime.fetchImpl,
-          onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
-          runtimeResolver: runtime.resolveProviderCredential,
-          runtimeListResolver: runtime.resolveUserCredentials,
-        })
-      : Promise.resolve(new Map<UpstreamProviderId, unknown[]>()),
-    principal && !principal.isPlayground
-      ? loadUserRoutingPresets({
-          userId: principal.userId,
-          env: c.env,
-          nowMs,
-          onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
-          runtimeResolver: runtime.resolveUserCombos,
-        })
-      : Promise.resolve([]),
-  ]);
+  const [statusMap, catalogSync, activeOutages, healthSnapshot, userCredsMap, userCombos] =
+    await Promise.all([
+      loadUnifiedModelStatusMap(c.env, nowMs),
+      fetchLiveMultiProviderCatalogSync({
+        env: c.env,
+        fetchImpl: runtime.fetchImpl,
+        nowMs,
+        onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+      }),
+      readActiveProviderOutages(c.env, nowMs),
+      readModelHealthSnapshot(c.env, nowMs),
+      principal
+        ? resolveAllUserProviderCredentials({
+            principal,
+            env: c.env,
+            nowMs,
+            fetchImpl: runtime.fetchImpl,
+            onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+            runtimeResolver: runtime.resolveProviderCredential,
+            runtimeListResolver: runtime.resolveUserCredentials,
+          })
+        : Promise.resolve(new Map<UpstreamProviderId, unknown[]>()),
+      principal && !principal.isPlayground
+        ? loadUserRoutingPresets({
+            userId: principal.userId,
+            env: c.env,
+            nowMs,
+            onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+            runtimeResolver: runtime.resolveUserCombos,
+          })
+        : Promise.resolve([]),
+    ]);
 
   const connectedProviders = new Set<UpstreamProviderId>();
   for (const [provider, creds] of userCredsMap.entries()) {
@@ -813,55 +837,126 @@ async function handleListLiveModelsTool(
     }
   }
 
-  const models = ALL_MODELS.filter((model) => {
+  const isHealthPruned = (healthEntry: ModelHealthEntry | undefined): boolean =>
+    healthEntry !== undefined &&
+    (healthEntry.state === 'pruned' ||
+      (healthEntry.totalRoutes > 0 && healthEntry.healthyRoutes === 0));
+
+  const isRouteHealthyAndLive = (
+    route: UpstreamRoute,
+    healthEntry: ModelHealthEntry | undefined,
+  ): boolean => {
+    const routeKey = `${route.provider}:${route.upstreamModelId}`;
+    if (healthEntry?.routes?.[routeKey]?.state === 'pruned') return false;
+    return isRouteLiveAvailable(route, catalogSync, activeOutages, nowMs);
+  };
+
+  const isModelHealthyAndLive = (
+    model: WiresealModel,
+    zdrOnlyFlag = false,
+    restrictProvider?: UpstreamProviderId,
+  ): boolean => {
+    const entry = statusMap.get(model.id);
+    const healthEntry = healthSnapshot?.models[model.id];
+    if (isHealthPruned(healthEntry)) return false;
+    if (entry?.liveAvailable === false) return false;
+    if (!isModelLiveAvailable(model, catalogSync, activeOutages, nowMs)) return false;
+    return model.routes.some(
+      (r) =>
+        (!zdrOnlyFlag || r.privacyPolicy === 'zdr') &&
+        (!restrictProvider || r.provider === restrictProvider) &&
+        isRouteHealthyAndLive(r, healthEntry),
+    );
+  };
+
+  const isModelUsableForCaller = (
+    model: WiresealModel,
+    zdrOnlyFlag: boolean,
+    restrictProvider?: UpstreamProviderId,
+  ): boolean => {
+    if (!principal) return false;
+    if (!isWiresealModelAllowedByPrincipal(principal, model)) return false;
+    if (!isModelHealthyAndLive(model, zdrOnlyFlag, restrictProvider)) return false;
+    const healthEntry = healthSnapshot?.models[model.id];
+    return model.routes.some((r) => {
+      if (restrictProvider && r.provider !== restrictProvider) return false;
+      if (zdrOnlyFlag && r.privacyPolicy !== 'zdr') return false;
+      if (!connectedProviders.has(r.provider)) return false;
+      return isRouteHealthyAndLive(r, healthEntry);
+    });
+  };
+
+  const liveModelsBeforeConnectedFilter = ALL_MODELS.filter((model) => {
     if (args.category && model.category !== (args.category as ModelCategory)) return false;
     if (effectiveZdrOnly && !model.routes.some((r) => r.privacyPolicy === 'zdr')) return false;
-    if (args.connected_only) {
-      const accessible = model.routes.some(
-        (r) => (!effectiveZdrOnly || r.privacyPolicy === 'zdr') && connectedProviders.has(r.provider),
-      );
-      if (!accessible) return false;
-    }
-    return true;
-  }).map((model) => {
-    const entry = statusMap.get(model.id);
-    const liveAvailable =
-      entry?.liveAvailable === false ? false : isModelLiveAvailable(model, catalogSync);
-    const p50TtftMs =
-      entry?.v3Record?.passive.p50TtftMs ?? entry?.legacySnapshot?.medianTtftMs ?? null;
-    const p50TokPerSec =
-      entry?.v3Record?.passive.p50TokPerSec ?? entry?.legacySnapshot?.medianTokensPerSec ?? null;
-    const quantization = entry?.v3Record?.quantization ?? catalogSync.quantization[model.id] ?? null;
-
-    return {
-      id: model.id,
-      name: model.name,
-      category: model.category,
-      liveAvailable,
-      zdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
-      contextLength: model.contextLength,
-      supportsTools: model.supportsTools,
-      supportsVision: model.supportsVision,
-      p50TtftMs,
-      p50TokPerSec,
-      typicalTokPerSec: model.typicalTokPerSec,
-      quantization,
-      providers: model.routes.map((r) => r.provider),
-      ...(principal
-        ? {
-            accessible: model.routes.some(
-              (r) =>
-                (!effectiveZdrOnly || r.privacyPolicy === 'zdr') &&
-                connectedProviders.has(r.provider),
-            ),
-          }
-        : {}),
-    };
+    return isModelHealthyAndLive(model, effectiveZdrOnly);
   });
+
+  const totalLiveModels = liveModelsBeforeConnectedFilter.length;
+
+  const models = liveModelsBeforeConnectedFilter
+    .filter((model) => {
+      if (filterToConnected && !isModelUsableForCaller(model, effectiveZdrOnly)) {
+        return false;
+      }
+      return true;
+    })
+    .map((model) => {
+      const entry = statusMap.get(model.id);
+      const liveAvailable = true;
+      const p50TtftMs =
+        entry?.v3Record?.passive.p50TtftMs ?? entry?.legacySnapshot?.medianTtftMs ?? null;
+      const p50TokPerSec =
+        entry?.v3Record?.passive.p50TokPerSec ?? entry?.legacySnapshot?.medianTokensPerSec ?? null;
+      const quantization =
+        entry?.v3Record?.quantization ?? catalogSync.quantization[model.id] ?? null;
+
+      return {
+        id: model.id,
+        name: model.name,
+        category: model.category,
+        liveAvailable,
+        zdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
+        contextLength: model.contextLength,
+        supportsTools: model.supportsTools,
+        supportsVision: model.supportsVision,
+        p50TtftMs,
+        p50TokPerSec,
+        typicalTokPerSec: model.typicalTokPerSec,
+        quantization,
+        providers: model.routes.map((r) => r.provider),
+        ...(principal
+          ? {
+              accessible: isModelUsableForCaller(model, effectiveZdrOnly),
+            }
+          : {}),
+      };
+    });
 
   const aliases = SEMANTIC_ALIASES.filter((alias) => {
     if (args.category && alias.category && alias.category !== args.category) return false;
-    return true;
+    const target = getModelById(alias.targetModelId);
+    if (!target) return false;
+    const chainModels: WiresealModel[] = [
+      target,
+      ...alias.fallbackModelIds
+        .map((mid) => getModelById(mid))
+        .filter((m): m is WiresealModel => Boolean(m)),
+    ];
+    if (effectiveZdrOnly && !chainModels.some((m) => m.routes.some((r) => r.privacyPolicy === 'zdr'))) {
+      return false;
+    }
+    const isCompatibleForAlias = (m: WiresealModel): boolean =>
+      alias.id !== 'wireseal/vision' || m.supportsVision;
+    if (filterToConnected) {
+      return ALL_MODELS.some(
+        (m) => isCompatibleForAlias(m) && isModelUsableForCaller(m, effectiveZdrOnly),
+      );
+    }
+    return (
+      chainModels.some((m) => isModelHealthyAndLive(m, effectiveZdrOnly)) ||
+      ALL_MODELS.some((m) => isCompatibleForAlias(m) && isModelHealthyAndLive(m, effectiveZdrOnly))
+    );
   }).map((alias) => ({
     id: alias.id,
     targetModelId: alias.targetModelId,
@@ -869,24 +964,63 @@ async function handleListLiveModelsTool(
     description: alias.description,
   }));
 
-  const combos = userCombos.map((preset) => ({
-    id: `${COMBO_MODEL_PREFIX}${preset.slug}`,
-    slug: preset.slug,
-    name: preset.name,
-    zdrOnly: preset.zdrOnly,
-    steps: preset.steps,
-  }));
+  const combos = userCombos
+    .filter((preset) => {
+      const effectiveComboZdr = effectiveZdrOnly || preset.zdrOnly;
+      const resolvedSteps = preset.steps
+        .map((step) => ({ step, model: getModelById(step.modelId) }))
+        .filter((item): item is { step: (typeof preset.steps)[number]; model: WiresealModel } =>
+          Boolean(item.model),
+        );
+      if (resolvedSteps.length === 0) return false;
+      if (
+        effectiveZdrOnly &&
+        !resolvedSteps.some(({ step, model }) =>
+          model.routes.some(
+            (r) => r.privacyPolicy === 'zdr' && (!step.provider || r.provider === step.provider),
+          ),
+        )
+      ) {
+        return false;
+      }
+      if (filterToConnected) {
+        return resolvedSteps.some(({ step, model }) =>
+          isModelUsableForCaller(model, effectiveComboZdr, step.provider),
+        );
+      }
+      return resolvedSteps.some(({ step, model }) =>
+        isModelHealthyAndLive(model, effectiveComboZdr, step.provider),
+      );
+    })
+    .map((preset) => ({
+      id: `${COMBO_MODEL_PREFIX}${preset.slug}`,
+      slug: preset.slug,
+      name: preset.name,
+      zdrOnly: preset.zdrOnly,
+      steps: preset.steps,
+    }));
 
   return jsonRpcResult(
     id,
     mcpToolPayload({
       generatedAt: new Date(nowMs).toISOString(),
+      catalogFilter: filterToConnected ? 'usable_only' : 'all',
+      totalLiveModels,
+      ...(principal ? { connectedProviders: Array.from(connectedProviders) } : {}),
       filters: {
         category: args.category ?? null,
         zdr_only: effectiveZdrOnly,
-        connected_only: args.connected_only,
+        connected_only: filterToConnected,
+        include_unconnected: !filterToConnected,
       },
       modelCount: models.length,
+      ...(models.length === 0
+        ? {
+            hint: filterToConnected
+              ? 'No live models are currently accessible with your active providers. Connect a free provider at https://wireseal.dev/keys or pass include_unconnected: true to browse the full live catalog.'
+              : 'No live models matched the requested filters. Try relaxing category/zdr_only filters or connect a free provider at https://wireseal.dev/keys.',
+          }
+        : {}),
       models,
       aliases,
       ...(combos.length > 0 ? { combos } : {}),

@@ -660,10 +660,10 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. Authenticated GET /v1/models (full list with x_accessible & x_quantization annotations)
+    // 1. Authenticated GET /v1/models?include_unconnected=true (full list with x_accessible & x_quantization annotations)
     const ctx1 = createMockExecutionContext();
     const allRes = await app.request(
-      'http://api.wireseal.dev/v1/models',
+      'http://api.wireseal.dev/v1/models?include_unconnected=true',
       { headers: { Authorization: `Bearer ${rawKey}` } },
       env,
       ctx1.executionCtx,
@@ -676,6 +676,8 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     expect(await kv.get(KV_CATALOG_LIVE_KEY, 'json')).toBeTruthy();
 
     const allJson = (await allRes.json()) as {
+      catalog_filter: string;
+      total_live_models: number;
       connected_providers: string[];
       data: Array<{
         id: string;
@@ -691,6 +693,8 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
         x_quantization: { fp8PlusPct: number; fourBitPct: number; endpointCount: number } | null;
       }>;
     };
+    expect(allJson.catalog_filter).toBe('all');
+    expect(allJson.total_live_models).toBeGreaterThan(1);
     expect(allJson.connected_providers).toEqual(['groq']);
 
     const groqModel = allJson.data.find((m) => m.id === 'qwen/qwen3.8-27b');
@@ -709,7 +713,27 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
       endpointCount: 2,
     });
 
-    // 2. Authenticated GET /v1/models?connected_only=true returns ONLY Groq-accessible models + accessible aliases!
+    // 2. Bare authenticated GET /v1/models defaults to usable-only (matching ?connected_only=true)
+    const defaultAuthRes = await app.request(
+      'http://api.wireseal.dev/v1/models',
+      { headers: { Authorization: `Bearer ${rawKey}` } },
+      env,
+    );
+    expect(defaultAuthRes.status).toBe(200);
+    expect(defaultAuthRes.headers.get('cache-control')).toBe('private, no-store');
+    const defaultAuthJson = (await defaultAuthRes.json()) as {
+      catalog_filter: string;
+      total_live_models: number;
+      data: Array<{ id: string; is_alias: boolean; x_accessible: boolean }>;
+    };
+    expect(defaultAuthJson.catalog_filter).toBe('usable_only');
+    expect(defaultAuthJson.total_live_models).toBe(allJson.total_live_models);
+    expect(defaultAuthJson.data.every((m) => m.x_accessible === true)).toBe(true);
+    expect(
+      defaultAuthJson.data.filter((m) => !m.is_alias).map((m) => m.id).sort(),
+    ).toEqual(['qwen/qwen3.8-27b']);
+
+    // 2b. Authenticated GET /v1/models?connected_only=true returns ONLY Groq-accessible models + accessible aliases!
     const connRes = await app.request(
       'http://api.wireseal.dev/v1/models?connected_only=true',
       { headers: { Authorization: `Bearer ${rawKey}` } },
@@ -717,8 +741,10 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     );
     expect(connRes.status).toBe(200);
     const connJson = (await connRes.json()) as {
+      catalog_filter: string;
       data: Array<{ id: string; is_alias: boolean; x_accessible: boolean }>;
     };
+    expect(connJson.catalog_filter).toBe('usable_only');
     expect(connJson.data.every((m) => m.x_accessible === true)).toBe(true);
     const nonAliasIds = connJson.data.filter((m) => !m.is_alias).map((m) => m.id).sort();
     expect(nonAliasIds).toEqual(['qwen/qwen3.8-27b']);

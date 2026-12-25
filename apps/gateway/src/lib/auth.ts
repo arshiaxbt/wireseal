@@ -1621,6 +1621,7 @@ export async function resolveAllUserProviderCredentials(options: {
   };
 
   // 1. Stateless RAM-only X-Provider-Key header (highest precedence, never persisted)
+  let statelessResolved = false;
   if (principal.statelessProviderKey) {
     const targetProvider =
       principal.preferredProvider ??
@@ -1639,6 +1640,7 @@ export async function resolveAllUserProviderCredentials(options: {
         apiKey: principal.statelessProviderKey,
         quotaSource,
       });
+      statelessResolved = true;
     }
   }
 
@@ -1890,15 +1892,21 @@ export async function resolveAllUserProviderCredentials(options: {
   // 5. Default-On Zero-Signup Remote Cloud Pools (`aihorde`, `blockrun`, `kilo-gateway`):
   //    Enabled automatically on standard authenticated requests unless:
   //    - `principal.isPlayground` is true
-  //    - `principal.statelessProviderKey` is set (caller explicitly supplied stateless X-Provider-Key)
+  //    - `principal.statelessProviderKey` was resolved to a provider (or `defaultStatelessProvider`
+  //      was explicitly supplied), preserving strict stateless BYOK isolation; if an opaque
+  //      stateless key cannot be resolved on a catalog lookup (`!statelessResolved &&
+  //      defaultStatelessProvider === undefined`), do not wipe out enabled zero-signup cloud pools
   //    - `skipVaultLookup` is true (stateless X-Provider-Key already satisfies pinned request)
   //    - an explicit `runtimeListResolver` / `runtimeResolver` test override is forcing a closed vault
   //    - provider is disabled in `prefs:pools:v1:${userId}` or `ignoredProviders`
   //    - user already has an authenticated OAuth / BYOK / stateless credential for that provider
   const hasExplicitTestResolverOverride = Boolean(runtimeListResolver || runtimeResolver);
+  const suppressZeroSignupForStateless =
+    Boolean(principal.statelessProviderKey) &&
+    (statelessResolved || defaultStatelessProvider !== undefined);
   if (
     !principal.isPlayground &&
-    !principal.statelessProviderKey &&
+    !suppressZeroSignupForStateless &&
     !skipVaultLookup &&
     !hasExplicitTestResolverOverride
   ) {

@@ -230,7 +230,11 @@ export default function FreeAiApiPillarPage() {
               <span className="font-mono text-[11px] font-medium text-foreground">cURL</span>
               <CopyButton value={CURL_QUICKSTART} label="Copy" copiedLabel="Copied" />
             </div>
-            <pre className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground">
+            <pre
+              tabIndex={0}
+              aria-label="Quickstart code snippet"
+              className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground"
+            >
               <code dir="ltr">{CURL_QUICKSTART}</code>
             </pre>
           </div>
@@ -242,7 +246,11 @@ export default function FreeAiApiPillarPage() {
               </span>
               <CopyButton value={SDK_QUICKSTART} label="Copy" copiedLabel="Copied" />
             </div>
-            <pre className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground">
+            <pre
+              tabIndex={0}
+              aria-label="Quickstart code snippet"
+              className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground"
+            >
               <code dir="ltr">{SDK_QUICKSTART}</code>
             </pre>
           </div>

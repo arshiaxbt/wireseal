@@ -141,7 +141,11 @@ export default function DevelopersPage() {
             <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
               cURL (-i headers &amp; 429 debug)
             </div>
-            <pre className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground">
+            <pre
+              tabIndex={0}
+              aria-label="cURL quickstart code"
+              className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
+            >
 {`curl -i https://api.wireseal.dev/v1/chat/completions \\
   -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
   -H "Content-Type: application/json" \\
@@ -156,7 +160,11 @@ export default function DevelopersPage() {
             <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
               TypeScript (@wireseal/sdk)
             </div>
-            <pre className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground">
+            <pre
+              tabIndex={0}
+              aria-label="cURL quickstart code"
+              className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
+            >
 {`import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({
@@ -174,7 +182,11 @@ console.log(data.choices[0]?.message.content, meta.receiptId);`}
             <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
               Python (wireseal SDK)
             </div>
-            <pre className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground">
+            <pre
+              tabIndex={0}
+              aria-label="cURL quickstart code"
+              className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
+            >
 {`import os
 from wireseal import Wireseal
 
@@ -212,7 +224,11 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`}
             <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
               cURL — OCR (/samples/invoice-sample.png)
             </div>
-            <pre className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground">
+            <pre
+              tabIndex={0}
+              aria-label="cURL quickstart code"
+              className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
+            >
 {`curl -i https://api.wireseal.dev/v1/ocr \\
   -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
   -H "Content-Type: application/json" \\
@@ -227,7 +243,11 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`}
             <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
               cURL — Whisper STT (/samples/speech-sample.wav)
             </div>
-            <pre className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground">
+            <pre
+              tabIndex={0}
+              aria-label="cURL quickstart code"
+              className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
+            >
 {`curl -sL https://wireseal.dev/samples/speech-sample.wav -o speech-sample.wav && \\
 curl -i https://api.wireseal.dev/v1/audio/transcriptions \\
   -H "Authorization: Bearer wsl_live_YOUR_KEY" \\

@@ -4152,6 +4152,8 @@ export function KeysConsole({
                           </div>
                           <pre
                             dir="ltr"
+                            tabIndex={0}
+                            aria-label="Stateless cURL example"
                             className="overflow-x-auto rounded-lg border border-border bg-inset p-4 font-mono text-xs text-foreground"
                           >{`curl ${baseEndpoint}/chat/completions \\
   -H "Authorization: Bearer ${revealedKey || 'wsl_live_YOUR_KEY'}" \\

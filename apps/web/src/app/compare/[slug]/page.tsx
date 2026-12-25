@@ -330,7 +330,11 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
               </span>
               <CopyButton value={page.migrationBeforeCode} label="Copy" copiedLabel="Copied" />
             </div>
-            <pre className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-muted-foreground">
+            <pre
+              tabIndex={0}
+              aria-label={`${page.migrationBeforeLabel} code snippet`}
+              className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-muted-foreground"
+            >
               <code dir="ltr">{page.migrationBeforeCode}</code>
             </pre>
           </div>
@@ -342,7 +346,11 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
               </span>
               <CopyButton value={page.migrationAfterCode} label="Copy" copiedLabel="Copied" />
             </div>
-            <pre className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-foreground">
+            <pre
+              tabIndex={0}
+              aria-label={`${page.migrationAfterLabel} code snippet`}
+              className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-foreground"
+            >
               <code dir="ltr">{page.migrationAfterCode}</code>
             </pre>
           </div>

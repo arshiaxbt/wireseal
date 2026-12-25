@@ -136,7 +136,7 @@ export default function PricingPage() {
           </p>
           <ul className="space-y-1.5 text-xs text-secondary-foreground">
             <li>• <strong className="text-foreground">0% BYOK markup</strong> (as of Dec 2026)</li>
-            <li>• <strong className="text-foreground">{TOTAL_MODELS}</strong> models ({ALL_MODELS.length} LLMs + {MEDIA_MODELS.length} Multimodal &amp; {DECISION_MODELS.length} Decision)</li>
+            <li>• <strong className="text-foreground">{TOTAL_MODELS}</strong> models ({ALL_MODELS.length} LLMs + {MEDIA_MODELS.length - DECISION_MODELS.length} Multimodal + {DECISION_MODELS.length} Decision)</li>
             <li>• <strong className="text-foreground">{PROVIDER_COUNT}</strong> recurring zero-card providers</li>
             <li>• Up to <strong className="text-foreground">25</strong> scoped <code className="font-mono">wsl_live_</code> keys (1–120 RPM)</li>
             <li>• Up to <strong className="text-foreground">{MAX_USER_ROUTING_PRESETS}</strong> custom combos ({MAX_COMBO_STEPS} steps each)</li>

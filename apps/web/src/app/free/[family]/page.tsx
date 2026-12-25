@@ -736,7 +736,11 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
                 </span>
                 <CopyButton value={block.code} label="Copy" copiedLabel="Copied" />
               </div>
-              <pre className="flex-1 overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground">
+              <pre
+                tabIndex={0}
+                aria-label={`${block.title} code snippet`}
+                className="flex-1 overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground"
+              >
                 <code dir="ltr">{block.code}</code>
               </pre>
             </div>

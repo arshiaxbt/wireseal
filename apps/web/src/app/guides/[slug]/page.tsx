@@ -196,7 +196,11 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
                     </span>
                     <CopyButton value={step.code} label="Copy" copiedLabel="Copied" />
                   </div>
-                  <pre className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground">
+                  <pre
+                    tabIndex={0}
+                    aria-label={`${step.codeTitle ?? `Step ${step.stepNumber}`} code snippet`}
+                    className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground"
+                  >
                     <code dir="ltr">{step.code}</code>
                   </pre>
                 </div>
@@ -215,7 +219,11 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
                         </span>
                         <CopyButton value={block.code} label="Copy" copiedLabel="Copied" />
                       </div>
-                      <pre className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground">
+                      <pre
+                        tabIndex={0}
+                        aria-label={`${block.title} code snippet`}
+                        className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground"
+                      >
                         <code dir="ltr">{block.code}</code>
                       </pre>
                     </div>

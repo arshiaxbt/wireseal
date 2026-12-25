@@ -691,7 +691,7 @@ export function ModelDetailSnippets({
           </div>
         )}
 
-        <div className="overflow-x-auto p-4">
+        <div tabIndex={0} aria-label={`${effectiveModelId} code snippet`} className="overflow-x-auto p-4">
           <pre
             key={`${resolvedTab}:${effectiveModelId}`}
             dir="ltr"

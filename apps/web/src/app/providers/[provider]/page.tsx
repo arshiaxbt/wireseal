@@ -529,6 +529,8 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
             </div>
             <pre
               dir="ltr"
+              tabIndex={0}
+              aria-label={`${provider.shortName} code snippet`}
               className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-secondary-foreground"
             >
               <code>{snippets.curlSnippet}</code>
@@ -547,6 +549,8 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
             </div>
             <pre
               dir="ltr"
+              tabIndex={0}
+              aria-label={`${provider.shortName} code snippet`}
               className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-secondary-foreground"
             >
               <code>{snippets.sdkSnippet}</code>

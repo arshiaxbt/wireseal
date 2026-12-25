@@ -251,10 +251,10 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://console.groq.com/keys',
     keyPrefixHint: 'gsk_...',
     freeLimits:
-      '10 RPM / 100 RPD / 8,000 TPM / 200,000 TPD per chat model + 2h/day Whisper STT & Orpheus TTS (zero card)',
+      '10 RPM / 100 RPD / 8,000 TPM / 200,000 TPD on single live chat model (qwen/qwen3.8-27b) + 2h/day Whisper STT & Orpheus TTS separately (zero card)',
     resetSchedule: 'Rolling 24h',
-    estimatedDailyRequests: 400,
-    estimatedDailyTokens: 800_000,
+    estimatedDailyRequests: 100,
+    estimatedDailyTokens: 200_000,
     resetScheduleType: 'rolling-rpm',
     tokenExpiryDays: null,
     privacyPolicy: 'zdr',

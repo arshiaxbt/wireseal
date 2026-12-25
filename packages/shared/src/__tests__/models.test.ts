@@ -1195,6 +1195,10 @@ describe('V4.2 100% $0.00 Recurring Zero-Card 51-Model 2026 LLM Catalog, 48-Mode
     expect(HEADER_WIRESEAL_FAILOVER_REASON).toBe('X-Wireseal-Failover-Reason');
 
     expect(PROVIDER_METADATA.openrouter.estimatedDailyRequests).toBe(50);
+    expect(PROVIDER_METADATA.groq.estimatedDailyRequests).toBe(100);
+    expect(PROVIDER_METADATA.groq.estimatedDailyTokens).toBe(200_000);
+    expect(PROVIDER_METADATA.groq.freeLimits).toContain('qwen/qwen3.8-27b');
+    expect(PROVIDER_METADATA.groq.freeLimits).toContain('Whisper STT & Orpheus TTS separately');
     expect(PROVIDER_METADATA.openrouter.resetScheduleType).toBe('utc-midnight');
     expect(PROVIDER_METADATA['google-ai-studio'].resetScheduleType).toBe('pacific-midnight');
     expect(PROVIDER_METADATA.vaaya.estimatedDailyTokens).toBe(200_000);

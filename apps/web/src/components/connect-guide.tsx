@@ -46,6 +46,7 @@ import { useI18n } from '@/lib/i18n/context';
 import type { Locale } from '@/lib/i18n';
 import { CopyButton } from './copy-button';
 import { HighlightedCode } from './code-highlight';
+import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { ClientIcon, type ClientIconKey } from './client-icons';
 import { McpConnectShowcase } from './mcp-connect-showcase';
 import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
@@ -2254,69 +2255,72 @@ export function ConnectGuide() {
 
   return (
     <div className="mx-auto w-full max-w-[1360px] space-y-7 px-5 py-6 pb-16 sm:px-8 lg:px-10">
-      {/* Crisp Borderless Header */}
-      <header className="flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 space-y-1">
-          <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[28px]">
-            {t.connect.title}
-          </h1>
-          <p className="text-xs text-muted-foreground">
-            {t.connect.subtitlePrefix}{' '}
-            <span dir="ltr" className="inline-block font-mono font-medium text-foreground">
-              {selectedEntry?.model.name ??
-                selectedMediaModel?.name ??
-                selectedCombo?.name ??
-                selectedAlias?.id ??
-                selectedMediaAlias?.id ??
-                effectiveModelId}
-            </span>
-            {selectedMediaModel && (
-              <span
-                dir="ltr"
-                className="ms-2 inline-block rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-verified"
-              >
-                POST {selectedMediaModel.endpoint}
+      {/* Signature OpticalSilkCanvas Precision Strip Hero (matches /models & /keys) */}
+      <header className="relative overflow-hidden rounded-2xl border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+        <OpticalSilkCanvas seed={3.1} className="absolute inset-0 block h-full w-full" />
+        <div className="relative z-10 flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-5">
+          <div className="min-w-0 space-y-1">
+            <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[26px]">
+              {t.connect.title}
+            </h1>
+            <p className="text-xs text-muted-foreground">
+              {t.connect.subtitlePrefix}{' '}
+              <span dir="ltr" className="inline-block font-mono font-medium text-foreground">
+                {selectedEntry?.model.name ??
+                  selectedMediaModel?.name ??
+                  selectedCombo?.name ??
+                  selectedAlias?.id ??
+                  selectedMediaAlias?.id ??
+                  effectiveModelId}
               </span>
-            )}
-          </p>
-        </div>
-
-        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-          <div
-            dir="ltr"
-            className="inline-flex h-9 max-w-full items-center gap-2 rounded-full border border-border-strong bg-inset py-0.5 ps-3 pe-1.5"
-          >
-            <span className="hidden shrink-0 whitespace-nowrap font-mono text-[10.5px] text-muted-foreground sm:inline">
-              {copy.baseUrlLabel}:
-            </span>
-            <code className="truncate font-mono text-[11px] font-medium text-foreground">
-              {apiBase}/v1
-            </code>
-            <CopyButton
-              value={`${apiBase}/v1`}
-              label={t.common.copy}
-              copiedLabel={t.common.copied}
-              ariaLabel="Copy Base URL"
-              className="h-6 rounded-full border-border/80 bg-surface px-2 text-[10.5px]"
-            />
+              {selectedMediaModel && (
+                <span
+                  dir="ltr"
+                  className="ms-2 inline-block rounded border border-border bg-background/55 px-1.5 py-0.5 font-mono text-[10.5px] text-verified backdrop-blur-md"
+                >
+                  POST {selectedMediaModel.endpoint}
+                </span>
+              )}
+            </p>
           </div>
 
-          {!lastMintedKey && (
-            <button
-              type="button"
-              onClick={() =>
-                openKeyModal(
-                  selectedEntry?.model.id ??
-                    selectedMediaModel?.id ??
-                    selectedAlias?.targetModelId,
-                )
-              }
-              className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+            <div
+              dir="ltr"
+              className="inline-flex h-9 max-w-full items-center gap-2 rounded-full border border-border-strong bg-background/55 py-0.5 ps-3 pe-1.5 backdrop-blur-md"
             >
-              <KeyRound className="size-3.5" aria-hidden="true" />
-              <span>{t.common.getFreeKey}</span>
-            </button>
-          )}
+              <span className="hidden shrink-0 whitespace-nowrap font-mono text-[10.5px] text-muted-foreground sm:inline">
+                {copy.baseUrlLabel}:
+              </span>
+              <code className="truncate font-mono text-[11px] font-medium text-foreground">
+                {apiBase}/v1
+              </code>
+              <CopyButton
+                value={`${apiBase}/v1`}
+                label={t.common.copy}
+                copiedLabel={t.common.copied}
+                ariaLabel="Copy Base URL"
+                className="h-6 rounded-full border-border/80 bg-surface px-2 text-[10.5px]"
+              />
+            </div>
+
+            {!lastMintedKey && (
+              <button
+                type="button"
+                onClick={() =>
+                  openKeyModal(
+                    selectedEntry?.model.id ??
+                      selectedMediaModel?.id ??
+                      selectedAlias?.targetModelId,
+                  )
+                }
+                className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+              >
+                <KeyRound className="size-3.5" aria-hidden="true" />
+                <span>{t.common.getFreeKey}</span>
+              </button>
+            )}
+          </div>
         </div>
       </header>
 

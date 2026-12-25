@@ -45,6 +45,7 @@ import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { useDirectory } from './directory-provider';
 import { WiresealLogo } from './wireseal-logo';
+import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { HighlightedCode } from './code-highlight';
 import { AnimatedNumber } from './animated-number';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
@@ -2628,74 +2629,77 @@ export function BeamSplitModels() {
   return (
     <>
       <div className="mx-auto w-full max-w-[1360px] px-4 py-6 pb-6 sm:px-8 lg:px-10">
-        {/* Band 1: Slim Borderless Header + Inline Search & Primary CTA */}
-        <header
+        {/* Band 1: Signature OpticalSilkCanvas Hero Strip + Inline Search & Primary CTA */}
+        <section
           aria-label="Wireseal catalog overview"
-          className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+          className="relative mb-5 overflow-hidden rounded-2xl border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
         >
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[26px]">
-              {t.home.title}
-            </h1>
-            <span
-              data-hero-model-count="true"
-              className="inline-flex items-baseline gap-1 font-mono text-xs text-muted-foreground tabular-nums"
-            >
-              <AnimatedNumber
-                value={heroModelCount}
-                className="font-medium text-secondary-foreground tabular-nums"
-              />
-              <span>{heroModelCount === 1 ? ui.modelSingular : ui.modelPlural}</span>
-            </span>
-            {liveError && (
-              <button
-                type="button"
-                onClick={retryLiveFeed}
-                disabled={isLiveLoading}
-                className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-degraded underline underline-offset-4 hover:text-foreground"
+          <OpticalSilkCanvas seed={1.2} className="absolute inset-0 block h-full w-full" />
+          <div className="relative z-10 flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:px-6 sm:py-5">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[26px]">
+                {t.home.title}
+              </h1>
+              <span
+                data-hero-model-count="true"
+                className="inline-flex items-baseline gap-1 font-mono text-xs text-muted-foreground tabular-nums"
               >
-                <RefreshCw className={cn('size-3', isLiveLoading && 'animate-spin')} />
-                <span>{ui.retryFeedBtn}</span>
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 sm:flex-nowrap">
-            <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-border bg-surface/60 px-3.5 transition-colors focus-within:border-border-strong sm:w-64 sm:flex-initial">
-              <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label={t.home.searchPlaceholder}
-                placeholder={t.home.searchPlaceholder}
-                className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-              />
-              {searchQuery ? (
+                <AnimatedNumber
+                  value={heroModelCount}
+                  className="font-medium text-secondary-foreground tabular-nums"
+                />
+                <span>{heroModelCount === 1 ? ui.modelSingular : ui.modelPlural}</span>
+              </span>
+              {liveError && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear search"
-                  className="cursor-pointer text-muted-foreground hover:text-foreground"
+                  onClick={retryLiveFeed}
+                  disabled={isLiveLoading}
+                  className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-degraded underline underline-offset-4 hover:text-foreground"
                 >
-                  <X className="size-3.5" />
+                  <RefreshCw className={cn('size-3', isLiveLoading && 'animate-spin')} />
+                  <span>{ui.retryFeedBtn}</span>
                 </button>
-              ) : (
-                <span aria-hidden="true" className="font-mono text-[11px] text-muted-foreground/65">
-                  /
-                </span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => openKeyModal()}
-              className="cta-glint inline-flex h-9 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-            >
-              {t.common.getFreeKey}
-            </button>
+
+            <div className="flex flex-wrap items-center gap-2.5 sm:flex-nowrap">
+              <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-border-strong bg-background/55 px-3.5 backdrop-blur-md transition-colors focus-within:border-foreground/45 sm:w-64 sm:flex-initial">
+                <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  aria-label={t.home.searchPlaceholder}
+                  placeholder={t.home.searchPlaceholder}
+                  className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="cursor-pointer text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                ) : (
+                  <span aria-hidden="true" className="font-mono text-[11px] text-muted-foreground/65">
+                    /
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => openKeyModal()}
+                className="cta-glint inline-flex h-9 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+              >
+                {t.common.getFreeKey}
+              </button>
+            </div>
           </div>
-        </header>
+        </section>
 
         {/* Band 2: Single Unified Control Bar (Category Tabs + Compact Filters) */}
         <div className="mb-4 space-y-2.5">

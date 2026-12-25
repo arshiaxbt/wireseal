@@ -15,7 +15,7 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
     expect(modelsSrc).not.toContain('data-model-quota-state');
     expect(modelsSrc).not.toContain('data-unlocked-indicator');
     expect(modelsSrc).not.toContain('t.chat.quotaNeedsSetup');
-    expect(modelsSrc).not.toContain('OpticalSilkCanvas');
+    expect(modelsSrc).toContain('OpticalSilkCanvas');
     // RTL logical utilities fixed
     expect(modelsSrc).toContain('rtl:bg-gradient-to-r');
     expect(modelsSrc).toContain('lg:border-s');
@@ -35,6 +35,8 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
 
     expect(composerSrc).not.toContain('/imagine <prompt>');
     expect(composerSrc).toContain('role="alert"');
+    expect(composerSrc).toContain('Math.max(36, el.scrollHeight)');
+    expect(composerSrc).toContain('py-[7px] text-sm leading-[22px]');
 
     expect(turnSrc).not.toContain('showStarLink');
     expect(turnSrc).not.toContain('t.chat.starCta');
@@ -47,7 +49,7 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
     const usageSrc = readWeb('src/components/usage-dashboard.tsx');
 
     expect(keysSrc).not.toContain('UnlockedModelsInspector');
-    expect(keysSrc).not.toContain('OpticalSilkCanvas');
+    expect(keysSrc).toContain('OpticalSilkCanvas');
     expect(keysSrc).not.toContain('pingReceiptNote');
     expect(keysSrc).not.toContain("byokMode");
     expect(keysSrc).toContain('dir="ltr"');
@@ -86,7 +88,7 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
     const connectSrc = readWeb('src/components/connect-guide.tsx');
     const mcpSrc = readWeb('src/components/mcp-connect-showcase.tsx');
 
-    expect(connectSrc).not.toContain('OpticalSilkCanvas');
+    expect(connectSrc).toContain('OpticalSilkCanvas');
     expect(connectSrc).not.toContain('0 deps · Apache-2.0');
     expect(connectSrc).not.toContain("transformOrigin: 'top left'");
     expect(connectSrc).toContain('start-0');

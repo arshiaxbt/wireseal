@@ -56,6 +56,7 @@ import type { CredentialBalancesPayload } from '@/app/api/credentials/balances/r
 import { useWireseal } from './app-providers';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { CopyButton } from './copy-button';
+import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { PoolResetHud } from './pool-reset-hud';
 import {
   invalidateAccountQuotas,
@@ -1908,71 +1909,74 @@ export function KeysConsole({
 
   return (
     <div className="mx-auto w-full max-w-[1360px] space-y-7 px-5 py-6 pb-16 sm:px-8 lg:px-10">
-      {/* Slim Hairline Hero Header */}
-      <header
+      {/* Signature Compact OpticalSilkCanvas Hero Strip */}
+      <section
         aria-label={t.keys.title}
-        className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-5"
+        className="relative overflow-hidden rounded-2xl border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-          <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[26px]">
-            {t.keys.title}
-          </h1>
-
-          <button
-            type="button"
-            onClick={handleCopyBaseUrl}
-            aria-label={`${baseEndpoint} — ${ui.copyBaseUrl}`}
-            title={ui.copyBaseUrl}
-            className={cn(
-              'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border bg-surface px-2.5 py-1 font-mono text-[11px] transition-colors instrument-press',
-              baseUrlCopied
-                ? 'border-verified-border text-verified'
-                : 'border-border-strong text-secondary-foreground hover:border-foreground/35 hover:text-foreground',
-            )}
-          >
-            <span dir="ltr" className="truncate">
-              {baseEndpoint}
-            </span>
-            {baseUrlCopied ? (
-              <Check className="size-3 shrink-0 text-verified" aria-hidden="true" />
-            ) : (
-              <Copy className="size-3 shrink-0 opacity-70" aria-hidden="true" />
-            )}
-          </button>
-        </div>
-
-        {isAuthenticated && (
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-              <span dir="ltr" className="max-w-[220px] truncate font-mono">
-                {identities && !identities.isSyntheticEmail && identities.email
-                  ? identities.email
-                  : (session?.user?.email ?? 'local-preview@wireseal.dev')}
-              </span>
-              <span aria-hidden="true" className="opacity-45">
-                ·
-              </span>
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                className="inline-flex cursor-pointer items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
-              >
-                <LogOut className="size-3" aria-hidden="true" />
-                <span>{t.keys.signOut}</span>
-              </button>
-            </div>
+        <OpticalSilkCanvas seed={2.4} className="absolute inset-0 block h-full w-full" />
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-6 sm:py-5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+            <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[26px]">
+              {t.keys.title}
+            </h1>
 
             <button
               type="button"
-              onClick={handleHeroNewKeyClick}
-              className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+              onClick={handleCopyBaseUrl}
+              aria-label={`${baseEndpoint} — ${ui.copyBaseUrl}`}
+              title={ui.copyBaseUrl}
+              className={cn(
+                'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border bg-background/50 px-2.5 py-1 font-mono text-[11px] backdrop-blur-md transition-colors instrument-press',
+                baseUrlCopied
+                  ? 'border-verified-border text-verified'
+                  : 'border-border-strong text-secondary-foreground hover:border-foreground/35 hover:text-foreground',
+              )}
             >
-              <Plus className="size-3.5" aria-hidden="true" />
-              <span>{ui.newApiKey}</span>
+              <span dir="ltr" className="truncate">
+                {baseEndpoint}
+              </span>
+              {baseUrlCopied ? (
+                <Check className="size-3 shrink-0 text-verified" aria-hidden="true" />
+              ) : (
+                <Copy className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+              )}
             </button>
           </div>
-        )}
-      </header>
+
+          {isAuthenticated && (
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                <span dir="ltr" className="max-w-[220px] truncate font-mono">
+                  {identities && !identities.isSyntheticEmail && identities.email
+                    ? identities.email
+                    : (session?.user?.email ?? 'local-preview@wireseal.dev')}
+                </span>
+                <span aria-hidden="true" className="opacity-45">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex cursor-pointer items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
+                >
+                  <LogOut className="size-3" aria-hidden="true" />
+                  <span>{t.keys.signOut}</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleHeroNewKeyClick}
+                className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                <span>{ui.newApiKey}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
 
       {/* OAuth & Policy Notices (All 6 OAuth Providers Handled Cleanly) */}
       <AnimatePresence initial={false}>

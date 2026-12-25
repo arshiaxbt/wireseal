@@ -241,12 +241,12 @@ export function ChatComposer({
     };
   }, [optionsOpen]);
 
-  // Auto-resize textarea cleanly up to 200px
+  // Auto-resize textarea cleanly from exact 36px single-line height up to 200px
   React.useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(200, Math.max(44, el.scrollHeight))}px`;
+    el.style.height = `${Math.min(200, Math.max(36, el.scrollHeight))}px`;
   }, [value]);
 
   const imageErrorMessage = IMAGE_ATTACH_ERROR_COPY[locale];
@@ -473,7 +473,7 @@ export function ChatComposer({
               aria-label={t.chat.attachImage}
               title={t.chat.attachImage}
               disabled={isStreaming}
-              className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-40 instrument-press"
+              className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-40 instrument-press"
             >
               <ImagePlus className="size-4" aria-hidden="true" />
             </button>
@@ -486,7 +486,7 @@ export function ChatComposer({
               aria-label={WEB_SEARCH_LABEL[locale]}
               title={WEB_SEARCH_LABEL[locale]}
               className={cn(
-                'inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors instrument-press',
+                'inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors instrument-press',
                 modifiers.online
                   ? 'bg-verified-bg text-verified'
                   : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
@@ -505,7 +505,7 @@ export function ChatComposer({
                 title={OPTIONS_BUTTON_LABEL[locale]}
                 onClick={() => setOptionsOpen((prev) => !prev)}
                 className={cn(
-                  'relative inline-flex h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl px-1.5 transition-colors instrument-press',
+                  'relative inline-flex h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl px-2 transition-colors instrument-press',
                   optionsOpen || activeModifierCount > 0
                     ? 'bg-verified-bg/60 text-verified'
                     : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
@@ -575,7 +575,7 @@ export function ChatComposer({
             onKeyDown={handleKeyDown}
             aria-label={t.chat.composerPlaceholder}
             placeholder={t.chat.composerPlaceholder}
-            className="max-h-[200px] min-h-[36px] flex-1 resize-none bg-transparent py-1.5 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
+            className="max-h-[200px] min-h-[36px] flex-1 resize-none bg-transparent py-[7px] text-sm leading-[22px] text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
 
           {isStreaming ? (

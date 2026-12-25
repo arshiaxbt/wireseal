@@ -280,11 +280,11 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
       {/* Breadcrumb & Updated Stamp */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5 text-xs">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
-          <Link href="/" className="transition-colors hover:text-foreground">
+          <Link prefetch={false} href="/" className="transition-colors hover:text-foreground">
             Home
           </Link>
           <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
-          <Link href="/free-ai-api" className="transition-colors hover:text-foreground">
+          <Link prefetch={false} href="/free-ai-api" className="transition-colors hover:text-foreground">
             Free AI APIs
           </Link>
           <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
@@ -311,21 +311,21 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Link
+            <Link prefetch={false}
               href="/keys"
               className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
             >
               <KeyRound className="size-3.5" aria-hidden="true" />
               <span>Get Free Key</span>
             </Link>
-            <Link
+            <Link prefetch={false}
               href="/observatory"
               className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >
               <span>Observatory</span>
               <ArrowUpRight className="size-3.5" aria-hidden="true" />
             </Link>
-            <Link
+            <Link prefetch={false}
               href="/models"
               className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >
@@ -380,7 +380,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
                 : `${hub.familyLabel} Models — Currently Offline (0/${staticFamilyModels.length} live)`}
             </span>
           </h2>
-          <Link
+          <Link prefetch={false}
             href="/models"
             className="inline-flex items-center gap-1 text-xs font-medium text-verified hover:underline"
           >
@@ -410,16 +410,16 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
                   .
                 </p>
                 <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <Link href="/status" className="font-medium text-foreground underline underline-offset-2">
+                  <Link prefetch={false} href="/status" className="font-medium text-foreground underline underline-offset-2">
                     Check Live Status
                   </Link>
-                  <Link href="/free/deepseek-api" className="font-medium text-verified hover:underline">
+                  <Link prefetch={false} href="/free/deepseek-api" className="font-medium text-verified hover:underline">
                     Switch to Free DeepSeek API →
                   </Link>
-                  <Link href="/free/qwen-api" className="font-medium text-verified hover:underline">
+                  <Link prefetch={false} href="/free/qwen-api" className="font-medium text-verified hover:underline">
                     Free Qwen API →
                   </Link>
-                  <Link href="/free/glm-api" className="font-medium text-verified hover:underline">
+                  <Link prefetch={false} href="/free/glm-api" className="font-medium text-verified hover:underline">
                     Free GLM API →
                   </Link>
                 </div>
@@ -584,7 +584,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
                 silent model substitution.
               </p>
             </div>
-            <Link
+            <Link prefetch={false}
               href="/observatory"
               className="inline-flex items-center gap-1 text-xs font-medium text-verified hover:underline"
             >
@@ -710,7 +710,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
             <Terminal className="size-4 text-verified" aria-hidden="true" />
             <span>SDK &amp; cURL Quickstart</span>
           </h2>
-          <Link
+          <Link prefetch={false}
             href="/connect"
             className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
           >
@@ -778,13 +778,13 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
             More Free Model-Family Hubs
           </h2>
           <div className="flex flex-wrap items-center gap-4 text-xs">
-            <Link href="/keys" className="font-medium text-verified hover:underline">
+            <Link prefetch={false} href="/keys" className="font-medium text-verified hover:underline">
               Mint Free Key (/keys)
             </Link>
-            <Link href="/compare" className="text-muted-foreground hover:text-foreground">
+            <Link prefetch={false} href="/compare" className="text-muted-foreground hover:text-foreground">
               Compare Gateways
             </Link>
-            <Link href="/guides" className="text-muted-foreground hover:text-foreground">
+            <Link prefetch={false} href="/guides" className="text-muted-foreground hover:text-foreground">
               Setup Guides
             </Link>
           </div>
@@ -792,7 +792,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
 
         <div className="grid grid-cols-1 gap-px border-y border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
           {siblingHubs.map((sib) => (
-            <Link
+            <Link prefetch={false}
               key={sib.family}
               href={`/free/${sib.family}`}
               className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"

@@ -338,11 +338,11 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
           aria-label="Breadcrumb"
           className="flex flex-wrap items-center gap-1.5 text-muted-foreground"
         >
-          <Link href="/" className="transition-colors duration-150 hover:text-foreground">
+          <Link prefetch={false} href="/" className="transition-colors duration-150 hover:text-foreground">
             Home
           </Link>
           <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
-          <Link href="/providers" className="transition-colors duration-150 hover:text-foreground">
+          <Link prefetch={false} href="/providers" className="transition-colors duration-150 hover:text-foreground">
             Providers
           </Link>
           <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
@@ -351,7 +351,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
           </span>
         </nav>
 
-        <Link
+        <Link prefetch={false}
           href="/providers"
           className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors duration-150 hover:text-foreground"
         >
@@ -405,7 +405,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                 <span>1-Click OAuth</span>
               </a>
             ) : (
-              <Link
+              <Link prefetch={false}
                 href={`/keys?provider=${encodedProviderId}`}
                 className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
               >
@@ -479,7 +479,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
                   wireseal/never-stop
                 </code>{' '}
                 or inspect{' '}
-                <Link href="/status" className="font-medium text-foreground underline underline-offset-2">
+                <Link prefetch={false} href="/status" className="font-medium text-foreground underline underline-offset-2">
                   Live Status
                 </Link>{' '}
                 for active alternatives.
@@ -571,7 +571,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
               headers and supports deterministic cross-provider failover.
             </p>
           </div>
-          <Link
+          <Link prefetch={false}
             href="/models"
             className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
@@ -844,7 +844,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
               daily free quota.
             </p>
           </div>
-          <Link
+          <Link prefetch={false}
             href="/providers"
             className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
           >

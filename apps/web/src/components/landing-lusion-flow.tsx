@@ -1954,7 +1954,13 @@ export function LandingLusionFlow() {
               className="grid grid-cols-2 gap-8 text-xs sm:grid-cols-4"
             >
               <div className="space-y-2.5">
-                <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                <h3
+                  className={
+                    locale === 'en'
+                      ? 'font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground'
+                      : 'text-[11px] font-semibold tracking-normal text-muted-foreground'
+                  }
+                >
                   {footerCopy.colPlatform}
                 </h3>
                 <ul className="space-y-1 text-secondary-foreground">
@@ -1967,7 +1973,13 @@ export function LandingLusionFlow() {
               </div>
 
               <div className="space-y-2.5">
-                <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                <h3
+                  className={
+                    locale === 'en'
+                      ? 'font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground'
+                      : 'text-[11px] font-semibold tracking-normal text-muted-foreground'
+                  }
+                >
                   {footerCopy.colFlagship}
                 </h3>
                 <ul className="space-y-1 text-secondary-foreground">
@@ -1982,7 +1994,13 @@ export function LandingLusionFlow() {
               </div>
 
               <div className="space-y-2.5">
-                <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                <h3
+                  className={
+                    locale === 'en'
+                      ? 'font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground'
+                      : 'text-[11px] font-semibold tracking-normal text-muted-foreground'
+                  }
+                >
                   {footerCopy.colGuides}
                 </h3>
                 <ul className="space-y-1 text-secondary-foreground">
@@ -1997,7 +2015,13 @@ export function LandingLusionFlow() {
               </div>
 
               <div className="space-y-2.5">
-                <h3 className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                <h3
+                  className={
+                    locale === 'en'
+                      ? 'font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground'
+                      : 'text-[11px] font-semibold tracking-normal text-muted-foreground'
+                  }
+                >
                   {footerCopy.colResources}
                 </h3>
                 <ul className="space-y-1 text-secondary-foreground">

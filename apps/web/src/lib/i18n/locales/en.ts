@@ -360,7 +360,7 @@ export const en: Messages = {
     pasteKey: 'Paste key',
     providerKeyWarning:
       'Use a Wireseal wsl_live_ key here (save upstream provider keys in /keys).',
-    composerPlaceholder: 'Message any verified model, paste an image, or type /imagine <prompt>...',
+    composerPlaceholder: 'Message Wireseal...',
     send: 'Send',
     stop: 'Stop',
     attachImage: 'Attach image',

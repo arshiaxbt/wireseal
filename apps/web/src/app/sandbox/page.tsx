@@ -61,10 +61,48 @@ export default function SandboxPage() {
       <section className="space-y-3">
         <h2 className="text-sm font-semibold text-foreground">Sandbox Endpoints</h2>
         <div
-          tabIndex={0}
           role="region"
           aria-label="Wireseal sandbox endpoints"
-          className="overflow-x-auto border-y border-border"
+          className="divide-y divide-border/70 border-y border-border sm:hidden"
+        >
+          {[
+            {
+              protocol: 'OpenAI Chat Completions',
+              url: 'POST https://sandbox.wireseal.dev/v1/chat/completions',
+              auth: 'Bearer wsl_test_sandbox',
+            },
+            {
+              protocol: 'Anthropic Messages',
+              url: 'POST https://sandbox.wireseal.dev/v1/messages',
+              auth: 'x-api-key: wsl_test_sandbox',
+            },
+            {
+              protocol: 'OpenAI Responses',
+              url: 'POST https://sandbox.wireseal.dev/v1/responses',
+              auth: 'Bearer wsl_test_sandbox',
+            },
+            {
+              protocol: 'Sandbox Model Catalog',
+              url: 'GET https://sandbox.wireseal.dev/v1/models',
+              auth: 'None (public)',
+            },
+          ].map((row) => (
+            <div key={row.protocol} className="space-y-1 py-3 text-xs">
+              <div className="font-medium text-foreground">{row.protocol}</div>
+              <div dir="ltr" className="break-all font-mono text-[11px] text-verified">
+                {row.url}
+              </div>
+              <div dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
+                {row.auth}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Wireseal sandbox endpoints table"
+          className="hidden overflow-x-auto border-y border-border sm:block"
         >
           <table className="w-full min-w-[620px] border-collapse text-start text-xs">
             <thead>

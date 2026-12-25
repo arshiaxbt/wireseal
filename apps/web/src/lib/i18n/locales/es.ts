@@ -359,7 +359,7 @@ export const es: Messages = {
     pasteKey: 'Pegar clave',
     providerKeyWarning:
       'Usa aquí una clave Wireseal wsl_live_ (guarda las claves de proveedores en /keys).',
-    composerPlaceholder: 'Escribe un mensaje, pega una imagen o usa /imagine <prompt>...',
+    composerPlaceholder: 'Escribe un mensaje...',
     send: 'Enviar',
     stop: 'Detener',
     attachImage: 'Adjuntar imagen',

@@ -345,7 +345,7 @@ export const zh: Messages = {
     pasteKey: '粘贴密钥',
     providerKeyWarning:
       '此处请使用 Wireseal 的 wsl_live_ 密钥（上游供应商密钥请在 /keys 保存）。',
-    composerPlaceholder: '输入消息、粘贴图片，或输入 /imagine <提示词> 生成图像...',
+    composerPlaceholder: '向 Wireseal 发送消息...',
     send: '发送',
     stop: '停止',
     attachImage: '上传图片',

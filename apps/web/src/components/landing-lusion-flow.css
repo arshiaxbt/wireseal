@@ -171,6 +171,13 @@ html[lang="fa"] .lusion-root {
   transition: background-color 180ms var(--lusion-ease-out), border-color 180ms var(--lusion-ease-out);
 }
 
+.lusion-topbar[data-scrolled="true"]::before {
+  background: rgba(var(--lusion-bg-rgb), 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--lusion-hairline);
+}
+
 .lusion-topbar[data-over-overview="true"]::before {
   background: rgba(var(--lusion-bg-rgb), 0.94);
   backdrop-filter: blur(14px);
@@ -729,11 +736,13 @@ html[lang="fa"] .lusion-emerald-dot {
   }
 
   .lusion-chapter--portal {
-    min-height: min(84svh, 680px);
-    padding: 64px 20px 24px;
+    min-height: auto;
+    justify-content: center;
+    padding: 88px 20px 56px;
   }
 
   .lusion-chapter--portal .lusion-chapter-inner {
+    margin: 0;
     padding: 20px 16px;
   }
 

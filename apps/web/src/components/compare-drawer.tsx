@@ -649,7 +649,12 @@ function ParetoScatterPlot({
     if (liveModels.length === 0) {
       return { points: [] as ScatterPoint[], paretoPath: '', xTicks: [], yTicks: [] };
     }
-    const speeds = liveModels.map((m) => Math.max(20, m.model.typicalTokPerSec));
+    const resolveSpeed = (entry: EnrichedModelEntry) =>
+      Math.max(
+        20,
+        Math.round(entry.passive.p50TokPerSec ?? entry.model.typicalTokPerSec),
+      );
+    const speeds = liveModels.map(resolveSpeed);
     const minSpeed = Math.min(30, ...speeds);
     const maxSpeed = Math.max(550, ...speeds);
     const logMin = Math.log10(minSpeed);
@@ -667,7 +672,7 @@ function ParetoScatterPlot({
       padT + (1 - (intel - minIntel) / (maxIntel - minIntel)) * plotH;
 
     const pts: ScatterPoint[] = liveModels.map((entry) => {
-      const speed = entry.model.typicalTokPerSec;
+      const speed = resolveSpeed(entry);
       const intelligence = Number(
         ((entry.model.scores.reasoning + entry.model.scores.coding) / 2).toFixed(1),
       );
@@ -701,7 +706,9 @@ function ParetoScatterPlot({
             .join(' ')
         : '';
 
-    const xTickValues = [40, 100, 200, 400, 800].filter((v) => v >= minSpeed && v <= maxSpeed * 1.05);
+    const xTickValues = [40, 100, 200, 400, 800, 1500].filter(
+      (v) => v >= minSpeed && v <= maxSpeed * 1.05,
+    );
     const yTickValues = [75, 85, 95, 100].filter((v) => v >= minIntel && v <= maxIntel);
 
     return {

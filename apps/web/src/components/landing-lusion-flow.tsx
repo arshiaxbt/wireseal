@@ -1497,7 +1497,9 @@ export function LandingLusionFlow() {
       const rect = ov.getBoundingClientRect();
       cachedFooterTop = rect.top;
       const overFooter = rect.top <= 96;
+      const scrolled = window.scrollY > 32;
       topbarRef.current?.setAttribute('data-over-overview', overFooter ? 'true' : 'false');
+      topbarRef.current?.setAttribute('data-scrolled', scrolled ? 'true' : 'false');
       chapterRailRef.current?.setAttribute(
         'data-hidden',
         rect.top <= window.innerHeight * 0.55 ? 'true' : 'false',
@@ -1757,7 +1759,7 @@ export function LandingLusionFlow() {
       </div>
 
       {/* Minimal Floating Top Bar */}
-      <header ref={topbarRef} className="lusion-topbar" data-over-overview="false">
+      <header ref={topbarRef} className="lusion-topbar" data-over-overview="false" data-scrolled="false">
         <a
           className="lusion-brand"
           href="#chapter-1"
@@ -2008,7 +2010,7 @@ export function LandingLusionFlow() {
           aria-label="Wireseal Directory"
           className="pointer-events-auto relative z-20 w-full border-t border-border bg-background"
         >
-          <div className="mx-auto w-full max-w-[1160px] px-6 py-12 pt-20 sm:px-10">
+          <div className="mx-auto w-full max-w-[1160px] px-6 py-8 sm:px-10 sm:py-12 sm:pt-20">
             <footer
               aria-label="Wireseal links"
               className="grid grid-cols-2 gap-8 text-xs sm:grid-cols-4"

@@ -115,8 +115,11 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
 
   it('prevents landing fast-scroll canvas freeze and keeps chat popover labels human-readable', () => {
     const landingSrc = readWeb('src/components/landing-lusion-flow.tsx');
+    const landingCss = readWeb('src/components/landing-lusion-flow.css');
+    const compareSrc = readWeb('src/components/compare-drawer.tsx');
     const composerSrc = readWeb('src/components/chat/chat-composer.tsx');
     const chatSrc = readWeb('src/components/chat-workspace.tsx');
+    const enLocale = readWeb('src/lib/i18n/locales/en.ts');
 
     // Footer intersection must never freeze the canvas unless truly full-viewport
     expect(landingSrc).not.toContain('entry.intersectionRatio > 0.75');
@@ -124,10 +127,16 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
     expect(landingSrc).toContain('stillCatchingUp');
     expect(landingSrc).toContain('computeMorphWeights(scrollProgress, chapterCenters)');
     expect(landingSrc).toContain('cachedFooterTop');
+    expect(landingSrc).toContain("setAttribute('data-scrolled'");
+    expect(landingCss).toContain('.lusion-topbar[data-scrolled="true"]::before');
 
-    // Chat options popover shows localized human labels alongside modifier tags
+    // CompareDrawer scatter plot matches live p50TokPerSec shown on cards
+    expect(compareSrc).toContain('entry.passive.p50TokPerSec ?? entry.model.typicalTokPerSec');
+
+    // Chat options popover shows localized human labels alongside modifier tags, and placeholder fits 1 line on mobile
     expect(composerSrc).toContain('MODIFIER_HUMAN_LABELS');
     expect(composerSrc).toContain('Private (No training)');
+    expect(enLocale).toContain("composerPlaceholder: 'Message Wireseal...'");
 
     // Dark-mode Usable | All toggle in Model Picker uses high-contrast active pill
     expect(chatSrc).toContain('border border-border-strong bg-surface-hover text-foreground');

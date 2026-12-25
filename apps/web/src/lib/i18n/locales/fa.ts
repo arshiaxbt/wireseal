@@ -358,7 +358,7 @@ export const fa: Messages = {
     pasteKey: 'جای‌گذاری کلید',
     providerKeyWarning:
       'اینجا از کلید wsl_live_ وایرسیل استفاده کنید (کلید سرویس‌دهنده‌ها در /keys ذخیره می‌شود).',
-    composerPlaceholder: 'پیام بنویسید، تصویر بفرستید یا با ‎/imagine‎ عکس بسازید...',
+    composerPlaceholder: 'پیامی بنویسید...',
     send: 'ارسال',
     stop: 'توقف',
     attachImage: 'افزودن تصویر',

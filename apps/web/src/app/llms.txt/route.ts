@@ -133,7 +133,7 @@ export async function GET() {
     `- [Streamable HTTP MCP Server](${apiBase}/mcp): JSON-RPC 2.0 MCP endpoint with OAuth 2.1 PKCE discovery (${appUrl}/.well-known/oauth-authorization-server).`,
     `- [Calibrated Decisions API](${apiBase}/v1/decisions): System One calibrated decision endpoint across ${DECISION_MODELS.length} zero-card models.`,
     `- [Public Model Directory](${apiBase}/v1/models): Zero-auth GET endpoint listing live models (?include_media=true).`,
-    `- [Zero-Spend Sandbox Environment](${apiBase}/v1/sandbox): Deterministic zero-auth sandbox (\`${apiBase}/v1/sandbox/chat/completions\`, \`/messages\`, \`/responses\`, optional \`Bearer wsl_test_sandbox\`) with real Ed25519 receipts and zero production side effects.`,
+    `- [Zero-Spend Sandbox Environment](https://sandbox.wireseal.dev): Deterministic zero-auth sandbox (\`https://sandbox.wireseal.dev/v1/chat/completions\`, \`/messages\`, \`/responses\`, optional \`Bearer wsl_test_sandbox\`) with real Ed25519 receipts and zero production side effects.`,
     `- [Public Ed25519 JWKS & C2SP Checkpoint](${apiBase}/.well-known/wireseal-jwks.json): Cryptographic verification keys and RFC 6962 checkpoint (${apiBase}/v1/transparency/checkpoint).`,
     '',
     '## Flagship Verified Models',

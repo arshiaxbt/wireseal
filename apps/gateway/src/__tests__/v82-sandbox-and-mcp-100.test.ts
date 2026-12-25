@@ -130,6 +130,26 @@ describe('Zero-Spend Sandbox API & MCP 100/100 Readiness', () => {
     expect(respJson.object).toBe('response');
     expect(respJson.output_text).toContain('[wireseal-sandbox]');
 
+    // Verify dedicated sandbox.wireseal.dev host dispatch
+    const hostInfoRes = await app.request('https://sandbox.wireseal.dev/', {}, env);
+    expect(hostInfoRes.status).toBe(200);
+    expect(hostInfoRes.headers.get('x-wireseal-sandbox')).toBe('true');
+
+    const hostChatRes = await app.request(
+      'https://sandbox.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'wireseal/sandbox-echo',
+          messages: [{ role: 'user', content: 'Host sandbox ping' }],
+        }),
+      },
+      env,
+    );
+    expect(hostChatRes.status).toBe(200);
+    expect(hostChatRes.headers.get('x-wireseal-sandbox')).toBe('true');
+
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

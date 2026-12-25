@@ -8,6 +8,7 @@ interface ModelContextToolAnnotations {
   readonly destructiveHint?: boolean;
   readonly idempotentHint?: boolean;
   readonly openWorldHint?: boolean;
+  readonly untrustedContentHint?: boolean;
 }
 
 interface ModelContextTool {
@@ -502,6 +503,7 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
         destructiveHint: false,
         idempotentHint: false,
         openWorldHint: true,
+        untrustedContentHint: true,
       },
       inputSchema: {
         type: 'object',

@@ -99,7 +99,7 @@ describe('V82 External Graders 100/100: Poppy OAuth, Revocation, Nonce CSP, Sand
       servers: Array<{ url: string; description: string }>;
       paths: Record<string, unknown>;
     };
-    expect(spec.servers.some((s) => s.url.endsWith('/v1/sandbox'))).toBe(true);
+    expect(spec.servers.some((s) => s.url === 'https://sandbox.wireseal.dev')).toBe(true);
     expect(spec.paths['/v1/sandbox']).toBeDefined();
     expect(spec.paths['/v1/sandbox/models']).toBeDefined();
     expect(spec.paths['/v1/sandbox/chat/completions']).toBeDefined();
@@ -108,10 +108,10 @@ describe('V82 External Graders 100/100: Poppy OAuth, Revocation, Nonce CSP, Sand
 
     const authMd = await authMdRes.text();
     expect(authMd).toContain('/api/oauth/mcp/revoke');
-    expect(authMd).toContain('/v1/sandbox');
+    expect(authMd).toContain('https://sandbox.wireseal.dev');
 
     const llmsTxt = await llmsRes.text();
-    expect(llmsTxt).toContain('/v1/sandbox');
+    expect(llmsTxt).toContain('https://sandbox.wireseal.dev');
   });
 
   it('keeps landing-lusion-flow.css free of duplicate .lusion-chapter-rail selectors and near-duplicate hex colors', () => {

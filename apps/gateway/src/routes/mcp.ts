@@ -978,7 +978,7 @@ export const MCP_TOOL_DEFINITIONS = [
       'Use when generating dense vector embeddings for semantic search, retrieval, or clustering from a string or batch of strings via /v1/embeddings with optional dimensions, ZDR, and edge caching. Returns structured fields including data (embedding vectors and token usage), model_served, provider, receipt_id, zdr_enforced, redacted_count, and cache_status.',
     annotations: {
       title: 'Generate Text Embeddings',
-      readOnlyHint: true,
+      readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
       openWorldHint: true,
@@ -1043,7 +1043,7 @@ export const MCP_TOOL_DEFINITIONS = [
       'Use when generating an image from a text prompt via /v1/images/generations across zero-card free image models with optional size selection and ZDR routing. Returns structured fields including data (generated image payload or base64 output), model_served, provider, receipt_id, zdr_enforced, redacted_count, and cache_status.',
     annotations: {
       title: 'Generate Free AI Image',
-      readOnlyHint: true,
+      readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: false,
       openWorldHint: true,

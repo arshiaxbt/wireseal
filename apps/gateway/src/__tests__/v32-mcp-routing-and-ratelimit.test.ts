@@ -1759,14 +1759,14 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         },
         wireseal_create_embeddings: {
           title: 'Generate Text Embeddings',
-          readOnlyHint: true,
+          readOnlyHint: false,
           destructiveHint: false,
           idempotentHint: true,
           openWorldHint: true,
         },
         wireseal_generate_image: {
           title: 'Generate Free AI Image',
-          readOnlyHint: true,
+          readOnlyHint: false,
           destructiveHint: false,
           idempotentHint: false,
           openWorldHint: true,

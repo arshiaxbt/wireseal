@@ -30,7 +30,7 @@ Wireseal is a Zero-Operator-AI-Spend open-source AI gateway (\`${apiBase}\`) uni
 
 1. **Zero-Auth Public Endpoints (No Token Needed):**
    - \`GET ${apiBase}/v1/models?include_media=true\` — Live verified LLM, decision, and multimodal catalog
-   - \`GET ${apiBase}/v1/sandbox\` & \`POST ${apiBase}/v1/sandbox/chat/completions\` — Zero-spend deterministic sandbox environment (no API key required, optional \`Bearer wsl_test_sandbox\`, real Ed25519 receipts, isolated from production quotas)
+   - \`GET https://sandbox.wireseal.dev\` & \`POST https://sandbox.wireseal.dev/v1/chat/completions\` (also mirrored at \`${apiBase}/v1/sandbox\`) — Zero-spend deterministic sandbox environment (no API key required, optional \`Bearer wsl_test_sandbox\`, real Ed25519 receipts, isolated from production quotas)
    - \`GET ${apiBase}/v1/status\` — Real-time route health, TTFT, and quantization status
    - \`GET ${apiBase}/.well-known/wireseal-jwks.json\` — Public Ed25519 receipt verification keys
    - \`GET ${apiBase}/v1/transparency/checkpoint\` — RFC 6962 C2SP Merkle transparency checkpoint

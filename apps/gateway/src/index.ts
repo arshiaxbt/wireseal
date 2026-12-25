@@ -243,6 +243,52 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
 
   app.use('*', async (c, next) => {
     c.set('runtime', runtimeDeps);
+    const reqUrl = new URL(c.req.url);
+    const reqHost = reqUrl.hostname.toLowerCase();
+    if (reqHost === 'sandbox.wireseal.dev' || reqHost.startsWith('sandbox.')) {
+      const p = reqUrl.pathname;
+      const sandboxTargetPath =
+        p === '/' || p === '/v1' || p === '/v1/'
+          ? '/v1/sandbox'
+          : p === '/v1/models'
+            ? '/v1/sandbox/models'
+            : p === '/v1/chat/completions'
+              ? '/v1/sandbox/chat/completions'
+              : p === '/v1/messages'
+                ? '/v1/sandbox/messages'
+                : p === '/v1/responses'
+                  ? '/v1/sandbox/responses'
+                  : null;
+      if (sandboxTargetPath) {
+        const subApp = new Hono<AppEnv>();
+        subApp.use('*', async (subC, subNext) => {
+          subC.set('runtime', runtimeDeps);
+          await subNext();
+        });
+        subApp.route('/', sandboxRoute);
+        const rewrittenUrl = new URL(reqUrl.toString());
+        rewrittenUrl.pathname = sandboxTargetPath;
+        const forwardedReq = new Request(rewrittenUrl.toString(), {
+          method: c.req.method,
+          headers: c.req.raw.headers,
+          body:
+            c.req.method === 'GET' || c.req.method === 'HEAD'
+              ? undefined
+              : await c.req.raw.arrayBuffer(),
+        });
+        let execCtx: unknown;
+        try {
+          execCtx = c.executionCtx;
+        } catch {
+          execCtx = undefined;
+        }
+        return subApp.fetch(
+          forwardedReq,
+          c.env,
+          execCtx as Parameters<typeof subApp.fetch>[2],
+        );
+      }
+    }
     await next();
   });
 

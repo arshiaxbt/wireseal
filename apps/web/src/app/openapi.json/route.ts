@@ -207,9 +207,9 @@ export async function GET() {
     servers: [
       { url: apiBase, description: 'Wireseal Global Edge Gateway (/v1/*, /mcp, /health)' },
       {
-        url: `${apiBase}/v1/sandbox`,
+        url: 'https://sandbox.wireseal.dev',
         description:
-          'Wireseal Zero-Spend Sandbox Environment (no API key or credit card required; deterministic Ed25519-signed responses)',
+          'Wireseal Zero-Spend Sandbox Server (no API key or credit card required; deterministic Ed25519-signed responses)',
       },
       { url: appUrl, description: 'Wireseal Web Portal API (/api/*, /ask, /.well-known/*)' },
     ],

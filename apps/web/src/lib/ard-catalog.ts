@@ -309,7 +309,7 @@ export function buildAiCatalogManifest(urls: PublicPortalUrls) {
         name: 'Wireseal OpenAPI 3.1 Specification',
         url: `${appUrl}/openapi.json`,
         api_base_url: `${apiBase}/v1`,
-        sandbox_base_url: `${apiBase}/v1/sandbox`,
+        sandbox_base_url: 'https://sandbox.wireseal.dev',
       },
       {
         type: 'api-catalog',

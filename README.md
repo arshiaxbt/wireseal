@@ -238,7 +238,7 @@ Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, provid
 | [`@wireseal/sdk`](packages/sdk) | `2.0.x` | [Apache-2.0](packages/sdk/LICENSE) | Zero-dependency TypeScript/JS SDK covering all 17 endpoints + offline `verify()` |
 | [`@wireseal/ai-sdk-provider`](packages/ai-sdk-provider) | `1.0.x` | [Apache-2.0](packages/ai-sdk-provider/LICENSE) | Native Vercel AI SDK v2 provider with per-request `providerMetadata.wireseal` |
 | [`wireseal`](packages/python-sdk) *(PyPI)* | `2.0.x` | [Apache-2.0](packages/python-sdk/LICENSE) | Sync + `AsyncWireseal` Python 3.10+ SDK (`py.typed`, all 17 endpoints) |
-| [`@wireseal/cli`](packages/cli) / [`wireseal-verify`](packages/verify-cli) | `4.1.0` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep CLI (`init`, `login`, `doctor`, `models`, `usage`, `chat`, `diff`, `log-verify`, `mcp`) |
+| [`@wireseal/cli`](packages/cli) / [`wireseal-verify`](packages/verify-cli) | `4.1.1` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep CLI (`init`, `login`, `doctor`, `models`, `usage`, `chat`, `diff`, `log-verify`, `mcp`) |
 | [`@wireseal/db`](packages/db) | `5.1.x` | [AGPL-3.0-only](packages/db/LICENSE) | Drizzle schemas for Neon Postgres, D1 receipt store & R2 NDJSON shards |
 | [`@wireseal/gateway`](apps/gateway) | `5.1.x` | [AGPL-3.0-only](apps/gateway/LICENSE) | Cloudflare Worker OpenAI/Anthropic/MCP/Decision/Multimodal gateway |
 | [`@wireseal/verifier`](apps/verifier) | `5.1.x` | [AGPL-3.0-only](apps/verifier/LICENSE) | C2SP Merkle compactor & opt-in BYOK TrustScore probe verifier |

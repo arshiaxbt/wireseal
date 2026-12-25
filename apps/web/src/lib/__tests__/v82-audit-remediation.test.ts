@@ -872,9 +872,13 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       }
     });
 
-    it('aligns README wireseal-verify 4.1.0, llms-full.txt 5.1.0, and OG_IMAGE_URL /og-image.png?v=51', async () => {
+    it('aligns README wireseal-verify version, llms-full.txt 5.1.0, and OG_IMAGE_URL /og-image.png?v=51', async () => {
+      const verifyCliPkg = JSON.parse(
+        readFileSync(resolve(REPO_ROOT, 'packages/verify-cli/package.json'), 'utf8'),
+      ) as { version: string };
       const readme = readFileSync(resolve(REPO_ROOT, 'README.md'), 'utf8');
-      expect(readme).toMatch(/wireseal-verify[\s\S]{0,80}4\.1\.0/);
+      const escapedVer = verifyCliPkg.version.replace(/\./g, '\\.');
+      expect(readme).toMatch(new RegExp(`wireseal-verify[\\s\\S]{0,80}${escapedVer}`));
 
       const llmsFullRes = await getLlmsFullTxt();
       expect(llmsFullRes.status).toBe(200);

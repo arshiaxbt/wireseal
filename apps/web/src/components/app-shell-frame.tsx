@@ -17,7 +17,11 @@ import {
   ShieldCheck,
   Sun,
 } from 'lucide-react';
-import { useWireseal, type ThemePreference } from './app-providers';
+import {
+  DirectorySliceContext,
+  useWiresealCore,
+  type ThemePreference,
+} from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
 import { formatMessage, LOCALE_META, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -30,6 +34,9 @@ export function AppShellFrame({
   readonly pathname: string;
   readonly children: React.ReactNode;
 }) {
+  const core = useWiresealCore();
+  const scopedSlice = React.useContext(DirectorySliceContext);
+  const activeSlice = scopedSlice ?? core.registeredDirectorySlice;
   const {
     modelCount,
     providerCount,
@@ -38,15 +45,34 @@ export function AppShellFrame({
     cycleTheme,
     setPaletteOpen,
     openKeyModal,
-  } = useWireseal();
+  } = core;
   const { locale, setLocale, t } = useI18n();
+
+  const liveModelsCount = React.useMemo(() => {
+    if (!activeSlice) return modelCount;
+    if (typeof activeSlice.liveModelsCount === 'number') {
+      return activeSlice.liveModelsCount;
+    }
+    if (activeSlice.directory.models.length > 0) {
+      const offlineLlmCount = activeSlice.directory.models.filter((m) => !m.liveAvailable).length;
+      return Math.max(0, modelCount - offlineLlmCount);
+    }
+    return modelCount;
+  }, [activeSlice, modelCount]);
 
   const [langMenuOpen, setLangMenuOpen] = React.useState(false);
   const [sidebarExpanded, setSidebarExpanded] = React.useState(false);
   const [shortcutHint, setShortcutHint] = React.useState('Ctrl+K');
+  const mainRef = React.useRef<HTMLElement | null>(null);
   const langMenuRef = React.useRef<HTMLDivElement | null>(null);
   const langTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const langOptionRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+
+  React.useEffect(() => {
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+  }, [pathname]);
 
   React.useEffect(() => {
     if (
@@ -121,13 +147,13 @@ export function AppShellFrame({
   const navItems = React.useMemo(
     () =>
       [
-        { href: '/models', label: t.nav.models, icon: Layers, count: modelCount },
+        { href: '/models', label: t.nav.models, icon: Layers, count: liveModelsCount },
         { href: '/chat', label: t.nav.chat, icon: MessageSquare, count: null },
         { href: '/keys', label: t.nav.keys, icon: KeyRound, count: providerCount },
         { href: '/verify', label: t.nav.verify, icon: ShieldCheck, count: null },
         { href: '/connect', label: t.nav.connect, icon: Code2, count: null },
       ] as const,
-    [t.nav, modelCount, providerCount],
+    [t.nav, liveModelsCount, providerCount],
   );
 
   const themeLabel =
@@ -542,13 +568,31 @@ export function AppShellFrame({
       {/* Main Workspace */}
       <main
         id="main-content"
+        ref={mainRef}
         className={cn(
           'relative z-10 min-h-0 min-w-0 flex-1',
-          isChatRoute ? 'overflow-hidden pb-14 md:pb-0' : 'overflow-y-auto pb-16 md:pb-0',
+          isChatRoute
+            ? 'flex flex-col overflow-hidden pb-14 md:pb-0'
+            : 'overflow-y-auto pb-16 md:pb-0',
         )}
       >
-        <div key={pathname} className={cn('flex flex-col', isChatRoute ? 'h-full' : 'min-h-full')}>
-          <div className="min-h-0 flex-1">{children}</div>
+        <div
+          key={pathname}
+          className={
+            isChatRoute
+              ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden'
+              : 'flex min-h-full flex-col'
+          }
+        >
+          <div
+            className={
+              isChatRoute
+                ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden'
+                : 'min-h-0 flex-1'
+            }
+          >
+            {children}
+          </div>
           {!isChatRoute && (
             <footer
               aria-label="Legal and security links"

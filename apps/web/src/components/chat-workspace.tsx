@@ -19,8 +19,10 @@ import {
 import {
   COMBO_MODEL_PREFIX,
   detectProviderFromKeyPrefix,
+  type UpstreamProviderId,
   type UserRoutingPreset,
 } from '@wireseal/shared/models';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { useSession } from '@/lib/auth-client';
 import {
   clearAllChatData,
@@ -183,7 +185,9 @@ export function ChatWorkspace() {
   const [firstVerifiedMessageId, setFirstVerifiedMessageId] = React.useState<string | null>(null);
 
   const abortRef = React.useRef<AbortController | null>(null);
-  const scrollEndRef = React.useRef<HTMLDivElement | null>(null);
+  const messagesScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = React.useRef<boolean>(true);
+  const forceScrollToBottomRef = React.useRef<boolean>(false);
   const activeThreadIdRef = React.useRef<string | null>(null);
   const skipNextThreadLoadIdRef = React.useRef<string | null>(null);
   const attachmentRef = React.useRef<PendingImageAttachment | null>(null);
@@ -364,10 +368,90 @@ export function ChatWorkspace() {
     }
   }, [modelPickerOpen]);
 
-  // Auto-scroll to latest message smoothly
+  const liveModels = React.useMemo(
+    () => directory.models.filter((e) => e.liveAvailable !== false),
+    [directory.models],
+  );
+
+  const offlineProviderSet = React.useMemo(
+    () => new Set<UpstreamProviderId>(directory.offlineProviders ?? []),
+    [directory.offlineProviders],
+  );
+
+  const liveModelCount = React.useMemo(() => {
+    if (directory.models.length === 0) return modelCount;
+    const liveMediaCount =
+      offlineProviderSet.size === 0
+        ? MEDIA_MODELS.length
+        : MEDIA_MODELS.filter(
+            (media) =>
+              media.routes.length === 0 ||
+              media.routes.some((r) => !offlineProviderSet.has(r.provider)),
+          ).length;
+    return liveModels.length + liveMediaCount;
+  }, [directory.models.length, liveModels.length, modelCount, offlineProviderSet]);
+
+  // Self-heal selectedModelId if a previously chosen concrete model goes offline
   React.useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: isStreaming ? 'auto' : 'smooth' });
-  }, [messages.length, isStreaming]);
+    if (
+      !selectedModelId ||
+      selectedModelId.startsWith('wireseal/') ||
+      selectedModelId.startsWith(COMBO_MODEL_PREFIX)
+    ) {
+      return;
+    }
+    const isOfflineModel = directory.models.some(
+      (m) => m.model.id === selectedModelId && m.liveAvailable === false,
+    );
+    if (isOfflineModel) {
+      setSelectedModelId(DEFAULT_CHAT_MODEL);
+    }
+  }, [directory.models, selectedModelId]);
+
+  const handleMessagesScroll = React.useCallback(() => {
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    isNearBottomRef.current = distanceFromBottom <= 180;
+  }, []);
+
+  // Guard #main-content scrollTop at 0 on mount so prior scrollable routes never clip /chat header
+  React.useEffect(() => {
+    const mainEl = document.getElementById('main-content');
+    if (mainEl && mainEl.scrollTop !== 0) {
+      mainEl.scrollTop = 0;
+    }
+    if (messagesScrollRef.current && messagesScrollRef.current.scrollTop !== 0 && messages.length === 0) {
+      messagesScrollRef.current.scrollTop = 0;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Auto-scroll ONLY messagesScrollRef (never ancestor <main>) when near bottom or on fresh turn
+  React.useEffect(() => {
+    const mainEl = document.getElementById('main-content');
+    if (mainEl && mainEl.scrollTop !== 0) {
+      mainEl.scrollTop = 0;
+    }
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    if (messages.length === 0) {
+      el.scrollTop = 0;
+      isNearBottomRef.current = true;
+      forceScrollToBottomRef.current = false;
+      return;
+    }
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = isNearBottomRef.current || distanceFromBottom <= 180;
+    if (forceScrollToBottomRef.current || nearBottom) {
+      forceScrollToBottomRef.current = false;
+      isNearBottomRef.current = true;
+      el.scrollTo({
+        top: el.scrollHeight,
+        behavior: isStreaming ? 'auto' : 'smooth',
+      });
+    }
+  }, [messages, isStreaming]);
 
   // Abort active stream and revoke any pending composer preview ObjectURL on unmount
   React.useEffect(() => {
@@ -392,7 +476,7 @@ export function ChatWorkspace() {
         )
       : userCombos;
     const models = q
-      ? directory.models.filter(
+      ? liveModels.filter(
           (e) =>
             e.model.id.toLowerCase().includes(q) ||
             e.model.name.toLowerCase().includes(q) ||
@@ -403,9 +487,9 @@ export function ChatWorkspace() {
                 formatProviderShort(r.provider).toLowerCase().includes(q),
             ),
         )
-      : directory.models;
+      : liveModels;
     return { routers, combos, models };
-  }, [directory.models, modelSearch, userCombos, virtualRouters]);
+  }, [liveModels, modelSearch, userCombos, virtualRouters]);
 
   const pickerFlatIds = React.useMemo(() => {
     const ids: string[] = [];
@@ -423,10 +507,19 @@ export function ChatWorkspace() {
 
   React.useEffect(() => {
     if (!modelPickerOpen) return;
-    const el = modelListRef.current?.querySelector<HTMLElement>(
+    const listEl = modelListRef.current;
+    if (!listEl) return;
+    const el = listEl.querySelector<HTMLElement>(
       `[data-model-index="${highlightedPickerIdx}"]`,
     );
-    el?.scrollIntoView({ block: 'nearest' });
+    if (!el) return;
+    const itemTop = el.offsetTop;
+    const itemBottom = itemTop + el.offsetHeight;
+    if (itemTop < listEl.scrollTop) {
+      listEl.scrollTop = itemTop;
+    } else if (itemBottom > listEl.scrollTop + listEl.clientHeight) {
+      listEl.scrollTop = itemBottom - listEl.clientHeight;
+    }
   }, [highlightedPickerIdx, modelPickerOpen]);
 
   const activeModelDisplayName = React.useMemo(() => {
@@ -500,6 +593,8 @@ export function ChatWorkspace() {
     setStreamingMessageId(null);
     setThinkingActiveId(null);
     activeThreadIdRef.current = null;
+    isNearBottomRef.current = true;
+    forceScrollToBottomRef.current = false;
     setActiveThreadId(null);
     setMessages([]);
     setInput('');
@@ -511,6 +606,8 @@ export function ChatWorkspace() {
     setStreamingMessageId(null);
     setThinkingActiveId(null);
     activeThreadIdRef.current = threadId;
+    isNearBottomRef.current = true;
+    forceScrollToBottomRef.current = true;
     setActiveThreadId(threadId);
     const matched = threads.find((th) => th.id === threadId);
     if (matched?.modelId) {
@@ -671,6 +768,8 @@ export function ChatWorkspace() {
 
     const controller = new AbortController();
     abortRef.current = controller;
+    isNearBottomRef.current = true;
+    forceScrollToBottomRef.current = true;
 
     if (activeThreadIdRef.current === threadId) {
       setMessages([...conversationHistory, initialAssistantMsg]);
@@ -1025,7 +1124,7 @@ export function ChatWorkspace() {
   ] as const;
 
   return (
-    <div className="flex h-full min-h-0 w-full overflow-hidden bg-background text-foreground">
+    <div className="flex h-full min-h-0 w-full flex-1 overflow-hidden bg-background text-foreground">
       {/* Left Local Thread Rail */}
       <ChatThreadRail
         threads={threads}
@@ -1474,7 +1573,11 @@ export function ChatWorkspace() {
         )}
 
         {/* Scrollable Conversation Area */}
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div
+          ref={messagesScrollRef}
+          onScroll={handleMessagesScroll}
+          className="min-h-0 flex-1 overflow-y-auto"
+        >
           {messages.length === 0 ? (
             <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-center gap-7 px-4 py-10 sm:px-6">
               <div className="space-y-2">
@@ -1488,7 +1591,7 @@ export function ChatWorkspace() {
                   dir="auto"
                   className="text-xs leading-relaxed text-muted-foreground sm:text-[13px]"
                 >
-                  {formatMessage(t.chat.subtitle, { models: modelCount })}
+                  {formatMessage(t.chat.subtitle, { models: liveModelCount })}
                 </p>
               </div>
 
@@ -1558,7 +1661,6 @@ export function ChatWorkspace() {
                   }
                 />
               ))}
-              <div ref={scrollEndRef} />
             </div>
           )}
         </div>

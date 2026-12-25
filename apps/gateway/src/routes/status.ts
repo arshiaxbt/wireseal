@@ -24,6 +24,7 @@ import {
   fetchLiveMultiProviderCatalogSync,
   isModelLiveAvailable,
   isRouteLiveAvailable,
+  readActiveProviderOutages,
 } from '../lib/catalog-sync.js';
 import {
   buildObservatorySnapshot,
@@ -198,13 +199,14 @@ export const statusRoute = new Hono<AppEnv>()
       }
     } else {
       source = 'live-fallback';
-      const [catalogSync, windowSummary] = await Promise.all([
+      const [catalogSync, activeOutages, windowSummary] = await Promise.all([
         fetchLiveMultiProviderCatalogSync({
           env: c.env,
           fetchImpl: runtime.fetchImpl,
           nowMs,
           onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
         }),
+        readActiveProviderOutages(c.env, nowMs),
         receiptStore?.getCompactionWindowSummary24h
           ? receiptStore
               .getCompactionWindowSummary24h(since24hIso)
@@ -233,7 +235,7 @@ export const statusRoute = new Hono<AppEnv>()
       }
 
       for (const model of ALL_MODELS) {
-        const liveAvailable = isModelLiveAvailable(model, catalogSync);
+        const liveAvailable = isModelLiveAvailable(model, catalogSync, activeOutages, nowMs);
         const passive = passiveMetrics[model.id] ?? createEmptyPassiveModelMetrics();
         const quantization = catalogSync.quantization[model.id] ?? null;
         const hourly24h = (hourlyMetrics[model.id] ?? []).slice(-24);
@@ -248,7 +250,8 @@ export const statusRoute = new Hono<AppEnv>()
         }
 
         const activeRoute =
-          model.routes.find((r) => isRouteLiveAvailable(r, catalogSync)) ?? model.routes[0]!;
+          model.routes.find((r) => isRouteLiveAvailable(r, catalogSync, activeOutages, nowMs)) ??
+          model.routes[0]!;
 
         records.push({
           modelId: model.id,

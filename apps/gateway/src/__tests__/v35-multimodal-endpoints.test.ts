@@ -30,11 +30,7 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
     const kv = new MockKVNamespace();
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
     const app = createGatewayApp({
-      fetchImpl: async () =>
-        new Response(JSON.stringify({ data: [] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
+      fetchImpl: async () => new Response('Not Found', { status: 404 }),
     });
     const env = createBaseTestEnv({
       GATEWAY_KV: kv,

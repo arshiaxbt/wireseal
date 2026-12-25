@@ -12,6 +12,7 @@ import {
   type WiresealModel,
 } from '@wireseal/shared/models';
 import {
+  MEDIA_MODELS,
   resolveMediaModelOrAlias,
   type WiresealMediaModel,
 } from '@wireseal/shared/media-models';
@@ -123,6 +124,7 @@ function buildStaticClientDirectory(): WiresealDirectoryPayload {
     aliases: SEMANTIC_ALIASES,
     incidents: [],
     recentReceipts: [],
+    offlineProviders: [],
   };
 }
 
@@ -167,6 +169,7 @@ function hydrateSlimDirectory(slim: SlimWiresealDirectoryPayload): WiresealDirec
     aliases: SEMANTIC_ALIASES,
     incidents: slim.incidents,
     recentReceipts: [],
+    offlineProviders: slim.offlineProviders ?? [],
   };
 }
 
@@ -316,7 +319,7 @@ export function DirectoryProvider({
       if (llm) return llm;
       const mediaMatch = resolveMediaModelOrAlias(targetId);
       if (mediaMatch) return adaptMediaModelToEntry(mediaMatch.model);
-      return directory.models[0];
+      return directory.models.find((m) => m.liveAvailable !== false) ?? directory.models[0];
     },
     [directory.models, core.activeModelId],
   );
@@ -324,7 +327,10 @@ export function DirectoryProvider({
   const keyModalModel = React.useMemo<EnrichedModelEntry | null>(() => {
     if (!core.keyModalRequest) return null;
     if (!core.keyModalRequest.modelId) {
-      const oauthFlagship = directory.models.find((m) => m.model.accessMode === 'openrouter-free');
+      const oauthFlagship =
+        directory.models.find(
+          (m) => m.liveAvailable !== false && m.model.accessMode === 'openrouter-free',
+        ) ?? directory.models.find((m) => m.liveAvailable !== false);
       if (oauthFlagship) return oauthFlagship;
     }
     return resolveEntry(core.keyModalRequest.modelId) ?? null;
@@ -342,13 +348,28 @@ export function DirectoryProvider({
     };
   }, [core.proofTargetRequest, resolveEntry]);
 
+  const liveModelsCount = React.useMemo<number>(() => {
+    const offlineSet = new Set<UpstreamProviderId>(directory.offlineProviders ?? []);
+    const liveLlmCount = directory.models.filter((m) => m.liveAvailable !== false).length;
+    const liveMediaCount =
+      offlineSet.size === 0
+        ? MEDIA_MODELS.length
+        : MEDIA_MODELS.filter(
+            (media) =>
+              media.routes.length === 0 ||
+              media.routes.some((r) => !offlineSet.has(r.provider)),
+          ).length;
+    return liveLlmCount + liveMediaCount;
+  }, [directory.models, directory.offlineProviders]);
+
   const slice = React.useMemo<ResolvedDirectorySlice>(
     () => ({
       directory,
       keyModalModel,
       proofTarget,
+      liveModelsCount,
     }),
-    [directory, keyModalModel, proofTarget],
+    [directory, keyModalModel, proofTarget, liveModelsCount],
   );
 
   React.useEffect(() => {

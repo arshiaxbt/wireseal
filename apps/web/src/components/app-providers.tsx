@@ -32,6 +32,7 @@ export interface ResolvedDirectorySlice {
   readonly directory: WiresealDirectoryPayload;
   readonly keyModalModel: EnrichedModelEntry | null;
   readonly proofTarget: ProofDrawerTarget | null;
+  readonly liveModelsCount?: number;
 }
 
 const EMPTY_DIRECTORY: WiresealDirectoryPayload = {
@@ -47,6 +48,7 @@ const EMPTY_DIRECTORY: WiresealDirectoryPayload = {
   aliases: [],
   incidents: [],
   recentReceipts: [],
+  offlineProviders: [],
 };
 
 interface WiresealCoreContextValue {

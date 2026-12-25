@@ -149,7 +149,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
 
     const ctx1 = createMockExecutionContext();
     const modelsRes = await app.request(
-      'http://api.wireseal.dev/v1/models?include_byok=true',
+      'http://api.wireseal.dev/v1/models?include_byok=true&include_offline=true',
       {},
       env,
       ctx1.executionCtx,
@@ -161,7 +161,7 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
       'public, s-maxage=30, stale-while-revalidate=60',
     );
     expect(openRouterSyncFetches).toBe(1);
-    // Consolidated 1-key KV sync: exactly 1 KV write (`catalog:live:v2`) for all 4 providers + endpoints!
+    // Consolidated 1-key KV sync: exactly 1 KV write (`catalog:live:v2`) for all providers + endpoints!
     expect(kv.putCount).toBe(1);
     expect(await kv.get(KV_CATALOG_LIVE_KEY, 'json')).toBeTruthy();
 
@@ -231,9 +231,24 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(autoAlias?.liveAvailable).toBe(true);
     expect(autoAlias?.x_verification.trust_score).toBe(trustScore.total);
 
-    // Second call to /api/models hits the 10-min cache (zero extra upstream fetches!)
-    // Default returns all 26 curated models + 6 aliases so OpenAI clients (Cursor/OpenWebUI/Cline) see every flagship.
-    const apiModelsRes = await app.request('http://api.wireseal.dev/api/models', {}, env);
+    // Default GET /api/models hits the 10-min cache (zero extra upstream fetches!) and hides offline models unless ?include_offline=true
+    const apiModelsDefaultRes = await app.request('http://api.wireseal.dev/api/models', {}, env);
+    expect(apiModelsDefaultRes.status).toBe(200);
+    expect(openRouterSyncFetches).toBe(1);
+    const apiDefaultPayload = (await apiModelsDefaultRes.json()) as {
+      openrouter_sync: { source: string };
+      data: Array<{ id: string; liveAvailable?: boolean }>;
+    };
+    expect(apiDefaultPayload.openrouter_sync.source).toBe('memory-cache');
+    expect(apiDefaultPayload.data.find((m) => m.id === 'google/gemma-4-31b-it:free')).toBeUndefined();
+    expect(apiDefaultPayload.data.every((m) => m.liveAvailable !== false)).toBe(true);
+
+    // Explicit ?include_offline=true returns all curated models + aliases
+    const apiModelsRes = await app.request(
+      'http://api.wireseal.dev/api/models?include_offline=true',
+      {},
+      env,
+    );
     expect(apiModelsRes.status).toBe(200);
     expect(openRouterSyncFetches).toBe(1);
     const apiPayload = (await apiModelsRes.json()) as {
@@ -243,9 +258,9 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(apiPayload.openrouter_sync.source).toBe('memory-cache');
     expect(apiPayload.data.length).toBe(ALL_MODELS.length + SEMANTIC_ALIASES.length);
 
-    // Explicit ?include_byok=false narrows to Tier-1 OpenRouter :free + aliases
+    // Explicit ?include_byok=false&include_offline=true narrows to Tier-1 OpenRouter :free + aliases
     const eliteOnlyRes = await app.request(
-      'http://api.wireseal.dev/api/models?include_byok=false',
+      'http://api.wireseal.dev/api/models?include_byok=false&include_offline=true',
       {},
       env,
     );

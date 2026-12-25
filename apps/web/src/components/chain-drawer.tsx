@@ -156,11 +156,16 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     };
   }, []);
 
+  const liveModels = React.useMemo(
+    () => directory.models.filter((e) => e.liveAvailable !== false),
+    [directory.models],
+  );
+
   // Seed chain whenever drawer opens
   React.useEffect(() => {
     if (!open) return;
     const validInitial = initialModelIds.filter((id) =>
-      directory.models.some((m) => m.model.id === id),
+      liveModels.some((m) => m.model.id === id),
     );
     if (validInitial.length >= 2) {
       setChainIds(validInitial.slice(0, MAX_COMBO_STEPS));
@@ -168,22 +173,25 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     } else if (validInitial.length === 1) {
       const first = validInitial[0]!;
       const peers = getNeverStopChainForModel(first).filter((id) =>
-        directory.models.some((m) => m.model.id === id),
+        liveModels.some((m) => m.model.id === id),
       );
       if (peers.length >= 2) {
         setChainIds(peers.slice(0, MAX_COMBO_STEPS));
       } else {
         const backups = ['google/gemini-helium', 'moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3:free'].filter(
-          (id) => id !== first && directory.models.some((m) => m.model.id === id),
+          (id) => id !== first && liveModels.some((m) => m.model.id === id),
         );
         setChainIds([first, ...backups.slice(0, 2)]);
       }
       setActiveAliasId(null);
     } else {
-      setChainIds([...NEVER_STOP_CASCADE_IDS].slice(0, MAX_COMBO_STEPS));
+      const liveCascade = NEVER_STOP_CASCADE_IDS.filter((id) =>
+        liveModels.some((m) => m.model.id === id),
+      );
+      setChainIds((liveCascade.length > 0 ? liveCascade : [...NEVER_STOP_CASCADE_IDS]).slice(0, MAX_COMBO_STEPS));
       setActiveAliasId(NEVER_STOP_ALIAS_ID);
     }
-  }, [open, initialModelIds, directory.models]);
+  }, [open, initialModelIds, liveModels]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -199,8 +207,8 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   }, [open, onClose, paletteOpen, keyModalOpen, proofTargetOpen, calculatorOpen]);
 
   const modelById = React.useMemo(
-    () => new Map<string, EnrichedModelEntry>(directory.models.map((e) => [e.model.id, e])),
-    [directory.models],
+    () => new Map<string, EnrichedModelEntry>(liveModels.map((e) => [e.model.id, e])),
+    [liveModels],
   );
 
   const chainEntries = React.useMemo(
@@ -212,8 +220,8 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   );
 
   const availableToAdd = React.useMemo(
-    () => directory.models.filter((e) => !chainIds.includes(e.model.id)),
-    [directory.models, chainIds],
+    () => liveModels.filter((e) => !chainIds.includes(e.model.id)),
+    [liveModels, chainIds],
   );
 
   const chainModelString = React.useMemo(() => {

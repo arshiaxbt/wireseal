@@ -30,7 +30,9 @@ import {
 import {
   fetchLiveMultiProviderCatalogSync,
   isModelLiveAvailable,
+  isProviderOfflineInCatalogOrOutages,
   isRouteLiveAvailable,
+  readActiveProviderOutages,
 } from '../lib/catalog-sync.js';
 import { loadUserRoutingPresets } from '../lib/combos.js';
 import { maybeTriggerPiggybackCompaction } from '../lib/piggyback-compactor.js';
@@ -208,8 +210,10 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   }
 
   const runtime = c.get('runtime');
+  const nowMs = runtime.now();
   const includeByok = c.req.query('include_byok')?.toLowerCase() !== 'false';
   const includeMedia = c.req.query('include_media')?.toLowerCase() === 'true';
+  const includeOffline = c.req.query('include_offline')?.toLowerCase() === 'true';
   const modalityFilter = c.req.query('modality')?.trim().toLowerCase() as MediaModality | undefined;
   const tabGroupFilter = (
     c.req.query('tab_group') ?? c.req.query('tab')
@@ -232,21 +236,22 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       ? (rawProvider as UpstreamProviderId)
       : undefined;
 
-  const [statusSnapshot, catalogSync, userCredsMap, userCombos] = await Promise.all([
-    loadUnifiedModelStatusSnapshot(c.env, runtime.now()),
+  const [statusSnapshot, catalogSync, activeOutages, userCredsMap, userCombos] = await Promise.all([
+    loadUnifiedModelStatusSnapshot(c.env, nowMs),
     fetchLiveMultiProviderCatalogSync({
       env: c.env,
       fetchImpl: runtime.fetchImpl,
-      nowMs: runtime.now(),
+      nowMs,
       onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
       nonBlockingColdFallback:
         c.env?.ENVIRONMENT === 'production' || c.env?.ENVIRONMENT === 'staging',
     }),
+    readActiveProviderOutages(c.env, nowMs),
     principal
       ? resolveAllUserProviderCredentials({
           principal,
           env: c.env,
-          nowMs: runtime.now(),
+          nowMs,
           fetchImpl: runtime.fetchImpl,
           onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
           runtimeResolver: runtime.resolveProviderCredential,
@@ -257,7 +262,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       ? loadUserRoutingPresets({
           userId: principal.userId,
           env: c.env,
-          nowMs: runtime.now(),
+          nowMs,
           onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
           runtimeResolver: runtime.resolveUserCombos,
         })
@@ -301,7 +306,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       const liveAvailable =
         statusEntry?.liveAvailable === false
           ? false
-          : isModelLiveAvailable(model, catalogSync);
+          : isModelLiveAvailable(model, catalogSync, activeOutages, nowMs);
       const accessible = principal
         ? isModelAccessibleForUser(model, connectedProviders, zdrOnly)
         : false;
@@ -353,7 +358,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
             privacy_policy: r.privacyPolicy,
             compliance_gate: r.complianceGate ?? null,
             priority: r.priority,
-            live_available: isRouteLiveAvailable(r, catalogSync),
+            live_available: isRouteLiveAvailable(r, catalogSync, activeOutages, nowMs),
           };
         }),
         x_accessible: accessible,
@@ -370,7 +375,8 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         x_verification: buildVerificationBlock(model, statusEntry),
         x_privacy: buildPrivacyBlock(model),
       };
-    });
+    })
+    .filter((entry) => includeOffline || entry.liveAvailable);
 
   const aliasEntries = SEMANTIC_ALIASES.map((alias) => {
     const target = getModelById(alias.targetModelId);
@@ -416,10 +422,13 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     if (connectedOnly && !aliasAccessible) return null;
 
     const statusEntry = statusMap.get(target.id);
-    const liveAvailable =
-      statusEntry?.liveAvailable === false
+    const liveAvailable = chainModels.some((m) => {
+      const mStatus = statusMap.get(m.id);
+      return mStatus?.liveAvailable === false
         ? false
-        : isModelLiveAvailable(target, catalogSync);
+        : isModelLiveAvailable(m, catalogSync, activeOutages, nowMs);
+    });
+    if (!includeOffline && !liveAvailable) return null;
     const primaryProvider = target.routes[0]!.provider;
 
     return {
@@ -496,8 +505,11 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
 
       const comboLiveAvailable = resolvedSteps.some(({ model }) => {
         const entry = statusMap.get(model.id);
-        return entry?.liveAvailable === false ? false : isModelLiveAvailable(model, catalogSync);
+        return entry?.liveAvailable === false
+          ? false
+          : isModelLiveAvailable(model, catalogSync, activeOutages, nowMs);
       });
+      if (!includeOffline && !comboLiveAvailable) return null;
 
       const primaryProvider = preset.steps[0]?.provider ?? primaryStepModel.routes[0]!.provider;
       const statusEntry = statusMap.get(primaryStepModel.id);
@@ -565,36 +577,60 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           if (flagshipOnly && !m.isFlagship) return false;
           if (providerFilter && !m.routes.some((r) => r.provider === providerFilter)) return false;
           return true;
-        }).map((m) => ({
-          id: m.id,
-          object: 'model' as const,
-          created: CATALOG_CREATED_EPOCH,
-          owned_by: m.family,
-          name: m.name,
-          best_for: m.bestFor,
-          modality: m.modality,
-          tab_group: m.tabGroup,
-          endpoint: m.endpoint,
-          power_score: m.powerScore,
-          spec_label: m.specLabel,
-          speed_label: m.speedLabel,
-          access_mode: m.accessMode,
-          released_at: m.releasedAt,
-          license: m.license,
-          is_media: true,
-          is_alias: false,
-          is_flagship: Boolean(m.isFlagship),
-          is_subagent: Boolean(m.isSubagent),
-          description: m.description,
-          routes: m.routes.map((r) => ({
-            provider: r.provider,
-            zero_kyc: r.zeroKyc,
-            requires_user_credential: r.requiresUserCredential,
-            privacy_policy: r.privacyPolicy,
-            compliance_gate: r.complianceGate ?? null,
-            priority: r.priority,
-          })),
-        }))
+        })
+          .map((m) => {
+            const liveAvailable =
+              m.routes.length > 0 &&
+              m.routes.some(
+                (r) =>
+                  !isProviderOfflineInCatalogOrOutages(
+                    r.provider,
+                    catalogSync,
+                    activeOutages,
+                    nowMs,
+                  ),
+              );
+            return {
+              id: m.id,
+              object: 'model' as const,
+              created: CATALOG_CREATED_EPOCH,
+              owned_by: m.family,
+              name: m.name,
+              best_for: m.bestFor,
+              modality: m.modality,
+              tab_group: m.tabGroup,
+              endpoint: m.endpoint,
+              power_score: m.powerScore,
+              spec_label: m.specLabel,
+              speed_label: m.speedLabel,
+              access_mode: m.accessMode,
+              released_at: m.releasedAt,
+              license: m.license,
+              is_media: true,
+              is_alias: false,
+              is_flagship: Boolean(m.isFlagship),
+              is_subagent: Boolean(m.isSubagent),
+              liveAvailable,
+              live_available: liveAvailable,
+              x_live_available: liveAvailable,
+              description: m.description,
+              routes: m.routes.map((r) => ({
+                provider: r.provider,
+                zero_kyc: r.zeroKyc,
+                requires_user_credential: r.requiresUserCredential,
+                privacy_policy: r.privacyPolicy,
+                compliance_gate: r.complianceGate ?? null,
+                priority: r.priority,
+                live_available: !isProviderOfflineInCatalogOrOutages(
+                  r.provider,
+                  catalogSync,
+                  activeOutages,
+                  nowMs,
+                ),
+              })),
+            };
+          })
+          .filter((entry) => includeOffline || entry.liveAvailable)
       : [];
 
   const mediaAliasEntries =

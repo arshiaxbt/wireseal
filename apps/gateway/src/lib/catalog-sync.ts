@@ -38,6 +38,13 @@ export const MOONDREAM_MODELS_API_URL = 'https://api.moondream.ai/v1/models';
 /** Consolidated single KV key (<= 144 writes/day across ALL providers + OpenRouter quantization metadata). */
 export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
 
+/** Passive real-time maintenance / gone outage circuit breaker (shared between Gateway & Verifier). */
+export const KV_PROVIDER_OUTAGES_KEY = 'provider:outage:v1';
+export const PROVIDER_OUTAGE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+export const PROVIDER_OUTAGE_MEMORY_TTL_MS = 30 * 1000; // 30s isolate memory cache
+const PROVIDER_OUTAGE_DEDUP_REMAINING_MS = 2 * 60 * 1000; // Skip redundant KV writes when >2m remains
+const PROVIDER_OUTAGE_KV_TTL_SECONDS = Math.max(60, Math.ceil(PROVIDER_OUTAGE_TTL_MS / 1000));
+
 /** Legacy read-compatibility keys (never written in V3.0+). */
 export const KV_OPENROUTER_FREE_SYNC_KEY = 'openrouter:free:live-ids:v1';
 export const KV_NVIDIA_NIM_SYNC_KEY = 'nvidia-nim:free:live-ids:v1';
@@ -137,7 +144,24 @@ export const SYNCED_CATALOG_PROVIDERS: readonly SyncedCatalogProviderId[] = [
 
 const SYNCED_CATALOG_PROVIDER_SET = new Set<string>(SYNCED_CATALOG_PROVIDERS);
 
-export type CatalogSyncSource = 'memory-cache' | 'kv-cache' | 'live-fetch' | 'fallback-catalog';
+export type CatalogSyncSource =
+  | 'memory-cache'
+  | 'kv-cache'
+  | 'live-fetch'
+  | 'provider-offline'
+  | 'fallback-catalog';
+
+export interface ProviderOutageEntry {
+  readonly reason: string;
+  readonly detectedAtMs: number;
+  readonly expiresAtMs: number;
+}
+
+interface ProviderOutagesKvRecord {
+  readonly version?: 1;
+  readonly updatedAtMs?: number;
+  readonly providers?: Readonly<Record<string, Partial<ProviderOutageEntry>>>;
+}
 
 interface LegacyCachedCatalogRecord {
   readonly ids: readonly string[];
@@ -157,6 +181,7 @@ export interface ConsolidatedCatalogCacheV2 {
           readonly ids: readonly string[];
           readonly source: CatalogSyncSource;
           readonly syncedAt: string | null;
+          readonly reason?: string;
         }
       >
     >
@@ -169,6 +194,7 @@ export interface ProviderCatalogSyncResult {
   readonly ids: ReadonlySet<string>;
   readonly source: CatalogSyncSource;
   readonly syncedAt: string | null;
+  readonly reason?: string;
 }
 
 export interface MultiProviderCatalogSyncSummary {
@@ -179,6 +205,7 @@ export interface MultiProviderCatalogSyncSummary {
       readonly source: CatalogSyncSource;
       readonly synced_at: string | null;
       readonly live_count: number;
+      readonly offline_reason?: string | null;
     }
   >;
 }
@@ -206,8 +233,14 @@ interface MemoryConsolidatedEntry {
   readonly liveResult: MultiProviderCatalogSyncResult;
 }
 
+interface MemoryProviderOutagesEntry {
+  readonly fetchedAtMs: number;
+  readonly entries: Map<string, ProviderOutageEntry>;
+}
+
 let memoryConsolidatedEntry: MemoryConsolidatedEntry | null = null;
 let inFlightMultiRefresh: Promise<MultiProviderCatalogSyncResult> | null = null;
+let memoryProviderOutagesEntry: MemoryProviderOutagesEntry | null = null;
 const memorySingleProviderCaches = new Map<
   SyncedCatalogProviderId,
   LegacyCachedCatalogRecord & { readonly idSet: ReadonlySet<string> }
@@ -216,7 +249,307 @@ const memorySingleProviderCaches = new Map<
 export function resetCatalogSyncCacheForTests(): void {
   memoryConsolidatedEntry = null;
   inFlightMultiRefresh = null;
+  memoryProviderOutagesEntry = null;
   memorySingleProviderCaches.clear();
+}
+
+const EXPLICIT_MAINTENANCE_HEADER_VALUES = new Set([
+  'switched-off',
+  'off',
+  'disabled',
+  'maintenance',
+]);
+
+const EXPLICIT_MAINTENANCE_ERROR_REGEX =
+  /maintenance_mode|in maintenance|under maintenance|switched[-_ ]?off|service disabled|permanently shut down|shutting down/i;
+
+/**
+ * Detects explicit maintenance / permanent-shutdown responses on upstream `GET /models` endpoints.
+ * Intentionally ignores 401/403/404/429/500/502/3xx so auth-gated or rate-limited endpoints
+ * never falsely hide working BYOK models.
+ */
+export function detectExplicitCatalogOutage(response: Response): string | null {
+  const coarenaHeader = response.headers.get('x-coarena-model-api')?.trim().toLowerCase();
+  if (coarenaHeader && EXPLICIT_MAINTENANCE_HEADER_VALUES.has(coarenaHeader)) {
+    return 'maintenance';
+  }
+  if (response.status === 503) {
+    return 'http-503';
+  }
+  if (response.status === 410) {
+    return 'http-410';
+  }
+  return null;
+}
+
+/**
+ * Returns true ONLY when an HTTP 200 `/models` JSON payload explicitly declares an empty model list
+ * (`[]` or `{ data: [] }`), distinguishing intentional catalog switch-off from schema changes or
+ * paid-only filtered lists.
+ */
+export function isExplicitEmptyModelList(payload: unknown): boolean {
+  if (Array.isArray(payload)) {
+    return payload.length === 0;
+  }
+  if (payload && typeof payload === 'object') {
+    const data = (payload as { data?: unknown }).data;
+    return Array.isArray(data) && data.length === 0;
+  }
+  return false;
+}
+
+/**
+ * Detects explicit upstream maintenance or HTTP 410 Gone errors from live inference responses.
+ */
+export function isExplicitMaintenanceUpstreamError(
+  status: number,
+  message: string,
+  code?: string,
+): string | null {
+  if (status === 410) {
+    return 'gone';
+  }
+  if (status === 503 || status === 502) {
+    if (
+      EXPLICIT_MAINTENANCE_ERROR_REGEX.test(message) ||
+      (code ? EXPLICIT_MAINTENANCE_ERROR_REGEX.test(code) : false)
+    ) {
+      return 'maintenance';
+    }
+  }
+  return null;
+}
+
+function parseActiveOutagesMap(
+  raw: unknown,
+  nowMs: number,
+): Map<string, ProviderOutageEntry> {
+  const active = new Map<string, ProviderOutageEntry>();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return active;
+  }
+  const root = raw as ProviderOutagesKvRecord;
+  const sourceMap =
+    root.providers && typeof root.providers === 'object' && !Array.isArray(root.providers)
+      ? root.providers
+      : (raw as Readonly<Record<string, unknown>>);
+
+  for (const [provider, value] of Object.entries(sourceMap)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const entry = value as Partial<ProviderOutageEntry>;
+    if (
+      typeof entry.reason === 'string' &&
+      entry.reason.trim().length > 0 &&
+      typeof entry.detectedAtMs === 'number' &&
+      Number.isFinite(entry.detectedAtMs) &&
+      typeof entry.expiresAtMs === 'number' &&
+      Number.isFinite(entry.expiresAtMs) &&
+      entry.expiresAtMs > nowMs
+    ) {
+      active.set(provider, {
+        reason: entry.reason.trim(),
+        detectedAtMs: entry.detectedAtMs,
+        expiresAtMs: entry.expiresAtMs,
+      });
+    }
+  }
+  return active;
+}
+
+/**
+ * Reads active passive maintenance outages from `provider:outage:v1` with a 30s isolate memory cache,
+ * pruning expired entries (`expiresAtMs <= nowMs`). Zero network calls — safe on hot inference paths.
+ */
+export async function readActiveProviderOutages(
+  env: GatewayBindings,
+  nowMs = Date.now(),
+): Promise<ReadonlyMap<string, ProviderOutageEntry>> {
+  if (
+    memoryProviderOutagesEntry &&
+    nowMs >= memoryProviderOutagesEntry.fetchedAtMs &&
+    nowMs - memoryProviderOutagesEntry.fetchedAtMs < PROVIDER_OUTAGE_MEMORY_TTL_MS
+  ) {
+    let anyExpired = false;
+    for (const entry of memoryProviderOutagesEntry.entries.values()) {
+      if (entry.expiresAtMs <= nowMs) {
+        anyExpired = true;
+        break;
+      }
+    }
+    if (!anyExpired) {
+      return memoryProviderOutagesEntry.entries;
+    }
+    const pruned = new Map<string, ProviderOutageEntry>();
+    for (const [provider, entry] of memoryProviderOutagesEntry.entries.entries()) {
+      if (entry.expiresAtMs > nowMs) {
+        pruned.set(provider, entry);
+      }
+    }
+    memoryProviderOutagesEntry = {
+      fetchedAtMs: memoryProviderOutagesEntry.fetchedAtMs,
+      entries: pruned,
+    };
+    return pruned;
+  }
+
+  if (!env.GATEWAY_KV) {
+    if (memoryProviderOutagesEntry) {
+      const pruned = new Map<string, ProviderOutageEntry>();
+      for (const [provider, entry] of memoryProviderOutagesEntry.entries.entries()) {
+        if (entry.expiresAtMs > nowMs) {
+          pruned.set(provider, entry);
+        }
+      }
+      memoryProviderOutagesEntry = { fetchedAtMs: nowMs, entries: pruned };
+      return pruned;
+    }
+    return new Map();
+  }
+
+  try {
+    const raw = await env.GATEWAY_KV.get<ProviderOutagesKvRecord>(KV_PROVIDER_OUTAGES_KEY, 'json');
+    const active = parseActiveOutagesMap(raw, nowMs);
+    memoryProviderOutagesEntry = { fetchedAtMs: nowMs, entries: active };
+    return active;
+  } catch {
+    return new Map();
+  }
+}
+
+/**
+ * Records a passive real-time maintenance / gone outage for `provider` in `provider:outage:v1`
+ * (10-minute TTL), deduplicating writes when an active entry still has >2 minutes remaining.
+ */
+export async function recordProviderMaintenanceOutage(
+  env: GatewayBindings,
+  provider: string,
+  reason: string,
+  nowMs = Date.now(),
+): Promise<void> {
+  const trimmedProvider = provider.trim();
+  if (!trimmedProvider) return;
+
+  const existingMem = memoryProviderOutagesEntry?.entries.get(trimmedProvider);
+  if (existingMem && existingMem.expiresAtMs - nowMs > PROVIDER_OUTAGE_DEDUP_REMAINING_MS) {
+    return;
+  }
+
+  let merged = new Map<string, ProviderOutageEntry>();
+  if (env.GATEWAY_KV) {
+    try {
+      const raw = await env.GATEWAY_KV.get<ProviderOutagesKvRecord>(
+        KV_PROVIDER_OUTAGES_KEY,
+        'json',
+      );
+      merged = parseActiveOutagesMap(raw, nowMs);
+      const existingKv = merged.get(trimmedProvider);
+      if (existingKv && existingKv.expiresAtMs - nowMs > PROVIDER_OUTAGE_DEDUP_REMAINING_MS) {
+        memoryProviderOutagesEntry = { fetchedAtMs: nowMs, entries: merged };
+        return;
+      }
+    } catch {
+      // Proceed with local isolate state if KV read fails
+    }
+  } else if (memoryProviderOutagesEntry) {
+    for (const [p, entry] of memoryProviderOutagesEntry.entries.entries()) {
+      if (entry.expiresAtMs > nowMs) {
+        merged.set(p, entry);
+      }
+    }
+  }
+
+  merged.set(trimmedProvider, {
+    reason: reason.trim() || 'maintenance',
+    detectedAtMs: nowMs,
+    expiresAtMs: nowMs + PROVIDER_OUTAGE_TTL_MS,
+  });
+
+  memoryProviderOutagesEntry = { fetchedAtMs: nowMs, entries: merged };
+
+  if (env.GATEWAY_KV) {
+    const payload: ProviderOutagesKvRecord = {
+      version: 1,
+      updatedAtMs: nowMs,
+      providers: Object.fromEntries(merged.entries()),
+    };
+    await env.GATEWAY_KV
+      .put(KV_PROVIDER_OUTAGES_KEY, JSON.stringify(payload), {
+        expirationTtl: PROVIDER_OUTAGE_KV_TTL_SECONDS,
+      })
+      .catch(() => {
+        // Non-fatal KV write error
+      });
+  }
+}
+
+async function clearRecoveredProviderOutages(
+  env: GatewayBindings,
+  recoveredProviders: readonly string[],
+  nowMs: number,
+): Promise<void> {
+  if (recoveredProviders.length === 0) return;
+  const recoveredSet = new Set(recoveredProviders);
+
+  if (memoryProviderOutagesEntry) {
+    let memChanged = false;
+    const nextMem = new Map<string, ProviderOutageEntry>();
+    for (const [provider, entry] of memoryProviderOutagesEntry.entries.entries()) {
+      if (recoveredSet.has(provider) || entry.expiresAtMs <= nowMs) {
+        memChanged = true;
+        continue;
+      }
+      nextMem.set(provider, entry);
+    }
+    if (memChanged) {
+      memoryProviderOutagesEntry = { fetchedAtMs: nowMs, entries: nextMem };
+    }
+  }
+
+  if (!env.GATEWAY_KV) return;
+
+  try {
+    const raw = await env.GATEWAY_KV.get<ProviderOutagesKvRecord>(KV_PROVIDER_OUTAGES_KEY, 'json');
+    if (!raw || typeof raw !== 'object') {
+      return;
+    }
+    const rawProviders =
+      raw.providers && typeof raw.providers === 'object' && !Array.isArray(raw.providers)
+        ? raw.providers
+        : (raw as Readonly<Record<string, unknown>>);
+    let touchedRecovered = false;
+    for (const p of recoveredSet) {
+      if (Object.prototype.hasOwnProperty.call(rawProviders, p)) {
+        touchedRecovered = true;
+      }
+    }
+    const current = parseActiveOutagesMap(raw, nowMs);
+    for (const p of recoveredSet) {
+      if (current.delete(p)) {
+        touchedRecovered = true;
+      }
+    }
+    if (!touchedRecovered) {
+      return;
+    }
+    memoryProviderOutagesEntry = { fetchedAtMs: nowMs, entries: current };
+    if (current.size === 0) {
+      await env.GATEWAY_KV.delete(KV_PROVIDER_OUTAGES_KEY).catch(() => {});
+    } else {
+      await env.GATEWAY_KV
+        .put(
+          KV_PROVIDER_OUTAGES_KEY,
+          JSON.stringify({
+            version: 1,
+            updatedAtMs: nowMs,
+            providers: Object.fromEntries(current.entries()),
+          }),
+          { expirationTtl: PROVIDER_OUTAGE_KV_TTL_SECONDS },
+        )
+        .catch(() => {});
+    }
+  } catch {
+    // Non-fatal KV recovery cleanup
+  }
 }
 
 function isZeroPrice(value: unknown): boolean {
@@ -823,22 +1156,27 @@ function buildMultiProviderResultFromSets(
     const source: CatalogSyncSource =
       !raw || raw.source === 'fallback-catalog'
         ? 'fallback-catalog'
-        : (sourceOverride ?? raw.source ?? 'fallback-catalog');
+        : raw.source === 'provider-offline'
+          ? 'provider-offline'
+          : (sourceOverride ?? raw.source ?? 'fallback-catalog');
     const syncedAt = raw?.syncedAt ?? null;
     if (syncedAt) {
       syncedTimestamps.push(syncedAt);
     }
+    const reason = raw?.reason;
     const entry: ProviderCatalogSyncResult = {
       provider,
       ids: preBuiltSets[provider],
       source,
       syncedAt,
+      ...(reason ? { reason } : {}),
     };
     providers[provider] = entry;
     summaryProviders[provider] = {
       source: entry.source,
       synced_at: entry.syncedAt,
       live_count: entry.ids.size,
+      ...(entry.source === 'provider-offline' ? { offline_reason: reason ?? 'offline' } : {}),
     };
   }
 
@@ -924,6 +1262,7 @@ async function fetchSingleProviderLive(
   readonly ids: string[];
   readonly source: CatalogSyncSource;
   readonly syncedAt: string | null;
+  readonly reason?: string;
 }> {
   const spec = PROVIDER_SYNC_SPECS[provider];
   const endpoint = spec.resolveEndpoint(options.env);
@@ -936,16 +1275,37 @@ async function fetchSingleProviderLive(
     const response = await options.fetchImpl(endpoint, {
       method: 'GET',
       headers: reqHeaders,
+      redirect: 'manual',
       signal: AbortSignal.timeout(CATALOG_SYNC_TIMEOUT_MS),
     });
 
+    const outageReason = detectExplicitCatalogOutage(response);
+    if (outageReason) {
+      await response.body?.cancel().catch(() => {});
+      return {
+        ids: [],
+        source: 'provider-offline',
+        syncedAt: new Date(nowMs).toISOString(),
+        reason: outageReason,
+      };
+    }
+
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
       return { ids: [], source: 'fallback-catalog', syncedAt: null };
     }
 
     const json = (await response.json()) as unknown;
     const ids = spec.extractIds(json);
     if (ids.length === 0) {
+      if (isExplicitEmptyModelList(json)) {
+        return {
+          ids: [],
+          source: 'provider-offline',
+          syncedAt: new Date(nowMs).toISOString(),
+          reason: 'empty-catalog',
+        };
+      }
       return {
         ids: [],
         source: 'fallback-catalog',
@@ -1062,14 +1422,19 @@ async function runDeduplicatedLiveMultiRefresh(
         readonly ids: readonly string[];
         readonly source: CatalogSyncSource;
         readonly syncedAt: string | null;
+        readonly reason?: string;
       }
     >;
     let anyLive = false;
     let openrouterIds: string[] = [];
+    const recoveredProviders: SyncedCatalogProviderId[] = [];
 
     for (const { provider, raw } of fetchedEntries) {
-      if (raw.source === 'live-fetch') {
+      if (raw.source === 'live-fetch' || raw.source === 'provider-offline') {
         anyLive = true;
+      }
+      if (raw.source === 'live-fetch' && raw.ids.length > 0) {
+        recoveredProviders.push(provider);
       }
       if (provider === 'openrouter') {
         openrouterIds = raw.ids;
@@ -1078,6 +1443,7 @@ async function runDeduplicatedLiveMultiRefresh(
         ids: raw.ids,
         source: raw.source,
         syncedAt: raw.syncedAt,
+        ...(raw.reason ? { reason: raw.reason } : {}),
       };
     }
 
@@ -1116,6 +1482,16 @@ async function runDeduplicatedLiveMultiRefresh(
         } else {
           await kvWrite;
         }
+      }
+    }
+
+    // Instant self-healing: clear any active maintenance outage for providers now returning live IDs
+    if (recoveredProviders.length > 0) {
+      const healWrite = clearRecoveredProviderOutages(options.env, recoveredProviders, nowMs);
+      if (!awaitKvWrite && options.onBackgroundWrite) {
+        options.onBackgroundWrite(healWrite);
+      } else {
+        await healWrite;
       }
     }
 
@@ -1228,6 +1604,7 @@ export async function fetchLiveProviderCatalogIds(
     ids: idSet,
     source: live.source,
     syncedAt: live.syncedAt,
+    ...(live.reason ? { reason: live.reason } : {}),
   };
 }
 
@@ -1296,16 +1673,46 @@ function isSyncedProvider(provider: string): provider is SyncedCatalogProviderId
 }
 
 /**
- * Evaluates whether a route is live-available according to the multi-provider catalog sync.
+ * Returns true if `provider` is explicitly marked offline in `catalogSync` (`'provider-offline'`)
+ * or currently carries an unexpired maintenance/gone outage entry in `outages`.
+ */
+export function isProviderOfflineInCatalogOrOutages(
+  provider: string,
+  sync: MultiProviderCatalogSyncResult | null,
+  outages?: ReadonlyMap<string, ProviderOutageEntry> | null,
+  nowMs = Date.now(),
+): boolean {
+  const outage = outages?.get(provider);
+  if (outage && outage.expiresAtMs > nowMs) {
+    return true;
+  }
+  if (sync && isSyncedProvider(provider)) {
+    return sync.providers[provider].source === 'provider-offline';
+  }
+  return false;
+}
+
+/**
+ * Evaluates whether a route is live-available according to the multi-provider catalog sync
+ * and optional active passive maintenance outages.
  */
 export function isRouteLiveAvailable(
   route: UpstreamRoute,
   sync: MultiProviderCatalogSyncResult,
+  outages?: ReadonlyMap<string, ProviderOutageEntry> | null,
+  nowMs = Date.now(),
 ): boolean {
+  const outage = outages?.get(route.provider);
+  if (outage && outage.expiresAtMs > nowMs) {
+    return false;
+  }
   if (!isSyncedProvider(route.provider)) {
     return true;
   }
   const providerSync = sync.providers[route.provider];
+  if (providerSync.source === 'provider-offline') {
+    return false;
+  }
   if (providerSync.source === 'fallback-catalog') {
     return true;
   }
@@ -1313,15 +1720,31 @@ export function isRouteLiveAvailable(
 }
 
 /**
- * Evaluates whether a canonical model is currently live-available across its routes.
+ * Evaluates whether a canonical model is currently live-available across its routes,
+ * factoring in both live catalog sync (`'provider-offline'` counts as checked with 0 live IDs)
+ * and optional active passive maintenance outages.
  */
 export function isModelLiveAvailable(
   model: WiresealModel,
   sync: MultiProviderCatalogSyncResult,
+  outages?: ReadonlyMap<string, ProviderOutageEntry> | null,
+  nowMs = Date.now(),
 ): boolean {
+  const eligibleRoutes =
+    outages && outages.size > 0
+      ? model.routes.filter((route) => {
+          const outage = outages.get(route.provider);
+          return !(outage && outage.expiresAtMs > nowMs);
+        })
+      : model.routes;
+
+  if (eligibleRoutes.length === 0) {
+    return false;
+  }
+
   let anyLiveSyncedProviderChecked = false;
 
-  for (const route of model.routes) {
+  for (const route of eligibleRoutes) {
     if (!isSyncedProvider(route.provider)) {
       if (model.accessMode === 'free-byok') {
         return true;
@@ -1333,6 +1756,9 @@ export function isModelLiveAvailable(
       continue;
     }
     anyLiveSyncedProviderChecked = true;
+    if (providerSync.source === 'provider-offline') {
+      continue;
+    }
     if (providerSync.ids.has(route.upstreamModelId)) {
       return true;
     }

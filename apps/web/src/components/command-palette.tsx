@@ -81,7 +81,27 @@ export function CommandPalette() {
     activeEl?.scrollIntoView({ block: 'nearest' });
   }, [paletteOpen, selectedIndex]);
 
-  const totalModelsCount = directory.models.length + MEDIA_MODELS.length;
+  const liveModels = React.useMemo(
+    () => directory.models.filter((entry) => entry.liveAvailable !== false),
+    [directory.models],
+  );
+  const offlineProviderSet = React.useMemo(
+    () => new Set(directory.offlineProviders ?? []),
+    [directory.offlineProviders],
+  );
+  const liveMediaModels = React.useMemo(
+    () =>
+      offlineProviderSet.size === 0
+        ? MEDIA_MODELS
+        : MEDIA_MODELS.filter(
+            (media) =>
+              media.routes.length === 0 ||
+              media.routes.some((r) => !offlineProviderSet.has(r.provider)),
+          ),
+    [offlineProviderSet],
+  );
+
+  const totalModelsCount = liveModels.length + liveMediaModels.length;
 
   const actions = React.useMemo<PaletteAction[]>(() => {
     const baseUrl = `${apiBaseUrl}/v1`;
@@ -257,7 +277,7 @@ export function CommandPalette() {
       },
     ];
 
-    for (const entry of directory.models) {
+    for (const entry of liveModels) {
       const maker = formatModelMaker(entry.model);
       const providersText = entry.model.routes
         .map((r) => `${r.provider} ${formatProviderShort(r.provider)} ${formatProviderName(r.provider)}`)
@@ -278,7 +298,7 @@ export function CommandPalette() {
       });
     }
 
-    for (const entry of directory.models) {
+    for (const entry of liveModels) {
       const maker = formatModelMaker(entry.model);
       const providersText = entry.model.routes
         .map((r) => `${r.provider} ${formatProviderShort(r.provider)}`)
@@ -301,7 +321,7 @@ export function CommandPalette() {
       });
     }
 
-    for (const media of MEDIA_MODELS) {
+    for (const media of liveMediaModels) {
       const providersText = media.routes
         .map((r) => `${r.provider} ${formatProviderShort(r.provider)} ${formatProviderName(r.provider)}`)
         .join(' ');
@@ -345,7 +365,8 @@ export function CommandPalette() {
     return list;
   }, [
     apiBaseUrl,
-    directory.models,
+    liveModels,
+    liveMediaModels,
     totalModelsCount,
     openKeyModal,
     openProofForModel,

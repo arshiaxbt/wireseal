@@ -29,6 +29,7 @@ import {
 import type { CompactionSummary, KVNamespaceLike, VerifierEnv } from '../types.js';
 
 export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
+export const KV_PROVIDER_OUTAGES_KEY = 'provider:outage:v1';
 export const KV_QUARANTINE_INCIDENTS_KEY = 'quarantine:incidents:v1';
 /** 6h TTL keeps Neon Postgres suspended (scale-to-zero) between rare quarantine syncs (<4 wakeups/day instead of 96/day). */
 export const KV_QUARANTINE_INCIDENTS_TTL_SECONDS = 21600;
@@ -202,6 +203,13 @@ export function parseCatalogLiveV2(rawJson: string | null): ParsedCatalogLiveV2 
         const obj = entry as Record<string, unknown>;
         const ids = extractStringArray(obj.ids) ?? extractStringArray(obj.liveIds) ?? [];
         const source = typeof obj.source === 'string' ? obj.source : undefined;
+        if (source === 'provider-offline') {
+          providers.set(typedProvider, {
+            ids: new Set(),
+            liveChecked: true,
+          });
+          continue;
+        }
         const liveChecked =
           source !== undefined
             ? source !== 'fallback-catalog'
@@ -409,6 +417,77 @@ function extractOpenAiModelIds(payload: unknown): string[] {
   return ids;
 }
 
+const EXPLICIT_MAINTENANCE_HEADER_VALUES = new Set([
+  'switched-off',
+  'off',
+  'disabled',
+  'maintenance',
+]);
+
+function detectExplicitCatalogOutage(response: Response): string | null {
+  const coarenaHeader = response.headers.get('x-coarena-model-api')?.trim().toLowerCase();
+  if (coarenaHeader && EXPLICIT_MAINTENANCE_HEADER_VALUES.has(coarenaHeader)) {
+    return 'maintenance';
+  }
+  if (response.status === 503) {
+    return 'http-503';
+  }
+  if (response.status === 410) {
+    return 'http-410';
+  }
+  return null;
+}
+
+function isExplicitEmptyModelList(payload: unknown): boolean {
+  if (Array.isArray(payload)) {
+    return payload.length === 0;
+  }
+  if (payload && typeof payload === 'object') {
+    const data = (payload as { data?: unknown }).data;
+    return Array.isArray(data) && data.length === 0;
+  }
+  return false;
+}
+
+/**
+ * Defensively parses Gateway's `provider:outage:v1` KV payload and returns providers with an
+ * active unexpired maintenance/gone outage (`expiresAtMs > nowMs`).
+ */
+export function parseActiveProviderOutagesV1(
+  rawJson: string | null,
+  nowMs: number,
+): ReadonlySet<UpstreamProviderId> {
+  const active = new Set<UpstreamProviderId>();
+  if (!rawJson) return active;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return active;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return active;
+  }
+
+  const root = parsed as Record<string, unknown>;
+  const sourceMap =
+    root.providers && typeof root.providers === 'object' && !Array.isArray(root.providers)
+      ? (root.providers as Record<string, unknown>)
+      : root;
+
+  for (const [providerId, value] of Object.entries(sourceMap)) {
+    if (!KNOWN_UPSTREAM_PROVIDER_IDS.has(providerId)) continue;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const expiresAtMs = (value as { expiresAtMs?: unknown }).expiresAtMs;
+    if (typeof expiresAtMs === 'number' && Number.isFinite(expiresAtMs) && expiresAtMs > nowMs) {
+      active.add(providerId as UpstreamProviderId);
+    }
+  }
+
+  return active;
+}
+
 /**
  * Lightweight zero-token fallback catalog fetch (`GET /models` only — 0 AI tokens spent!)
  * executed ONLY when `catalog:live:v2` is absent during compaction so offline models are
@@ -574,14 +653,31 @@ async function fetchLightweightLiveCatalogFallback(
           const res = await fetchFn(target.url, {
             method: 'GET',
             headers: { Accept: 'application/json', ...(target.headers ?? {}) },
+            redirect: 'manual',
             signal: AbortSignal.timeout(LIGHTWEIGHT_CATALOG_TIMEOUT_MS),
           });
-          if (!res.ok) return;
+          if (detectExplicitCatalogOutage(res) !== null) {
+            await res.body?.cancel().catch(() => {});
+            providers.set(target.provider, {
+              ids: new Set(),
+              liveChecked: true,
+            });
+            return;
+          }
+          if (!res.ok) {
+            await res.body?.cancel().catch(() => {});
+            return;
+          }
           const json = (await res.json()) as unknown;
           const ids = target.extract(json);
           if (ids.length > 0) {
             providers.set(target.provider, {
               ids: new Set(ids),
+              liveChecked: true,
+            });
+          } else if (isExplicitEmptyModelList(json)) {
+            providers.set(target.provider, {
+              ids: new Set(),
               liveChecked: true,
             });
           }
@@ -647,13 +743,20 @@ function resolveModelCatalogState(
   // Otherwise match Gateway's `isModelLiveAvailable` semantics across all routes
   let anyLiveSyncedProviderChecked = false;
   for (const route of sortedRoutes) {
+    const providerCatalog = catalog.providers.get(route.provider);
     if (!SYNCED_CATALOG_PROVIDERS.has(route.provider)) {
+      if (providerCatalog && providerCatalog.liveChecked) {
+        anyLiveSyncedProviderChecked = true;
+        if (providerCatalog.ids.has(route.upstreamModelId)) {
+          return { liveAvailable: true, activeProvider: route.provider, quantization };
+        }
+        continue;
+      }
       if (model.accessMode === 'free-byok') {
         return { liveAvailable: true, activeProvider: route.provider, quantization };
       }
       continue;
     }
-    const providerCatalog = catalog.providers.get(route.provider);
     if (!providerCatalog || !providerCatalog.liveChecked) {
       continue;
     }
@@ -934,6 +1037,7 @@ export async function runBatchCompaction(
     incidents,
     existingRecords,
     rawCatalogJson,
+    rawProviderOutagesJson,
     existingQuarantineJson,
   ] = await Promise.all([
     typeof store.getCompactionWindowSummary24h === 'function'
@@ -955,6 +1059,9 @@ export async function runBatchCompaction(
     loadModelStatusRecords(options.env.GATEWAY_KV),
     options.env.GATEWAY_KV
       ? options.env.GATEWAY_KV.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null)
+      : Promise.resolve(null),
+    options.env.GATEWAY_KV
+      ? options.env.GATEWAY_KV.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null)
       : Promise.resolve(null),
     options.env.GATEWAY_KV
       ? options.env.GATEWAY_KV.get(KV_QUARANTINE_INCIDENTS_KEY, 'text').catch(() => null)
@@ -1007,6 +1114,22 @@ export async function runBatchCompaction(
     if (fallbackFetch) {
       catalog = await fetchLightweightLiveCatalogFallback(options.env, fallbackFetch);
     }
+  }
+
+  // Merge active unexpired passive maintenance outages (`provider:outage:v1`) into catalog providers
+  const activeOutageProviders = parseActiveProviderOutagesV1(rawProviderOutagesJson, nowMs);
+  if (activeOutageProviders.size > 0) {
+    const mergedProviders = new Map(catalog.providers);
+    for (const outageProvider of activeOutageProviders) {
+      mergedProviders.set(outageProvider, {
+        ids: new Set(),
+        liveChecked: true,
+      });
+    }
+    catalog = {
+      ...catalog,
+      providers: mergedProviders,
+    };
   }
 
   const records: Record<string, ModelStatusRecord> = {};

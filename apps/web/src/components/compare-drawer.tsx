@@ -92,7 +92,7 @@ export function CompareDrawer({
   const quickAddCandidates = React.useMemo(() => {
     const pinnedSet = new Set(pinnedEntries.map((e) => e.model.id));
     return directory.models
-      .filter((e) => e.model.isFlagship && !pinnedSet.has(e.model.id))
+      .filter((e) => e.liveAvailable !== false && e.model.isFlagship && !pinnedSet.has(e.model.id))
       .slice(0, 4);
   }, [directory.models, pinnedEntries]);
 

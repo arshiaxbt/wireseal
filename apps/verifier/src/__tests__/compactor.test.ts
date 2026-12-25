@@ -25,8 +25,11 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   KV_CATALOG_LIVE_KEY,
+  KV_PROVIDER_OUTAGES_KEY,
   KV_QUARANTINE_INCIDENTS_KEY,
   KV_QUARANTINE_INCIDENTS_TTL_SECONDS,
+  parseActiveProviderOutagesV1,
+  parseCatalogLiveV2,
   runBatchCompaction,
   SYNCED_CATALOG_PROVIDER_IDS,
 } from '../cron/compactor.js';
@@ -1316,5 +1319,162 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(neonTouched).toBe(false);
     expect(run6.kvWrites).toBe(1);
     expect(JSON.parse((await kv.get(KV_QUARANTINE_INCIDENTS_KEY))!)).toEqual(activeIncidents);
+  });
+
+  it('B11: marks provider-offline catalog entries, provider:outage:v1 active outages, and lightweight switched-off/empty/503/410 responses as offline in models:status:latest', async () => {
+    const keyFixture = await createTestEd25519Fixture('verifier-offline-v76');
+    const { d1, store } = createTestD1ReceiptStore();
+    const kv = createInstrumentedKV();
+    const nowMs = Date.parse('2026-12-25T09:40:00.000Z');
+
+    // 1. parseCatalogLiveV2 explicitly treats 'provider-offline' as liveChecked: true with empty ids
+    const parsedOffline = parseCatalogLiveV2(
+      JSON.stringify({
+        version: 2,
+        providers: {
+          coarena: { ids: ['stale-should-be-ignored'], source: 'provider-offline', reason: 'maintenance' },
+          openrouter: { ids: ['z-ai/glm-5.3:free'], source: 'live-fetch' },
+          kado: { ids: [], source: 'fallback-catalog' },
+        },
+      }),
+    );
+    expect(parsedOffline.providers.get('coarena')?.liveChecked).toBe(true);
+    expect(parsedOffline.providers.get('coarena')?.ids.size).toBe(0);
+    expect(parsedOffline.providers.get('openrouter')?.liveChecked).toBe(true);
+    expect(parsedOffline.providers.get('openrouter')?.ids.has('z-ai/glm-5.3:free')).toBe(true);
+    expect(parsedOffline.providers.get('kado')?.liveChecked).toBe(false);
+
+    // 2. parseActiveProviderOutagesV1 honors unexpired outages and ignores expired ones
+    const parsedOutages = parseActiveProviderOutagesV1(
+      JSON.stringify({
+        version: 1,
+        providers: {
+          coarena: { reason: 'maintenance', detectedAtMs: nowMs - 60_000, expiresAtMs: nowMs + 540_000 },
+          vaaya: { reason: 'maintenance', detectedAtMs: nowMs - 700_000, expiresAtMs: nowMs - 1_000 },
+        },
+      }),
+      nowMs,
+    );
+    expect(parsedOutages.has('coarena')).toBe(true);
+    expect(parsedOutages.has('vaaya')).toBe(false);
+
+    const env: VerifierEnv = {
+      ENVIRONMENT: 'test',
+      RECEIPT_STORE_DRIVER: 'd1',
+      RECEIPTS_D1: d1,
+      GATEWAY_KV: kv,
+      TLOG_ORIGIN: 'wireseal.dev/transparency/v1',
+      WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
+    };
+
+    // 3. catalog:live:v2 has coarena as 'provider-offline' -> CoArena exclusive models marked offline!
+    await kv.put(
+      KV_CATALOG_LIVE_KEY,
+      JSON.stringify({
+        version: 2,
+        syncedAt: new Date(nowMs).toISOString(),
+        fetchedAtMs: nowMs,
+        providers: {
+          coarena: { ids: [], source: 'provider-offline', syncedAt: new Date(nowMs).toISOString(), reason: 'maintenance' },
+          openrouter: { ids: ['z-ai/glm-5.3:free'], source: 'live-fetch', syncedAt: new Date(nowMs).toISOString() },
+        },
+        quantization: {},
+      }),
+    );
+
+    await runBatchCompaction({ env, store, nowMs });
+    const published1 = JSON.parse((await kv.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
+    const sol1 = ModelStatusRecordSchema.parse(published1['openai/gpt-6.2-sol']);
+    expect(sol1.liveAvailable).toBe(false);
+    expect(sol1.verificationState).toBe('offline');
+    const glm1 = ModelStatusRecordSchema.parse(published1['z-ai/glm-5.3:free']);
+    expect(glm1.liveAvailable).toBe(true);
+    expect(glm1.verificationState).toBe('catalog-live');
+
+    // 4. Even when catalog:live:v2 still lists coarena LIVE, an active provider:outage:v1 overrides it to offline!
+    await kv.put(
+      KV_CATALOG_LIVE_KEY,
+      JSON.stringify({
+        version: 2,
+        syncedAt: new Date(nowMs).toISOString(),
+        fetchedAtMs: nowMs,
+        providers: {
+          coarena: { ids: ['gpt-6-2-sol'], source: 'live-fetch', syncedAt: new Date(nowMs).toISOString() },
+          opentyphoon: { ids: ['typhoon-v2.5-30b-a3b-instruct'], source: 'live-fetch', syncedAt: new Date(nowMs).toISOString() },
+        },
+        quantization: {},
+      }),
+    );
+    await kv.put(
+      KV_PROVIDER_OUTAGES_KEY,
+      JSON.stringify({
+        version: 1,
+        updatedAtMs: nowMs,
+        providers: {
+          coarena: { reason: 'maintenance', detectedAtMs: nowMs - 30_000, expiresAtMs: nowMs + 570_000 },
+          opentyphoon: { reason: 'maintenance', detectedAtMs: nowMs - 700_000, expiresAtMs: nowMs - 10_000 }, // expired!
+        },
+      }),
+    );
+
+    await runBatchCompaction({ env, store, nowMs });
+    const published2 = JSON.parse((await kv.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
+    const sol2 = ModelStatusRecordSchema.parse(published2['openai/gpt-6.2-sol']);
+    expect(sol2.liveAvailable).toBe(false);
+    expect(sol2.verificationState).toBe('offline');
+    const typhoon2 = ModelStatusRecordSchema.parse(published2['opentyphoon/typhoon-v2.5-30b-a3b']);
+    expect(typhoon2.liveAvailable).toBe(true);
+    expect(typhoon2.verificationState).toBe('catalog-live');
+
+    // 5. Lightweight fallback (when catalog:live:v2 is absent) passes redirect: 'manual' and marks switched-off / empty / 503 / 410 offline while keeping 401 fallback online!
+    const kvFresh = createInstrumentedKV();
+    const envFresh: VerifierEnv = { ...env, GATEWAY_KV: kvFresh };
+    const seenRedirects = new Set<string | undefined>();
+
+    await runBatchCompaction({
+      env: envFresh,
+      store,
+      nowMs,
+      fetchFn: async (input, init) => {
+        const url = String(input);
+        seenRedirects.add(init?.redirect);
+        if (url.includes('coarena.ai/api/v1/models')) {
+          return new Response(JSON.stringify({ object: 'list', data: [] }), {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-coarena-model-api': 'switched-off',
+            },
+          });
+        }
+        if (url.includes('opentyphoon.ai/v1/models')) {
+          return new Response('Gone', { status: 410 });
+        }
+        if (url.includes('openrouter.ai/api/v1/models')) {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: 'z-ai/glm-5.3:free', pricing: { prompt: '0', completion: '0' } }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        // Auth-gated 401 on remaining providers stays fallback-online (zero false positives)
+        return new Response('Unauthorized', { status: 401 });
+      },
+    });
+
+    expect(seenRedirects.has('manual')).toBe(true);
+    expect(seenRedirects.has('error')).toBe(false);
+    const published3 = JSON.parse((await kvFresh.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
+    const sol3 = ModelStatusRecordSchema.parse(published3['openai/gpt-6.2-sol']);
+    expect(sol3.liveAvailable).toBe(false);
+    expect(sol3.verificationState).toBe('offline');
+    const typhoon3 = ModelStatusRecordSchema.parse(published3['opentyphoon/typhoon-v2.5-30b-a3b']);
+    expect(typhoon3.liveAvailable).toBe(false);
+    expect(typhoon3.verificationState).toBe('offline');
+    const glm3 = ModelStatusRecordSchema.parse(published3['z-ai/glm-5.3:free']);
+    expect(glm3.liveAvailable).toBe(true);
+    expect(glm3.verificationState).toBe('catalog-live');
   });
 });

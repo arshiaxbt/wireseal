@@ -794,7 +794,11 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
         if (url === 'https://blockrun.ai/api/v1/models') {
           return new Response(JSON.stringify({ data: [{ id: 'thinkingmachines/inkling-2-small' }] }), { status: 200 });
         }
-        // Simulate non-fatal upstream 503/401 on other providers
+        if (url === 'https://api.kado.so/v1/models') {
+          // Simulate auth-gated /models (HTTP 401) -> stays fallback-catalog (zero false positives)
+          return new Response('Unauthorized', { status: 401 });
+        }
+        // Simulate explicit upstream maintenance 503 on other providers -> provider-offline
         return new Response('unavailable', { status: 503 });
       },
     });
@@ -806,6 +810,8 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     expect(syncRes.providers.munito.ids.has('deepseek-ai/deepseek-v4.1-flash-1214')).toBe(true);
     expect(syncRes.providers.blockrun.ids.has('thinkingmachines/inkling-2-small')).toBe(true);
     expect(syncRes.providers.kado.source).toBe('fallback-catalog');
+    expect(syncRes.providers.vaaya.source).toBe('provider-offline');
+    expect(syncRes.providers.vaaya.reason).toBe('http-503');
     expect(kv.putCount).toBe(1);
   });
 

@@ -45,10 +45,14 @@ import {
   type ResolvedProviderCredential,
 } from './auth.js';
 import {
+  isExplicitMaintenanceUpstreamError,
   isModelLiveAvailable,
   isRouteLiveAvailable,
+  readActiveProviderOutages,
   readCachedCatalogSyncV2,
+  recordProviderMaintenanceOutage,
   type MultiProviderCatalogSyncResult,
+  type ProviderOutageEntry,
 } from './catalog-sync.js';
 import { loadUserRoutingPresets } from './combos.js';
 import {
@@ -649,11 +653,24 @@ function isModelMarkedOffline(
   model: WiresealModel,
   status: NormalizedModelStatusEntry | undefined,
   cachedCatalog: MultiProviderCatalogSyncResult | null,
+  providerOutages?: ReadonlyMap<string, ProviderOutageEntry>,
+  nowMs = Date.now(),
 ): boolean {
   if (status && status.liveAvailable === false) {
     return true;
   }
-  if (cachedCatalog && !isModelLiveAvailable(model, cachedCatalog)) {
+  if (cachedCatalog && !isModelLiveAvailable(model, cachedCatalog, providerOutages, nowMs)) {
+    return true;
+  }
+  if (
+    providerOutages &&
+    providerOutages.size > 0 &&
+    model.routes.length > 0 &&
+    model.routes.every((r) => {
+      const outage = providerOutages.get(r.provider);
+      return Boolean(outage && outage.expiresAtMs > nowMs);
+    })
+  ) {
     return true;
   }
   return false;
@@ -1045,6 +1062,7 @@ function expandCandidatesForModel(options: {
   readonly model: WiresealModel;
   readonly status: NormalizedModelStatusEntry | undefined;
   readonly cachedCatalog: MultiProviderCatalogSyncResult | null;
+  readonly providerOutages?: ReadonlyMap<string, ProviderOutageEntry>;
   readonly userCreds: ReadonlyMap<UpstreamProviderId, ResolvedProviderCredential[]>;
   readonly cooldownMap: ReadonlyMap<string, CooldownRecord>;
   readonly preferredProvider: UpstreamProviderId | undefined;
@@ -1073,6 +1091,7 @@ function expandCandidatesForModel(options: {
     model,
     status,
     cachedCatalog,
+    providerOutages,
     userCreds,
     cooldownMap,
     preferredProvider,
@@ -1098,7 +1117,7 @@ function expandCandidatesForModel(options: {
   let minCooldownSeconds: number | null = null;
   let missingCredential = false;
 
-  if (isModelMarkedOffline(model, status, cachedCatalog)) {
+  if (isModelMarkedOffline(model, status, cachedCatalog, providerOutages, nowMs)) {
     return {
       candidates,
       skippedQuarantined: false,
@@ -1187,7 +1206,13 @@ function expandCandidatesForModel(options: {
       continue;
     }
 
-    if (cachedCatalog && !isRouteLiveAvailable(route, cachedCatalog)) {
+    const activeOutage = providerOutages?.get(route.provider);
+    if (activeOutage && activeOutage.expiresAtMs > nowMs) {
+      skippedOffline = true;
+      continue;
+    }
+
+    if (cachedCatalog && !isRouteLiveAvailable(route, cachedCatalog, providerOutages, nowMs)) {
       skippedOffline = true;
       continue;
     }
@@ -1422,6 +1447,7 @@ export async function planRouteExecution(options: {
   const settled = await Promise.allSettled([
     loadUnifiedModelStatusMap(options.env, nowMs),
     readCachedCatalogSyncV2(options.env, nowMs),
+    readActiveProviderOutages(options.env, nowMs),
     resolveAllUserProviderCredentials({
       principal: options.principal,
       env: options.env,
@@ -1457,7 +1483,7 @@ export async function planRouteExecution(options: {
       : Promise.resolve(getWarmLiveProviderSpeedMapSync(nowMs)),
   ]);
 
-  const [statusRes, catalogRes, credsRes, doRes, combosRes, speedMapRes] = settled;
+  const [statusRes, catalogRes, outagesRes, credsRes, doRes, combosRes, speedMapRes] = settled;
   const firstRejection = settled.find(
     (item): item is PromiseRejectedResult => item.status === 'rejected',
   );
@@ -1484,6 +1510,7 @@ export async function planRouteExecution(options: {
 
   const statusMap = (statusRes as PromiseFulfilledResult<Awaited<ReturnType<typeof loadUnifiedModelStatusMap>>>).value;
   const cachedCatalog = (catalogRes as PromiseFulfilledResult<Awaited<ReturnType<typeof readCachedCatalogSyncV2>>>).value;
+  const providerOutages = (outagesRes as PromiseFulfilledResult<Awaited<ReturnType<typeof readActiveProviderOutages>>>).value;
   const userCreds = (credsRes as PromiseFulfilledResult<Awaited<ReturnType<typeof resolveAllUserProviderCredentials>>>).value;
   const doResult = (doRes as PromiseFulfilledResult<
     | { readonly kind: 'coalesced'; readonly res: Awaited<ReturnType<typeof acquireQuotaWithCooldowns>> }
@@ -1566,6 +1593,7 @@ export async function planRouteExecution(options: {
           model: stepModel,
           status: statusMap.get(stepModel.id),
           cachedCatalog,
+          providerOutages,
           userCreds,
           cooldownMap,
           preferredProvider: options.principal.preferredProvider,
@@ -1719,6 +1747,7 @@ export async function planRouteExecution(options: {
           model: stepModel,
           status: statusMap.get(stepModel.id),
           cachedCatalog,
+          providerOutages,
           userCreds,
           cooldownMap,
           preferredProvider: step.provider ?? options.principal.preferredProvider,
@@ -1886,6 +1915,7 @@ export async function planRouteExecution(options: {
           model,
           status: statusMap.get(model.id),
           cachedCatalog,
+          providerOutages,
           userCreds,
           cooldownMap,
           preferredProvider: options.principal.preferredProvider,
@@ -2036,6 +2066,7 @@ export async function planRouteExecution(options: {
     model: targetModel,
     status: statusMap.get(targetModel.id),
     cachedCatalog,
+    providerOutages,
     userCreds,
     cooldownMap,
     preferredProvider: options.principal.preferredProvider,
@@ -2054,6 +2085,10 @@ export async function planRouteExecution(options: {
   }
 
   let fallbackModelIds: string[] = [];
+  let anyFallbackSkippedCooldown = false;
+  let fallbackMinCooldownSeconds: number | null = null;
+  const fallbackCooldownReasons = new Set<string>();
+
   const expandFallbackCandidates = (
     ignoreCooldowns: boolean,
     skipBalanceExhaustedCooldowns = false,
@@ -2068,6 +2103,7 @@ export async function planRouteExecution(options: {
         model: fallbackModel,
         status: statusMap.get(fallbackModel.id),
         cachedCatalog,
+        providerOutages,
         userCreds,
         cooldownMap,
         preferredProvider: options.principal.preferredProvider,
@@ -2081,6 +2117,18 @@ export async function planRouteExecution(options: {
         nowMs,
         liveSpeedMap,
       });
+      if (!ignoreCooldowns && fb.skippedCooldown) {
+        anyFallbackSkippedCooldown = true;
+        for (const r of fb.skippedCooldownReasons) {
+          fallbackCooldownReasons.add(r);
+        }
+        if (fb.minCooldownSeconds !== null) {
+          fallbackMinCooldownSeconds =
+            fallbackMinCooldownSeconds === null
+              ? fb.minCooldownSeconds
+              : Math.min(fallbackMinCooldownSeconds, fb.minCooldownSeconds);
+        }
+      }
       let stepCandidates = preferFast
         ? sortProviderRoutesByFastest(fb.candidates, nowMs, liveSpeedMap)
         : fb.candidates;
@@ -2154,6 +2202,25 @@ export async function planRouteExecution(options: {
   const primaryCooldownReasons = new Set(primary.skippedCooldownReasons);
   const allPrimaryCooldownsBalanceExhausted =
     primaryCooldownReasons.size > 0 && [...primaryCooldownReasons].every(isBalanceCooldownReason);
+  const allFallbackCooldownsBalanceExhausted =
+    fallbackCooldownReasons.size > 0 &&
+    [...fallbackCooldownReasons].every(isBalanceCooldownReason);
+
+  const anyEffectiveCooldown =
+    primary.skippedCooldown || (allowModelFailover && anyFallbackSkippedCooldown);
+  const combinedCooldownReasons = new Set<string>(primaryCooldownReasons);
+  let combinedMinCooldownSeconds: number | null = primary.minCooldownSeconds;
+  if (allowModelFailover && anyFallbackSkippedCooldown) {
+    for (const reason of fallbackCooldownReasons) {
+      combinedCooldownReasons.add(reason);
+    }
+    if (fallbackMinCooldownSeconds !== null) {
+      combinedMinCooldownSeconds =
+        combinedMinCooldownSeconds === null
+          ? fallbackMinCooldownSeconds
+          : Math.min(combinedMinCooldownSeconds, fallbackMinCooldownSeconds);
+    }
+  }
 
   if (
     allCandidates.length === 0 &&
@@ -2166,6 +2233,7 @@ export async function planRouteExecution(options: {
       model: targetModel,
       status: statusMap.get(targetModel.id),
       cachedCatalog,
+      providerOutages,
       userCreds,
       cooldownMap,
       preferredProvider: options.principal.preferredProvider,
@@ -2190,6 +2258,19 @@ export async function planRouteExecution(options: {
   } else if (
     allCandidates.length === 0 &&
     allowModelFailover &&
+    anyFallbackSkippedCooldown &&
+    !allFallbackCooldownsBalanceExhausted &&
+    fallbackMinCooldownSeconds !== null &&
+    fallbackMinCooldownSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
+  ) {
+    const cooledFallbacks = expandFallbackCandidates(true, true);
+    if (cooledFallbacks.length > 0) {
+      allCandidates = cooledFallbacks;
+      preQueueWaitMs = computeMicroQueueWaitMs(fallbackMinCooldownSeconds);
+    }
+  } else if (
+    allCandidates.length === 0 &&
+    allowModelFailover &&
     primary.skippedCooldown &&
     !allPrimaryCooldownsBalanceExhausted
   ) {
@@ -2209,18 +2290,18 @@ export async function planRouteExecution(options: {
         message: `No Zero-Data-Retention (ZDR) upstream route is currently available for "${targetModel.id}".`,
       });
     }
-    if (primary.skippedProviderFilter && !primary.skippedCooldown) {
+    if (primary.skippedProviderFilter && !anyEffectiveCooldown) {
       throw new RouteResolutionError({
         status: 422,
         code: 'provider_routing_no_match',
         message: `No route matched the requested provider routing preferences for "${targetModel.id}".`,
       });
     }
-    if (primary.skippedCooldown) {
+    if (anyEffectiveCooldown) {
       throw buildCooldownExhaustedError(
         `"${targetModel.id}"`,
-        primary.minCooldownSeconds,
-        primaryCooldownReasons,
+        combinedMinCooldownSeconds,
+        combinedCooldownReasons,
       );
     }
     if (primary.skippedQuarantined && !primary.missingCredential) {
@@ -2315,6 +2396,7 @@ export async function executeRoutedInference(options: {
     readonly status: number;
     readonly retryAfterSeconds: number | null;
     readonly message: string;
+    readonly maintenanceReason?: string;
   }> = [];
 
   if (signal?.aborted) {
@@ -2433,14 +2515,40 @@ export async function executeRoutedInference(options: {
       }
       lastError = err;
 
+      // Passive real-time maintenance / gone outage circuit breaker (shared KV + 30s RAM cache)
+      const maintenanceReason = isExplicitMaintenanceUpstreamError(
+        err.status,
+        err.message,
+        err.code,
+      );
+      if (maintenanceReason) {
+        const outagePromise = recordProviderMaintenanceOutage(
+          env,
+          candidate.route.provider,
+          maintenanceReason,
+          nowMs + queuedMs,
+        ).catch(() => {
+          // Non-fatal KV outage write error
+        });
+        if (onBackgroundWrite) {
+          onBackgroundWrite(outagePromise);
+        } else {
+          void outagePromise;
+        }
+      }
+
       // Determine whether another eligible (non-failed) candidate exists to fail over to immediately.
-      // HTTP 401/402/403 are account/key-wide -> skip ALL remaining candidates sharing (provider, keyLabel).
+      // HTTP 401/402/403 (and explicit provider maintenance/410) are provider/key-wide -> skip ALL remaining candidates sharing (provider, keyLabel).
       // HTTP 400/404/413/422/408/429/5xx may be model- or provider-specific -> skip only this failing candidate
       // so other compatible models/providers can still succeed cleanly up to MAX_FAILOVER_ATTEMPTS!
-      const isGlobalFailoverStatus = RETRYABLE_UPSTREAM_STATUSES.has(err.status);
+      const isGlobalFailoverStatus =
+        RETRYABLE_UPSTREAM_STATUSES.has(err.status) || Boolean(maintenanceReason);
       const isRouteLevel4xxFailover = ROUTE_FAILOVER_4XX_STATUSES.has(err.status);
       const willExhaustProviderKey =
-        err.status === 402 || err.status === 401 || err.status === 403;
+        err.status === 402 ||
+        err.status === 401 ||
+        err.status === 403 ||
+        Boolean(maintenanceReason);
       let hasEligibleNext = false;
       if (
         (isGlobalFailoverStatus || isRouteLevel4xxFailover) &&
@@ -2494,6 +2602,7 @@ export async function executeRoutedInference(options: {
         status: err.status,
         retryAfterSeconds: err.retryAfterSeconds,
         message: err.message,
+        ...(maintenanceReason ? { maintenanceReason } : {}),
       });
 
       const failoverReason = classifyFailoverReason(err);
@@ -2550,7 +2659,11 @@ export async function executeRoutedInference(options: {
     const retryAfterSeconds =
       retryAfterCandidates.length > 0 ? Math.min(...retryAfterCandidates) : 30;
     const providersSummary = attemptedErrors
-      .map((entry) => `${entry.provider} (${entry.status})`)
+      .map((entry) =>
+        entry.maintenanceReason
+          ? `${entry.provider} (${entry.status}: ${entry.maintenanceReason})`
+          : `${entry.provider} (${entry.status})`,
+      )
       .join(', ');
 
     if (allBalanceExhausted) {

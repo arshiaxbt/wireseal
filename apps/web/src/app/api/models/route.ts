@@ -46,6 +46,8 @@ export async function GET(request: Request) {
   const provider = url.searchParams.get('provider')?.trim() || '';
   const flagship = url.searchParams.get('flagship')?.trim() || '';
   const q = url.searchParams.get('q')?.trim().toLowerCase() || '';
+  const rawIncludeOffline = url.searchParams.get('include_offline')?.trim().toLowerCase() || '';
+  const includeOffline = rawIncludeOffline === 'true' || rawIncludeOffline === '1';
 
   const canonicalUrl = new URL('/api/models', url.origin);
   if (category) canonicalUrl.searchParams.set('category', category);
@@ -53,6 +55,7 @@ export async function GET(request: Request) {
   if (provider) canonicalUrl.searchParams.set('provider', provider);
   if (flagship) canonicalUrl.searchParams.set('flagship', flagship);
   if (q) canonicalUrl.searchParams.set('q', q);
+  if (includeOffline) canonicalUrl.searchParams.set('include_offline', 'true');
 
   const edgeCache = getEdgeCache();
   const cacheKey = new Request(canonicalUrl.toString(), { method: 'GET' });
@@ -66,7 +69,7 @@ export async function GET(request: Request) {
   const data = await getWiresealDirectoryData();
   const isUnfiltered = !category && !accessMode && !provider && !flagship && !q;
 
-  const models = isUnfiltered
+  const matchingModels = isUnfiltered
     ? data.models
     : data.models.filter((entry) => {
         if (category && entry.model.category !== category) return false;
@@ -84,7 +87,13 @@ export async function GET(request: Request) {
         return true;
       });
 
-  const filteredIds = isUnfiltered ? null : new Set(models.map((m) => m.model.id));
+  const models = includeOffline
+    ? matchingModels
+    : matchingModels.filter((entry) => entry.liveAvailable !== false);
+  const hiddenOfflineCount = matchingModels.length - models.length;
+
+  const filteredIds =
+    isUnfiltered && includeOffline ? null : new Set(models.map((m) => m.model.id));
   const eliteSource = filteredIds
     ? data.eliteModels.filter((m) => filteredIds.has(m.model.id))
     : data.eliteModels;
@@ -116,6 +125,8 @@ export async function GET(request: Request) {
     eliteModelIds: eliteSource.map((m) => m.id),
     optionalByokModelIds: optionalByokSource.map((m) => m.id),
     providers: data.providers,
+    offlineProviders: data.offlineProviders,
+    hiddenOfflineCount,
     aliases: data.aliases,
     incidents: data.incidents,
     recentReceipts: deduplicatedRecentReceipts,

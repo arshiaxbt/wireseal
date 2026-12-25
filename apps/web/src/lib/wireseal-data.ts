@@ -9,6 +9,7 @@ import {
   PROVIDER_LIST,
   QuantizationSummarySchema,
   SEMANTIC_ALIASES,
+  UPSTREAM_PROVIDER_IDS,
   WiresealReceiptSchema,
   createEmptyPassiveModelMetrics,
   type Ed25519PublicJwk,
@@ -36,8 +37,9 @@ import {
 } from './runtime-env';
 import { getPublicApiBaseUrl } from './utils';
 
-const KV_MODELS_STATUS_KEY = 'models:status:latest';
-const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
+export const KV_MODELS_STATUS_KEY = 'models:status:latest';
+export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
+export const KV_PROVIDER_OUTAGES_KEY = 'provider:outage:v1';
 export const KV_QUARANTINE_INCIDENTS_KEY = 'quarantine:incidents:v1';
 const KV_QUARANTINE_INCIDENTS_TTL_SECONDS = 600;
 const QUARANTINE_PG_TIMEOUT_MS = 400;
@@ -47,11 +49,7 @@ const DIRECTORY_STALE_TTL_MS = 600_000;
 const JWKS_CACHE_TTL_MS = 5 * 60_000;
 const JWKS_EMPTY_CACHE_TTL_MS = 15_000;
 
-const SYNCED_CATALOG_PROVIDERS = new Set<UpstreamProviderId>([
-  'openrouter',
-  'nvidia-nim',
-  'kilo-gateway',
-]);
+const KNOWN_UPSTREAM_PROVIDER_IDS = new Set<string>(UPSTREAM_PROVIDER_IDS);
 
 declare global {
   var __wiresealDirectoryCache:
@@ -107,6 +105,7 @@ export interface SlimWiresealDirectoryPayload {
   readonly checkpoint: StoredCheckpoint | null;
   readonly modelStates: readonly SlimModelDynamicState[];
   readonly incidents: readonly IncidentRecord[];
+  readonly offlineProviders: readonly UpstreamProviderId[];
 }
 
 const SLIM_PAYLOAD_CACHE = new WeakMap<WiresealDirectoryPayload, SlimWiresealDirectoryPayload>();
@@ -141,6 +140,7 @@ export function toSlimDirectoryPayload(
       latestReceipt: entry.latestReceipt,
     })),
     incidents: full.incidents,
+    offlineProviders: full.offlineProviders,
   };
   SLIM_PAYLOAD_CACHE.set(full, slim);
   return slim;
@@ -162,6 +162,7 @@ export interface WiresealDirectoryPayload {
   readonly aliases: readonly SemanticAlias[];
   readonly incidents: readonly IncidentRecord[];
   readonly recentReceipts: readonly WiresealReceipt[];
+  readonly offlineProviders: readonly UpstreamProviderId[];
 }
 
 function aliasesForModel(modelId: string): string[] {
@@ -330,33 +331,91 @@ function parseModelsStatusSnapshot(rawJson: string | null): Record<string, Model
   }
 }
 
-interface ParsedCatalogFallback {
-  readonly providers: ReadonlyMap<UpstreamProviderId, { readonly ids: ReadonlySet<string>; readonly liveChecked: boolean }>;
-  readonly quantization: ReadonlyMap<string, QuantizationSummary>;
+export function parseActiveProviderOutages(
+  rawJson: string | null,
+  nowMs = Date.now(),
+): ReadonlySet<UpstreamProviderId> {
+  const active = new Set<UpstreamProviderId>();
+  if (!rawJson) return active;
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return active;
+    }
+    const root = parsed as Record<string, unknown>;
+    const candidateMaps: readonly Record<string, unknown>[] = [
+      root,
+      ...(root.providers && typeof root.providers === 'object' && !Array.isArray(root.providers)
+        ? [root.providers as Record<string, unknown>]
+        : []),
+      ...(root.outages && typeof root.outages === 'object' && !Array.isArray(root.outages)
+        ? [root.outages as Record<string, unknown>]
+        : []),
+    ];
+    for (const sourceMap of candidateMaps) {
+      for (const [providerId, value] of Object.entries(sourceMap)) {
+        if (!KNOWN_UPSTREAM_PROVIDER_IDS.has(providerId)) continue;
+        if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+        const expiresAtMs = (value as { readonly expiresAtMs?: unknown }).expiresAtMs;
+        if (
+          typeof expiresAtMs === 'number' &&
+          Number.isFinite(expiresAtMs) &&
+          expiresAtMs > nowMs
+        ) {
+          active.add(providerId as UpstreamProviderId);
+        }
+      }
+    }
+    return active;
+  } catch {
+    return active;
+  }
 }
 
-function parseCatalogLiveFallback(rawJson: string | null): ParsedCatalogFallback | null {
+export interface ParsedProviderCatalogState {
+  readonly ids: ReadonlySet<string>;
+  readonly liveChecked: boolean;
+  readonly source?: string;
+}
+
+export interface ParsedCatalogFallback {
+  readonly providers: ReadonlyMap<UpstreamProviderId, ParsedProviderCatalogState>;
+  readonly quantization: ReadonlyMap<string, QuantizationSummary>;
+  readonly offlineProviders: ReadonlySet<UpstreamProviderId>;
+}
+
+export function parseCatalogLiveFallback(rawJson: string | null): ParsedCatalogFallback | null {
   if (!rawJson) return null;
   try {
     const parsed: unknown = JSON.parse(rawJson);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     const root = parsed as Record<string, unknown>;
-    const providers = new Map<UpstreamProviderId, { readonly ids: ReadonlySet<string>; readonly liveChecked: boolean }>();
+    const providers = new Map<UpstreamProviderId, ParsedProviderCatalogState>();
     const quantization = new Map<string, QuantizationSummary>();
+    const offlineProviders = new Set<UpstreamProviderId>();
 
     if (root.providers && typeof root.providers === 'object' && !Array.isArray(root.providers)) {
       for (const [providerId, entry] of Object.entries(root.providers as Record<string, unknown>)) {
-        if (!SYNCED_CATALOG_PROVIDERS.has(providerId as UpstreamProviderId)) continue;
+        if (!KNOWN_UPSTREAM_PROVIDER_IDS.has(providerId)) continue;
         if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const typedProvider = providerId as UpstreamProviderId;
         const obj = entry as Record<string, unknown>;
         const ids = Array.isArray(obj.ids)
           ? obj.ids.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
           : [];
         const source = typeof obj.source === 'string' ? obj.source : undefined;
-        const liveChecked = source !== undefined ? source !== 'fallback-catalog' : ids.length > 0;
-        providers.set(providerId as UpstreamProviderId, {
-          ids: new Set(ids),
+        const isExplicitOffline = source === 'provider-offline';
+        const idSet = isExplicitOffline ? new Set<string>() : new Set(ids);
+        const liveChecked =
+          isExplicitOffline ||
+          (source !== undefined ? source !== 'fallback-catalog' : idSet.size > 0);
+        if (isExplicitOffline || (liveChecked && idSet.size === 0)) {
+          offlineProviders.add(typedProvider);
+        }
+        providers.set(typedProvider, {
+          ids: idSet,
           liveChecked,
+          ...(source !== undefined ? { source } : {}),
         });
       }
     }
@@ -370,50 +429,132 @@ function parseCatalogLiveFallback(rawJson: string | null): ParsedCatalogFallback
       }
     }
 
-    return providers.size > 0 || quantization.size > 0 ? { providers, quantization } : null;
+    return providers.size > 0 || quantization.size > 0 || offlineProviders.size > 0
+      ? { providers, quantization, offlineProviders }
+      : null;
   } catch {
     return null;
   }
 }
 
-function evaluateCatalogLiveForModel(
+type RealtimeRouteVerdict = 'confirmed-live' | 'offline' | 'unknown';
+
+function classifyRouteRealtime(
+  modelId: string,
+  route: WiresealModel['routes'][number],
+  catalog: ParsedCatalogFallback | null,
+  offlineProviderSet: ReadonlySet<UpstreamProviderId>,
+): RealtimeRouteVerdict {
+  if (offlineProviderSet.has(route.provider)) {
+    return 'offline';
+  }
+  const providerCatalog = catalog?.providers.get(route.provider);
+  if (providerCatalog && providerCatalog.liveChecked) {
+    return providerCatalog.ids.has(route.upstreamModelId) || providerCatalog.ids.has(modelId)
+      ? 'confirmed-live'
+      : 'offline';
+  }
+  return 'unknown';
+}
+
+function evaluateRealtimeModelHealth(
   model: WiresealModel,
-  catalog: ParsedCatalogFallback,
+  rec: ModelStatusRecord | undefined,
+  catalog: ParsedCatalogFallback | null,
+  offlineProviderSet: ReadonlySet<UpstreamProviderId>,
+  realReceipt: WiresealReceipt | null,
 ): {
   readonly liveAvailable: boolean;
   readonly activeProvider: UpstreamProviderId;
+  readonly verificationState: VerificationState;
+  readonly trustScore: TrustScoreBreakdown | null;
   readonly quantization: QuantizationSummary | null;
 } {
   const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
-  const quantization = catalog.quantization.get(model.id) ?? null;
+  const catalogQuantization = catalog?.quantization.get(model.id) ?? null;
 
-  let activeProvider: UpstreamProviderId = sortedRoutes[0]?.provider ?? 'openrouter';
-  let anySyncedChecked = false;
-  let liveAvailable = false;
+  const classified = sortedRoutes.map((route) => ({
+    route,
+    verdict: classifyRouteRealtime(model.id, route, catalog, offlineProviderSet),
+  }));
 
-  for (const route of sortedRoutes) {
-    if (!SYNCED_CATALOG_PROVIDERS.has(route.provider)) {
-      if (model.accessMode === 'free-byok') {
-        return { liveAvailable: true, activeProvider: route.provider, quantization };
+  const allRoutesOffline =
+    classified.length > 0 && classified.every((item) => item.verdict === 'offline');
+  const firstConfirmedLive = classified.find((item) => item.verdict === 'confirmed-live')?.route;
+  const firstNonOffline = classified.find((item) => item.verdict !== 'offline')?.route;
+
+  if (rec) {
+    if (allRoutesOffline) {
+      return {
+        liveAvailable: false,
+        activeProvider: rec.activeProvider,
+        verificationState: 'offline',
+        trustScore: null,
+        quantization: rec.quantization ?? catalogQuantization,
+      };
+    }
+
+    if (!rec.liveAvailable) {
+      if (firstConfirmedLive) {
+        return {
+          liveAvailable: true,
+          activeProvider: firstConfirmedLive.provider,
+          verificationState: realReceipt ? 'traffic-observed' : 'catalog-live',
+          trustScore: null,
+          quantization: rec.quantization ?? catalogQuantization,
+        };
       }
-      continue;
+      return {
+        liveAvailable: false,
+        activeProvider: rec.activeProvider,
+        verificationState: rec.verificationState,
+        trustScore: null,
+        quantization: rec.quantization ?? catalogQuantization,
+      };
     }
-    const providerCatalog = catalog.providers.get(route.provider);
-    if (!providerCatalog || !providerCatalog.liveChecked) {
-      continue;
+
+    const activeRecEntry = classified.find((item) => item.route.provider === rec.activeProvider);
+    if (activeRecEntry?.verdict === 'offline' && firstNonOffline) {
+      return {
+        liveAvailable: true,
+        activeProvider: firstNonOffline.provider,
+        verificationState: realReceipt ? 'traffic-observed' : 'catalog-live',
+        trustScore: null,
+        quantization: rec.quantization ?? catalogQuantization,
+      };
     }
-    anySyncedChecked = true;
-    if (providerCatalog.ids.has(route.upstreamModelId)) {
-      activeProvider = route.provider;
-      liveAvailable = true;
-      break;
-    }
+
+    return {
+      liveAvailable: true,
+      activeProvider: rec.activeProvider,
+      verificationState: rec.verificationState,
+      trustScore: rec.verificationState === 'challenge-verified' ? rec.trustScore : null,
+      quantization: rec.quantization ?? catalogQuantization,
+    };
   }
 
+  if (allRoutesOffline) {
+    return {
+      liveAvailable: false,
+      activeProvider: sortedRoutes[0]?.provider ?? 'openrouter',
+      verificationState: 'offline',
+      trustScore: null,
+      quantization: catalogQuantization,
+    };
+  }
+
+  const chosenProvider =
+    firstConfirmedLive?.provider ??
+    firstNonOffline?.provider ??
+    sortedRoutes[0]?.provider ??
+    'openrouter';
+
   return {
-    liveAvailable: anySyncedChecked ? liveAvailable : true,
-    activeProvider,
-    quantization,
+    liveAvailable: true,
+    activeProvider: chosenProvider,
+    verificationState: realReceipt ? 'traffic-observed' : 'catalog-live',
+    trustScore: null,
+    quantization: catalogQuantization,
   };
 }
 
@@ -603,10 +744,13 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
 
   const since24hIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-  // Phase 1: Single parallel Promise.all across KV snapshot, JWKS, D1 telemetry, and Neon quarantine incidents.
+  // Phase 1: Single parallel Promise.all across KV snapshots (`models:status:latest`, `catalog:live:v2`, `provider:outage:v1`), JWKS, D1 telemetry, and Neon quarantine incidents.
   // Skip expensive full 24h D1 `getHourlyMetrics24h` scan unless KV `models:status:latest` lacks hourly buckets!
+  const nowMs = Date.now();
   const [
     rawStatusKv,
+    rawCatalogKv,
+    rawOutagesKv,
     jwks,
     d1Checkpoint,
     d1Incidents,
@@ -615,6 +759,12 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
   ] = await Promise.all([
     cfEnv?.GATEWAY_KV
       ? cfEnv.GATEWAY_KV.get(KV_MODELS_STATUS_KEY, 'text').catch(() => null)
+      : Promise.resolve(null),
+    cfEnv?.GATEWAY_KV
+      ? cfEnv.GATEWAY_KV.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null)
+      : Promise.resolve(null),
+    cfEnv?.GATEWAY_KV
+      ? cfEnv.GATEWAY_KV.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null)
       : Promise.resolve(null),
     fetchPublicJwks(cfEnv),
     d1Store ? d1Store.getCheckpoint().catch(() => null) : Promise.resolve(null),
@@ -637,8 +787,20 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
 
   let source: WiresealDirectoryPayload['source'] = 'static-catalog';
   let statusByModel: Record<string, ModelStatusRecord> | null = parseModelsStatusSnapshot(rawStatusKv);
-  let catalogFallback: ParsedCatalogFallback | null = null;
+  const catalogFallback: ParsedCatalogFallback | null = parseCatalogLiveFallback(rawCatalogKv);
+  const activeProviderOutages = parseActiveProviderOutages(rawOutagesKv, nowMs);
   let d1HourlyMap: Record<string, readonly HourlyMetricBucket[]> = {};
+
+  const offlineProviderSet = new Set<UpstreamProviderId>();
+  if (catalogFallback) {
+    for (const providerId of catalogFallback.offlineProviders) {
+      offlineProviderSet.add(providerId);
+    }
+  }
+  for (const providerId of activeProviderOutages) {
+    offlineProviderSet.add(providerId);
+  }
+  const offlineProviders: readonly UpstreamProviderId[] = Array.from(offlineProviderSet).sort();
 
   const kvHasHourly =
     statusByModel !== null &&
@@ -651,23 +813,16 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
 
   if (statusByModel) {
     source = 'kv-snapshot';
+  } else if (catalogFallback) {
+    source = 'catalog-live';
   } else {
-    // Fallback 1: consolidated `catalog:live:v2` in KV
-    if (cfEnv?.GATEWAY_KV) {
-      const rawCatalogKv = await cfEnv.GATEWAY_KV.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null);
-      catalogFallback = parseCatalogLiveFallback(rawCatalogKv);
-      if (catalogFallback) {
-        source = 'catalog-live';
-      }
-    }
-
-    // Fallback 2: Gateway `/v1/status`
-    if (!catalogFallback) {
-      const gatewayStatus = await fetchGatewayStatusFallback();
-      if (gatewayStatus) {
-        statusByModel = gatewayStatus;
-        source = 'gateway-live';
-      }
+    // Fallback: Gateway `/v1/status`
+    const gatewayStatus = await fetchGatewayStatusFallback();
+    if (gatewayStatus) {
+      statusByModel = gatewayStatus;
+      source = 'gateway-live';
+    } else if (activeProviderOutages.size > 0) {
+      source = 'catalog-live';
     }
   }
 
@@ -785,14 +940,24 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
     }
   }
 
-  // Assemble honest EnrichedModelEntry across all curated models
+  // Assemble honest EnrichedModelEntry across all curated models (with real-time catalog:live:v2 & provider:outage:v1 overlay)
   const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
     const rec = statusByModel?.[model.id];
     const realReceipt = latestReceiptByModel.get(model.id) ?? null;
     const fallbackHourly: readonly HourlyMetricBucket[] = d1HourlyMap[model.id] ?? [];
+    const realtime = evaluateRealtimeModelHealth(
+      model,
+      rec,
+      catalogFallback,
+      offlineProviderSet,
+      realReceipt,
+    );
+    const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(
+      model,
+      realtime.activeProvider,
+    );
 
     if (rec) {
-      const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(model, rec.activeProvider);
       const hourly24h: readonly HourlyMetricBucket[] =
         rec.hourly24h && rec.hourly24h.length > 0 ? rec.hourly24h : fallbackHourly;
       return {
@@ -803,50 +968,18 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
         activeProvider,
         quotaBadge,
         quotaSource,
-        liveAvailable: rec.liveAvailable,
-        verificationState: rec.verificationState,
-        trustScore: rec.verificationState === 'challenge-verified' ? rec.trustScore : null,
+        liveAvailable: realtime.liveAvailable,
+        verificationState: realtime.verificationState,
+        trustScore: realtime.trustScore,
         passive: rec.passive,
         hourly24h,
-        quantization: rec.quantization,
+        quantization: realtime.quantization,
         latestReceiptId: rec.latestReceiptId ?? realReceipt?.receiptId ?? null,
         latestReceiptAt: rec.latestReceiptAt ?? realReceipt?.issuedAt ?? rec.passive.lastObservedAt,
         latestReceipt: realReceipt,
       };
     }
 
-    if (catalogFallback) {
-      const evalState = evaluateCatalogLiveForModel(model, catalogFallback);
-      const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(
-        model,
-        evalState.activeProvider,
-      );
-      const verificationState: VerificationState = !evalState.liveAvailable
-        ? 'offline'
-        : realReceipt
-          ? 'traffic-observed'
-          : 'catalog-live';
-      return {
-        id: model.id,
-        modelId: model.id,
-        model,
-        aliasIds: aliasesForModel(model.id),
-        activeProvider,
-        quotaBadge,
-        quotaSource,
-        liveAvailable: evalState.liveAvailable,
-        verificationState,
-        trustScore: null,
-        passive: createEmptyPassiveModelMetrics(),
-        hourly24h: fallbackHourly,
-        quantization: evalState.quantization,
-        latestReceiptId: realReceipt?.receiptId ?? null,
-        latestReceiptAt: realReceipt?.issuedAt ?? null,
-        latestReceipt: realReceipt,
-      };
-    }
-
-    const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(model);
     return {
       id: model.id,
       modelId: model.id,
@@ -855,12 +988,12 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
       activeProvider,
       quotaBadge,
       quotaSource,
-      liveAvailable: true,
-      verificationState: realReceipt ? 'traffic-observed' : 'catalog-live',
+      liveAvailable: realtime.liveAvailable,
+      verificationState: realtime.verificationState,
       trustScore: null,
       passive: createEmptyPassiveModelMetrics(),
       hourly24h: fallbackHourly,
-      quantization: null,
+      quantization: realtime.quantization,
       latestReceiptId: realReceipt?.receiptId ?? null,
       latestReceiptAt: realReceipt?.issuedAt ?? null,
       latestReceipt: realReceipt,
@@ -883,6 +1016,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
     aliases: SEMANTIC_ALIASES,
     incidents,
     recentReceipts,
+    offlineProviders,
   };
 }
 
@@ -924,6 +1058,7 @@ function buildStaticDirectoryFallback(): WiresealDirectoryPayload {
     aliases: SEMANTIC_ALIASES,
     incidents: [],
     recentReceipts: [],
+    offlineProviders: [],
   };
 }
 

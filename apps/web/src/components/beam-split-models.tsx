@@ -122,7 +122,25 @@ export function BeamSplitModels() {
   const ui = MODELS_UI_COPY[locale] ?? MODELS_UI_COPY.en;
   const reduceMotion = useReducedMotion();
 
-  const allModels = directory.models;
+  const allModels = React.useMemo(
+    () => directory.models.filter((entry) => entry.liveAvailable !== false),
+    [directory.models],
+  );
+  const offlineProviderSet = React.useMemo(
+    () => new Set<UpstreamProviderId>(directory.offlineProviders ?? []),
+    [directory.offlineProviders],
+  );
+  const liveMediaModels = React.useMemo(
+    () =>
+      offlineProviderSet.size === 0
+        ? MEDIA_MODELS
+        : MEDIA_MODELS.filter(
+            (media) =>
+              media.routes.length === 0 ||
+              media.routes.some((r) => !offlineProviderSet.has(r.provider)),
+          ),
+    [offlineProviderSet],
+  );
   const defaultModelId = React.useMemo(() => {
     const initialPrimary = allModels.filter((e) => !isNicheLlmEntry(e));
     const firstGroup = groupModelsByBrand(initialPrimary)[0];
@@ -306,7 +324,7 @@ export function BeamSplitModels() {
       setSortKey(null);
       if (isMediaTab(tabParam as CategoryFilter)) {
         const firstInTab = groupMediaByBrand(
-          MEDIA_MODELS.filter((m) => m.tabGroup === tabParam),
+          liveMediaModels.filter((m) => m.tabGroup === tabParam),
         )[0]?.models[0];
         if (firstInTab) setExpandedId(firstInTab.id);
       }
@@ -326,7 +344,7 @@ export function BeamSplitModels() {
           setExpandedBrandMore((prev) => ({ ...prev, [bk]: true }));
         }
       } else {
-        const matchedMedia = MEDIA_MODELS.find((m) => m.id === modelParam);
+        const matchedMedia = liveMediaModels.find((m) => m.id === modelParam);
         if (matchedMedia) {
           hasUrlSyncIntentRef.current = true;
           setCategory(matchedMedia.tabGroup);
@@ -360,7 +378,7 @@ export function BeamSplitModels() {
     }
 
     urlHydratedRef.current = true;
-  }, [allModels, setActiveModelId]);
+  }, [allModels, liveMediaModels, setActiveModelId]);
 
   // Instant cross-component selection when picking a Decision/Multimodal model from Ctrl+K
   React.useEffect(() => {
@@ -429,16 +447,20 @@ export function BeamSplitModels() {
   const unlockedLlmModels = React.useMemo(() => {
     if (connectedProviders.size === 0) return [];
     return allModels.filter((entry) =>
-      entry.model.routes.some((r) => connectedProviders.has(r.provider)),
+      entry.model.routes.some(
+        (r) => connectedProviders.has(r.provider) && !offlineProviderSet.has(r.provider),
+      ),
     );
-  }, [allModels, connectedProviders]);
+  }, [allModels, connectedProviders, offlineProviderSet]);
 
   const unlockedMediaModels = React.useMemo(() => {
     if (connectedProviders.size === 0) return [];
-    return MEDIA_MODELS.filter((m) =>
-      m.routes.some((r) => connectedProviders.has(r.provider)),
+    return liveMediaModels.filter((m) =>
+      m.routes.some(
+        (r) => connectedProviders.has(r.provider) && !offlineProviderSet.has(r.provider),
+      ),
     );
-  }, [connectedProviders]);
+  }, [connectedProviders, liveMediaModels, offlineProviderSet]);
 
   const unlockedModelIdSet = React.useMemo(() => {
     const ids = new Set<string>();
@@ -453,7 +475,7 @@ export function BeamSplitModels() {
   const filteredMediaModels = React.useMemo(() => {
     if (!isMediaTab(category)) return [];
     const q = deferredSearchQuery.trim().toLowerCase();
-    return MEDIA_MODELS.filter((m) => {
+    return liveMediaModels.filter((m) => {
       if (m.tabGroup !== category) return false;
       if (
         zdrOnly &&
@@ -482,14 +504,14 @@ export function BeamSplitModels() {
       }
       return true;
     }).sort((a, b) => a.popularityRank - b.popularityRank);
-  }, [category, deferredSearchQuery, zdrOnly, accessFilter]);
+  }, [category, deferredSearchQuery, zdrOnly, accessFilter, liveMediaModels]);
 
   // Inline cross-tab search across ALL Decision & Multimodal models when searching on LLM/All tabs
   const inlineMediaMatches = React.useMemo(() => {
     if (isMediaTab(category) || category === 'my-access') return [];
     const q = deferredSearchQuery.trim().toLowerCase();
     if (!q) return [];
-    return MEDIA_MODELS.filter((m) => {
+    return liveMediaModels.filter((m) => {
       if (
         zdrOnly &&
         !m.routes.some((r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr')
@@ -515,7 +537,7 @@ export function BeamSplitModels() {
         )
       );
     }).sort((a, b) => a.popularityRank - b.popularityRank);
-  }, [category, deferredSearchQuery, zdrOnly, accessFilter]);
+  }, [category, deferredSearchQuery, zdrOnly, accessFilter, liveMediaModels]);
 
   const filteredUnlockedLlms = React.useMemo(() => {
     if (!isMyAccessView || unlockedLlmModels.length === 0) return [];
@@ -1017,8 +1039,13 @@ export function BeamSplitModels() {
     const displayName = showBrandIcon ? model.name : nameParts.rest;
     const brandKey = getModelBrandKey(model);
     const ctxLabel = formatContextLength(model.contextLength);
+    const liveRoutes =
+      offlineProviderSet.size > 0
+        ? model.routes.filter((r) => !offlineProviderSet.has(r.provider))
+        : model.routes;
+    const effectiveRoutes = liveRoutes.length > 0 ? liveRoutes : model.routes;
     const uniquePools = Array.from(
-      new Set(model.routes.map((r) => formatProviderShort(r.provider))),
+      new Set(effectiveRoutes.map((r) => formatProviderShort(r.provider))),
     );
     const checkState = liveChecks[model.id];
     const isSweeping = sweepingId === model.id;
@@ -1633,7 +1660,7 @@ export function BeamSplitModels() {
     );
   };
 
-  const totalCatalogCount = allModels.length + MEDIA_MODELS.length;
+  const totalCatalogCount = allModels.length + liveMediaModels.length;
   const heroModelCount = isMyAccessView
     ? filteredUnlockedLlms.length + filteredUnlockedMedia.length
     : activeMediaView
@@ -1655,8 +1682,13 @@ export function BeamSplitModels() {
     const { rest } = splitBrandPrefix(media.name);
     const displayName = showBrandIcon ? media.name : rest;
     const brandKey = getModelBrandKey(media.id);
+    const liveMediaRoutes =
+      offlineProviderSet.size > 0
+        ? media.routes.filter((r) => !offlineProviderSet.has(r.provider))
+        : media.routes;
+    const effectiveMediaRoutes = liveMediaRoutes.length > 0 ? liveMediaRoutes : media.routes;
     const uniqueProviders = [
-      ...new Set(media.routes.map((r) => formatProviderShort(r.provider))),
+      ...new Set(effectiveMediaRoutes.map((r) => formatProviderShort(r.provider))),
     ];
     const snippet = showCode ? buildMediaSnippet(media, codeLang, baseUrl, displayKey) : '';
 
@@ -2200,7 +2232,7 @@ export function BeamSplitModels() {
                           setCategory(cat.id);
                           setSortKey(null);
                           const firstMedia = groupMediaByBrand(
-                            MEDIA_MODELS.filter((m) => m.tabGroup === cat.id),
+                            liveMediaModels.filter((m) => m.tabGroup === cat.id),
                           )[0]?.models[0];
                           if (firstMedia) {
                             setExpandedId(firstMedia.id);

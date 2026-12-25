@@ -2037,16 +2037,32 @@ export function LandingLusionFlow() {
               ))}
             </ul>
 
-            {/* Interactive 20-Second No-Account 429 Recovery Demo */}
+            {/* Compact Interactive 429 Recovery Trigger (expands cleanly only on click) */}
             <div
               data-hero-429-demo="true"
-              className="lusion-demo-card mt-5 rounded-xl border border-border-strong/70 p-3.5 text-xs"
+              className={`mt-4 text-xs transition-colors ${
+                demoPhase === 'idle'
+                  ? 'flex flex-wrap items-center gap-3'
+                  : 'lusion-demo-card rounded-xl border border-border-strong/70 p-3.5'
+              }`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2.5">
-                <span className="font-mono text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
-                  {t.landing.demoEyebrow}
-                </span>
-                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-secondary-foreground">
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={runRecoveryDemo}
+                  data-hero-429-demo-trigger="true"
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3.5 text-[11.5px] font-medium text-foreground transition-colors hover:border-verified/60 hover:text-verified"
+                >
+                  <span aria-hidden="true" className="size-1.5 rounded-full bg-verified" />
+                  <span>
+                    {demoPhase === 'idle'
+                      ? t.landing.demoRunBtn
+                      : demoPhase === 'running-429'
+                        ? t.landing.demoRunningBtn
+                        : t.landing.demoReplayBtn}
+                  </span>
+                </button>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground">
                   <input
                     type="checkbox"
                     checked={demoZdrOnly}
@@ -2057,32 +2073,7 @@ export function LandingLusionFlow() {
                 </label>
               </div>
 
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                <code
-                  dir="ltr"
-                  className="max-w-full truncate font-mono text-[11px] text-foreground"
-                >
-                  POST /v1/chat/completions · wireseal/never-stop{demoZdrOnly ? ':zdr' : ''}
-                </code>
-                <button
-                  type="button"
-                  onClick={runRecoveryDemo}
-                  data-hero-429-demo-trigger="true"
-                  className="inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-[11.5px] font-semibold text-primary-foreground transition-opacity hover:opacity-90"
-                >
-                  {demoPhase === 'idle'
-                    ? t.landing.demoRunBtn
-                    : demoPhase === 'running-429'
-                      ? t.landing.demoRunningBtn
-                      : t.landing.demoReplayBtn}
-                </button>
-              </div>
-
-              {demoPhase === 'idle' ? (
-                <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-                  {t.landing.demoIdleHint}
-                </p>
-              ) : (
+              {demoPhase !== 'idle' && (
                 <div className="mt-2.5 space-y-2 border-t border-border/60 pt-2.5 text-[11px]">
                   <div className="flex flex-wrap items-baseline justify-between gap-1.5">
                     <span className="font-medium text-foreground">{t.landing.demoPrimaryLabel}</span>
@@ -2125,9 +2116,6 @@ export function LandingLusionFlow() {
                           >
                             X-Wireseal-Receipt-Id: rcpt_01JWG8K4Q9 · Model-Served: deepseek/deepseek-v4.1-flash-1214 · Failover-Count: 1 · X-Wireseal-Signature: ed25519:7f9c…4a12
                           </div>
-                          <p className="text-[10.5px] text-muted-foreground">
-                            {t.landing.demoReceiptSummary}
-                          </p>
                         </div>
                       )}
                     </>

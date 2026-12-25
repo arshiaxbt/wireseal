@@ -366,7 +366,7 @@ const CHAT_ONBOARDING_COPY: Readonly<
 > = {
   en: {
     readyExplainBanner:
-      '"{badge}" counts live models reachable on free-cloud & connected pools with zero upstream signup — you just need a free $0 wsl_live_ gateway key (1-click sign-in, no card) to send browser requests.',
+      '{badge} on free cloud — mint a $0 wsl_live_ key to stream.',
     readyExplainPopover:
       '"{badge}" shows live models reachable across free-cloud & connected pools. A free wsl_live_ gateway key is still required to authenticate requests.',
     keyPopoverHelper:
@@ -374,7 +374,7 @@ const CHAT_ONBOARDING_COPY: Readonly<
   },
   es: {
     readyExplainBanner:
-      '"{badge}" cuenta modelos en vivo disponibles en pools gratuitos y conectados sin registro previo — solo necesitas una clave gratuita wsl_live_ ($0, sin tarjeta) para enviar peticiones desde el navegador.',
+      '{badge} en nube gratis — crea una clave $0 wsl_live_ para chatear.',
     readyExplainPopover:
       '"{badge}" muestra modelos en vivo alcanzables en pools gratuitos y conectados. Aún se requiere una clave gratuita wsl_live_ para autenticar peticiones.',
     keyPopoverHelper:
@@ -382,7 +382,7 @@ const CHAT_ONBOARDING_COPY: Readonly<
   },
   zh: {
     readyExplainBanner:
-      '“{badge}” 表示免注册远程云池与已连接来源当前可用的在线模型数 — 只需 1 个免费 $0 的 wsl_live_ 网关密钥（一键登录，免绑卡）即可在浏览器发起对话请求。',
+      '免费云池已有 {badge} 可用，获取免费 wsl_live_ 密钥即可直接对话。',
     readyExplainPopover:
       '“{badge}” 统计免费云池与已连接来源当前可达的在线模型；发送请求仍需填写免费的 wsl_live_ 网关密钥。',
     keyPopoverHelper:
@@ -390,7 +390,7 @@ const CHAT_ONBOARDING_COPY: Readonly<
   },
   fa: {
     readyExplainBanner:
-      '«{badge}» تعداد مدل‌های زنده قابل دسترس در منابع ابری رایگان و متصل (بدون نیاز به ثبت‌نام بالادستی) است — برای ارسال درخواست از مرورگر فقط به یک کلید رایگان wsl_live_ (رایگان و بدون کارت) نیاز دارید.',
+      '{badge} روی منابع ابری رایگان آماده است — برای ارسال پیام کلید رایگان wsl_live_ بسازید.',
     readyExplainPopover:
       '«{badge}» مدل‌های زنده در دسترس روی منابع ابری رایگان و متصل را نشان می‌دهد؛ برای ارسال درخواست همچنان کلید رایگان درگاه wsl_live_ لازم است.',
     keyPopoverHelper:
@@ -2732,14 +2732,14 @@ export function ChatWorkspace() {
 
               {/* Quiet Key Prompt Banner when no API key is active */}
               {!effectiveApiKey && (
-                <div className="flex flex-wrap items-center justify-between gap-3 border-s-2 border-verified ps-3.5 text-xs">
-                  <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 flex-1 space-y-0.5">
                     <p className="font-medium text-foreground">{t.chat.emptyKeyPrompt}</p>
                     {(activeQuotaHeader.state === 'ready' ||
                       activeQuotaHeader.state === 'low') && (
                       <p
                         data-chat-ready-vs-key="true"
-                        className="text-[11.5px] leading-relaxed text-muted-foreground"
+                        className="text-[11.5px] text-muted-foreground"
                       >
                         {formatMessage(onboardingCopy.readyExplainBanner, {
                           badge: activeQuotaHeader.badge,

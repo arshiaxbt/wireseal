@@ -480,7 +480,7 @@ export const en: Messages = {
     ch1Line1: 'Turn OpenAI 429s',
     ch1Line2: 'into live free replies',
     ch1Subtitle:
-      'Auto-recover from OpenAI, Anthropic, and Gemini 429 limits across your zero-card free accounts — 0% BYOK markup (Dec 2026 policy), Ed25519 signed.',
+      'Auto-recover from 429 rate limits across your zero-card free pools. 0% BYOK markup, Ed25519 signed.',
     demoEyebrow: '20-Second No-Account 429 Recovery Demo',
     demoRunBtn: 'Simulate 429 Recovery',
     demoRunningBtn: 'Rerouting...',

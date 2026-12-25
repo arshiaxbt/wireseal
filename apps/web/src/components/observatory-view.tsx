@@ -152,11 +152,6 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
             <h1 className="text-xl font-semibold tracking-tight text-foreground">
               Free AI Observatory
             </h1>
-            {data && (
-              <span className="rounded-full border border-border px-2 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
-                {data.data_source}
-              </span>
-            )}
           </div>
           <p className="text-xs text-muted-foreground">
             Live 24h speed, TTFT, uptime, and 429 rate across zero-card providers feeding dynamic{' '}

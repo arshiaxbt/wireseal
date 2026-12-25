@@ -704,6 +704,15 @@ html[lang="fa"] .lusion-emerald-dot {
 }
 
 @media (max-width: 640px) {
+  .lusion-canvas {
+    opacity: 0.24;
+  }
+
+  .lusion-chapter--hero .lusion-chapter-inner {
+    position: relative;
+    z-index: 2;
+  }
+
   .lusion-topbar {
     height: 64px;
     padding: 0 14px;

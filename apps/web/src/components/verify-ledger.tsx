@@ -670,35 +670,43 @@ export function VerifyLedger({
           </button>
         </form>
 
-        <div
-          data-receipt-lifecycle="true"
-          className="grid gap-3 pt-1 text-[11px] sm:grid-cols-3"
-        >
-          <div className="rounded-lg border border-border/80 bg-surface/40 px-3 py-2">
-            <div className="font-mono font-semibold text-muted-foreground">
-              {lifecycleCopy.catalogLiveTitle}
+        <details data-receipt-lifecycle="true" className="group pt-1 text-[11px]">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-2 text-muted-foreground transition-colors hover:text-foreground">
+            <span>
+              {lifecycleCopy.catalogLiveTitle} · {lifecycleCopy.signedResponseTitle} ·{' '}
+              <span className="text-verified">{lifecycleCopy.savedReceiptTitle}</span>
+            </span>
+            <span aria-hidden="true" className="font-mono text-[10px]">
+              ▾
+            </span>
+          </summary>
+          <div className="mt-2.5 grid gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-border/80 bg-surface/40 px-3 py-2">
+              <div className="font-mono font-semibold text-muted-foreground">
+                {lifecycleCopy.catalogLiveTitle}
+              </div>
+              <p className="mt-0.5 leading-relaxed text-muted-foreground">
+                {lifecycleCopy.catalogLiveDesc}
+              </p>
             </div>
-            <p className="mt-0.5 leading-relaxed text-muted-foreground">
-              {lifecycleCopy.catalogLiveDesc}
-            </p>
-          </div>
-          <div className="rounded-lg border border-border/80 bg-surface/40 px-3 py-2">
-            <div className="font-mono font-semibold text-foreground">
-              {lifecycleCopy.signedResponseTitle}
+            <div className="rounded-lg border border-border/80 bg-surface/40 px-3 py-2">
+              <div className="font-mono font-semibold text-foreground">
+                {lifecycleCopy.signedResponseTitle}
+              </div>
+              <p className="mt-0.5 leading-relaxed text-muted-foreground">
+                {lifecycleCopy.signedResponseDesc}
+              </p>
             </div>
-            <p className="mt-0.5 leading-relaxed text-muted-foreground">
-              {lifecycleCopy.signedResponseDesc}
-            </p>
-          </div>
-          <div className="rounded-lg border border-verified-border/60 bg-verified-bg/20 px-3 py-2">
-            <div className="font-mono font-semibold text-verified">
-              {lifecycleCopy.savedReceiptTitle}
+            <div className="rounded-lg border border-verified-border/60 bg-verified-bg/20 px-3 py-2">
+              <div className="font-mono font-semibold text-verified">
+                {lifecycleCopy.savedReceiptTitle}
+              </div>
+              <p className="mt-0.5 leading-relaxed text-muted-foreground">
+                {lifecycleCopy.savedReceiptDesc}
+              </p>
             </div>
-            <p className="mt-0.5 leading-relaxed text-muted-foreground">
-              {lifecycleCopy.savedReceiptDesc}
-            </p>
           </div>
-        </div>
+        </details>
 
         <AnimatePresence initial={false} mode="wait">
           {lookupState.status === 'error' && (

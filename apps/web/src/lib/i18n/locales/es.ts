@@ -479,7 +479,7 @@ export const es: Messages = {
     ch1Line1: 'Convierte errores 429',
     ch1Line2: 'en respuestas gratis',
     ch1Subtitle:
-      'Recuperación automática ante límites 429 de OpenAI, Anthropic y Gemini usando tus cuentas gratuitas sin tarjeta — 0% margen BYOK (política dic. 2026) con firma Ed25519.',
+      'Recuperación automática ante límites 429 en tus cuentas gratuitas sin tarjeta. 0% margen BYOK y firma Ed25519.',
     demoEyebrow: 'Demo de recuperación 429 en 20s (sin cuenta)',
     demoRunBtn: 'Simular recuperación 429',
     demoRunningBtn: 'Redirigiendo...',

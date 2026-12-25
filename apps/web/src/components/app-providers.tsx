@@ -176,7 +176,7 @@ export function AppProviders({
   turnstileSiteKey = null,
   modelCount = 0,
   providerCount = 0,
-  defaultModelId = 'openai/gpt-6.2-sol',
+  defaultModelId = 'google/gemini-helium',
   children,
 }: {
   readonly initialLocale?: Locale;

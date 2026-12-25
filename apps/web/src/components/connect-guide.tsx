@@ -2955,14 +2955,15 @@ export function ConnectGuide() {
                 aria-pressed={zdrEnforcedInSnippet}
                 onClick={() => updateZdrState(!zdrEnforcedInSnippet)}
                 className={cn(
-                  'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
+                  'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
                   zdrEnforcedInSnippet
                     ? 'border-verified-border bg-verified-bg text-verified'
                     : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
                 )}
               >
-                <Shield className="size-3" aria-hidden="true" />
-                <span>{t.connect.zdrHeader}</span>
+                <Shield className="size-3 shrink-0" aria-hidden="true" />
+                <span className="sm:hidden">:zdr</span>
+                <span className="hidden sm:inline">{t.connect.zdrHeader}</span>
               </button>
 
               <CopyButton
@@ -3055,7 +3056,9 @@ export function ConnectGuide() {
               </span>
             )}
             <span className={cn('text-[10.5px] text-verified', locale === 'en' && 'font-mono')}>
-              {t.connect.zeroSilentSwaps}
+              {selectedModelId.startsWith('wireseal/')
+                ? 'Ed25519 signed · Auto-router'
+                : t.connect.zeroSilentSwaps}
             </span>
           </div>
         </div>
@@ -3147,13 +3150,32 @@ export function ConnectGuide() {
         </div>
       </section>
 
-      {/* Failover & Routing Clarity */}
-      <section
-        aria-label="Failover and routing modes"
+      {/* Compact Collapsible Failover & Routing Reference */}
+      <details
         data-failover-clarity="true"
-        className="space-y-3 border-t border-border pt-6"
+        className="group border-t border-border pt-4 text-xs"
       >
-        <div className="grid gap-3 md:grid-cols-3">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-secondary-foreground hover:text-foreground">
+          <span>
+            Failover modes:{' '}
+            <code dir="ltr" className="font-mono text-verified">
+              wireseal/never-stop
+            </code>
+            ,{' '}
+            <code dir="ltr" className="font-mono text-foreground">
+              :never-stop
+            </code>
+            ,{' '}
+            <code dir="ltr" className="font-mono text-foreground">
+              wireseal/combo/&lt;slug&gt;
+            </code>
+          </span>
+          <ChevronDown
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+          />
+        </summary>
+        <div className="mt-3 grid gap-3 md:grid-cols-3">
           <div className="rounded-xl border border-border bg-surface p-3.5 text-xs">
             <div dir="ltr" className="font-mono text-[11px] font-semibold text-verified">
               wireseal/never-stop
@@ -3188,7 +3210,7 @@ export function ConnectGuide() {
             </p>
           </div>
         </div>
-      </section>
+      </details>
 
       {/* Compact Modifiers & Routing Strip */}
       <section

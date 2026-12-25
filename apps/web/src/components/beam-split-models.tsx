@@ -409,6 +409,18 @@ export function BeamSplitModels() {
   const [sortDir, setSortDir] = React.useState<SortDir>('desc');
   const [showAllModels, setShowAllModels] = React.useState(false);
   const [expandedId, setExpandedId] = React.useState<string | null>(defaultModelId);
+
+  // If live availability removes the initially expanded offline model, shift cleanly to the live flagship
+  React.useEffect(() => {
+    if (showOffline || !expandedId) return;
+    if (isMediaTab(category)) return;
+    const isStillLive =
+      allModels.some((e) => e.model.id === expandedId) ||
+      liveMediaModels.some((m) => m.id === expandedId);
+    if (!isStillLive && defaultModelId) {
+      setExpandedId(defaultModelId);
+    }
+  }, [allModels, category, defaultModelId, expandedId, liveMediaModels, showOffline]);
   const [collapsedBrands, setCollapsedBrands] = React.useState<Record<string, boolean>>({});
   const [expandedBrandMore, setExpandedBrandMore] = React.useState<Record<string, boolean>>({});
   const [codeOpenFor, setCodeOpenFor] = React.useState<string | null>(null);
@@ -2004,15 +2016,16 @@ export function BeamSplitModels() {
                         );
                       })()}
                     </div>
-                    <div className="font-medium text-foreground">
-                      {uniquePools.join('  →  ')}
-                    </div>
-                    {modelQuota.routes.length > 0 && (
+                    {modelQuota.routes.length > 0 ? (
                       <div
                         data-model-route-quotas={model.id}
-                        className="space-y-1 border-t border-border/50 pt-1.5"
+                        className="space-y-1 pt-0.5"
                       >
                         {modelQuota.routes.map(renderRouteQuotaLine)}
+                      </div>
+                    ) : (
+                      <div className="font-medium text-foreground">
+                        {uniquePools.join('  →  ')}
                       </div>
                     )}
                     <button
@@ -2745,7 +2758,7 @@ export function BeamSplitModels() {
         {/* A3 Precision Strip Hero — Pure Obsidian/Porcelain GPU WebGL Silk Ribbon */}
         <section
           aria-label="Wireseal catalog overview"
-          className="relative mb-7 overflow-hidden rounded-2xl border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+          className="relative mb-5 overflow-hidden rounded-2xl border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
         >
           <OpticalSilkCanvas seed={heroSeed} className="absolute inset-0 block h-full w-full" />
           <div className="relative z-10 flex flex-wrap items-center justify-between gap-4 px-4 py-4 sm:gap-5 sm:px-6 sm:py-5">
@@ -2773,19 +2786,18 @@ export function BeamSplitModels() {
                   <span className="font-mono font-semibold text-verified">{t.home.signedBadge}</span>
                   <span className="text-muted-foreground">{t.home.verifiedReplies}</span>
                 </span>
-              </div>
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                <span data-catalog-scope-summary="true">
-                  {ui.catalogScopeLabel(
-                    fullCatalogTotalCount,
-                    directory.models.length,
-                    MEDIA_MODELS.length,
-                  )}
-                  {!isDefaultUnfilteredView && ` · ${ui.matchingCountLabel(heroModelCount)}`}
-                </span>
                 {liveFetchedAt && (
-                  <span dir="ltr" className="font-mono text-[10.5px] tabular-nums">
-                    · {ui.lastCheckedPrefix} {formatCheckedUtcTimestamp(liveFetchedAt)}
+                  <span
+                    dir="ltr"
+                    data-catalog-scope-summary="true"
+                    title={ui.catalogScopeLabel(
+                      fullCatalogTotalCount,
+                      directory.models.length,
+                      MEDIA_MODELS.length,
+                    )}
+                    className="hidden font-mono text-[10.5px] text-muted-foreground tabular-nums sm:inline"
+                  >
+                    {ui.lastCheckedPrefix} {formatCheckedUtcTimestamp(liveFetchedAt)}
                   </span>
                 )}
                 {liveError && (
@@ -2814,7 +2826,7 @@ export function BeamSplitModels() {
               </button>
               <button
                 type="button"
-                onClick={() => openKeyModal(heroModelId)}
+                onClick={() => openKeyModal()}
                 className="cta-glint inline-flex h-9 cursor-pointer items-center rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
               >
                 {t.common.getFreeKey}
@@ -2824,7 +2836,7 @@ export function BeamSplitModels() {
         </section>
 
         {/* Borderless Flush Category Baseline + Access-Method & ZDR Filter Bar */}
-        <div className="mb-7 space-y-3">
+        <div className="mb-5 space-y-2.5">
           <div className="min-w-0 max-w-full overflow-hidden border-b border-border">
             <LayoutGroup id="catalog-filter-underline">
               <div className="relative min-w-0 max-w-full overflow-hidden">

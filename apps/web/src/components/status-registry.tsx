@@ -229,7 +229,7 @@ export function StatusRegistry() {
   }, [directory.models, filter, deferredSearchQuery]);
 
   return (
-    <div className="mx-auto w-full max-w-[1360px] space-y-7 px-5 py-6 pb-16 sm:px-8 lg:px-10">
+    <div className="mx-auto w-full max-w-[1360px] space-y-7 px-5 py-6 pb-24 sm:px-8 sm:pb-16 lg:px-10">
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
         <div>
@@ -243,8 +243,7 @@ export function StatusRegistry() {
               providers: directory.providers.length,
             })}{' '}
             <span dir="ltr" className="font-mono text-[11px] text-secondary-foreground">
-              ({totalLlmDenominator} LLMs + {MEDIA_MODELS.length} Multimodal/Decision ={' '}
-              {catalogCounts.totalCatalog} total)
+              ({totalLlmDenominator} LLMs · {MEDIA_MODELS.length} Multimodal &amp; Decision)
             </span>
           </p>
         </div>
@@ -523,7 +522,8 @@ export function StatusRegistry() {
                     </span>
                   ) : (
                     <span className="text-secondary-foreground">
-                      {t.common.online} · {entry.passive.observedCalls24h} samples
+                      {t.common.online} · {entry.passive.observedCalls24h}{' '}
+                      {entry.passive.observedCalls24h === 1 ? 'sample' : 'samples'}
                     </span>
                   )}
                 </button>
@@ -560,12 +560,6 @@ export function StatusRegistry() {
                   )}
                 </span>
               </div>
-
-              {entry.prunedReason && (entry.healthState === 'pruned' || !entry.liveAvailable) && (
-                <div dir="ltr" className="font-mono text-[10px] text-failed">
-                  {entry.prunedReason}
-                </div>
-              )}
             </article>
           );
         })}
@@ -699,19 +693,11 @@ export function StatusRegistry() {
                           </span>
                         ) : (
                           <span className="text-secondary-foreground">
-                            {t.common.online} · {entry.passive.observedCalls24h} samples
+                            {t.common.online} · {entry.passive.observedCalls24h}{' '}
+                            {entry.passive.observedCalls24h === 1 ? 'sample' : 'samples'}
                           </span>
                         )}
                       </button>
-                      {entry.prunedReason && (entry.healthState === 'pruned' || !entry.liveAvailable) && (
-                        <div
-                          dir="ltr"
-                          className="max-w-[200px] truncate font-mono text-[10px] text-muted-foreground"
-                          title={entry.prunedReason}
-                        >
-                          {entry.prunedReason}
-                        </div>
-                      )}
                     </div>
                   </td>
 

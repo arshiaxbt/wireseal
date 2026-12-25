@@ -462,7 +462,7 @@ export const zh: Messages = {
     ch1Line1: '将 OpenAI 429 限流',
     ch1Line2: '转为稳定免费回复',
     ch1Subtitle:
-      '在 OpenAI、Anthropic 与 Gemini 触发 429 限流时自动切换至你的免卡免费池——0% BYOK 加价（2026 年 12 月政策），全链路 Ed25519 签名验证。',
+      '触发 429 限流时自动切换至你的免卡免费池。0% BYOK 加价，全链路 Ed25519 签名验证。',
     demoEyebrow: '20 秒免登录 429 恢复实时演示',
     demoRunBtn: '模拟 429 故障恢复',
     demoRunningBtn: '正在切换路由...',

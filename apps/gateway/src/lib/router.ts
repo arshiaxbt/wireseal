@@ -72,8 +72,10 @@ import {
   type AcquireQuotaInput,
   type AcquireQuotaResult,
   type CooldownRecord,
+  type QuotaRateLimitInfo,
 } from './quota-do.js';
 import {
+  ClientAbortedError,
   DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS,
   dispatchToUpstream,
   REASONING_UPSTREAM_TTFB_TIMEOUT_MS,
@@ -183,18 +185,23 @@ export class RouteResolutionError extends Error {
   readonly status: 401 | 402 | 403 | 404 | 422 | 429 | 503;
   readonly code: string;
   readonly retryAfterSeconds: number | null;
+  readonly rateLimit?: QuotaRateLimitInfo;
 
   constructor(options: {
     status: 401 | 402 | 403 | 404 | 422 | 429 | 503;
     code: string;
     message: string;
     retryAfterSeconds?: number | null;
+    rateLimit?: QuotaRateLimitInfo;
   }) {
     super(options.message);
     this.name = 'RouteResolutionError';
     this.status = options.status;
     this.code = options.code;
     this.retryAfterSeconds = options.retryAfterSeconds ?? null;
+    if (options.rateLimit) {
+      this.rateLimit = options.rateLimit;
+    }
   }
 }
 
@@ -1501,6 +1508,7 @@ export async function planRouteExecution(options: {
         code: doResult.res.lease.reason,
         message: `Quota exceeded (${doResult.res.lease.reason}). Retry after ${doResult.res.lease.retryAfterSeconds}s.`,
         retryAfterSeconds: doResult.res.lease.retryAfterSeconds,
+        rateLimit: doResult.res.lease.rateLimit,
       });
     }
     acquiredLease = doResult.res.lease;
@@ -2277,10 +2285,22 @@ export async function executeRoutedInference(options: {
   readonly userId?: string;
   readonly sessionKey?: string;
   readonly ttfbTimeoutMs?: number;
+  readonly signal?: AbortSignal;
   readonly sleepImpl?: SleepFn;
   readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
 }): Promise<RoutedExecutionResult> {
-  const { plan, request, env, fetchImpl, nowMs, userId, sessionKey, ttfbTimeoutMs, onBackgroundWrite } = options;
+  const {
+    plan,
+    request,
+    env,
+    fetchImpl,
+    nowMs,
+    userId,
+    sessionKey,
+    ttfbTimeoutMs,
+    signal,
+    onBackgroundWrite,
+  } = options;
   const sleep = options.sleepImpl ?? defaultSleepImpl;
   let lastError: UpstreamHttpError | null = null;
   let lastFailoverReason: string | undefined;
@@ -2297,10 +2317,17 @@ export async function executeRoutedInference(options: {
     readonly message: string;
   }> = [];
 
+  if (signal?.aborted) {
+    throw new ClientAbortedError();
+  }
+
   // Bounded 1-shot pre-dispatch micro-queue wait when all candidate keys were in short cooldown (<=4s)
   if (typeof plan.preQueueWaitMs === 'number' && plan.preQueueWaitMs > 0) {
     const waitMs = Math.min(MAX_MICRO_QUEUE_MS, Math.max(100, Math.round(plan.preQueueWaitMs)));
     await sleep(waitMs);
+    if (signal?.aborted) {
+      throw new ClientAbortedError();
+    }
     queuedMs += waitMs;
     hasQueued = true;
   }
@@ -2310,6 +2337,9 @@ export async function executeRoutedInference(options: {
   let upstreamAttempts = 0;
 
   for (let i = 0; i < plan.candidates.length; i++) {
+    if (signal?.aborted) {
+      throw new ClientAbortedError();
+    }
     const candidate = plan.candidates[i]!;
     const providerKeyId = `${candidate.route.provider}:${candidate.keyLabel}`;
 
@@ -2353,6 +2383,7 @@ export async function executeRoutedInference(options: {
         env,
         apiKey: candidate.apiKey,
         ...(userId ? { userId } : {}),
+        ...(signal ? { signal } : {}),
         ttfbTimeoutMs: candidateTtfbTimeoutMs,
         fetchImpl,
         nowMs: nowMs + queuedMs,

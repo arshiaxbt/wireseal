@@ -111,9 +111,11 @@ export async function getSigningKeyMaterial(env: GatewayBindings): Promise<Signi
     }
   }
 
-  if (!isDevOrTestEnvironment(env)) {
+  const allowEphemeralFlag =
+    env.ALLOW_EPHEMERAL_SIGNING_KEY?.trim().toLowerCase() === 'true';
+  if (!isDevOrTestEnvironment(env) && !allowEphemeralFlag) {
     throw new SigningKeyUnavailableError(
-      'WIRESEAL_ED25519_PRIVATE_KEY is required outside dev/test environments',
+      'WIRESEAL_ED25519_PRIVATE_KEY is required outside dev/test environments (unless ALLOW_EPHEMERAL_SIGNING_KEY=true for self-hosted instances)',
     );
   }
 

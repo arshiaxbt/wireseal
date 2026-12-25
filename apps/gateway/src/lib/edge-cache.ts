@@ -9,10 +9,12 @@ import {
 } from '@wireseal/shared';
 import { getEdgeCache } from '../env.js';
 import type { AuthenticatedPrincipal } from './auth.js';
+import type { OpenAiChatCompletion, OpenAiUsage } from './upstreams/types.js';
 
 export const DEFAULT_EDGE_CACHE_TTL_SECONDS = 300;
 export const MIN_EDGE_CACHE_TTL_SECONDS = 30;
 export const MAX_EDGE_CACHE_TTL_SECONDS = 3600;
+export const MAX_STREAM_EDGE_CACHE_BYTES = 256 * 1024;
 const FALLBACK_MEMORY_CACHE_MAX_ENTRIES = 256;
 
 export type EdgeCacheHeaderStatus = 'HIT' | 'MISS' | 'BYPASS';
@@ -70,11 +72,15 @@ export function parseEdgeCacheTtlSeconds(headers: Headers): number {
 export function resolveEdgeCacheDecision(options: {
   readonly headers: Headers;
   readonly modifiers?: Pick<ModelSlugModifiers, 'cache'>;
-  readonly principal?: Pick<AuthenticatedPrincipal, 'cacheEnabled' | 'isLiveProof'>;
+  readonly principal?: Partial<
+    Pick<AuthenticatedPrincipal, 'cacheEnabled' | 'isLiveProof' | 'isPlayground'>
+  >;
   readonly temperature?: number | null;
   readonly isDeterministicEndpoint?: boolean;
   readonly zdrOnly: boolean;
   readonly stream: boolean;
+  /** When true (OpenAI `/v1/chat/completions`), enables streaming `:cache` when explicitly requested. */
+  readonly allowStreamingCache?: boolean;
   readonly redactActive: boolean;
   readonly redactedCount: number;
   /** When true (e.g., /v1/ocr images), secrets may reside inside opaque binary/image input so any active :redact bypasses caching. */
@@ -93,18 +99,21 @@ export function resolveEdgeCacheDecision(options: {
     };
   }
 
+  const triggeredByExplicit =
+    Boolean(options.modifiers?.cache) ||
+    headerRaw === 'true' ||
+    headerRaw === '1' ||
+    options.principal?.cacheEnabled === true;
+
   const triggeredByAuto =
+    !options.stream &&
     headerRaw === 'auto' &&
     (options.temperature === 0 ||
       (options.isDeterministicEndpoint === true && options.temperature === undefined));
-  const triggeredByHeader = headerRaw === 'true' || headerRaw === '1' || triggeredByAuto;
-  const triggered =
-    Boolean(options.modifiers?.cache) ||
-    triggeredByHeader ||
-    options.principal?.cacheEnabled === true;
+  const triggered = triggeredByExplicit || triggeredByAuto;
 
   if (!triggered) {
-    // `X-Wireseal-Cache: auto` with non-zero temperature cleanly emits BYPASS
+    // `X-Wireseal-Cache: auto` with non-zero temperature or streaming cleanly emits BYPASS
     if (headerRaw === 'auto') {
       return {
         active: false,
@@ -121,9 +130,13 @@ export function resolveEdgeCacheDecision(options: {
     };
   }
 
+  const streamBlocked =
+    options.stream && !(options.allowStreamingCache === true && triggeredByExplicit);
+
   const mustBypass =
     options.zdrOnly ||
-    options.stream ||
+    streamBlocked ||
+    options.principal?.isPlayground === true ||
     options.principal?.isLiveProof === true ||
     (options.redactActive && (options.redactedCount > 0 || options.opaquePayload === true)) ||
     options.onlineActive;
@@ -185,7 +198,14 @@ export async function computeEdgeCacheUrl(options: {
   readonly normalizedBody: unknown;
   readonly providerPrefs?: unknown;
   readonly scopeKey?: string;
+  readonly statelessProviderKey?: string;
+  readonly statelessKeyHash?: string;
 }): Promise<string> {
+  const rawStatelessKey = options.statelessProviderKey?.trim();
+  const effectiveStatelessKeyHash =
+    options.statelessKeyHash?.trim() ||
+    (rawStatelessKey ? await sha256Hex(rawStatelessKey) : undefined);
+
   const canonical = JSON.stringify(
     canonicalizeForHash({
       userId: options.userId,
@@ -194,10 +214,266 @@ export async function computeEdgeCacheUrl(options: {
       normalizedBody: options.normalizedBody,
       ...(options.providerPrefs !== undefined ? { providerPrefs: options.providerPrefs } : {}),
       ...(options.scopeKey ? { scopeKey: options.scopeKey } : {}),
+      ...(effectiveStatelessKeyHash ? { statelessKeyHash: effectiveStatelessKeyHash } : {}),
     }),
   );
   const digest = await sha256Hex(canonical);
   return `https://cache.wireseal.internal/v1/${digest}`;
+}
+
+/**
+ * Replays a cached `OpenAiChatCompletion` JSON object (with zero tool calls) as an instant
+ * synthetic OpenAI SSE stream (`data: {...}\n\n` + `data: [DONE]\n\n`) ready for `createReceiptHashingStream`.
+ */
+export function buildSyntheticOpenAiSseFromCachedCompletion(
+  completion: OpenAiChatCompletion,
+  fallbackModelId: string,
+): ReadableStream<Uint8Array> | null {
+  const choice = completion.choices?.find((c, i) => (c.index ?? i) === 0);
+  if (!choice) return null;
+  if (
+    (Array.isArray(choice.message?.tool_calls) && choice.message.tool_calls.length > 0) ||
+    Boolean(choice.message?.function_call)
+  ) {
+    return null;
+  }
+
+  const encoder = new TextEncoder();
+  const id = completion.id || `chatcmpl_cache_${Math.floor(Date.now() / 1000)}`;
+  const created = completion.created || Math.floor(Date.now() / 1000);
+  const model = completion.model || fallbackModelId;
+  const content = typeof choice.message?.content === 'string' ? choice.message.content : '';
+  const reasoning =
+    typeof choice.message?.reasoning_content === 'string' &&
+    choice.message.reasoning_content.length > 0
+      ? choice.message.reasoning_content
+      : typeof choice.message?.reasoning === 'string' && choice.message.reasoning.length > 0
+        ? choice.message.reasoning
+        : undefined;
+
+  const firstDelta: Record<string, unknown> = {
+    role: 'assistant',
+    ...(reasoning !== undefined ? { reasoning_content: reasoning } : {}),
+    content,
+  };
+  const chunk1 = {
+    id,
+    object: 'chat.completion.chunk',
+    created,
+    model,
+    choices: [{ index: 0, delta: firstDelta, finish_reason: null }],
+  };
+  const chunk2: Record<string, unknown> = {
+    id,
+    object: 'chat.completion.chunk',
+    created,
+    model,
+    choices: [{ index: 0, delta: {}, finish_reason: choice.finish_reason ?? 'stop' }],
+    ...(completion.usage ? { usage: completion.usage } : {}),
+  };
+
+  const payload = `data: ${JSON.stringify(chunk1)}\n\ndata: ${JSON.stringify(chunk2)}\n\ndata: [DONE]\n\n`;
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(payload));
+      controller.close();
+    },
+  });
+}
+
+/**
+ * Zero-overhead pass-through SSE delta accumulator (`<= 256 KiB`) for streaming `:cache` population:
+ * - Accumulates `delta.content` and `delta.reasoning_content` / `delta.reasoning` from choice 0.
+ * - Immediately disables caching if accumulated UTF-8 bytes exceed `maxBytes` (256 KiB), or if any
+ *   `tool_calls`, `function_call`, `error`, or `content_filter` frame appears.
+ * - Produces a canonical `OpenAiChatCompletion` ONLY when `[DONE]` was observed cleanly.
+ */
+export function createStreamingCompletionCacheAccumulator(options: {
+  readonly source: ReadableStream<Uint8Array>;
+  readonly servedModelId: string;
+  readonly nowMs: number;
+  readonly maxBytes?: number;
+}): {
+  readonly readable: ReadableStream<Uint8Array>;
+  readonly buildCachedCompletion: () => OpenAiChatCompletion | null;
+} {
+  const maxBytes = options.maxBytes ?? MAX_STREAM_EDGE_CACHE_BYTES;
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+
+  let lineBuffer = '';
+  let eligible = true;
+  let sawDone = false;
+  let accumulatedBytes = 0;
+  let chunkId = `chatcmpl_stream_${Math.floor(options.nowMs / 1000)}`;
+  let created = Math.floor(options.nowMs / 1000);
+  let finishReason: string | null = null;
+  let usage: OpenAiUsage | undefined;
+  const contentParts: string[] = [];
+  const reasoningParts: string[] = [];
+
+  function inspectFrame(frame: string): void {
+    if (!eligible) return;
+    for (const line of frame.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('event:')) {
+        const ev = trimmed.slice(6).trim().toLowerCase();
+        if (ev === 'error') {
+          eligible = false;
+          return;
+        }
+        continue;
+      }
+      if (!trimmed.startsWith('data:')) continue;
+      const dataStr = trimmed.slice(5).trim();
+      if (!dataStr) continue;
+      if (dataStr === '[DONE]') {
+        sawDone = true;
+        continue;
+      }
+
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(dataStr) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if (parsed.error) {
+        eligible = false;
+        return;
+      }
+      if (typeof parsed.id === 'string' && parsed.id) chunkId = parsed.id;
+      if (typeof parsed.created === 'number' && Number.isFinite(parsed.created)) {
+        created = parsed.created;
+      }
+      if (parsed.usage && typeof parsed.usage === 'object' && !Array.isArray(parsed.usage)) {
+        const u = parsed.usage as Record<string, unknown>;
+        if (typeof u.prompt_tokens === 'number' || typeof u.completion_tokens === 'number') {
+          const p = typeof u.prompt_tokens === 'number' ? u.prompt_tokens : 0;
+          const c = typeof u.completion_tokens === 'number' ? u.completion_tokens : 0;
+          usage = {
+            ...(u as unknown as OpenAiUsage),
+            prompt_tokens: p,
+            completion_tokens: c,
+            total_tokens: typeof u.total_tokens === 'number' ? u.total_tokens : p + c,
+          };
+        }
+      }
+
+      const choices = Array.isArray(parsed.choices)
+        ? (parsed.choices as Array<Record<string, unknown>>)
+        : null;
+      if (!choices) continue;
+
+      for (let idx = 0; idx < choices.length; idx++) {
+        const ch = choices[idx]!;
+        const delta =
+          ch.delta && typeof ch.delta === 'object'
+            ? (ch.delta as Record<string, unknown>)
+            : null;
+        if (
+          delta &&
+          ((Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) ||
+            Boolean(delta.function_call))
+        ) {
+          eligible = false;
+          return;
+        }
+        const chIndex = typeof ch.index === 'number' ? ch.index : idx;
+        if (chIndex !== 0) continue;
+
+        if (typeof ch.finish_reason === 'string' && ch.finish_reason.length > 0) {
+          if (
+            ch.finish_reason === 'tool_calls' ||
+            ch.finish_reason === 'function_call' ||
+            ch.finish_reason === 'content_filter'
+          ) {
+            eligible = false;
+            return;
+          }
+          finishReason = ch.finish_reason;
+        }
+
+        if (delta) {
+          const rChunk =
+            typeof delta.reasoning_content === 'string' && delta.reasoning_content.length > 0
+              ? delta.reasoning_content
+              : typeof delta.reasoning === 'string' && delta.reasoning.length > 0
+                ? delta.reasoning
+                : '';
+          if (rChunk) {
+            accumulatedBytes += encoder.encode(rChunk).byteLength;
+            if (accumulatedBytes > maxBytes) {
+              eligible = false;
+              return;
+            }
+            reasoningParts.push(rChunk);
+          }
+          if (typeof delta.content === 'string' && delta.content.length > 0) {
+            accumulatedBytes += encoder.encode(delta.content).byteLength;
+            if (accumulatedBytes > maxBytes) {
+              eligible = false;
+              return;
+            }
+            contentParts.push(delta.content);
+          }
+        }
+      }
+    }
+  }
+
+  const transform = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      controller.enqueue(chunk);
+      if (!eligible) return;
+      lineBuffer += decoder.decode(chunk, { stream: true });
+      for (;;) {
+        const match = /\r?\n\r?\n/.exec(lineBuffer);
+        if (!match || match.index === undefined) break;
+        const frame = lineBuffer.slice(0, match.index);
+        lineBuffer = lineBuffer.slice(match.index + match[0].length);
+        if (frame) inspectFrame(frame);
+      }
+    },
+    flush() {
+      if (!eligible) return;
+      lineBuffer += decoder.decode();
+      if (lineBuffer.trim()) {
+        inspectFrame(lineBuffer);
+      }
+      lineBuffer = '';
+    },
+  });
+
+  return {
+    readable: options.source.pipeThrough(transform),
+    buildCachedCompletion(): OpenAiChatCompletion | null {
+      if (!eligible || !sawDone) return null;
+      const fullContent = contentParts.join('');
+      const fullReasoning = reasoningParts.join('');
+      if (fullContent.length === 0 && fullReasoning.length === 0) {
+        return null;
+      }
+      return {
+        id: chunkId,
+        object: 'chat.completion',
+        created,
+        model: options.servedModelId,
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: fullContent,
+              ...(fullReasoning.length > 0 ? { reasoning_content: fullReasoning } : {}),
+            },
+            finish_reason: finishReason ?? 'stop',
+          },
+        ],
+        ...(usage ? { usage } : {}),
+      };
+    },
+  };
 }
 
 export async function readEdgeResponseCache(

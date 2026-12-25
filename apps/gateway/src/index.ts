@@ -103,6 +103,9 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     const applyStandardHeaders = (headers: Headers) => {
       headers.set('X-Robots-Tag', 'noindex, nofollow');
       if (isApiSurface) {
+        const fallbackResetSec = String(
+          Math.max(1, Math.ceil((60_000 - (runtimeDeps.now() % 60_000)) / 1000)),
+        );
         if (!headers.has('RateLimit-Policy')) {
           headers.set('RateLimit-Policy', '120;w=60');
         }
@@ -113,7 +116,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
           headers.set('RateLimit-Remaining', c.res.status === 429 ? '0' : '119');
         }
         if (!headers.has('RateLimit-Reset')) {
-          headers.set('RateLimit-Reset', headers.get('Retry-After') || '60');
+          headers.set('RateLimit-Reset', headers.get('Retry-After') || fallbackResetSec);
         }
       }
     };

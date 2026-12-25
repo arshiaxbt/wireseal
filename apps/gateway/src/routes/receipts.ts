@@ -54,7 +54,7 @@ export const receiptsRoute = new Hono<AppEnv>().get('/v1/receipts/:id', async (c
     return c.json(
       {
         error: {
-          message: `Receipt "${receiptId}" was not found or has expired.`,
+          message: `Receipt "${receiptId}" was not found or has expired. Wireseal signs every response statelessly by default; send X-Wireseal-Persist-Receipt: true on inference requests to persist receipts for later lookup and Merkle inclusion.`,
           type: 'not_found_error',
           code: 'receipt_not_found',
         },

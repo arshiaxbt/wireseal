@@ -177,13 +177,16 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
           const bodyStr = String(init?.body ?? '');
           capturedBodies.push(bodyStr);
           const parsed = JSON.parse(bodyStr) as { stream?: boolean };
+          const tokens = [...new Set(bodyStr.match(/__WSL_SECRET_[0-9a-f]{32}_\d+__/g) ?? [])];
+          const tok1 = tokens.find((t) => t.endsWith('_1__')) ?? '__WSL_SECRET_1__';
+          const tok2 = tokens.find((t) => t.endsWith('_2__')) ?? '__WSL_SECRET_2__';
 
           if (parsed.stream) {
-            // Split __WSL_SECRET_1__ and __WSL_SECRET_2__ across multiple SSE delta chunks!
+            // Split __WSL_SECRET_<nonce>_1__ and __WSL_SECRET_<nonce>_2__ across multiple SSE delta chunks!
             const sse = createSseStream([
-              'data: {"id":"chatcmpl_r_s","object":"chat.completion.chunk","created":1766491200,"model":"google/gemma-4-31b-it:free","choices":[{"index":0,"delta":{"role":"assistant","content":"Key is __WSL_"},"finish_reason":null}]}\n\n',
-              'data: {"id":"chatcmpl_r_s","object":"chat.completion.chunk","created":1766491200,"model":"google/gemma-4-31b-it:free","choices":[{"index":0,"delta":{"content":"SECRET_1__ and mail __WSL_SECRET_"},"finish_reason":null}]}\n\n',
-              'data: {"id":"chatcmpl_r_s","object":"chat.completion.chunk","created":1766491200,"model":"google/gemma-4-31b-it:free","choices":[{"index":0,"delta":{"content":"2__!"},"finish_reason":"stop"}]}\n\n',
+              `data: {"id":"chatcmpl_r_s","object":"chat.completion.chunk","created":1766491200,"model":"google/gemma-4-31b-it:free","choices":[{"index":0,"delta":{"role":"assistant","content":"Key is ${tok1.slice(0, 18)}"},"finish_reason":null}]}\n\n`,
+              `data: {"id":"chatcmpl_r_s","object":"chat.completion.chunk","created":1766491200,"model":"google/gemma-4-31b-it:free","choices":[{"index":0,"delta":{"content":"${tok1.slice(18)} and mail ${tok2.slice(0, 24)}"},"finish_reason":null}]}\n\n`,
+              `data: {"id":"chatcmpl_r_s","object":"chat.completion.chunk","created":1766491200,"model":"google/gemma-4-31b-it:free","choices":[{"index":0,"delta":{"content":"${tok2.slice(24)}!"},"finish_reason":"stop"}]}\n\n`,
               'data: [DONE]\n\n',
             ]);
             return new Response(sse, {
@@ -203,7 +206,7 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
                   index: 0,
                   message: {
                     role: 'assistant',
-                    content: 'Echoing __WSL_SECRET_1__ for __WSL_SECRET_2__',
+                    content: `Echoing ${tok1} for ${tok2}`,
                   },
                   finish_reason: 'stop',
                 },
@@ -240,8 +243,8 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
       // Upstream NEVER saw the raw secrets!
       expect(capturedBodies[0]).not.toContain(secretApiKey);
       expect(capturedBodies[0]).not.toContain(secretEmail);
-      expect(capturedBodies[0]).toContain('__WSL_SECRET_1__');
-      expect(capturedBodies[0]).toContain('__WSL_SECRET_2__');
+      expect(capturedBodies[0]).toMatch(/__WSL_SECRET_[0-9a-f]{32}_1__/);
+      expect(capturedBodies[0]).toMatch(/__WSL_SECRET_[0-9a-f]{32}_2__/);
       // Client received restored plaintext secrets!
       const syncJson = (await syncRes.json()) as { choices: Array<{ message: { content: string } }> };
       expect(syncJson.choices[0]?.message.content).toContain(secretEmail);
@@ -269,8 +272,8 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
       expect(oneWayRes.status).toBe(200);
       expect(oneWayRes.headers.get(WIRESEAL_HEADERS.REDACTED_COUNT)).toBe('2');
       const oneWayJson = (await oneWayRes.json()) as { choices: Array<{ message: { content: string } }> };
-      expect(oneWayJson.choices[0]?.message.content).toBe(
-        'Echoing __WSL_SECRET_1__ for __WSL_SECRET_2__',
+      expect(oneWayJson.choices[0]?.message.content).toMatch(
+        /^Echoing __WSL_SECRET_[0-9a-f]{32}_1__ for __WSL_SECRET_[0-9a-f]{32}_2__$/,
       );
 
       // 3. Streaming SSE response unmasks placeholders split across chunks cleanly!
@@ -767,17 +770,65 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
             Authorization: `Bearer ${rawKey}`,
             'Content-Type': 'application/json',
             [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-cache-key',
+            [WIRESEAL_HEADERS.CACHE]: 'auto',
           },
           body: JSON.stringify({
-            model: 'google/gemma-4-31b-it:free:cache',
+            model: 'google/gemma-4-31b-it:free',
             stream: true,
-            messages: [{ role: 'user', content: 'Stream bypass test' }],
+            temperature: 0,
+            messages: [{ role: 'user', content: 'Stream auto bypass test' }],
           }),
         },
         env,
       );
       expect(streamBypassRes.status).toBe(200);
       expect(streamBypassRes.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('BYPASS');
+      await streamBypassRes.text();
+
+      // Explicit streaming `:cache` populates on MISS and replays synthetic SSE on HIT!
+      const streamCacheMissRes = await streamBypassApp.request(
+        'http://api.wireseal.dev/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${rawKey}`,
+            'Content-Type': 'application/json',
+            [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-cache-key',
+          },
+          body: JSON.stringify({
+            model: 'google/gemma-4-31b-it:free:cache',
+            stream: true,
+            messages: [{ role: 'user', content: 'Explicit stream cache test' }],
+          }),
+        },
+        env,
+      );
+      expect(streamCacheMissRes.status).toBe(200);
+      expect(streamCacheMissRes.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('MISS');
+      await streamCacheMissRes.text();
+
+      const streamCacheHitRes = await streamBypassApp.request(
+        'http://api.wireseal.dev/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${rawKey}`,
+            'Content-Type': 'application/json',
+            [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-cache-key',
+          },
+          body: JSON.stringify({
+            model: 'google/gemma-4-31b-it:free:cache',
+            stream: true,
+            messages: [{ role: 'user', content: 'Explicit stream cache test' }],
+          }),
+        },
+        env,
+      );
+      expect(streamCacheHitRes.status).toBe(200);
+      expect(streamCacheHitRes.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('HIT');
+      const streamHitText = await streamCacheHitRes.text();
+      expect(streamHitText).toContain('"content":"hi"');
+      expect(streamHitText).toContain(': wireseal-receipt ');
 
       const onlineBypassRes = await app.request(
         'http://api.wireseal.dev/v1/chat/completions',

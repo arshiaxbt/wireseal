@@ -36,6 +36,7 @@ import {
 } from '../lib/edge-cache.js';
 import {
   acquireQuotaLease,
+  buildRateLimitHeadersFromInfo,
   DEFAULT_LEASE_TTL_MS,
   recordUserCompletedCall,
   releaseQuotaAndRecordCall,
@@ -77,15 +78,18 @@ import { getSigningKeyMaterial, SigningKeyUnavailableError } from '../lib/signin
 import {
   createSafeEgressOpenAiSseStream,
   extractDeclaredToolNamesFromAnthropic,
+  extractDeclaredToolSchemasFromAnthropic,
   inspectOpenAiCompletionToolCalls,
 } from '../lib/tool-safety.js';
 import {
+  ClientAbortedError,
   extractCachedReadTokens,
   SecurityPolicyError,
   UpstreamHttpError,
 } from '../lib/upstreams/index.js';
 import {
   applyLiveWebSearchGrounding,
+  encodeWebCitationsHeader,
   isOnlineAllowedWithZdr,
   isOnlineEnabled,
   type WebSearchGroundingOutcome,
@@ -197,6 +201,7 @@ export const messagesRoute = new Hono<AppEnv>()
         `Quota exceeded (${countQuota.reason}). Retry after ${countQuota.retryAfterSeconds}s.`,
         countQuota.retryAfterSeconds,
         countQuota.reason,
+        buildRateLimitHeadersFromInfo(countQuota.rateLimit),
       );
     }
     safeWaitUntil(
@@ -247,7 +252,11 @@ export const messagesRoute = new Hono<AppEnv>()
     }
 
     const inputTokens = estimateAnthropicInputTokens(validated.data);
-    return c.json({ input_tokens: inputTokens }, 200);
+    return c.json(
+      { input_tokens: inputTokens },
+      200,
+      buildRateLimitHeadersFromInfo(countQuota.rateLimit),
+    );
   })
   .post('/v1/messages', async (c) => {
     const runtime = c.get('runtime');
@@ -318,6 +327,9 @@ export const messagesRoute = new Hono<AppEnv>()
       ? { ...translatedOpenAiReq, kado_web_search: kadoWebSearch }
       : translatedOpenAiReq;
     const declaredTools = extractDeclaredToolNamesFromAnthropic(anthropicReq.tools ?? undefined);
+    const declaredToolSchemas = extractDeclaredToolSchemasFromAnthropic(
+      anthropicReq.tools ?? undefined,
+    );
     const allowFallback =
       c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
     const neverStop = isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
@@ -413,6 +425,9 @@ export const messagesRoute = new Hono<AppEnv>()
         canonicalModel: parsedSlug.baseModelId,
         providerPrefs,
         scopeKey: buildPrincipalCacheScopeKey(auth.principal),
+        ...(auth.principal.statelessProviderKey
+          ? { statelessProviderKey: auth.principal.statelessProviderKey }
+          : {}),
         normalizedBody: {
           ...openAiReq,
           model: parsedSlug.baseModelId,
@@ -465,6 +480,7 @@ export const messagesRoute = new Hono<AppEnv>()
             `Quota exceeded (${hitQuota.reason}). Retry after ${hitQuota.retryAfterSeconds}s.`,
             hitQuota.retryAfterSeconds,
             hitQuota.reason,
+            buildRateLimitHeadersFromInfo(hitQuota.rateLimit),
           );
         }
 
@@ -537,6 +553,7 @@ export const messagesRoute = new Hono<AppEnv>()
           toolCallSafety: cachedToolSafety,
           ...(mappedFrom ? { mappedFrom } : {}),
           cacheStatus: 'HIT',
+          rateLimit: hitQuota.rateLimit,
           ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
           ...(compactionStats
             ? {
@@ -604,6 +621,9 @@ export const messagesRoute = new Hono<AppEnv>()
       openAiReq = grounded.request;
       webSearchOutcome = grounded.outcome;
     }
+    const webCitationsHeader = webSearchOutcome?.active
+      ? encodeWebCitationsHeader(webSearchOutcome.sources)
+      : undefined;
 
     const sessionKey = await computeSessionAffinityKey({
       userId: auth.principal.userId,
@@ -667,6 +687,7 @@ export const messagesRoute = new Hono<AppEnv>()
           err.message,
           err.retryAfterSeconds,
           err.code,
+          err.rateLimit ? buildRateLimitHeadersFromInfo(err.rateLimit) : undefined,
         );
       }
       throw err;
@@ -694,6 +715,7 @@ export const messagesRoute = new Hono<AppEnv>()
         nowMs: runtime.now(),
         userId: auth.principal.userId,
         sessionKey,
+        signal: c.req.raw.signal,
         sleepImpl: runtime.sleepImpl,
         onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
       });
@@ -707,6 +729,9 @@ export const messagesRoute = new Hono<AppEnv>()
         }),
       );
 
+      if (err instanceof ClientAbortedError) {
+        return new Response(null, { status: 499 });
+      }
       if (err instanceof SecurityPolicyError) {
         return anthropicErrorResponse(403, 'permission_error', err.message, null, err.code);
       }
@@ -726,6 +751,7 @@ export const messagesRoute = new Hono<AppEnv>()
           err.message,
           err.retryAfterSeconds,
           err.code,
+          err.rateLimit ? buildRateLimitHeadersFromInfo(err.rateLimit) : undefined,
         );
       }
       throw err;
@@ -737,6 +763,9 @@ export const messagesRoute = new Hono<AppEnv>()
     if (!routed.upstream.stream) {
       let structuredOutputStatus: StructuredOutputHeaderStatus | null = null;
       let processedCompletion = routed.upstream.completion;
+      let finalUpstreamModelReturned = routed.upstream.upstreamModelReturned;
+      let finalUpstreamRequestId = routed.upstream.upstreamRequestId;
+      let finalSilentSwapDetected = routed.upstream.silentSwapDetected;
       if (preferNativeJsonSchema) {
         const enforced = await enforceStructuredOutput({
           completion: processedCompletion,
@@ -748,15 +777,23 @@ export const messagesRoute = new Hono<AppEnv>()
           fetchImpl: runtime.fetchImpl,
           nowMs: runtime.now(),
           userId: auth.principal.userId,
+          signal: c.req.raw.signal,
+          upstreamModelReturned: finalUpstreamModelReturned,
+          upstreamRequestId: finalUpstreamRequestId,
+          silentSwapDetected: finalSilentSwapDetected,
         });
         processedCompletion = enforced.completion;
         structuredOutputStatus = enforced.status;
+        finalUpstreamModelReturned = enforced.upstreamModelReturned;
+        finalUpstreamRequestId = enforced.upstreamRequestId;
+        finalSilentSwapDetected = enforced.silentSwapDetected;
       }
 
       const unmaskedCompletion = unmaskOpenAiCompletion(processedCompletion, redactSession);
       const toolInspection = inspectOpenAiCompletionToolCalls(
         unmaskedCompletion,
         declaredTools,
+        declaredToolSchemas,
       );
       const anthropicMessage = openAiToAnthropicResponse(
         unmaskedCompletion,
@@ -781,7 +818,7 @@ export const messagesRoute = new Hono<AppEnv>()
           modelRequested: requestedModelForAudit,
           modelServed: routed.servedModelId,
           upstreamProvider: routed.candidate.route.provider,
-          upstreamRequestId: routed.upstream.upstreamRequestId,
+          upstreamRequestId: finalUpstreamRequestId,
           proofTier: routed.candidate.proofTier,
           quotaSource: routed.candidate.quotaSource,
           stream: false,
@@ -794,8 +831,8 @@ export const messagesRoute = new Hono<AppEnv>()
           issuedAtIso: new Date(runtime.now()).toISOString(),
           upstreamOrigin: routed.upstream.upstreamOrigin,
           upstreamModelRequested: routed.upstream.upstreamModelRequested,
-          upstreamModelReturned: routed.upstream.upstreamModelReturned,
-          silentSwapDetected: routed.upstream.silentSwapDetected,
+          upstreamModelReturned: finalUpstreamModelReturned,
+          silentSwapDetected: finalSilentSwapDetected,
           toolCallSafety: toolInspection.status,
           zdrEnforced: plan.zdrOnly,
           privacyPolicy: routed.candidate.route.privacyPolicy,
@@ -834,7 +871,7 @@ export const messagesRoute = new Hono<AppEnv>()
       const isIncident =
         isBlockedToolCall ||
         toolInspection.status === 'malformed-json' ||
-        routed.upstream.silentSwapDetected;
+        finalSilentSwapDetected;
 
       const wiresealHeaders = buildWiresealHeaders({
         receiptId: signedReceipt.receiptId,
@@ -851,7 +888,8 @@ export const messagesRoute = new Hono<AppEnv>()
         attemptedProviders: routed.attemptedProviders,
         zdrEnforced: plan.zdrOnly,
         toolCallSafety: toolInspection.status,
-        silentSwapDetected: routed.upstream.silentSwapDetected,
+        silentSwapDetected: finalSilentSwapDetected,
+        rateLimit: lease.rateLimit,
         ...(mappedFrom ? { mappedFrom } : {}),
         ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
         ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
@@ -868,7 +906,11 @@ export const messagesRoute = new Hono<AppEnv>()
             }
           : {}),
         ...(webSearchOutcome?.active
-          ? { webSearchActive: true, webSearchSources: webSearchOutcome.sources.length }
+          ? {
+              webSearchActive: true,
+              webSearchSources: webSearchOutcome.sources.length,
+              ...(webCitationsHeader ? { webSearchCitations: webCitationsHeader } : {}),
+            }
           : {}),
         receiptPersisted: Boolean((shouldPersist || isIncident) && receiptStore),
         signature: signedReceipt.signature,
@@ -1009,6 +1051,7 @@ export const messagesRoute = new Hono<AppEnv>()
     const safeEgress = createSafeEgressOpenAiSseStream({
       source: upstreamStream.body,
       declaredTools,
+      declaredToolSchemas,
       receiptId,
       upstreamModelRequested: upstreamStream.upstreamModelRequested,
       canonicalModelId: routed.servedModelId,
@@ -1086,6 +1129,7 @@ export const messagesRoute = new Hono<AppEnv>()
       attemptedProviders: routed.attemptedProviders,
       zdrEnforced: plan.zdrOnly,
       toolCallSafety: 'streaming',
+      rateLimit: lease.rateLimit,
       ...(mappedFrom ? { mappedFrom } : {}),
       ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
       ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
@@ -1100,7 +1144,11 @@ export const messagesRoute = new Hono<AppEnv>()
           }
         : {}),
       ...(webSearchOutcome?.active
-        ? { webSearchActive: true, webSearchSources: webSearchOutcome.sources.length }
+        ? {
+            webSearchActive: true,
+            webSearchSources: webSearchOutcome.sources.length,
+            ...(webCitationsHeader ? { webSearchCitations: webCitationsHeader } : {}),
+          }
         : {}),
       // Omit X-Wireseal-Signature upfront on stream: true
     });

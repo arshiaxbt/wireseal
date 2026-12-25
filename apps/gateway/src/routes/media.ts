@@ -37,6 +37,7 @@ import {
   acquireQuotaLease,
   BALANCE_EXHAUSTED_COOLDOWN_REASON,
   BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
+  buildRateLimitHeadersFromInfo,
   DEFAULT_LEASE_TTL_MS,
   getActiveProviderCooldowns,
   releaseQuotaAndRecordCall,
@@ -57,6 +58,7 @@ import {
 import {
   isRedactEnabled,
   parseRedactMode,
+  redactTextInMemory,
   redactUnknownJsonValue,
   unmaskUnknownJsonValue,
   type RedactionSession,
@@ -66,7 +68,108 @@ import { parseRetryAfterSeconds } from '../lib/upstreams/types.js';
 
 const DEFAULT_MEDIA_TIMEOUT_MS = 45_000;
 const CARTESIA_API_VERSION = '2026-08-14';
-const MAX_MEDIA_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MiB cap for STT uploads
+export const MAX_AUDIO_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MiB cap for STT uploads
+const MAX_MEDIA_UPLOAD_BYTES = MAX_AUDIO_UPLOAD_BYTES;
+const MAX_MULTIPART_ENVELOPE_OVERHEAD_BYTES = 65_536;
+
+async function readBoundedMultipartFormData(
+  c: Context<AppEnv>,
+  maxTotalBytes = MAX_AUDIO_UPLOAD_BYTES + MAX_MULTIPART_ENVELOPE_OVERHEAD_BYTES,
+): Promise<
+  | { readonly ok: true; readonly formData: FormData }
+  | { readonly ok: false; readonly reason: 'too_large' | 'invalid_multipart' }
+> {
+  const contentLength = Number(c.req.header('content-length') ?? '0');
+  if (Number.isFinite(contentLength) && contentLength > maxTotalBytes) {
+    return { ok: false, reason: 'too_large' };
+  }
+
+  const contentType = c.req.header('content-type') ?? '';
+  if (!contentType.toLowerCase().includes('multipart/form-data')) {
+    return { ok: false, reason: 'invalid_multipart' };
+  }
+
+  const bodyStream = c.req.raw.body;
+  if (!bodyStream) {
+    return { ok: false, reason: 'invalid_multipart' };
+  }
+
+  const reader = bodyStream.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        totalBytes += value.byteLength;
+        if (totalBytes > maxTotalBytes) {
+          await reader.cancel().catch(() => {});
+          return { ok: false, reason: 'too_large' };
+        }
+        chunks.push(value);
+      }
+    }
+  } catch {
+    return { ok: false, reason: 'invalid_multipart' };
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  try {
+    const boundedReq = new Request(c.req.url, {
+      method: 'POST',
+      headers: { 'Content-Type': contentType },
+      body: combined,
+    });
+    const formData = await boundedReq.formData();
+    return { ok: true, formData };
+  } catch {
+    return { ok: false, reason: 'invalid_multipart' };
+  }
+}
+
+function validateOptionalMediaImageField(
+  rawImage: unknown,
+): { readonly ok: true; readonly image?: string } | { readonly ok: false; readonly message: string } {
+  if (rawImage === undefined || rawImage === null) {
+    return { ok: true };
+  }
+  if (typeof rawImage !== 'string') {
+    return {
+      ok: false,
+      message: 'Field "image" must be a public HTTPS URL or base64 data: URI string.',
+    };
+  }
+  const trimmed = rawImage.trim();
+  if (!trimmed) {
+    return { ok: true };
+  }
+  try {
+    assertSafeMediaInputUrl(trimmed);
+    return { ok: true, image: trimmed };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof SecurityPolicyError
+          ? err.message
+          : 'Field "image" must be a public HTTPS URL or base64 data: URI.',
+    };
+  }
+}
 
 const GENERIC_OPENAI_TTS_VOICES = new Set([
   'alloy',
@@ -789,7 +892,10 @@ async function runMediaPipeline(options: {
         },
       },
       429,
-      { 'Retry-After': String(retryAfter) },
+      {
+        'Retry-After': String(retryAfter),
+        ...buildRateLimitHeadersFromInfo(mediaQuota.rateLimit),
+      },
     );
   }
   const releaseMediaLeaseOnAbort = () => {
@@ -828,6 +934,9 @@ async function runMediaPipeline(options: {
       canonicalModel: preResolved.model.id,
       ...(explicitProviderPref ? { providerPrefs: { only: [explicitProviderPref] } } : {}),
       scopeKey: buildPrincipalCacheScopeKey(principal),
+      ...(principal.statelessProviderKey
+        ? { statelessProviderKey: principal.statelessProviderKey }
+        : {}),
       normalizedBody: cacheNormalizedBody ?? new TextDecoder().decode(requestBytes),
     });
     const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
@@ -959,6 +1068,7 @@ async function runMediaPipeline(options: {
         silentSwapDetected: false,
         cacheStatus: 'HIT',
         receiptPersisted: Boolean(hitShouldPersist && hitStore),
+        rateLimit: mediaQuota.rateLimit,
         signature: signedReceipt.signature,
       });
 
@@ -1197,6 +1307,7 @@ async function runMediaPipeline(options: {
         toolCallSafety: 'no-tools',
         silentSwapDetected: false,
         receiptPersisted: Boolean(shouldPersist && store),
+        rateLimit: mediaQuota.rateLimit,
         ...(cacheHeaderStatus ? { cacheStatus: cacheHeaderStatus } : {}),
         ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
         signature: signedReceipt.signature,
@@ -1358,15 +1469,38 @@ mediaRoute.post('/v1/images/generations', async (c) => {
   if (!jsonBody.ok) return jsonBody.response;
   const { text: rawBodyText, parsed } = jsonBody;
 
-  const prompt = typeof parsed.prompt === 'string' ? parsed.prompt.trim() : '';
-  if (!prompt) {
+  const rawPrompt = typeof parsed.prompt === 'string' ? parsed.prompt.trim() : '';
+  if (!rawPrompt) {
     return c.json(
       { error: { message: 'Field "prompt" is required.', type: 'invalid_request_error', code: 'missing_prompt' } },
       400,
     );
   }
+  const imageCheck = validateOptionalMediaImageField(parsed.image);
+  if (!imageCheck.ok) {
+    return c.json(
+      { error: { message: imageCheck.message, type: 'invalid_request_error', code: 'unsafe_media_url' } },
+      400,
+    );
+  }
+  const validatedImage = imageCheck.image;
+
   const requestedModel =
     typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : 'wireseal/image';
+  const parsedSlug = parseModelSlugModifiers(requestedModel);
+  let prompt = rawPrompt;
+  let redactSession: RedactionSession | null = null;
+  if (
+    isRedactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: parsedSlug.modifiers,
+      principal: auth.principal,
+    })
+  ) {
+    const redacted = redactTextInMemory(rawPrompt, parseRedactMode(c.req.raw.headers));
+    prompt = redacted.redactedText;
+    redactSession = redacted.session;
+  }
   const runtime = c.get('runtime');
 
   return runMediaPipeline({
@@ -1376,6 +1510,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
     requestedModel,
     expectedModalities: ['image'],
     requestBytes: new TextEncoder().encode(rawBodyText),
+    redactSession,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
 
@@ -1390,7 +1525,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
           height,
           steps: typeof parsed.steps === 'number' ? parsed.steps : 28,
         };
-        if (parsed.image !== undefined) nimBody.image = parsed.image;
+        if (validatedImage !== undefined) nimBody.image = validatedImage;
         if (typeof parsed.seed === 'number') nimBody.seed = parsed.seed;
 
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
@@ -1491,7 +1626,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
             ? { response_format: parsed.response_format.trim() }
             : {}),
           ...(typeof parsed.seed === 'number' ? { seed: parsed.seed } : {}),
-          ...(parsed.image !== undefined ? { image: parsed.image } : {}),
+          ...(validatedImage !== undefined ? { image: validatedImage } : {}),
         };
         const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
           method: 'POST',
@@ -1562,8 +1697,8 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
   if (!jsonBody.ok) return jsonBody.response;
   const { text: rawBodyText, parsed } = jsonBody;
 
-  const inputText = typeof parsed.input === 'string' ? parsed.input.trim() : '';
-  if (!inputText) {
+  const rawInputText = typeof parsed.input === 'string' ? parsed.input.trim() : '';
+  if (!rawInputText) {
     return c.json(
       { error: { message: 'Field "input" is required.', type: 'invalid_request_error', code: 'missing_input' } },
       400,
@@ -1571,6 +1706,20 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
   }
   const requestedModel =
     typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : 'wireseal/tts';
+  const parsedSlug = parseModelSlugModifiers(requestedModel);
+  let inputText = rawInputText;
+  let redactSession: RedactionSession | null = null;
+  if (
+    isRedactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: parsedSlug.modifiers,
+      principal: auth.principal,
+    })
+  ) {
+    const redacted = redactTextInMemory(rawInputText, parseRedactMode(c.req.raw.headers));
+    inputText = redacted.redactedText;
+    redactSession = redacted.session;
+  }
   const runtime = c.get('runtime');
 
   return runMediaPipeline({
@@ -1580,6 +1729,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
     requestedModel,
     expectedModalities: ['audio-tts'],
     requestBytes: new TextEncoder().encode(rawBodyText),
+    redactSession,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
       const rawVoice = typeof parsed.voice === 'string' ? parsed.voice.trim() : '';
@@ -1874,23 +2024,20 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
   const auth = await requireMediaAuth(c);
   if (!auth.ok) return auth.response;
 
-  const contentLength = Number(c.req.header('content-length') ?? '0');
-  if (Number.isFinite(contentLength) && contentLength > MAX_MEDIA_UPLOAD_BYTES) {
-    return c.json(
-      { error: { message: 'Audio file exceeds 25 MiB limit.', type: 'invalid_request_error', code: 'payload_too_large' } },
-      413,
-    );
-  }
-
-  let formData: FormData;
-  try {
-    formData = await c.req.raw.formData();
-  } catch {
+  const multipartResult = await readBoundedMultipartFormData(c);
+  if (!multipartResult.ok) {
+    if (multipartResult.reason === 'too_large') {
+      return c.json(
+        { error: { message: 'Audio file exceeds 25 MiB limit.', type: 'invalid_request_error', code: 'payload_too_large' } },
+        413,
+      );
+    }
     return c.json(
       { error: { message: 'Expected multipart/form-data with "file".', type: 'invalid_request_error', code: 'invalid_multipart' } },
       400,
     );
   }
+  const { formData } = multipartResult;
 
   const rawFileEntry = formData.get('file') as unknown;
   if (
@@ -2607,6 +2754,58 @@ mediaRoute.post('/v1/rerank', async (c) => {
         };
       }
 
+      if (provider === 'openrouter') {
+        const baseUrl = (
+          c.env.OPENROUTER_BASE_URL?.trim() || 'https://openrouter.ai/api/v1'
+        ).replace(/\/+$/, '');
+        const endpoint = `${baseUrl}/rerank`;
+        const stringDocs = effectiveDocuments.map((doc) =>
+          typeof doc === 'string' ? doc : JSON.stringify(doc),
+        );
+        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${candidate.apiKey}`,
+            'HTTP-Referer': 'https://wireseal.dev',
+            'X-Title': 'Wireseal Gateway',
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: upstreamModelId,
+            query: effectiveQuery,
+            documents: stringDocs,
+            top_n: topN,
+          }),
+        });
+        await assertUpstreamOk(res, provider, candidate.apiKey);
+        const json = (await res.json()) as {
+          id?: string;
+          results?: Array<{
+            index: number;
+            relevance_score?: number;
+            score?: number;
+          }>;
+        };
+        const results = (json.results ?? []).slice(0, topN).map((r) => ({
+          index: r.index,
+          relevance_score:
+            typeof r.relevance_score === 'number'
+              ? r.relevance_score
+              : typeof r.score === 'number'
+                ? r.score
+                : 0,
+          ...(parsed.return_documents !== false ? { document: effectiveDocuments[r.index] } : {}),
+        }));
+        const normalized = JSON.stringify({ model: candidate.model.id, results });
+        return {
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
+          upstreamOrigin: new URL(endpoint).origin,
+          upstreamRequestId: json.id ?? res.headers.get('x-request-id'),
+        };
+      }
+
       if (provider === 'nvidia-nim') {
         const endpoint = `https://ai.api.nvidia.com/v1/retrieval/${upstreamModelId}/reranking`;
         const passages = effectiveDocuments.map((doc) => ({
@@ -2781,9 +2980,52 @@ mediaRoute.post('/v1/ocr', async (c) => {
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
+        const raw = (await res.json()) as {
+          text?: string;
+          text_detections?: Array<{
+            text_prediction?: { text?: string };
+            text?: string;
+            label?: string;
+          }>;
+          data?: Array<{
+            text?: string;
+            text_detections?: Array<{
+              text_prediction?: { text?: string };
+              text?: string;
+              label?: string;
+            }>;
+          }>;
+        };
+        const detections = [
+          ...(Array.isArray(raw.text_detections) ? raw.text_detections : []),
+          ...(Array.isArray(raw.data)
+            ? raw.data.flatMap((entry) =>
+                Array.isArray(entry?.text_detections) ? entry.text_detections : [],
+              )
+            : []),
+        ];
+        const extractedLines = detections
+          .map((det) => det?.text_prediction?.text ?? det?.text ?? det?.label ?? '')
+          .filter((line): line is string => typeof line === 'string' && line.length > 0);
+        const text =
+          extractedLines.length > 0
+            ? extractedLines.join('\n')
+            : typeof raw.text === 'string'
+              ? raw.text
+              : Array.isArray(raw.data)
+                ? raw.data
+                    .map((d) => (typeof d?.text === 'string' ? d.text : ''))
+                    .filter(Boolean)
+                    .join('\n')
+                : '';
+        const normalized = JSON.stringify({
+          model: candidate.model.id,
+          text,
+          raw,
+        });
         return {
-          body: new Uint8Array(await res.arrayBuffer()),
-          contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
           upstreamOrigin: 'https://ai.api.nvidia.com',
           upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
         };
@@ -2931,9 +3173,17 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
   const jsonBody = await readJsonMediaBody(c);
   if (!jsonBody.ok) return jsonBody.response;
   const { text: rawBodyText, parsed } = jsonBody;
-  const prompt = typeof parsed.prompt === 'string' ? parsed.prompt.trim() : '';
-  const hasImage = typeof parsed.image === 'string' && parsed.image.trim().length > 0;
-  if (!prompt && !hasImage) {
+  const rawPrompt = typeof parsed.prompt === 'string' ? parsed.prompt.trim() : '';
+  const imageCheck = validateOptionalMediaImageField(parsed.image);
+  if (!imageCheck.ok) {
+    return c.json(
+      { error: { message: imageCheck.message, type: 'invalid_request_error', code: 'unsafe_media_url' } },
+      400,
+    );
+  }
+  const validatedImage = imageCheck.image;
+  const hasImage = Boolean(validatedImage);
+  if (!rawPrompt && !hasImage) {
     return c.json(
       { error: { message: 'Field "prompt" (or "image") is required.', type: 'invalid_request_error', code: 'missing_prompt' } },
       400,
@@ -2942,6 +3192,21 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
 
   const requestedModel =
     typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : 'wireseal/3d';
+  const parsedSlug = parseModelSlugModifiers(requestedModel);
+  let prompt = rawPrompt;
+  let redactSession: RedactionSession | null = null;
+  if (
+    rawPrompt &&
+    isRedactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: parsedSlug.modifiers,
+      principal: auth.principal,
+    })
+  ) {
+    const redacted = redactTextInMemory(rawPrompt, parseRedactMode(c.req.raw.headers));
+    prompt = redacted.redactedText;
+    redactSession = redacted.session;
+  }
   const runtime = c.get('runtime');
 
   return runMediaPipeline({
@@ -2951,6 +3216,7 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
     requestedModel,
     expectedModalities: ['3d'],
     requestBytes: new TextEncoder().encode(rawBodyText),
+    redactSession,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
 
@@ -2958,7 +3224,7 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
         const endpoint = `https://ai.api.nvidia.com/v1/genai/${upstreamModelId}`;
         const trellisBody: Record<string, unknown> = {
           ...(prompt ? { prompt } : {}),
-          ...(hasImage ? { image: parsed.image } : {}),
+          ...(validatedImage ? { image: validatedImage } : {}),
           ...(typeof parsed.seed === 'number' ? { seed: parsed.seed } : {}),
           ...(typeof parsed.slat_cfg_scale === 'number'
             ? { slat_cfg_scale: parsed.slat_cfg_scale }
@@ -3004,16 +3270,38 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
   const jsonBody = await readJsonMediaBody(c);
   if (!jsonBody.ok) return jsonBody.response;
   const { text: rawBodyText, parsed } = jsonBody;
-  const prompt = typeof parsed.prompt === 'string' ? parsed.prompt.trim() : '';
-  if (!prompt) {
+  const rawPrompt = typeof parsed.prompt === 'string' ? parsed.prompt.trim() : '';
+  if (!rawPrompt) {
     return c.json(
       { error: { message: 'Field "prompt" is required.', type: 'invalid_request_error', code: 'missing_prompt' } },
       400,
     );
   }
+  const imageCheck = validateOptionalMediaImageField(parsed.image);
+  if (!imageCheck.ok) {
+    return c.json(
+      { error: { message: imageCheck.message, type: 'invalid_request_error', code: 'unsafe_media_url' } },
+      400,
+    );
+  }
+  const validatedImage = imageCheck.image;
 
   const requestedModel =
     typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : 'nvidia/cosmos-3';
+  const parsedSlug = parseModelSlugModifiers(requestedModel);
+  let prompt = rawPrompt;
+  let redactSession: RedactionSession | null = null;
+  if (
+    isRedactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: parsedSlug.modifiers,
+      principal: auth.principal,
+    })
+  ) {
+    const redacted = redactTextInMemory(rawPrompt, parseRedactMode(c.req.raw.headers));
+    prompt = redacted.redactedText;
+    redactSession = redacted.session;
+  }
   const runtime = c.get('runtime');
 
   return runMediaPipeline({
@@ -3023,6 +3311,7 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
     requestedModel,
     expectedModalities: ['video'],
     requestBytes: new TextEncoder().encode(rawBodyText),
+    redactSession,
     invoker: async (candidate) => {
       const { provider, upstreamModelId } = candidate.route;
       if (provider === 'nvidia-nim') {
@@ -3036,7 +3325,7 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
           },
           body: JSON.stringify({
             prompt,
-            ...(parsed.image !== undefined ? { image: parsed.image } : {}),
+            ...(validatedImage !== undefined ? { image: validatedImage } : {}),
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
@@ -3060,7 +3349,7 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
           body: JSON.stringify({
             model: upstreamModelId,
             prompt,
-            ...(parsed.image !== undefined ? { image: parsed.image } : {}),
+            ...(validatedImage !== undefined ? { image: validatedImage } : {}),
             ...(typeof parsed.duration === 'number' ? { duration: parsed.duration } : {}),
             ...(typeof parsed.size === 'string' && parsed.size.trim()
               ? { size: parsed.size.trim() }

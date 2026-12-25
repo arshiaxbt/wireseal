@@ -371,27 +371,57 @@ export async function enforceStructuredOutput(options: {
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
   readonly userId?: string;
+  readonly signal?: AbortSignal;
+  readonly upstreamModelReturned?: string | null;
+  readonly upstreamRequestId?: string | null;
+  readonly silentSwapDetected?: boolean;
 }): Promise<{
   readonly completion: OpenAiChatCompletion;
   readonly status: StructuredOutputHeaderStatus | null;
+  readonly upstreamModelReturned: string | null;
+  readonly upstreamRequestId: string | null;
+  readonly silentSwapDetected: boolean;
 }> {
+  let latestUpstreamModelReturned = options.upstreamModelReturned ?? null;
+  let latestUpstreamRequestId = options.upstreamRequestId ?? null;
+  let combinedSilentSwap = options.silentSwapDetected === true;
+
   const spec = extractJsonSchemaSpec(options.responseFormat);
   if (!spec) {
-    return { completion: options.completion, status: null };
+    return {
+      completion: options.completion,
+      status: null,
+      upstreamModelReturned: latestUpstreamModelReturned,
+      upstreamRequestId: latestUpstreamRequestId,
+      silentSwapDetected: combinedSilentSwap,
+    };
   }
 
-  const firstChoice = options.completion.choices[0];
+  const firstChoice = options.completion.choices?.find((c, i) => (c.index ?? i) === 0);
   if (!firstChoice) {
-    return { completion: options.completion, status: null };
+    return {
+      completion: options.completion,
+      status: null,
+      upstreamModelReturned: latestUpstreamModelReturned,
+      upstreamRequestId: latestUpstreamRequestId,
+      silentSwapDetected: combinedSilentSwap,
+    };
   }
 
   // Skip enforcement when the model chose to emit tool_calls instead of final JSON content
   if (
-    Array.isArray(firstChoice.message.tool_calls) &&
-    firstChoice.message.tool_calls.length > 0 &&
+    ((Array.isArray(firstChoice.message.tool_calls) &&
+      firstChoice.message.tool_calls.length > 0) ||
+      Boolean(firstChoice.message.function_call)) &&
     (!firstChoice.message.content || firstChoice.message.content.trim().length === 0)
   ) {
-    return { completion: options.completion, status: null };
+    return {
+      completion: options.completion,
+      status: null,
+      upstreamModelReturned: latestUpstreamModelReturned,
+      upstreamRequestId: latestUpstreamRequestId,
+      silentSwapDetected: combinedSilentSwap,
+    };
   }
 
   const rawText = typeof firstChoice.message.content === 'string' ? firstChoice.message.content : '';
@@ -404,11 +434,20 @@ export async function enforceStructuredOutput(options: {
     const check = validateAgainstJsonSchema(parsedInitial.value, spec.schema);
     if (check.valid) {
       if (isNativeProvider && !parsedInitial.modified) {
-        return { completion: options.completion, status: 'native' };
+        return {
+          completion: options.completion,
+          status: 'native',
+          upstreamModelReturned: latestUpstreamModelReturned,
+          upstreamRequestId: latestUpstreamRequestId,
+          silentSwapDetected: combinedSilentSwap,
+        };
       }
       return {
         completion: replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value)),
         status: 'validated',
+        upstreamModelReturned: latestUpstreamModelReturned,
+        upstreamRequestId: latestUpstreamRequestId,
+        silentSwapDetected: combinedSilentSwap,
       };
     }
     validationErrors = check.errors;
@@ -449,12 +488,21 @@ export async function enforceStructuredOutput(options: {
       env: options.env,
       apiKey: options.candidate.apiKey,
       ...(options.userId ? { userId: options.userId } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
       fetchImpl: options.fetchImpl,
       nowMs: options.nowMs,
     });
 
     if (!repairedUpstream.stream) {
-      const repairedRaw = repairedUpstream.completion.choices[0]?.message.content ?? '';
+      latestUpstreamModelReturned =
+        repairedUpstream.upstreamModelReturned ?? latestUpstreamModelReturned;
+      latestUpstreamRequestId = repairedUpstream.upstreamRequestId ?? latestUpstreamRequestId;
+      combinedSilentSwap = combinedSilentSwap || repairedUpstream.silentSwapDetected;
+
+      const repairedFirstChoice = repairedUpstream.completion.choices?.find(
+        (c, i) => (c.index ?? i) === 0,
+      );
+      const repairedRaw = repairedFirstChoice?.message.content ?? '';
       const repairedParsed = cleanAndParseJson(repairedRaw);
       if (repairedParsed.ok) {
         const repairedCheck = validateAgainstJsonSchema(repairedParsed.value, spec.schema);
@@ -466,6 +514,9 @@ export async function enforceStructuredOutput(options: {
               repairedUpstream.completion.usage,
             ),
             status: 'repaired',
+            upstreamModelReturned: latestUpstreamModelReturned,
+            upstreamRequestId: latestUpstreamRequestId,
+            silentSwapDetected: combinedSilentSwap,
           };
         }
       }
@@ -478,11 +529,17 @@ export async function enforceStructuredOutput(options: {
     return {
       completion: replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value)),
       status: 'failed',
+      upstreamModelReturned: latestUpstreamModelReturned,
+      upstreamRequestId: latestUpstreamRequestId,
+      silentSwapDetected: combinedSilentSwap,
     };
   }
 
   return {
     completion: options.completion,
     status: 'failed',
+    upstreamModelReturned: latestUpstreamModelReturned,
+    upstreamRequestId: latestUpstreamRequestId,
+    silentSwapDetected: combinedSilentSwap,
   };
 }

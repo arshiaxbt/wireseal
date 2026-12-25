@@ -59,6 +59,10 @@
       "types": "./dist/headers.d.ts",
       "import": "./dist/headers.js"
     },
+    "./ssrf": {
+      "types": "./dist/ssrf.d.ts",
+      "import": "./dist/ssrf.js"
+    },
     "./trust-score": {
       "types": "./dist/trust-score.d.ts",
       "import": "./dist/trust-score.js"

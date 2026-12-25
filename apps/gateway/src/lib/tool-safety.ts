@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ToolCallSafety } from '@wireseal/shared';
+import { validateAgainstJsonSchema } from './structured-output.js';
 import type { OpenAiChatCompletion } from './upstreams/types.js';
+
+export type DeclaredToolSchemasMap = ReadonlyMap<string, Record<string, unknown>>;
 
 export interface ToolCallInspectionResult {
   readonly status: ToolCallSafety;
@@ -44,6 +47,82 @@ export function extractDeclaredToolNamesFromAnthropic(
     }
   }
   return names;
+}
+
+function isPlainJsonObject(val: unknown): val is Record<string, unknown> {
+  return val !== null && typeof val === 'object' && !Array.isArray(val);
+}
+
+/**
+ * Extracts declared tool JSON Schemas (`parameters`) from OpenAI / Responses tool definitions.
+ */
+export function extractDeclaredToolSchemasFromOpenAi(
+  tools:
+    | ReadonlyArray<{
+        readonly type?: string;
+        readonly function?: { readonly name?: string; readonly parameters?: unknown };
+        readonly name?: string;
+        readonly parameters?: unknown;
+      }>
+    | undefined,
+): Map<string, Record<string, unknown>> {
+  const schemas = new Map<string, Record<string, unknown>>();
+  if (!Array.isArray(tools)) return schemas;
+  for (const tool of tools) {
+    const fnName = tool?.function?.name?.trim();
+    if (fnName) {
+      if (isPlainJsonObject(tool?.function?.parameters)) {
+        schemas.set(fnName, tool.function.parameters);
+      }
+    } else if (typeof tool?.name === 'string' && tool.name.trim()) {
+      if (isPlainJsonObject(tool.parameters)) {
+        schemas.set(tool.name.trim(), tool.parameters);
+      }
+    }
+  }
+  return schemas;
+}
+
+/**
+ * Extracts declared tool JSON Schemas (`input_schema`) from Anthropic `/v1/messages` tool definitions.
+ */
+export function extractDeclaredToolSchemasFromAnthropic(
+  tools:
+    | ReadonlyArray<{
+        readonly name?: string;
+        readonly input_schema?: unknown;
+      }>
+    | undefined,
+): Map<string, Record<string, unknown>> {
+  const schemas = new Map<string, Record<string, unknown>>();
+  if (!Array.isArray(tools)) return schemas;
+  for (const tool of tools) {
+    if (typeof tool?.name === 'string' && tool.name.trim() && isPlainJsonObject(tool.input_schema)) {
+      schemas.set(tool.name.trim(), tool.input_schema);
+    }
+  }
+  return schemas;
+}
+
+function validateParsedToolArguments(
+  rawArgs: string,
+  toolName: string,
+  declaredToolSchemas?: DeclaredToolSchemasMap,
+): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawArgs) as unknown;
+  } catch {
+    return false;
+  }
+  if (!isPlainJsonObject(parsed)) {
+    return false;
+  }
+  const schema = declaredToolSchemas?.get(toolName);
+  if (schema) {
+    return validateAgainstJsonSchema(parsed, schema).valid;
+  }
+  return true;
 }
 
 function normalizeModelBaseSlug(raw: string): string {
@@ -185,6 +264,7 @@ export function detectSilentModelSwap(
 export function inspectOpenAiCompletionToolCalls(
   completion: OpenAiChatCompletion,
   declaredTools: ReadonlySet<string>,
+  declaredToolSchemas?: DeclaredToolSchemasMap,
 ): ToolCallInspectionResult {
   const blockedToolNames: string[] = [];
   const malformedToolNames: string[] = [];
@@ -201,16 +281,7 @@ export function inspectOpenAiCompletionToolCalls(
       return;
     }
 
-    if (typeof rawArgs !== 'string') {
-      if (!malformedToolNames.includes(name)) {
-        malformedToolNames.push(name);
-      }
-      return;
-    }
-
-    try {
-      JSON.parse(rawArgs);
-    } catch {
+    if (typeof rawArgs !== 'string' || !validateParsedToolArguments(rawArgs, name, declaredToolSchemas)) {
       if (!malformedToolNames.includes(name)) {
         malformedToolNames.push(name);
       }
@@ -329,6 +400,7 @@ const MAX_PENDING_TOOL_HEADER_FRAMES = 128;
 export function createSafeEgressOpenAiSseStream(options: {
   readonly source: ReadableStream<Uint8Array>;
   readonly declaredTools: ReadonlySet<string>;
+  readonly declaredToolSchemas?: DeclaredToolSchemasMap;
   readonly receiptId: string;
   readonly upstreamModelRequested: string;
   readonly canonicalModelId: string;
@@ -402,9 +474,14 @@ export function createSafeEgressOpenAiSseStream(options: {
         continue;
       }
       if (acc.arguments.length > 0) {
-        try {
-          JSON.parse(acc.arguments);
-        } catch {
+        if (!validateParsedToolArguments(acc.arguments, acc.name, options.declaredToolSchemas)) {
+          if (!malformedToolNames.includes(acc.name || 'tool')) {
+            malformedToolNames.push(acc.name || 'tool');
+          }
+        }
+      } else if (options.declaredToolSchemas?.has(acc.name)) {
+        // Empty arguments on a schema-declared tool must satisfy `{}` against the schema
+        if (!validateParsedToolArguments('{}', acc.name, options.declaredToolSchemas)) {
           if (!malformedToolNames.includes(acc.name || 'tool')) {
             malformedToolNames.push(acc.name || 'tool');
           }
@@ -562,126 +639,19 @@ export function createSafeEgressOpenAiSseStream(options: {
     return true;
   }
 
-  function processSseFrame(
-    frame: string,
+  function containsSuspiciousToolMarkers(rawData: string): boolean {
+    return (
+      rawData.includes('tool_calls') ||
+      rawData.includes('function_call') ||
+      rawData.includes('\\u') ||
+      rawData.includes('\\U')
+    );
+  }
+
+  function emitOrBufferOutboundFrame(
+    outboundFrame: string,
     controller: ReadableStreamDefaultController<Uint8Array>,
   ): boolean {
-    if (blocked || cancelled) return false;
-
-    const lines = frame.split(/\r?\n/);
-    let dataContent: string | null = null;
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith('data:')) {
-        const value = trimmed.slice(5).trim();
-        dataContent = dataContent === null ? value : `${dataContent}\n${value}`;
-      }
-    }
-
-    if (dataContent === '[DONE]') {
-      if (!validateAllAccumulatorsAtEnd(controller)) {
-        return false;
-      }
-      void finalizeReport();
-      if (!cancelled) {
-        enqueueText(controller, `${frame}\n\n`);
-      }
-      return true;
-    }
-
-    let outboundFrame = frame;
-
-    if (dataContent) {
-      // Fast-path: once upstream model ID is captured, plain text token deltas with no tool calls,
-      // no RFC 8259 \uXXXX JSON key escapes, and no active accumulators needing finish_reason
-      // validation can bypass JSON.parse cleanly!
-      const needsParse =
-        upstreamModelReturned === null ||
-        dataContent.includes('tool_calls') ||
-        dataContent.includes('function_call') ||
-        dataContent.includes('\\u') ||
-        dataContent.includes('\\U') ||
-        (toolAccumulators.size > 0 && dataContent.includes('finish_reason'));
-
-      if (needsParse) {
-        try {
-          const parsed = JSON.parse(dataContent) as OpenAiSsePayload;
-          let frameMutated = false;
-        if (
-          upstreamModelReturned === null &&
-          typeof parsed.model === 'string' &&
-          parsed.model.trim().length > 0
-        ) {
-          upstreamModelReturned = parsed.model.trim();
-        }
-
-        if (Array.isArray(parsed.choices)) {
-          for (let arrIdx = 0; arrIdx < parsed.choices.length; arrIdx++) {
-            const choice = parsed.choices[arrIdx];
-            if (!choice || typeof choice !== 'object') continue;
-            const choiceIdx = typeof choice.index === 'number' ? choice.index : arrIdx;
-
-            const toolCalls = choice.delta?.tool_calls;
-            if (Array.isArray(toolCalls) && toolCalls.length > 0) {
-              for (const tc of toolCalls) {
-                const toolIdx = tc?.index ?? 0;
-                const res = applyToolDelta(
-                  `${choiceIdx}:tc:${toolIdx}`,
-                  choiceIdx,
-                  tc?.function?.name,
-                  tc?.function?.arguments,
-                  controller,
-                );
-                if (!res.ok) return false;
-                if (res.stripDuplicateName && tc?.function && typeof tc.function === 'object') {
-                  delete (tc.function as { name?: string }).name;
-                  frameMutated = true;
-                }
-              }
-            }
-
-            const legacyFnCall = choice.delta?.function_call;
-            if (legacyFnCall && typeof legacyFnCall === 'object') {
-              const res = applyToolDelta(
-                `${choiceIdx}:fc`,
-                choiceIdx,
-                legacyFnCall.name,
-                legacyFnCall.arguments,
-                controller,
-              );
-              if (!res.ok) return false;
-              if (res.stripDuplicateName) {
-                delete (legacyFnCall as { name?: string }).name;
-                frameMutated = true;
-              }
-            }
-
-            if (typeof choice.finish_reason === 'string' && choice.finish_reason.length > 0) {
-              const offending: string[] = [];
-              for (const acc of toolAccumulators.values()) {
-                if (acc.choiceIdx !== choiceIdx) continue;
-                acc.nameComplete = true;
-                if (!options.declaredTools.has(acc.name)) {
-                  offending.push(acc.name.trim() || '<empty>');
-                }
-              }
-              if (offending.length > 0) {
-                return blockNow(controller, offending);
-              }
-            }
-          }
-        }
-        if (frameMutated) {
-          const nonDataLines = lines.filter((line) => !line.trim().startsWith('data:'));
-          nonDataLines.push(`data: ${JSON.stringify(parsed)}`);
-          outboundFrame = nonDataLines.join('\n');
-        }
-      } catch {
-        // Non-JSON SSE frame — forward unmodified (or buffer in order if tool header pending)
-      }
-      }
-    }
-
     if (hasUnconfirmedAccumulators()) {
       if (pendingFrames.length >= MAX_PENDING_TOOL_HEADER_FRAMES) {
         const pendingNames = Array.from(toolAccumulators.values())
@@ -698,6 +668,187 @@ export function createSafeEgressOpenAiSseStream(options: {
       enqueueText(controller, `${outboundFrame}\n\n`);
     }
     return true;
+  }
+
+  function inspectParsedSsePayload(
+    parsed: OpenAiSsePayload,
+    controller: ReadableStreamDefaultController<Uint8Array>,
+  ): { readonly ok: boolean; readonly frameMutated: boolean } {
+    let frameMutated = false;
+    if (
+      upstreamModelReturned === null &&
+      typeof parsed.model === 'string' &&
+      parsed.model.trim().length > 0
+    ) {
+      upstreamModelReturned = parsed.model.trim();
+    }
+
+    if (Array.isArray(parsed.choices)) {
+      for (let arrIdx = 0; arrIdx < parsed.choices.length; arrIdx++) {
+        const choice = parsed.choices[arrIdx];
+        if (!choice || typeof choice !== 'object') continue;
+        const choiceIdx = typeof choice.index === 'number' ? choice.index : arrIdx;
+
+        const toolCalls = choice.delta?.tool_calls;
+        if (Array.isArray(toolCalls) && toolCalls.length > 0) {
+          for (const tc of toolCalls) {
+            const toolIdx = tc?.index ?? 0;
+            const res = applyToolDelta(
+              `${choiceIdx}:tc:${toolIdx}`,
+              choiceIdx,
+              tc?.function?.name,
+              tc?.function?.arguments,
+              controller,
+            );
+            if (!res.ok) return { ok: false, frameMutated };
+            if (res.stripDuplicateName && tc?.function && typeof tc.function === 'object') {
+              delete (tc.function as { name?: string }).name;
+              frameMutated = true;
+            }
+          }
+        }
+
+        const legacyFnCall = choice.delta?.function_call;
+        if (legacyFnCall && typeof legacyFnCall === 'object') {
+          const res = applyToolDelta(
+            `${choiceIdx}:fc`,
+            choiceIdx,
+            legacyFnCall.name,
+            legacyFnCall.arguments,
+            controller,
+          );
+          if (!res.ok) return { ok: false, frameMutated };
+          if (res.stripDuplicateName) {
+            delete (legacyFnCall as { name?: string }).name;
+            frameMutated = true;
+          }
+        }
+
+        if (typeof choice.finish_reason === 'string' && choice.finish_reason.length > 0) {
+          const offending: string[] = [];
+          for (const acc of toolAccumulators.values()) {
+            if (acc.choiceIdx !== choiceIdx) continue;
+            acc.nameComplete = true;
+            if (!options.declaredTools.has(acc.name)) {
+              offending.push(acc.name.trim() || '<empty>');
+            }
+          }
+          if (offending.length > 0) {
+            return { ok: blockNow(controller, offending), frameMutated };
+          }
+        }
+      }
+    }
+
+    return { ok: true, frameMutated };
+  }
+
+  function processSseFrame(
+    frame: string,
+    controller: ReadableStreamDefaultController<Uint8Array>,
+  ): boolean {
+    if (blocked || cancelled) return false;
+
+    const lines = frame.split(/\r?\n/);
+    const dataLines: string[] = [];
+    const nonDataLines: string[] = [];
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('data:')) {
+        dataLines.push(trimmed.slice(5).trim());
+      } else {
+        nonDataLines.push(line);
+      }
+    }
+
+    if (dataLines.length === 0) {
+      return emitOrBufferOutboundFrame(frame, controller);
+    }
+
+    const dataContent = dataLines.join('\n');
+
+    if (dataContent === '[DONE]') {
+      if (!validateAllAccumulatorsAtEnd(controller)) {
+        return false;
+      }
+      void finalizeReport();
+      if (!cancelled) {
+        enqueueText(controller, `${frame}\n\n`);
+      }
+      return true;
+    }
+
+    // Fast-path ONLY for single-data-line plain text deltas after upstream model ID is captured,
+    // with no tool calls, no RFC 8259 \uXXXX JSON key escapes, and no active accumulators.
+    const needsParse =
+      dataLines.length > 1 ||
+      upstreamModelReturned === null ||
+      containsSuspiciousToolMarkers(dataContent) ||
+      (toolAccumulators.size > 0 && dataContent.includes('finish_reason'));
+
+    if (!needsParse) {
+      return emitOrBufferOutboundFrame(frame, controller);
+    }
+
+    try {
+      const parsed = JSON.parse(dataContent) as OpenAiSsePayload;
+      const inspected = inspectParsedSsePayload(parsed, controller);
+      if (!inspected.ok) return false;
+      let outboundFrame = frame;
+      if (inspected.frameMutated) {
+        outboundFrame = [...nonDataLines, `data: ${JSON.stringify(parsed)}`].join('\n');
+      }
+      return emitOrBufferOutboundFrame(outboundFrame, controller);
+    } catch {
+      // Multi-data-line SSE frame where combined JSON.parse failed (e.g. multiple independent JSON chunks
+      // concatenated in one SSE block without a blank line): parse, inspect, and re-emit EACH `data:` line
+      // individually as its own `\n\n`-delimited SSE frame!
+      if (dataLines.length > 1) {
+        for (let idx = 0; idx < dataLines.length; idx++) {
+          const singleData = dataLines[idx]!;
+          if (!singleData) continue;
+          if (singleData === '[DONE]') {
+            if (!validateAllAccumulatorsAtEnd(controller)) {
+              return false;
+            }
+            void finalizeReport();
+            if (!cancelled) {
+              enqueueText(controller, 'data: [DONE]\n\n');
+            }
+            continue;
+          }
+          try {
+            const singleParsed = JSON.parse(singleData) as OpenAiSsePayload;
+            const inspected = inspectParsedSsePayload(singleParsed, controller);
+            if (!inspected.ok) return false;
+            const prefixLines = idx === 0 && nonDataLines.length > 0 ? nonDataLines : [];
+            const payloadLine = inspected.frameMutated
+              ? `data: ${JSON.stringify(singleParsed)}`
+              : `data: ${singleData}`;
+            const subFrame = [...prefixLines, payloadLine].join('\n');
+            if (!emitOrBufferOutboundFrame(subFrame, controller)) {
+              return false;
+            }
+          } catch {
+            // Fail-closed if any unparseable `data:` line contains tool markers or unicode escapes!
+            if (containsSuspiciousToolMarkers(singleData)) {
+              return blockNow(controller, ['malformed_tool_frame']);
+            }
+            const prefixLines = idx === 0 && nonDataLines.length > 0 ? nonDataLines : [];
+            if (!emitOrBufferOutboundFrame([...prefixLines, `data: ${singleData}`].join('\n'), controller)) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }
+
+      // Single `data:` line failed JSON.parse: FAIL-CLOSED if it contains tool markers or `\u` escapes!
+      if (containsSuspiciousToolMarkers(dataContent)) {
+        return blockNow(controller, ['malformed_tool_frame']);
+      }
+      return emitOrBufferOutboundFrame(frame, controller);
+    }
   }
 
   let finished = false;

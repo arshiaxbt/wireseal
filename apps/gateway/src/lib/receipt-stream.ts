@@ -21,6 +21,7 @@ import {
   broadcastObservabilityEvent,
   type ObservabilityEventType,
 } from './observability-broadcast.js';
+import type { QuotaRateLimitInfo } from './quota-do.js';
 import { getSigningKeyMaterial } from './signing.js';
 import type { StructuredOutputHeaderStatus } from './structured-output.js';
 import { extractCachedReadTokens } from './upstreams/types.js';
@@ -60,8 +61,10 @@ export interface ReceiptHeaderInput {
   readonly compactedRatio?: number;
   readonly webSearchActive?: boolean;
   readonly webSearchSources?: number;
+  readonly webSearchCitations?: string;
   readonly structuredOutput?: StructuredOutputHeaderStatus;
   readonly receiptPersisted?: boolean;
+  readonly rateLimit?: QuotaRateLimitInfo | null;
   /** Emitted ONLY on stream === false. Must be omitted on stream === true. */
   readonly signature?: string;
 }
@@ -122,12 +125,21 @@ export function buildWiresealHeaders(input: ReceiptHeaderInput): Record<string, 
   if (input.webSearchActive) {
     headers[WIRESEAL_HEADERS.WEB_SEARCH] = 'active';
     headers[WIRESEAL_HEADERS.WEB_SOURCES] = String(Math.max(0, Math.floor(input.webSearchSources ?? 0)));
+    if (input.webSearchCitations) {
+      headers[WIRESEAL_HEADERS.WEB_CITATIONS] = input.webSearchCitations;
+    }
   }
   if (input.structuredOutput) {
     headers[WIRESEAL_HEADERS.STRUCTURED_OUTPUT] = input.structuredOutput;
   }
   if (input.receiptPersisted !== undefined) {
     headers[WIRESEAL_HEADERS.RECEIPT_PERSISTED] = input.receiptPersisted ? 'true' : 'false';
+  }
+  if (input.rateLimit) {
+    headers['RateLimit-Policy'] = input.rateLimit.policy;
+    headers['RateLimit-Limit'] = String(Math.max(0, Math.floor(input.rateLimit.limit)));
+    headers['RateLimit-Remaining'] = String(Math.max(0, Math.floor(input.rateLimit.remaining)));
+    headers['RateLimit-Reset'] = String(Math.max(1, Math.ceil(input.rateLimit.resetSeconds)));
   }
   if (input.signature) {
     headers[WIRESEAL_HEADERS.SIGNATURE] = input.signature;

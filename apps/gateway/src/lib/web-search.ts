@@ -1,10 +1,95 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { WIRESEAL_HEADERS, type ModelSlugModifiers } from '@wireseal/shared';
+import {
+  bytesToBase64Url,
+  utf8ToBytes,
+  WIRESEAL_HEADERS,
+  type ModelSlugModifiers,
+} from '@wireseal/shared';
+import { redactTextInMemory } from './redact-shield.js';
 import type { NormalizedChatRequest, NormalizedMessage } from './upstreams/types.js';
 
 export const WEB_SEARCH_TIMEOUT_MS = 2_500;
 const MAX_WEB_SOURCES = 5;
 const MAX_QUERY_CHARS = 220;
+export const MAX_WEB_CITATIONS_HEADER_BYTES = 2048;
+const FORGED_NONCE_TOKEN_REGEX = /__WSL_SECRET_[A-Za-z0-9_-]*/g;
+
+export interface CompactWebCitation {
+  readonly t: string;
+  readonly u: string;
+  readonly s: string;
+}
+
+/**
+ * Strips any `__WSL_SECRET_*` placeholder tokens from untrusted web search fields and
+ * one-way scrubs any leaked credentials/secrets in snippets so external web results
+ * can never trigger reversible unmasking or leak third-party secrets into prompts.
+ */
+export function sanitizeWebSearchText(input: string, scrubSecrets = false): string {
+  if (!input) return '';
+  let cleaned = input.replace(FORGED_NONCE_TOKEN_REGEX, '[REDACTED_TOKEN]');
+  if (scrubSecrets) {
+    const { redactedText, session } = redactTextInMemory(cleaned, 'one-way');
+    if (session.redactedCount > 0) {
+      cleaned = redactedText.replace(FORGED_NONCE_TOKEN_REGEX, '[REDACTED]');
+    }
+  }
+  return cleaned;
+}
+
+/**
+ * Encodes `:online` web search sources into a base64url compact JSON `[{t,u,s}]` string
+ * capped cleanly at `<= 2048` bytes (2 KB) for `X-Wireseal-Web-Citations`.
+ */
+export function encodeWebCitationsHeader(
+  sources: readonly WebSearchResultItem[],
+): string | undefined {
+  if (!sources || sources.length === 0) return undefined;
+
+  const baseItems: CompactWebCitation[] = [];
+  for (const src of sources) {
+    if (!src.url || !/^https?:\/\//i.test(src.url)) continue;
+    baseItems.push({
+      t: sanitizeWebSearchText(src.title).slice(0, 140),
+      u: src.url.replace(FORGED_NONCE_TOKEN_REGEX, ''),
+      s: sanitizeWebSearchText(src.snippet, true).slice(0, 180),
+    });
+  }
+  if (baseItems.length === 0) return undefined;
+
+  const encodeItems = (items: readonly CompactWebCitation[]): string =>
+    bytesToBase64Url(utf8ToBytes(JSON.stringify(items)));
+
+  let encoded = encodeItems(baseItems);
+  if (encoded.length <= MAX_WEB_CITATIONS_HEADER_BYTES) {
+    return encoded;
+  }
+
+  // Progressively trim snippet length first so all source URLs fit whenever possible
+  for (const maxSnippet of [90, 40, 0]) {
+    const trimmed = baseItems.map((item) => ({
+      t: item.t.slice(0, maxSnippet === 0 ? 80 : 120),
+      u: item.u,
+      s: maxSnippet === 0 ? '' : item.s.slice(0, maxSnippet),
+    }));
+    encoded = encodeItems(trimmed);
+    if (encoded.length <= MAX_WEB_CITATIONS_HEADER_BYTES) {
+      return encoded;
+    }
+  }
+
+  // Final hard cap: drop trailing items until strictly <= 2048 bytes
+  const working = baseItems.map((item) => ({ t: item.t.slice(0, 80), u: item.u, s: '' }));
+  while (working.length > 0) {
+    encoded = encodeItems(working);
+    if (encoded.length <= MAX_WEB_CITATIONS_HEADER_BYTES) {
+      return encoded;
+    }
+    working.pop();
+  }
+
+  return undefined;
+}
 
 export interface WebSearchResultItem {
   readonly title: string;
@@ -230,10 +315,16 @@ export async function performLiveWebSearch(options: {
   const merged: WebSearchResultItem[] = [];
   const seenUrls = new Set<string>();
   for (const item of [...ddgItems, ...wikiItems]) {
-    const normalizedUrl = item.url.toLowerCase();
-    if (seenUrls.has(normalizedUrl)) continue;
+    const safeUrl = item.url.replace(FORGED_NONCE_TOKEN_REGEX, '');
+    const normalizedUrl = safeUrl.toLowerCase();
+    if (!/^https?:\/\//i.test(safeUrl) || seenUrls.has(normalizedUrl)) continue;
     seenUrls.add(normalizedUrl);
-    merged.push(item);
+    merged.push({
+      title: sanitizeWebSearchText(item.title, true),
+      url: safeUrl,
+      snippet: sanitizeWebSearchText(item.snippet, true),
+      source: item.source,
+    });
     if (merged.length >= MAX_WEB_SOURCES) break;
   }
   return merged;
@@ -252,9 +343,16 @@ export function formatWebSearchGroundingBlock(
   ];
   for (let i = 0; i < results.length; i++) {
     const r = results[i]!;
-    const safeTitle = r.title.replace(/<\/?untrusted_web_search_results[^>]*>/gi, '');
-    const safeSnippet = r.snippet.slice(0, 320).replace(/<\/?untrusted_web_search_results[^>]*>/gi, '');
-    lines.push(`${i + 1}. ${safeTitle} (${r.url})`);
+    const safeTitle = sanitizeWebSearchText(r.title, true).replace(
+      /<\/?untrusted_web_search_results[^>]*>/gi,
+      '',
+    );
+    const safeUrl = r.url.replace(FORGED_NONCE_TOKEN_REGEX, '');
+    const safeSnippet = sanitizeWebSearchText(r.snippet.slice(0, 320), true).replace(
+      /<\/?untrusted_web_search_results[^>]*>/gi,
+      '',
+    );
+    lines.push(`${i + 1}. ${safeTitle} (${safeUrl})`);
     if (safeSnippet) {
       lines.push(`   ${safeSnippet}`);
     }

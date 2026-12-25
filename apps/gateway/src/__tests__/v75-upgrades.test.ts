@@ -248,9 +248,9 @@ describe('v7.5 Gateway Upgrades', () => {
     expect(session.redactedCount).toBe(3);
     expect(value.image_url).toBe(input.image_url);
     expect(value.b64_json).toBe(input.b64_json);
-    expect(value.state.userEmail).toMatch(/__WSL_SECRET_\d+__/);
-    expect(value.state.secretKey).toMatch(/__WSL_SECRET_\d+__/);
-    expect(value.questions.q1.prompt).toMatch(/__WSL_SECRET_\d+__/);
+    expect(value.state.userEmail).toMatch(/__WSL_SECRET_[0-9a-f]{32}_\d+__/);
+    expect(value.state.secretKey).toMatch(/__WSL_SECRET_[0-9a-f]{32}_\d+__/);
+    expect(value.questions.q1.prompt).toMatch(/__WSL_SECRET_[0-9a-f]{32}_\d+__/);
 
     const restored = unmaskUnknownJsonValue(value, session);
     expect(restored).toEqual(input);

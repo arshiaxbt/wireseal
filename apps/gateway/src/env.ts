@@ -70,9 +70,11 @@ export interface ServiceBindingLike {
  */
 export interface GatewayBindings {
   ENVIRONMENT?: string;
+  ALLOW_EPHEMERAL_SIGNING_KEY?: string;
   RECEIPT_STORE_DRIVER?: string;
   readonly RECEIPT_PERSIST_SAMPLE_RATE?: string;
   WIRESEAL_ORIGIN?: string;
+  TLOG_ORIGIN?: string;
   WEB_APP_URL?: string;
   WIRESEAL_ED25519_PRIVATE_KEY?: string;
   WIRESEAL_ED25519_KEY_ID?: string;

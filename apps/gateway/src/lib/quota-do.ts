@@ -112,12 +112,32 @@ export interface QuotaRemainingSnapshot {
   readonly globalTpd: number;
 }
 
+export interface QuotaRateLimitInfo {
+  readonly limit: number;
+  readonly remaining: number;
+  readonly resetSeconds: number;
+  readonly policy: string;
+}
+
+export function buildRateLimitHeadersFromInfo(
+  info?: QuotaRateLimitInfo | null,
+): Record<string, string> {
+  if (!info) return {};
+  return {
+    'RateLimit-Policy': info.policy,
+    'RateLimit-Limit': String(Math.max(0, Math.floor(info.limit))),
+    'RateLimit-Remaining': String(Math.max(0, Math.floor(info.remaining))),
+    'RateLimit-Reset': String(Math.max(1, Math.ceil(info.resetSeconds))),
+  };
+}
+
 export type AcquireQuotaResult =
   | {
       readonly allowed: true;
       readonly leaseId: string;
       readonly expiresAtMs: number;
       readonly remaining: QuotaRemainingSnapshot;
+      readonly rateLimit: QuotaRateLimitInfo;
     }
   | {
       readonly allowed: false;
@@ -129,6 +149,7 @@ export type AcquireQuotaResult =
         | 'global_tpd_exceeded';
       readonly retryAfterSeconds: number;
       readonly remaining: QuotaRemainingSnapshot;
+      readonly rateLimit: QuotaRateLimitInfo;
     };
 
 export interface ReleaseQuotaInput {
@@ -547,6 +568,14 @@ interface DirtyUserDayDelta {
   tokensDelta: number;
 }
 
+interface DirtyKeyDayDelta {
+  readonly userId: string;
+  readonly apiKeyId: string;
+  readonly day: string;
+  requestsDelta: number;
+  tokensDelta: number;
+}
+
 interface CachedGlobalDayCounter {
   requests: number;
   tokens: number;
@@ -665,6 +694,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private readonly userDayCache = new Map<string, CachedUserDayCounter>();
   private readonly keyDayCache = new Map<string, CachedUserDayCounter>();
   private readonly dirtyUserDays = new Map<string, DirtyUserDayDelta>();
+  private readonly dirtyKeyDays = new Map<string, DirtyKeyDayDelta>();
 
   private readonly globalDayCache = new Map<string, CachedGlobalDayCounter>();
   private readonly dirtyGlobalDays = new Map<string, DirtyGlobalDayDelta>();
@@ -692,6 +722,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private hasDirtyState(): boolean {
     return (
       this.dirtyUserDays.size > 0 ||
+      this.dirtyKeyDays.size > 0 ||
       this.dirtyGlobalDays.size > 0 ||
       this.dirtyTelemetryDays.size > 0 ||
       this.dirtyProviderKeys.size > 0 ||
@@ -751,22 +782,45 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const cached = this.keyDayCache.get(cacheKey);
     if (cached) return cached;
 
-    const rows = this.sql
+    const quotaRows = this.sql
       .exec<{ requests: number; tokens: number }>(
-        `SELECT requests, (prompt_tokens + completion_tokens) AS tokens
-         FROM key_usage_metrics
-         WHERE day = ? AND user_id = ? AND api_key_id = ?`,
-        day,
+        `SELECT requests, tokens
+         FROM quota_key_day
+         WHERE user_id = ? AND api_key_id = ? AND day_bucket = ?`,
         userId,
         apiKeyId,
+        day,
       )
       .toArray();
-    const dirtyKey = this.dirtyKeyUsage.get(`${userId}:${day}:${apiKeyId}`);
+
+    let baseRequests = 0;
+    let baseTokens = 0;
+    if (quotaRows.length > 0) {
+      baseRequests = Number(quotaRows[0]?.requests ?? 0);
+      baseTokens = Number(quotaRows[0]?.tokens ?? 0);
+    } else {
+      // Legacy upgrade fallback when migrating existing DOs before quota_key_day existed
+      const legacyRows = this.sql
+        .exec<{ requests: number; tokens: number }>(
+          `SELECT requests, (prompt_tokens + completion_tokens) AS tokens
+           FROM key_usage_metrics
+           WHERE day = ? AND user_id = ? AND api_key_id = ?`,
+          day,
+          userId,
+          apiKeyId,
+        )
+        .toArray();
+      const dirtyKey = this.dirtyKeyUsage.get(`${userId}:${day}:${apiKeyId}`);
+      baseRequests = Number(legacyRows[0]?.requests ?? 0) + (dirtyKey?.requests ?? 0);
+      baseTokens =
+        Number(legacyRows[0]?.tokens ?? 0) +
+        (dirtyKey ? dirtyKey.promptTokens + dirtyKey.completionTokens : 0);
+    }
+
+    const dirtyKeyDay = this.dirtyKeyDays.get(cacheKey);
     const state: CachedUserDayCounter = {
-      requests: Number(rows[0]?.requests ?? 0) + (dirtyKey?.requests ?? 0),
-      tokens:
-        Number(rows[0]?.tokens ?? 0) +
-        (dirtyKey ? dirtyKey.promptTokens + dirtyKey.completionTokens : 0),
+      requests: baseRequests + (dirtyKeyDay?.requestsDelta ?? 0),
+      tokens: baseTokens + (dirtyKeyDay?.tokensDelta ?? 0),
     };
     this.keyDayCache.set(cacheKey, state);
     return state;
@@ -883,6 +937,50 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     } else {
       this.dirtyUserDays.set(key, { userId, day, requestsDelta, tokensDelta });
     }
+  }
+
+  private addDirtyKeyDay(
+    userId: string,
+    apiKeyId: string,
+    day: string,
+    requestsDelta: number,
+    tokensDelta: number,
+  ): void {
+    const key = `${userId}:${apiKeyId}:${day}`;
+    const existing = this.dirtyKeyDays.get(key);
+    if (existing) {
+      existing.requestsDelta += requestsDelta;
+      existing.tokensDelta += tokensDelta;
+    } else {
+      this.dirtyKeyDays.set(key, { userId, apiKeyId, day, requestsDelta, tokensDelta });
+    }
+  }
+
+  private flushDirtyKeyDays(): number {
+    if (this.dirtyKeyDays.size === 0) return 0;
+    this.ensureSchema();
+    const count = this.runAtomicSqlBatch(() => {
+      let c = 0;
+      for (const delta of this.dirtyKeyDays.values()) {
+        if (delta.requestsDelta === 0 && delta.tokensDelta === 0) continue;
+        this.sql.exec(
+          `INSERT INTO quota_key_day (user_id, api_key_id, day_bucket, requests, tokens)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, api_key_id, day_bucket) DO UPDATE SET
+             requests = requests + excluded.requests,
+             tokens = tokens + excluded.tokens`,
+          delta.userId,
+          delta.apiKeyId,
+          delta.day,
+          delta.requestsDelta,
+          delta.tokensDelta,
+        );
+        c++;
+      }
+      return c;
+    });
+    this.dirtyKeyDays.clear();
+    return count;
   }
 
   private addDirtyGlobalDay(day: string, requestsDelta: number, tokensDelta: number): void {
@@ -1133,6 +1231,23 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
                requests = requests + excluded.requests,
                tokens = tokens + excluded.tokens`,
             delta.userId,
+            delta.day,
+            delta.requestsDelta,
+            delta.tokensDelta,
+          );
+          count++;
+        }
+
+        for (const delta of this.dirtyKeyDays.values()) {
+          if (delta.requestsDelta === 0 && delta.tokensDelta === 0) continue;
+          this.sql.exec(
+            `INSERT INTO quota_key_day (user_id, api_key_id, day_bucket, requests, tokens)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(user_id, api_key_id, day_bucket) DO UPDATE SET
+               requests = requests + excluded.requests,
+               tokens = tokens + excluded.tokens`,
+            delta.userId,
+            delta.apiKeyId,
             delta.day,
             delta.requestsDelta,
             delta.tokensDelta,
@@ -1416,6 +1531,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
       // Clear dirty trackers ONLY after the atomic SQLite batch commits cleanly
       this.dirtyUserDays.clear();
+      this.dirtyKeyDays.clear();
       this.dirtyGlobalDays.clear();
       this.dirtyTelemetryDays.clear();
       this.dirtyProviderKeys.clear();
@@ -1474,6 +1590,16 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         requests INTEGER NOT NULL DEFAULT 0,
         tokens INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (user_id, day_bucket)
+      )
+    `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS quota_key_day (
+        user_id TEXT NOT NULL,
+        api_key_id TEXT NOT NULL,
+        day_bucket TEXT NOT NULL,
+        requests INTEGER NOT NULL DEFAULT 0,
+        tokens INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, api_key_id, day_bucket)
       )
     `);
     this.sql.exec(`
@@ -1680,6 +1806,9 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       globalTokensCommitted = globalDayState.tokens;
     }
 
+    const effectiveRpmLimit = keyMinKey ? Math.min(limits.rpm, accountRpmCap) : limits.rpm;
+    const minResetSeconds = secondsUntilNextMinute(nowMs);
+    const dayResetSeconds = secondsUntilNextUtcDay(nowMs);
     const effectiveRpmRemainingBefore = keyMinKey
       ? Math.min(Math.max(0, limits.rpm - keyRpmUsed), Math.max(0, accountRpmCap - userRpmUsed))
       : Math.max(0, limits.rpm - userRpmUsed);
@@ -1705,16 +1834,28 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         return {
           allowed: false,
           reason: 'user_rpm_exceeded',
-          retryAfterSeconds: secondsUntilNextMinute(nowMs),
+          retryAfterSeconds: minResetSeconds,
           remaining: remainingBefore,
+          rateLimit: {
+            limit: effectiveRpmLimit,
+            remaining: 0,
+            resetSeconds: minResetSeconds,
+            policy: `${effectiveRpmLimit};w=60`,
+          },
         };
       }
     } else if (userRpmUsed + 1 > limits.rpm) {
       return {
         allowed: false,
         reason: 'user_rpm_exceeded',
-        retryAfterSeconds: secondsUntilNextMinute(nowMs),
+        retryAfterSeconds: minResetSeconds,
         remaining: remainingBefore,
+        rateLimit: {
+          limit: effectiveRpmLimit,
+          remaining: 0,
+          resetSeconds: minResetSeconds,
+          policy: `${effectiveRpmLimit};w=60`,
+        },
       };
     }
 
@@ -1724,8 +1865,14 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         return {
           allowed: false,
           reason: 'user_rpd_exceeded',
-          retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
+          retryAfterSeconds: dayResetSeconds,
           remaining: remainingBefore,
+          rateLimit: {
+            limit: limits.rpd,
+            remaining: 0,
+            resetSeconds: dayResetSeconds,
+            policy: `${limits.rpd};w=86400`,
+          },
         };
       }
 
@@ -1733,8 +1880,14 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         return {
           allowed: false,
           reason: 'user_tpd_exceeded',
-          retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
+          retryAfterSeconds: dayResetSeconds,
           remaining: remainingBefore,
+          rateLimit: {
+            limit: limits.tpd,
+            remaining: 0,
+            resetSeconds: dayResetSeconds,
+            policy: `${limits.tpd};w=86400`,
+          },
         };
       }
     }
@@ -1745,21 +1898,33 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         return {
           allowed: false,
           reason: 'global_rpd_exceeded',
-          retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
+          retryAfterSeconds: dayResetSeconds,
           remaining: remainingBefore,
+          rateLimit: {
+            limit: limits.globalDailyRequests,
+            remaining: 0,
+            resetSeconds: dayResetSeconds,
+            policy: `${limits.globalDailyRequests};w=86400`,
+          },
         };
       }
       if (globalTokensCommitted + globalReservedTokens + estimatedTokens > limits.globalDailyTokens) {
         return {
           allowed: false,
           reason: 'global_tpd_exceeded',
-          retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
+          retryAfterSeconds: dayResetSeconds,
           remaining: remainingBefore,
+          rateLimit: {
+            limit: limits.globalDailyTokens,
+            remaining: 0,
+            resetSeconds: dayResetSeconds,
+            policy: `${limits.globalDailyTokens};w=86400`,
+          },
         };
       }
     }
 
-    // 6. Commit lease & increment counters in DO RAM (0 SQLite writes; flushed by 30s alarm)
+    // 6. Commit lease & increment counters in DO RAM (and flush quota_key_day for per-key RPD/TPD durability across hibernation/aborts)
     const leaseId = generateLeaseId();
     const expiresAtMs = nowMs + ttlMs;
 
@@ -1790,10 +1955,12 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
     const wasClean = !this.hasDirtyState();
     userDayState.requests += 1;
-    if (keyDayState) {
-      keyDayState.requests += 1;
-    }
     this.addDirtyUserDay(input.userId, day, 1, 0);
+    if (keyDayState && input.apiKeyId) {
+      keyDayState.requests += 1;
+      this.addDirtyKeyDay(input.userId, input.apiKeyId, day, 1, 0);
+      this.flushDirtyKeyDays();
+    }
 
     if (quotaSource === 'sandbox' && globalDayState) {
       globalDayState.requests += 1;
@@ -1831,6 +1998,12 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
               )
             : remainingBefore.globalTpd,
       },
+      rateLimit: {
+        limit: effectiveRpmLimit,
+        remaining: effectiveRpmRemainingAfter,
+        resetSeconds: minResetSeconds,
+        policy: `${effectiveRpmLimit};w=60`,
+      },
     };
   }
 
@@ -1844,13 +2017,15 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       if (input.userId && actualTokens > 0) {
         const dayBucket = utcDayBucket(input.nowMs ?? Date.now());
         const userDayState = this.getOrHydrateUserDay(input.userId, dayBucket);
-        if (input.apiKeyId) {
-          const keyDayState = this.getOrHydrateKeyDay(input.userId, input.apiKeyId, dayBucket);
-          keyDayState.tokens += actualTokens;
-        }
         const wasClean = !this.hasDirtyState();
         userDayState.tokens += actualTokens;
         this.addDirtyUserDay(input.userId, dayBucket, 0, actualTokens);
+        if (input.apiKeyId) {
+          const keyDayState = this.getOrHydrateKeyDay(input.userId, input.apiKeyId, dayBucket);
+          keyDayState.tokens += actualTokens;
+          this.addDirtyKeyDay(input.userId, input.apiKeyId, dayBucket, 0, actualTokens);
+          this.flushDirtyKeyDays();
+        }
         this.scheduleFlushAlarmIfNeeded(wasClean);
         return {
           released: false,
@@ -1875,11 +2050,13 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
     if (actualTokens > 0) {
       userDayState.tokens += actualTokens;
+      this.addDirtyUserDay(lease.userId, lease.dayBucket, 0, actualTokens);
       if (keyIdForRelease) {
         const keyDayState = this.getOrHydrateKeyDay(lease.userId, keyIdForRelease, lease.dayBucket);
         keyDayState.tokens += actualTokens;
+        this.addDirtyKeyDay(lease.userId, keyIdForRelease, lease.dayBucket, 0, actualTokens);
+        this.flushDirtyKeyDays();
       }
-      this.addDirtyUserDay(lease.userId, lease.dayBucket, 0, actualTokens);
     }
 
     let globalDayTokens = 0;
@@ -3132,6 +3309,9 @@ export class FallbackInMemoryQuotaLimiter {
       if (lease.quotaSource === 'sandbox') globalReserved += lease.estimatedTokens;
     }
 
+    const effectiveRpmLimit = keyMinKey ? Math.min(limits.rpm, accountRpmCap) : limits.rpm;
+    const minResetSeconds = secondsUntilNextMinute(nowMs);
+    const dayResetSeconds = secondsUntilNextUtcDay(nowMs);
     const effectiveRpmRemainingBefore = keyMinKey
       ? Math.min(Math.max(0, limits.rpm - keyRpmUsed), Math.max(0, accountRpmCap - userRpmUsed))
       : Math.max(0, limits.rpm - userRpmUsed);
@@ -3153,16 +3333,28 @@ export class FallbackInMemoryQuotaLimiter {
         return {
           allowed: false,
           reason: 'user_rpm_exceeded',
-          retryAfterSeconds: secondsUntilNextMinute(nowMs),
+          retryAfterSeconds: minResetSeconds,
           remaining: remainingBefore,
+          rateLimit: {
+            limit: effectiveRpmLimit,
+            remaining: 0,
+            resetSeconds: minResetSeconds,
+            policy: `${effectiveRpmLimit};w=60`,
+          },
         };
       }
     } else if (userRpmUsed + 1 > limits.rpm) {
       return {
         allowed: false,
         reason: 'user_rpm_exceeded',
-        retryAfterSeconds: secondsUntilNextMinute(nowMs),
+        retryAfterSeconds: minResetSeconds,
         remaining: remainingBefore,
+        rateLimit: {
+          limit: effectiveRpmLimit,
+          remaining: 0,
+          resetSeconds: minResetSeconds,
+          policy: `${effectiveRpmLimit};w=60`,
+        },
       };
     }
 
@@ -3171,16 +3363,28 @@ export class FallbackInMemoryQuotaLimiter {
         return {
           allowed: false,
           reason: 'user_rpd_exceeded',
-          retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
+          retryAfterSeconds: dayResetSeconds,
           remaining: remainingBefore,
+          rateLimit: {
+            limit: limits.rpd,
+            remaining: 0,
+            resetSeconds: dayResetSeconds,
+            policy: `${limits.rpd};w=86400`,
+          },
         };
       }
       if (userCommitted + userReserved + estimatedTokens > limits.tpd) {
         return {
           allowed: false,
           reason: 'user_tpd_exceeded',
-          retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
+          retryAfterSeconds: dayResetSeconds,
           remaining: remainingBefore,
+          rateLimit: {
+            limit: limits.tpd,
+            remaining: 0,
+            resetSeconds: dayResetSeconds,
+            policy: `${limits.tpd};w=86400`,
+          },
         };
       }
     }
@@ -3190,16 +3394,28 @@ export class FallbackInMemoryQuotaLimiter {
         return {
           allowed: false,
           reason: 'global_rpd_exceeded',
-          retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
+          retryAfterSeconds: dayResetSeconds,
           remaining: remainingBefore,
+          rateLimit: {
+            limit: limits.globalDailyRequests,
+            remaining: 0,
+            resetSeconds: dayResetSeconds,
+            policy: `${limits.globalDailyRequests};w=86400`,
+          },
         };
       }
       if (globalCommitted + globalReserved + estimatedTokens > limits.globalDailyTokens) {
         return {
           allowed: false,
           reason: 'global_tpd_exceeded',
-          retryAfterSeconds: secondsUntilNextUtcDay(nowMs),
+          retryAfterSeconds: dayResetSeconds,
           remaining: remainingBefore,
+          rateLimit: {
+            limit: limits.globalDailyTokens,
+            remaining: 0,
+            resetSeconds: dayResetSeconds,
+            policy: `${limits.globalDailyTokens};w=86400`,
+          },
         };
       }
     }
@@ -3254,6 +3470,12 @@ export class FallbackInMemoryQuotaLimiter {
                 limits.globalDailyTokens - (globalCommitted + globalReserved + estimatedTokens),
               )
             : remainingBefore.globalTpd,
+      },
+      rateLimit: {
+        limit: effectiveRpmLimit,
+        remaining: effectiveRpmRemainingAfter,
+        resetSeconds: minResetSeconds,
+        policy: `${effectiveRpmLimit};w=60`,
       },
     };
   }

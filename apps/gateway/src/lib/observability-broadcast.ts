@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { closeWiresealDb, createHyperdriveDb, createNeonHttpDb } from '@wireseal/db';
-import { bytesToBase64, decryptSecret, sha256Hex } from '@wireseal/shared';
+import {
+  bytesToBase64,
+  decryptSecret,
+  sha256Hex,
+  validateSsrfHostname,
+} from '@wireseal/shared';
 import type { GatewayBindings } from '../env.js';
 
 export type ObservabilityTargetType =
@@ -95,55 +100,15 @@ export function assertSafeOutboundWebhookUrl(
   if ((parsed.username || parsed.password) && !allowSentryPublicKey) {
     throw new Error('Observability endpoint URL must not embed credentials.');
   }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
-  if (
-    !host ||
-    host === 'localhost' ||
-    host === '0.0.0.0' ||
-    host === '::1' ||
-    host === '::' ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    host.endsWith('.localhost') ||
-    host === 'metadata.google.internal' ||
-    host === '169.254.169.254'
-  ) {
-    throw new Error('Observability endpoint host is blocked by SSRF policy.');
-  }
-  // Reject IPv4 private / link-local / loopback / CGNAT / benchmark / multicast / reserved ranges
-  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (ipv4Match) {
-    const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
-    if (
-      a === 10 ||
-      a === 127 ||
-      a === 0 ||
-      a >= 224 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 198 && (b === 18 || b === 19))
-    ) {
+  const ssrfCheck = validateSsrfHostname(parsed.hostname);
+  if (!ssrfCheck.safe) {
+    if (ssrfCheck.reason === 'ipv4') {
       throw new Error('Private, reserved, or loopback IPv4 addresses are blocked by SSRF policy.');
     }
-  }
-  // Reject IPv6 ULA / link-local (fe80::/10) / multicast / NAT64 / 6to4 / discard / IPv4-mapped & compatible
-  if (
-    host.includes(':') &&
-    (host === '::' ||
-      host === '::1' ||
-      host.startsWith('fc') ||
-      host.startsWith('fd') ||
-      /^fe[89ab][0-9a-f]:/.test(host) ||
-      /^ff[0-9a-f]{2}:/.test(host) ||
-      host.startsWith('64:ff9b:') ||
-      host.startsWith('2002:') ||
-      host.startsWith('100::') ||
-      host.startsWith('::ffff:') ||
-      /^::[0-9a-f.]+/.test(host))
-  ) {
-    throw new Error('Private, multicast, or link-local IPv6 addresses are blocked by SSRF policy.');
+    if (ssrfCheck.reason === 'ipv6') {
+      throw new Error('Private, multicast, or link-local IPv6 addresses are blocked by SSRF policy.');
+    }
+    throw new Error('Observability endpoint host is blocked by SSRF policy.');
   }
   return parsed;
 }

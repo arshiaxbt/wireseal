@@ -1292,8 +1292,8 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(await verifyReceipt(unmerklized[0]!.receipt, keyFixture.publicKey)).toBe(true);
   });
 
-  it('resolves valid routes and adaptive probe tracks across all 46 V4.1 LLMs (41 providers), handles upstream-logs-no-train & zero-signup-cloud live proofs cleanly, and runs Track-B canaries for frontier models', async () => {
-    expect(ALL_MODELS).toHaveLength(46);
+  it('resolves valid routes and adaptive probe tracks across all 48 V4.2 LLMs (41 providers), handles upstream-logs-no-train & zero-signup-cloud live proofs cleanly, and runs Track-B canaries for frontier models', async () => {
+    expect(ALL_MODELS).toHaveLength(48);
     expect(LLM_PROVIDER_IDS).toHaveLength(37);
     expect(UPSTREAM_PROVIDER_IDS).toHaveLength(41);
 

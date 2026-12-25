@@ -25,6 +25,7 @@ export interface DispatchUpstreamOptions {
   /** Canonical model maximum output token ceiling used for safe upstream `max_tokens` clamping. */
   readonly maxOutputTokens?: number;
   readonly ttfbTimeoutMs?: number;
+  readonly signal?: AbortSignal;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
 }
@@ -86,6 +87,7 @@ export async function dispatchToUpstream(
     userId,
     maxOutputTokens,
     ttfbTimeoutMs,
+    signal,
     fetchImpl,
     nowMs,
   } = options;
@@ -109,9 +111,11 @@ export async function dispatchToUpstream(
       servedModelId,
       request,
       apiKey: userKey!,
+      ...(userId ? { userId } : {}),
       baseUrlOverride: env.GOOGLE_GEMINI_BASE_URL,
       ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
       ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+      ...(signal ? { signal } : {}),
       fetchImpl,
       nowMs,
     });
@@ -132,6 +136,7 @@ export async function dispatchToUpstream(
       baseUrlOverride,
       ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
       ...(ttfbTimeoutMs !== undefined ? { ttfbTimeoutMs } : {}),
+      ...(signal ? { signal } : {}),
       fetchImpl,
       nowMs,
     });

@@ -960,7 +960,7 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     expect(vaayaTtsRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
     expect(capturedMediaCalls.at(-1)?.url).toBe('https://vaaya.ai/api/llm/v1/audio/speech');
     expect(JSON.parse(capturedMediaCalls.at(-1)!.bodyText)).toMatchObject({
-      model: 'kokoro-82m',
+      model: 'hexgrad/kokoro-82m:free',
       input: 'Hello Kokoro',
       voice: 'af_heart',
     });

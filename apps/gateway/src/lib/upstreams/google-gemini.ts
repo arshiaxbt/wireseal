@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { isBlockedSsrfHostname } from '@wireseal/shared';
 import { parseRateLimitHeaders } from '../rate-limit-headers.js';
 import { detectSilentModelSwap } from '../tool-safety.js';
+import { peekFirstSseEvent } from './openai-compat.js';
 import {
+  ClientAbortedError,
   extractUpstreamRequestId,
+  MAX_UPSTREAM_ERROR_BODY_BYTES,
+  MAX_UPSTREAM_RESPONSE_BYTES,
   parseRetryAfterSeconds,
+  readResponseTextWithCap,
   SecurityPolicyError,
   UpstreamHttpError,
   type NormalizedChatRequest,
@@ -86,13 +92,27 @@ const GEMINI_THOUGHT_SIGNATURE_BYPASS_SENTINEL = 'skip_thought_signature_validat
 const THOUGHT_SIGNATURE_CACHE_MAX_ENTRIES = 500;
 const thoughtSignatureByToolCallId = new Map<string, string>();
 
-function cacheThoughtSignature(toolCallId: string, signature: string): void {
+export function resetGeminiThoughtSignatureCacheForTests(): void {
+  thoughtSignatureByToolCallId.clear();
+}
+
+function buildThoughtSignatureCacheKey(userId: string | undefined, toolCallId: string): string {
+  const cleanUser = userId?.trim() || 'anon';
+  return `${cleanUser}:${toolCallId}`;
+}
+
+function cacheThoughtSignature(
+  userId: string | undefined,
+  toolCallId: string,
+  signature: string,
+): void {
   const trimmed = signature.trim();
   if (!toolCallId || !trimmed) return;
-  if (thoughtSignatureByToolCallId.has(toolCallId)) {
-    thoughtSignatureByToolCallId.delete(toolCallId);
+  const scopedKey = buildThoughtSignatureCacheKey(userId, toolCallId);
+  if (thoughtSignatureByToolCallId.has(scopedKey)) {
+    thoughtSignatureByToolCallId.delete(scopedKey);
   }
-  thoughtSignatureByToolCallId.set(toolCallId, trimmed);
+  thoughtSignatureByToolCallId.set(scopedKey, trimmed);
   while (thoughtSignatureByToolCallId.size > THOUGHT_SIGNATURE_CACHE_MAX_ENTRIES) {
     const oldestKey = thoughtSignatureByToolCallId.keys().next().value;
     if (oldestKey === undefined) break;
@@ -100,11 +120,16 @@ function cacheThoughtSignature(toolCallId: string, signature: string): void {
   }
 }
 
-function readCachedThoughtSignature(toolCallId: string): string | undefined {
-  const value = thoughtSignatureByToolCallId.get(toolCallId);
+function readCachedThoughtSignature(
+  userId: string | undefined,
+  toolCallId: string,
+): string | undefined {
+  if (!toolCallId) return undefined;
+  const scopedKey = buildThoughtSignatureCacheKey(userId, toolCallId);
+  const value = thoughtSignatureByToolCallId.get(scopedKey);
   if (value === undefined) return undefined;
-  thoughtSignatureByToolCallId.delete(toolCallId);
-  thoughtSignatureByToolCallId.set(toolCallId, value);
+  thoughtSignatureByToolCallId.delete(scopedKey);
+  thoughtSignatureByToolCallId.set(scopedKey, value);
   return value;
 }
 
@@ -171,190 +196,14 @@ function scrubSecretFromText(text: string, secret: string | null | undefined): s
   return sanitized;
 }
 
-function parseIpv4Octets(input: string): readonly [number, number, number, number] | null {
-  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(input);
-  if (!match) return null;
-  const octets = [
-    Number.parseInt(match[1]!, 10),
-    Number.parseInt(match[2]!, 10),
-    Number.parseInt(match[3]!, 10),
-    Number.parseInt(match[4]!, 10),
-  ] as const;
-  if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) {
-    return null;
-  }
-  return octets;
-}
-
-function isPrivateOrReservedIpv4(octets: readonly [number, number, number, number]): boolean {
-  const [a, b] = octets;
-  // 0.0.0.0/8 ("this network" / unspecified)
-  if (a === 0) return true;
-  // 10.0.0.0/8 (RFC 1918)
-  if (a === 10) return true;
-  // 100.64.0.0/10 (RFC 6598 CGNAT)
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  // 127.0.0.0/8 (loopback)
-  if (a === 127) return true;
-  // 169.254.0.0/16 (link-local & cloud metadata 169.254.169.254)
-  if (a === 169 && b === 254) return true;
-  // 172.16.0.0/12 (RFC 1918)
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  // 192.168.0.0/16 (RFC 1918)
-  if (a === 192 && b === 168) return true;
-  // 198.18.0.0/15 (RFC 2544 benchmarking)
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  // 224.0.0.0/4 (multicast) and 240.0.0.0/4 (reserved & broadcast 255.255.255.255)
-  if (a >= 224) return true;
-  return false;
-}
-
-function parseIpv6Hextets(rawAddr: string): readonly number[] | null {
-  let addr = rawAddr.trim().toLowerCase();
-  if (addr.startsWith('[') && addr.endsWith(']')) {
-    addr = addr.slice(1, -1);
-  }
-  // Reject zone identifiers (e.g. fe80::1%eth0) or empty strings fail-closed
-  if (!addr || addr.includes('%')) {
-    return null;
-  }
-
-  // Normalize embedded dotted-quad IPv4 suffix (e.g. ::ffff:169.254.169.254 -> ::ffff:a9fe:a9fe)
-  if (addr.includes('.')) {
-    const lastColon = addr.lastIndexOf(':');
-    if (lastColon === -1) return null;
-    const octets = parseIpv4Octets(addr.slice(lastColon + 1));
-    if (!octets) return null;
-    const hi = ((octets[0] << 8) | octets[1]).toString(16);
-    const lo = ((octets[2] << 8) | octets[3]).toString(16);
-    addr = `${addr.slice(0, lastColon + 1)}${hi}:${lo}`;
-  }
-
-  const halves = addr.split('::');
-  if (halves.length > 2) return null;
-
-  const parseGroups = (part: string): number[] | null => {
-    if (!part) return [];
-    const tokens = part.split(':');
-    const out: number[] = [];
-    for (const token of tokens) {
-      if (!/^[0-9a-f]{1,4}$/.test(token)) return null;
-      out.push(Number.parseInt(token, 16));
-    }
-    return out;
-  };
-
-  if (halves.length === 1) {
-    const groups = parseGroups(halves[0]!);
-    return groups && groups.length === 8 ? groups : null;
-  }
-
-  const left = parseGroups(halves[0]!);
-  const right = parseGroups(halves[1]!);
-  if (!left || !right) return null;
-  const missing = 8 - (left.length + right.length);
-  if (missing < 1) return null;
-
-  return [...left, ...Array<number>(missing).fill(0), ...right];
-}
-
-function hextetsToIpv4Octets(hi: number, lo: number): readonly [number, number, number, number] {
-  return [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff] as const;
-}
-
-function isPrivateOrReservedIpv6(h: readonly number[]): boolean {
-  if (h.length !== 8) return true;
-  const [h0, h1, h2, h3, h4, h5, h6, h7] = h as [
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-  ];
-
-  // Unspecified :: and loopback ::1
-  const firstSixZero = h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0;
-  if (firstSixZero) {
-    if (h6 === 0 && (h7 === 0 || h7 === 1)) return true;
-    // Deprecated IPv4-compatible IPv6 (::w.x.y.z)
-    return isPrivateOrReservedIpv4(hextetsToIpv4Octets(h6, h7));
-  }
-
-  // IPv4-mapped IPv6 (::ffff:0:0/96 — both dotted and hex-canonicalized forms!)
-  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0xffff) {
-    return isPrivateOrReservedIpv4(hextetsToIpv4Octets(h6, h7));
-  }
-
-  // IPv4-translated SIIT (::ffff:0:0:0/96)
-  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0xffff && h5 === 0) {
-    return isPrivateOrReservedIpv4(hextetsToIpv4Octets(h6, h7));
-  }
-
-  // NAT64 well-known prefix (64:ff9b::/96)
-  if (h0 === 0x0064 && h1 === 0xff9b && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) {
-    return isPrivateOrReservedIpv4(hextetsToIpv4Octets(h6, h7));
-  }
-
-  // 6to4 (2002::/16) carrying embedded IPv4 in h1:h2
-  if (h0 === 0x2002 && isPrivateOrReservedIpv4(hextetsToIpv4Octets(h1, h2))) {
-    return true;
-  }
-
-  // Unique Local Addresses fc00::/7 (0xfc00..0xfdff)
-  if ((h0 & 0xfe00) === 0xfc00) return true;
-  // Link-Local fe80::/10 (0xfe80..0xfebf)
-  if ((h0 & 0xffc0) === 0xfe80) return true;
-  // Deprecated Site-Local fec0::/10
-  if ((h0 & 0xffc0) === 0xfec0) return true;
-  // Multicast ff00::/8
-  if ((h0 & 0xff00) === 0xff00) return true;
-  // Discard-Only 100::/64
-  if (h0 === 0x0100 && h1 === 0 && h2 === 0 && h3 === 0) return true;
-
-  return false;
-}
-
 export function isPrivateOrLocalHostname(hostname: string): boolean {
-  const raw = hostname.trim().toLowerCase();
-  if (!raw) return true;
-
-  // 1. Parse IPv6 literals SEPARATELY from DNS domain names (prevents false positives like fcc.gov / fdic.gov!)
-  if ((raw.startsWith('[') && raw.endsWith(']')) || raw.includes(':')) {
-    const hextets = parseIpv6Hextets(raw);
-    // Fail-closed on malformed IPv6 literal
-    if (!hextets) return true;
-    return isPrivateOrReservedIpv6(hextets);
-  }
-
-  // 2. Strip trailing DNS root dots (e.g. `localhost.` -> `localhost`)
-  const host = raw.replace(/\.+$/, '');
-  if (!host) return true;
-
-  // 3. Block localhost and local/internal DNS namespaces
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal')
-  ) {
-    return true;
-  }
-
-  // 4. Full IPv4 bogon / RFC1918 / loopback / link-local / CGNAT checks
-  const ipv4 = parseIpv4Octets(host);
-  if (ipv4) {
-    return isPrivateOrReservedIpv4(ipv4);
-  }
-
-  return false;
+  return isBlockedSsrfHostname(hostname);
 }
 
 /**
  * Validates that an external media URL (image_url / video_url) uses HTTPS and targets a public host
- * (blocks non-HTTPS schemes, metadata IPs, loopback, and RFC1918 private networks).
+ * (blocks non-HTTPS schemes, embedded credentials, metadata IPs, loopback, RFC1918/192.0.0.0/24,
+ * single-label hosts, wildcard DNS rebinding domains, and private/transition IPv6).
  */
 export function assertSafeHttpsMediaUrl(rawUrl: string): string {
   let parsed: URL;
@@ -366,6 +215,12 @@ export function assertSafeHttpsMediaUrl(rawUrl: string): string {
   if (parsed.protocol !== 'https:') {
     throw new SecurityPolicyError(
       'External media URLs forwarded to Gemini must use HTTPS or base64 data: URIs',
+      'UNSAFE_MEDIA_URL',
+    );
+  }
+  if (parsed.username || parsed.password) {
+    throw new SecurityPolicyError(
+      'External media URLs must not embed credentials',
       'UNSAFE_MEDIA_URL',
     );
   }
@@ -1174,6 +1029,7 @@ function pushGeminiContent(
 export interface ToGeminiPayloadOptions {
   readonly upstreamModelId?: string;
   readonly maxOutputTokens?: number;
+  readonly userId?: string;
 }
 
 export function toGeminiPayload(
@@ -1209,7 +1065,7 @@ export function toGeminiPayload(
           toolNameByCallId.set(tc.id, tc.function.name);
           const thoughtSignature =
             extractPassedThoughtSignature(tc) ??
-            readCachedThoughtSignature(tc.id) ??
+            readCachedThoughtSignature(options.userId, tc.id) ??
             GEMINI_THOUGHT_SIGNATURE_BYPASS_SENTINEL;
           parts.push({
             functionCall: {
@@ -1603,6 +1459,7 @@ function geminiToOpenAiCompletion(
   raw: GeminiResponsePayload,
   servedModelId: string,
   nowSec: number,
+  userId?: string,
 ): OpenAiChatCompletion {
   const candidate = raw.candidates?.[0];
   const parts = candidate?.content?.parts ?? [];
@@ -1630,7 +1487,7 @@ function geminiToOpenAiCompletion(
       const effectiveSig = partSig ?? pendingThoughtSignature;
       pendingThoughtSignature = undefined;
       if (effectiveSig) {
-        cacheThoughtSignature(callId, effectiveSig);
+        cacheThoughtSignature(userId, callId, effectiveSig);
       }
       toolCalls.push({
         id: callId,
@@ -1678,6 +1535,7 @@ function geminiSseToOpenAiSseStream(
   servedModelId: string,
   nowSec: number,
   apiKey?: string,
+  userId?: string,
 ): {
   readonly readable: ReadableStream<Uint8Array>;
   readonly rawModelPromise: Promise<string | null>;
@@ -1782,7 +1640,7 @@ function geminiSseToOpenAiSseStream(
           const effectiveSig = partSig ?? pendingThoughtSignature;
           pendingThoughtSignature = undefined;
           if (effectiveSig) {
-            cacheThoughtSignature(callId, effectiveSig);
+            cacheThoughtSignature(userId, callId, effectiveSig);
           }
           toolCalls.push({
             index: idx,
@@ -1894,9 +1752,11 @@ export interface InvokeGoogleGeminiOptions {
   readonly servedModelId: string;
   readonly request: NormalizedChatRequest;
   readonly apiKey: string;
+  readonly userId?: string;
   readonly maxOutputTokens?: number;
   readonly baseUrlOverride?: string;
   readonly ttfbTimeoutMs?: number;
+  readonly signal?: AbortSignal;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
 }
@@ -1926,7 +1786,12 @@ export async function invokeGoogleGemini(
   const geminiBody = toGeminiPayload(options.request, {
     upstreamModelId: options.upstreamModelId,
     ...(options.maxOutputTokens !== undefined ? { maxOutputTokens: options.maxOutputTokens } : {}),
+    ...(options.userId ? { userId: options.userId } : {}),
   });
+
+  if (options.signal?.aborted) {
+    throw new ClientAbortedError();
+  }
 
   const ttfbTimeoutMs =
     options.ttfbTimeoutMs ??
@@ -1939,6 +1804,9 @@ export async function invokeGoogleGemini(
     timedOut = true;
     abortController.abort(new Error(`Google Gemini TTFB timeout after ${ttfbTimeoutMs}ms`));
   }, ttfbTimeoutMs);
+  const combinedSignal = options.signal
+    ? AbortSignal.any([abortController.signal, options.signal])
+    : abortController.signal;
 
   let response: Response;
   try {
@@ -1950,10 +1818,13 @@ export async function invokeGoogleGemini(
       },
       body: JSON.stringify(geminiBody),
       redirect: 'error',
-      signal: abortController.signal,
+      signal: combinedSignal,
     });
   } catch (err) {
     clearTimeout(timeoutHandle);
+    if (options.signal?.aborted) {
+      throw new ClientAbortedError();
+    }
     if (timedOut || abortController.signal.aborted) {
       throw new UpstreamHttpError({
         status: 503,
@@ -1990,7 +1861,11 @@ export async function invokeGoogleGemini(
     let message = `Google Gemini returned HTTP ${response.status}`;
     let errObj: GeminiErrorBody | undefined;
     try {
-      const bodyText = await response.text();
+      const bodyText = await readResponseTextWithCap(
+        response,
+        MAX_UPSTREAM_ERROR_BODY_BYTES,
+        'google-ai-studio',
+      );
       if (bodyText) {
         const scrubbedBody = scrubSecretFromText(bodyText, options.apiKey);
         errObj = unwrapGoogleErrorPayload(scrubbedBody);
@@ -2041,10 +1916,17 @@ export async function invokeGoogleGemini(
       options.servedModelId,
       nowSec,
       options.apiKey,
+      options.userId,
     );
+    const peekedReadable = await peekFirstSseEvent({
+      stream: readable,
+      provider: 'google-ai-studio',
+      scrubSecrets: (text) => scrubSecretFromText(text, options.apiKey),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
     return {
       stream: true,
-      body: readable,
+      body: peekedReadable,
       upstreamRequestId,
       upstreamOrigin,
       upstreamModelRequested: options.upstreamModelId,
@@ -2055,13 +1937,20 @@ export async function invokeGoogleGemini(
 
   let json: GeminiResponsePayload;
   try {
-    const rawText = await response.text();
+    const rawText = await readResponseTextWithCap(
+      response,
+      MAX_UPSTREAM_RESPONSE_BYTES,
+      'google-ai-studio',
+    );
     const parsed = JSON.parse(rawText) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error('Expected JSON object from Google Gemini');
     }
     json = parsed as GeminiResponsePayload;
   } catch (err) {
+    if (err instanceof UpstreamHttpError) {
+      throw err;
+    }
     throw new UpstreamHttpError({
       status: 502,
       message:
@@ -2115,7 +2004,7 @@ export async function invokeGoogleGemini(
 
   return {
     stream: false,
-    completion: geminiToOpenAiCompletion(json, options.servedModelId, nowSec),
+    completion: geminiToOpenAiCompletion(json, options.servedModelId, nowSec, options.userId),
     upstreamRequestId,
     upstreamOrigin,
     upstreamModelRequested: options.upstreamModelId,

@@ -233,7 +233,7 @@ const AnthropicSystemSchema = z.union([
 ]);
 
 export const AnthropicMessagesRequestSchema = z.object({
-  model: z.string().min(1),
+  model: z.string().min(1).max(512),
   max_tokens: z.number().int().positive(),
   system: AnthropicSystemSchema.nullable().optional(),
   messages: z.array(AnthropicMessageSchema).min(1),
@@ -269,7 +269,7 @@ export type AnthropicMessagesRequest = z.infer<typeof AnthropicMessagesRequestSc
 
 export const AnthropicCountTokensRequestSchema = z
   .object({
-    model: z.string().min(1),
+    model: z.string().min(1).max(512),
     system: AnthropicSystemSchema.nullable().optional(),
     messages: z.array(AnthropicMessageSchema).min(1),
     tools: z.array(AnthropicToolSchema).nullable().optional(),
@@ -941,7 +941,7 @@ export function openAiToAnthropicResponse(
   completion: OpenAiChatCompletion,
   servedModelId: string,
 ): AnthropicMessageResponse {
-  const choice = completion.choices[0];
+  const choice = completion.choices?.find((c, i) => (c.index ?? i) === 0);
   const message = choice?.message;
   const content: Array<
     | { readonly type: 'thinking'; readonly thinking: string; readonly signature: string }
@@ -969,8 +969,29 @@ export function openAiToAnthropicResponse(
     content.push({ type: 'text', text: message.content });
   }
 
-  const toolCalls = message?.tool_calls ?? [];
-  for (const tc of toolCalls) {
+  const normalizedToolCalls: NormalizedToolCall[] = Array.isArray(message?.tool_calls)
+    ? [...message.tool_calls]
+    : [];
+  if (
+    normalizedToolCalls.length === 0 &&
+    message?.function_call &&
+    typeof message.function_call.name === 'string' &&
+    message.function_call.name.trim().length > 0
+  ) {
+    normalizedToolCalls.push({
+      id: `toolu_fc_${completion.id.replace(/^chatcmpl[-_]?/, '') || '0'}`,
+      type: 'function',
+      function: {
+        name: message.function_call.name.trim(),
+        arguments:
+          typeof message.function_call.arguments === 'string'
+            ? message.function_call.arguments
+            : '{}',
+      },
+    });
+  }
+
+  for (const tc of normalizedToolCalls) {
     content.push({
       type: 'tool_use',
       id: tc.id,
@@ -995,7 +1016,10 @@ export function openAiToAnthropicResponse(
     role: 'assistant',
     model: servedModelId,
     content,
-    stop_reason: mapOpenAiFinishReasonToAnthropic(choice?.finish_reason, toolCalls.length > 0),
+    stop_reason: mapOpenAiFinishReasonToAnthropic(
+      choice?.finish_reason,
+      normalizedToolCalls.length > 0,
+    ),
     stop_sequence: null,
     usage: {
       input_tokens: completion.usage?.prompt_tokens ?? 0,
@@ -1040,12 +1064,17 @@ interface OpenAiSseChunk {
     readonly receipt_id?: string;
   };
   readonly choices?: ReadonlyArray<{
+    readonly index?: number;
     readonly delta?: {
       readonly content?: string | null;
       readonly reasoning_content?: string | null;
       readonly reasoning?: string | null;
       readonly reasoning_details?: unknown;
       readonly tool_calls?: readonly OpenAiSseDeltaToolCall[];
+      readonly function_call?: {
+        readonly name?: string;
+        readonly arguments?: string;
+      } | null;
     };
     readonly finish_reason?: string | null;
   }>;
@@ -1301,7 +1330,8 @@ export function createOpenAiToAnthropicSseStream(
 
     ensureStarted(controller, chunk.id);
 
-    const choice = chunk.choices?.[0];
+    // Strictly select choice index 0 so non-zero choice indices can never splice tool names or args (F-05)
+    const choice = chunk.choices?.find((c, i) => (c.index ?? i) === 0);
     if (!choice) return;
 
     if (choice.finish_reason) {
@@ -1348,9 +1378,15 @@ export function createOpenAiToAnthropicSseStream(
       });
     }
 
-    // 3. Tool call deltas keyed by tc.index (handles split names AND interleaved parallel tool calls cleanly!)
-    if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) {
-      for (const tc of delta.tool_calls) {
+    // 3. Tool call deltas keyed by tc.index (normalizes legacy delta.function_call into tool_calls[0])
+    const effectiveToolCalls: readonly OpenAiSseDeltaToolCall[] =
+      Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0
+        ? delta.tool_calls
+        : delta.function_call && typeof delta.function_call === 'object'
+          ? [{ index: 0, id: 'toolu_fc_0', function: delta.function_call }]
+          : [];
+    if (effectiveToolCalls.length > 0) {
+      for (const tc of effectiveToolCalls) {
         const toolIndex = tc.index ?? 0;
         let state = toolBlocks.get(toolIndex);
         if (!state) {

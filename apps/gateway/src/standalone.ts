@@ -7,15 +7,18 @@ import { createGatewayApp } from './index.js';
 
 const MAX_REQUEST_BODY_BYTES = 12 * 1024 * 1024;
 
-function buildStandaloneBindings(env: NodeJS.ProcessEnv): GatewayBindings {
+export function buildStandaloneBindings(env: NodeJS.ProcessEnv): GatewayBindings {
   const hasSigningKey = Boolean(env.WIRESEAL_ED25519_PRIVATE_KEY?.trim());
   const rawEnvironment = env.ENVIRONMENT?.trim();
-  // When self-hosting via Docker/Bun without a pre-generated Ed25519 key, fall back
-  // cleanly to dev ephemeral Ed25519 signing so `docker compose up` works out of the box.
-  const effectiveEnvironment = rawEnvironment || (hasSigningKey ? 'production' : 'dev');
+  // Default standalone posture strictly to 'production' (never 'dev'), using the dedicated
+  // ALLOW_EPHEMERAL_SIGNING_KEY flag when self-hosting without a pre-generated Ed25519 keypair.
+  const effectiveEnvironment = rawEnvironment || 'production';
+  const allowEphemeral =
+    env.ALLOW_EPHEMERAL_SIGNING_KEY?.trim() || (hasSigningKey ? undefined : 'true');
 
   return {
     ENVIRONMENT: effectiveEnvironment,
+    ...(allowEphemeral ? { ALLOW_EPHEMERAL_SIGNING_KEY: allowEphemeral } : {}),
     RECEIPT_STORE_DRIVER: env.RECEIPT_STORE_DRIVER?.trim() || 'memory',
     ...(env.RECEIPT_PERSIST_SAMPLE_RATE
       ? { RECEIPT_PERSIST_SAMPLE_RATE: env.RECEIPT_PERSIST_SAMPLE_RATE }
@@ -216,6 +219,6 @@ export function startStandaloneServer(options?: {
   };
 }
 
-if (process.env.WIRESEAL_STANDALONE_AUTOSTART !== 'false') {
+if (process.env.WIRESEAL_STANDALONE_AUTOSTART !== 'false' && !process.env.VITEST) {
   startStandaloneServer();
 }

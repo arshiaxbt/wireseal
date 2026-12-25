@@ -196,6 +196,94 @@ export class UpstreamHttpError extends Error {
   }
 }
 
+export const MAX_UPSTREAM_RESPONSE_BYTES = 16 * 1024 * 1024;
+export const MAX_UPSTREAM_ERROR_BODY_BYTES = 256 * 1024;
+
+export class ClientAbortedError extends Error {
+  constructor(message = 'Client disconnected before upstream completed.') {
+    super(message);
+    this.name = 'ClientAbortedError';
+  }
+}
+
+/**
+ * Stream-reads an upstream HTTP response body up to `maxBytes` (default 16 MiB for
+ * non-streaming completions) so oversized or malicious chunked upstream responses
+ * fail fast without OOM-crashing Cloudflare Workers.
+ */
+export async function readResponseTextWithCap(
+  response: Response,
+  maxBytes: number,
+  provider: UpstreamProviderId,
+): Promise<string> {
+  const contentLengthRaw = response.headers.get('content-length');
+  if (contentLengthRaw) {
+    const declaredBytes = Number.parseInt(contentLengthRaw.trim(), 10);
+    if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw new UpstreamHttpError({
+        status: 502,
+        provider,
+        message: `Upstream ${provider} response body (${declaredBytes} bytes) exceeds ${maxBytes} byte limit`,
+        retryAfterSeconds: 15,
+        code: 'upstream_response_too_large',
+      });
+    }
+  }
+
+  if (!response.body) {
+    const text = await response.text();
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      throw new UpstreamHttpError({
+        status: 502,
+        provider,
+        message: `Upstream ${provider} response body exceeds ${maxBytes} byte limit`,
+        retryAfterSeconds: 15,
+        code: 'upstream_response_too_large',
+      });
+    }
+    return text;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const parts: string[] = [];
+  let totalBytes = 0;
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        const tail = decoder.decode();
+        if (tail) parts.push(tail);
+        break;
+      }
+      if (value && value.byteLength > 0) {
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new UpstreamHttpError({
+            status: 502,
+            provider,
+            message: `Upstream ${provider} response body exceeded ${maxBytes} byte limit`,
+            retryAfterSeconds: 15,
+            code: 'upstream_response_too_large',
+          });
+        }
+        parts.push(decoder.decode(value, { stream: true }));
+      }
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+
+  return parts.join('');
+}
+
 export class SecurityPolicyError extends Error {
   readonly code: string;
 

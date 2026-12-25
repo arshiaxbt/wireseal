@@ -77,6 +77,7 @@ import {
 import {
   executeRoutedInference,
   isNeverStopHeaderEnabled,
+  isWiresealModelAllowedByPrincipal,
   loadUnifiedModelStatusMap,
   parseProviderRoutingPreferences,
   planRouteExecution,
@@ -178,7 +179,7 @@ const VerifyReceiptArgsSchema = z.object({
 const DelegateSubtaskArgsSchema = z.object({
   prompt: z.string().min(1).max(200_000),
   system_prompt: z.string().max(50_000).optional(),
-  model: z.string().min(1).max(200).optional().default('wireseal/auto-code'),
+  model: z.string().min(1).max(512).optional().default('wireseal/auto-code'),
   zdr_only: z.boolean().optional().default(false),
   never_stop: z.boolean().optional().default(false),
   online: z.boolean().optional().default(false),
@@ -200,7 +201,7 @@ const DelegateSubtaskArgsSchema = z.object({
 const DecideArgsSchema = z.object({
   state: z.unknown(),
   questions: z.record(z.string(), z.unknown()),
-  model: z.string().min(1).max(200).optional().default('wireseal/decision'),
+  model: z.string().min(1).max(512).optional().default('wireseal/decision'),
   zdr_only: z.boolean().optional().default(false),
   redact: z.boolean().optional().default(false),
   cache: z.boolean().optional().default(false),
@@ -209,14 +210,14 @@ const DecideArgsSchema = z.object({
 const OcrArgsSchema = z.object({
   image_url: z.string().min(1),
   prompt: z.string().max(2000).optional(),
-  model: z.string().min(1).max(200).optional().default('wireseal/ocr'),
+  model: z.string().min(1).max(512).optional().default('wireseal/ocr'),
   zdr_only: z.boolean().optional().default(false),
   redact: z.boolean().optional().default(false),
 });
 
 const EmbedArgsSchema = z.object({
   input: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(128)]),
-  model: z.string().min(1).max(200).optional().default('wireseal/embed'),
+  model: z.string().min(1).max(512).optional().default('wireseal/embed'),
   dimensions: z.number().int().positive().max(4096).optional(),
   zdr_only: z.boolean().optional().default(false),
   redact: z.boolean().optional().default(false),
@@ -225,7 +226,7 @@ const EmbedArgsSchema = z.object({
 
 const ImageArgsSchema = z.object({
   prompt: z.string().min(1).max(4000),
-  model: z.string().min(1).max(200).optional().default('wireseal/image'),
+  model: z.string().min(1).max(512).optional().default('wireseal/image'),
   size: z.string().max(32).optional(),
   zdr_only: z.boolean().optional().default(false),
 });
@@ -989,7 +990,8 @@ async function handleVerifyReceiptTool(
 
   if (typeof receipt.merkleIndex === 'number') {
     merkleChecked = true;
-    const checkpointOrigin = c.env.WIRESEAL_ORIGIN?.trim() || DEFAULT_TLOG_ORIGIN;
+    const checkpointOrigin =
+      c.env.TLOG_ORIGIN?.trim() || c.env.WIRESEAL_ORIGIN?.trim() || DEFAULT_TLOG_ORIGIN;
     const checkpoint = await store.getCheckpoint(checkpointOrigin);
     if (!checkpoint) {
       checkpointValid = false;
@@ -999,7 +1001,7 @@ async function handleVerifyReceiptTool(
       checkpointValid = false;
       let verifiedRootBytes: Uint8Array<ArrayBuffer> | null = null;
       for (const candidate of publicKeys) {
-        const cpRes = await verifyCheckpoint(checkpoint.note, candidate.key);
+        const cpRes = await verifyCheckpoint(checkpoint.note, candidate.key, checkpointOrigin);
         if (cpRes.valid && cpRes.rootHash && cpRes.treeSize !== undefined) {
           checkpointValid = true;
           verifiedRootBytes = cpRes.rootHash;
@@ -1314,6 +1316,9 @@ async function handleDelegateSubtaskTool(
       canonicalModel: parsedSlug.baseModelId,
       providerPrefs,
       scopeKey: buildPrincipalCacheScopeKey(effectivePrincipal),
+      ...(effectivePrincipal.statelessProviderKey
+        ? { statelessProviderKey: effectivePrincipal.statelessProviderKey }
+        : {}),
       normalizedBody: normalizedRequest,
     });
     const cachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
@@ -1321,9 +1326,7 @@ async function handleDelegateSubtaskTool(
       const cachedModelObj = getModelById(cachedHit.modelServed);
       if (
         cachedModelObj &&
-        !isModelAllowedForPrincipal(effectivePrincipal, cachedModelObj.id, {
-          category: cachedModelObj.category,
-        })
+        !isWiresealModelAllowedByPrincipal(effectivePrincipal, cachedModelObj)
       ) {
         return mcpToolErrorResult(
           id,

@@ -3,13 +3,18 @@ import {
   parseCloudflareByokCredential,
   sha256Hex,
   type LlmUpstreamProviderId,
+  type UpstreamProviderId,
 } from '@wireseal/shared';
 import { parseRateLimitHeaders } from '../rate-limit-headers.js';
 import { detectSilentModelSwap } from '../tool-safety.js';
 import { assertSafeMediaInputUrl } from './google-gemini.js';
 import {
+  ClientAbortedError,
   extractUpstreamRequestId,
+  MAX_UPSTREAM_ERROR_BODY_BYTES,
+  MAX_UPSTREAM_RESPONSE_BYTES,
   parseRetryAfterSeconds,
+  readResponseTextWithCap,
   UpstreamHttpError,
   type NormalizedChatRequest,
   type NormalizedContentPart,
@@ -364,9 +369,9 @@ function extractUpstreamErrorDetail(parsed: unknown, fallback: string): string {
   return fallback;
 }
 
-function extractHttp200ErrorEnvelope(
+export function extractHttp200ErrorEnvelope(
   parsed: unknown,
-  provider: OpenAiCompatProviderId,
+  provider: UpstreamProviderId,
   scrubSecrets: (text: string) => string,
 ): UpstreamHttpError | null {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -441,6 +446,278 @@ function extractHttp200ErrorEnvelope(
   });
 }
 
+const MAX_SSE_PEEK_BYTES = 64 * 1024;
+const MAX_SSE_PEEK_COMMENT_FRAMES = 24;
+
+/**
+ * Peeks the first non-comment SSE event frame from an upstream HTTP 200 stream BEFORE
+ * resolving `stream: true`:
+ * - Transparently skips leading SSE keepalive comments (e.g. `: OPENROUTER PROCESSING\n\n`).
+ * - If the stream closes immediately with zero `data:` events or frame 1 is `data: [DONE]`,
+ *   throws `UpstreamHttpError` (`upstream_empty_sse_stream`) so `:never-stop` / failover triggers!
+ * - If frame 1 contains `{"error": ...}` or `event: error`, throws the mapped `UpstreamHttpError`
+ *   (`402` balance / `429` rate-limit / `502` error) so route/model failover triggers cleanly!
+ * - Otherwise replays all peeked bytes verbatim ahead of the remaining upstream reader.
+ */
+export async function peekFirstSseEvent(options: {
+  readonly stream: ReadableStream<Uint8Array>;
+  readonly provider: UpstreamProviderId;
+  readonly scrubSecrets: (text: string) => string;
+  readonly signal?: AbortSignal;
+}): Promise<ReadableStream<Uint8Array>> {
+  if (options.signal?.aborted) {
+    await options.stream.cancel().catch(() => {});
+    throw new ClientAbortedError();
+  }
+
+  const reader = options.stream.getReader();
+  const decoder = new TextDecoder();
+  const bufferedChunks: Uint8Array[] = [];
+  let bufferedBytes = 0;
+  let decoded = '';
+  let streamEnded = false;
+
+  const inspectSingleSseFrame = (frameText: string): 'comment' | 'valid' => {
+    const lines = frameText.split(/\r?\n/);
+    let eventType: string | null = null;
+    const dataLines: string[] = [];
+    let hasNonCommentNonBlank = false;
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith(':')) continue;
+      hasNonCommentNonBlank = true;
+      if (trimmed.startsWith('event:')) {
+        eventType = trimmed.slice(6).trim().toLowerCase();
+      } else if (trimmed.startsWith('data:')) {
+        dataLines.push(trimmed.slice(5).trim());
+      }
+    }
+
+    if (!hasNonCommentNonBlank) {
+      return 'comment';
+    }
+
+    if (dataLines.length === 0) {
+      if (eventType === 'error') {
+        throw new UpstreamHttpError({
+          status: 502,
+          provider: options.provider,
+          message: `Upstream ${options.provider} returned SSE error event on frame 1`,
+          retryAfterSeconds: 15,
+          code: 'upstream_200_sse_error_event',
+        });
+      }
+      return 'comment';
+    }
+
+    const combinedData = dataLines.join('\n').trim();
+    if (!combinedData || combinedData === '[DONE]') {
+      throw new UpstreamHttpError({
+        status: 502,
+        provider: options.provider,
+        message: `Upstream ${options.provider} returned empty SSE stream ([DONE] on frame 1)`,
+        retryAfterSeconds: 15,
+        code: 'upstream_empty_sse_stream',
+      });
+    }
+
+    const candidatesToParse =
+      dataLines.length > 1 ? [combinedData, ...dataLines.filter(Boolean)] : [combinedData];
+    for (const candidate of candidatesToParse) {
+      if (candidate === '[DONE]') continue;
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(candidate);
+      } catch {
+        parsed = null;
+      }
+      if (parsed !== null) {
+        const errEnv = extractHttp200ErrorEnvelope(parsed, options.provider, options.scrubSecrets);
+        if (errEnv) {
+          throw errEnv;
+        }
+      }
+    }
+
+    if (eventType === 'error') {
+      throw new UpstreamHttpError({
+        status: 502,
+        provider: options.provider,
+        message: options.scrubSecrets(
+          combinedData.slice(0, 300) || `Upstream ${options.provider} returned SSE error event`,
+        ),
+        retryAfterSeconds: 15,
+        code: 'upstream_200_sse_error_event',
+      });
+    }
+
+    return 'valid';
+  };
+
+  try {
+    let commentFramesSeen = 0;
+    let cursor = 0;
+
+    for (;;) {
+      if (options.signal?.aborted) {
+        throw new ClientAbortedError();
+      }
+
+      // Check any complete `\r?\n\r?\n`-delimited frames accumulated in `decoded` starting from `cursor`
+      let verifiedFirstDataFrame = false;
+      for (;;) {
+        const rest = decoded.slice(cursor);
+        const match = /\r?\n\r?\n/.exec(rest);
+        if (!match || match.index === undefined) break;
+        const frameText = rest.slice(0, match.index);
+        cursor += match.index + match[0].length;
+        const verdict = inspectSingleSseFrame(frameText);
+        if (verdict === 'valid') {
+          verifiedFirstDataFrame = true;
+          break;
+        }
+        commentFramesSeen++;
+        if (commentFramesSeen >= MAX_SSE_PEEK_COMMENT_FRAMES) {
+          verifiedFirstDataFrame = true;
+          break;
+        }
+      }
+
+      if (verifiedFirstDataFrame || bufferedBytes >= MAX_SSE_PEEK_BYTES) {
+        break;
+      }
+
+      const { done, value } = await reader.read();
+      if (options.signal?.aborted) {
+        throw new ClientAbortedError();
+      }
+
+      if (done) {
+        streamEnded = true;
+        decoded += decoder.decode();
+        const trailing = decoded.slice(cursor).trim();
+        if (!trailing) {
+          throw new UpstreamHttpError({
+            status: 502,
+            provider: options.provider,
+            message: `Upstream ${options.provider} closed SSE stream immediately without emitting any tokens`,
+            retryAfterSeconds: 15,
+            code: 'upstream_empty_sse_stream',
+          });
+        }
+        // Check if the unterminated trailing body is a raw JSON error envelope or SSE frame
+        if (trailing.startsWith('{')) {
+          let parsedRaw: unknown = null;
+          try {
+            parsedRaw = JSON.parse(trailing);
+          } catch {
+            parsedRaw = null;
+          }
+          const rawErr = extractHttp200ErrorEnvelope(
+            parsedRaw,
+            options.provider,
+            options.scrubSecrets,
+          );
+          if (rawErr) {
+            throw rawErr;
+          }
+        }
+        const trailingVerdict = inspectSingleSseFrame(trailing);
+        if (trailingVerdict === 'comment') {
+          throw new UpstreamHttpError({
+            status: 502,
+            provider: options.provider,
+            message: `Upstream ${options.provider} closed SSE stream after comments without emitting any tokens`,
+            retryAfterSeconds: 15,
+            code: 'upstream_empty_sse_stream',
+          });
+        }
+        break;
+      }
+
+      if (value && value.byteLength > 0) {
+        bufferedChunks.push(value);
+        bufferedBytes += value.byteLength;
+        decoded += decoder.decode(value, { stream: true });
+      }
+    }
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
+
+  let replayIdx = 0;
+  let closed = false;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (closed) return;
+      if (replayIdx < bufferedChunks.length) {
+        controller.enqueue(bufferedChunks[replayIdx]!);
+        replayIdx++;
+        if (replayIdx >= bufferedChunks.length && streamEnded) {
+          closed = true;
+          try {
+            reader.releaseLock();
+          } catch {
+            // ignore
+          }
+          controller.close();
+        }
+        return;
+      }
+      if (streamEnded) {
+        closed = true;
+        try {
+          reader.releaseLock();
+        } catch {
+          // ignore
+        }
+        controller.close();
+        return;
+      }
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          closed = true;
+          try {
+            reader.releaseLock();
+          } catch {
+            // ignore
+          }
+          controller.close();
+          return;
+        }
+        if (value && value.byteLength > 0) {
+          controller.enqueue(value);
+        }
+      } catch (err) {
+        closed = true;
+        try {
+          reader.releaseLock();
+        } catch {
+          // ignore
+        }
+        controller.error(err);
+      }
+    },
+    async cancel(reason) {
+      closed = true;
+      await reader.cancel(reason).catch(() => {});
+      try {
+        reader.releaseLock();
+      } catch {
+        // ignore
+      }
+    },
+  });
+}
+
 export interface InvokeOpenAiCompatOptions {
   readonly provider: OpenAiCompatProviderId;
   readonly upstreamModelId: string;
@@ -455,6 +732,7 @@ export interface InvokeOpenAiCompatOptions {
   readonly maxOutputTokens?: number;
   readonly baseUrlOverride?: string;
   readonly ttfbTimeoutMs?: number;
+  readonly signal?: AbortSignal;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
 }
@@ -908,12 +1186,18 @@ export async function invokeOpenAiCompat(
       : DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS);
 
   const executeUpstreamPost = async (bodyPayload: Record<string, unknown>): Promise<Response> => {
+    if (options.signal?.aborted) {
+      throw new ClientAbortedError();
+    }
     const abortController = new AbortController();
     let timedOut = false;
     const timeoutHandle = setTimeout(() => {
       timedOut = true;
       abortController.abort(new Error(`Upstream TTFB timeout after ${ttfbTimeoutMs}ms`));
     }, ttfbTimeoutMs);
+    const combinedSignal = options.signal
+      ? AbortSignal.any([abortController.signal, options.signal])
+      : abortController.signal;
 
     try {
       return await options.fetchImpl(endpoint, {
@@ -921,10 +1205,13 @@ export async function invokeOpenAiCompat(
         headers,
         body: JSON.stringify(bodyPayload),
         redirect: 'error',
-        signal: abortController.signal,
+        signal: combinedSignal,
       });
     } catch (err) {
       clearTimeout(timeoutHandle);
+      if (options.signal?.aborted) {
+        throw new ClientAbortedError();
+      }
       if (timedOut || abortController.signal.aborted) {
         throw new UpstreamHttpError({
           status: 503,
@@ -979,7 +1266,11 @@ export async function invokeOpenAiCompat(
   ): Promise<{ readonly errorDetail: string }> => {
     let errorDetail = `Upstream ${options.provider} returned HTTP ${failedResponse.status}`;
     try {
-      const text = await failedResponse.text();
+      const text = await readResponseTextWithCap(
+        failedResponse,
+        MAX_UPSTREAM_ERROR_BODY_BYTES,
+        options.provider,
+      );
       if (text) {
         const scrubbedText = scrubSecrets(text);
         try {
@@ -1035,7 +1326,11 @@ export async function invokeOpenAiCompat(
   if (options.request.stream) {
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
     if (contentType.includes('application/json') && !contentType.includes('text/event-stream')) {
-      const text = await response.text();
+      const text = await readResponseTextWithCap(
+        response,
+        MAX_UPSTREAM_ERROR_BODY_BYTES,
+        options.provider,
+      );
       const scrubbed = scrubSecrets(text);
       let parsed: unknown = null;
       try {
@@ -1060,9 +1355,15 @@ export async function invokeOpenAiCompat(
         provider: options.provider,
       });
     }
+    const peekedStream = await peekFirstSseEvent({
+      stream: response.body,
+      provider: options.provider,
+      scrubSecrets,
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
     return {
       stream: true,
-      body: response.body,
+      body: peekedStream,
       upstreamRequestId,
       upstreamOrigin,
       upstreamModelRequested: options.upstreamModelId,
@@ -1072,9 +1373,16 @@ export async function invokeOpenAiCompat(
 
   let rawJson: OpenAiChatCompletion;
   try {
-    const rawText = await response.text();
+    const rawText = await readResponseTextWithCap(
+      response,
+      MAX_UPSTREAM_RESPONSE_BYTES,
+      options.provider,
+    );
     rawJson = JSON.parse(rawText) as OpenAiChatCompletion;
   } catch (err) {
+    if (err instanceof UpstreamHttpError) {
+      throw err;
+    }
     throw new UpstreamHttpError({
       status: 502,
       message: `Upstream ${options.provider} returned invalid JSON body: ${scrubSecrets(err instanceof Error ? err.message : 'parse error')}`,

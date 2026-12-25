@@ -637,8 +637,9 @@ async function verifyTurnstileToken(options: {
   const secret = options.env.TURNSTILE_SECRET_KEY?.trim();
 
   if (!secret) {
+    const isStrictTestEnv = (options.env.ENVIRONMENT ?? '').trim().toLowerCase() === 'test';
     if (
-      isDevOrTestEnvironment(options.env) &&
+      isStrictTestEnv &&
       (options.token === TURNSTILE_DEV_DUMMY_PASS_TOKEN ||
         options.token.startsWith('turnstile_test_pass_'))
     ) {
@@ -761,7 +762,11 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
   const statelessProviderAuth = parseStatelessProviderAuth(headers, statelessProviderKey);
   const preferredProvider = parsePreferredProvider(headers);
   const headerZdrOnly = parseHeaderZdrOnly(headers);
-  const isLiveProof = headers.get('x-wireseal-live-proof')?.trim().toLowerCase() === 'true';
+  const rawLiveProofRequested =
+    headers.get('x-wireseal-live-proof')?.trim().toLowerCase() === 'true';
+  const isLiveProof = rawLiveProofRequested
+    ? (await verifyInternalSecretHeader(headers, env)).valid
+    : false;
 
   if (apiKey) {
     const keyHash = await sha256Hex(apiKey);

@@ -373,7 +373,12 @@ export class D1ReceiptStore implements ReceiptStore {
                (SELECT c.root_hash_base64 FROM tlog_checkpoints c ORDER BY c.tree_size DESC LIMIT 1)
              )
          WHERE merkle_index IS NULL
-           AND EXISTS (SELECT 1 FROM tlog_entries te WHERE te.receipt_id = receipts.receipt_id)`,
+           AND EXISTS (
+             SELECT 1
+             FROM tlog_entries te
+             WHERE te.receipt_id = receipts.receipt_id
+               AND te.merkle_index < (SELECT COALESCE(MAX(tree_size), 0) FROM tlog_checkpoints)
+           )`,
       )
       .run()
       .catch((err) => {

@@ -1,23 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { WIRESEAL_HEADERS, type ModelSlugModifiers } from '@wireseal/shared';
+import { bytesToHex, WIRESEAL_HEADERS, type ModelSlugModifiers } from '@wireseal/shared';
 import type { AuthenticatedPrincipal } from './auth.js';
 import type {
   NormalizedChatRequest,
   NormalizedContentPart,
   NormalizedMessage,
+  NormalizedToolDefinition,
   OpenAiChatCompletion,
 } from './upstreams/types.js';
 
 const PLACEHOLDER_PREFIX = '__WSL_SECRET_';
-const FULL_PLACEHOLDER_REGEX = /__WSL_SECRET_\d+__/g;
-const PARTIAL_PLACEHOLDER_REGEX = /^__WSL_SECRET_\d*_?$/;
-const MAX_PARTIAL_TAIL_LEN = 26;
+const NONCE_HEX_LEN = 32;
+const ANY_NONCE_OR_LEGACY_PLACEHOLDER_REGEX = /__WSL_SECRET_(?:[0-9a-f]{32}_)?\d+__/g;
+const GENERIC_PARTIAL_PLACEHOLDER_REGEX =
+  /^__WSL_SECRET_(?:[0-9a-f]{0,31}|[0-9a-f]{32}(?:_\d*_?)?|\d*_?)$/;
+const MAX_PARTIAL_TAIL_LEN = 64;
+
+function generateRedactNonceHex(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return bytesToHex(bytes);
+}
+
+function buildScopedPlaceholderRegex(nonce: string): RegExp {
+  return new RegExp(`__WSL_SECRET_${nonce}_\\d+__`, 'g');
+}
+
+function inferNonceFromPlaceholderMap(
+  placeholderToSecret: ReadonlyMap<string, string>,
+): string | undefined {
+  const firstKey = placeholderToSecret.keys().next().value;
+  if (typeof firstKey !== 'string') return undefined;
+  const match = /^__WSL_SECRET_([0-9a-f]{32})_\d+__$/.exec(firstKey);
+  return match ? match[1] : undefined;
+}
 
 export type RedactMode = 'reversible' | 'one-way';
 
 export interface RedactionSession {
   readonly active: boolean;
   readonly mode: RedactMode;
+  readonly nonce: string;
   readonly secretToPlaceholder: Map<string, string>;
   readonly placeholderToSecret: Map<string, string>;
   readonly redactedCount: number;
@@ -52,9 +75,9 @@ interface SecretDetectionRule {
  * atomically as a single secret rather than partially matched as an email address.
  */
 const SECRET_RULES: readonly SecretDetectionRule[] = [
-  // 1. DB / broker connection URLs with credentials or host info
+  // 1. DB / broker connection URLs with credentials or host info (exclude `\` so JSON-escaped quotes are never swallowed)
   {
-    regex: /(?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^\s"'`<>]+/gi,
+    regex: /(?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^\s"'`<>\\]+/gi,
     mode: 'url-trim',
   },
   // 3. JWT tokens (header.payload.signature)
@@ -79,6 +102,7 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
 ];
 
 class SecretScrubberState {
+  readonly nonce: string = generateRedactNonceHex();
   readonly secretToPlaceholder = new Map<string, string>();
   readonly placeholderToSecret = new Map<string, string>();
   replacementCount = 0;
@@ -90,7 +114,7 @@ class SecretScrubberState {
       return existing;
     }
     const index = this.secretToPlaceholder.size + 1;
-    const placeholder = `${PLACEHOLDER_PREFIX}${index}__`;
+    const placeholder = `${PLACEHOLDER_PREFIX}${this.nonce}_${index}__`;
     this.secretToPlaceholder.set(secret, placeholder);
     this.placeholderToSecret.set(placeholder, secret);
     this.replacementCount++;
@@ -177,9 +201,14 @@ class SecretScrubberState {
 
   scrubString(input: string): string {
     if (!input) return input;
+    const sessionPlaceholderRe = new RegExp(`^__WSL_SECRET_${this.nonce}_\\d+__$`);
     const isExactPlaceholder = (candidate: string): boolean =>
-      /^__WSL_SECRET_\d+__$/.test(candidate);
-    let current = this.scrubPemBlocks(input);
+      sessionPlaceholderRe.test(candidate);
+    // Neutralize any accidental collision with this session's CSPRNG nonce in raw untrusted input
+    const safeInput = input.includes(`${PLACEHOLDER_PREFIX}${this.nonce}_`)
+      ? input.split(`${PLACEHOLDER_PREFIX}${this.nonce}_`).join('__WSL_REDACTED_LITERAL_')
+      : input;
+    let current = this.scrubPemBlocks(safeInput);
     for (const rule of SECRET_RULES) {
       rule.regex.lastIndex = 0;
       if (rule.mode === 'bearer-token') {
@@ -225,10 +254,81 @@ function scrubContentParts(
   });
 }
 
+const BASE64_DATA_URI_REGEX =
+  /^data:[a-z0-9.+-]+\/[a-z0-9.+-]+(?:;[a-z0-9.+-]+=[^;,]+)*;base64,[A-Za-z0-9+/=\s]+$/i;
+const RAW_BASE64_MEDIA_KEYS = new Set(['data', 'b64_json', 'image', 'audio']);
+const CONDITIONAL_MEDIA_SKIP_KEYS = new Set([
+  'data',
+  'b64_json',
+  'image',
+  'audio',
+  'image_url',
+  'url',
+]);
+
+function isBase64DataUri(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed.toLowerCase().startsWith('data:')) return false;
+  return BASE64_DATA_URI_REGEX.test(trimmed);
+}
+
+function isRawBase64MediaBlob(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length < 24) return false;
+  // Standard base64 only (`A-Za-z0-9+/` + optional `=` padding) — rejects URLs (`:`),
+  // emails (`@`), JWTs (`.`), PEMs (`-`/`\n`), Bearer tokens (` `), and API keys with `-`/`_`.
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)) return false;
+  // Never treat standalone fixed-format alphanumeric AWS / Google API keys as base64 media!
+  if (/^AKIA[0-9A-Z]{16}$/.test(trimmed)) return false;
+  if (/^AIza[A-Za-z0-9]{30,45}$/.test(trimmed)) return false;
+  return true;
+}
+
+function scrubAllJsonStringLeaves(value: unknown, state: SecretScrubberState): unknown {
+  if (typeof value === 'string') {
+    if (isBase64DataUri(value)) return value;
+    return state.scrubString(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => scrubAllJsonStringLeaves(item, state));
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = scrubAllJsonStringLeaves(v, state);
+    }
+    return out;
+  }
+  return value;
+}
+
+function scrubSerializedJsonOrString(
+  raw: string,
+  state: SecretScrubberState,
+  requireObjectOrArray: boolean,
+): string {
+  if (!raw) return raw;
+  const trimmed = raw.trimStart();
+  if (!requireObjectOrArray || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!requireObjectOrArray || (parsed !== null && typeof parsed === 'object')) {
+        return JSON.stringify(scrubAllJsonStringLeaves(parsed, state));
+      }
+    } catch {
+      // Fall back to direct string scrubbing when invalid JSON
+    }
+  }
+  return state.scrubString(raw);
+}
+
 function scrubMessage(msg: NormalizedMessage, state: SecretScrubberState): NormalizedMessage {
   let content = msg.content;
   if (typeof msg.content === 'string') {
-    content = state.scrubString(msg.content);
+    content =
+      msg.role === 'tool'
+        ? scrubSerializedJsonOrString(msg.content, state, true)
+        : state.scrubString(msg.content);
   } else if (Array.isArray(msg.content)) {
     content = scrubContentParts(msg.content, state);
   }
@@ -238,7 +338,7 @@ function scrubMessage(msg: NormalizedMessage, state: SecretScrubberState): Norma
         ...tc,
         function: {
           ...tc.function,
-          arguments: state.scrubString(tc.function.arguments),
+          arguments: scrubSerializedJsonOrString(tc.function.arguments, state, false),
         },
       }))
     : undefined;
@@ -269,15 +369,41 @@ export function redactNormalizedChatRequest(
 } {
   const state = new SecretScrubberState();
   const scrubbedMessages = request.messages.map((msg) => scrubMessage(msg, state));
+  const scrubbedTools = request.tools
+    ? (request.tools.map((tool) => ({
+        ...tool,
+        function: {
+          ...tool.function,
+          ...(typeof tool.function.description === 'string'
+            ? { description: state.scrubString(tool.function.description) }
+            : {}),
+          ...(tool.function.parameters !== undefined
+            ? {
+                parameters: scrubAllJsonStringLeaves(tool.function.parameters, state) as Record<
+                  string,
+                  unknown
+                >,
+              }
+            : {}),
+        },
+      })) as readonly NormalizedToolDefinition[])
+    : undefined;
+  const scrubbedResponseFormat =
+    request.response_format !== undefined
+      ? (scrubAllJsonStringLeaves(request.response_format, state) as Record<string, unknown>)
+      : undefined;
 
   return {
     request: {
       ...request,
       messages: scrubbedMessages,
+      ...(scrubbedTools !== undefined ? { tools: scrubbedTools } : {}),
+      ...(scrubbedResponseFormat !== undefined ? { response_format: scrubbedResponseFormat } : {}),
     },
     session: {
       active: true,
       mode,
+      nonce: state.nonce,
       secretToPlaceholder: state.secretToPlaceholder,
       placeholderToSecret: state.placeholderToSecret,
       redactedCount: state.secretToPlaceholder.size,
@@ -303,6 +429,7 @@ export function redactTextInMemory(
     session: {
       active: true,
       mode,
+      nonce: state.nonce,
       secretToPlaceholder: state.secretToPlaceholder,
       placeholderToSecret: state.placeholderToSecret,
       redactedCount: state.secretToPlaceholder.size,
@@ -312,36 +439,71 @@ export function redactTextInMemory(
 }
 
 /**
- * Replaces `__WSL_SECRET_N__` placeholders in a plain string back to original secrets.
+ * Replaces `__WSL_SECRET_<nonce>_<N>__` placeholders in a plain string back to original secrets,
+ * strictly scoped to `expectedNonce` (or the session nonce inferred from `placeholderToSecret`).
  */
 export function unmaskText(
   text: string,
   placeholderToSecret: ReadonlyMap<string, string>,
+  expectedNonce?: string,
 ): string {
   if (!text || placeholderToSecret.size === 0 || !text.includes(PLACEHOLDER_PREFIX)) {
     return text;
   }
-  return text.replace(FULL_PLACEHOLDER_REGEX, (match) => placeholderToSecret.get(match) ?? match);
+  const nonce =
+    expectedNonce && expectedNonce.length === NONCE_HEX_LEN
+      ? expectedNonce
+      : inferNonceFromPlaceholderMap(placeholderToSecret);
+  const re = nonce ? buildScopedPlaceholderRegex(nonce) : ANY_NONCE_OR_LEGACY_PLACEHOLDER_REGEX;
+  return text.replace(re, (match) => placeholderToSecret.get(match) ?? match);
 }
 
 function unmaskJsonValueRecursive(
   value: unknown,
   placeholderToSecret: ReadonlyMap<string, string>,
+  expectedNonce?: string,
 ): unknown {
   if (typeof value === 'string') {
-    return unmaskText(value, placeholderToSecret);
+    return unmaskText(value, placeholderToSecret, expectedNonce);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => unmaskJsonValueRecursive(item, placeholderToSecret));
+    return value.map((item) => unmaskJsonValueRecursive(item, placeholderToSecret, expectedNonce));
   }
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = unmaskJsonValueRecursive(v, placeholderToSecret);
+      out[k] = unmaskJsonValueRecursive(v, placeholderToSecret, expectedNonce);
     }
     return out;
   }
   return value;
+}
+
+function shouldSkipJsonField(
+  key: string,
+  value: unknown,
+  skipKeys: ReadonlySet<string>,
+): boolean {
+  if (!skipKeys.has(key)) {
+    return false;
+  }
+  // Media-named keys (`data`, `b64_json`, `image`, `audio`, `image_url`, `url`) are ONLY skipped
+  // when the value is genuinely a base64 data URI or (for non-URL media keys) a raw base64 media blob!
+  // NEVER skip nested objects/arrays under `data` or `postgres://` / `https://` URIs under `url`.
+  if (CONDITIONAL_MEDIA_SKIP_KEYS.has(key)) {
+    if (typeof value !== 'string') {
+      return false;
+    }
+    if (isBase64DataUri(value)) {
+      return true;
+    }
+    if (RAW_BASE64_MEDIA_KEYS.has(key) && isRawBase64MediaBlob(value)) {
+      return true;
+    }
+    return false;
+  }
+  // Non-media metadata keys (e.g., `model`) are only skipped when primitive strings
+  return typeof value === 'string';
 }
 
 function scrubJsonValueRecursive(
@@ -351,7 +513,7 @@ function scrubJsonValueRecursive(
 ): unknown {
   if (typeof value === 'string') {
     // Never mutate base64 data URIs (e.g., OCR / image payloads)
-    if (value.startsWith('data:')) {
+    if (isBase64DataUri(value)) {
       return value;
     }
     return state.scrubString(value);
@@ -362,7 +524,9 @@ function scrubJsonValueRecursive(
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = skipKeys.has(k) ? v : scrubJsonValueRecursive(v, state, skipKeys);
+      out[k] = shouldSkipJsonField(k, v, skipKeys)
+        ? v
+        : scrubJsonValueRecursive(v, state, skipKeys);
     }
     return out;
   }
@@ -388,6 +552,7 @@ export function redactUnknownJsonValue<T>(
     session: {
       active: true,
       mode,
+      nonce: state.nonce,
       secretToPlaceholder: state.secretToPlaceholder,
       placeholderToSecret: state.placeholderToSecret,
       redactedCount: state.secretToPlaceholder.size,
@@ -397,7 +562,7 @@ export function redactUnknownJsonValue<T>(
 }
 
 /**
- * Restores `__WSL_SECRET_N__` placeholders recursively inside a JSON response value
+ * Restores `__WSL_SECRET_<nonce>_<N>__` placeholders recursively inside a JSON response value
  * when the redaction session is reversible.
  */
 export function unmaskUnknownJsonValue<T>(
@@ -407,27 +572,29 @@ export function unmaskUnknownJsonValue<T>(
   if (!session || !session.active || session.mode !== 'reversible' || session.redactedCount === 0) {
     return value;
   }
-  return unmaskJsonValueRecursive(value, session.placeholderToSecret) as T;
+  return unmaskJsonValueRecursive(value, session.placeholderToSecret, session.nonce) as T;
 }
 
 function unmaskToolArgumentsString(
   rawArgs: string,
   placeholderToSecret: ReadonlyMap<string, string>,
+  expectedNonce?: string,
 ): string {
   if (!rawArgs || placeholderToSecret.size === 0 || !rawArgs.includes(PLACEHOLDER_PREFIX)) {
     return rawArgs;
   }
   try {
     const parsed = JSON.parse(rawArgs) as unknown;
-    return JSON.stringify(unmaskJsonValueRecursive(parsed, placeholderToSecret));
+    return JSON.stringify(unmaskJsonValueRecursive(parsed, placeholderToSecret, expectedNonce));
   } catch {
-    return unmaskText(rawArgs, placeholderToSecret);
+    return unmaskText(rawArgs, placeholderToSecret, expectedNonce);
   }
 }
 
 function unmaskContentPreservingJson(
   rawContent: string,
   placeholderToSecret: ReadonlyMap<string, string>,
+  expectedNonce?: string,
 ): string {
   if (!rawContent || placeholderToSecret.size === 0 || !rawContent.includes(PLACEHOLDER_PREFIX)) {
     return rawContent;
@@ -436,12 +603,12 @@ function unmaskContentPreservingJson(
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
       const parsed = JSON.parse(rawContent) as unknown;
-      return JSON.stringify(unmaskJsonValueRecursive(parsed, placeholderToSecret));
+      return JSON.stringify(unmaskJsonValueRecursive(parsed, placeholderToSecret, expectedNonce));
     } catch {
       // Fall back to plain text unmasking when content is not standalone JSON
     }
   }
-  return unmaskText(rawContent, placeholderToSecret);
+  return unmaskText(rawContent, placeholderToSecret, expectedNonce);
 }
 
 /**
@@ -462,24 +629,27 @@ export function unmaskOpenAiCompletion(
   }
 
   const map = session.placeholderToSecret;
+  const nonce = session.nonce;
   return {
     ...completion,
     choices: completion.choices.map((choice) => {
       const msg = choice.message;
       const nextContent =
-        typeof msg.content === 'string' ? unmaskContentPreservingJson(msg.content, map) : msg.content;
+        typeof msg.content === 'string'
+          ? unmaskContentPreservingJson(msg.content, map, nonce)
+          : msg.content;
       const nextReasoningContent =
         typeof msg.reasoning_content === 'string'
-          ? unmaskText(msg.reasoning_content, map)
+          ? unmaskText(msg.reasoning_content, map, nonce)
           : msg.reasoning_content;
       const nextReasoning =
-        typeof msg.reasoning === 'string' ? unmaskText(msg.reasoning, map) : msg.reasoning;
+        typeof msg.reasoning === 'string' ? unmaskText(msg.reasoning, map, nonce) : msg.reasoning;
       const nextToolCalls = msg.tool_calls
         ? msg.tool_calls.map((tc) => ({
             ...tc,
             function: {
               ...tc.function,
-              arguments: unmaskToolArgumentsString(tc.function.arguments, map),
+              arguments: unmaskToolArgumentsString(tc.function.arguments, map, nonce),
             },
           }))
         : undefined;
@@ -487,7 +657,7 @@ export function unmaskOpenAiCompletion(
         msg.function_call && typeof msg.function_call.arguments === 'string'
           ? {
               ...msg.function_call,
-              arguments: unmaskToolArgumentsString(msg.function_call.arguments, map),
+              arguments: unmaskToolArgumentsString(msg.function_call.arguments, map, nonce),
             }
           : msg.function_call;
 
@@ -508,18 +678,36 @@ export function unmaskOpenAiCompletion(
 
 /**
  * Computes how many trailing characters of `text` could be the start of an incomplete
- * `__WSL_SECRET_<digits>__` placeholder split across chunk boundaries.
+ * `__WSL_SECRET_<nonce>_<digits>__` placeholder split across chunk boundaries.
  */
-export function findPartialPlaceholderTailLength(text: string): number {
+export function findPartialPlaceholderTailLength(text: string, expectedNonce?: string): number {
   if (!text) return 0;
   const startMin = Math.max(0, text.length - MAX_PARTIAL_TAIL_LEN);
+  if (expectedNonce && expectedNonce.length === NONCE_HEX_LEN) {
+    const scopedPrefix = `${PLACEHOLDER_PREFIX}${expectedNonce}_`;
+    for (let i = startMin; i < text.length; i++) {
+      const tail = text.slice(i);
+      if (tail.length <= scopedPrefix.length) {
+        if (scopedPrefix.startsWith(tail)) {
+          return tail.length;
+        }
+      } else if (tail.startsWith(scopedPrefix)) {
+        const afterPrefix = tail.slice(scopedPrefix.length);
+        if (/^\d*_?$/.test(afterPrefix)) {
+          return tail.length;
+        }
+      }
+    }
+    return 0;
+  }
+
   for (let i = startMin; i < text.length; i++) {
     const tail = text.slice(i);
     if (tail.length < PLACEHOLDER_PREFIX.length) {
       if (PLACEHOLDER_PREFIX.startsWith(tail)) {
         return tail.length;
       }
-    } else if (PARTIAL_PLACEHOLDER_REGEX.test(tail)) {
+    } else if (GENERIC_PARTIAL_PLACEHOLDER_REGEX.test(tail)) {
       return tail.length;
     }
   }
@@ -527,25 +715,34 @@ export function findPartialPlaceholderTailLength(text: string): number {
 }
 
 /**
- * Incremental streaming lookahead buffer that holds back partial `__WSL_SECRET_` prefixes
+ * Incremental streaming lookahead buffer that holds back partial `__WSL_SECRET_<nonce>_` prefixes
  * across arbitrary chunk boundaries and un-masks complete placeholders in-flight.
  */
 export class StreamingSecretUnmasker {
   private pending = '';
   private readonly placeholderToSecret: ReadonlyMap<string, string>;
   private readonly jsonEscapeReplacement: boolean;
+  private readonly expectedNonce: string | undefined;
+  private readonly fullPlaceholderRegex: RegExp;
 
   constructor(
     placeholderToSecret: ReadonlyMap<string, string>,
-    options: { readonly jsonEscapeReplacement?: boolean } = {},
+    options: { readonly jsonEscapeReplacement?: boolean; readonly expectedNonce?: string } = {},
   ) {
     this.placeholderToSecret = placeholderToSecret;
     this.jsonEscapeReplacement = options.jsonEscapeReplacement === true;
+    this.expectedNonce =
+      options.expectedNonce && options.expectedNonce.length === NONCE_HEX_LEN
+        ? options.expectedNonce
+        : inferNonceFromPlaceholderMap(placeholderToSecret);
+    this.fullPlaceholderRegex = this.expectedNonce
+      ? buildScopedPlaceholderRegex(this.expectedNonce)
+      : ANY_NONCE_OR_LEGACY_PLACEHOLDER_REGEX;
   }
 
   private replaceComplete(text: string): string {
     if (!text.includes(PLACEHOLDER_PREFIX)) return text;
-    return text.replace(FULL_PLACEHOLDER_REGEX, (match) => {
+    return text.replace(this.fullPlaceholderRegex, (match) => {
       const secret = this.placeholderToSecret.get(match);
       if (secret === undefined) return match;
       return this.jsonEscapeReplacement ? JSON.stringify(secret).slice(1, -1) : secret;
@@ -555,7 +752,7 @@ export class StreamingSecretUnmasker {
   push(chunk: string): string {
     if (!chunk) return '';
     const combined = this.replaceComplete(this.pending + chunk);
-    const holdLen = findPartialPlaceholderTailLength(combined);
+    const holdLen = findPartialPlaceholderTailLength(combined, this.expectedNonce);
     if (holdLen > 0) {
       this.pending = combined.slice(combined.length - holdLen);
       return combined.slice(0, combined.length - holdLen);
@@ -594,7 +791,9 @@ export function createUnmaskingTextStream(
 
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
-  const unmasker = new StreamingSecretUnmasker(session.placeholderToSecret);
+  const unmasker = new StreamingSecretUnmasker(session.placeholderToSecret, {
+    expectedNonce: session.nonce,
+  });
 
   const transform = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
@@ -637,6 +836,7 @@ export function createUnmaskingOpenAiSseStream(
   }
 
   const map = session.placeholderToSecret;
+  const sessionNonce = session.nonce;
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
 
@@ -654,10 +854,13 @@ export function createUnmaskingOpenAiSseStream(
     let state = choiceStates.get(choiceIdx);
     if (!state) {
       state = {
-        content: new StreamingSecretUnmasker(map),
-        reasoningContent: new StreamingSecretUnmasker(map),
-        reasoning: new StreamingSecretUnmasker(map),
-        legacyFnArgs: new StreamingSecretUnmasker(map, { jsonEscapeReplacement: true }),
+        content: new StreamingSecretUnmasker(map, { expectedNonce: sessionNonce }),
+        reasoningContent: new StreamingSecretUnmasker(map, { expectedNonce: sessionNonce }),
+        reasoning: new StreamingSecretUnmasker(map, { expectedNonce: sessionNonce }),
+        legacyFnArgs: new StreamingSecretUnmasker(map, {
+          jsonEscapeReplacement: true,
+          expectedNonce: sessionNonce,
+        }),
         toolArgs: new Map<number, StreamingSecretUnmasker>(),
       };
       choiceStates.set(choiceIdx, state);
@@ -678,7 +881,10 @@ export function createUnmaskingOpenAiSseStream(
   ): StreamingSecretUnmasker {
     let u = state.toolArgs.get(index);
     if (!u) {
-      u = new StreamingSecretUnmasker(map, { jsonEscapeReplacement: true });
+      u = new StreamingSecretUnmasker(map, {
+        jsonEscapeReplacement: true,
+        expectedNonce: sessionNonce,
+      });
       state.toolArgs.set(index, u);
     }
     return u;

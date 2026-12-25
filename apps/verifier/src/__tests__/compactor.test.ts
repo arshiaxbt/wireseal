@@ -1169,7 +1169,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
 
     expect(summary.receiptsCompacted).toBe(11);
     expect(summary.treeSize).toBe(11);
-    expect(summary.modelsPublished).toBe(46);
+    expect(summary.modelsPublished).toBe(48);
     expect(summary.kvWrites).toBe(2);
     expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
     expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBe(1);

@@ -28,6 +28,7 @@ import {
 } from '../lib/edge-cache.js';
 import {
   acquireQuotaLease,
+  buildRateLimitHeadersFromInfo,
   DEFAULT_LEASE_TTL_MS,
   recordUserCompletedCall,
   releaseQuotaAndRecordCall,
@@ -69,9 +70,11 @@ import {
 import {
   createSafeEgressOpenAiSseStream,
   extractDeclaredToolNamesFromOpenAi,
+  extractDeclaredToolSchemasFromOpenAi,
   inspectOpenAiCompletionToolCalls,
 } from '../lib/tool-safety.js';
 import {
+  ClientAbortedError,
   extractCachedReadTokens,
   SecurityPolicyError,
   UpstreamHttpError,
@@ -84,6 +87,7 @@ import {
 } from '../lib/upstreams/index.js';
 import {
   applyLiveWebSearchGrounding,
+  encodeWebCitationsHeader,
   isOnlineAllowedWithZdr,
   isOnlineEnabled,
   type WebSearchGroundingOutcome,
@@ -182,7 +186,7 @@ const ResponsesToolSchema = z.union([
 
 const OpenAiResponsesRequestSchema = z
   .object({
-    model: z.string().min(1),
+    model: z.string().min(1).max(512),
     input: z.union([z.string(), z.array(ResponsesInputItemSchema).min(1)]),
     instructions: z.string().nullable().optional(),
     previous_response_id: z.string().nullable().optional(),
@@ -587,7 +591,7 @@ function openAiCompletionToResponsesPayload(
   servedModelId: string,
   responseId: string,
 ): Record<string, unknown> {
-  const choice = completion.choices[0];
+  const choice = completion.choices?.find((c, i) => (c.index ?? i) === 0);
   const message = choice?.message;
   const output: Array<Record<string, unknown>> = [];
 
@@ -607,8 +611,27 @@ function openAiCompletionToResponsesPayload(
     });
   }
 
+  const normalizedToolCalls =
+    Array.isArray(message?.tool_calls) && message.tool_calls.length > 0
+      ? message.tool_calls
+      : message?.function_call && typeof message.function_call.name === 'string'
+        ? [
+            {
+              id: `call_${responseId.slice(5)}_0`,
+              type: 'function' as const,
+              function: {
+                name: message.function_call.name,
+                arguments:
+                  typeof message.function_call.arguments === 'string'
+                    ? message.function_call.arguments
+                    : '{}',
+              },
+            },
+          ]
+        : [];
+
   const outputText = typeof message?.content === 'string' ? message.content : '';
-  if (outputText.length > 0 || !message?.tool_calls?.length) {
+  if (outputText.length > 0 || normalizedToolCalls.length === 0) {
     output.push({
       id: `msg_${responseId.slice(5)}`,
       type: 'message',
@@ -624,7 +647,7 @@ function openAiCompletionToResponsesPayload(
     });
   }
 
-  for (const tc of message?.tool_calls ?? []) {
+  for (const tc of normalizedToolCalls) {
     output.push({
       id: `fc_${tc.id}`,
       type: 'function_call',
@@ -668,11 +691,16 @@ interface OpenAiDeltaChunk {
     readonly receipt_id?: string;
   };
   readonly choices?: ReadonlyArray<{
+    readonly index?: number;
     readonly delta?: {
       readonly content?: string | null;
       readonly reasoning_content?: string | null;
       readonly reasoning?: string | null;
       readonly reasoning_details?: unknown;
+      readonly function_call?: {
+        readonly name?: string;
+        readonly arguments?: string;
+      };
       readonly tool_calls?: ReadonlyArray<{
         readonly index?: number;
         readonly id?: string;
@@ -1013,7 +1041,7 @@ function createOpenAiToResponsesSseStream(
     }
 
     ensureCreated(controller);
-    const choice = chunk.choices?.[0];
+    const choice = chunk.choices?.find((c, i) => (c.index ?? i) === 0);
     if (choice?.finish_reason) {
       lastFinishReason = choice.finish_reason;
     }
@@ -1048,9 +1076,28 @@ function createOpenAiToResponsesSseStream(
       });
     }
 
-    if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) {
+    const effectiveDeltaToolCalls =
+      Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0
+        ? delta.tool_calls
+        : delta.function_call
+          ? [
+              {
+                index: 0,
+                function: {
+                  ...(typeof delta.function_call.name === 'string'
+                    ? { name: delta.function_call.name }
+                    : {}),
+                  ...(typeof delta.function_call.arguments === 'string'
+                    ? { arguments: delta.function_call.arguments }
+                    : {}),
+                },
+              },
+            ]
+          : undefined;
+
+    if (effectiveDeltaToolCalls && effectiveDeltaToolCalls.length > 0) {
       closeReasoningItemIfOpen(controller);
-      for (const tc of delta.tool_calls) {
+      for (const tc of effectiveDeltaToolCalls) {
         const idx = tc.index ?? 0;
         let existing = toolCalls.get(idx);
         if (!existing) {
@@ -1242,6 +1289,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     ? { ...baseNormalizedRequest, kado_web_search: kadoWebSearch }
     : baseNormalizedRequest;
   const declaredTools = extractDeclaredToolNamesFromOpenAi(normalizedRequest.tools);
+  const declaredToolSchemas = extractDeclaredToolSchemasFromOpenAi(normalizedRequest.tools);
   const allowFallback =
     c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
   const neverStop = isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
@@ -1334,6 +1382,9 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       canonicalModel: parsedSlug.baseModelId,
       providerPrefs,
       scopeKey: buildPrincipalCacheScopeKey(auth.principal),
+      ...(auth.principal.statelessProviderKey
+        ? { statelessProviderKey: auth.principal.statelessProviderKey }
+        : {}),
       normalizedBody: {
         ...normalizedRequest,
         model: parsedSlug.baseModelId,
@@ -1386,6 +1437,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           hitQuota.reason,
           `Quota exceeded (${hitQuota.reason}). Retry after ${hitQuota.retryAfterSeconds}s.`,
           hitQuota.retryAfterSeconds,
+          buildRateLimitHeadersFromInfo(hitQuota.rateLimit),
         );
       }
 
@@ -1457,6 +1509,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         zdrEnforced: false,
         toolCallSafety: cachedToolSafety,
         cacheStatus: 'HIT',
+        rateLimit: hitQuota.rateLimit,
         ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
         ...(compactionStats
           ? {
@@ -1524,6 +1577,9 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     normalizedRequest = grounded.request;
     webSearchOutcome = grounded.outcome;
   }
+  const webCitationsHeader = webSearchOutcome?.active
+    ? encodeWebCitationsHeader(webSearchOutcome.sources)
+    : undefined;
 
   const sessionKey = await computeSessionAffinityKey({
     userId: auth.principal.userId,
@@ -1587,7 +1643,14 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
               : err.status === 429
                 ? 'rate_limit_error'
                 : 'service_unavailable_error';
-      return responsesError(err.status, errType, err.code, err.message, err.retryAfterSeconds);
+      return responsesError(
+        err.status,
+        errType,
+        err.code,
+        err.message,
+        err.retryAfterSeconds,
+        err.rateLimit ? buildRateLimitHeadersFromInfo(err.rateLimit) : undefined,
+      );
     }
     throw err;
   }
@@ -1615,6 +1678,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       nowMs: runtime.now(),
       userId: auth.principal.userId,
       sessionKey,
+      signal: c.req.raw.signal,
       sleepImpl: runtime.sleepImpl,
       onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
     });
@@ -1628,6 +1692,9 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       }),
     );
 
+    if (err instanceof ClientAbortedError) {
+      return new Response(null, { status: 499 });
+    }
     if (err instanceof SecurityPolicyError) {
       return responsesError(403, 'security_policy_error', err.code, err.message);
     }
@@ -1656,6 +1723,9 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   if (!routed.upstream.stream) {
     let structuredOutputStatus: StructuredOutputHeaderStatus | null = null;
     let processedCompletion = routed.upstream.completion;
+    let finalUpstreamModelReturned = routed.upstream.upstreamModelReturned;
+    let finalUpstreamRequestId = routed.upstream.upstreamRequestId;
+    let finalSilentSwapDetected = routed.upstream.silentSwapDetected;
     if (preferNativeJsonSchema) {
       const enforced = await enforceStructuredOutput({
         completion: processedCompletion,
@@ -1667,9 +1737,16 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         fetchImpl: runtime.fetchImpl,
         nowMs: runtime.now(),
         userId: auth.principal.userId,
+        signal: c.req.raw.signal,
+        upstreamModelReturned: finalUpstreamModelReturned,
+        upstreamRequestId: finalUpstreamRequestId,
+        silentSwapDetected: finalSilentSwapDetected,
       });
       processedCompletion = enforced.completion;
       structuredOutputStatus = enforced.status;
+      finalUpstreamModelReturned = enforced.upstreamModelReturned;
+      finalUpstreamRequestId = enforced.upstreamRequestId;
+      finalSilentSwapDetected = enforced.silentSwapDetected;
     }
 
     processedCompletion = unmaskOpenAiCompletion(processedCompletion, redactSession);
@@ -1677,6 +1754,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     const toolInspection = inspectOpenAiCompletionToolCalls(
       processedCompletion,
       declaredTools,
+      declaredToolSchemas,
     );
     const responsesObj = openAiCompletionToResponsesPayload(
       processedCompletion,
@@ -1702,7 +1780,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         modelRequested: routed.requestedModelId,
         modelServed: routed.servedModelId,
         upstreamProvider: routed.candidate.route.provider,
-        upstreamRequestId: routed.upstream.upstreamRequestId,
+        upstreamRequestId: finalUpstreamRequestId,
         proofTier: routed.candidate.proofTier,
         quotaSource: routed.candidate.quotaSource,
         stream: false,
@@ -1715,8 +1793,8 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         issuedAtIso: new Date(runtime.now()).toISOString(),
         upstreamOrigin: routed.upstream.upstreamOrigin,
         upstreamModelRequested: routed.upstream.upstreamModelRequested,
-        upstreamModelReturned: routed.upstream.upstreamModelReturned,
-        silentSwapDetected: routed.upstream.silentSwapDetected,
+        upstreamModelReturned: finalUpstreamModelReturned,
+        silentSwapDetected: finalSilentSwapDetected,
         toolCallSafety: toolInspection.status,
         zdrEnforced: plan.zdrOnly,
         privacyPolicy: routed.candidate.route.privacyPolicy,
@@ -1755,7 +1833,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     const isIncident =
       isBlockedToolCall ||
       toolInspection.status === 'malformed-json' ||
-      routed.upstream.silentSwapDetected;
+      finalSilentSwapDetected;
 
     const wiresealHeaders = buildWiresealHeaders({
       receiptId: signedReceipt.receiptId,
@@ -1772,7 +1850,8 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       attemptedProviders: routed.attemptedProviders,
       zdrEnforced: plan.zdrOnly,
       toolCallSafety: toolInspection.status,
-      silentSwapDetected: routed.upstream.silentSwapDetected,
+      silentSwapDetected: finalSilentSwapDetected,
+      rateLimit: lease.rateLimit,
       ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
       ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
       ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
@@ -1787,7 +1866,11 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           }
         : {}),
       ...(webSearchOutcome?.active
-        ? { webSearchActive: true, webSearchSources: webSearchOutcome.sources.length }
+        ? {
+            webSearchActive: true,
+            webSearchSources: webSearchOutcome.sources.length,
+            ...(webCitationsHeader ? { webSearchCitations: webCitationsHeader } : {}),
+          }
         : {}),
       ...(structuredOutputStatus ? { structuredOutput: structuredOutputStatus } : {}),
       receiptPersisted: Boolean((shouldPersist || isIncident) && receiptStore),
@@ -1926,6 +2009,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   const safeEgress = createSafeEgressOpenAiSseStream({
     source: upstreamStream.body,
     declaredTools,
+    declaredToolSchemas,
     receiptId,
     upstreamModelRequested: upstreamStream.upstreamModelRequested,
     canonicalModelId: routed.servedModelId,
@@ -2004,6 +2088,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     attemptedProviders: routed.attemptedProviders,
     zdrEnforced: plan.zdrOnly,
     toolCallSafety: 'streaming',
+    rateLimit: lease.rateLimit,
     ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
     ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
     ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
@@ -2017,7 +2102,11 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         }
       : {}),
     ...(webSearchOutcome?.active
-      ? { webSearchActive: true, webSearchSources: webSearchOutcome.sources.length }
+      ? {
+          webSearchActive: true,
+          webSearchSources: webSearchOutcome.sources.length,
+          ...(webCitationsHeader ? { webSearchCitations: webCitationsHeader } : {}),
+        }
       : {}),
   });
 

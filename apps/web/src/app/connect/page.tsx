@@ -10,8 +10,8 @@ import { ServerDirectoryProvider } from '@/components/server-directory-provider'
 
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 
-const CONNECT_TITLE = 'Connect Guide — SDKs, Claude Code & MCP';
-const CONNECT_DESCRIPTION = `Drop-in Wireseal setup for OpenAI & Anthropic SDKs, Claude Code, Cursor, Cline, OpenWebUI, n8n, MCP & cURL across ${TOTAL_MODELS} verified free AI models.`;
+const CONNECT_TITLE = 'Wireseal MCP Server, SDK & CLI Connect Guide';
+const CONNECT_DESCRIPTION = `Drop-in Wireseal MCP server, TypeScript/Python SDK, CLI, Claude Code, Cursor, Cline, and OpenAI/Anthropic setup across ${TOTAL_MODELS} verified free AI models.`;
 
 const BREADCRUMB_JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',

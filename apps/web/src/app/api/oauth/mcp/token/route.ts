@@ -101,6 +101,9 @@ async function parseTokenRequestBody(request: Request): Promise<ExchangeMcpToken
         client_id: readStringField(rec, 'client_id'),
         code_verifier: readStringField(rec, 'code_verifier'),
         resource: readStringField(rec, 'resource'),
+        refresh_token: readStringField(rec, 'refresh_token'),
+        claim_token: readStringField(rec, 'claim_token'),
+        subject_token: readStringField(rec, 'subject_token'),
       };
     } catch {
       return null;
@@ -114,6 +117,9 @@ async function parseTokenRequestBody(request: Request): Promise<ExchangeMcpToken
       client_id: params.get('client_id'),
       code_verifier: params.get('code_verifier'),
       resource: params.get('resource'),
+      refresh_token: params.get('refresh_token'),
+      claim_token: params.get('claim_token'),
+      subject_token: params.get('subject_token'),
     };
   }
 

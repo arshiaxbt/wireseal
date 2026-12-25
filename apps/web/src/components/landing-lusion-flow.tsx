@@ -381,7 +381,13 @@ export function LandingLusionFlow() {
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
-    let disposed = false;
+    let cancelledBeforeInit = false;
+    let teardownEngine: (() => void) | null = null;
+    let deferTimer: number | null = null;
+
+    const initEngine = () => {
+      if (cancelledBeforeInit) return;
+      let disposed = false;
     const rand = mulberry32(20261222);
 
     const sprites = {
@@ -1583,7 +1589,7 @@ export function LandingLusionFlow() {
       startLoop();
     }
 
-    return () => {
+    teardownEngine = () => {
       disposed = true;
       themeSyncRef.current = null;
       canvasObserver?.disconnect();
@@ -1608,6 +1614,23 @@ export function LandingLusionFlow() {
       window.removeEventListener('pointerleave', onPointerLeave);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       motionMq.removeEventListener('change', onMotionChange);
+    };
+    };
+
+    // On narrow mobile viewports (where the canvas sits subtly at 24% opacity), yield 1 task
+    // after React hydration so initial mobile Total Blocking Time stays near 0ms.
+    if (window.innerWidth <= 640) {
+      deferTimer = window.setTimeout(initEngine, 80);
+    } else {
+      initEngine();
+    }
+
+    return () => {
+      cancelledBeforeInit = true;
+      if (deferTimer !== null) {
+        window.clearTimeout(deferTimer);
+      }
+      teardownEngine?.();
     };
   }, []);
 

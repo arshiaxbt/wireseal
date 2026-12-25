@@ -373,9 +373,9 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
       },
     },
     {
-      name: 'generate_integration_snippet',
+      name: 'get_integration_snippet',
       description:
-        'Generate a ready-to-paste OpenCode, Cline, Claude Code, curl, or Python configuration snippet for a Wireseal model ID and optional routing modifiers (:zdr, :redact, :never-stop).',
+        'Retrieve a ready-to-paste OpenCode, Cline, Claude Code, curl, or Python configuration snippet for a Wireseal model ID and optional routing modifiers (:zdr, :redact, :never-stop).',
       annotations: { readOnlyHint: true, idempotentHint: true },
       inputSchema: {
         type: 'object',
@@ -491,6 +491,143 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
           snippet,
           keysUrl: 'https://wireseal.dev/keys',
         };
+      },
+    },
+    {
+      name: 'create_sandbox_completion',
+      description:
+        'Start a zero-spend deterministic sandbox completion request against POST /v1/sandbox/chat/completions to test OpenAI compatibility, :zdr/:redact modifiers, and Ed25519 receipt headers without touching production credentials or quotas.',
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          prompt: {
+            type: 'string',
+            description: 'Test prompt message to send to the zero-spend Wireseal sandbox.',
+          },
+          model_id: {
+            type: 'string',
+            description: 'Target sandbox model ID or modifier slug (defaults to wireseal/sandbox-echo:zdr).',
+          },
+          redact: {
+            type: 'boolean',
+            description: 'When true, enable reversible :redact secret scrubbing inside the sandbox request.',
+          },
+        },
+        required: ['prompt'],
+      },
+      execute: async (input) => {
+        const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
+        if (!prompt) {
+          return { ok: false, error: 'prompt is required.' };
+        }
+        const baseModel =
+          typeof input.model_id === 'string' && input.model_id.trim()
+            ? input.model_id.trim()
+            : 'wireseal/sandbox-echo:zdr';
+        const effectiveModel =
+          input.redact === true && !baseModel.includes(':redact')
+            ? `${baseModel}:redact`
+            : baseModel;
+        const res = await fetch(`${baseApi}/v1/sandbox/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer wsl_test_sandbox',
+          },
+          body: JSON.stringify({
+            model: effectiveModel,
+            messages: [{ role: 'user', content: prompt }],
+          }),
+        });
+        const data = (await res.json()) as Record<string, unknown>;
+        return {
+          ok: res.ok,
+          status: res.status,
+          sandbox: res.headers.get('X-Wireseal-Sandbox') === 'true',
+          receiptId: res.headers.get('X-Wireseal-Receipt-Id'),
+          signature: res.headers.get('X-Wireseal-Signature'),
+          modelServed: res.headers.get('X-Wireseal-Model-Served'),
+          redactedCount: Number(res.headers.get('X-Wireseal-Redacted-Count') ?? '0') || 0,
+          response: data,
+        };
+      },
+    },
+    {
+      name: 'update_routing_preferences',
+      description:
+        'Update local Wireseal browser workspace routing preferences (default model, fail-closed :zdr enforcement, pre-egress :redact scrubbing, and :never-stop failover) saved in browser storage.',
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          default_model: {
+            type: 'string',
+            description: 'Preferred default canonical Wireseal model ID or semantic alias.',
+          },
+          zdr_only: {
+            type: 'boolean',
+            description: 'Whether to enable fail-closed Zero Data Retention (:zdr) by default.',
+          },
+          redact: {
+            type: 'boolean',
+            description: 'Whether to enable pre-egress secret and PII scrubbing (:redact) by default.',
+          },
+          never_stop: {
+            type: 'boolean',
+            description: 'Whether to enable cross-provider :never-stop failover by default.',
+          },
+        },
+      },
+      execute: async (input) => {
+        const storageKey = 'wireseal-routing-prefs';
+        let current: Record<string, unknown> = {
+          default_model: 'wireseal/never-stop',
+          zdr_only: false,
+          redact: false,
+          never_stop: true,
+        };
+        try {
+          const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(storageKey) : null;
+          if (raw) {
+            const parsed = JSON.parse(raw) as Record<string, unknown>;
+            if (parsed && typeof parsed === 'object') {
+              current = { ...current, ...parsed };
+            }
+          }
+        } catch {
+          // Ignore malformed local preference storage
+        }
+        const updated = {
+          default_model:
+            typeof input.default_model === 'string' && input.default_model.trim()
+              ? input.default_model.trim()
+              : String(current.default_model ?? 'wireseal/never-stop'),
+          zdr_only:
+            typeof input.zdr_only === 'boolean' ? input.zdr_only : Boolean(current.zdr_only),
+          redact: typeof input.redact === 'boolean' ? input.redact : Boolean(current.redact),
+          never_stop:
+            typeof input.never_stop === 'boolean' ? input.never_stop : Boolean(current.never_stop),
+          updatedAt: new Date().toISOString(),
+        };
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(storageKey, JSON.stringify(updated));
+          }
+        } catch {
+          // Ignore storage quota errors in restricted sandboxes
+        }
+        return { ok: true, preferences: updated };
       },
     },
   ];

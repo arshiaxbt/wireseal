@@ -630,8 +630,70 @@ function sanitizeInboundRequest(request, url, overrideUrl) {
     : new Request(request, { headers: cleanHeaders });
 }
 
-const FULL_HTML_CSP =
-  "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://www.clarity.ms https://scripts.clarity.ms; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://api.wireseal.dev https://challenges.cloudflare.com https://*.clarity.ms https://c.bing.com; frame-src 'self' https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+function generateCspNonce() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+function buildStrictHtmlCsp(nonce) {
+  return (
+    "default-src 'none'; " +
+    "script-src 'self' 'nonce-" + nonce + "' 'strict-dynamic' https://challenges.cloudflare.com https://www.clarity.ms https://scripts.clarity.ms; " +
+    "style-src 'self' 'unsafe-inline'; " +
+    "img-src 'self' data: blob: https:; " +
+    "font-src 'self' data:; " +
+    "connect-src 'self' https://api.wireseal.dev https://challenges.cloudflare.com https://*.clarity.ms https://c.bing.com; " +
+    "frame-src 'self' https://challenges.cloudflare.com; " +
+    "manifest-src 'self'; " +
+    "worker-src 'self' blob:; " +
+    "frame-ancestors 'none'; " +
+    "base-uri 'self'; " +
+    "form-action 'self'; " +
+    "object-src 'none'"
+  );
+}
+
+function applyNonceCspToHtmlResponse(response, headers) {
+  const ct = (headers.get("content-type") || "").toLowerCase();
+  if (!ct.includes("text/html")) {
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  }
+  const nonce = generateCspNonce();
+  headers.set("Content-Security-Policy", buildStrictHtmlCsp(nonce));
+  headers.delete("content-length");
+  const baseResponse = new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+  if (typeof HTMLRewriter !== "function") {
+    return baseResponse;
+  }
+  return new HTMLRewriter()
+    .on("script", {
+      element(el) {
+        const typeAttr = (el.getAttribute("type") || "").trim().toLowerCase();
+        if (
+          !typeAttr ||
+          typeAttr === "module" ||
+          typeAttr === "text/javascript" ||
+          typeAttr === "application/javascript"
+        ) {
+          el.setAttribute("nonce", nonce);
+        }
+      },
+    })
+    .transform(baseResponse);
+}
 
 function maybeFastHeadResponse(request, url, env) {
   if (request.method !== "HEAD") return null;
@@ -653,7 +715,7 @@ function maybeFastHeadResponse(request, url, env) {
       privateHeadHeaders.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
       privateHeadHeaders.set("Cross-Origin-Opener-Policy", "same-origin");
       privateHeadHeaders.set("Cross-Origin-Resource-Policy", "same-site");
-      privateHeadHeaders.set("Content-Security-Policy", FULL_HTML_CSP);
+      privateHeadHeaders.set("Content-Security-Policy", buildStrictHtmlCsp(generateCspNonce()));
     }
     enforceStagingRobotsHeader(privateHeadHeaders, url, env);
     return new Response(null, {
@@ -721,7 +783,7 @@ function maybeFastHeadResponse(request, url, env) {
       "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
       "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Resource-Policy": "same-site",
-      "Content-Security-Policy": FULL_HTML_CSP,
+      "Content-Security-Policy": buildStrictHtmlCsp(generateCspNonce()),
       "Vary": "Accept, User-Agent",
       "X-Wireseal-Edge-Cache": "HEAD-FAST",
     };
@@ -820,11 +882,7 @@ export default {
       ensureHtmlAgentAndSecurityHeaders(patchedHeaders, url.pathname);
       enforcePrivateResponseHeaders(patchedHeaders, url.pathname);
       enforceStagingRobotsHeader(patchedHeaders, url, env);
-      return new Response(uncachedResp.body, {
-        status: uncachedResp.status,
-        statusText: uncachedResp.statusText,
-        headers: patchedHeaders,
-      });
+      return applyNonceCspToHtmlResponse(uncachedResp, patchedHeaders);
     }
 
     const acceptHeader = safeRequest.headers.get("accept");
@@ -875,15 +933,14 @@ export default {
             "Referrer-Policy": "strict-origin-when-cross-origin",
             "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
             "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
-            "Content-Security-Policy": FULL_HTML_CSP,
             "X-Wireseal-Edge-Cache": "STATIC-ASSET",
           });
           ensureHtmlAgentAndSecurityHeaders(staticHeaders, url.pathname);
           enforceStagingRobotsHeader(staticHeaders, url, env);
-          return new Response(assetResp.body, {
-            status: 200,
-            headers: staticHeaders,
-          });
+          return applyNonceCspToHtmlResponse(
+            new Response(assetResp.body, { status: 200 }),
+            staticHeaders,
+          );
         }
         await assetResp.body?.cancel();
       } catch {
@@ -904,11 +961,7 @@ export default {
           ensureHtmlAgentAndSecurityHeaders(headers, url.pathname);
         }
         headers.set("X-Wireseal-Edge-Cache", "HIT");
-        return new Response(hit.body, {
-          status: hit.status,
-          statusText: hit.statusText,
-          headers,
-        });
+        return applyNonceCspToHtmlResponse(hit, headers);
       }
     } catch {
       // Cache lookup error is non-fatal; render directly
@@ -964,11 +1017,13 @@ export default {
     }
     headers.delete("content-length");
     headers.set("X-Wireseal-Edge-Cache", "MISS");
-    return new Response(bodyBuf, {
-      status: resp.status,
-      statusText: resp.statusText,
+    return applyNonceCspToHtmlResponse(
+      new Response(bodyBuf, {
+        status: resp.status,
+        statusText: resp.statusText,
+      }),
       headers,
-    });
+    );
   },
 };
 `;

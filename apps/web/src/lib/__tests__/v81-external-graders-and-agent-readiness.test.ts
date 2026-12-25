@@ -989,11 +989,24 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
         'compare_providers',
         'verify_receipt',
         'calculate_free_quota',
-        'generate_integration_snippet',
+        'get_integration_snippet',
+        'create_sandbox_completion',
+        'update_routing_preferences',
       ]);
 
+      const readOnlyNames = new Set([
+        'search_free_models',
+        'get_model_details',
+        'compare_providers',
+        'verify_receipt',
+        'calculate_free_quota',
+        'get_integration_snippet',
+      ]);
       for (const tool of registeredTools) {
-        expect(tool.annotations?.readOnlyHint, `${tool.name} missing readOnlyHint`).toBe(true);
+        expect(
+          tool.annotations?.readOnlyHint,
+          `${tool.name} readOnlyHint mismatch`,
+        ).toBe(readOnlyNames.has(tool.name));
         const props = tool.inputSchema.properties ?? {};
         expect(Object.keys(props).length).toBeGreaterThan(0);
         for (const [propName, propDef] of Object.entries(props)) {
@@ -1012,7 +1025,7 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
       expect(metaRouterDetails.model.id).toBe('wireseal/never-stop');
       expect(metaRouterDetails.model.zdrSupported).toBe(true);
 
-      const snippetTool = registeredTools.find((t) => t.name === 'generate_integration_snippet')!;
+      const snippetTool = registeredTools.find((t) => t.name === 'get_integration_snippet')!;
       expect(snippetTool.annotations).toEqual({ readOnlyHint: true, idempotentHint: true });
       const opencodeSnippet = (await snippetTool.execute({
         client: 'opencode',

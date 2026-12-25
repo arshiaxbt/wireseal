@@ -16,6 +16,7 @@ export async function GET() {
     `- [OpenAI Responses API](${apiBase}/v1/responses): Drop-in Codex CLI & Responses SDK endpoint.`,
     `- [Anthropic Messages API](${apiBase}/v1/messages): Drop-in Claude Code & Anthropic SDK compatibility (\`x-api-key: wsl_live_...\`).`,
     `- [Calibrated Decisions API](${apiBase}/v1/decisions): Structured System One calibrated decision endpoint.`,
+    `- [Zero-Spend Sandbox API](${apiBase}/v1/sandbox): Zero-auth deterministic sandbox (\`/v1/sandbox/chat/completions\`, \`/messages\`, \`/responses\`) with real Ed25519 receipts and optional \`Bearer wsl_test_sandbox\`.`,
     `- [Streamable HTTP Product MCP](${apiBase}/mcp): JSON-RPC 2.0 MCP server with OAuth 2.1 + S256 PKCE & Bearer auth.`,
     `- [Zero-Auth Documentation MCP](${apiBase}/docs/mcp): Read-only MCP server for searching Wireseal guides, providers, and models.`,
     '',

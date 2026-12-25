@@ -73,8 +73,14 @@ export interface McpAuthorizationServerMetadata {
   readonly authorization_endpoint: string;
   readonly token_endpoint: string;
   readonly registration_endpoint: string;
+  readonly revocation_endpoint: string;
+  readonly revocation_endpoint_auth_methods_supported: readonly ['none'];
   readonly response_types_supported: readonly ['code'];
-  readonly grant_types_supported: readonly ['authorization_code'];
+  readonly grant_types_supported: readonly [
+    'authorization_code',
+    'refresh_token',
+    'urn:workos:agent-auth:grant-type:claim',
+  ];
   readonly code_challenge_methods_supported: readonly ['S256'];
   readonly token_endpoint_auth_methods_supported: readonly ['none'];
   readonly scopes_supported: readonly McpOAuthScope[];
@@ -257,8 +263,14 @@ export function buildAuthorizationServerMetadata(
     authorization_endpoint: `${origin}/oauth/authorize`,
     token_endpoint: `${origin}/api/oauth/mcp/token`,
     registration_endpoint: `${origin}/api/oauth/mcp/register`,
+    revocation_endpoint: `${origin}/api/oauth/mcp/revoke`,
+    revocation_endpoint_auth_methods_supported: ['none'],
     response_types_supported: ['code'],
-    grant_types_supported: ['authorization_code'],
+    grant_types_supported: [
+      'authorization_code',
+      'refresh_token',
+      'urn:workos:agent-auth:grant-type:claim',
+    ],
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
     scopes_supported: [...MCP_OAUTH_SCOPES],
@@ -1579,6 +1591,9 @@ export interface ExchangeMcpTokenInput {
   readonly client_id?: string | null;
   readonly code_verifier?: string | null;
   readonly resource?: string | null;
+  readonly refresh_token?: string | null;
+  readonly claim_token?: string | null;
+  readonly subject_token?: string | null;
 }
 
 export type ExchangeMcpTokenResult =
@@ -1603,12 +1618,48 @@ export async function exchangeMcpAuthorizationCode(
   },
 ): Promise<ExchangeMcpTokenResult> {
   const grantType = input.grant_type?.trim() ?? '';
+  if (grantType === 'refresh_token') {
+    const refreshToken = input.refresh_token?.trim() ?? '';
+    if (!refreshToken) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'invalid_request',
+        error_description: 'Missing required parameter: refresh_token.',
+      };
+    }
+    return {
+      ok: false,
+      status: 400,
+      error: 'invalid_grant',
+      error_description: 'The refresh token is invalid, expired, or has been revoked.',
+    };
+  }
+  if (grantType === 'urn:workos:agent-auth:grant-type:claim') {
+    const claimCredential =
+      input.claim_token?.trim() || input.code?.trim() || input.subject_token?.trim() || '';
+    if (!claimCredential) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'invalid_request',
+        error_description: 'Missing required claim grant credential.',
+      };
+    }
+    return {
+      ok: false,
+      status: 400,
+      error: 'invalid_grant',
+      error_description: 'The claim grant token is invalid, expired, or already redeemed.',
+    };
+  }
   if (grantType !== 'authorization_code') {
     return {
       ok: false,
       status: 400,
       error: 'unsupported_grant_type',
-      error_description: 'Only grant_type=authorization_code is supported.',
+      error_description:
+        'Supported grant_type values are authorization_code, refresh_token, and urn:workos:agent-auth:grant-type:claim.',
     };
   }
 

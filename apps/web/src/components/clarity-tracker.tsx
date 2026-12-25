@@ -52,14 +52,31 @@ export function ClarityTracker({
     }
 
     let cancelled = false;
-    let idleId: number | null = null;
+    let injected = false;
     let timerId: ReturnType<typeof setTimeout> | null = null;
-    let loadHandler: (() => void) | null = null;
+    const interactionEvents: ReadonlyArray<keyof WindowEventMap> = [
+      'pointerdown',
+      'keydown',
+      'touchstart',
+      'scroll',
+    ];
+
+    function cleanupListeners() {
+      for (const evt of interactionEvents) {
+        window.removeEventListener(evt, triggerOnInteraction);
+      }
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    }
 
     function injectClarityScript() {
-      if (cancelled || isClarityExcludedPathname(window.location.pathname)) {
+      if (cancelled || injected || isClarityExcludedPathname(window.location.pathname)) {
         return;
       }
+      injected = true;
+      cleanupListeners();
       if (document.querySelector('script[src*="clarity.ms/tag/"]')) {
         return;
       }
@@ -74,32 +91,23 @@ export function ClarityTracker({
       document.head.appendChild(script);
     }
 
+    function triggerOnInteraction() {
+      injectClarityScript();
+    }
+
     if (document.querySelector('script[src*="clarity.ms/tag/"]')) {
       return;
     }
 
-    if (typeof window.requestIdleCallback === 'function') {
-      idleId = window.requestIdleCallback(injectClarityScript, { timeout: 3500 });
-    } else if (document.readyState === 'complete') {
-      timerId = setTimeout(injectClarityScript, 1500);
-    } else {
-      loadHandler = () => {
-        timerId = setTimeout(injectClarityScript, 1500);
-      };
-      window.addEventListener('load', loadHandler, { once: true });
+    // Load Clarity on first real user interaction or after 7.5s idle so initial TBT stays 0ms
+    for (const evt of interactionEvents) {
+      window.addEventListener(evt, triggerOnInteraction, { passive: true, once: true });
     }
+    timerId = setTimeout(injectClarityScript, 7500);
 
     return () => {
       cancelled = true;
-      if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
-        window.cancelIdleCallback(idleId);
-      }
-      if (timerId !== null) {
-        clearTimeout(timerId);
-      }
-      if (loadHandler !== null) {
-        window.removeEventListener('load', loadHandler);
-      }
+      cleanupListeners();
     };
   }, [isProdPublicHost, projectId, pathname]);
 

@@ -206,6 +206,11 @@ export async function GET() {
     },
     servers: [
       { url: apiBase, description: 'Wireseal Global Edge Gateway (/v1/*, /mcp, /health)' },
+      {
+        url: `${apiBase}/v1/sandbox`,
+        description:
+          'Wireseal Zero-Spend Sandbox Environment (no API key or credit card required; deterministic Ed25519-signed responses)',
+      },
       { url: appUrl, description: 'Wireseal Web Portal API (/api/*, /ask, /.well-known/*)' },
     ],
     tags: [
@@ -213,6 +218,11 @@ export async function GET() {
         name: 'Inference',
         description:
           'OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Token Counting, and Calibrated Decision endpoints.',
+      },
+      {
+        name: 'Sandbox',
+        description:
+          'Zero-auth, zero-spend deterministic sandbox environment (/v1/sandbox/*) for testing OpenAI, Anthropic, Responses, SSE trailers, :redact scrubbing, and Ed25519 receipts without touching production quotas.',
       },
       {
         name: 'Multimodal & RAG',
@@ -537,6 +547,10 @@ export async function GET() {
             'Indicates whether this signed Ed25519 receipt was persisted to D1 for lookup via GET /v1/receipts/{id} (`true` on incidents, 1% default sampling, or when X-Wireseal-Persist-Receipt: true is sent).',
           schema: { type: 'string', enum: ['true', 'false'] },
         },
+        'X-Wireseal-Sandbox': {
+          description: 'Always `true` on deterministic zero-spend Wireseal Sandbox responses.',
+          schema: { type: 'string', enum: ['true'] },
+        },
       },
       schemas: {
         ErrorDetail: {
@@ -672,6 +686,26 @@ export async function GET() {
             environment: { type: 'string', description: 'Deployment environment name (e.g. prod, dev).' },
             receiptStoreDriver: { type: 'string', description: 'Active receipt persistence backend (`d1` or `memory`).' },
             timestamp: { type: 'string', format: 'date-time', description: 'Current UTC ISO-8601 server timestamp.' },
+          },
+        },
+        SandboxInfoResponse: {
+          type: 'object',
+          description: 'Metadata and endpoints for the zero-spend deterministic Wireseal Sandbox environment.',
+          required: ['ok', 'mode', 'zero_spend', 'production_data_isolated', 'auth_required', 'test_api_key', 'base_url', 'endpoints'],
+          properties: {
+            ok: { type: 'boolean', description: 'Whether the sandbox environment is healthy.' },
+            mode: { type: 'string', enum: ['sandbox'], description: 'Execution environment discriminator.' },
+            zero_spend: { type: 'boolean', description: 'Always true: zero upstream provider quotas or billing.' },
+            production_data_isolated: { type: 'boolean', description: 'Always true: never mutates production account state.' },
+            auth_required: { type: 'boolean', description: 'Always false: callable anonymously or with wsl_test_sandbox.' },
+            test_api_key: { type: 'string', description: 'Optional documented test Bearer token (wsl_test_sandbox).' },
+            base_url: { type: 'string', format: 'uri', description: 'Base URL for the Wireseal Sandbox server.' },
+            endpoints: {
+              type: 'object',
+              description: 'Available sandbox endpoint URLs.',
+              additionalProperties: { type: 'string', format: 'uri' },
+            },
+            description: { type: 'string', description: 'Overview of sandbox behavior and verification support.' },
           },
         },
         ModelEntry: {
@@ -3637,12 +3671,176 @@ export async function GET() {
           },
         },
       },
+      '/v1/sandbox': {
+        get: {
+          tags: ['Sandbox'],
+          summary: 'Inspect zero-spend Wireseal Sandbox environment metadata',
+          description:
+            'Returns sandbox endpoints, isolation guarantees, and the optional `wsl_test_sandbox` test Bearer token. Requires zero authentication and consumes zero upstream provider quotas.',
+          security: [],
+          responses: {
+            '200': {
+              description: 'Sandbox environment descriptor.',
+              headers: {
+                'X-Wireseal-Sandbox': { $ref: '#/components/headers/X-Wireseal-Sandbox' },
+              },
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/SandboxInfoResponse' },
+                },
+              },
+            },
+          },
+        },
+      },
+      '/v1/sandbox/models': {
+        get: {
+          tags: ['Sandbox'],
+          summary: 'List deterministic sandbox test models',
+          description:
+            'Returns OpenAI-compatible sandbox model entries (`wireseal/sandbox-echo`, `wireseal/never-stop`, `wireseal/auto-code`, `wireseal/reasoning`) usable with zero credentials.',
+          security: [],
+          responses: {
+            '200': {
+              description: 'OpenAI-compatible sandbox model list.',
+              headers: {
+                'X-Wireseal-Sandbox': { $ref: '#/components/headers/X-Wireseal-Sandbox' },
+              },
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/ModelListResponse' },
+                },
+              },
+            },
+          },
+        },
+      },
+      '/v1/sandbox/chat/completions': {
+        post: {
+          tags: ['Sandbox'],
+          summary: 'Run deterministic OpenAI Chat Completions in the zero-spend sandbox',
+          description:
+            'Exercises OpenAI Chat Completions (JSON or SSE streaming), `:zdr` and `:redact` modifiers, and live Ed25519 receipt signing without touching production accounts or upstream quotas. Accepts anonymous requests or `Authorization: Bearer wsl_test_sandbox`.',
+          security: [],
+          parameters: [
+            { $ref: '#/components/parameters/IdempotencyKey' },
+            { $ref: '#/components/parameters/ZdrHeader' },
+            { $ref: '#/components/parameters/RedactHeader' },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ChatCompletionRequest' },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Deterministic sandbox completion sealed with real Ed25519 headers.',
+              headers: {
+                'X-Wireseal-Sandbox': { $ref: '#/components/headers/X-Wireseal-Sandbox' },
+                [WIRESEAL_HEADERS.RECEIPT_ID]: {
+                  $ref: `#/components/headers/${WIRESEAL_HEADERS.RECEIPT_ID}`,
+                },
+                [WIRESEAL_HEADERS.SIGNATURE]: {
+                  $ref: `#/components/headers/${WIRESEAL_HEADERS.SIGNATURE}`,
+                },
+              },
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/ChatCompletionResponse' },
+                },
+                'text/event-stream': {
+                  schema: {
+                    type: 'string',
+                    description: 'OpenAI-compatible SSE chunks ending with `: wireseal-receipt` and `data: [DONE]`.',
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      '/v1/sandbox/messages': {
+        post: {
+          tags: ['Sandbox'],
+          summary: 'Run deterministic Anthropic Messages in the zero-spend sandbox',
+          description:
+            'Exercises Anthropic Messages API compatibility (`type: "message"`) and Ed25519 receipt headers without credentials or upstream spend.',
+          security: [],
+          parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/AnthropicMessageRequest' },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Deterministic Anthropic Messages sandbox response.',
+              headers: {
+                'X-Wireseal-Sandbox': { $ref: '#/components/headers/X-Wireseal-Sandbox' },
+                [WIRESEAL_HEADERS.RECEIPT_ID]: {
+                  $ref: `#/components/headers/${WIRESEAL_HEADERS.RECEIPT_ID}`,
+                },
+              },
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/AnthropicMessageResponse' },
+                },
+              },
+            },
+          },
+        },
+      },
+      '/v1/sandbox/responses': {
+        post: {
+          tags: ['Sandbox'],
+          summary: 'Run deterministic OpenAI Responses API in the zero-spend sandbox',
+          description:
+            'Exercises OpenAI Responses API (`object: "response"`) and Ed25519 receipt headers deterministically with zero spend.',
+          security: [],
+          parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/OpenAiResponsesRequest' },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Deterministic OpenAI Responses sandbox response.',
+              headers: {
+                'X-Wireseal-Sandbox': { $ref: '#/components/headers/X-Wireseal-Sandbox' },
+                [WIRESEAL_HEADERS.RECEIPT_ID]: {
+                  $ref: `#/components/headers/${WIRESEAL_HEADERS.RECEIPT_ID}`,
+                },
+              },
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/OpenAiResponsesPayload' },
+                },
+              },
+            },
+          },
+        },
+      },
     },
   };
 
   const OPERATION_IDS: Record<string, string> = {
     'get /health': 'getGatewayHealth',
     'get /v1/models': 'listModels',
+    'get /v1/sandbox': 'getSandboxInfo',
+    'get /v1/sandbox/models': 'listSandboxModels',
+    'post /v1/sandbox/chat/completions': 'createSandboxChatCompletion',
+    'post /v1/sandbox/messages': 'createSandboxAnthropicMessage',
+    'post /v1/sandbox/responses': 'createSandboxResponse',
     'post /v1/chat/completions': 'createChatCompletion',
     'post /v1/responses': 'createResponse',
     'post /v1/messages': 'createAnthropicMessage',

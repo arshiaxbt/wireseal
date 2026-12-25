@@ -30,6 +30,7 @@ Wireseal is a Zero-Operator-AI-Spend open-source AI gateway (\`${apiBase}\`) uni
 
 1. **Zero-Auth Public Endpoints (No Token Needed):**
    - \`GET ${apiBase}/v1/models?include_media=true\` — Live verified LLM, decision, and multimodal catalog
+   - \`GET ${apiBase}/v1/sandbox\` & \`POST ${apiBase}/v1/sandbox/chat/completions\` — Zero-spend deterministic sandbox environment (no API key required, optional \`Bearer wsl_test_sandbox\`, real Ed25519 receipts, isolated from production quotas)
    - \`GET ${apiBase}/v1/status\` — Real-time route health, TTFT, and quantization status
    - \`GET ${apiBase}/.well-known/wireseal-jwks.json\` — Public Ed25519 receipt verification keys
    - \`GET ${apiBase}/v1/transparency/checkpoint\` — RFC 6962 C2SP Merkle transparency checkpoint
@@ -139,6 +140,7 @@ Returns JSON containing \`access_token\` (a scoped \`wsl_live_...\` virtual key)
 
 ## Revocation
 
+- **RFC 7009 OAuth 2.0 Token Revocation Endpoint:** Call \`POST ${appUrl}/api/oauth/mcp/revoke\` (\`Content-Type: application/x-www-form-urlencoded\`, body \`token=wsl_live_YOUR_TOKEN\`) to revoke a scoped virtual key programmatically across Neon Postgres and edge KV caches.
 - **Self-Serve Console & API Revocation:** Users and authorized first-party sessions can disable, rotate, or permanently delete any \`wsl_live_\` virtual key immediately at \`${appUrl}/keys\` (backed by \`PATCH / DELETE ${appUrl}/api/keys\`), which purges edge KV caches and invalidates the token across all gateway PoPs.
 - **Usage & Security Audit Events:** Per-key request telemetry, active provider cooldowns, and recent receipt IDs are exposed to the authenticated account via \`GET ${appUrl}/api/keys/telemetry\`.
 `;

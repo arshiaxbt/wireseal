@@ -119,6 +119,7 @@ export async function GET() {
     `- Text/Image-to-3D .glb Mesh Generation: POST ${apiBase}/v1/3d/generations`,
     `- World & Physics Video Generation: POST ${apiBase}/v1/videos/generations`,
     `- Model Directory: GET ${apiBase}/v1/models (?include_media=true, ?modality=decision, ?tab_group=decision)`,
+    `- Zero-Spend Sandbox Environment: GET ${apiBase}/v1/sandbox · GET ${apiBase}/v1/sandbox/models · POST ${apiBase}/v1/sandbox/chat/completions · POST ${apiBase}/v1/sandbox/messages · POST ${apiBase}/v1/sandbox/responses (zero-auth or Bearer wsl_test_sandbox; deterministic Ed25519-signed responses with zero production side effects)`,
     `- Public Observatory Snapshot: GET ${apiBase}/v1/observatory`,
     `- Signed Receipt Lookup: GET ${apiBase}/v1/receipts/{receipt_id}`,
     `- Public Ed25519 JWKS: GET ${apiBase}/.well-known/wireseal-jwks.json`,

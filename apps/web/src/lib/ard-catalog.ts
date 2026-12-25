@@ -181,6 +181,7 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
         'openai-responses',
         'anthropic-messages',
         'calibrated-decisions',
+        'zero-spend-sandbox',
         'transparency-log-verification',
       ],
       representativeQueries: [
@@ -308,6 +309,7 @@ export function buildAiCatalogManifest(urls: PublicPortalUrls) {
         name: 'Wireseal OpenAPI 3.1 Specification',
         url: `${appUrl}/openapi.json`,
         api_base_url: `${apiBase}/v1`,
+        sandbox_base_url: `${apiBase}/v1/sandbox`,
       },
       {
         type: 'api-catalog',

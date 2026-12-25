@@ -4,9 +4,9 @@ import Link from 'next/link';
 import { DECISION_MODELS } from '@wireseal/shared/media-models';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
 
-const DEV_TITLE = 'Wireseal API & Developer Portal — OpenAI & MCP';
+const DEV_TITLE = 'Wireseal API Docs — OpenAI, Anthropic & MCP';
 const DEV_DESCRIPTION =
-  'Wireseal API docs: OpenAI, Anthropic (/v1/messages), Responses, and MCP gateway across free zero-card providers with OpenAPI 3.1, rate limits, and SDKs.';
+  'Wireseal API docs: OpenAI, Anthropic (/v1/messages), Responses, zero-spend sandbox, and MCP gateway across free zero-card providers with OpenAPI 3.1 and SDKs.';
 
 const BREADCRUMB_JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',
@@ -118,6 +118,11 @@ export default function DevelopersPage() {
                 <td className="py-2.5 pe-4 font-sans text-foreground">Calibrated Decisions ({DECISION_MODELS.length})</td>
                 <td className="px-4 py-2.5 text-verified">https://api.wireseal.dev/v1/decisions</td>
                 <td className="py-2.5 ps-4 text-muted-foreground">Authorization: Bearer wsl_live_...</td>
+              </tr>
+              <tr>
+                <td className="py-2.5 pe-4 font-sans text-foreground">Zero-Spend Sandbox</td>
+                <td className="px-4 py-2.5 text-verified">https://api.wireseal.dev/v1/sandbox</td>
+                <td className="py-2.5 ps-4 text-muted-foreground">None / Bearer wsl_test_sandbox</td>
               </tr>
               <tr>
                 <td className="py-2.5 pe-4 font-sans text-foreground">Public Catalog &amp; JWKS</td>

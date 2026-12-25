@@ -106,8 +106,30 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
     expect(providersSrc).not.toContain('<th className="px-4 py-2.5 font-medium">Access</th>');
     expect(modelPageSrc).not.toContain("idx > 0 ? ', ' : ''");
     expect(chainSrc).not.toContain('Non-ZDR');
+    expect(chainSrc).not.toContain("'openai/gpt-6.2-sol'");
+    expect(chainSrc).toContain('Load top ZDR chain');
     expect(compareSrc).not.toContain('Pareto Frontier');
     expect(compareSrc).not.toContain('Track A');
     expect(modalSrc).not.toContain('directOAuthStartPath');
+  });
+
+  it('prevents landing fast-scroll canvas freeze and keeps chat popover labels human-readable', () => {
+    const landingSrc = readWeb('src/components/landing-lusion-flow.tsx');
+    const composerSrc = readWeb('src/components/chat/chat-composer.tsx');
+    const chatSrc = readWeb('src/components/chat-workspace.tsx');
+
+    // Footer intersection must never freeze the canvas unless truly full-viewport
+    expect(landingSrc).not.toContain('entry.intersectionRatio > 0.75');
+    expect(landingSrc).toContain('entry.boundingClientRect.bottom >= window.innerHeight - 4');
+    expect(landingSrc).toContain('stillCatchingUp');
+    expect(landingSrc).toContain('computeMorphWeights(scrollProgress, chapterCenters)');
+    expect(landingSrc).toContain('cachedFooterTop');
+
+    // Chat options popover shows localized human labels alongside modifier tags
+    expect(composerSrc).toContain('MODIFIER_HUMAN_LABELS');
+    expect(composerSrc).toContain('Private (No training)');
+
+    // Dark-mode Usable | All toggle in Model Picker uses high-contrast active pill
+    expect(chatSrc).toContain('border border-border-strong bg-surface-hover text-foreground');
   });
 });

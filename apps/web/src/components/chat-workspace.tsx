@@ -1773,8 +1773,8 @@ export function ChatWorkspace() {
                         className={cn(
                           'inline-flex h-6 cursor-pointer items-center justify-center gap-1 rounded-md px-2 font-medium transition-colors',
                           pickerScope === 'usable'
-                            ? 'bg-surface-solid text-foreground shadow-2xs'
-                            : 'text-muted-foreground hover:text-foreground',
+                            ? 'border border-border-strong bg-surface-hover text-foreground shadow-2xs'
+                            : 'border border-transparent text-muted-foreground hover:text-foreground',
                         )}
                       >
                         <span
@@ -1800,8 +1800,8 @@ export function ChatWorkspace() {
                         className={cn(
                           'inline-flex h-6 cursor-pointer items-center justify-center gap-1 rounded-md px-2 font-medium transition-colors',
                           pickerScope === 'all'
-                            ? 'bg-surface-solid text-foreground shadow-2xs'
-                            : 'text-muted-foreground hover:text-foreground',
+                            ? 'border border-border-strong bg-surface-hover text-foreground shadow-2xs'
+                            : 'border border-transparent text-muted-foreground hover:text-foreground',
                         )}
                       >
                         <span className="truncate">{t.chat.pickerAll}</span>

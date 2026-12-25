@@ -174,6 +174,31 @@ const OPTIONS_BUTTON_LABEL: Readonly<Record<Locale, string>> = {
   fa: 'تنظیمات مسیریابی و حریم خصوصی',
 };
 
+const MODIFIER_HUMAN_LABELS: Readonly<
+  Record<Locale, Readonly<Record<'zdr' | 'redact' | 'cache', string>>>
+> = {
+  en: {
+    zdr: 'Private (No training)',
+    redact: 'Hide secrets',
+    cache: 'Fast cache',
+  },
+  es: {
+    zdr: 'Privado (Sin entreno)',
+    redact: 'Ocultar secretos',
+    cache: 'Caché rápido',
+  },
+  zh: {
+    zdr: '隐私（零训练）',
+    redact: '隐藏密钥',
+    cache: '边缘缓存',
+  },
+  fa: {
+    zdr: 'خصوصی (بدون آموزش)',
+    redact: 'مخفی‌سازی کلیدها',
+    cache: 'کش سریع',
+  },
+};
+
 const WEB_SEARCH_LABEL: Readonly<Record<Locale, string>> = {
   en: 'Web search (:online)',
   es: 'Búsqueda web (:online)',
@@ -527,7 +552,7 @@ export function ChatComposer({
                 aria-label={OPTIONS_BUTTON_LABEL[locale]}
                 hidden={!optionsOpen}
                 className={cn(
-                  'panel-enter absolute bottom-[calc(100%+8px)] start-0 z-40 w-52 rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl',
+                  'panel-enter absolute bottom-[calc(100%+8px)] start-0 z-40 w-60 rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl',
                   !optionsOpen && 'hidden',
                 )}
               >
@@ -535,6 +560,9 @@ export function ChatComposer({
                   {visibleModifiers.map((item) => {
                     const active = modifiers[item.key];
                     const isFallback = item.key === 'neverStop';
+                    const humanLabel = isFallback
+                      ? t.chat.fallbackToggle
+                      : MODIFIER_HUMAN_LABELS[locale][item.key as 'zdr' | 'redact' | 'cache'];
                     return (
                       <button
                         key={item.key}
@@ -550,13 +578,16 @@ export function ChatComposer({
                             : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
                         )}
                       >
-                        <span
-                          dir={isFallback ? 'auto' : 'ltr'}
-                          className={cn(isFallback ? 'font-medium' : 'font-mono text-[11.5px]')}
-                        >
-                          {isFallback ? t.chat.fallbackToggle : item.label}
+                        <span className="min-w-0 truncate font-medium">{humanLabel}</span>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          <span
+                            dir="ltr"
+                            className="font-mono text-[10.5px] text-muted-foreground"
+                          >
+                            {item.label}
+                          </span>
+                          {active && <Check className="size-3.5 shrink-0 text-verified" aria-hidden="true" />}
                         </span>
-                        {active && <Check className="size-3.5 shrink-0 text-verified" aria-hidden="true" />}
                       </button>
                     );
                   })}

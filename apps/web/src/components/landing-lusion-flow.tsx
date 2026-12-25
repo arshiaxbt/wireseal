@@ -256,10 +256,17 @@ function toSealSpace(x: number, y: number): readonly [number, number] {
   return [(x - 32) / 21.0, (y - 32) / 21.0];
 }
 
-function computeMorphWeights(s: number): readonly [number, number, number, number] {
-  const t01 = smoothstep(0.11, 0.29, s);
-  const t12 = smoothstep(0.45, 0.61, s);
-  const t23 = smoothstep(0.75, 0.90, s);
+function computeMorphWeights(
+  s: number,
+  centers: readonly [number, number, number, number] = [0, 0.333, 0.666, 1.0],
+): readonly [number, number, number, number] {
+  const c0 = centers[0];
+  const c1 = centers[1];
+  const c2 = centers[2];
+  const c3 = centers[3];
+  const t01 = smoothstep(lerp(c0, c1, 0.32), lerp(c0, c1, 0.86), s);
+  const t12 = smoothstep(lerp(c1, c2, 0.34), lerp(c1, c2, 0.84), s);
+  const t23 = smoothstep(lerp(c2, c3, 0.28), lerp(c2, c3, 0.78), s);
   return [1 - t01, t01 * (1 - t12), t12 * (1 - t23), t23];
 }
 
@@ -588,11 +595,16 @@ export function LandingLusionFlow() {
     let dpr = Math.min(window.devicePixelRatio || 1, isNarrowMobile ? 1 : 2);
     let activeN = isNarrowMobile ? 160 : width <= 1024 ? 900 : N;
     let cachedMaxScroll = 1;
+    let cachedFooterTop = height;
+    let chapterCenters: [number, number, number, number] = [0, 0.333, 0.666, 1.0];
 
     const recomputeScrollBounds = () => {
       const docMax = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
       const ch4Top = chapterRefs.current[3]?.offsetTop ?? 0;
       cachedMaxScroll = Math.max(1, ch4Top > 0 ? Math.min(ch4Top, docMax) : docMax);
+      const c1 = clamp((chapterRefs.current[1]?.offsetTop ?? cachedMaxScroll * 0.333) / cachedMaxScroll, 0.15, 0.52);
+      const c2 = clamp((chapterRefs.current[2]?.offsetTop ?? cachedMaxScroll * 0.666) / cachedMaxScroll, c1 + 0.15, 0.85);
+      chapterCenters = [0, c1, c2, 1.0];
     };
 
     const resize = () => {
@@ -655,7 +667,7 @@ export function LandingLusionFlow() {
       let bestDist = Infinity;
 
       for (let i = 0; i < 4; i++) {
-        const center = CHAPTER_CENTERS[i] ?? 0;
+        const center = chapterCenters[i] ?? CHAPTER_CENTERS[i] ?? 0;
         const d = Math.abs(s - center);
         if (d < bestDist) {
           bestDist = d;
@@ -664,7 +676,7 @@ export function LandingLusionFlow() {
       }
 
       for (let i = 0; i < 4; i++) {
-        const center = CHAPTER_CENTERS[i] ?? 0;
+        const center = chapterCenters[i] ?? CHAPTER_CENTERS[i] ?? 0;
         const d = Math.abs(s - center);
         const focus = 1 - smoothstep(0.08, 0.34, d);
         const opacity = 0.85 + focus * 0.15;
@@ -1022,13 +1034,21 @@ export function LandingLusionFlow() {
       const t = reducedMotion ? 1.15 : elapsed;
 
       targetScroll = readScrollRatio();
+      let scrollLag = 0;
       if (reducedMotion || forceStatic) {
         scrollProgress = targetScroll;
         scrollVelocity = 0;
         themeBlend = isDark ? 1.0 : 0.0;
       } else {
         const prevS = scrollProgress;
-        scrollProgress += (targetScroll - scrollProgress) * (1 - Math.exp(-dt * 9.0));
+        scrollLag = Math.abs(targetScroll - scrollProgress);
+        if (scrollLag < 0.0005) {
+          scrollProgress = targetScroll;
+        } else {
+          // Adaptive follow speed so fast wheel/scrollbar jumps settle briskly without stalling
+          const followRate = scrollLag > 0.2 ? 22.0 : 13.0;
+          scrollProgress += (targetScroll - scrollProgress) * (1 - Math.exp(-dt * followRate));
+        }
         scrollVelocity = (scrollProgress - prevS) / dt;
         themeBlend += ((isDark ? 1.0 : 0.0) - themeBlend) * (1 - Math.exp(-dt * 11));
       }
@@ -1043,7 +1063,7 @@ export function LandingLusionFlow() {
         ptrNormY += (0 - ptrNormY) * 0.05;
       }
 
-      const [w0, w1, w2, w3] = computeMorphWeights(scrollProgress);
+      const [w0, w1, w2, w3] = computeMorphWeights(scrollProgress, chapterCenters);
       updateChapterTypography(scrollProgress);
 
       const isDesktop = width > 900;
@@ -1062,7 +1082,9 @@ export function LandingLusionFlow() {
       const c2x = isDesktop ? width * 0.67 : width * 0.5;
       const c2y = isDesktop ? height * 0.52 : isSmallMobile ? height * 0.3 : height * 0.35;
       const c3x = width * 0.5;
-      const c3y = isDesktop ? height * 0.5 : isSmallMobile ? height * 0.46 : height * 0.48;
+      const baseC3y = isDesktop ? height * 0.5 : isSmallMobile ? height * 0.46 : height * 0.48;
+      const visibleBottom = clamp(cachedFooterTop, height * 0.52, height);
+      const c3y = Math.min(baseC3y, visibleBottom * 0.5);
 
       const cx = c0x * w0 + c1x * w1 + c2x * w2 + c3x * w3;
       const cy = c0y * w0 + c1y * w1 + c2y * w2 + c3y * w3;
@@ -1255,8 +1277,9 @@ export function LandingLusionFlow() {
         } else {
           const morphActivity = 1 - Math.max(w0, w1, w2, w3);
           const swirl = morphActivity * 0.65;
-          const stiff = (pStiff[i] ?? 24) * (1 + w1 * 0.65);
-          const damp = Math.exp(-(pDamp[i] ?? 8) * dt);
+          const jumpBoost = scrollLag > 0.15 ? 2.1 : 1.0;
+          const stiff = (pStiff[i] ?? 24) * (1 + w1 * 0.65) * jumpBoost;
+          const damp = Math.exp(-(pDamp[i] ?? 8) * (scrollLag > 0.15 ? 1.45 : 1.0) * dt);
 
           const curPx = px[i] ?? 0;
           const curPy = py[i] ?? 0;
@@ -1406,11 +1429,12 @@ export function LandingLusionFlow() {
     let lastMobileDraw = 0;
 
     const tick = (now: number) => {
+      const stillCatchingUp = Math.abs(targetScroll - scrollProgress) > 0.001;
       if (
         disposed ||
         document.hidden ||
         reducedMotion ||
-        overviewOccludesCanvas ||
+        (overviewOccludesCanvas && !stillCatchingUp) ||
         !canvasInView
       ) {
         rafId = null;
@@ -1431,7 +1455,13 @@ export function LandingLusionFlow() {
         renderFrame(performance.now(), true);
         return;
       }
-      if (!document.hidden && !overviewOccludesCanvas && canvasInView && rafId === null) {
+      const stillCatchingUp = Math.abs(targetScroll - scrollProgress) > 0.001;
+      if (
+        !document.hidden &&
+        (!overviewOccludesCanvas || stillCatchingUp) &&
+        canvasInView &&
+        rafId === null
+      ) {
         lastNow = performance.now();
         lastMobileDraw = lastNow;
         rafId = window.requestAnimationFrame(tick);
@@ -1460,8 +1490,12 @@ export function LandingLusionFlow() {
     }
     const syncOverviewChrome = () => {
       const ov = overviewRef.current;
-      if (!ov) return;
+      if (!ov) {
+        cachedFooterTop = height;
+        return;
+      }
       const rect = ov.getBoundingClientRect();
+      cachedFooterTop = rect.top;
       const overFooter = rect.top <= 96;
       topbarRef.current?.setAttribute('data-over-overview', overFooter ? 'true' : 'false');
       chapterRailRef.current?.setAttribute(
@@ -1476,12 +1510,15 @@ export function LandingLusionFlow() {
           const entry = entries[0];
           if (!entry) return;
           syncOverviewChrome();
+          // Only treat #overview as occluding the fixed canvas if it truly spans the full viewport
+          // (never freeze the canvas just because the ~345px footer is fully visible at the bottom!).
           const occluded =
             entry.isIntersecting &&
-            (entry.boundingClientRect.top <= 4 || entry.intersectionRatio > 0.75);
+            entry.boundingClientRect.top <= 4 &&
+            entry.boundingClientRect.bottom >= window.innerHeight - 4;
           if (occluded !== overviewOccludesCanvas) {
             overviewOccludesCanvas = occluded;
-            if (occluded && rafId !== null) {
+            if (occluded && rafId !== null && Math.abs(targetScroll - scrollProgress) <= 0.001) {
               window.cancelAnimationFrame(rafId);
               rafId = null;
             } else if (!occluded) {
@@ -1489,7 +1526,7 @@ export function LandingLusionFlow() {
             }
           }
         },
-        { threshold: [0, 0.12, 0.4, 0.75, 0.95] },
+        { threshold: [0, 0.25, 0.75, 1.0] },
       );
       overviewObserver.observe(overviewRef.current);
     }
@@ -1518,6 +1555,8 @@ export function LandingLusionFlow() {
       syncOverviewChrome();
       if (reducedMotion) {
         renderFrame(performance.now(), true);
+      } else if (rafId === null) {
+        startLoop();
       }
     };
     syncOverviewChrome();

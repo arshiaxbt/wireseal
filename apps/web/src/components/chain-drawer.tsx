@@ -46,12 +46,6 @@ const QUICK_CHAIN_PRESETS: readonly {
     models: NEVER_STOP_CASCADE_IDS,
   },
   {
-    id: 'gpt6-frontier',
-    label: 'GPT-6.2 Sol → Gemini Helium → GLM-5.3',
-    slug: 'gpt6-frontier',
-    models: ['openai/gpt-6.2-sol', 'google/gemini-helium', 'z-ai/glm-5.3:free'],
-  },
-  {
     id: 'flagship-trio',
     label: 'Gemini Helium → Inkling 2 → Kimi K3.1',
     slug: 'helium-inkling-kimi',
@@ -65,9 +59,9 @@ const QUICK_CHAIN_PRESETS: readonly {
   },
   {
     id: 'coding-endless',
-    label: 'GLM-5.3 → DeepSeek 1214 → Laguna 2.1',
+    label: 'GLM-5.3 → DeepSeek 1214 → Qwen4 35B',
     slug: 'endless-swe',
-    models: ['z-ai/glm-5.3:free', 'deepseek/deepseek-v4.1-flash-1214', 'poolside/laguna-xs-2.1'],
+    models: ['z-ai/glm-5.3:free', 'deepseek/deepseek-v4.1-flash-1214', 'qwen/qwen4-35b-a3b'],
   },
 ];
 
@@ -390,7 +384,14 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                   Quick auto-switch chains
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {QUICK_CHAIN_PRESETS.map((preset) => {
+                  {QUICK_CHAIN_PRESETS.filter((preset) => {
+                    if (preset.aliasId === NEVER_STOP_ALIAS_ID) return true;
+                    const liveEligible = preset.models.filter((id) => {
+                      const m = modelById.get(id);
+                      return Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
+                    });
+                    return liveEligible.length >= 2;
+                  }).map((preset) => {
                     const isNeverStop = preset.aliasId === NEVER_STOP_ALIAS_ID;
                     const isSelected = isNeverStop && activeAliasId === NEVER_STOP_ALIAS_ID;
                     return (
@@ -520,12 +521,31 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                 </div>
 
                 {zdrOnly && zdrFilteredNotice > 0 && (
-                  <div className="flex items-center gap-1.5 rounded-lg border border-degraded-border bg-degraded-bg px-2.5 py-1.5 text-[11px] text-degraded">
-                    <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span>
-                      Excluded {zdrFilteredNotice} non-ZDR{' '}
-                      {zdrFilteredNotice === 1 ? 'model' : 'models'} while ZDR Only is active.
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-degraded-border bg-degraded-bg px-2.5 py-1.5 text-[11px] text-degraded">
+                    <div className="flex items-center gap-1.5">
+                      <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        Excluded {zdrFilteredNotice} non-ZDR{' '}
+                        {zdrFilteredNotice === 1 ? 'model' : 'models'} while ZDR Only is active.
+                      </span>
+                    </div>
+                    {chainEntries.length < 2 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const topZdr = liveModels
+                            .filter((m) => entryHasLiveZdr(m))
+                            .slice(0, 3)
+                            .map((m) => m.model.id);
+                          setChainIds(topZdr);
+                          setZdrFilteredNotice(0);
+                          setActiveAliasId(null);
+                        }}
+                        className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified"
+                      >
+                        Load top ZDR chain
+                      </button>
+                    )}
                   </div>
                 )}
 

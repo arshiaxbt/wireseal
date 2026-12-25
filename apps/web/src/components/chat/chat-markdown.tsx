@@ -188,9 +188,9 @@ export function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
 }
 
 const INLINE_TOKEN_RE =
-  /(`[^`\n]+`|\[[^\]]+\]\((?:[^()\s]+|\([^()\s]*\))+\)|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*)/g;
+  /(`[^`\n]+`|\[[^\]]+\]\((?:[^()\s]|\([^()\s]*\))+\)|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*)/g;
 
-const INLINE_LINK_RE = /^\[([^\]]+)\]\(((?:[^()\s]+|\([^()\s]*\))+)\)$/;
+const INLINE_LINK_RE = /^\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)$/;
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];

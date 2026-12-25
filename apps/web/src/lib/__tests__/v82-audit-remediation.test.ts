@@ -877,8 +877,11 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
         readFileSync(resolve(REPO_ROOT, 'packages/verify-cli/package.json'), 'utf8'),
       ) as { version: string };
       const readme = readFileSync(resolve(REPO_ROOT, 'README.md'), 'utf8');
-      const escapedVer = verifyCliPkg.version.replace(/\./g, '\\.');
-      expect(readme).toMatch(new RegExp(`wireseal-verify[\\s\\S]{0,80}${escapedVer}`));
+      const cliRow = readme
+        .split('\n')
+        .find((line) => line.includes('wireseal-verify') && line.includes('@wireseal/cli'));
+      expect(cliRow).toBeDefined();
+      expect(cliRow).toContain(`\`${verifyCliPkg.version}\``);
 
       const llmsFullRes = await getLlmsFullTxt();
       expect(llmsFullRes.status).toBe(200);

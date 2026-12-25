@@ -392,7 +392,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
           { status: 503, headers: { 'Content-Type': 'application/json' } },
         );
       }
-      if (url.includes('api.groq.com')) {
+      if (new URL(url).hostname === 'api.groq.com') {
         if (groqShould429) {
           return new Response(
             JSON.stringify({ error: { message: 'Groq rate limit exceeded' } }),

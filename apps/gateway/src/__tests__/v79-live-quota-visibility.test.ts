@@ -461,7 +461,7 @@ describe('Wireseal V7.9 — Live Per-Model Quota Visibility (Gateway Backend)', 
           const bodyText = typeof init?.body === 'string' ? init.body : '';
           const isStream = bodyText.includes('"stream":true');
 
-          if (url.includes('groq.com')) {
+          if (new URL(url).hostname === 'api.groq.com') {
             if (isStream) {
               return new Response(
                 createSseStream([
@@ -724,7 +724,7 @@ describe('Wireseal V7.9 — Live Per-Model Quota Visibility (Gateway Backend)', 
         ],
         fetchImpl: async (input) => {
           const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-          if (url.includes('groq.com')) {
+          if (new URL(url).hostname === 'api.groq.com') {
             return new Response(
               JSON.stringify({
                 id: 'chatcmpl_resp_groq',
@@ -897,7 +897,7 @@ describe('Wireseal V7.9 — Live Per-Model Quota Visibility (Gateway Backend)', 
         ],
         fetchImpl: async (input) => {
           const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-          if (url.includes('groq.com')) {
+          if (new URL(url).hostname === 'api.groq.com') {
             // 429 without explicit remainingRequests — only Retry-After: 7200
             return new Response(
               JSON.stringify({ error: { message: 'Daily limit reached' } }),

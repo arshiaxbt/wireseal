@@ -922,7 +922,8 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     const sentryRequests: Array<{ url: string; body: string }> = [];
     const mockFetch = async (input: string | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('ingest.sentry.io')) {
+      const host = new URL(url).hostname;
+      if (host === 'ingest.sentry.io' || host.endsWith('.ingest.sentry.io')) {
         sentryRequests.push({
           url,
           body: typeof init?.body === 'string' ? init.body : '',

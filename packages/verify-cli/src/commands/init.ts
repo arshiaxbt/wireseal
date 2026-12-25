@@ -572,11 +572,26 @@ function buildCodexConfigToml(
     content = `model = "${effectiveModel}"\n${content}`;
   }
 
-  if (/^\[model_providers\.wireseal\]/m.test(content)) {
-    content = content.replace(
-      /(?:# Wireseal AI Gateway[^\n]*\n)?\[model_providers\.wireseal\][\s\S]*?(?=\n\[|$)/m,
-      wiresealSection,
+  const lines = content.split('\n');
+  const sectionIdx = lines.findIndex((line) => line.trim() === '[model_providers.wireseal]');
+  if (sectionIdx >= 0) {
+    let startIdx = sectionIdx;
+    if (startIdx > 0 && lines[startIdx - 1]?.startsWith('# Wireseal AI Gateway')) {
+      startIdx -= 1;
+    }
+    let endIdx = sectionIdx + 1;
+    while (endIdx < lines.length && !lines[endIdx]!.startsWith('[')) {
+      endIdx += 1;
+    }
+    const replacement = wiresealSection.split('\n');
+    const needsBlankAfter = endIdx < lines.length;
+    lines.splice(
+      startIdx,
+      endIdx - startIdx,
+      ...replacement,
+      ...(needsBlankAfter ? [''] : []),
     );
+    content = lines.join('\n');
   } else {
     content = `${content.trimEnd()}\n\n${wiresealSection}`;
   }

@@ -199,7 +199,8 @@ describe('Red-Team Security Hardening (F-01..F-16) & Late-2026 Gateway Superpowe
         const u = String(url);
         const bodyText = String(init?.body ?? '');
         outboundBodies.push(bodyText);
-        if (u.includes('elevenlabs.io')) {
+        const host = new URL(u).hostname;
+        if (host === 'api.elevenlabs.io' || host.endsWith('.elevenlabs.io')) {
           return new Response(new Uint8Array([0x49, 0x44, 0x33]), {
             status: 200,
             headers: { 'Content-Type': 'audio/mpeg' },
@@ -1597,10 +1598,11 @@ describe('Red-Team Security Hardening (F-01..F-16) & Late-2026 Gateway Superpowe
       now: () => Date.parse('2026-12-25T12:00:10.000Z'),
       fetchImpl: async (url) => {
         const u = String(url);
-        if (u.includes('duckduckgo.com')) {
+        const host = new URL(u).hostname;
+        if (host === 'duckduckgo.com' || host.endsWith('.duckduckgo.com')) {
           return new Response('', { status: 200, headers: { 'Content-Type': 'text/html' } });
         }
-        if (u.includes('wikipedia.org')) {
+        if (host === 'wikipedia.org' || host.endsWith('.wikipedia.org')) {
           return new Response(
             JSON.stringify([
               'wireseal',

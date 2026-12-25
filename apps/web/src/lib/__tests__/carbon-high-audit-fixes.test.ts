@@ -218,7 +218,7 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
       const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
         calls.push({ url, init });
-        if (url.includes('redirect.example.com')) {
+        if (new URL(url).hostname === 'redirect.example.com') {
           return new Response(null, { status: 302, headers: { Location: 'https://169.254.169.254/' } });
         }
         return new Response(JSON.stringify({ ok: true }), { status: 200 });

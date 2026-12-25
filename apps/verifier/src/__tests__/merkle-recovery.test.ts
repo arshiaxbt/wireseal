@@ -263,6 +263,7 @@ describe('F-16 C2SP Merkle Crash Recovery & Recursive Level >= 1 Partial Tile Re
     const kv = createInstrumentedKV();
     const summary = await runBatchCompaction({
       env: {
+        ENVIRONMENT: 'test',
         TLOG_ORIGIN: DEFAULT_TLOG_ORIGIN,
         GATEWAY_KV: kv,
       },

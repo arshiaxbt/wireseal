@@ -236,10 +236,21 @@ const PROVIDER_SCAN_CONFIG = {
   },
 };
 
+function unwrapPriceValue(val) {
+  if (val !== null && typeof val === 'object') {
+    if ('price_per_million_t' in val) return val.price_per_million_t;
+    if ('price' in val) return val.price;
+    if ('amount' in val) return val.amount;
+    if ('cost' in val) return val.cost;
+  }
+  return val;
+}
+
 function isZeroPrice(val) {
-  if (val === 0 || val === '0' || val === '0.0' || val === '0.00') return true;
-  if (typeof val === 'string') {
-    const parsed = Number.parseFloat(val);
+  const unwrapped = unwrapPriceValue(val);
+  if (unwrapped === 0 || unwrapped === '0' || unwrapped === '0.0' || unwrapped === '0.00') return true;
+  if (typeof unwrapped === 'string') {
+    const parsed = Number.parseFloat(unwrapped);
     return Number.isFinite(parsed) && parsed === 0;
   }
   return false;
@@ -346,8 +357,8 @@ function detectPaidFlipsFromRows(existingRoutes, byId) {
       if (!promptZero || !compZero || !reqZero) {
         paidFlips.push({
           ...route,
-          promptPrice: pricing.prompt ?? pricing.input ?? null,
-          completionPrice: pricing.completion ?? pricing.output ?? null,
+          promptPrice: unwrapPriceValue(pricing.prompt ?? pricing.input ?? null),
+          completionPrice: unwrapPriceValue(pricing.completion ?? pricing.output ?? null),
           source: 'catalog-pricing',
         });
       }
@@ -533,9 +544,22 @@ async function loadCurrentCatalog() {
 }
 
 async function scanOpenRouter(providerMeta, existingRoutes, syntheticPaidFlip) {
-  const payload = await fetchJson('https://openrouter.ai/api/v1/models');
-  const rows = Array.isArray(payload?.data) ? payload.data : [];
-  const byId = new Map(rows.map((r) => [String(r.id), r]));
+  const [chatPayload, embedOutcome, rerankOutcome] = await Promise.all([
+    fetchJson('https://openrouter.ai/api/v1/models'),
+    fetchJson('https://openrouter.ai/api/v1/embeddings/models').catch(() => null),
+    fetchJson('https://openrouter.ai/api/v1/rerank/models').catch(() => null),
+  ]);
+  const chatRows = Array.isArray(chatPayload?.data) ? chatPayload.data : [];
+  const embedRows = Array.isArray(embedOutcome?.data) ? embedOutcome.data : [];
+  const rerankRows = Array.isArray(rerankOutcome?.data) ? rerankOutcome.data : [];
+  const rows = [...chatRows, ...embedRows, ...rerankRows];
+  const byId = new Map();
+  for (const r of rows) {
+    const id = String(r?.id ?? '');
+    if (id && !byId.has(id)) {
+      byId.set(id, r);
+    }
+  }
 
   const liveFreeIds = new Set();
   for (const row of rows) {
@@ -612,7 +636,8 @@ async function scanKiloGateway(providerMeta, existingRoutes, syntheticPaidFlip) 
     const id = String(row.id ?? '');
     const promptZero = isZeroPrice(row?.pricing?.prompt);
     const compZero = isZeroPrice(row?.pricing?.completion);
-    if (id.endsWith(':free') || (row?.pricing && promptZero && compZero)) {
+    const reqZero = !row?.pricing?.request || isZeroPrice(row.pricing.request);
+    if ((id.endsWith(':free') && reqZero) || (row?.pricing && promptZero && compZero && reqZero)) {
       liveFreeIds.add(id);
     }
   }

@@ -1039,14 +1039,14 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         'gonka',
         'gonka-local-key',
         'https://proxy.gonkabroker.com/v1/chat/completions',
-        'DeepSeek-V4-Flash-0731',
+        'deepseek-ai/DeepSeek-V4-Flash-0731',
       ],
       [
         'deepseek/deepseek-v4.1-flash-1214',
         'runcrate',
         'rc_live_local_key',
         'https://api.runcrate.ai/v1/chat/completions',
-        'DeepSeek-V4.1-Flash',
+        'deepseek-ai/DeepSeek-V4.1-Flash-1214',
       ],
       [
         'google/gemma-4-26b-a4b-it:free',

@@ -86,19 +86,19 @@ import {
   type ProviderRoutingSort,
 } from '../index.js';
 
-describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Model Multimodal/Decision Catalog (94 Total), 41 Providers, 6 OAuth & Aliases', () => {
-  it('curates exact 46 strictly-2026 $0 recurring LLM models across 2 access tiers (12 OpenRouter :free + 34 Free BYOK) and ranks 33 Featured + 13 Specialist cleanly', () => {
+describe('V4.2 100% $0.00 Recurring Zero-Card 48-Model 2026 LLM Catalog, 48-Model Multimodal/Decision Catalog (96 Total), 41 Providers, 6 OAuth & Aliases', () => {
+  it('curates exact 48 strictly-2026 $0 recurring LLM models across 2 access tiers (12 OpenRouter :free + 36 Free BYOK) and ranks 33 Featured + 15 Specialist cleanly', () => {
     expect(ELITE_MODELS).toHaveLength(12);
-    expect(OPTIONAL_BYOK_MODELS).toHaveLength(34);
-    expect(ALL_MODELS).toHaveLength(46);
+    expect(OPTIONAL_BYOK_MODELS).toHaveLength(36);
+    expect(ALL_MODELS).toHaveLength(48);
     expect(CURATED_MODELS).toBe(ALL_MODELS);
     expect(FEATURED_TOP_MODELS).toHaveLength(33);
-    expect(SPECIALIST_EXTRA_MODELS).toHaveLength(13);
+    expect(SPECIALIST_EXTRA_MODELS).toHaveLength(15);
 
-    // Every canonical ID must be unique, strictly 2026, and popularityRank strictly 1..46 ascending
-    expect(new Set(ALL_MODELS.map((m) => m.id)).size).toBe(46);
+    // Every canonical ID must be unique, strictly 2026, and popularityRank strictly 1..48 ascending
+    expect(new Set(ALL_MODELS.map((m) => m.id)).size).toBe(48);
     expect(ALL_MODELS.map((m) => m.popularityRank)).toEqual(
-      Array.from({ length: 46 }, (_, idx) => idx + 1),
+      Array.from({ length: 48 }, (_, idx) => idx + 1),
     );
     expect(ALL_MODELS.every((m) => m.releasedAt?.startsWith('2026-'))).toBe(true);
     expect(ALL_MODELS[0]?.id).toBe('google/gemini-helium');
@@ -145,7 +145,7 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
       'nvidia/nemotron-3.5-bolt-e4b',
       'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
     ];
-    const expectedSpecialist13 = [
+    const expectedSpecialist15 = [
       'reflection/beam-contributor',
       'prime-intellect/intellect-4:free',
       'stepfun-ai/step-5-preview',
@@ -159,17 +159,19 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
       'particle-ai/particle-1:free',
       'opentyphoon/typhoon-v2.5-30b-a3b',
       'liquid/lfm-3-1.7b:free',
+      'stealth/glyph-cluster',
+      'qwen/qwen3.7-flash:free',
     ];
 
     expect(FEATURED_TOP_MODELS.map((m) => m.id)).toEqual(expectedFeatured33);
     expect(FEATURED_TOP_MODELS.every((m) => m.isFeaturedTop === true && m.popularityRank <= 33)).toBe(
       true,
     );
-    expect(SPECIALIST_EXTRA_MODELS.map((m) => m.id)).toEqual(expectedSpecialist13);
+    expect(SPECIALIST_EXTRA_MODELS.map((m) => m.id)).toEqual(expectedSpecialist15);
     expect(
       SPECIALIST_EXTRA_MODELS.every((m) => m.isFeaturedTop === false && m.popularityRank >= 34),
     ).toBe(true);
-    expect(ALL_MODELS.map((m) => m.id)).toEqual([...expectedFeatured33, ...expectedSpecialist13]);
+    expect(ALL_MODELS.map((m) => m.id)).toEqual([...expectedFeatured33, ...expectedSpecialist15]);
 
     // Verify all Pollinations-only finite-Pollen LLMs and retired/paid models remain strictly absent
     // (Note: the 4 CoArena GPT-6 models are back via CoArena recurring $0 with explicit data-sale-optin!)
@@ -544,7 +546,7 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
       ['orcarouter', 'deepseek/deepseek-v4.1-flash-1214-free', 'upstream-trains'],
       ['dl-new', 'deepseek/deepseek-v4.1-flash-1214', 'upstream-logs-no-train'],
       ['tokenharbor', 'deepseek-v4.1-flash:free', 'upstream-trains'],
-      ['runcrate', 'DeepSeek-V4.1-Flash', 'upstream-logs-no-train'],
+      ['runcrate', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'upstream-logs-no-train'],
       ['zro', 'deepseek-v4.1-flash', 'upstream-trains'],
       ['amd-token-factory', 'DeepSeek-V4.1-Flash-1214', 'zdr'],
       ['modelscope', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'upstream-trains'],
@@ -565,7 +567,7 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
       ['bazaarlink', 'deepseek/deepseek-flash-free:free'],
       ['freeinference', 'deepseek-v4-flash'],
       ['llmtr', 'evren/deepseek-v4.1-flash-tr'],
-      ['gonka', 'DeepSeek-V4-Flash-0731'],
+      ['gonka', 'deepseek-ai/DeepSeek-V4-Flash-0731'],
       ['modelscope', 'deepseek-ai/DeepSeek-V4.1-Flash-1017'],
     ]);
     expect(getModelById('z-ai/glm-5.3-flash')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
@@ -573,8 +575,8 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
       ['orcarouter', 'z-ai/glm-5.3-flash-free'],
       ['freeinference', 'glm-5.3-flash'],
       ['amd-token-factory', 'GLM-5.3-Flash'],
-      ['runcrate', 'GLM-5.3-Flash'],
-      ['gonka', 'GLM-5.3-Flash'],
+      ['runcrate', 'zai-org/GLM-5.3-Flash'],
+      ['gonka', 'zai-org/GLM-5.3-Flash'],
       ['malibu', 'glm-5.3-flash'],
     ]);
     expect(
@@ -597,7 +599,7 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
       ['cloudflare-workers-ai', '@cf/qwen/qwen3.8-27b', 'zdr'],
       ['synap402', 'qwen3-coder-30b', 'zdr'],
       ['amd-token-factory', 'Qwen3.8-27B', 'zdr'],
-      ['llmtr', 'qwen/qwen3.8-27b-free', 'upstream-trains'],
+      ['llmtr', 'heabsy/qwen3.8-27b-heabsy-free', 'upstream-trains'],
       ['modelscope', 'Qwen/Qwen3.8-27B', 'upstream-trains'],
     ]);
     expect(
@@ -610,6 +612,7 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
       ['kilo-gateway', 'nvidia/nemotron-3.5-lightning:free'],
       ['plugsky', 'plugsky-micro'],
       ['blockrun', 'nvidia/nemotron-3.5-lightning'],
+      ['waterfall', 'nemotron-3.5-lightning-free'],
     ]);
     expect(
       getModelById('google/gemma-4-26b-a4b-it:free')?.routes.map((r) => [r.provider, r.upstreamModelId]),
@@ -637,10 +640,22 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
     expect(getModelById('z-ai/glm-5.3:free')?.routes).toHaveLength(4);
     expect(getModelById('moonshotai/kimi-k3.1-pro')?.routes).toHaveLength(2);
     expect(getModelById('minimaxai/minimax-m3.1-flash')?.routes).toHaveLength(2);
-    expect(getModelById('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free')?.routes).toHaveLength(6);
+    expect(getModelById('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free')?.routes).toHaveLength(7);
     expect(getModelById('qwen/qwen3.8-flash-next')?.routes).toHaveLength(4);
+    expect(getModelById('qwen/qwen3.8-flash-next')?.routes[0]?.upstreamModelId).toBe('Qwen/Qwen3.8-Flash');
+    expect(getModelById('z-ai/glm-5.3:free')?.routes[1]?.upstreamModelId).toBe('zai-org/GLM-5.3');
     expect(getModelById('prime-intellect/intellect-4:free')?.routes).toHaveLength(3);
     expect(getModelById('recursive/flint-v1.1:free')?.routes).toHaveLength(3);
+    expect(getModelById('scaledown/toolcall:free')?.routes).toHaveLength(3);
+    expect(getModelById('particle-ai/particle-1:free')?.routes).toHaveLength(3);
+    expect(getModelById('liquid/lfm-3-1.7b:free')?.routes).toHaveLength(3);
+    expect(getModelById('stealth/glyph-cluster')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
+      ['kilo-gateway', 'stealth/glyph-cluster'],
+      ['bazaarlink', 'stealth/glyph-cluster:free'],
+    ]);
+    expect(getModelById('qwen/qwen3.7-flash:free')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
+      ['bazaarlink', 'qwen/qwen3.7-flash:free'],
+    ]);
 
     // Verify all 8 newly added V4.1 2026 LLMs
     expect(getModelById('openai/gpt-6.2-sol')?.complianceGate).toBe('data-sale-optin');
@@ -718,9 +733,9 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
 
   it('filters listPublicModels by zdrOnly, includeOptionalByok, accessMode, category, flagshipOnly, featuredOnly, and provider', () => {
     expect(listPublicModels()).toHaveLength(12);
-    expect(listPublicModels({ includeOptionalByok: true })).toHaveLength(46);
+    expect(listPublicModels({ includeOptionalByok: true })).toHaveLength(48);
     expect(listPublicModels({ accessMode: 'openrouter-free' })).toHaveLength(12);
-    expect(listPublicModels({ accessMode: 'free-byok' })).toHaveLength(34);
+    expect(listPublicModels({ accessMode: 'free-byok' })).toHaveLength(36);
     expect(listPublicModels({ featuredOnly: true })).toHaveLength(33);
 
     const flagships = listPublicModels({ flagshipOnly: true });
@@ -749,7 +764,7 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
     );
 
     expect(listPublicModels({ provider: 'groq' }).map((m) => m.id)).toEqual(['qwen/qwen3.8-27b']);
-    expect(listPublicModels({ provider: 'kilo-gateway' })).toHaveLength(11);
+    expect(listPublicModels({ provider: 'kilo-gateway' })).toHaveLength(12);
     expect(listPublicModels({ provider: 'cloudflare-workers-ai' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'requesty' })).toHaveLength(4);
     expect(listPublicModels({ provider: 'cohere' })).toHaveLength(2);
@@ -757,7 +772,7 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
     expect(listPublicModels({ provider: 'clod' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'freeinference' })).toHaveLength(3);
     expect(listPublicModels({ provider: 'orcarouter' })).toHaveLength(2);
-    expect(listPublicModels({ provider: 'bazaarlink' })).toHaveLength(3);
+    expect(listPublicModels({ provider: 'bazaarlink' })).toHaveLength(5);
     expect(listPublicModels({ provider: 'nous-portal' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'amd-token-factory' })).toHaveLength(6);
     expect(listPublicModels({ provider: 'modelscope' })).toHaveLength(10);
@@ -771,7 +786,7 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
     expect(listPublicModels({ provider: 'kitani' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'tokenharbor' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'zro' })).toHaveLength(1);
-    expect(listPublicModels({ provider: 'waterfall' })).toHaveLength(7);
+    expect(listPublicModels({ provider: 'waterfall' })).toHaveLength(12);
     expect(listPublicModels({ provider: 'llmtr' })).toHaveLength(8);
     expect(listPublicModels({ provider: 'gonka' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'runcrate' })).toHaveLength(4);
@@ -1227,9 +1242,9 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
     expect(detectProviderFromKeyPrefix('generic-opaque-key-1234567890')).toBeNull();
   });
 
-  it('curates 48 recurring $0 multimodal & decision models (94 total with 46 LLMs) & 8 aliases with zero duplicate IDs and zero removed providers', () => {
+  it('curates 48 recurring $0 multimodal & decision models (96 total with 48 LLMs) & 8 aliases with zero duplicate IDs and zero removed providers', () => {
     expect(MEDIA_MODELS).toHaveLength(48);
-    expect(ALL_MODELS.length + MEDIA_MODELS.length).toBe(94);
+    expect(ALL_MODELS.length + MEDIA_MODELS.length).toBe(96);
     expect(new Set(MEDIA_MODELS.map((m) => m.id)).size).toBe(48);
     expect(MEDIA_MODELS.map((m) => m.popularityRank)).toEqual(
       Array.from({ length: 48 }, (_, idx) => idx + 1),
@@ -1294,7 +1309,7 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
       ['fish-audio', 's3-pro-free'],
     ]);
     expect(getMediaModelById('vaaya/kokoro-82m')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
-      ['vaaya', 'kokoro-82m'],
+      ['vaaya', 'hexgrad/kokoro-82m:free'],
     ]);
     expect(getMediaModelById('opentyphoon/typhoon-ocr-v1.5')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
       ['opentyphoon', 'typhoon-ocr-v1.5'],
@@ -1314,7 +1329,11 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
     expect(getMediaModelById('openai/whisper-large-v3-turbo')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
       ['groq', 'whisper-large-v3-turbo'],
       ['cloudflare-workers-ai', '@cf/openai/whisper-large-v3-turbo'],
-      ['vaaya', 'whisper-large-v3-turbo'],
+      ['vaaya', 'openai/whisper-large-v3-turbo:free'],
+    ]);
+    expect(getMediaModelById('nvidia/nemotron-3.5-rerank-8b')?.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy])).toEqual([
+      ['openrouter', 'nvidia/nemotron-3.5-rerank-8b:free', 'zdr'],
+      ['nvidia-nim', 'nvidia/nemotron-3.5-rerank-8b', 'upstream-trains'],
     ]);
     expect(getMediaModelById('microsoft/trellis')?.routes[0]?.provider).toBe('nvidia-nim');
     expect(getMediaModelById('nvidia/cosmos-3')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
@@ -1386,6 +1405,7 @@ describe('V4.1 100% $0.00 Recurring Zero-Card 46-Model 2026 LLM Catalog, 48-Mode
           expect(route.complianceGate).toBe('decentralized-miner-non-zdr');
         }
         if (
+          route.provider === 'openrouter' ||
           route.provider === 'cloudflare-workers-ai' ||
           route.provider === 'groq' ||
           route.provider === 'vaaya' ||

@@ -1,0 +1,8 @@
+{
+  "name": "wireseal-ci-e2e-runner",
+  "private": true,
+  "dependencies": {
+    "@axe-core/playwright": "4.11.1",
+    "@playwright/test": "1.59.1"
+  }
+}

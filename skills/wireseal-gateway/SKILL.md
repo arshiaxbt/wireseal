@@ -14,6 +14,7 @@ Use this skill when configuring an IDE, coding agent, SDK, or script to route th
 - **OpenAI Base URL:** `https://api.wireseal.dev/v1` (`/chat/completions`, `/responses`, `/embeddings`, `/images/generations`, `/audio/speech`, `/audio/transcriptions`, `/rerank`, `/ocr`, `/3d/generations`, `/videos/generations`, `/decisions`)
 - **Anthropic Messages API (Claude Code):** `https://api.wireseal.dev` (`POST /v1/messages`)
 - **Streamable HTTP MCP Server:** `https://api.wireseal.dev/mcp` (OAuth 2.1 PKCE + Bearer `wsl_live_...`)
+- **Zero-Spend Sandbox (zero-auth):** `https://api.wireseal.dev/v1/sandbox` (`/models`, `/chat/completions`, `/messages`, `/responses`; optional `Bearer wsl_test_sandbox`)
 - **Public Model Catalog (zero-auth):** `GET https://api.wireseal.dev/v1/models?include_media=true`
 - **Live Provider Observatory:** `GET https://api.wireseal.dev/v1/observatory` · `https://wireseal.dev/observatory`
 - **Live Status & Incidents:** `GET https://api.wireseal.dev/v1/status` · `GET https://api.wireseal.dev/v1/incidents`
@@ -92,16 +93,18 @@ async with AsyncWireseal(api_key="wsl_live_YOUR_KEY") as client:
         verified = await client.verify_receipt(res.meta.receipt_id)
 ```
 
-## MCP Server (8 Tools)
+## MCP Server (10 Tools + Resources)
 Connect directly via Streamable HTTP (`https://api.wireseal.dev/mcp`) or stdio (`npx @wireseal/cli mcp`):
 - `wireseal_list_live_models` — live catalog, availability, quantization, p50 TTFT, and tokens/sec
 - `wireseal_verify_receipt` — Ed25519 JWKS + model-match + C2SP Merkle inclusion verification
 - `wireseal_check_pool_health` — connected providers, active 429 cooldowns, usage totals, and custom combos
+- `wireseal_list_recent_receipts` — enumerate recent 1–30d request telemetry and signed `rcpt_...` IDs
 - `wireseal_delegate_subtask` — route coding/reasoning subtasks with modifiers & provider preferences
-- `wireseal_decide` — calibrated yes/no, multiple-choice, and rubric scoring via `/v1/decisions`
-- `wireseal_ocr` — document, table, and image OCR via `/v1/ocr`
-- `wireseal_embed` — dense vector embeddings via `/v1/embeddings`
-- `wireseal_image` — image generation via `/v1/images/generations`
+- `wireseal_score_decision` — calibrated yes/no, multiple-choice, and rubric scoring via `/v1/decisions`
+- `wireseal_extract_ocr` — document, table, and image OCR via `/v1/ocr`
+- `wireseal_create_embeddings` — dense vector embeddings via `/v1/embeddings`
+- `wireseal_generate_image` — image generation via `/v1/images/generations`
+- `wireseal_transcribe_audio` — speech-to-text transcription via `/v1/audio/transcriptions`
 
 ## Composable Modifiers (Append in Any Order)
 - `:never-stop` — automatic cross-provider HTTP 402/429 peer failover

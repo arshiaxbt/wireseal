@@ -45,7 +45,7 @@ jobs:
 
       - name: Run OSS boundary check, typecheck, tests & build
         run: |
-          python3 -m pip install --quiet cryptography
+          python3 -m pip install --quiet --require-hashes -r packages/python-sdk/requirements-test.txt
           pnpm run check:oss
           pnpm typecheck
           pnpm test
@@ -143,7 +143,7 @@ jobs:
       - name: Build Python sdist and wheel
         if: steps.pypi_check.outputs.exists != 'true'
         run: |
-          python3 -m pip install --upgrade build
+          python3 -m pip install --quiet --require-hashes -r packages/python-sdk/requirements-build.txt
           python3 -m build packages/python-sdk --outdir dist-pypi
 
       - name: Publish wireseal to PyPI via Trusted Publisher

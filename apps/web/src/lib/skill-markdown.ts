@@ -130,24 +130,83 @@ Every response includes \`X-Wireseal-Receipt-Id\`, \`X-Wireseal-Model-Served\`, 
 - Do not bypass user consent or hardcode API keys in committed source files.
 `;
 
-let cachedDigestPromise: Promise<string> | null = null;
+export const WIRESEAL_VERIFY_SKILL_NAME = 'wireseal-verify';
+export const WIRESEAL_VERIFY_SKILL_DESCRIPTION =
+  'Cryptographically verify Wireseal Ed25519 receipts, C2SP RFC 6962 Merkle transparency checkpoints and inclusion proofs, silent model swaps, and blind A/B provider diffs offline using wireseal-verify CLI or SDKs.';
 
-async function computeSkillSha256(): Promise<string> {
-  if (!cachedDigestPromise) {
-    cachedDigestPromise = (async () => {
-      const bytes = new TextEncoder().encode(WIRESEAL_SKILL_MARKDOWN);
-      const hashBuffer = await crypto.subtle.digest('SHA-256', bytes);
-      const hex = Array.from(new Uint8Array(hashBuffer))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-      return `sha256:${hex}`;
-    })();
-  }
-  return cachedDigestPromise;
+export const WIRESEAL_VERIFY_SKILL_MARKDOWN = `---
+name: wireseal-verify
+description: Cryptographically verify Wireseal Ed25519 receipts, C2SP RFC 6962 Merkle transparency checkpoints and inclusion proofs, silent model swaps, and blind A/B provider diffs offline using wireseal-verify CLI or SDKs.
+metadata:
+  version: "5.1.0"
+  homepage: "https://wireseal.dev/verify"
+---
+
+# Wireseal Verify — Offline Ed25519 & C2SP Merkle Transparency Auditing
+
+Use this skill when auditing AI inference authenticity, verifying Ed25519 receipt headers (\`X-Wireseal-Receipt-Id\`, \`X-Wireseal-Signature\`), validating RFC 6962 C2SP Merkle transparency logs, or running blind A/B differential probes against upstream providers.
+
+## Public Verification Endpoints (Zero-Auth)
+- **Public Ed25519 JWKS:** \`GET https://api.wireseal.dev/.well-known/wireseal-jwks.json\`
+- **C2SP Merkle Checkpoint:** \`GET https://api.wireseal.dev/v1/transparency/checkpoint\`
+- **Signed Receipt Lookup:** \`GET https://api.wireseal.dev/v1/receipts/<receipt_id>\`
+- **Browser Offline Verifier:** \`https://wireseal.dev/verify\`
+
+## CLI Commands (\`wireseal-verify\`)
+\`\`\`bash
+npx wireseal-verify receipt rcpt_01JXYZ... --api https://api.wireseal.dev
+npx wireseal-verify log-verify --api https://api.wireseal.dev
+npx wireseal-verify probe prime-intellect/intellect-4:free --api https://api.wireseal.dev
+npx wireseal-verify diff qwen/qwen3.8-27b --provider groq --byok "$GROQ_API_KEY" --api https://api.wireseal.dev
+\`\`\`
+`;
+
+export const WIRESEAL_MCP_SKILL_NAME = 'wireseal-mcp';
+export const WIRESEAL_MCP_SKILL_DESCRIPTION =
+  'Connect coding agents, IDEs, and MCP hosts to Wireseal Streamable HTTP Product MCP (/mcp), Zero-Auth Docs MCP (/docs/mcp), OAuth 2.1 PKCE/CIMD flows, MCP resources, and the zero-spend sandbox (/v1/sandbox).';
+
+export const WIRESEAL_MCP_SKILL_MARKDOWN = `---
+name: wireseal-mcp
+description: Connect coding agents, IDEs, and MCP hosts to Wireseal Streamable HTTP Product MCP (/mcp), Zero-Auth Docs MCP (/docs/mcp), OAuth 2.1 PKCE/CIMD flows, MCP resources, and the zero-spend sandbox (/v1/sandbox).
+metadata:
+  version: "5.1.0"
+  homepage: "https://wireseal.dev/connect"
+---
+
+# Wireseal MCP & Sandbox — Agent Host Integration
+
+Use this skill when connecting Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, ChatGPT, or custom autonomous agents to Wireseal's Streamable HTTP MCP servers and zero-spend testing sandbox.
+
+## MCP Servers (Streamable HTTP, Protocol \`2025-03-26\`)
+- **Product Gateway MCP:** \`https://api.wireseal.dev/mcp\` (OAuth 2.1 + S256 PKCE / CIMD / DCR or \`Authorization: Bearer wsl_live_...\`)
+- **Zero-Auth Docs MCP:** \`https://api.wireseal.dev/docs/mcp\`
+- **Server Cards:** \`https://wireseal.dev/.well-known/mcp/server-card.json\` · \`https://api.wireseal.dev/docs/mcp/server-card\`
+- **Zero-Spend Sandbox:** \`https://api.wireseal.dev/v1/sandbox\` (no API key required; optional \`Bearer wsl_test_sandbox\`)
+`;
+
+const cachedDigestPromises = new Map<string, Promise<string>>();
+
+async function computeMarkdownSha256(key: string, markdown: string): Promise<string> {
+  const existing = cachedDigestPromises.get(key);
+  if (existing) return existing;
+  const p = (async () => {
+    const bytes = new TextEncoder().encode(markdown);
+    const hashBuffer = await crypto.subtle.digest('SHA-256', bytes);
+    const hex = Array.from(new Uint8Array(hashBuffer))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return `sha256:${hex}`;
+  })();
+  cachedDigestPromises.set(key, p);
+  return p;
 }
 
 export async function buildAgentSkillsIndexResponse(): Promise<Response> {
-  const digest = await computeSkillSha256();
+  const [gatewayDigest, verifyDigest, mcpDigest] = await Promise.all([
+    computeMarkdownSha256(WIRESEAL_SKILL_NAME, WIRESEAL_SKILL_MARKDOWN),
+    computeMarkdownSha256(WIRESEAL_VERIFY_SKILL_NAME, WIRESEAL_VERIFY_SKILL_MARKDOWN),
+    computeMarkdownSha256(WIRESEAL_MCP_SKILL_NAME, WIRESEAL_MCP_SKILL_MARKDOWN),
+  ]);
   const payload = {
     $schema: 'https://schemas.agentskills.io/discovery/0.2.0/schema.json',
     skills: [
@@ -156,7 +215,21 @@ export async function buildAgentSkillsIndexResponse(): Promise<Response> {
         type: 'skill-md',
         description: WIRESEAL_SKILL_DESCRIPTION,
         url: `/.well-known/agent-skills/${WIRESEAL_SKILL_NAME}/SKILL.md`,
-        digest,
+        digest: gatewayDigest,
+      },
+      {
+        name: WIRESEAL_VERIFY_SKILL_NAME,
+        type: 'skill-md',
+        description: WIRESEAL_VERIFY_SKILL_DESCRIPTION,
+        url: `/.well-known/agent-skills/${WIRESEAL_VERIFY_SKILL_NAME}/SKILL.md`,
+        digest: verifyDigest,
+      },
+      {
+        name: WIRESEAL_MCP_SKILL_NAME,
+        type: 'skill-md',
+        description: WIRESEAL_MCP_SKILL_DESCRIPTION,
+        url: `/.well-known/agent-skills/${WIRESEAL_MCP_SKILL_NAME}/SKILL.md`,
+        digest: mcpDigest,
       },
     ],
   };
@@ -172,8 +245,8 @@ export async function buildAgentSkillsIndexResponse(): Promise<Response> {
   });
 }
 
-export function buildSkillMarkdownResponse(): Response {
-  return new Response(WIRESEAL_SKILL_MARKDOWN, {
+export function buildSkillMarkdownResponse(markdown: string = WIRESEAL_SKILL_MARKDOWN): Response {
+  return new Response(markdown, {
     status: 200,
     headers: {
       'Content-Type': 'text/markdown; charset=utf-8',

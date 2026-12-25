@@ -51,7 +51,7 @@ jobs:
 
       - name: Run Python SDK unit tests
         run: |
-          python3 -m pip install --quiet cryptography
+          python3 -m pip install --quiet --require-hashes -r packages/python-sdk/requirements-test.txt
           python3 -m unittest discover -s packages/python-sdk/tests -v
 
       - name: Build all packages and apps
@@ -109,14 +109,13 @@ jobs:
           pnpm --filter @wireseal/db build
           pnpm --filter @wireseal/web build
 
-      - name: Install ephemeral Playwright & axe runner
+      - name: Install lockfile-pinned Playwright & axe runner
         run: |
-          mkdir -p /tmp/pw-runner
-          npm --prefix /tmp/pw-runner install --no-save @playwright/test @axe-core/playwright
-          /tmp/pw-runner/node_modules/.bin/playwright install --with-deps chromium
+          npm --prefix .github/ci-e2e ci --no-audit --no-fund
+          .github/ci-e2e/node_modules/.bin/playwright install --with-deps chromium
           # Node native ESM ignores NODE_PATH; symlink into apps/web/node_modules so dynamic import('@axe-core/playwright') resolves cleanly
-          ln -sfn /tmp/pw-runner/node_modules/@playwright apps/web/node_modules/@playwright
-          ln -sfn /tmp/pw-runner/node_modules/@axe-core apps/web/node_modules/@axe-core
+          ln -sfn "$(pwd)/.github/ci-e2e/node_modules/@playwright" apps/web/node_modules/@playwright
+          ln -sfn "$(pwd)/.github/ci-e2e/node_modules/@axe-core" apps/web/node_modules/@axe-core
 
       - name: Run Playwright & axe E2E smoke tests
         env:
@@ -125,4 +124,4 @@ jobs:
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
           NEXT_PUBLIC_API_BASE_URL: https://api.wireseal.dev
         run: |
-          /tmp/pw-runner/node_modules/.bin/playwright test -c apps/web/playwright.config.ts
+          .github/ci-e2e/node_modules/.bin/playwright test -c apps/web/playwright.config.ts

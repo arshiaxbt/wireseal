@@ -14,9 +14,7 @@ on:
           - 'false'
           - 'true'
 
-permissions:
-  contents: read
-  issues: write
+permissions: read-all
 
 concurrency:
   group: free-model-scanner
@@ -26,15 +24,18 @@ jobs:
   scan:
     name: Scan All Zero-Card Provider Catalogs (Internal)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
           cache: pnpm

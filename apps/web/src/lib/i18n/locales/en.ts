@@ -49,6 +49,8 @@ export const en: Messages = {
     title: 'Free AI Models',
     subtitleTemplate: '{models} free models · {providers} zero-card providers · Ed25519 signed.',
     categoryAll: 'All',
+    categoryTrending: 'Trending',
+    trendingNow: 'Trending now',
     categoryFlagship: 'Flagship',
     categorySubagent: 'Subagent',
     categoryReasoning: 'Reasoning',

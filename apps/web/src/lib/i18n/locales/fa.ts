@@ -49,6 +49,8 @@ export const fa: Messages = {
     title: 'مدل‌های رایگان هوش مصنوعی',
     subtitleTemplate: '{models} مدل رایگان · {providers} سرویس‌دهنده بدون کارت · امضای Ed25519.',
     categoryAll: 'همه',
+    categoryTrending: 'ترند',
+    trendingNow: 'ترندهای الان',
     categoryFlagship: 'پرچم‌دار',
     categorySubagent: 'ساب‌ایجنت',
     categoryReasoning: 'استدلال',

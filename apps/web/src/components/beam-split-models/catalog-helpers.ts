@@ -18,7 +18,14 @@ import { BRAND_META, getModelBrandKey, type BrandKey, type BrandMeta } from '../
 import type { Locale } from '@/lib/i18n';
 import { formatProviderShort } from '@/lib/catalog-utils';
 
-export type CategoryFilter = 'all' | 'my-access' | 'flagship' | 'subagent' | ModelCategory | MediaTabGroup;
+export type CategoryFilter =
+  | 'all'
+  | 'trending'
+  | 'my-access'
+  | 'flagship'
+  | 'subagent'
+  | ModelCategory
+  | MediaTabGroup;
 export type AccessFilter = 'no-signup' | 'oauth' | 'api-key';
 export type CodeLang = 'any' | 'python' | 'js' | 'curl';
 export type SortKey = 'name' | 'pools' | 'context' | 'speed';
@@ -108,15 +115,50 @@ export const BRAND_POPULARITY_ORDER: readonly BrandKey[] = [
   'google',
   'deepseek',
   'qwen',
-  'nvidia',
   'z-ai',
   'moonshotai',
   'minimax',
+  'nvidia',
+  'thinkingmachines',
+  'cohere',
   'xiaomi',
   'tencent',
-  'cohere',
-  'thinkingmachines',
 ];
+
+/**
+ * Curated cross-lab Trending leaderboard ordered by late-2026 developer demand,
+ * release recency, capability benchmarks, and live zero-card route depth.
+ * Offline models are automatically omitted by live availability filtering.
+ */
+export const TRENDING_MODEL_ORDER: readonly string[] = [
+  'google/gemini-helium',
+  'deepseek/deepseek-v4.1-flash-1214',
+  'z-ai/glm-5.3:free',
+  'qwen/qwen4-35b-a3b',
+  'openai/gpt-6.2-sol',
+  'moonshotai/kimi-k3.1-pro',
+  'google/gemini-4-hydrogen',
+  'minimaxai/minimax-m3.1-flash',
+  'thinkingmachines/inkling-2-small',
+  'prime-intellect/intellect-4:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'deepseek/deepseek-v4-pro',
+  'reflection/beam-contributor',
+  'qwen/qwen3.7-flash:free',
+  'merkium/neptune-1.1',
+];
+
+export const TRENDING_MODEL_RANK = new Map<string, number>(
+  TRENDING_MODEL_ORDER.map((id, idx) => [id, idx]),
+);
+
+export function isTrendingModelId(modelId: string): boolean {
+  return TRENDING_MODEL_RANK.has(modelId);
+}
+
+export function getTrendingRank(modelId: string): number {
+  return TRENDING_MODEL_RANK.get(modelId) ?? Number.MAX_SAFE_INTEGER;
+}
 
 export const BRAND_POPULARITY_RANK = new Map<BrandKey, number>(
   BRAND_POPULARITY_ORDER.map((brand, idx) => [brand, idx]),
@@ -434,6 +476,7 @@ export const MODELS_UI_COPY: Readonly<Record<Locale, ModelsUiCopy>> = {
 
 export const VALID_TAB_PARAMS: ReadonlySet<string> = new Set([
   'all',
+  'trending',
   'my-access',
   'flagship',
   'subagent',
@@ -458,20 +501,46 @@ export function isMediaTab(cat: CategoryFilter): cat is MediaTabGroup {
 }
 
 /**
- * Secondary models tucked behind a per-brand "+N more" toggle ONLY for genuinely
- * lightweight/open-weight subagent models inside large brands:
- * Google Gemma 4 (+2), NVIDIA (+3), and Qwen (+2).
- * All flagship tiers (all Gemini models, all DeepSeek models, GLM-5.3, Inkling-2)
- * stay immediately visible — and no brand ever shows an awkward "+1 more".
+ * Older, superseded, lightweight, or open-weight secondary LLM models tucked behind
+ * each brand's "+N more" toggle on the default unfiltered All view so top rows stay
+ * crisp and focused on current flagship/trending models.
  */
 export const SECONDARY_MODEL_IDS: ReadonlySet<string> = new Set([
+  // Google — superseded 3.6/3.5 Lite + Gemma 4 variants (+5 more)
+  'google/gemini-3.6-flash',
+  'google/gemini-3.5-flash-lite',
   'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
+  'google/gemma-4-e4b',
+  // DeepSeek — older Oct snapshot superseded by 1214 (+1 more)
+  'deepseek/deepseek-v4.1-flash-1017',
+  // Qwen — mid-size / older / tiny 2B variants (+3 more)
+  'qwen/qwen3.8-27b',
+  'qwen/qwen3.8-flash-next',
+  'qwen/qwen3.5-2b',
+  // NVIDIA — lightweight / nano / bolt variants (+3 more)
   'nvidia/nemotron-3.5-lightning:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   'nvidia/nemotron-3.5-bolt-e4b',
-  'qwen/qwen3.8-27b',
-  'qwen/qwen3.8-flash-next',
+  // OpenAI — older 6.1 Sol & 6 Luna when live/offline-shown (+2 more)
+  'openai/gpt-6.1-sol',
+  'openai/gpt-6-luna',
+]);
+
+/**
+ * Older, superseded, or fast/lite secondary Decision & Multimodal models tucked
+ * behind each brand's "+N more" toggle on unfiltered media tabs.
+ */
+export const SECONDARY_MEDIA_MODEL_IDS: ReadonlySet<string> = new Set([
+  'cloudflare/clef',
+  'cloudflare/clef-omni',
+  'cloudflare/clef-flash',
+  'cloudflare/clairic-flash',
+  'google/gemini-decision-1',
+  'google/gemini-3.8-flash-lite-tts',
+  'cohere/embed-v5.0-fast',
+  'cohere/rerank-v5.0-fast',
+  'nvidia/nemotron-3.5-embed-1b:free',
 ]);
 
 export function countUniquePools(entry: EnrichedModelEntry): number {
@@ -480,6 +549,7 @@ export function countUniquePools(entry: EnrichedModelEntry): number {
 
 export const LLM_CATEGORIES: readonly { readonly id: CategoryFilter }[] = [
   { id: 'all' },
+  { id: 'trending' },
   { id: 'my-access' },
   { id: 'flagship' },
   { id: 'subagent' },
@@ -712,7 +782,15 @@ export function groupModelsByBrand(entries: readonly EnrichedModelEntry[]): read
 
   return Array.from(grouped.entries())
     .map(([brandKey, models]) => {
-      const sorted = [...models].sort((a, b) => a.model.popularityRank - b.model.popularityRank);
+      const sorted = [...models].sort((a, b) => {
+        const secA = SECONDARY_MODEL_IDS.has(a.model.id) ? 1 : 0;
+        const secB = SECONDARY_MODEL_IDS.has(b.model.id) ? 1 : 0;
+        if (secA !== secB) return secA - secB;
+        const trendA = getTrendingRank(a.model.id);
+        const trendB = getTrendingRank(b.model.id);
+        if (trendA !== trendB) return trendA - trendB;
+        return a.model.popularityRank - b.model.popularityRank;
+      });
       return {
         brandKey,
         meta: BRAND_META[brandKey],

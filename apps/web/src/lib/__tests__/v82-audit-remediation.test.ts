@@ -99,8 +99,16 @@ import sitemap from '@/app/sitemap';
 import {
   buildMediaSnippet,
   buildUniversalSnippet,
+  getTrendingRank,
+  groupModelsByBrand,
+  isTrendingModelId,
+  LLM_CATEGORIES,
   MODELS_UI_COPY,
   modelMatchesSingleRouteFilters,
+  SECONDARY_MEDIA_MODEL_IDS,
+  SECONDARY_MODEL_IDS,
+  TRENDING_MODEL_ORDER,
+  VALID_TAB_PARAMS,
 } from '@/components/beam-split-models/catalog-helpers';
 import { GET_KEY_MODAL_COPY } from '@/components/get-key-modal-locales';
 import {
@@ -1224,6 +1232,83 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(layoutSrc).toContain("softwareVersion: '5.1.0'");
       expect(layoutSrc).not.toContain("version: '5.0.0'");
       expect(layoutSrc).not.toContain("softwareVersion: '5.0.0'");
+    });
+
+    it('tucks older/superseded/tiny models behind Show More and ranks Trending models first', () => {
+      // Every legacy/superseded/tiny LLM variant is inside SECONDARY_MODEL_IDS
+      for (const secondaryId of [
+        'google/gemini-3.6-flash',
+        'google/gemini-3.5-flash-lite',
+        'google/gemma-4-31b-it:free',
+        'google/gemma-4-26b-a4b-it:free',
+        'google/gemma-4-e4b',
+        'deepseek/deepseek-v4.1-flash-1017',
+        'qwen/qwen3.5-2b',
+        'qwen/qwen3.8-27b',
+        'qwen/qwen3.8-flash-next',
+        'nvidia/nemotron-3.5-lightning:free',
+        'nvidia/nemotron-3.5-bolt-e4b',
+        'openai/gpt-6.1-sol',
+        'openai/gpt-6-luna',
+      ]) {
+        expect(SECONDARY_MODEL_IDS.has(secondaryId), `${secondaryId} must be tucked in Show More`).toBe(
+          true,
+        );
+      }
+
+      // Flagship/current Google, DeepSeek, Qwen models remain visible primary rows
+      for (const primaryId of [
+        'google/gemini-helium',
+        'google/gemini-4-hydrogen',
+        'google/gemini-3.8-flash',
+        'deepseek/deepseek-v4.1-flash-1214',
+        'deepseek/deepseek-v4-pro',
+        'qwen/qwen4-35b-a3b',
+        'qwen/qwen3.5-397b-a17b',
+        'z-ai/glm-5.3:free',
+      ]) {
+        expect(SECONDARY_MODEL_IDS.has(primaryId), `${primaryId} must stay primary`).toBe(false);
+      }
+
+      // Trending tab & ranked order are wired cleanly
+      expect(VALID_TAB_PARAMS.has('trending')).toBe(true);
+      expect(LLM_CATEGORIES.some((c) => c.id === 'trending')).toBe(true);
+      expect(TRENDING_MODEL_ORDER.length).toBeGreaterThanOrEqual(10);
+      expect(isTrendingModelId('google/gemini-helium')).toBe(true);
+      expect(getTrendingRank('google/gemini-helium')).toBeLessThan(
+        getTrendingRank('deepseek/deepseek-v4-pro'),
+      );
+
+      // Within-brand grouping puts trending primary models before older/secondary models
+      const entries = ALL_MODELS.map((model) => ({
+        model,
+        liveAvailable: true,
+        latestReceipt: null,
+        avgLatencyMs: null,
+        uptime24h: null,
+        sampleCount24h: 0,
+      })) as unknown as Parameters<typeof groupModelsByBrand>[0];
+      const groups = groupModelsByBrand(entries);
+      const googleGroup = groups.find((g) => g.brandKey === 'google');
+      expect(googleGroup?.models[0]?.model.id).toBe('google/gemini-helium');
+      expect(googleGroup?.models[1]?.model.id).toBe('google/gemini-4-hydrogen');
+      const deepseekGroup = groups.find((g) => g.brandKey === 'deepseek');
+      expect(deepseekGroup?.models[0]?.model.id).toBe('deepseek/deepseek-v4.1-flash-1214');
+      expect(deepseekGroup?.models.at(-1)?.model.id).toBe('deepseek/deepseek-v4.1-flash-1017');
+      const qwenGroup = groups.find((g) => g.brandKey === 'qwen');
+      expect(qwenGroup?.models[0]?.model.id).toBe('qwen/qwen4-35b-a3b');
+
+      // Older/fast media variants are tucked behind per-brand Show More
+      for (const secondaryMediaId of [
+        'cloudflare/clef',
+        'cloudflare/clef-flash',
+        'google/gemini-decision-1',
+        'google/gemini-3.8-flash-lite-tts',
+        'cohere/embed-v5.0-fast',
+        'nvidia/nemotron-3.5-embed-1b:free',
+      ]) {
+        expect(SECONDARY_MEDIA_MODEL_IDS.has(secondaryMediaId)).toBe(true);
+      }
     });
   });
 });

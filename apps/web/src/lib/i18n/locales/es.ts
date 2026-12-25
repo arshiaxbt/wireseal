@@ -50,6 +50,8 @@ export const es: Messages = {
     subtitleTemplate:
       '{models} modelos gratis · {providers} proveedores sin tarjeta · Firma Ed25519.',
     categoryAll: 'Todos',
+    categoryTrending: 'Tendencia',
+    trendingNow: 'En tendencia',
     categoryFlagship: 'Insignia',
     categorySubagent: 'Subagente',
     categoryReasoning: 'Razonamiento',

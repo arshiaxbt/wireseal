@@ -49,6 +49,8 @@ export const zh: Messages = {
     title: '免费 AI 模型目录',
     subtitleTemplate: '{models} 个免费模型 · {providers} 家免卡供应商 · Ed25519 签名。',
     categoryAll: '全部',
+    categoryTrending: '热门',
+    trendingNow: '当前热门',
     categoryFlagship: '旗舰',
     categorySubagent: '子代理',
     categoryReasoning: '推理',

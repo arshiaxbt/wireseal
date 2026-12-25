@@ -15,6 +15,7 @@ import {
   ChevronDown,
   Columns2,
   Copy,
+  Flame,
   GitBranch,
   KeyRound,
   Link2,
@@ -99,6 +100,7 @@ import {
   MEDIA_CATEGORIES,
   MODELS_UI_COPY,
   ONE_CLICK_OAUTH_PROVIDERS,
+  SECONDARY_MEDIA_MODEL_IDS,
   SECONDARY_MODEL_IDS,
   VALID_TAB_PARAMS,
   ZERO_SIGNUP_PROVIDERS,
@@ -106,11 +108,13 @@ import {
   buildMediaSnippet,
   buildUniversalSnippet,
   countUniquePools,
+  getTrendingRank,
   groupMediaByBrand,
   groupModelsByBrand,
   hashSeed,
   isMediaTab,
   isNicheLlmEntry,
+  isTrendingModelId,
   matchesAccessFilter,
   modelMatchesSingleRouteFilters,
   splitBrandPrefix,
@@ -602,6 +606,13 @@ export function BeamSplitModels() {
           setSortKey(null);
           setExpandedId(matchedMedia.id);
           setCodeOpenFor(null);
+          if (SECONDARY_MEDIA_MODEL_IDS.has(matchedMedia.id)) {
+            const mediaBrand = getModelBrandKey(matchedMedia.id);
+            setExpandedBrandMore((prev) => ({
+              ...prev,
+              [`media:${matchedMedia.tabGroup}:${mediaBrand}`]: true,
+            }));
+          }
           if (
             !evaluateMediaModelAvailability(matchedMedia, {
               offlineProviders: offlineProviderSet,
@@ -1047,7 +1058,9 @@ export function BeamSplitModels() {
     const q = deferredSearchQuery.trim().toLowerCase();
     return sourceLlmModels
       .filter((entry) => {
-        if (category === 'flagship') {
+        if (category === 'trending') {
+          if (!isTrendingModelId(entry.model.id)) return false;
+        } else if (category === 'flagship') {
           if (!entry.model.isFlagship) return false;
         } else if (category === 'subagent') {
           if (!entry.model.isSubagent) return false;
@@ -1078,7 +1091,13 @@ export function BeamSplitModels() {
 
         return matchesLlmQuery(entry, q);
       })
-      .sort((a, b) => a.model.popularityRank - b.model.popularityRank);
+      .sort((a, b) => {
+        if (category === 'trending') {
+          const tDiff = getTrendingRank(a.model.id) - getTrendingRank(b.model.id);
+          if (tDiff !== 0) return tDiff;
+        }
+        return a.model.popularityRank - b.model.popularityRank;
+      });
   }, [
     accessFilter,
     category,
@@ -1104,6 +1123,7 @@ export function BeamSplitModels() {
     let hidden = 0;
     if (!isMediaTab(category)) {
       for (const entry of offlineLlmModels) {
+        if (category === 'trending' && !isTrendingModelId(entry.model.id)) continue;
         if (category === 'flagship' && !entry.model.isFlagship) continue;
         if (category === 'subagent' && !entry.model.isSubagent) continue;
         if (category === 'vision' && entry.model.category !== 'vision' && !entry.model.supportsVision) {
@@ -1111,6 +1131,7 @@ export function BeamSplitModels() {
         }
         if (
           category !== 'all' &&
+          category !== 'trending' &&
           category !== 'flagship' &&
           category !== 'subagent' &&
           category !== 'vision' &&
@@ -1175,7 +1196,24 @@ export function BeamSplitModels() {
     !showOffline &&
     accessFilter === null &&
     deferredSearchQuery.trim() === '';
+  const isDefaultUnfilteredMedia =
+    activeMediaView &&
+    !readyNowOnly &&
+    !zdrOnly &&
+    !showOffline &&
+    accessFilter === null &&
+    deferredSearchQuery.trim() === '';
+  const isTrendingView = category === 'trending';
   const isSortedFlatView = sortKey !== null;
+
+  const trendingQuickPicks = React.useMemo(
+    () =>
+      allModels
+        .filter((entry) => isTrendingModelId(entry.model.id))
+        .sort((a, b) => getTrendingRank(a.model.id) - getTrendingRank(b.model.id))
+        .slice(0, 6),
+    [allModels],
+  );
 
   const featuredModels = React.useMemo(
     () => filteredModels.filter((e) => !isNicheLlmEntry(e)),
@@ -1219,11 +1257,12 @@ export function BeamSplitModels() {
       );
     }
     if (isSortedFlatView) return sortedFlatModels;
+    if (isTrendingView) return visibleModels;
     return brandGroups.flatMap((group) => {
       if (collapsedBrands[group.brandKey]) return [];
       const primary = group.models.filter((e) => !SECONDARY_MODEL_IDS.has(e.model.id));
       const secondary = group.models.filter((e) => SECONDARY_MODEL_IDS.has(e.model.id));
-      const canTuck = isDefaultUnfilteredView && primary.length >= 2 && secondary.length >= 2;
+      const canTuck = isDefaultUnfilteredView && primary.length >= 2 && secondary.length >= 1;
       if (canTuck && !expandedBrandMore[group.brandKey]) {
         return primary;
       }
@@ -1234,6 +1273,8 @@ export function BeamSplitModels() {
     myAccessLlmGroups,
     isSortedFlatView,
     sortedFlatModels,
+    isTrendingView,
+    visibleModels,
     brandGroups,
     collapsedBrands,
     isDefaultUnfilteredView,
@@ -1431,7 +1472,7 @@ export function BeamSplitModels() {
     setCollapsedBrands((prev) => ({ ...prev, [sectionKey]: !prev[sectionKey] }));
   }, []);
 
-  const toggleBrandMore = React.useCallback((brandKey: BrandKey) => {
+  const toggleBrandMore = React.useCallback((brandKey: string) => {
     setExpandedBrandMore((prev) => ({ ...prev, [brandKey]: !prev[brandKey] }));
   }, []);
 
@@ -1478,6 +1519,8 @@ export function BeamSplitModels() {
       switch (id) {
         case 'all':
           return t.home.categoryAll;
+        case 'trending':
+          return t.home.categoryTrending;
         case 'my-access':
           return ui.myAccessTab;
         case 'flagship':
@@ -1575,6 +1618,7 @@ export function BeamSplitModels() {
       <div
         key={model.id}
         role="listitem"
+        data-model-row={model.id}
         data-open={isOpen ? 'true' : 'false'}
         className={cn(
           'precision-row border-b transition-colors duration-150',
@@ -2794,6 +2838,7 @@ export function BeamSplitModels() {
                   {LLM_CATEGORIES.map((cat) => {
                     const active = category === cat.id;
                     const isMyAccess = cat.id === 'my-access';
+                    const isTrendingTab = cat.id === 'trending';
                     return (
                       <button
                         key={cat.id}
@@ -2802,6 +2847,7 @@ export function BeamSplitModels() {
                         tabIndex={active ? 0 : -1}
                         aria-selected={active}
                         data-my-access-tab={isMyAccess ? 'true' : undefined}
+                        data-trending-tab={isTrendingTab ? 'true' : undefined}
                         onClick={() => {
                           setCategory(cat.id);
                           setSortKey(null);
@@ -2812,6 +2858,15 @@ export function BeamSplitModels() {
                         )}
                       >
                         <span className="inline-flex items-center gap-1.5">
+                          {isTrendingTab && (
+                            <Flame
+                              aria-hidden="true"
+                              className={cn(
+                                'size-3 shrink-0',
+                                active ? 'text-verified' : 'text-muted-foreground',
+                              )}
+                            />
+                          )}
                           {isMyAccess && unlockedTotalCount > 0 && (
                             <span
                               aria-hidden="true"
@@ -3477,6 +3532,15 @@ export function BeamSplitModels() {
               {mediaBrandGroups.map((group, groupIdx) => {
                 const collapsed = Boolean(collapsedBrands[group.brandKey]);
                 const waveDelay = getWaveDelay(groupIdx, reduceMotion);
+                const primaryMedia = group.models.filter((m) => !SECONDARY_MEDIA_MODEL_IDS.has(m.id));
+                const secondaryMedia = group.models.filter((m) => SECONDARY_MEDIA_MODEL_IDS.has(m.id));
+                const canTuckMedia =
+                  isDefaultUnfilteredMedia &&
+                  primaryMedia.length >= 1 &&
+                  secondaryMedia.length >= 1;
+                const mediaMoreKey = `media:${category}:${group.brandKey}`;
+                const isMediaMoreExpanded = Boolean(expandedBrandMore[mediaMoreKey]);
+                const baseMediaModels = canTuckMedia ? primaryMedia : group.models;
                 return (
                   <motion.section
                     key={group.brandKey}
@@ -3541,8 +3605,42 @@ export function BeamSplitModels() {
                           className="overflow-hidden"
                         >
                           <div role="list">
-                            {group.models.map((media) => renderMediaRow(media, false))}
+                            {baseMediaModels.map((media) => renderMediaRow(media, false))}
+                            {canTuckMedia && isMediaMoreExpanded && (
+                              <div>
+                                {secondaryMedia.map((media) => renderMediaRow(media, false))}
+                              </div>
+                            )}
                           </div>
+                          {canTuckMedia && (
+                            <div className="pt-2">
+                              <button
+                                type="button"
+                                data-media-brand-more={group.brandKey}
+                                aria-expanded={isMediaMoreExpanded}
+                                onClick={() => toggleBrandMore(mediaMoreKey)}
+                                className="inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
+                              >
+                                <span>
+                                  {isMediaMoreExpanded
+                                    ? t.home.showLessBrand
+                                    : formatMessage(t.home.showMoreBrand, {
+                                        count: secondaryMedia.length,
+                                      })}
+                                </span>
+                                <ChevronDown
+                                  aria-hidden="true"
+                                  className={cn(
+                                    'size-3 motion-reduce:transition-none',
+                                    !reduceMotion && 'transition-transform duration-200',
+                                  )}
+                                  style={{
+                                    transform: isMediaMoreExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                                  }}
+                                />
+                              </button>
+                            </div>
+                          )}
                         </motion.div>
                       )}
                     </AnimatePresence>
@@ -3553,6 +3651,70 @@ export function BeamSplitModels() {
           )
         ) : (
           <>
+        {/* Ultra-slim Trending Now quick-jump strip on default All view (zero duplicate table rows) */}
+        {isDefaultUnfilteredView && !isSortedFlatView && trendingQuickPicks.length > 0 && (
+          <div
+            data-trending-strip="true"
+            tabIndex={0}
+            aria-label={t.home.trendingNow}
+            className="no-scrollbar mb-5 flex items-center gap-2 overflow-x-auto pb-1"
+          >
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-secondary-foreground">
+              <Flame aria-hidden="true" className="size-3 text-verified" />
+              <span>{t.home.trendingNow}</span>
+            </span>
+            {trendingQuickPicks.map((entry) => {
+              const bk = getModelBrandKey(entry.model);
+              const shortName = splitBrandPrefix(entry.model.name).rest;
+              const isSelected = expandedId === entry.model.id;
+              return (
+                <button
+                  key={entry.model.id}
+                  type="button"
+                  onClick={() => {
+                    if (isNicheLlmEntry(entry)) {
+                      setShowAllModels(true);
+                    }
+                    if (SECONDARY_MODEL_IDS.has(entry.model.id)) {
+                      setExpandedBrandMore((prev) => ({ ...prev, [bk]: true }));
+                    }
+                    setCollapsedBrands((prev) => ({ ...prev, [bk]: false }));
+                    setActiveModelId(entry.model.id);
+                    setExpandedId(entry.model.id);
+                    setCodeOpenFor(null);
+                    window.requestAnimationFrame(() => {
+                      document
+                        .querySelector<HTMLElement>(`[data-model-row="${CSS.escape(entry.model.id)}"]`)
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    });
+                  }}
+                  className={cn(
+                    'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[11.5px] font-medium transition-colors duration-150 instrument-press',
+                    isSelected
+                      ? 'border-verified/60 bg-verified/10 text-foreground'
+                      : 'border-border bg-surface text-secondary-foreground hover:border-border-strong hover:text-foreground',
+                  )}
+                >
+                  <BrandIcon brandKey={bk} size={12} className="shrink-0 text-foreground" />
+                  <span dir="ltr">{shortName}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              data-trending-view-all="true"
+              onClick={() => {
+                setCategory('trending');
+                setSortKey(null);
+              }}
+              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2 text-[11.5px] font-medium text-verified hover:underline underline-offset-4"
+            >
+              <span>{t.home.categoryTrending}</span>
+              <ArrowUpRight aria-hidden="true" className="size-3 rtl:-scale-x-100" />
+            </button>
+          </div>
+        )}
+
         {/* Clickable Sortable Column Header Bar (pixel-aligned with precision rows) */}
         {visibleModels.length > 0 && (
           <div
@@ -3705,6 +3867,15 @@ export function BeamSplitModels() {
           <div key={`sorted-${sortKey}-${sortDir}`} role="list" className="border-t border-border/60">
             {sortedFlatModels.map((entry) => renderModelRow(entry, true))}
           </div>
+        ) : isTrendingView ? (
+          <div
+            key="trending-leaderboard"
+            data-trending-leaderboard="true"
+            role="list"
+            className="border-t border-border/60"
+          >
+            {visibleModels.map((entry) => renderModelRow(entry, true))}
+          </div>
         ) : (
           <div className="space-y-9">
             {brandGroups.map((group, groupIdx) => {
@@ -3713,7 +3884,7 @@ export function BeamSplitModels() {
               const primaryModels = group.models.filter((e) => !SECONDARY_MODEL_IDS.has(e.model.id));
               const secondaryModels = group.models.filter((e) => SECONDARY_MODEL_IDS.has(e.model.id));
               const canTuckSecondary =
-                isDefaultUnfilteredView && primaryModels.length >= 2 && secondaryModels.length >= 2;
+                isDefaultUnfilteredView && primaryModels.length >= 2 && secondaryModels.length >= 1;
               const isMoreExpanded = Boolean(expandedBrandMore[group.brandKey]);
               const baseModels = canTuckSecondary ? primaryModels : group.models;
 

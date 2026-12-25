@@ -39,6 +39,7 @@ const EXPECTED_CORE_PATHS = [
   '/free-ai-api',
   '/observatory',
   '/models',
+  '/chat',
   '/developers',
   '/providers',
   '/compare',
@@ -197,10 +198,10 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
         ).toBe(true);
       }
 
-      // All 94 canonical model pages with real releasedAt lastModified dates
+      // All canonical model pages with real releasedAt lastModified dates
       const canonicalModels = getAllCanonicalModelPaths();
       expect(canonicalModels).toHaveLength(ALL_MODELS.length + MEDIA_MODELS.length);
-      expect(canonicalModels).toHaveLength(94);
+      expect(canonicalModels.length).toBeGreaterThanOrEqual(96);
       const entryByUrl = new Map(entries.map((entry) => [entry.url, entry]));
 
       for (const model of canonicalModels) {

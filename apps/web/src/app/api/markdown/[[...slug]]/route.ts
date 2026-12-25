@@ -489,6 +489,24 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
 - **OpenAPI 3.1 Spec:** ${APP_URL}/openapi.json`,
     };
   }
+  if (normalized === '/chat') {
+    return {
+      status: 200,
+      markdown: `# Wireseal AI Chat Workspace
+
+> Direct browser streaming chat across ${ALL_MODELS.length + MEDIA_MODELS.length} verified free AI models and ${PROVIDER_LIST.length} zero-card providers. 100% local IndexedDB conversation history (zero server-side prompt storage), Vision, OCR (\`/v1/ocr\`), \`/imagine\` image generation (\`/v1/images/generations\`), live \`:online\` web citations, and per-reply Ed25519 signed receipts.
+
+## Capabilities
+- **Direct Browser Streaming:** Streams directly from your browser to \`${API_URL}/v1/chat/completions\` using your own \`wsl_live_\` key (Zero-Operator-AI-Spend).
+- **Local-Only History:** Threads, messages, and image attachments are stored solely in browser IndexedDB (\`wireseal_chat_v1\`).
+- **Composable Modifiers:** Toggle \`:never-stop\`, \`:zdr\`, \`:redact\`, \`:online\`, and \`:cache\` inline (\`:zdr\` and \`:online\` are strictly mutually exclusive).
+- **Cryptographic Verification:** Every assistant turn includes a clickable Ed25519 receipt badge linking directly to Proof Drawer inspection and \`${APP_URL}/verify\`.
+
+- **Canonical URL:** ${APP_URL}/chat
+- **API Keys Console:** ${APP_URL}/keys
+- **Verified Model Catalog:** ${APP_URL}/models`,
+    };
+  }
   if (normalized === '/keys') {
     return {
       status: 200,

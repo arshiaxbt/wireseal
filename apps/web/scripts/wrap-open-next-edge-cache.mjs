@@ -29,6 +29,7 @@ const BUILD_ID_PATH = path.join(OPEN_NEXT_DIR, 'assets/BUILD_ID');
 const STATIC_HTML_PATHS = [
   '/',
   '/about',
+  '/chat',
   '/compare',
   '/compare/litellm-vs-wireseal',
   '/compare/openrouter-vs-wireseal',

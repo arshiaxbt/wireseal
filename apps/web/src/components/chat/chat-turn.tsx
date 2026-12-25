@@ -1,0 +1,508 @@
+'use client';
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import * as React from 'react';
+import Link from 'next/link';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  ChevronDown,
+  Download,
+  Globe,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+  Star,
+} from 'lucide-react';
+import type { WiresealReceipt } from '@wireseal/shared/headers';
+import {
+  getAttachment,
+  type ChatMessage,
+  type ChatMessageAttachmentRef,
+} from '@/lib/chat-db';
+import { sanitizeHttpsUrl } from '@/lib/chat-stream';
+import { formatProviderShort } from '@/lib/catalog-utils';
+import { formatMessage } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/context';
+import { cn } from '@/lib/utils';
+import { CopyButton } from '@/components/copy-button';
+import { ChatMarkdown } from './chat-markdown';
+
+function useAttachmentObjectUrl(attachmentId: string | undefined): {
+  readonly url: string | null;
+  readonly mimeType: string | null;
+} {
+  const [state, setState] = React.useState<{
+    readonly url: string | null;
+    readonly mimeType: string | null;
+  }>({ url: null, mimeType: null });
+
+  React.useEffect(() => {
+    if (!attachmentId) {
+      setState({ url: null, mimeType: null });
+      return;
+    }
+    let cancelled = false;
+    let createdUrl: string | null = null;
+
+    void getAttachment(attachmentId).then((att) => {
+      if (cancelled || !att?.blob) return;
+      createdUrl = URL.createObjectURL(att.blob);
+      setState({ url: createdUrl, mimeType: att.mimeType });
+    });
+
+    return () => {
+      cancelled = true;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [attachmentId]);
+
+  return state;
+}
+
+function AttachmentImagePreview({
+  attachment,
+  downloadLabel,
+}: {
+  readonly attachment: ChatMessageAttachmentRef;
+  readonly downloadLabel: string;
+}) {
+  const { url, mimeType } = useAttachmentObjectUrl(attachment.id);
+  if (!url) return null;
+
+  if (attachment.kind === 'generated-image') {
+    const ext = mimeType?.includes('jpeg') ? 'jpg' : 'png';
+    return (
+      <figure className="mt-2 max-w-md overflow-hidden rounded-xl border border-border bg-inset">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={url}
+          alt={attachment.name || 'Generated image'}
+          className="block max-h-[420px] w-full object-contain"
+        />
+        <figcaption className="flex items-center justify-between gap-2 border-t border-border/80 px-3 py-2 text-[11px] text-muted-foreground">
+          <span dir="auto" className="truncate">
+            {attachment.name || 'FLUX Image'}
+          </span>
+          <a
+            href={url}
+            download={`wireseal-image-${attachment.id}.${ext}`}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-[10.5px] font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-hover instrument-press"
+          >
+            <Download className="size-3" aria-hidden="true" />
+            <span>{downloadLabel}</span>
+          </a>
+        </figcaption>
+      </figure>
+    );
+  }
+
+  return (
+    <div className="relative inline-flex items-center gap-2 overflow-hidden rounded-lg border border-border bg-inset p-1">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={url}
+        alt={attachment.name || 'Attached image'}
+        className="size-16 rounded-md object-cover"
+      />
+      <div className="pe-2 text-[11px]">
+        <div dir="auto" className="max-w-[160px] truncate font-medium text-foreground">
+          {attachment.name || 'image'}
+        </div>
+        <div dir="ltr" className="font-mono text-[10px] text-muted-foreground">
+          {attachment.kind === 'user-ocr' ? 'OCR (/v1/ocr)' : 'Vision'}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface ChatTurnProps {
+  readonly message: ChatMessage;
+  readonly isStreaming?: boolean;
+  readonly isThinkingActive?: boolean;
+  readonly showStarLink?: boolean;
+  readonly githubRepoUrl: string;
+  readonly onInspectReceipt: (modelId: string, receiptId: string) => Promise<void>;
+  readonly onRegenerate?: () => void;
+}
+
+export const ChatTurn = React.memo(function ChatTurn({
+  message,
+  isStreaming = false,
+  isThinkingActive = false,
+  showStarLink = false,
+  githubRepoUrl,
+  onInspectReceipt,
+  onRegenerate,
+}: ChatTurnProps) {
+  const { t } = useI18n();
+  const [thinkingOpen, setThinkingOpen] = React.useState(false);
+  const [fetchingProof, setFetchingProof] = React.useState(false);
+  const [starDismissed, setStarDismissed] = React.useState(false);
+
+  if (message.role === 'user') {
+    return (
+      <article aria-label="User message" className="flex flex-col items-end gap-2">
+        {message.attachments && message.attachments.length > 0 && (
+          <div className="flex flex-wrap justify-end gap-2">
+            {message.attachments.map((att) => (
+              <AttachmentImagePreview
+                key={att.id}
+                attachment={att}
+                downloadLabel={t.chat.downloadImage}
+              />
+            ))}
+          </div>
+        )}
+        {message.content.trim().length > 0 && (
+          <div
+            dir="auto"
+            className="max-w-[86%] whitespace-pre-wrap break-words rounded-2xl border border-border bg-surface px-4 py-2.5 text-[14.5px] leading-relaxed text-foreground sm:max-w-[78%]"
+          >
+            {message.content}
+          </div>
+        )}
+      </article>
+    );
+  }
+
+  const meta = message.receiptMeta;
+  const displayModel = meta?.modelServed || message.modelId || 'wireseal';
+  const displayProvider = meta?.upstreamProvider ? formatProviderShort(meta.upstreamProvider) : null;
+  const hasReasoning = Boolean(message.reasoning && message.reasoning.trim().length > 0);
+  const thinkingSec =
+    typeof message.thinkingDurationMs === 'number'
+      ? Math.max(0.1, message.thinkingDurationMs / 1000).toFixed(1)
+      : null;
+
+  const safeCitations = React.useMemo(() => {
+    if (!message.citations || message.citations.length === 0) return [];
+    return message.citations.filter((c) => Boolean(sanitizeHttpsUrl(c.url)));
+  }, [message.citations]);
+
+  async function handleInspectClick() {
+    if (!meta?.receiptId || fetchingProof) return;
+    setFetchingProof(true);
+    try {
+      await onInspectReceipt(displayModel, meta.receiptId);
+    } finally {
+      setFetchingProof(false);
+    }
+  }
+
+  return (
+    <article aria-label="Assistant reply" className="group/turn space-y-2.5">
+      {/* Subtle 1-line model header */}
+      <div className="flex items-center gap-2 text-[11.5px] text-muted-foreground">
+        <span
+          aria-hidden="true"
+          className={cn(
+            'size-1.5 shrink-0 rounded-full',
+            isStreaming
+              ? 'animate-pulse bg-verified'
+              : message.error
+                ? 'bg-failed'
+                : 'bg-verified/80',
+          )}
+        />
+        <span dir="ltr" className="truncate font-mono text-[11.5px] font-medium text-foreground">
+          {displayModel}
+        </span>
+        {displayProvider && (
+          <>
+            <span aria-hidden="true" className="opacity-40">
+              ·
+            </span>
+            <span dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
+              {displayProvider}
+            </span>
+          </>
+        )}
+      </div>
+
+      {/* Collapsible Thinking Block */}
+      {(hasReasoning || isThinkingActive) && (
+        <div className="border-s-2 border-border-strong ps-3">
+          <button
+            type="button"
+            aria-expanded={thinkingOpen}
+            onClick={() => setThinkingOpen((prev) => !prev)}
+            className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {isThinkingActive && (
+              <span
+                aria-hidden="true"
+                className="size-1.5 animate-pulse rounded-full bg-verified"
+              />
+            )}
+            <span>
+              {isThinkingActive
+                ? t.chat.thinking
+                : thinkingSec
+                  ? formatMessage(t.chat.thoughtFor, { s: thinkingSec })
+                  : t.chat.thinking.replace(/\.\.\.$/, '')}
+            </span>
+            <ChevronDown
+              aria-hidden="true"
+              className={cn(
+                'size-3.5 transition-transform duration-150',
+                thinkingOpen && 'rotate-180',
+              )}
+            />
+          </button>
+
+          {thinkingOpen && hasReasoning && (
+            <div
+              dir="auto"
+              className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground"
+            >
+              {message.reasoning}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Markdown Content */}
+      {message.content.trim().length > 0 ? (
+        <ChatMarkdown
+          content={message.content}
+          copyLabel={t.common.copy}
+          copiedLabel={t.common.copied}
+        />
+      ) : isStreaming && !isThinkingActive && !message.error ? (
+        <div className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="size-3.5 animate-spin text-verified" aria-hidden="true" />
+          <span>{t.common.loading}</span>
+        </div>
+      ) : null}
+
+      {/* Generated Image Attachments (/imagine) */}
+      {message.attachments && message.attachments.length > 0 && (
+        <div className="flex flex-wrap gap-3">
+          {message.attachments.map((att) => (
+            <AttachmentImagePreview
+              key={att.id}
+              attachment={att}
+              downloadLabel={t.chat.downloadImage}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Web Citations Hairline Chips (:online) */}
+      {safeCitations.length > 0 && (
+        <div className="space-y-1.5 pt-1">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+            <Globe className="size-3 text-verified" aria-hidden="true" />
+            <span>{t.chat.sources}</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {safeCitations.map((citation, cIdx) => {
+              let hostname = citation.url;
+              try {
+                hostname = new URL(citation.url).hostname.replace(/^www\./, '');
+              } catch {
+                // Fallback
+              }
+              return (
+                <a
+                  key={`${citation.url}-${cIdx}`}
+                  href={citation.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={citation.snippet || citation.title}
+                  className="inline-flex max-w-[260px] items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] text-secondary-foreground transition-colors hover:border-border-strong hover:text-foreground"
+                >
+                  <span dir="ltr" className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                    {hostname}
+                  </span>
+                  <span aria-hidden="true" className="opacity-35">
+                    ·
+                  </span>
+                  <span dir="auto" className="truncate">
+                    {citation.title}
+                  </span>
+                  <ArrowUpRight className="size-3 shrink-0 opacity-65" aria-hidden="true" />
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Error State */}
+      {message.error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 border-s-2 border-failed ps-3 text-xs text-failed"
+        >
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <div className="min-w-0 space-y-1">
+            <p dir="auto" className="break-words">
+              {message.error}
+            </p>
+            {(message.error.toLowerCase().includes('credential') ||
+              message.error.toLowerCase().includes('provider') ||
+              message.error.toLowerCase().includes('unauthorized')) && (
+              <Link
+                href="/keys"
+                className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:text-verified"
+              >
+                <span>{t.chat.connectProvidersHint}</span>
+                <ArrowUpRight className="size-3" aria-hidden="true" />
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Ed25519 Verified Receipt Footer */}
+      {!isStreaming && (meta?.receiptId || message.content.trim().length > 0) && (
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            {meta?.receiptId && (
+              <button
+                type="button"
+                onClick={() => void handleInspectClick()}
+                disabled={fetchingProof}
+                aria-label={t.chat.inspectProof}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg/60 px-2 py-0.5 text-[10.5px] font-medium text-verified transition-colors hover:bg-verified-bg disabled:opacity-60 instrument-press"
+              >
+                {fetchingProof ? (
+                  <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                ) : (
+                  <ShieldCheck className="size-3" aria-hidden="true" />
+                )}
+                <span dir="ltr" className="font-mono">
+                  {meta.modelServed || displayModel}
+                </span>
+                {displayProvider && (
+                  <span dir="ltr" className="font-mono opacity-80">
+                    · {displayProvider}
+                  </span>
+                )}
+                {typeof meta.ttftMs === 'number' && (
+                  <span dir="ltr" className="font-mono tabular-nums opacity-80">
+                    · {meta.ttftMs}ms
+                  </span>
+                )}
+              </button>
+            )}
+
+            {meta?.failoverCount && meta.failoverCount > 0 ? (
+              <span
+                dir="ltr"
+                className="rounded-full border border-border px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground"
+              >
+                failover ×{meta.failoverCount}
+              </span>
+            ) : null}
+
+            {meta?.redactedCount && meta.redactedCount > 0 ? (
+              <span
+                dir="ltr"
+                className="rounded-full border border-verified-border px-1.5 py-0.5 font-mono text-[10px] text-verified"
+              >
+                redacted {meta.redactedCount}
+              </span>
+            ) : null}
+
+            {meta?.cacheStatus === 'HIT' && (
+              <span
+                dir="ltr"
+                className="rounded-full border border-border px-1.5 py-0.5 font-mono text-[10px] text-verified"
+              >
+                cache HIT
+              </span>
+            )}
+
+            {meta?.zdrEnforced && (
+              <span
+                dir="ltr"
+                className="rounded-full border border-verified-border px-1.5 py-0.5 font-mono text-[10px] text-verified"
+              >
+                ZDR
+              </span>
+            )}
+
+            {meta?.receiptId && (
+              <Link
+                href={`/verify?receipt=${encodeURIComponent(meta.receiptId)}`}
+                className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <span>{t.chat.verifyReceipt}</span>
+                <ArrowUpRight className="size-3" aria-hidden="true" />
+              </Link>
+            )}
+
+            {showStarLink && !starDismissed && meta?.receiptId && (
+              <span className="inline-flex items-center gap-1.5 ps-1">
+                <span aria-hidden="true" className="opacity-35">
+                  ·
+                </span>
+                <a
+                  href={githubRepoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setStarDismissed(true)}
+                  className="inline-flex items-center gap-1 text-[10.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <Star className="size-3 text-verified" aria-hidden="true" />
+                  <span>{t.chat.starCta}</span>
+                </a>
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1">
+            {message.content.trim().length > 0 && (
+              <CopyButton
+                value={message.content}
+                label={t.common.copy}
+                copiedLabel={t.common.copied}
+                iconOnly
+                className="size-6 rounded-md border-transparent hover:border-border"
+              />
+            )}
+            {onRegenerate && (
+              <button
+                type="button"
+                onClick={onRegenerate}
+                aria-label={t.chat.regenerate}
+                title={t.chat.regenerate}
+                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-surface hover:text-foreground instrument-press"
+              >
+                <RefreshCw className="size-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </footer>
+      )}
+    </article>
+  );
+});
+
+/**
+ * Helper to fetch a persisted receipt from `/api/receipts/:id` with 1 automatic retry after 400ms
+ * (handles brief D1 write propagation after SSE stream completion).
+ */
+export async function fetchReceiptWithRetry(receiptId: string): Promise<WiresealReceipt | null> {
+  const url = `/api/receipts/${encodeURIComponent(receiptId)}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (res.ok) {
+        return (await res.json()) as WiresealReceipt;
+      }
+    } catch {
+      // Retry once below
+    }
+    if (attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+  }
+  return null;
+}

@@ -12,6 +12,7 @@ import {
   Copy,
   Globe,
   KeyRound,
+  MessageSquare,
   Monitor,
   Moon,
   Search,
@@ -93,6 +94,15 @@ export function CommandPalette() {
         keywords: `directory models catalog compare beam split free ${totalModelsCount} frontier flagship decision image audio 3d rag`,
         icon: ArrowRight,
         run: () => router.push('/models'),
+      },
+      {
+        id: 'nav-chat',
+        group: 'Navigate',
+        label: t.nav.chat,
+        hint: '/chat',
+        keywords: 'chat workspace streaming playground vision ocr imagine ed25519 local indexeddb',
+        icon: MessageSquare,
+        run: () => router.push('/chat'),
       },
       {
         id: 'nav-home',

@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 const SMOKE_ROUTES = [
   '/',
   '/models',
+  '/chat',
   '/keys',
   '/connect',
   '/verify',
@@ -91,12 +92,12 @@ test.describe('Wireseal Portal E2E Smoke & Accessibility Suite', () => {
     });
   }
 
-  test('redirects retired /playground route cleanly to /models', async ({ page }) => {
+  test('redirects retired /playground route cleanly to /chat', async ({ page }) => {
     const response = await page.goto('/playground', { waitUntil: 'domcontentloaded' });
     expect(response).toBeTruthy();
     expect(response!.status()).toBeLessThan(400);
     const finalPathname = await page.evaluate(() => window.location.pathname);
-    expect(finalPathname).toBe('/models');
+    expect(finalPathname).toBe('/chat');
   });
 
   test('activates Persian (fa) locale cleanly with valid direction & zero horizontal overflow', async ({

@@ -1,0 +1,415 @@
+'use client';
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import * as React from 'react';
+import { HighlightedCode } from '@/components/code-highlight';
+import { CopyButton } from '@/components/copy-button';
+import { cn } from '@/lib/utils';
+
+type MarkdownBlock =
+  | { readonly type: 'code'; readonly lang: string; readonly code: string }
+  | { readonly type: 'heading'; readonly level: 1 | 2 | 3 | 4; readonly text: string }
+  | { readonly type: 'blockquote'; readonly lines: readonly string[] }
+  | { readonly type: 'ul'; readonly items: readonly string[] }
+  | { readonly type: 'ol'; readonly items: readonly string[] }
+  | {
+      readonly type: 'table';
+      readonly headers: readonly string[];
+      readonly rows: readonly (readonly string[])[];
+    }
+  | { readonly type: 'hr' }
+  | { readonly type: 'paragraph'; readonly text: string };
+
+function isSafeLinkHref(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes('-')) return false;
+  return /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(trimmed);
+}
+
+function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
+  const lines = source.replace(/\r\n/g, '\n').split('\n');
+  const blocks: MarkdownBlock[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i] ?? '';
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    // Fenced code block (supports unclosed fence while streaming)
+    const fenceMatch = /^```([A-Za-z0-9_+#.-]*)\s*$/.exec(trimmed);
+    if (fenceMatch) {
+      const lang = fenceMatch[1] ?? '';
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length) {
+        const current = lines[i] ?? '';
+        if (/^```\s*$/.test(current.trim())) {
+          i++;
+          break;
+        }
+        codeLines.push(current);
+        i++;
+      }
+      blocks.push({ type: 'code', lang, code: codeLines.join('\n') });
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      blocks.push({ type: 'hr' });
+      i++;
+      continue;
+    }
+
+    // Heading (# .. ####)
+    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      const level = Math.min(4, Math.max(1, headingMatch[1]!.length)) as 1 | 2 | 3 | 4;
+      blocks.push({ type: 'heading', level, text: headingMatch[2]!.trim() });
+      i++;
+      continue;
+    }
+
+    // Markdown table
+    if (
+      trimmed.includes('|') &&
+      i + 1 < lines.length &&
+      isTableSeparatorLine(lines[i + 1] ?? '')
+    ) {
+      const headers = splitTableRow(trimmed);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length) {
+        const rowLine = (lines[i] ?? '').trim();
+        if (!rowLine || !rowLine.includes('|')) break;
+        rows.push(splitTableRow(rowLine));
+        i++;
+      }
+      blocks.push({ type: 'table', headers, rows });
+      continue;
+    }
+
+    // Blockquote
+    if (trimmed.startsWith('>')) {
+      const quoteLines: string[] = [];
+      while (i < lines.length) {
+        const qLine = (lines[i] ?? '').trim();
+        if (!qLine.startsWith('>')) break;
+        quoteLines.push(qLine.replace(/^>\s?/, ''));
+        i++;
+      }
+      blocks.push({ type: 'blockquote', lines: quoteLines });
+      continue;
+    }
+
+    // Unordered list
+    if (/^[-*+]\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length) {
+        const itemLine = (lines[i] ?? '').trim();
+        const m = /^[-*+]\s+(.+)$/.exec(itemLine);
+        if (!m) break;
+        items.push(m[1]!);
+        i++;
+      }
+      blocks.push({ type: 'ul', items });
+      continue;
+    }
+
+    // Ordered list
+    if (/^\d+[.)]\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length) {
+        const itemLine = (lines[i] ?? '').trim();
+        const m = /^\d+[.)]\s+(.+)$/.exec(itemLine);
+        if (!m) break;
+        items.push(m[1]!);
+        i++;
+      }
+      blocks.push({ type: 'ol', items });
+      continue;
+    }
+
+    // Paragraph (collect contiguous plain lines)
+    const paraLines: string[] = [line];
+    i++;
+    while (i < lines.length) {
+      const next = lines[i] ?? '';
+      const nextTrim = next.trim();
+      if (
+        !nextTrim ||
+        /^```/.test(nextTrim) ||
+        /^#{1,4}\s+/.test(nextTrim) ||
+        /^>/.test(nextTrim) ||
+        /^[-*+]\s+/.test(nextTrim) ||
+        /^\d+[.)]\s+/.test(nextTrim) ||
+        /^(?:-{3,}|\*{3,}|_{3,})$/.test(nextTrim)
+      ) {
+        break;
+      }
+      if (
+        nextTrim.includes('|') &&
+        i + 1 < lines.length &&
+        isTableSeparatorLine(lines[i + 1] ?? '')
+      ) {
+        break;
+      }
+      paraLines.push(next);
+      i++;
+    }
+    blocks.push({ type: 'paragraph', text: paraLines.join('\n') });
+  }
+
+  return blocks;
+}
+
+const INLINE_TOKEN_RE =
+  /(`[^`\n]+`|\[[^\]]+\]\([^)\s]+\)|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*)/g;
+
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let keyCounter = 0;
+  INLINE_TOKEN_RE.lastIndex = 0;
+
+  let match: RegExpExecArray | null;
+  while ((match = INLINE_TOKEN_RE.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+
+    const token = match[0];
+    const key = keyCounter++;
+
+    if (token.startsWith('`') && token.endsWith('`')) {
+      nodes.push(
+        <code
+          key={key}
+          dir="ltr"
+          className="rounded border border-border/80 bg-inset px-1.5 py-0.5 font-mono text-[0.84em] text-foreground"
+        >
+          {token.slice(1, -1)}
+        </code>,
+      );
+    } else if (token.startsWith('[')) {
+      const linkMatch = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token);
+      const label = linkMatch?.[1] ?? token;
+      const safeHref = linkMatch?.[2] ? isSafeLinkHref(linkMatch[2]) : null;
+      if (safeHref) {
+        nodes.push(
+          <a
+            key={key}
+            href={safeHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:text-verified hover:decoration-verified"
+          >
+            {label}
+          </a>,
+        );
+      } else {
+        nodes.push(label);
+      }
+    } else if (
+      (token.startsWith('**') && token.endsWith('**')) ||
+      (token.startsWith('__') && token.endsWith('__'))
+    ) {
+      nodes.push(
+        <strong key={key} className="font-semibold text-foreground">
+          {token.slice(2, -2)}
+        </strong>,
+      );
+    } else if (token.startsWith('~~') && token.endsWith('~~')) {
+      nodes.push(
+        <del key={key} className="text-muted-foreground">
+          {token.slice(2, -2)}
+        </del>,
+      );
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      nodes.push(
+        <em key={key} className="italic">
+          {token.slice(1, -1)}
+        </em>,
+      );
+    } else {
+      nodes.push(token);
+    }
+
+    lastIndex = match.index + token.length;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+
+  return nodes;
+}
+
+export interface ChatMarkdownProps {
+  readonly content: string;
+  readonly copyLabel?: string;
+  readonly copiedLabel?: string;
+  readonly className?: string;
+}
+
+export const ChatMarkdown = React.memo(function ChatMarkdown({
+  content,
+  copyLabel = 'Copy',
+  copiedLabel = 'Copied',
+  className,
+}: ChatMarkdownProps) {
+  const blocks = React.useMemo(() => parseMarkdownBlocks(content), [content]);
+
+  return (
+    <div className={cn('space-y-3 text-[14.5px] leading-[1.7] text-foreground', className)}>
+      {blocks.map((block, idx) => {
+        switch (block.type) {
+          case 'code':
+            return (
+              <div
+                key={idx}
+                dir="ltr"
+                className="overflow-hidden rounded-xl border border-border bg-inset"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-surface-solid/60 px-3.5 py-1.5">
+                  <span className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                    {block.lang || 'code'}
+                  </span>
+                  <CopyButton
+                    value={block.code}
+                    label={copyLabel}
+                    copiedLabel={copiedLabel}
+                    className="h-6 rounded-full border-border bg-surface px-2.5 text-[10.5px]"
+                  />
+                </div>
+                <pre
+                  dir="ltr"
+                  tabIndex={0}
+                  role="region"
+                  aria-label={`${block.lang || 'code'} snippet`}
+                  className="overflow-x-auto p-3.5 font-mono text-[12.5px] leading-relaxed text-secondary-foreground"
+                >
+                  <HighlightedCode code={block.code} />
+                </pre>
+              </div>
+            );
+
+          case 'heading': {
+            const headingClasses =
+              block.level === 1
+                ? 'text-lg font-semibold tracking-[-0.02em] text-foreground pt-1'
+                : block.level === 2
+                  ? 'text-[16px] font-semibold tracking-[-0.015em] text-foreground pt-1'
+                  : 'text-[14.5px] font-semibold text-foreground pt-0.5';
+            return (
+              <div key={idx} dir="auto" role="heading" aria-level={block.level + 1} className={headingClasses}>
+                {renderInlineMarkdown(block.text)}
+              </div>
+            );
+          }
+
+          case 'blockquote':
+            return (
+              <blockquote
+                key={idx}
+                dir="auto"
+                className="border-s-2 border-border-strong ps-3.5 text-[13.5px] text-secondary-foreground"
+              >
+                {block.lines.map((line, lIdx) => (
+                  <p key={lIdx}>{renderInlineMarkdown(line)}</p>
+                ))}
+              </blockquote>
+            );
+
+          case 'ul':
+            return (
+              <ul key={idx} dir="auto" className="list-disc space-y-1.5 ps-5 text-foreground/95">
+                {block.items.map((item, itemIdx) => (
+                  <li key={itemIdx} className="leading-[1.65]">
+                    {renderInlineMarkdown(item)}
+                  </li>
+                ))}
+              </ul>
+            );
+
+          case 'ol':
+            return (
+              <ol key={idx} dir="auto" className="list-decimal space-y-1.5 ps-5 text-foreground/95">
+                {block.items.map((item, itemIdx) => (
+                  <li key={itemIdx} className="leading-[1.65]">
+                    {renderInlineMarkdown(item)}
+                  </li>
+                ))}
+              </ol>
+            );
+
+          case 'table':
+            return (
+              <div
+                key={idx}
+                tabIndex={0}
+                role="region"
+                aria-label="Markdown table"
+                className="overflow-x-auto rounded-lg border border-border"
+              >
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="border-b border-border bg-surface text-muted-foreground">
+                    <tr>
+                      {block.headers.map((header, hIdx) => (
+                        <th key={hIdx} dir="auto" className="px-3 py-2 font-medium">
+                          {renderInlineMarkdown(header)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/70">
+                    {block.rows.map((row, rIdx) => (
+                      <tr key={rIdx}>
+                        {row.map((cell, cIdx) => (
+                          <td key={cIdx} dir="auto" className="px-3 py-2 text-secondary-foreground">
+                            {renderInlineMarkdown(cell)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+
+          case 'hr':
+            return <hr key={idx} className="border-border" />;
+
+          case 'paragraph':
+            return (
+              <p key={idx} dir="auto" className="whitespace-pre-wrap break-words text-foreground/95">
+                {renderInlineMarkdown(block.text)}
+              </p>
+            );
+        }
+      })}
+    </div>
+  );
+});

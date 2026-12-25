@@ -22,6 +22,7 @@ const CORE_ROUTES: ReadonlyArray<{
   { path: '/', changeFrequency: 'daily', priority: 1.0 },
   { path: '/free-ai-api', changeFrequency: 'weekly', priority: 0.95 },
   { path: '/models', changeFrequency: 'daily', priority: 0.95 },
+  { path: '/chat', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/developers', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/providers', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/compare', changeFrequency: 'weekly', priority: 0.9 },

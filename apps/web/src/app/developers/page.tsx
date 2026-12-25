@@ -120,7 +120,11 @@ export default function DevelopersPage() {
                 <td className="py-2.5 ps-4 text-muted-foreground">Authorization: Bearer wsl_live_...</td>
               </tr>
               <tr>
-                <td className="py-2.5 pe-4 font-sans text-foreground">Zero-Spend Sandbox</td>
+                <td className="py-2.5 pe-4 font-sans text-foreground">
+                  <Link href="/sandbox" className="underline-offset-4 hover:text-verified hover:underline">
+                    Zero-Spend Sandbox
+                  </Link>
+                </td>
                 <td className="px-4 py-2.5 text-verified">https://sandbox.wireseal.dev/v1</td>
                 <td className="py-2.5 ps-4 text-muted-foreground">None / Bearer wsl_test_sandbox</td>
               </tr>

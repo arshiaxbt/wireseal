@@ -11,6 +11,7 @@ import {
 import { GET as getOpenApi } from '@/app/openapi.json/route';
 import { GET as getAuthMd } from '@/app/auth.md/route';
 import { GET as getLlmsTxt } from '@/app/llms.txt/route';
+import { renderRouteMarkdown } from '@/lib/markdown-pages';
 
 const WEB_ROOT = resolve(import.meta.dirname, '../../..');
 
@@ -112,6 +113,12 @@ describe('V82 External Graders 100/100: Poppy OAuth, Revocation, Nonce CSP, Sand
 
     const llmsTxt = await llmsRes.text();
     expect(llmsTxt).toContain('https://sandbox.wireseal.dev');
+    expect(llmsTxt).toContain('https://wireseal.dev/sandbox');
+
+    const sandboxMd = renderRouteMarkdown('/sandbox');
+    expect(sandboxMd.status).toBe(200);
+    expect(sandboxMd.markdown).toContain('https://sandbox.wireseal.dev');
+    expect(sandboxMd.markdown).toContain('wsl_test_sandbox');
   });
 
   it('keeps landing-lusion-flow.css free of duplicate .lusion-chapter-rail selectors and near-duplicate hex colors', () => {

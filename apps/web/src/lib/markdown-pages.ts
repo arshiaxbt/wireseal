@@ -575,6 +575,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
     };
   }
   if (
+    normalized === '/sandbox' ||
     normalized === '/verify' ||
     normalized === '/status' ||
     normalized === '/security' ||
@@ -582,6 +583,11 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
     normalized === '/terms'
   ) {
     const descriptions: Record<string, { title: string; summary: string }> = {
+      '/sandbox': {
+        title: 'Wireseal Zero-Spend API Sandbox',
+        summary:
+          'Deterministic test environment at https://sandbox.wireseal.dev supporting OpenAI Chat Completions (/v1/chat/completions), Anthropic Messages (/v1/messages), OpenAI Responses (/v1/responses), SSE streaming, :redact scrubbing, and real Ed25519 receipt signing with zero API keys or billing (optional dummy key: wsl_test_sandbox).',
+      },
       '/verify': {
         title: 'Wireseal Ed25519 Receipt & C2SP Merkle Verifier',
         summary: `Verify Ed25519 cryptographic receipts and RFC 6962 C2SP Merkle tile inclusion proofs offline against ${API_URL}/.well-known/wireseal-jwks.json and ${API_URL}/v1/transparency/checkpoint.`,

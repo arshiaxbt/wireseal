@@ -25,6 +25,7 @@ const CORE_ROUTES: ReadonlyArray<{
   { path: '/models', changeFrequency: 'daily', priority: 0.95 },
   { path: '/chat', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/developers', changeFrequency: 'weekly', priority: 0.9 },
+  { path: '/sandbox', changeFrequency: 'weekly', priority: 0.85 },
   { path: '/providers', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/compare', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/guides', changeFrequency: 'weekly', priority: 0.9 },

@@ -213,7 +213,7 @@ export function ChatThreadRail({
       </div>
 
       {/* Quiet Local-Only Footer */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3 py-2 text-[10.5px] text-muted-foreground/75">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3 py-2 text-[10.5px] text-muted-foreground">
         <span className="truncate">{LOCAL_HISTORY_CAPTION[locale]}</span>
 
         {threads.length > 0 && (

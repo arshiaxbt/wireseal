@@ -709,7 +709,7 @@ export function VerifyLedger({
         </form>
 
         <details data-receipt-lifecycle="true" className="group pt-0.5 text-[11px] text-muted-foreground">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 text-muted-foreground/80 transition-colors hover:text-foreground">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
             <span>
               {lifecycleCopy.catalogLiveTitle} · {lifecycleCopy.signedResponseTitle} ·{' '}
               {lifecycleCopy.savedReceiptTitle}

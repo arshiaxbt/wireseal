@@ -2362,7 +2362,7 @@ export function ChatWorkspace() {
                 </div>
                 <p
                   dir="auto"
-                  className="text-xs leading-relaxed text-muted-foreground/75"
+                  className="text-xs leading-relaxed text-muted-foreground"
                 >
                   {formatMessage(t.chat.subtitle, { models: liveModelCount })}
                 </p>

@@ -2526,7 +2526,7 @@ export function KeysConsole({
                               ? 'text-verified'
                               : active
                                 ? 'text-secondary-foreground'
-                                : 'text-muted-foreground/80',
+                                : 'text-muted-foreground',
                           )}
                         >
                           {tab.badge}
@@ -4788,7 +4788,7 @@ export function KeysConsole({
                                   dir="ltr"
                                   className={cn(
                                     'relative z-10 font-mono text-[10.5px] tabular-nums',
-                                    active ? 'text-verified' : 'text-muted-foreground/80',
+                                    active ? 'text-verified' : 'text-muted-foreground',
                                   )}
                                 >
                                   ({pill.count})

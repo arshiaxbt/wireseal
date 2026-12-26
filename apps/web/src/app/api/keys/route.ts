@@ -242,6 +242,17 @@ function selectCompatiblePingModel(
   );
 }
 
+const PING_GATEWAY_TIMEOUT_MS = 50_000;
+
+function isTimeoutError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return (
+    err.name === 'TimeoutError' ||
+    err.name === 'AbortError' ||
+    /\b(timeout|timed\s*out)\b/i.test(err.message)
+  );
+}
+
 async function executeGatewayPingCall(options: {
   readonly apiBase: string;
   readonly bearerKey: string;
@@ -271,7 +282,7 @@ async function executeGatewayPingCall(options: {
       max_tokens: options.maxTokens ?? DEFAULT_PING_MAX_TOKENS,
       stream: false,
     }),
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(PING_GATEWAY_TIMEOUT_MS),
   };
   const res = options.gatewayService
     ? await options.gatewayService.fetch(targetUrl, init)
@@ -742,6 +753,15 @@ async function handlePost(request: Request) {
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
     } catch (err) {
+      if (isTimeoutError(err)) {
+        return NextResponse.json(
+          {
+            connected: false,
+            error: `Gateway test ping timed out after ${Math.round(PING_GATEWAY_TIMEOUT_MS / 1000)}s. Please retry or try a faster model or provider.`,
+          },
+          { status: 504, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
       return NextResponse.json(
         {
           connected: false,

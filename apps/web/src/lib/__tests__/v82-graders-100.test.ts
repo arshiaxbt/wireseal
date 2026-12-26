@@ -132,4 +132,27 @@ describe('V82 External Graders 100/100: Poppy OAuth, Revocation, Nonce CSP, Sand
     expect(css).not.toContain('#08090c');
     expect(css).not.toContain('#f5f5f7');
   });
+
+  it('publishes Last verified stamp, Glama connector, FAQPage JSON-LD on key hubs, and /guides/openrouter-alternatives-free', async () => {
+    const llmsRes = await getLlmsTxt();
+    const llmsTxt = await llmsRes.text();
+    expect(llmsTxt).toMatch(/^> Last verified: \d{4}-\d{2}-\d{2}$/m);
+    expect(llmsTxt).toContain('https://glama.ai/mcp/connectors/dev.wireseal/gateway');
+    expect(llmsTxt).toContain('/guides/openrouter-alternatives-free');
+
+    const { getAllGuidePageBySlug } = await import('@/app/guides/guides-catalog');
+    const altGuide = getAllGuidePageBySlug('openrouter-alternatives-free');
+    expect(altGuide).toBeDefined();
+    expect(altGuide!.title.length).toBeLessThanOrEqual(53);
+    expect(altGuide!.faqs.length).toBeGreaterThanOrEqual(3);
+
+    for (const relPath of [
+      'src/app/developers/page.tsx',
+      'src/app/models/page.tsx',
+      'src/app/providers/page.tsx',
+    ]) {
+      const src = readFileSync(resolve(WEB_ROOT, relPath), 'utf8');
+      expect(src, `${relPath} missing FAQPage JSON-LD`).toContain("'@type': 'FAQPage'");
+    }
+  });
 });

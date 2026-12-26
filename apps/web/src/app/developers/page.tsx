@@ -1,23 +1,68 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { DECISION_MODELS } from '@wireseal/shared/media-models';
+import { ALL_MODELS, MAX_CREDENTIALS_PER_USER, PROVIDER_LIST } from '@wireseal/shared/models';
+import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
 
 const DEV_TITLE = 'Wireseal API Docs — OpenAI, Anthropic & MCP';
 const DEV_DESCRIPTION =
   'Wireseal API docs: OpenAI, Anthropic (/v1/messages), Responses, zero-spend sandbox, and MCP gateway across free zero-card providers with OpenAPI 3.1 and SDKs.';
 
-const BREADCRUMB_JSON_LD = JSON.stringify({
+const DEV_TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
+const DEV_PROVIDER_COUNT = PROVIDER_LIST.length;
+
+const DEVELOPERS_JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',
-  '@type': 'BreadcrumbList',
-  itemListElement: [
-    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://wireseal.dev/' },
+  '@graph': [
     {
-      '@type': 'ListItem',
-      position: 2,
-      name: 'Developers',
-      item: 'https://wireseal.dev/developers',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://wireseal.dev/' },
+        {
+          '@type': 'ListItem',
+          position: 2,
+          name: 'Developers',
+          item: 'https://wireseal.dev/developers',
+        },
+      ],
+    },
+    {
+      '@type': 'FAQPage',
+      mainEntity: [
+        {
+          '@type': 'Question',
+          name: 'Which API formats and protocols does Wireseal support?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: `Wireseal provides drop-in OpenAI Chat Completions (/v1/chat/completions), OpenAI Responses (/v1/responses), native Anthropic Messages (/v1/messages for Claude Code), Calibrated Decisions (/v1/decisions across ${DECISION_MODELS.length} models), multimodal endpoints, and Streamable HTTP MCP (/mcp) with OAuth 2.1 PKCE across ${DEV_TOTAL_MODELS} verified models and ${DEV_PROVIDER_COUNT} zero-card providers.`,
+          },
+        },
+        {
+          '@type': 'Question',
+          name: 'How do I authenticate and test Wireseal without spending money?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: `Call the zero-auth deterministic sandbox at https://sandbox.wireseal.dev (optional Bearer wsl_test_sandbox) or mint a free wsl_live_ scoped virtual key at https://wireseal.dev/keys with zero credit card and 0% BYOK markup. Your AES-256-GCM vault stores up to ${MAX_CREDENTIALS_PER_USER} user-owned free-tier credential slots, or pass X-Provider-Key statelessly per request.`,
+          },
+        },
+        {
+          '@type': 'Question',
+          name: 'How does cryptographic verification work on Wireseal responses?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'Every inference response includes Ed25519 signature headers (X-Wireseal-Signature and X-Wireseal-Receipt-Id). Receipts are persisted to D1 on incidents, 1% sampling, or X-Wireseal-Persist-Receipt: true, and compacted every 15 minutes into an RFC 6962 C2SP Merkle transparency log verifiable offline with wireseal-verify or https://wireseal.dev/verify.',
+          },
+        },
+        {
+          '@type': 'Question',
+          name: 'How do :zdr, :redact, and :never-stop modifiers behave in the API?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'Append :never-stop to automatically fail over across healthy connected pools on HTTP 402/429. Append :zdr for fail-closed Zero Data Retention routing that returns HTTP 422 (zdr_route_unavailable) if no ZDR route exists. Append :redact for reversible in-RAM secret and PII scrubbing before upstream egress.',
+          },
+        },
+      ],
     },
   ],
 }).replace(/</g, '\\u003c');
@@ -49,7 +94,7 @@ export default function DevelopersPage() {
     <div className="mx-auto w-full max-w-[1360px] space-y-9 px-5 py-6 pb-16 sm:px-8 lg:px-10">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
+        dangerouslySetInnerHTML={{ __html: DEVELOPERS_JSON_LD }}
       />
 
       <header className="space-y-1.5 border-b border-border pb-5">

@@ -297,4 +297,150 @@ describe('Virtual API Key Anti-Abuse Limits', () => {
     } as unknown as NeonHttpDb;
     expect(await checkActiveKeyCapInNeon(singleCapDb, 'usr_1', now)).toEqual({ ok: true });
   });
+
+  it('classifies key ping deadline expiry as HTTP 504 (not 502 unreachable) and uses 50s timeout', async () => {
+    const keysRouteSrc = await import('node:fs').then((fs) =>
+      fs.readFileSync(
+        new URL('../../app/api/keys/route.ts', import.meta.url),
+        'utf8',
+      ),
+    );
+    expect(keysRouteSrc).toContain('const PING_GATEWAY_TIMEOUT_MS = 50_000;');
+    expect(keysRouteSrc).not.toContain('AbortSignal.timeout(20_000)');
+
+    const timeoutErr = new DOMException('The operation timed out.', 'TimeoutError');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw timeoutErr;
+      }),
+    );
+
+    const syntheticPingKey = ['wsl', 'live', 'demo', 'ping'].join('_');
+    const timeoutRes = await postKey(
+      new Request('http://localhost:3000/api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'ping', apiKey: syntheticPingKey }),
+      }),
+    );
+    expect(timeoutRes.status).toBe(504);
+    const timeoutJson = (await timeoutRes.json()) as { connected: boolean; error: string };
+    expect(timeoutJson.connected).toBe(false);
+    expect(timeoutJson.error).toContain('timed out after 50s');
+    expect(timeoutJson.error).not.toContain('Gateway unreachable');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('fetch failed');
+      }),
+    );
+    const netRes = await postKey(
+      new Request('http://localhost:3000/api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'ping', apiKey: syntheticPingKey }),
+      }),
+    );
+    expect(netRes.status).toBe(502);
+    const netJson = (await netRes.json()) as { connected: boolean; error: string };
+    expect(netJson.error).toContain('Gateway unreachable');
+    vi.unstubAllGlobals();
+  });
+
+  it('tells MCP OAuth token clients on 429 that the single-use code was consumed and to restart after Retry-After', async () => {
+    const {
+      exchangeMcpAuthorizationCode,
+      issueMcpAuthorizationCode,
+    } = await import('@/lib/mcp-oauth');
+    process.env.WIRESEAL_BYOK_MASTER_KEY = Buffer.alloc(32, 7).toString('base64');
+
+    const verifier = 'a'.repeat(64);
+    const digest = await globalThis.crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(verifier),
+    );
+    const challenge = Buffer.from(digest).toString('base64url');
+    const canonicalResource = 'https://api.wireseal.dev/mcp';
+
+    const issued = await issueMcpAuthorizationCode(
+      {
+        actor: { userId: 'usr_rl_oauth', isDemo: true },
+        request: {
+          client: {
+            clientId: 'https://client.example/metadata.json',
+            clientName: 'Test Client',
+            source: 'cimd',
+            redirectUri: 'http://127.0.0.1:43210/callback',
+            redirectDisplayHost: '127.0.0.1:43210',
+            isDesktopScheme: false,
+            isLoopback: true,
+            verifiedDomain: 'client.example',
+          },
+          codeChallenge: challenge,
+          codeChallengeMethod: 'S256',
+          scope: 'mcp:read mcp:inference',
+          scopes: ['mcp:read', 'mcp:inference'],
+          state: 'state_123',
+          resource: canonicalResource,
+          canonicalResource,
+        },
+        zdrOnly: false,
+      },
+      { allowDemoFallback: true },
+    );
+    expect(issued.ok).toBe(true);
+    if (!issued.ok) return;
+
+    const exchangeRes = await exchangeMcpAuthorizationCode(
+      {
+        grant_type: 'authorization_code',
+        code: issued.code,
+        redirect_uri: 'http://127.0.0.1:43210/callback',
+        client_id: 'https://client.example/metadata.json',
+        code_verifier: verifier,
+        resource: canonicalResource,
+      },
+      canonicalResource,
+      {
+        allowDemoFallback: true,
+        mintApiKeyImpl: async () => ({
+          ok: false,
+          status: 429,
+          error: 'temporarily_unavailable',
+          error_description: 'API key creation rate limit reached (max 5 new keys per hour).',
+          retryAfterSeconds: 420,
+        }),
+      },
+    );
+
+    expect(exchangeRes.ok).toBe(false);
+    if (!exchangeRes.ok) {
+      expect(exchangeRes.status).toBe(429);
+      expect(exchangeRes.retryAfterSeconds).toBe(420);
+      expect(exchangeRes.error_description).toContain('consumed');
+      expect(exchangeRes.error_description).toContain('restart the authorization flow');
+      expect(exchangeRes.error_description).toContain('420s');
+    }
+
+    // Confirm single-use guarantee: replaying the consumed code returns invalid_grant
+    const replayRes = await exchangeMcpAuthorizationCode(
+      {
+        grant_type: 'authorization_code',
+        code: issued.code,
+        redirect_uri: 'http://127.0.0.1:43210/callback',
+        client_id: 'https://client.example/metadata.json',
+        code_verifier: verifier,
+        resource: canonicalResource,
+      },
+      canonicalResource,
+      { allowDemoFallback: true },
+    );
+    expect(replayRes.ok).toBe(false);
+    if (!replayRes.ok) {
+      expect(replayRes.status).toBe(400);
+      expect(replayRes.error).toBe('invalid_grant');
+    }
+  });
 });

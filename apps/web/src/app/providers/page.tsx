@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   ALL_MODELS,
+  MAX_CREDENTIALS_PER_USER,
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
   type ProviderMetadata,
@@ -69,7 +70,15 @@ export const metadata: Metadata = {
   },
 };
 
-function buildProvidersDirectoryJsonLd(appUrl: string): string {
+function buildProvidersDirectoryJsonLd(
+  appUrl: string,
+  counts: {
+    readonly oauthCount: number;
+    readonly zdrCount: number;
+    readonly zeroSignupCount: number;
+    readonly totalModels: number;
+  },
+): string {
   const pageUrl = `${appUrl}/providers`;
 
   const graph = {
@@ -124,6 +133,36 @@ function buildProvidersDirectoryJsonLd(appUrl: string): string {
           };
         }),
       },
+      {
+        '@type': 'FAQPage',
+        '@id': `${pageUrl}#faq`,
+        mainEntity: [
+          {
+            '@type': 'Question',
+            name: 'Do any listed providers require a credit card or finite starter credits?',
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: `No. All ${UPSTREAM_PROVIDER_IDS.length} providers listed on Wireseal offer strictly recurring $0.00 zero-card access without credit-card gates or one-time starter-credit traps, spanning ${counts.oauthCount} 1-Click OAuth providers, ${counts.zeroSignupCount} zero-signup remote cloud pools, and recurring BYOK tiers covering ${counts.totalModels} verified models.`,
+            },
+          },
+          {
+            '@type': 'Question',
+            name: 'How much does Wireseal charge for BYOK and OAuth provider routing?',
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: `Wireseal charges 0% BYOK markup with zero platform surcharge (advance notice provided before any fee policy change). You can store up to ${MAX_CREDENTIALS_PER_USER} encrypted AES-256-GCM credentials per account in /keys or send upstream keys statelessly via X-Provider-Key.`,
+            },
+          },
+          {
+            '@type': 'Question',
+            name: 'How many Wireseal providers enforce Zero Data Retention (ZDR)?',
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: `${counts.zdrCount} listed zero-card providers operate with ZDR posture (no prompt retention or training). Requests using :zdr (or ZDR-Only keys) strictly restrict failover to ZDR providers and fail closed with HTTP 422 if none are available.`,
+            },
+          },
+        ],
+      },
     ],
   };
 
@@ -133,7 +172,6 @@ function buildProvidersDirectoryJsonLd(appUrl: string): string {
 export default function ProvidersDirectoryPage() {
   const rawAppUrl = getPublicAppUrl().replace(/\/+$/, '');
   const jsonLdAppUrl = rawAppUrl.includes('.workers.dev') ? PRODUCTION_APP_URL : rawAppUrl;
-  const jsonLd = buildProvidersDirectoryJsonLd(jsonLdAppUrl);
 
   const allProviders: ProviderMetadata[] = UPSTREAM_PROVIDER_IDS.map((id) => PROVIDER_METADATA[id]);
   const providersByGroup = new Map<ProviderGroup, ProviderMetadata[]>();
@@ -148,6 +186,12 @@ export default function ProvidersDirectoryPage() {
   const zdrCount = allProviders.filter((p) => p.privacyPolicy === 'zdr').length;
   const zeroSignupCount = providersByGroup.get('zero-signup')?.length ?? 0;
   const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
+  const jsonLd = buildProvidersDirectoryJsonLd(jsonLdAppUrl, {
+    oauthCount,
+    zdrCount,
+    zeroSignupCount,
+    totalModels,
+  });
 
   return (
     <div className="mx-auto w-full max-w-[1360px] space-y-8 px-5 py-6 pb-16 sm:px-8 lg:px-10">

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  getLiveCatalogStats,
   GUIDE_PAGES,
   SEO_API_URL,
   type GuidePageData,
@@ -7,6 +8,8 @@ import {
   type GuideStep,
   type SeoFaqItem,
 } from '@/lib/seo-guides-data';
+
+const GUIDE_CATALOG_STATS = getLiveCatalogStats();
 
 export interface GuideEntry extends Omit<GuidePageData, 'slug'> {
   readonly slug: string;
@@ -1475,6 +1478,133 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
         question: 'Why does Wireseal charge 0% BYOK markup while OpenRouter charges 5%?',
         answer:
           'Wireseal is open-source infrastructure built on Zero-Operator-AI-Spend (Cloudflare Workers + Neon Free), so we never touch your billing or skim a percentage off your BYOK keys (as of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change; OpenRouter charges a 5% BYOK fee above 1M req/mo as of Dec 2026).',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'openrouter-alternatives-free',
+    group: 'error-rescue',
+    shortTitle: 'Free OpenRouter Alternatives',
+    categoryBadge: 'Gateway Comparison',
+    title: 'Free OpenRouter Alternatives — Zero-Card Gateways',
+    metaDescription:
+      'Compare factual free OpenRouter alternatives with no credit card: Wireseal (0% BYOK, Ed25519 receipts), direct free tiers, Kilo Gateway, and self-hosted LiteLLM.',
+    headline: 'Best Free OpenRouter Alternatives (Zero-Card Gateways & Direct Tiers)',
+    targetKeywords: [
+      'free OpenRouter alternatives',
+      'OpenRouter alternative no credit card',
+      '0 percent BYOK markup gateway',
+      'free OpenAI compatible router',
+    ],
+    tldr:
+      `When OpenRouter's 50 RPD free cap or 5% BYOK fee above 1M req/mo gets in the way, developers have three honest zero-card options: stack ${GUIDE_CATALOG_STATS.providerCount} recurring $0.00 pools behind Wireseal (0% BYOK markup, :never-stop failover, fail-closed :zdr, Ed25519 receipts), self-host LiteLLM or Wireseal's AGPL-3.0 Docker image, or call direct provider free tiers (Groq, Google AI Studio, Cloudflare Workers AI, NVIDIA NIM) individually.`,
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:zdr:redact',
+    matrixAdvantage: '0% BYOK markup · Multi-pool failover · Ed25519 receipts',
+    quickSpecs: [
+      {
+        label: 'Hosted Zero-Markup Router',
+        value: 'Wireseal (0% BYOK)',
+        detail: `${GUIDE_CATALOG_STATS.providerCount} zero-card pools · ${GUIDE_CATALOG_STATS.totalModels} verified models`,
+      },
+      {
+        label: 'Direct Fast Free Tiers',
+        value: 'Groq · Google AI · Cloudflare',
+        detail: 'Highest direct speed · separate keys & SDKs',
+      },
+      {
+        label: 'Self-Hosted Routers',
+        value: 'Wireseal Docker · LiteLLM',
+        detail: 'Own infrastructure · full key custody',
+      },
+      {
+        label: 'Verification Standard',
+        value: 'Ed25519 + C2SP Merkle',
+        detail: 'Detects silent swaps & paid flips',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Choose the right OpenRouter alternative for your workload',
+        description:
+          'Direct single-provider free tiers (Groq Free, Google AI Studio, Cloudflare Workers AI 10K Neurons/day ZDR, NVIDIA NIM) minimize hop latency when you only need one model family. Wireseal unifies all of them behind one OpenAI (/v1), Anthropic (/v1/messages), and MCP endpoint with 0% BYOK markup, automatic HTTP 402/429 failover (:never-stop), reversible :redact secret scrubbing, and Ed25519 receipts. Self-hosted LiteLLM or Wireseal Docker fits teams that must run routing entirely inside a private VPC.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Keep OpenRouter as one pool instead of ripping it out',
+        description:
+          'OpenRouter still offers unique :free releases. Connecting OpenRouter alongside Cloudflare Workers AI, Kilo Gateway, Groq, Google AI Studio, Munito EU ZDR, or Vaaya in /keys lets Wireseal use OpenRouter while healthy and roll over cleanly at request #51 without rewriting client code.',
+      },
+      {
+        stepNumber: 3,
+        title: 'Swap baseURL in your OpenAI or Anthropic client',
+        description:
+          'Point existing OpenAI SDK, Cursor, Cline, OpenCode, or Claude Code configs to Wireseal with one key. Append :zdr if you want strict Zero Data Retention failover, or run npx wireseal-verify to audit signed receipts offline.',
+        codeTitle: 'Drop-in OpenAI-compatible swap',
+        code: `curl ${SEO_API_URL}/v1/chat/completions \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "wireseal/never-stop:zdr:redact",
+    "messages": [{"role": "user", "content": "Hello from a zero-markup router"}]
+  }'`,
+      },
+      {
+        stepNumber: 4,
+        title: 'Compare honest trade-offs before committing',
+        description:
+          'Wireseal never pools operator-funded API keys: you bring your own free OAuth/BYOK credentials (or explicitly opt into zero-signup non-ZDR cloud pools like AI Horde, BlockRun, or Kilo Gateway). Paid frontier-only closed models (such as proprietary Claude Opus or GPT-5 paid endpoints) remain outside Wireseal’s $0.00 zero-card catalog; use OpenRouter or direct paid billing if you need paid closed models.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'deepseek/deepseek-v4.1-flash-1017',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+      'google/gemma-4-31b-it:free',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Fail-closed Zero Data Retention across alternatives',
+        detail:
+          'Restricts failover strictly to ZDR zero-card providers (Cloudflare Workers AI, Groq, Munito EU ZDR, TokenRouter, Vaaya, CLōD) and returns HTTP 422 rather than silently spilling to training pools.',
+      },
+      {
+        modifier: ':never-stop',
+        title: 'Zero manual provider switching on HTTP 429',
+        detail:
+          'Rotates seamlessly across your connected zero-card pools when one upstream hits a rate-limit or balance wall.',
+      },
+      {
+        modifier: ':redact',
+        title: 'In-RAM secret & PII protection before egress',
+        detail:
+          'Scrubs API keys, JWTs, PEM blocks, and DB URLs before sending requests to free upstream tiers and restores them transparently in the response stream.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'What is the best free OpenRouter alternative without a credit card?',
+        answer:
+          `For multi-provider routing with 0% BYOK markup, Wireseal unifies ${GUIDE_CATALOG_STATS.providerCount} recurring $0.00 zero-card providers behind OpenAI, Anthropic, and MCP endpoints with Ed25519 receipts. If you only need a single provider, Groq Free, Google AI Studio, Cloudflare Workers AI, and NVIDIA NIM each offer direct zero-card tiers.`,
+      },
+      {
+        question: 'Which OpenRouter alternatives charge 0% BYOK markup?',
+        answer:
+          'Wireseal charges 0% BYOK markup on its hosted gateway (advance notice provided before any policy change) and is open source (AGPL-3.0 gateway, Apache-2.0 SDKs) for self-hosting. Self-hosted LiteLLM also avoids platform BYOK fees, though you operate and pay for your own hosting.',
+      },
+      {
+        question: 'How does Wireseal differ from OpenRouter on privacy and model verification?',
+        answer:
+          'Wireseal enforces fail-closed :zdr routing (HTTP 422 if unavailable), offers reversible in-RAM :redact secret scrubbing, and signs every response with an Ed25519 receipt compacted every 15 minutes into an RFC 6962 C2SP Merkle transparency log to detect silent model swaps.',
+      },
+      {
+        question: 'When should I still use OpenRouter instead of Wireseal?',
+        answer:
+          'Use OpenRouter directly (or paid provider APIs) when you need paid closed-source frontier models using a single prepaid wallet, since Wireseal enforces Zero-Operator-AI-Spend and only curates recurring $0.00 zero-card providers.',
       },
     ] satisfies readonly SeoFaqItem[],
   },

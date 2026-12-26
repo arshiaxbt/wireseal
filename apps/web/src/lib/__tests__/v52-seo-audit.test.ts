@@ -119,6 +119,7 @@ const EXPECTED_GUIDE_PATHS = [
   '/guides/free-langchain-api',
   '/guides/fix-openai-429-insufficient-quota-free',
   '/guides/openrouter-50-requests-per-day-limit',
+  '/guides/openrouter-alternatives-free',
 ] as const;
 
 const EXCLUDED_SITEMAP_PATHS = [

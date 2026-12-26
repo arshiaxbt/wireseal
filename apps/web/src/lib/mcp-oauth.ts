@@ -1890,6 +1890,16 @@ export async function exchangeMcpAuthorizationCode(
   });
 
   if (!minted.ok) {
+    if (minted.status === 429) {
+      const retryHint =
+        minted.retryAfterSeconds !== undefined
+          ? `after waiting ${minted.retryAfterSeconds}s (Retry-After)`
+          : 'after the Retry-After delay';
+      return {
+        ...minted,
+        error_description: `${minted.error_description} This single-use authorization code has been consumed; restart the authorization flow ${retryHint}.`,
+      };
+    }
     return minted;
   }
 

@@ -2,7 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { parseApiKeyMetadata, serializeApiKeyMetadata } from '@wireseal/db';
+import { createTestNeon } from './neon-test-db';
+import { apikey, parseApiKeyMetadata, serializeApiKeyMetadata, user } from '@wireseal/db';
 import { WIRESEAL_HEADERS } from '@wireseal/shared';
 import type { GatewayServiceBinding, WiresealCloudflareEnv } from '../runtime-env';
 
@@ -224,7 +225,7 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
       }
     });
 
-    it('persists expiresAt, rateLimitMax, and full ApiKeyMetadata in Neon and parses all scoped fields on GET /api/keys', async () => {
+    it('persists expiresAt, rateLimitMax, and full ApiKeyMetadata in Neon and parses all scoped fields on GET /api/keys', { timeout: 30_000 }, async ({ onTestFinished }) => {
       process.env.DATABASE_URL = 'postgres://user:pass@neon.example/wireseal';
       mockGetAuth.mockResolvedValue({
         api: {
@@ -233,12 +234,10 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
       });
       mockNextHeadersState.current = new Headers({ host: 'wireseal.dev' });
 
-      let insertedValues: Record<string, unknown> | null = null;
-      const insertValuesMock = vi.fn(async (vals: Record<string, unknown>) => {
-        insertedValues = vals;
-        return [];
-      });
-      const selectLimitMock = vi.fn(async () => []);
+      const { db, pg } = await createTestNeon();
+      onTestFinished(() => pg.close());
+      await db.insert(user).values({ id: 'usr_neon_v50', name: 'Owner', email: 'owner@example.com' });
+      mockCreateNeonHttpDb.mockReturnValue(db);
       const listedRows = [
         {
           id: 'key_neon_scoped_1',
@@ -274,22 +273,6 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
           requestCount: 0,
         },
       ];
-      const selectWhereMock = vi.fn(() => ({
-        limit: selectLimitMock,
-        orderBy: vi.fn(() => Object.assign(Promise.resolve(listedRows), { limit: selectLimitMock })),
-      }));
-
-      mockCreateNeonHttpDb.mockReturnValue({
-        select: vi.fn(() => ({
-          from: vi.fn(() => ({
-            where: selectWhereMock,
-          })),
-        })),
-        insert: vi.fn(() => ({
-          values: insertValuesMock,
-        })),
-      });
-
       const postRes = await postKeys(
         new Request('https://wireseal.dev/api/keys', {
           method: 'POST',
@@ -307,7 +290,8 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
         }),
       );
       expect(postRes.status).toBe(201);
-      expect(insertedValues).not.toBeNull();
+      const [insertedValues] = await db.select().from(apikey);
+      expect(insertedValues).toBeDefined();
       expect(insertedValues!.rateLimitMax).toBe(45);
       expect(insertedValues!.expiresAt).toBeInstanceOf(Date);
       expect(parseApiKeyMetadata(String(insertedValues!.metadata))).toEqual({
@@ -319,6 +303,10 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
         cacheEnabled: false,
       });
 
+      await db.delete(apikey);
+      await db.insert(apikey).values(listedRows.map((row) => ({
+        ...row, key: `hash_${row.id}`, userId: 'usr_neon_v50',
+      })));
       const getRes = await getKeys(new Request('https://wireseal.dev/api/keys'));
       expect(getRes.status).toBe(200);
       const data = (await getRes.json()) as { keys: MaskedApiKeyRecord[]; mode: string };

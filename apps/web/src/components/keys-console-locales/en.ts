@@ -414,6 +414,7 @@ export const EN_KEYS_UI: KeysUiStrings = {
     session_failed: 'Could not start session. Please retry.',
     state_mismatch: 'OAuth check expired. Try connecting again.',
     vault_unavailable: 'Vault unavailable: WIRESEAL_BYOK_MASTER_KEY missing.',
+    credential_limit_reached: 'Credential limit reached. Remove an unused key slot and try again.',
     account_already_linked: 'Provider account already linked to another Wireseal account.',
     missing_code: 'Missing authorization code. Please retry.',
     exchange_failed: 'OAuth token exchange failed. Please retry.',

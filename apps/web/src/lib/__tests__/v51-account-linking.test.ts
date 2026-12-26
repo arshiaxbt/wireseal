@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from '@wireseal/shared';
+import { eq } from 'drizzle-orm';
 import { account, user, verification } from '@wireseal/db';
+import { createTestNeon } from './neon-test-db';
 import type { CredentialActor } from '../credentials-store';
 
 const {
@@ -58,196 +60,22 @@ import { GET as getIdentities } from '@/app/api/account/identities/route';
 import { POST as postLinkEmail } from '@/app/api/account/link-email/route';
 import { GET as getVerifyLinkEmail } from '@/app/api/account/link-email/verify/route';
 
-interface MockUserRow {
-  id: string;
-  name: string;
-  email: string;
-  emailVerified: boolean;
-  updatedAt: Date;
-}
+let store: Awaited<ReturnType<typeof createTestNeon>>;
 
-interface MockAccountRow {
-  id: string;
-  userId: string;
-  providerId: string;
-  accountId: string;
-}
+beforeAll(async () => { store = await createTestNeon(); }, 30_000);
+afterAll(async () => { await store.pg.close(); });
 
-interface MockVerificationRow {
-  id: string;
-  identifier: string;
-  value: string;
-  expiresAt: Date;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-interface EqCondition {
-  readonly columnName: string;
-  readonly value: unknown;
-}
-
-function extractEqCondition(whereExpr: unknown): EqCondition | null {
-  if (!whereExpr || typeof whereExpr !== 'object') return null;
-  const chunks = (whereExpr as { queryChunks?: unknown[] }).queryChunks;
-  if (!Array.isArray(chunks)) return null;
-  let columnName: string | null = null;
-  let value: unknown;
-  let hasValue = false;
-  for (const chunk of chunks) {
-    if (chunk && typeof chunk === 'object') {
-      if ('name' in chunk && typeof (chunk as { name?: unknown }).name === 'string') {
-        columnName = (chunk as { name: string }).name;
-      } else if ('value' in chunk && !Array.isArray((chunk as { value?: unknown }).value)) {
-        value = (chunk as { value: unknown }).value;
-        hasValue = true;
-      }
-    }
-  }
-  if (!columnName || !hasValue) return null;
-  return { columnName, value };
-}
-
-function matchesCondition(row: Record<string, unknown>, cond: EqCondition | null): boolean {
-  if (!cond) return true;
-  const columnToField: Record<string, string> = {
-    id: 'id',
-    email: 'email',
-    email_verified: 'emailVerified',
-    user_id: 'userId',
-    provider_id: 'providerId',
-    identifier: 'identifier',
-  };
-  const field = columnToField[cond.columnName] ?? cond.columnName;
-  return row[field] === cond.value;
-}
-
-function createInMemoryNeonDb(seed?: {
-  users?: MockUserRow[];
-  accounts?: MockAccountRow[];
-  verifications?: MockVerificationRow[];
-  simulateDeleteRace?: boolean;
-}) {
-  const users: MockUserRow[] = [...(seed?.users ?? [])];
-  const accounts: MockAccountRow[] = [...(seed?.accounts ?? [])];
-  const verifications: MockVerificationRow[] = [...(seed?.verifications ?? [])];
-  const operations: string[] = [];
-  let simulateDeleteRace = Boolean(seed?.simulateDeleteRace);
-
-  function getTableStore(table: unknown): Array<Record<string, unknown>> {
-    if (table === user) return users as unknown as Array<Record<string, unknown>>;
-    if (table === account) return accounts as unknown as Array<Record<string, unknown>>;
-    if (table === verification) return verifications as unknown as Array<Record<string, unknown>>;
-    throw new Error(`Unsupported mock table: ${String(table)}`);
-  }
-
-  const db = {
-    select(_selection?: Record<string, unknown>) {
-      return {
-        from(table: unknown) {
-          const rows = getTableStore(table);
-          const buildResult = (filtered: Array<Record<string, unknown>>) => {
-            const promise = Promise.resolve(filtered.map((r) => ({ ...r })));
-            return Object.assign(promise, {
-              limit(n: number) {
-                return Promise.resolve(filtered.slice(0, n).map((r) => ({ ...r })));
-              },
-            });
-          };
-          return {
-            where(whereExpr: unknown) {
-              const cond = extractEqCondition(whereExpr);
-              const filtered = rows.filter((row) => matchesCondition(row, cond));
-              return buildResult(filtered);
-            },
-          };
-        },
-      };
-    },
-    insert(table: unknown) {
-      return {
-        async values(record: Record<string, unknown>) {
-          operations.push(table === verification ? 'insert:verification' : 'insert:other');
-          getTableStore(table).push({ ...record });
-        },
-      };
-    },
-    update(table: unknown) {
-      return {
-        set(patch: Record<string, unknown>) {
-          return {
-            async where(whereExpr: unknown) {
-              operations.push(table === user ? 'update:user' : 'update:other');
-              const cond = extractEqCondition(whereExpr);
-              const rows = getTableStore(table);
-              for (const row of rows) {
-                if (matchesCondition(row, cond)) {
-                  Object.assign(row, patch);
-                }
-              }
-            },
-          };
-        },
-      };
-    },
-    delete(table: unknown) {
-      return {
-        where(whereExpr: unknown) {
-          const cond = extractEqCondition(whereExpr);
-          const executeDelete = () => {
-            operations.push(table === verification ? 'delete:verification' : 'delete:other');
-            if (table === verification && simulateDeleteRace) {
-              return [];
-            }
-            const rows = getTableStore(table);
-            const removed: Array<Record<string, unknown>> = [];
-            for (let i = rows.length - 1; i >= 0; i--) {
-              if (matchesCondition(rows[i]!, cond)) {
-                removed.push(...rows.splice(i, 1));
-              }
-            }
-            return removed;
-          };
-
-          let executed: Array<Record<string, unknown>> | null = null;
-          const runOnce = () => {
-            if (executed === null) {
-              executed = executeDelete();
-            }
-            return executed;
-          };
-
-          return {
-            then<TResult1 = void, TResult2 = never>(
-              onfulfilled?: ((value: void) => TResult1 | PromiseLike<TResult1>) | null,
-              onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
-            ) {
-              return Promise.resolve(void runOnce()).then(onfulfilled, onrejected);
-            },
-            catch<TResult = never>(
-              onrejected?: ((reason: unknown) => TResult | PromiseLike<TResult>) | null,
-            ) {
-              return Promise.resolve(void runOnce()).catch(onrejected);
-            },
-            async returning(_fields?: Record<string, unknown>) {
-              return runOnce().map((row) => ({ id: row.id }));
-            },
-          };
-        },
-      };
-    },
-  };
-
-  return {
-    db,
-    users,
-    accounts,
-    verifications,
-    operations,
-    setSimulateDeleteRace(flag: boolean) {
-      simulateDeleteRace = flag;
-    },
-  };
+async function seedDb(seed: {
+  users?: (typeof user.$inferInsert)[];
+  accounts?: (typeof account.$inferInsert)[];
+  verifications?: (typeof verification.$inferInsert)[];
+} = {}) {
+  await store.reset();
+  const { db } = store;
+  if (seed.users) await db.insert(user).values(seed.users);
+  if (seed.accounts) await db.insert(account).values(seed.accounts);
+  if (seed.verifications) await db.insert(verification).values(seed.verifications);
+  mockCreateNeonHttpDb.mockReturnValue(db);
 }
 
 describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
@@ -412,7 +240,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
     it('identifies synthetic OAuth email without GitHub linked', async () => {
       process.env.DATABASE_URL = 'postgres://test:test@localhost/wireseal';
       mockResolveCredentialActor.mockResolvedValue({ userId: 'usr_oauth_1', isDemo: false });
-      const store = createInMemoryNeonDb({
+      await seedDb({
         users: [
           {
             id: 'usr_oauth_1',
@@ -427,7 +255,6 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
           { id: 'acc_2', userId: 'usr_oauth_1', providerId: 'kilo-gateway', accountId: 'kilo_1' },
         ],
       });
-      mockCreateNeonHttpDb.mockReturnValue(store.db);
 
       const res = await getIdentities(new Request('http://localhost:3000/api/account/identities'));
       expect(res.status).toBe(200);
@@ -448,7 +275,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
     it('identifies real verified email with GitHub, Google, and X linked and excludes social/credential from oauthProviders', async () => {
       process.env.DATABASE_URL = 'postgres://test:test@localhost/wireseal';
       mockResolveCredentialActor.mockResolvedValue({ userId: 'usr_real_1', isDemo: false });
-      const store = createInMemoryNeonDb({
+      await seedDb({
         users: [
           {
             id: 'usr_real_1',
@@ -466,7 +293,6 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
           { id: 'acc_cr', userId: 'usr_real_1', providerId: 'credential', accountId: 'cr_42' },
         ],
       });
-      mockCreateNeonHttpDb.mockReturnValue(store.db);
 
       const res = await getIdentities(new Request('http://localhost:3000/api/account/identities'));
       expect(res.status).toBe(200);
@@ -547,7 +373,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
     it('returns 409 email_already_in_use when email belongs to a different user', async () => {
       process.env.DATABASE_URL = 'postgres://test:test@localhost/wireseal';
       mockResolveCredentialActor.mockResolvedValue({ userId: 'usr_oauth_1', isDemo: false });
-      const store = createInMemoryNeonDb({
+      await seedDb({
         users: [
           {
             id: 'usr_other_2',
@@ -558,7 +384,6 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
           },
         ],
       });
-      mockCreateNeonHttpDb.mockReturnValue(store.db);
 
       const res = await postLinkEmail(
         new Request('http://localhost:3000/api/account/link-email', {
@@ -571,13 +396,13 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       const body = (await res.json()) as { error: string; message: string };
       expect(body.error).toBe('email_already_in_use');
       expect(body.message).toBe('This email is already linked to another Wireseal account.');
-      expect(store.verifications).toHaveLength(0);
+      expect(await store.db.select().from(verification)).toHaveLength(0);
     });
 
     it('returns 200 alreadyLinked without creating a token when current user already verified this email', async () => {
       process.env.DATABASE_URL = 'postgres://test:test@localhost/wireseal';
       mockResolveCredentialActor.mockResolvedValue({ userId: 'usr_1', isDemo: false });
-      const store = createInMemoryNeonDb({
+      await seedDb({
         users: [
           {
             id: 'usr_1',
@@ -588,7 +413,6 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
           },
         ],
       });
-      mockCreateNeonHttpDb.mockReturnValue(store.db);
 
       const res = await postLinkEmail(
         new Request('http://localhost:3000/api/account/link-email', {
@@ -603,13 +427,13 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
         alreadyLinked: true,
         email: 'alice@example.com',
       });
-      expect(store.verifications).toHaveLength(0);
+      expect(await store.db.select().from(verification)).toHaveLength(0);
     });
 
     it('creates hashed verification token in Neon and returns previewUrl in non-prod dev mode', async () => {
       process.env.DATABASE_URL = 'postgres://test:test@localhost/wireseal';
       mockResolveCredentialActor.mockResolvedValue({ userId: 'usr_oauth_1', isDemo: false });
-      const store = createInMemoryNeonDb({
+      await seedDb({
         users: [
           {
             id: 'usr_oauth_1',
@@ -620,7 +444,6 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
           },
         ],
       });
-      mockCreateNeonHttpDb.mockReturnValue(store.db);
       const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
 
       const beforeMs = Date.now();
@@ -652,13 +475,14 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       expect(token.length).toBeGreaterThanOrEqual(40);
       const expectedHash = await sha256Hex(token);
 
-      expect(store.verifications).toHaveLength(1);
-      const row = store.verifications[0]!;
+      expect(await store.db.select().from(verification)).toHaveLength(1);
+      const row = (await store.db.select().from(verification))[0]!;
       expect(row.id.startsWith('vrf_')).toBe(true);
       expect(row.identifier).toBe(`link-email:${expectedHash}`);
       expect(JSON.parse(row.value)).toEqual({
         userId: 'usr_oauth_1',
         email: 'alice.dev@example.com',
+        originalEmail: 'or_1@oauth.wireseal.dev',
       });
       const ttlMinutes = (row.expiresAt.getTime() - beforeMs) / (60 * 1000);
       expect(ttlMinutes).toBeGreaterThan(14.5);
@@ -673,7 +497,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       process.env.DATABASE_URL = 'postgres://test:test@localhost/wireseal';
       process.env.ENVIRONMENT = 'production';
       mockResolveCredentialActor.mockResolvedValue({ userId: 'usr_oauth_1', isDemo: false });
-      const store = createInMemoryNeonDb({
+      await seedDb({
         users: [
           {
             id: 'usr_oauth_1',
@@ -684,7 +508,6 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
           },
         ],
       });
-      mockCreateNeonHttpDb.mockReturnValue(store.db);
       const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
 
       const res = await postLinkEmail(
@@ -698,7 +521,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       const body = (await res.json()) as Record<string, unknown>;
       expect(body.error).toBe('email_service_unavailable');
       expect(body.previewUrl).toBeUndefined();
-      expect(store.verifications).toHaveLength(0);
+      expect(await store.db.select().from(verification)).toHaveLength(0);
       expect(infoSpy).not.toHaveBeenCalled();
     });
 
@@ -709,7 +532,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       mockResolveCredentialActor.mockResolvedValue({ userId: 'usr_oauth_1', isDemo: false });
       mockResendSend.mockResolvedValue({ data: { id: 'msg_1' }, error: null });
 
-      const store = createInMemoryNeonDb({
+      await seedDb({
         users: [
           {
             id: 'usr_oauth_1',
@@ -720,7 +543,6 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
           },
         ],
       });
-      mockCreateNeonHttpDb.mockReturnValue(store.db);
 
       const res = await postLinkEmail(
         new Request('https://wireseal.dev/api/account/link-email', {
@@ -751,8 +573,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
   describe('4. GET /api/account/link-email/verify', () => {
     it('redirects 303 to link_error=invalid_or_expired when token is missing or unknown', async () => {
       process.env.DATABASE_URL = 'postgres://test:test@localhost/wireseal';
-      const store = createInMemoryNeonDb();
-      mockCreateNeonHttpDb.mockReturnValue(store.db);
+      await seedDb();
 
       const missingRes = await getVerifyLinkEmail(
         new Request('http://localhost:3000/api/account/link-email/verify'),
@@ -775,7 +596,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       process.env.DATABASE_URL = 'postgres://test:test@localhost/wireseal';
       const rawToken = 'expired-token-value-123456';
       const tokenHash = await sha256Hex(rawToken);
-      const store = createInMemoryNeonDb({
+      await seedDb({
         users: [
           {
             id: 'usr_oauth_1',
@@ -796,7 +617,6 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
           },
         ],
       });
-      mockCreateNeonHttpDb.mockReturnValue(store.db);
 
       const res = await getVerifyLinkEmail(
         new Request(
@@ -807,9 +627,9 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       expect(res.headers.get('location')).toBe(
         'http://localhost:3000/keys?link_error=invalid_or_expired',
       );
-      expect(store.verifications).toHaveLength(0);
-      expect(store.users[0]?.email).toBe('or_1@oauth.wireseal.dev');
-      expect(store.users[0]?.emailVerified).toBe(false);
+      expect(await store.db.select().from(verification)).toHaveLength(0);
+      expect((await store.db.select().from(user))[0]?.email).toBe('or_1@oauth.wireseal.dev');
+      expect((await store.db.select().from(user))[0]?.emailVerified).toBe(false);
     });
 
     it('verifies valid token end-to-end: deletes token BEFORE updating user, updates email + emailVerified, clears sessionData cookie, redirects linked=email, and rejects second use', async () => {
@@ -817,7 +637,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       mockResolveCredentialActor.mockResolvedValue({ userId: 'usr_oauth_1', isDemo: false });
       vi.spyOn(console, 'info').mockImplementation(() => {});
 
-      const store = createInMemoryNeonDb({
+      await seedDb({
         users: [
           {
             id: 'usr_oauth_1',
@@ -828,7 +648,6 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
           },
         ],
       });
-      mockCreateNeonHttpDb.mockReturnValue(store.db);
 
       // Step 1: Request verification link via POST /api/account/link-email
       const linkRes = await postLinkEmail(
@@ -840,7 +659,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       );
       expect(linkRes.status).toBe(200);
       const { previewUrl } = (await linkRes.json()) as { previewUrl: string };
-      expect(store.verifications).toHaveLength(1);
+      expect(await store.db.select().from(verification)).toHaveLength(1);
 
       // Inspect expected Better Auth sessionData cookie name
       const authInstance = await getAuth(new URL('http://localhost:3000'));
@@ -856,16 +675,15 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       );
       expect(verifyRes.headers.get('vary')).toBe('Cookie, Authorization');
 
-      // Token deleted BEFORE user update (atomic single-use ordering)
-      const deleteIdx = store.operations.indexOf('delete:verification');
-      const updateIdx = store.operations.indexOf('update:user');
-      expect(deleteIdx).toBeGreaterThan(-1);
-      expect(updateIdx).toBeGreaterThan(deleteIdx);
-      expect(store.verifications).toHaveLength(0);
+      // Claim, sibling invalidation and email update must share the same transaction.
+      const consume = store.batches.at(-1)!;
+      expect(consume[1]).toMatch(/for no key update/i);
+      expect(consume[2]).toMatch(/DELETE FROM "verification".*UPDATE "user".*EXISTS \(SELECT 1 FROM claimed\)/s);
+      expect(await store.db.select().from(verification)).toHaveLength(0);
 
       // User email updated and verified
-      expect(store.users[0]?.email).toBe('verified.owner@example.com');
-      expect(store.users[0]?.emailVerified).toBe(true);
+      expect((await store.db.select().from(user))[0]?.email).toBe('verified.owner@example.com');
+      expect((await store.db.select().from(user))[0]?.emailVerified).toBe(true);
 
       // Better Auth session_data cookie cache cleared with Max-Age=0
       const setCookie = verifyRes.headers.get('set-cookie') ?? '';
@@ -885,7 +703,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       process.env.BETTER_AUTH_SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef';
       const rawToken = 'https-valid-token-value-123456';
       const tokenHash = await sha256Hex(rawToken);
-      const store = createInMemoryNeonDb({
+      await seedDb({
         users: [
           {
             id: 'usr_oauth_https',
@@ -899,14 +717,13 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
           {
             id: 'vrf_https_1',
             identifier: `link-email:${tokenHash}`,
-            value: JSON.stringify({ userId: 'usr_oauth_https', email: 'secure@example.com' }),
+            value: JSON.stringify({ userId: 'usr_oauth_https', email: 'secure@example.com', originalEmail: 'kilo_1@oauth.wireseal.dev' }),
             expiresAt: new Date(Date.now() + 10 * 60_000),
             createdAt: new Date(),
             updatedAt: new Date(),
           },
         ],
       });
-      mockCreateNeonHttpDb.mockReturnValue(store.db);
 
       const res = await getVerifyLinkEmail(
         new Request(
@@ -919,15 +736,15 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       expect(setCookie).toContain('__Secure-better-auth.session_data=');
       expect(setCookie).toContain('Max-Age=0');
       expect(setCookie).toContain('Secure');
-      expect(store.users[0]?.email).toBe('secure@example.com');
-      expect(store.users[0]?.emailVerified).toBe(true);
+      expect((await store.db.select().from(user))[0]?.email).toBe('secure@example.com');
+      expect((await store.db.select().from(user))[0]?.emailVerified).toBe(true);
     });
 
     it('rejects concurrent race when atomic DELETE RETURNING returns 0 rows', async () => {
       process.env.DATABASE_URL = 'postgres://test:test@localhost/wireseal';
       const rawToken = 'race-condition-token-123456';
       const tokenHash = await sha256Hex(rawToken);
-      const store = createInMemoryNeonDb({
+      await seedDb({
         users: [
           {
             id: 'usr_oauth_1',
@@ -941,15 +758,18 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
           {
             id: 'vrf_race_1',
             identifier: `link-email:${tokenHash}`,
-            value: JSON.stringify({ userId: 'usr_oauth_1', email: 'raced@example.com' }),
+            value: JSON.stringify({ userId: 'usr_oauth_1', email: 'raced@example.com', originalEmail: 'or_1@oauth.wireseal.dev' }),
             expiresAt: new Date(Date.now() + 10 * 60_000),
             createdAt: new Date(),
             updatedAt: new Date(),
           },
         ],
-        simulateDeleteRace: true,
       });
-      mockCreateNeonHttpDb.mockReturnValue(store.db);
+      const batch = store.db.batch.bind(store.db);
+      vi.spyOn(store.db, 'batch').mockImplementationOnce(async (queries) => {
+        await store.db.delete(verification);
+        return batch(queries);
+      });
 
       const res = await getVerifyLinkEmail(
         new Request(
@@ -960,15 +780,15 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       expect(res.headers.get('location')).toBe(
         'http://localhost:3000/keys?link_error=invalid_or_expired',
       );
-      expect(store.users[0]?.email).toBe('or_1@oauth.wireseal.dev');
-      expect(store.users[0]?.emailVerified).toBe(false);
+      expect((await store.db.select().from(user))[0]?.email).toBe('or_1@oauth.wireseal.dev');
+      expect((await store.db.select().from(user))[0]?.emailVerified).toBe(false);
     });
 
     it('redirects to link_error=email_already_in_use if another user claimed the email before verification', async () => {
       process.env.DATABASE_URL = 'postgres://test:test@localhost/wireseal';
       const rawToken = 'collision-token-value-123456';
       const tokenHash = await sha256Hex(rawToken);
-      const store = createInMemoryNeonDb({
+      await seedDb({
         users: [
           {
             id: 'usr_oauth_1',
@@ -989,14 +809,13 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
           {
             id: 'vrf_collision_1',
             identifier: `link-email:${tokenHash}`,
-            value: JSON.stringify({ userId: 'usr_oauth_1', email: 'contested@example.com' }),
+            value: JSON.stringify({ userId: 'usr_oauth_1', email: 'contested@example.com', originalEmail: 'or_1@oauth.wireseal.dev' }),
             expiresAt: new Date(Date.now() + 10 * 60_000),
             createdAt: new Date(),
             updatedAt: new Date(),
           },
         ],
       });
-      mockCreateNeonHttpDb.mockReturnValue(store.db);
 
       const res = await getVerifyLinkEmail(
         new Request(
@@ -1007,9 +826,136 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       expect(res.headers.get('location')).toBe(
         'http://localhost:3000/keys?link_error=email_already_in_use',
       );
-      expect(store.verifications).toHaveLength(0);
-      expect(store.users[0]?.email).toBe('or_1@oauth.wireseal.dev');
-      expect(store.users[0]?.emailVerified).toBe(false);
+      expect(await store.db.select().from(verification)).toHaveLength(0);
+      expect((await store.db.select().from(user))[0]?.email).toBe('or_1@oauth.wireseal.dev');
+      expect((await store.db.select().from(user))[0]?.emailVerified).toBe(false);
+    });
+  });
+
+  describe('Atomic email changes', () => {
+    const originalEmail = 'Old.Address@example.com';
+    const submit = (email: string) => postLinkEmail(new Request('http://localhost:3000/api/account/link-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    }));
+    async function setup(id: string) {
+      process.env.DATABASE_URL = 'postgres://test:test@localhost/wireseal';
+      mockResolveCredentialActor.mockResolvedValue({ userId: id, isDemo: false });
+      vi.spyOn(console, 'info').mockImplementation(() => {});
+      await seedDb({ users: [{ id, email: originalEmail, name: 'Owner' }] });
+    }
+    const preview = async (res: Response) => {
+      expect(res.status).toBe(200);
+      return (await res.json() as { previewUrl: string }).previewUrl;
+    };
+
+    it('serializes competing requests, consumes the winning token once and isolates other users', async () => {
+      const userId = 'usr_one_%';
+      await setup(userId);
+      const urls = await Promise.all(['one', 'two'].map(async (name) =>
+        preview(await submit(`${name}@example.com`))));
+      const pending = await store.db.select().from(verification);
+      expect(pending).toHaveLength(1);
+      const payload = JSON.parse(pending[0]!.value);
+      expect(payload.originalEmail).toBe(originalEmail);
+      const winner = urls[payload.email === 'one@example.com' ? 0 : 1]!;
+      const stale = urls.find((url) => url !== winner)!;
+      expect((await getVerifyLinkEmail(new Request(stale))).headers.get('location')).toContain('invalid_or_expired');
+
+      const sibling = {
+        id: 'legacy', identifier: 'link-email:old',
+        value: JSON.stringify({ userId, email: 'legacy@example.com' }),
+        expiresAt: new Date(Date.now() + 60_000),
+      };
+      await store.db.insert(verification).values([
+        sibling,
+        { ...sibling, id: 'other', value: JSON.stringify({ userId: 'usr_one_x', email: 'other@example.com' }) },
+        { ...sibling, id: 'unrelated', identifier: 'magic-link:123', value: 'not JSON' },
+      ]);
+      const attempts = await Promise.all([1, 2].map(() => getVerifyLinkEmail(new Request(winner))));
+      expect(attempts.map((res) => new URL(res.headers.get('location')!).search).sort()).toEqual([
+        '?link_error=invalid_or_expired', '?linked=email',
+      ]);
+      expect((await store.db.select().from(verification)).map((r) => r.id).sort()).toEqual(['other', 'unrelated']);
+      expect((await store.db.select().from(user))[0]?.email).toBe(payload.email);
+    });
+
+    it('rejects legacy unbound tokens and consumes a token without changing a different original email', async () => {
+      const userId = 'usr_changed';
+      await setup(userId);
+      const legacy = 'unbound';
+      await store.db.insert(verification).values({
+        id: 'legacy', identifier: `link-email:${await sha256Hex(legacy)}`,
+        value: JSON.stringify({ userId, email: 'old-link@example.com' }),
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      const legacyRes = await getVerifyLinkEmail(new Request(
+        `http://localhost:3000/api/account/link-email/verify?token=${legacy}`,
+      ));
+      expect(legacyRes.headers.get('location')).toContain('invalid_or_expired');
+      const url = await preview(await submit('first@example.com'));
+      expect(await store.db.select().from(verification)).toHaveLength(1);
+      await store.db.update(user).set({ email: 'new@example.com', emailVerified: true }).where(eq(user.id, userId));
+      const staleRes = await getVerifyLinkEmail(new Request(url));
+      expect(staleRes.headers.get('location')).toContain('invalid_or_expired');
+      expect(staleRes.headers.get('set-cookie')).toBeNull();
+      expect((await store.db.select().from(user))[0]?.email).toBe('new@example.com');
+      expect(await store.db.select().from(verification)).toHaveLength(0);
+    });
+
+    it('does not issue or send a link if the original email changes while waiting for the user lock', async () => {
+      await setup('usr_wait');
+      process.env.RESEND_API_KEY = 'test-resend';
+      const batch = store.db.batch.bind(store.db);
+      vi.spyOn(store.db, 'batch').mockImplementationOnce(async (queries) => {
+        await store.db.update(user).set({ email: 'changed@example.com' }).where(eq(user.id, 'usr_wait'));
+        return batch(queries);
+      });
+      expect((await submit('waiting@example.com')).status).toBe(409);
+      expect(mockResendSend).not.toHaveBeenCalled();
+      expect(await store.db.select().from(verification)).toHaveLength(0);
+    });
+
+    it('rechecks the token inside the lock and does not invalidate a concurrently issued replacement', async () => {
+      await setup('usr_stale');
+      const url = await preview(await submit('stale@example.com'));
+      const batch = store.db.batch.bind(store.db);
+      let replacement = '';
+      vi.spyOn(store.db, 'batch').mockImplementationOnce(async (queries) => {
+        replacement = await preview(await submit('replacement@example.com'));
+        return batch(queries);
+      });
+      expect((await getVerifyLinkEmail(new Request(url))).headers.get('location')).toContain('invalid_or_expired');
+      expect((await getVerifyLinkEmail(new Request(replacement))).headers.get('location')).toContain('linked=email');
+      expect((await store.db.select().from(user))[0]?.email).toBe('replacement@example.com');
+    });
+
+    it('keeps the newer request if sending the earlier email fails late', async () => {
+      await setup('usr_delivery');
+      process.env.RESEND_API_KEY = 'test-resend';
+      mockResendSend.mockImplementationOnce(async () => {
+        mockResendSend.mockResolvedValueOnce({ data: { id: 'sent' } });
+        expect((await submit('successful@example.com')).status).toBe(200);
+        return { error: { name: 'delivery_failed' } };
+      });
+      expect((await submit('failed@example.com')).status).toBe(502);
+      const pending = await store.db.select().from(verification);
+      expect(pending).toHaveLength(1);
+      expect(JSON.parse(pending[0]!.value).email).toBe('successful@example.com');
+    });
+
+    it('rolls back consumption if the email update fails', async () => {
+      await setup('usr_rollback');
+      const url = await preview(await submit('blocked@example.com'));
+      await store.pg.exec(`ALTER TABLE "user" ADD CONSTRAINT block_change CHECK (email <> 'blocked@example.com')`);
+      try {
+        expect((await getVerifyLinkEmail(new Request(url))).headers.get('location')).toContain('invalid_or_expired');
+        expect(await store.db.select().from(verification)).toHaveLength(1);
+        expect((await store.db.select().from(user))[0]?.email).toBe(originalEmail);
+      } finally {
+        await store.pg.exec('ALTER TABLE "user" DROP CONSTRAINT block_change');
+      }
     });
   });
 });

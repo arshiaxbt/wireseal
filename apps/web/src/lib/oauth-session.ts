@@ -12,21 +12,20 @@ import {
 } from '@wireseal/shared';
 import {
   account,
-  apikey,
   createNeonHttpDb,
   serializeApiKeyMetadata,
   user as userTable,
 } from '@wireseal/db';
-import { and, eq, isNull } from 'drizzle-orm';
-import { checkMintRateLimitInNeon } from './api-key-limits';
+import { and, eq, sql } from 'drizzle-orm';
+import { checkDemoKeyMintQuota, mintFirstApiKeyInNeon, recordDemoKeyMint } from './api-key-limits';
 import { getAuth } from './auth';
+import { lockOAuthIdentity, readCommitted } from './user-mutation';
 import {
   DEMO_SESSION_COOKIE_NAME,
   getDemoKeysStore,
   getVaultMasterKey,
   isLocalDemoAllowed,
   parseStoredOAuthEnvelope,
-  purgeUserCredentialCache,
   readRuntimeEnvVar,
   serializeStoredOAuthEnvelope,
   upsertEncryptedCredential,
@@ -35,6 +34,7 @@ import {
   type RefreshableOAuthProvider,
   type StoredCredentialType,
   type StoredOAuthEnvelope,
+  type UpsertCredentialInput,
 } from './credentials-store';
 import {
   isOAuthPkceProvider,
@@ -549,219 +549,66 @@ async function synthesizeScopedCollisionEmail(
   return `${prefix}_${hash}@oauth.wireseal.dev`;
 }
 
-async function linkExternalAccountToUser(
-  databaseUrl: string,
-  userId: string,
-  identity: ExternalOAuthIdentity,
-  requestUrl?: URL,
-): Promise<
-  | { readonly ok: true }
-  | { readonly ok: false; readonly errorCode: 'account_already_linked' }
-> {
-  const db = createNeonHttpDb(databaseUrl);
-  const now = new Date();
-
-  const existing = await db
-    .select({ id: account.id, userId: account.userId })
-    .from(account)
-    .where(
-      and(
-        eq(account.providerId, identity.providerId),
-        eq(account.accountId, identity.accountId),
-      ),
-    )
-    .limit(1);
-
-  if (existing[0]) {
-    if (existing[0].userId !== userId) {
-      return { ok: false, errorCode: 'account_already_linked' };
-    }
-    await db
-      .update(account)
-      .set({
-        scope: identity.scope,
-        updatedAt: now,
-      })
-      .where(eq(account.id, existing[0].id));
-    return { ok: true };
-  }
-
-  const authInstance = await getAuth(requestUrl);
-  const authCtx = await authInstance.$context;
-  const generatedAccountId = authCtx.generateId({ model: 'account' });
-  const accountRowId =
-    typeof generatedAccountId === 'string' && generatedAccountId
-      ? generatedAccountId
-      : randomId('acc_');
-
-  await db.insert(account).values({
-    id: accountRowId,
-    accountId: identity.accountId,
-    providerId: identity.providerId,
-    userId,
-    accessToken: null,
-    refreshToken: null,
-    scope: identity.scope,
-    createdAt: now,
-    updatedAt: now,
-  });
-
-  return { ok: true };
-}
-
+/** Resolve a login under the same identity lock as explicit account links. */
 async function resolveOrProvisionPostgresUser(
   databaseUrl: string,
   identity: ExternalOAuthIdentity,
-  requestUrl?: URL,
-): Promise<string> {
+  requestUrl: URL,
+): Promise<string | null> {
   const db = createNeonHttpDb(databaseUrl);
   const authInstance = await getAuth(requestUrl);
   const authCtx = await authInstance.$context;
-  const now = new Date();
-  const normalizedEmail = identity.email.toLowerCase();
+  const accountId = authCtx.generateId({ model: 'account' }) || randomId('acc_');
+  const newId = authCtx.generateId({ model: 'user' }) || randomId('usr_');
+  const email = identity.email.toLowerCase();
+  const collisionEmail = await synthesizeScopedCollisionEmail(identity);
+  const match = and(
+    eq(account.providerId, identity.providerId),
+    eq(account.accountId, identity.accountId),
+  );
 
-  // 1. Always match by (providerId, accountId) FIRST
-  const linkedAccounts = await db
-    .select({ userId: account.userId })
-    .from(account)
-    .where(
-      and(
-        eq(account.providerId, identity.providerId),
-        eq(account.accountId, identity.accountId),
-      ),
-    )
-    .limit(1);
+  // Prefer the persisted account, then a mutually verified email, then a
+  // fresh user. Never grant ownership via an unverified email collision.
+  const [, , intended, owners] = await db.batch([
+    readCommitted(db),
+    lockOAuthIdentity(db, identity.providerId, identity.accountId),
+    db.execute<{ id: string }>(sql`
+      WITH linked AS (
+        SELECT DISTINCT user_id FROM ${account} WHERE ${match} LIMIT 2
+      ), email_owner AS (
+        SELECT id, email_verified FROM ${userTable}
+        WHERE email = ${email} AND NOT EXISTS (SELECT 1 FROM linked)
+        FOR NO KEY UPDATE
+      ), verified AS (
+        SELECT id FROM email_owner WHERE email_verified AND ${identity.emailVerified}
+      ), created AS (
+        INSERT INTO ${userTable} (id, name, email, email_verified, image, created_at, updated_at)
+        SELECT ${newId}, ${identity.name},
+               CASE WHEN EXISTS (SELECT 1 FROM email_owner) THEN ${collisionEmail} ELSE ${email} END,
+               ${identity.emailVerified} AND NOT EXISTS (SELECT 1 FROM email_owner),
+               ${identity.image}, statement_timestamp(), statement_timestamp()
+        WHERE NOT EXISTS (SELECT 1 FROM linked) AND NOT EXISTS (SELECT 1 FROM verified)
+        RETURNING id
+      ), candidate AS (
+        SELECT user_id AS id FROM linked
+        UNION ALL SELECT id FROM verified
+        UNION ALL SELECT id FROM created
+      ), attached AS (
+        INSERT INTO ${account} (id, account_id, provider_id, user_id, scope, created_at, updated_at)
+        SELECT ${accountId}, ${identity.accountId}, ${identity.providerId}, id, ${identity.scope},
+               statement_timestamp(), statement_timestamp()
+        FROM candidate WHERE NOT EXISTS (SELECT 1 FROM linked)
+      )
+      SELECT id FROM candidate
+    `),
+    db.selectDistinct({ userId: account.userId }).from(account).where(match).limit(2),
+  ]);
 
-  if (linkedAccounts[0]?.userId) {
-    return linkedAccounts[0].userId;
+  const expected = intended.rows[0]?.id;
+  if (!expected || intended.rows.length !== 1 || owners.length !== 1 || owners[0]?.userId !== expected) {
+    return null;
   }
-
-  // 2. Check existing user by email — ONLY link if BOTH external identity AND existing user are verified!
-  const existingUsers = await db
-    .select({ id: userTable.id, emailVerified: userTable.emailVerified })
-    .from(userTable)
-    .where(eq(userTable.email, normalizedEmail))
-    .limit(1);
-
-  const existingUser = existingUsers[0] ?? null;
-  let userId: string | null =
-    existingUser && identity.emailVerified === true && existingUser.emailVerified === true
-      ? existingUser.id
-      : null;
-
-  // 3. Create fresh user row if not linked by verified email (never hijack an unverified account)
-  if (!userId) {
-    const emailCollided = existingUser !== null;
-    const candidateEmail = emailCollided
-      ? await synthesizeScopedCollisionEmail(identity)
-      : normalizedEmail;
-    const candidateEmailVerified = emailCollided ? false : identity.emailVerified;
-
-    const generatedUserId = authCtx.generateId({ model: 'user' });
-    const newUserId =
-      typeof generatedUserId === 'string' && generatedUserId ? generatedUserId : randomId('usr_');
-
-    try {
-      await db.insert(userTable).values({
-        id: newUserId,
-        name: identity.name,
-        email: candidateEmail,
-        emailVerified: candidateEmailVerified,
-        image: identity.image,
-        createdAt: now,
-        updatedAt: now,
-      });
-      userId = newUserId;
-    } catch {
-      // Concurrent callback race: first re-check (providerId, accountId)
-      const racedAccounts = await db
-        .select({ userId: account.userId })
-        .from(account)
-        .where(
-          and(
-            eq(account.providerId, identity.providerId),
-            eq(account.accountId, identity.accountId),
-          ),
-        )
-        .limit(1);
-
-      if (racedAccounts[0]?.userId) {
-        return racedAccounts[0].userId;
-      }
-
-      // Only reuse a raced email row if BOTH sides are explicitly verified
-      if (!emailCollided && identity.emailVerified === true) {
-        const racedUsers = await db
-          .select({ id: userTable.id, emailVerified: userTable.emailVerified })
-          .from(userTable)
-          .where(eq(userTable.email, normalizedEmail))
-          .limit(1);
-        if (racedUsers[0]?.id && racedUsers[0].emailVerified === true) {
-          userId = racedUsers[0].id;
-        }
-      }
-
-      // If email raced with an unverified account or collided synthetically, isolate in a fresh user
-      if (!userId) {
-        const retryEmail = await synthesizeScopedCollisionEmail(identity);
-        const retryGeneratedId = authCtx.generateId({ model: 'user' });
-        const retryUserId =
-          typeof retryGeneratedId === 'string' && retryGeneratedId
-            ? retryGeneratedId
-            : randomId('usr_');
-        await db.insert(userTable).values({
-          id: retryUserId,
-          name: identity.name,
-          email: retryEmail,
-          emailVerified: false,
-          image: identity.image,
-          createdAt: now,
-          updatedAt: now,
-        });
-        userId = retryUserId;
-      }
-    }
-  }
-
-  // 4. Link account row (upstream secrets live exclusively AES-256-GCM encrypted in user_provider_credentials)
-  const existingLink = await db
-    .select({ id: account.id, userId: account.userId })
-    .from(account)
-    .where(
-      and(
-        eq(account.providerId, identity.providerId),
-        eq(account.accountId, identity.accountId),
-      ),
-    )
-    .limit(1);
-
-  if (existingLink[0]) {
-    return existingLink[0].userId;
-  }
-
-  const generatedAccountId = authCtx.generateId({ model: 'account' });
-  const accountRowId =
-    typeof generatedAccountId === 'string' && generatedAccountId
-      ? generatedAccountId
-      : randomId('acc_');
-
-  try {
-    await db.insert(account).values({
-      id: accountRowId,
-      accountId: identity.accountId,
-      providerId: identity.providerId,
-      userId,
-      accessToken: null,
-      refreshToken: null,
-      scope: identity.scope,
-      createdAt: now,
-      updatedAt: now,
-    });
-  } catch {
-    // Ignore benign duplicate race on concurrent callback
-  }
-
-  return userId;
+  return expected;
 }
 
 async function createBetterAuthSessionForUser(
@@ -805,27 +652,6 @@ async function maybeAutoMintFirstApiKey(
       return null;
     }
     const db = createNeonHttpDb(databaseUrl);
-    const existingKeys = await db
-      .select({ id: apikey.id })
-      .from(apikey)
-      .where(
-        and(
-          eq(apikey.userId, actor.userId),
-          isNull(apikey.revokedAt),
-          eq(apikey.enabled, true),
-        ),
-      )
-      .limit(1);
-
-    if (existingKeys.length > 0) {
-      return null;
-    }
-
-    const rateLimit = await checkMintRateLimitInNeon(db, actor.userId, now);
-    if (!rateLimit.ok) {
-      return null;
-    }
-
     const rawSecretBytes = new Uint8Array(new ArrayBuffer(32));
     globalThis.crypto.getRandomValues(rawSecretBytes);
     const plaintextKey = `wsl_live_${bytesToBase64Url(rawSecretBytes)}`;
@@ -833,29 +659,27 @@ async function maybeAutoMintFirstApiKey(
     const visibleStart = plaintextKey.slice(0, 15);
     const keyId = randomId('key_', 10);
 
-    await db.insert(apikey).values({
+    const minted = await mintFirstApiKeyInNeon(db, {
       id: keyId,
       name: 'Default Key',
       start: visibleStart,
-      prefix: 'wsl_live_',
       key: keyHash,
       userId: actor.userId,
-      enabled: true,
-      rateLimitEnabled: true,
-      rateLimitTimeWindow: 60_000,
       rateLimitMax: DEFAULT_USER_API_KEY_RPM,
-      requestCount: 0,
       metadata: serializedMetadata,
-      createdAt: now,
-      updatedAt: now,
+      expiresAt: null,
     });
-
-    return plaintextKey;
+    return minted ? plaintextKey : null;
   }
 
   const demoStore = getDemoKeysStore();
   const existingDemoKeys = demoStore.get(actor.userId) ?? [];
-  if (existingDemoKeys.length > 0) {
+  if (
+    existingDemoKeys.some(
+      (key) => key.enabled && (!key.expiresAt || Date.parse(key.expiresAt) > now.getTime()),
+    ) ||
+    !checkDemoKeyMintQuota(actor.userId, existingDemoKeys, now.getTime()).ok
+  ) {
     return null;
   }
 
@@ -883,7 +707,8 @@ async function maybeAutoMintFirstApiKey(
     compactContext: false,
     cacheEnabled: false,
   };
-  demoStore.set(actor.userId, [record]);
+  recordDemoKeyMint(actor.userId, now.getTime());
+  demoStore.set(actor.userId, [record, ...existingDemoKeys]);
 
   return plaintextKey;
 }
@@ -908,6 +733,7 @@ export type CompleteOAuthLoginErrorCode =
   | 'auth_required'
   | 'session_failed'
   | 'vault_unavailable'
+  | 'credential_limit_reached'
   | 'account_already_linked';
 
 export type CompleteOAuthLoginResult =
@@ -928,15 +754,8 @@ function oauthFailure(code: CompleteOAuthLoginErrorCode): CompleteOAuthLoginResu
 }
 
 /**
- * Atomic 1-Click "OAuth IS Login" completion pipeline:
- * 1. If `cookieUserId !== null` (already signed in), verifies session continuity, resolves external
- *    identity, rejects cross-user account link conflicts (`account_already_linked`), and upserts the
- *    `account` link to `cookieUserId`.
- *    Otherwise provisions/resolves the user + Better Auth session cookie (or strict localhost-only
- *    local preview cookie when `isLocalDemoAllowed` is true; fails closed everywhere else).
- * 2. Encrypts & upserts the upstream credential into `user_provider_credentials` (AES-256-GCM).
- * 3. Auto-mints the user's first `wsl_live_...` key if they have 0 active keys and seals it into a
- *    60-second single-use AES-256-GCM HttpOnly reveal cookie (`__Host-wireseal_new_key`).
+ * Authenticate and bind the provider, save the encrypted credential, then
+ * issue session cookies and optionally a first-key reveal cookie.
  */
 export async function completeOAuthLoginAndProvision(
   input: CompleteOAuthLoginInput,
@@ -947,74 +766,69 @@ export async function completeOAuthLoginAndProvision(
   ]);
   const setCookies: string[] = [];
   let actor: CredentialActor;
+  let accountLink: UpsertCredentialInput['accountLink'];
 
-  if (input.cookieUserId !== null) {
-    if (!input.currentActor || input.currentActor.userId !== input.cookieUserId) {
-      return oauthFailure('auth_required');
-    }
-    if (input.currentActor.isDemo && !demoAllowed) {
-      return oauthFailure('auth_required');
-    }
-    actor = input.currentActor;
-
-    if (!actor.isDemo) {
-      if (!databaseUrl) {
-        return oauthFailure('session_failed');
+  try {
+    if (input.cookieUserId !== null) {
+      if (!input.currentActor || input.currentActor.userId !== input.cookieUserId) {
+        return oauthFailure('auth_required');
       }
-      try {
+      actor = input.currentActor;
+      if (actor.isDemo && !demoAllowed) return oauthFailure('auth_required');
+      if (!actor.isDemo) {
+        if (!databaseUrl) return oauthFailure('session_failed');
         const identity = await input.resolveIdentity();
-        const linked = await linkExternalAccountToUser(
-          databaseUrl,
-          actor.userId,
-          identity,
-          input.requestUrl,
-        );
-        if (!linked.ok) {
-          return oauthFailure('account_already_linked');
-        }
-      } catch (err) {
-        console.error('[wireseal-oauth] Failed to link external account:', err);
-        return oauthFailure('session_failed');
+        if (identity.providerId !== input.provider) return oauthFailure('session_failed');
+        const authInstance = await getAuth(input.requestUrl);
+        const authCtx = await authInstance.$context;
+        accountLink = {
+          newLinkId: authCtx.generateId({ model: 'account' }) || randomId('acc_'),
+          accountId: identity.accountId,
+          scope: identity.scope,
+        };
       }
-    }
-  } else if (databaseUrl) {
-    try {
+    } else if (databaseUrl) {
       const identity = await input.resolveIdentity();
+      if (identity.providerId !== input.provider) return oauthFailure('session_failed');
       const userId = await resolveOrProvisionPostgresUser(databaseUrl, identity, input.requestUrl);
-      const { setCookies: sessionCookies } = await createBetterAuthSessionForUser(
-        userId,
+      if (!userId) return oauthFailure('session_failed');
+      actor = { userId, isDemo: false };
+      accountLink = { newLinkId: null, accountId: identity.accountId, scope: identity.scope };
+    } else if (demoAllowed) {
+      actor = { userId: 'demo-user-local', isDemo: true };
+      setCookies.push(buildDemoSessionSetCookie(input.requestUrl));
+    } else {
+      return oauthFailure('session_failed');
+    }
+
+    const saved = await upsertEncryptedCredential({
+      actor,
+      accountLink,
+      provider: input.provider,
+      keyLabel: input.keyLabel,
+      credentialType: input.credentialType,
+      secret: input.upstreamSecret,
+      complianceGate: input.complianceGate,
+      expiresAt: input.expiresAt ?? null,
+    });
+    if (!saved.ok) {
+      if (saved.status === 409) {
+        return oauthFailure(input.cookieUserId === null ? 'session_failed' : 'account_already_linked');
+      }
+      return oauthFailure(saved.status === 400 ? 'credential_limit_reached' : 'vault_unavailable');
+    }
+
+    if (!actor.isDemo && input.cookieUserId === null) {
+      const session = await createBetterAuthSessionForUser(
+        actor.userId,
         input.requestHeaders,
         input.requestUrl,
       );
-      setCookies.push(...sessionCookies);
-      actor = { userId, isDemo: false };
-    } catch (err) {
-      console.error('[wireseal-oauth] Failed to provision user/session:', err);
-      return oauthFailure('session_failed');
+      setCookies.push(...session.setCookies);
     }
-  } else if (demoAllowed) {
-    actor = { userId: 'demo-user-local', isDemo: true };
-    setCookies.push(buildDemoSessionSetCookie(input.requestUrl));
-  } else {
+  } catch (err) {
+    console.error('[wireseal-oauth] Failed to provision user/session:', err);
     return oauthFailure('session_failed');
-  }
-
-  const saved = await upsertEncryptedCredential({
-    actor,
-    provider: input.provider,
-    keyLabel: input.keyLabel,
-    credentialType: input.credentialType,
-    secret: input.upstreamSecret,
-    complianceGate: input.complianceGate,
-    expiresAt: input.expiresAt ?? null,
-  });
-
-  if (!saved.ok) {
-    return oauthFailure('vault_unavailable');
-  }
-
-  if (!actor.isDemo) {
-    await purgeUserCredentialCache(actor.userId);
   }
 
   let autoKeyMinted = false;

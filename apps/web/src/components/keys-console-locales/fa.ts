@@ -414,6 +414,7 @@ export const FA_KEYS_UI: KeysUiStrings = {
     session_failed: 'شروع نشست ممکن نشد. دوباره تلاش کنید.',
     state_mismatch: 'بررسی OAuth منقضی شد. دوباره متصل شوید.',
     vault_unavailable: 'گاوصندوق در دسترس نیست: WIRESEAL_BYOK_MASTER_KEY تنظیم نشده.',
+    credential_limit_reached: 'به سقف تعداد اعتبارنامه‌ها رسیده‌اید. یک کلید بلااستفاده را حذف کنید و دوباره تلاش کنید.',
     account_already_linked: 'این حساب قبلاً به حساب Wireseal دیگری متصل شده است.',
     missing_code: 'کد مجوز دریافت نشد. دوباره تلاش کنید.',
     exchange_failed: 'تبدیل توکن OAuth ناموفق بود. دوباره تلاش کنید.',

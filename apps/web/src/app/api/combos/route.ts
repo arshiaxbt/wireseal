@@ -14,9 +14,10 @@ import {
   type UserRoutingPresetStep,
 } from '@wireseal/shared';
 import { createNeonHttpDb, userRoutingPresets } from '@wireseal/db';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-store';
 import { checkCookieMutationCsrf } from '@/lib/csrf';
+import { mutateForUser } from '@/lib/user-mutation';
 import { getCloudflareEnv } from '@/lib/runtime-env';
 
 const VALID_MODEL_IDS = new Set<string>(ALL_MODELS.map((m) => m.id));
@@ -312,34 +313,32 @@ async function handlePost(request: Request) {
   }
 
   const db = createNeonHttpDb(databaseUrl);
-  const existingRows = await db
-    .select({ id: userRoutingPresets.id, slug: userRoutingPresets.slug })
-    .from(userRoutingPresets)
-    .where(eq(userRoutingPresets.userId, actor.userId));
-
-  if (existingRows.some((r) => r.slug === slug)) {
-    return NextResponse.json(
-      { error: `A combo with slug "${slug}" already exists.` },
-      { status: 409 },
-    );
-  }
-  if (existingRows.length >= MAX_USER_ROUTING_PRESETS) {
+  const inserted = await mutateForUser(db, actor.userId, sql`
+    INSERT INTO ${userRoutingPresets} (id, user_id, slug, name, steps_json, zdr_only, created_at, updated_at)
+    SELECT ${comboId}, ${actor.userId}, ${slug}, ${name}, ${JSON.stringify(stepsCheck.normalized)},
+           ${zdrOnly}, ${now.toISOString()}, ${now.toISOString()}
+    WHERE (SELECT count(*) FROM ${userRoutingPresets} WHERE user_id = ${actor.userId})
+          < ${MAX_USER_ROUTING_PRESETS}
+    ON CONFLICT (user_id, slug) DO NOTHING
+    RETURNING id
+  `);
+  if (inserted.length !== 1) {
+    const [duplicate] = await db
+      .select({ id: userRoutingPresets.id })
+      .from(userRoutingPresets)
+      .where(and(eq(userRoutingPresets.userId, actor.userId), eq(userRoutingPresets.slug, slug)))
+      .limit(1);
+    if (duplicate) {
+      return NextResponse.json(
+        { error: `A combo with slug "${slug}" already exists.` },
+        { status: 409 },
+      );
+    }
     return NextResponse.json(
       { error: `Maximum of ${MAX_USER_ROUTING_PRESETS} custom combos reached.` },
       { status: 400 },
     );
   }
-
-  await db.insert(userRoutingPresets).values({
-    id: comboId,
-    userId: actor.userId,
-    slug,
-    name,
-    stepsJson: JSON.stringify(stepsCheck.normalized),
-    zdrOnly,
-    createdAt: now,
-    updatedAt: now,
-  });
 
   const kvPurged = await purgeUserCombosCache(actor.userId);
   const preset: UserRoutingPreset = {

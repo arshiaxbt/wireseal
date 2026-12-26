@@ -315,7 +315,7 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
       const encrypted = await encryptSecret(expiredEnvelope, masterKey, `${userId}:kilo-gateway`);
 
       let persistedSetPayload: Record<string, unknown> | null = null;
-      const updateWhereMock = vi.fn(async () => []);
+      const updateWhereMock = vi.fn(() => ({ returning: async () => [{ id: 'cred_kilo_1' }] }));
       const updateSetMock = vi.fn((vals: Record<string, unknown>) => {
         persistedSetPayload = vals;
         return { where: updateWhereMock };

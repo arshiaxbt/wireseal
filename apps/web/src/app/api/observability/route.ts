@@ -2,8 +2,8 @@
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { and, desc, eq } from 'drizzle-orm';
-import { createNeonHttpDb, userObservabilityConfigs } from '@wireseal/db';
+import { and, desc, eq, sql } from 'drizzle-orm';
+import { createNeonHttpDb, user, userObservabilityConfigs } from '@wireseal/db';
 import { decryptSecret, encryptSecret } from '@wireseal/shared';
 import { buildSentryEnvelope, parseSentryDsn } from '@wireseal/shared/telemetry/sentry';
 import {
@@ -12,6 +12,7 @@ import {
   resolveCredentialActor,
 } from '@/lib/credentials-store';
 import { checkCookieMutationCsrf } from '@/lib/csrf';
+import { mutateForUser } from '@/lib/user-mutation';
 import { getCloudflareEnv } from '@/lib/runtime-env';
 import { assertSafeHttpsWebhookUrl as assertSafeHttpsWebhookUrlGuard } from '@/lib/ssrf-guard';
 
@@ -423,17 +424,6 @@ export async function POST(request: Request) {
 
   try {
     const db = createNeonHttpDb(databaseUrl);
-    const existing = await db
-      .select({ id: userObservabilityConfigs.id })
-      .from(userObservabilityConfigs)
-      .where(eq(userObservabilityConfigs.userId, actor.userId));
-    if (existing.length >= MAX_CONFIGS_PER_USER) {
-      return NextResponse.json(
-        { error: `Maximum ${MAX_CONFIGS_PER_USER} observability destinations per account.` },
-        { status: 400 },
-      );
-    }
-
     const id = `obs_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
     const encEndpoint = await encryptSecret(
       safeUrl.toString(),
@@ -449,23 +439,26 @@ export async function POST(request: Request) {
       : null;
 
     const now = new Date();
-    await db.insert(userObservabilityConfigs).values({
-      id,
-      userId: actor.userId,
-      name: parsed.data.name,
-      targetType: parsed.data.targetType,
-      enabled: true,
-      endpointCiphertext: encEndpoint.ciphertext,
-      endpointIv: encEndpoint.iv,
-      endpointAuthTag: encEndpoint.authTag,
-      endpointHint: buildEndpointHint(safeUrl),
-      secretCiphertext: encSecret?.ciphertext ?? null,
-      secretIv: encSecret?.iv ?? null,
-      secretAuthTag: encSecret?.authTag ?? null,
-      eventsJson: JSON.stringify(parsed.data.events),
-      createdAt: now,
-      updatedAt: now,
-    });
+    const inserted = await mutateForUser(db, actor.userId, sql`
+      INSERT INTO ${userObservabilityConfigs} (
+        id, user_id, name, target_type, enabled, endpoint_ciphertext, endpoint_iv, endpoint_auth_tag,
+        endpoint_hint, secret_ciphertext, secret_iv, secret_auth_tag, events_json, created_at, updated_at
+      )
+      SELECT ${id}, ${actor.userId}, ${parsed.data.name}, ${parsed.data.targetType}, true,
+             ${encEndpoint.ciphertext}, ${encEndpoint.iv}, ${encEndpoint.authTag}, ${buildEndpointHint(safeUrl)},
+             ${encSecret?.ciphertext ?? null}, ${encSecret?.iv ?? null}, ${encSecret?.authTag ?? null},
+             ${JSON.stringify(parsed.data.events)}, ${now.toISOString()}, ${now.toISOString()}
+      FROM ${user} WHERE id = ${actor.userId}
+        AND (SELECT count(*) FROM ${userObservabilityConfigs} WHERE user_id = ${actor.userId})
+            < ${MAX_CONFIGS_PER_USER}
+      RETURNING id
+    `);
+    if (inserted.length !== 1) {
+      return NextResponse.json(
+        { error: `Maximum ${MAX_CONFIGS_PER_USER} observability destinations per account.` },
+        { status: 400 },
+      );
+    }
 
     await invalidateObsKv(actor.userId);
 

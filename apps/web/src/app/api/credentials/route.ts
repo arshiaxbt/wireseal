@@ -3,7 +3,6 @@ import { NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 import { z } from 'zod';
 import {
-  MAX_CREDENTIALS_PER_USER,
   parseCloudflareByokCredential,
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
@@ -22,7 +21,7 @@ import {
   type StoredCredentialType,
 } from '@/lib/credentials-store';
 import { checkCookieMutationCsrf } from '@/lib/csrf';
-import { isRetiredCredential, RETIRED_PROVIDER_IDS } from '@/lib/utils';
+import { RETIRED_PROVIDER_IDS } from '@/lib/utils';
 
 export type { StoredCredentialSummary };
 
@@ -304,23 +303,6 @@ async function handlePost(request: Request) {
         error:
           COMPLIANCE_GATE_ERRORS[complianceGate] ??
           `${providerMeta.name} requires explicit compliance attestation before saving.`,
-      },
-      { status: 400 },
-    );
-  }
-
-  // Enforce per-user credential cap across active (non-retired) providers only
-  // so retired legacy rows never consume a user's active slot quota.
-  // Updates to an existing provider:keyLabel slot are always allowed.
-  const existingCredentials = await listUserCredentials(actor);
-  const activeCredentials = existingCredentials.filter((row) => !isRetiredCredential(row));
-  const isUpdatingExistingSlot = activeCredentials.some(
-    (c) => c.provider === provider && c.keyLabel === keyLabel,
-  );
-  if (!isUpdatingExistingSlot && activeCredentials.length >= MAX_CREDENTIALS_PER_USER) {
-    return NextResponse.json(
-      {
-        error: `Maximum of ${MAX_CREDENTIALS_PER_USER} stored provider credentials per account reached. Remove an unused key slot before adding another.`,
       },
       { status: 400 },
     );

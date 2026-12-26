@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { MAX_ACTIVE_KEYS_PER_USER, MAX_KEYS_MINTED_PER_HOUR } from '@wireseal/shared/models';
 import { apikey, type NeonHttpDb } from '@wireseal/db';
-import { and, desc, eq, gt, gte, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { MaskedApiKeyRecord } from './credentials-store';
+import { mutateForUser } from './user-mutation';
 
 export { MAX_ACTIVE_KEYS_PER_USER, MAX_KEYS_MINTED_PER_HOUR };
 export const KEY_MINT_RATE_WINDOW_SECONDS = 3600;
@@ -47,9 +48,16 @@ function buildRateLimitError(oldestMintMs: number, nowMs: number): ApiKeyMintQuo
   };
 }
 
-/**
- * Counts currently active (enabled, unrevoked, unexpired) keys for `userId` in Neon Postgres.
- */
+function activeKeys(userId: string, now: Date | SQL) {
+  return and(
+    eq(apikey.userId, userId),
+    isNull(apikey.revokedAt),
+    eq(apikey.enabled, true),
+    or(isNull(apikey.expiresAt), gt(apikey.expiresAt, now)),
+  );
+}
+
+/** Read-only diagnostics. Only the guarded mutations below authorize writes. */
 export async function checkActiveKeyCapInNeon(
   db: NeonHttpDb,
   userId: string,
@@ -58,14 +66,7 @@ export async function checkActiveKeyCapInNeon(
   const activeRows = await db
     .select({ id: apikey.id })
     .from(apikey)
-    .where(
-      and(
-        eq(apikey.userId, userId),
-        isNull(apikey.revokedAt),
-        eq(apikey.enabled, true),
-        or(isNull(apikey.expiresAt), gt(apikey.expiresAt, now)),
-      ),
-    )
+    .where(activeKeys(userId, now))
     .limit(MAX_ACTIVE_KEYS_PER_USER);
 
   if (activeRows.length >= MAX_ACTIVE_KEYS_PER_USER) {
@@ -113,6 +114,94 @@ export async function checkApiKeyMintQuotaInNeon(
     return rateLimit;
   }
   return checkActiveKeyCapInNeon(db, userId, now);
+}
+
+function hasActiveKeySlot(userId: string, limit: number) {
+  return sql`NOT EXISTS (
+    SELECT 1 FROM ${apikey}
+    WHERE ${activeKeys(userId, sql`statement_timestamp()`)}
+    OFFSET ${limit - 1} LIMIT 1
+  )`;
+}
+
+type KeyRow = typeof apikey.$inferSelect;
+type NewKey = Pick<
+  KeyRow,
+  'id' | 'name' | 'start' | 'key' | 'userId' | 'rateLimitMax' | 'metadata' | 'expiresAt'
+>;
+
+/** Manual, MCP and initial OAuth issuance all share the same user lock and window. */
+async function insertKeyIfAllowed(
+  db: NeonHttpDb,
+  key: NewKey,
+  activeLimit: number,
+): Promise<boolean> {
+  const rows = await mutateForUser(db, key.userId, sql`
+    INSERT INTO ${apikey} (
+      id, name, start, prefix, key, user_id, enabled, rate_limit_enabled,
+      rate_limit_time_window, rate_limit_max, request_count, expires_at, metadata, created_at, updated_at
+    )
+    SELECT ${key.id}, ${key.name}, ${key.start}, 'wsl_live_', ${key.key}, ${key.userId},
+           true, true, 60000, ${key.rateLimitMax}, 0, ${key.expiresAt?.toISOString() ?? null},
+           ${key.metadata}, statement_timestamp(), statement_timestamp()
+    WHERE ${hasActiveKeySlot(key.userId, activeLimit)}
+      AND NOT EXISTS (
+        SELECT 1 FROM ${apikey} WHERE user_id = ${key.userId}
+          AND created_at >= statement_timestamp() - ${KEY_MINT_RATE_WINDOW_SECONDS} * interval '1 second'
+        OFFSET ${MAX_KEYS_MINTED_PER_HOUR - 1} LIMIT 1
+      )
+    RETURNING id
+  `);
+  return rows.length === 1 && rows[0]?.id === key.id;
+}
+
+export function mintFirstApiKeyInNeon(db: NeonHttpDb, key: NewKey): Promise<boolean> {
+  return insertKeyIfAllowed(db, key, 1);
+}
+
+export async function mintApiKeyInNeon(db: NeonHttpDb, key: NewKey): Promise<ApiKeyMintQuotaResult> {
+  if (await insertKeyIfAllowed(db, key, MAX_ACTIVE_KEYS_PER_USER)) return { ok: true };
+
+  // A concurrent pause or window rollover can change the diagnostic, never
+  // turn a rejected INSERT into a successful issuance.
+  const quota = await checkApiKeyMintQuotaInNeon(db, key.userId, new Date());
+  return quota.ok ? buildActiveCapError() : quota;
+}
+
+export async function updateApiKeyInNeon(
+  db: NeonHttpDb,
+  existing: Pick<KeyRow, 'id' | 'userId' | 'key' | 'enabled'>,
+  patch: Pick<KeyRow, 'name' | 'enabled' | 'rateLimitMax' | 'metadata' | 'updatedAt'>,
+): Promise<{ ok: true; rows: { id: string }[] } | Extract<ApiKeyMintQuotaResult, { ok: false }>> {
+  const reactivating = !existing.enabled && patch.enabled;
+  const update = db
+    .update(apikey)
+    .set(patch)
+    .where(
+      and(
+        eq(apikey.id, existing.id),
+        eq(apikey.userId, existing.userId),
+        eq(apikey.key, existing.key),
+        isNull(apikey.revokedAt),
+        // A stale metadata edit must not undo a concurrent pause and bypass the lock.
+        eq(apikey.enabled, existing.enabled),
+        reactivating
+          ? or(
+              sql`${apikey.expiresAt} <= statement_timestamp()`,
+              hasActiveKeySlot(existing.userId, MAX_ACTIVE_KEYS_PER_USER),
+            )
+          : undefined,
+      ),
+    )
+    .returning({ id: apikey.id });
+
+  if (!reactivating) return { ok: true, rows: await update };
+  const rows = await mutateForUser(db, existing.userId, update.getSQL());
+  if (rows.length === 0) {
+    const cap = await checkActiveKeyCapInNeon(db, existing.userId, new Date());
+    if (!cap.ok) return cap;
+  }
+  return { ok: true, rows };
 }
 
 declare global {

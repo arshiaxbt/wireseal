@@ -5,7 +5,9 @@ import { z } from 'zod';
 import { Resend } from 'resend';
 import { createNeonHttpDb, user, verification } from '@wireseal/db';
 import { bytesToBase64Url, sha256Hex } from '@wireseal/shared';
-import { eq } from 'drizzle-orm';
+import { eq, or, sql } from 'drizzle-orm';
+import { mutateForUser } from '@/lib/user-mutation';
+import { pendingEmailLinks } from '@/lib/link-email';
 import { resolveBaseUrl } from '@/lib/auth';
 import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-store';
 import { checkCookieMutationCsrf } from '@/lib/csrf';
@@ -209,10 +211,10 @@ async function handlePost(request: Request) {
       emailVerified: user.emailVerified,
     })
     .from(user)
-    .where(eq(user.email, normalizedEmail))
-    .limit(1);
+    .where(or(eq(user.id, actor.userId), eq(user.email, normalizedEmail)))
+    .limit(2);
 
-  const matchedUser = existingUsers[0] ?? null;
+  const matchedUser = existingUsers.find((row) => row.email === normalizedEmail);
   if (matchedUser) {
     if (matchedUser.id !== actor.userId) {
       return NextResponse.json(
@@ -231,20 +233,32 @@ async function handlePost(request: Request) {
     }
   }
 
+  const originalEmail = existingUsers.find((row) => row.id === actor.userId)?.email;
+  if (!originalEmail) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
   const rawToken = generateRandomBase64Url(32);
   const tokenHash = await sha256Hex(rawToken);
+  // A fresh row ID also scopes delayed delivery-failure cleanup to this request.
   const verificationId = `vrf_${generateRandomBase64Url(12)}`;
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + VERIFICATION_TTL_MS);
-
-  await db.insert(verification).values({
-    id: verificationId,
-    identifier: `link-email:${tokenHash}`,
-    value: JSON.stringify({ userId: actor.userId, email: normalizedEmail }),
-    expiresAt,
-    createdAt: now,
-    updatedAt: now,
-  });
+  const value = JSON.stringify({ userId: actor.userId, email: normalizedEmail, originalEmail });
+  const issued = await mutateForUser(db, actor.userId, sql`
+    WITH owner AS (
+      SELECT id FROM ${user} WHERE id = ${actor.userId} AND email = ${originalEmail}
+    ), superseded AS (
+      DELETE FROM ${verification}
+      WHERE ${pendingEmailLinks(actor.userId)} AND EXISTS (SELECT 1 FROM owner)
+    )
+    INSERT INTO ${verification} (id, identifier, value, expires_at, created_at, updated_at)
+    SELECT ${verificationId}, ${`link-email:${tokenHash}`}, ${value},
+           statement_timestamp() + ${VERIFICATION_TTL_MS} * interval '1 millisecond',
+           statement_timestamp(), statement_timestamp()
+    FROM owner RETURNING id
+  `);
+  if (issued.length !== 1) {
+    return NextResponse.json({ error: 'email_changed', message: 'Reload and try again.' }, { status: 409 });
+  }
 
   const [resendApiKey, resendFromEmail, runtimeEnv, vercelEnv] = await Promise.all([
     readRuntimeEnvVar('RESEND_API_KEY'),

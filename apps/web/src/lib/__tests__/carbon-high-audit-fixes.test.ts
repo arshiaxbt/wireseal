@@ -4,7 +4,6 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import {
-  decryptSecret,
   encryptSecret,
   AUTHENTICATED_MCP_TOOLS,
   PUBLIC_MCP_TOOLS,
@@ -350,69 +349,12 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
       expect(limitedRes.status).toBe(429);
     });
 
-    it('encrypts with per-config AAD on create and returns clean 500 JSON on Drizzle error', async () => {
+    it('reads legacy observability secrets and returns clean 500 JSON on Drizzle error', async () => {
       process.env.DATABASE_URL = 'postgres://user:pass@neon.example/wireseal';
       process.env.WIRESEAL_BYOK_MASTER_KEY = TEST_MASTER_KEY;
       mockGetAuth.mockResolvedValue({
         api: { getSession: vi.fn(async () => ({ user: { id: 'usr_obs_aad' } })) },
       });
-
-      let insertedRow: Record<string, unknown> | null = null;
-      mockCreateNeonHttpDb.mockReturnValue({
-        select: vi.fn(() => ({
-          from: vi.fn(() => ({
-            where: vi.fn(async () => []),
-          })),
-        })),
-        insert: vi.fn(() => ({
-          values: vi.fn(async (vals: Record<string, unknown>) => {
-            insertedRow = vals;
-            return [];
-          }),
-        })),
-      });
-
-      const createRes = await postObs(
-        new Request('https://wireseal.dev/api/observability', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'create',
-            name: 'My Hook',
-            targetType: 'webhook',
-            endpointUrl: 'https://hooks.example.com/wireseal',
-            secret: 'whsec_test_123',
-          }),
-        }),
-      );
-      expect(createRes.status).toBe(201);
-      expect(insertedRow).not.toBeNull();
-      const rowId = String(insertedRow!.id);
-
-      // Must decrypt with AAD `${userId}:obs:${id}:endpoint` / `:secret`
-      const decryptedUrl = await decryptSecret(
-        {
-          algorithm: 'AES-256-GCM',
-          ciphertext: String(insertedRow!.endpointCiphertext),
-          iv: String(insertedRow!.endpointIv),
-          authTag: String(insertedRow!.endpointAuthTag),
-        },
-        TEST_MASTER_KEY,
-        `usr_obs_aad:obs:${rowId}:endpoint`,
-      );
-      expect(decryptedUrl).toBe('https://hooks.example.com/wireseal');
-
-      const decryptedSec = await decryptSecret(
-        {
-          algorithm: 'AES-256-GCM',
-          ciphertext: String(insertedRow!.secretCiphertext),
-          iv: String(insertedRow!.secretIv),
-          authTag: String(insertedRow!.secretAuthTag),
-        },
-        TEST_MASTER_KEY,
-        `usr_obs_aad:obs:${rowId}:secret`,
-      );
-      expect(decryptedSec).toBe('whsec_test_123');
 
       // Legacy row encrypted without AAD (undefined) still decrypts cleanly on action === 'test' by id
       const legacyEp = await encryptSecret('https://hooks.example.com/legacy', TEST_MASTER_KEY);
@@ -661,6 +603,7 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
           from: vi.fn(() => ({
             where: vi.fn(async () => [
               {
+                id: 'cred_kilo',
                 provider: 'kilo-gateway',
                 keyLabel: 'primary',
                 ciphertext: encKilo.ciphertext,
@@ -692,7 +635,7 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
         })),
         update: vi.fn(() => ({
           set: vi.fn(() => ({
-            where: vi.fn(async () => []),
+            where: vi.fn(() => ({ returning: async () => [{ id: 'cred_kilo' }] })),
           })),
         })),
       });

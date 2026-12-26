@@ -25,8 +25,8 @@ import {
   type GatewayServiceBinding,
 } from '@/lib/runtime-env';
 import {
-  checkActiveKeyCapInNeon,
-  checkApiKeyMintQuotaInNeon,
+  mintApiKeyInNeon,
+  updateApiKeyInNeon,
   checkDemoActiveKeyCap,
   checkDemoKeyMintQuota,
   recordDemoKeyMint,
@@ -628,24 +628,27 @@ async function handlePost(request: Request) {
           const idBytes = new Uint8Array(new ArrayBuffer(8));
           globalThis.crypto.getRandomValues(idBytes);
           const tempId = `ping_${bytesToBase64Url(idBytes)}`;
-          const now = new Date();
-          await db.insert(apikey).values({
+          const quota = await mintApiKeyInNeon(db, {
             id: tempId,
             name: 'Ephemeral Ping Token',
             start: ephemeralToken.slice(0, 15),
-            prefix: 'wsl_live_',
             key: ephemeralHash,
             userId: actor.userId,
-            enabled: true,
-            rateLimitEnabled: true,
-            rateLimitTimeWindow: 60_000,
             rateLimitMax: DEFAULT_USER_API_KEY_RPM,
-            requestCount: 0,
             expiresAt,
             metadata: zdrOnly ? serializeApiKeyMetadata({ zdrOnly: true }) : null,
-            createdAt: now,
-            updatedAt: now,
           });
+          if (!quota.ok) {
+            return NextResponse.json(
+              { ...quota, connected: false },
+              {
+                status: quota.status,
+                headers: quota.retryAfterSeconds
+                  ? { 'Retry-After': String(quota.retryAfterSeconds) }
+                  : undefined,
+              },
+            );
+          }
           ephemeralNeonKeyId = tempId;
           bearerKey = ephemeralToken;
         } else {
@@ -870,7 +873,16 @@ async function handlePost(request: Request) {
       return NextResponse.json({ error: 'Database unavailable.' }, { status: 503 });
     }
     const db = createNeonHttpDb(databaseUrl);
-    const quotaCheck = await checkApiKeyMintQuotaInNeon(db, actor.userId, now);
+    const quotaCheck = await mintApiKeyInNeon(db, {
+      id: keyId,
+      name: keyName,
+      start: visibleStart,
+      key: keyHash,
+      userId: actor.userId,
+      rateLimitMax,
+      expiresAt,
+      metadata: serializedMetadata,
+    });
     if (!quotaCheck.ok) {
       return NextResponse.json(
         {
@@ -893,23 +905,6 @@ async function handlePost(request: Request) {
         },
       );
     }
-    await db.insert(apikey).values({
-      id: keyId,
-      name: keyName,
-      start: visibleStart,
-      prefix: 'wsl_live_',
-      key: keyHash,
-      userId: actor.userId,
-      enabled: true,
-      rateLimitEnabled: true,
-      rateLimitTimeWindow: 60_000,
-      rateLimitMax,
-      requestCount: 0,
-      expiresAt,
-      metadata: serializedMetadata,
-      createdAt: now,
-      updatedAt: now,
-    });
   } else {
     const existing = getDemoKeysStore().get(actor.userId) ?? [];
     const quotaCheck = checkDemoKeyMintQuota(actor.userId, existing, now.getTime());
@@ -1151,35 +1146,20 @@ async function handlePatch(request: Request) {
     const nextEnabled = parsed.data.enabled ?? existing.enabled;
     const nextRpm = parsed.data.rateLimitMax ?? existing.rateLimitMax ?? DEFAULT_USER_API_KEY_RPM;
 
-    if (!existing.enabled && nextEnabled === true) {
-      const capCheck = await checkActiveKeyCapInNeon(db, actor.userId, now);
-      if (!capCheck.ok) {
-        return NextResponse.json(
-          { error: capCheck.error, code: capCheck.code, limit: capCheck.limit },
-          { status: capCheck.status },
-        );
-      }
+    const update = await updateApiKeyInNeon(db, existing, {
+      name: nextName,
+      enabled: nextEnabled,
+      rateLimitMax: nextRpm,
+      metadata: serializeApiKeyMetadata(nextMetadata),
+      updatedAt: now,
+    });
+    if (!update.ok) {
+      return NextResponse.json(
+        { error: update.error, code: update.code, limit: update.limit },
+        { status: update.status },
+      );
     }
-
-    const updatedRows = await db
-      .update(apikey)
-      .set({
-        name: nextName,
-        enabled: nextEnabled,
-        rateLimitMax: nextRpm,
-        metadata: serializeApiKeyMetadata(nextMetadata),
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(apikey.id, existing.id),
-          eq(apikey.userId, actor.userId),
-          eq(apikey.key, existing.key),
-          isNull(apikey.revokedAt),
-        ),
-      )
-      .returning({ id: apikey.id });
-
+    const updatedRows = update.rows;
     if (updatedRows.length !== 1) {
       return NextResponse.json(
         { error: 'API key was modified or revoked concurrently. Reload and retry.' },

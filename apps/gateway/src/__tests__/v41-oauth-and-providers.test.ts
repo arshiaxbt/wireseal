@@ -110,7 +110,7 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
       { provider: 'tokenharbor', expectedUrl: 'https://tokenharbor.ai/v1/chat/completions', model: 'mimo-v2.6-flash:free', apiKey: 'thk_live_test_1' },
       { provider: 'zro', expectedUrl: 'https://zro.moonmath.ai/v1/chat/completions', model: 'deepseek-v4.1-flash', apiKey: 'zro_key_1' },
       { provider: 'waterfall', expectedUrl: 'https://api.getwaterfall.org/v1/chat/completions', model: 'glm-5.3-free', apiKey: 'wf_key_1' },
-      { provider: 'llmtr', expectedUrl: 'https://llmtr.com/v1/chat/completions', model: 'evren/glm-5.3-fp8', apiKey: 'llmtr_key_1' },
+      { provider: 'llmtr', expectedUrl: 'https://llmtr.com/v1/chat/completions', model: 'evren/deepseek-v4.1-flash-tr', apiKey: 'llmtr_key_1' },
       { provider: 'gonka', expectedUrl: 'https://proxy.gonkabroker.com/v1/chat/completions', model: 'DeepSeek-V4-Flash-0731', apiKey: 'gonka_key_1' },
       { provider: 'runcrate', expectedUrl: 'https://api.runcrate.ai/v1/chat/completions', model: 'DeepSeek-V4.1-Flash', apiKey: 'rc_live_test_1' },
       { provider: 'routeway', expectedUrl: 'https://api.routeway.ai/v1/chat/completions', model: 'gemma-4-26b-a4b-it-luminous:free', apiKey: 'rw_key_1' },

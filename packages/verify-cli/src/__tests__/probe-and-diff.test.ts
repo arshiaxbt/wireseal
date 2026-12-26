@@ -1046,11 +1046,11 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         'glm-5.3-free',
       ],
       [
-        'z-ai/glm-5.3:free',
+        'deepseek/deepseek-v4.1-flash-1017',
         'llmtr',
         'llmtr-local-key',
         'https://llmtr.com/v1/chat/completions',
-        'evren/glm-5.3-fp8',
+        'evren/deepseek-v4.1-flash-tr',
       ],
       [
         'deepseek/deepseek-v4.1-flash-1017',

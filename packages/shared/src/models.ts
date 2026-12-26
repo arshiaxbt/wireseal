@@ -1583,7 +1583,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Flagship MIT-licensed 753B MoE software engineering and agentic coding model with 1M context, 943K max output, and 4-provider failover across OpenRouter :free (ZDR), Runcrate, Waterfall, and LLMTR.',
+        'Flagship MIT-licensed 753B MoE software engineering and agentic coding model with 1M context, 943K max output, and 3-provider failover across OpenRouter :free (ZDR), Runcrate, and Waterfall.',
       routes: [
         {
           provider: 'openrouter',
@@ -1616,17 +1616,6 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           privacyPolicy: 'upstream-trains',
           complianceGate: 'upstream-free-non-zdr',
           priority: 3,
-        },
-        {
-          provider: 'llmtr',
-          upstreamModelId: 'evren/glm-5.3-fp8',
-          zeroKyc: false,
-          requiresUserCredential: true,
-          supportsLogprobs: false,
-          probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'upstream-trains',
-          complianceGate: 'upstream-free-non-zdr',
-          priority: 4,
         },
       ],
     },
@@ -1842,7 +1831,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       id: 'google/gemma-4-31b-it:free',
       name: 'Gemma 4 31B',
       family: 'gemma-4',
-      bestFor: '8-Pool Vision',
+      bestFor: '6-Pool Vision',
       category: 'vision',
       scores: { reasoning: 83, coding: 81, speed: 86 },
       typicalTokPerSec: 140,
@@ -1863,7 +1852,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 dense 31B multimodal all-rounder with native thinking, text, image, and video understanding over 256K context and 8-provider failover across OpenRouter (ZDR), CLōD (ZDR), Requesty, Google AI Studio, AMD Token Factory (ZDR), Waterfall, LLMTR, and AI Horde.',
+        'Apache-2.0 dense 31B multimodal all-rounder with native thinking, text, image, and video understanding over 256K context and 6-provider failover across OpenRouter (ZDR), CLōD (ZDR), Requesty, Google AI Studio, AMD Token Factory (ZDR), and Waterfall.',
       routes: [
         {
           provider: 'openrouter',
@@ -1927,17 +1916,6 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           privacyPolicy: 'upstream-trains',
           complianceGate: 'upstream-free-non-zdr',
           priority: 6,
-        },
-        {
-          provider: 'llmtr',
-          upstreamModelId: 'evren/gemma-4-31b',
-          zeroKyc: false,
-          requiresUserCredential: true,
-          supportsLogprobs: false,
-          probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'upstream-trains',
-          complianceGate: 'upstream-free-non-zdr',
-          priority: 7,
         },
       ],
     },

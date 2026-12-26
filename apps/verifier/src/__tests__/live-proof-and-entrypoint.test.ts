@@ -700,7 +700,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       },
       {
         provider: 'llmtr',
-        model: 'evren/glm-5.3-fp8',
+        model: 'evren/deepseek-v4.1-flash-tr',
         expectedUrl: 'https://llmtr.com/v1/chat/completions',
         expectLogprobs: false,
         expectedQuotaSource: 'byok',

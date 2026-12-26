@@ -484,9 +484,9 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     expect(health1!.models['minimax/minimax-m3']?.state).toBe('pruned');
     expect(health1!.models['minimax/minimax-m3']?.healthyRoutes).toBe(0);
 
-    // z-ai/glm-5.3:free had only openrouter pruned via passive paid_flip -> 3 healthy routes remain!
+    // z-ai/glm-5.3:free had only openrouter pruned via passive paid_flip -> 2 healthy routes remain!
     expect(health1!.models['z-ai/glm-5.3:free']?.state).toBe('healthy');
-    expect(health1!.models['z-ai/glm-5.3:free']?.healthyRoutes).toBe(3);
+    expect(health1!.models['z-ai/glm-5.3:free']?.healthyRoutes).toBe(2);
     expect(
       health1!.models['z-ai/glm-5.3:free']?.routes['openrouter:z-ai/glm-5.3:free']?.state,
     ).toBe('pruned');
@@ -660,7 +660,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
             lastErrorMessage: 'Waterfall account balance exhausted',
             lastObservedAt: t402,
           },
-          'z-ai/glm-5.3:free::llmtr': {
+          'deepseek/deepseek-v4.1-flash-1017::llmtr': {
             calls24h: 2,
             successes24h: 1,
             rateLimit429Count24h: 0,
@@ -719,7 +719,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     });
     const health402 = parseModelsHealthSnapshot(await kv.get(KV_MODELS_HEALTH_KEY));
     expect(health402!.models['z-ai/glm-5.3:free']?.routes['waterfall:glm-5.3-free']?.state).toBe('degraded');
-    expect(health402!.models['z-ai/glm-5.3:free']?.routes['llmtr:evren/glm-5.3-fp8']?.state).toBe('degraded');
+    expect(health402!.models['deepseek/deepseek-v4.1-flash-1017']?.routes['llmtr:evren/deepseek-v4.1-flash-tr']?.state).toBe('degraded');
     expect(health402!.models['qwen/qwen3.7-flash:free']?.state).toBe('degraded');
     expect(health402!.models['qwen/qwen3.7-flash:free']?.routes['bazaarlink:qwen/qwen3.7-flash:free']?.state).toBe('degraded');
     expect(health402!.models['z-ai/glm-5.3:free']?.routes['runcrate:zai-org/GLM-5.3']?.state).not.toBe('pruned');

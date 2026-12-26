@@ -667,7 +667,6 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['google-ai-studio', 'gemma-4-31b-it'],
       ['amd-token-factory', 'Gemma-4-31B'],
       ['waterfall', 'gemma-4-31b-free'],
-      ['llmtr', 'evren/gemma-4-31b'],
     ]);
     // Fixed Cloudflare Workers AI slug + Synap402 ZDR + Kitani + LLMTR
     expect(
@@ -715,7 +714,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['amd-token-factory', 'Hy4-flash', 'zdr'],
     ]);
     expect(getModelById('nvidia/nemotron-3-ultra-550b-a55b:free')?.routes).toHaveLength(8);
-    expect(getModelById('z-ai/glm-5.3:free')?.routes).toHaveLength(4);
+    expect(getModelById('z-ai/glm-5.3:free')?.routes).toHaveLength(3);
     expect(getModelById('moonshotai/kimi-k3.1-pro')?.routes).toHaveLength(2);
     expect(getModelById('minimaxai/minimax-m3.1-flash')?.routes).toHaveLength(2);
     expect(getModelById('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free')?.routes).toHaveLength(7);
@@ -884,7 +883,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(listPublicModels({ provider: 'tokenharbor' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'zro' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'waterfall' })).toHaveLength(12);
-    expect(listPublicModels({ provider: 'llmtr' })).toHaveLength(9);
+    expect(listPublicModels({ provider: 'llmtr' })).toHaveLength(7);
     expect(listPublicModels({ provider: 'gonka' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'runcrate' })).toHaveLength(5);
     expect(listPublicModels({ provider: 'inpherio' })).toHaveLength(2);

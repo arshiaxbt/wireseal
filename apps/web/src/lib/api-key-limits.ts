@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { MAX_ACTIVE_KEYS_PER_USER, MAX_KEYS_MINTED_PER_HOUR } from '@wireseal/shared/models';
 import { apikey, type NeonHttpDb } from '@wireseal/db';
 import { and, desc, eq, gt, gte, isNull, or } from 'drizzle-orm';
 import type { MaskedApiKeyRecord } from './credentials-store';
 
-export const MAX_ACTIVE_KEYS_PER_USER = 10;
-export const MAX_KEYS_MINTED_PER_HOUR = 5;
+export { MAX_ACTIVE_KEYS_PER_USER, MAX_KEYS_MINTED_PER_HOUR };
 export const KEY_MINT_RATE_WINDOW_SECONDS = 3600;
 export const KEY_MINT_RATE_WINDOW_MS = KEY_MINT_RATE_WINDOW_SECONDS * 1000;
 const MAX_DEMO_HISTORY_USERS = 256;

@@ -73,6 +73,8 @@ interface McpListLiveModelsPayload {
   models: Array<{
     id: string;
     liveAvailable: boolean;
+    live_available: boolean;
+    routes: Array<{ provider: string; live_available: boolean }>;
     accessible?: boolean;
     providers: string[];
   }>;
@@ -786,6 +788,15 @@ describe('V8.0 Default Usable-Only Model Filtering (/v1/models, /api/models & MC
     expect(authAll.catalogFilter).toBe('all');
     expect(authAll.filters.connected_only).toBe(false);
     expect(authAll.filters.include_unconnected).toBe(true);
+    for (const model of authAll.models) {
+      expect(model.live_available).toBe(model.liveAvailable);
+      expect(model.routes.map((route) => route.provider)).toEqual(model.providers);
+      expect(model.routes.some((route) => route.live_available)).toBe(true);
+      for (const route of model.routes) {
+        expect(typeof route.live_available).toBe('boolean');
+        if (route.provider === 'coarena') expect(route.live_available).toBe(false);
+      }
+    }
     expect(authAll.modelCount).toBe(authAll.totalLiveModels);
     expect(authAll.totalLiveModels).toBe(authDefault.totalLiveModels);
     expect(authAll.models.find((m) => m.id === 'google/gemini-helium')?.accessible).toBe(false);

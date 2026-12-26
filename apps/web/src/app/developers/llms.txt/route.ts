@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ACCOUNT_HELP, CATALOG_SUMMARY, EXHAUSTION_HELP, ROUTING_HELP } from '@wireseal/shared/discovery';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 
 export const dynamic = 'force-dynamic';
@@ -10,6 +11,9 @@ export async function GET() {
     '# Wireseal — API, MCP & Cryptographic Verification Reference (llms.txt)',
     '',
     '> Machine-readable developer index covering Wireseal OpenAI, Anthropic, Responses, Calibrated Decisions, Streamable HTTP MCP, Agent Auth, and Ed25519 + C2SP Merkle verification.',
+    '',
+    `- ${CATALOG_SUMMARY} ${ACCOUNT_HELP}`,
+    `- ${ROUTING_HELP} ${EXHAUSTION_HELP}`,
     '',
     '## Core API Endpoints',
     `- [OpenAI Chat Completions](${apiBase}/v1/chat/completions): Streaming SSE & JSON inference supporting \`:zdr\`, \`:fast\`, \`:fallback\`, \`:never-stop\`, \`:redact\`, \`:compact\`, \`:online\`, and \`:cache\`.`,
@@ -26,7 +30,7 @@ export async function GET() {
     `- [RFC 9727 API Catalog](${appUrl}/.well-known/api-catalog): \`application/linkset+json\` index of API and MCP anchors.`,
     `- [Agentic Resource Discovery (ard.json)](${appUrl}/.well-known/ard.json): ARD manifest with \`urn:air:wireseal.dev:*\` entries and Ed25519/Merkle trust manifests.`,
     `- [MCP Server Card](${appUrl}/.well-known/mcp/server-card.json): \`application/mcp-server-card+json\` metadata for Product & Docs MCP servers.`,
-    `- [A2A v1.0 Agent Card](${appUrl}/.well-known/agent-card.json): Agent-to-Agent protocol bindings and skill descriptors.`,
+    `- [A2A v1.0 Agent Card](${appUrl}/.well-known/agent-card.json): Wireseal REST and MCP interfaces and skill descriptors.`,
     `- [NLWeb v0.55 Ask Endpoint](${appUrl}/ask): Natural-language Schema.org search (JSON & SSE).`,
     `- [Agent Skills Discovery](${appUrl}/.well-known/agent-skills/index.json): SHA-256-digested \`wireseal-gateway\` skill manifest.`,
     '',

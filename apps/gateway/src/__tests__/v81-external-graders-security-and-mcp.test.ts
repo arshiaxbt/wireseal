@@ -3,6 +3,9 @@ import { InMemoryReceiptStore, type WiresealReceipt } from '@wireseal/shared';
 import { describe, expect, it } from 'vitest';
 import { createGatewayApp } from '../index.js';
 import { resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
+import {
+  AUTHENTICATED_MCP_TOOLS, GATEWAY_MCP_DESCRIPTION, MCP_DISCOVERY_META, MCP_PROTOCOL, PUBLIC_MCP_TOOLS,
+} from '@wireseal/shared/discovery';
 import { MCP_SERVER_CARD_SCHEMA_URL } from '../lib/origin.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
 import { DOCS_TOPICS, DOCUMENTED_ENDPOINTS } from '../routes/docs-mcp.js';
@@ -592,6 +595,23 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
     expect(validation.valid).toBe(true);
   });
 
+  it('links gateway discovery to the configured portal and ignores forwarded host values', async () => {
+    const portal = 'https://staging.wireseal.dev';
+    const response = await createGatewayApp().request('https://api-staging.wireseal.dev/', {
+      headers: { 'X-Forwarded-Host': 'evil.attacker.test' },
+    }, { ...createBaseTestEnv(), WEB_APP_URL: portal });
+    expect(response.headers.get('Link')).toContain(`<${portal}/.well-known/api-catalog>`);
+    expect(await response.json()).toMatchObject({
+      openapi: `${portal}/openapi.json`,
+      discovery: {
+        ard: `${portal}/.well-known/ard.json`,
+        agent_card: `${portal}/.well-known/agent-card.json`,
+        mcp: '/.well-known/mcp/server-card.json',
+        skill: `${portal}/SKILL.md`,
+      },
+    });
+  });
+
   it('serves branded MCP Server Cards at /mcp/server-card, /.well-known/mcp/server-card.json, /.well-known/mcp.json, and /docs/mcp/server-card', async () => {
     const env = createBaseTestEnv();
     const app = createGatewayApp();
@@ -635,7 +655,7 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
       endpoint: 'https://api.wireseal.dev/mcp',
     });
     expect(card.remotes).toEqual([
-      { type: 'streamable-http', url: 'https://api.wireseal.dev/mcp' },
+      { type: 'streamable-http', url: 'https://api.wireseal.dev/mcp', supportedProtocolVersions: [MCP_PROTOCOL] },
     ]);
     expect(card.authentication).toEqual({
       schemes: ['bearer', 'oauth2'],
@@ -645,6 +665,16 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
     });
     const cardTools = card.tools as Array<{ name: string; outputSchema: unknown }>;
     expect(cardTools).toHaveLength(MCP_TOOL_DEFINITIONS.length);
+    expect(card.protocolVersion).toBe(MCP_PROTOCOL);
+    expect(card.description).toBe(GATEWAY_MCP_DESCRIPTION);
+    expect(GATEWAY_MCP_DESCRIPTION.length).toBeLessThanOrEqual(100);
+    expect(card._meta).toEqual(MCP_DISCOVERY_META);
+    expect(cardTools.map((tool) => tool.name)).toEqual([...PUBLIC_MCP_TOOLS, ...AUTHENTICATED_MCP_TOOLS]);
+    expect(cardTools[0]?.outputSchema).toMatchObject({
+      properties: { models: { items: { properties: {
+        routes: { items: { properties: { live_available: { type: 'boolean' } } } },
+      } } } },
+    });
     for (const t of cardTools) {
       expect(t.outputSchema).toBeDefined();
     }
@@ -668,6 +698,8 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
 
     // /docs/mcp/server-card includes $schema, branding, and 3 read-only docs tools
     const docsCard = (await docsCardRes.json()) as {
+      description: string;
+      _meta: typeof MCP_DISCOVERY_META;
       $schema: string;
       name: string;
       title: string;
@@ -676,6 +708,8 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
       tools: Array<{ name: string; description: string; outputSchema: { type: string; required: string[] } }>;
     };
     expect(docsCard.$schema).toBe(MCP_SERVER_CARD_SCHEMA_URL);
+    expect(String(docsCard.description).length).toBeLessThanOrEqual(100);
+    expect(docsCard._meta).toEqual(MCP_DISCOVERY_META);
     expect(validateJsonSchema(SEP2127_SERVER_CARD_SCHEMA, docsCard).errors).toEqual([]);
     expect(docsCard.name).toBe('dev.wireseal/docs');
     expect(docsCard.title).toBe('Wireseal Documentation MCP');
@@ -986,7 +1020,7 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
       endpoint: 'https://api-staging.wireseal.dev/mcp',
     });
     expect(stagingCard.remotes).toEqual([
-      { type: 'streamable-http', url: 'https://api-staging.wireseal.dev/mcp' },
+      { type: 'streamable-http', url: 'https://api-staging.wireseal.dev/mcp', supportedProtocolVersions: [MCP_PROTOCOL] },
     ]);
     expect(stagingCard.authentication).toEqual({
       schemes: ['bearer', 'oauth2'],
@@ -1023,7 +1057,7 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
       endpoint: 'https://api-staging.wireseal.dev/docs/mcp',
     });
     expect(stagingDocsCard.remotes).toEqual([
-      { type: 'streamable-http', url: 'https://api-staging.wireseal.dev/docs/mcp' },
+      { type: 'streamable-http', url: 'https://api-staging.wireseal.dev/docs/mcp', supportedProtocolVersions: [MCP_PROTOCOL] },
     ]);
     expect(JSON.stringify(stagingDocsCard)).not.toContain('evil.attacker.test');
 

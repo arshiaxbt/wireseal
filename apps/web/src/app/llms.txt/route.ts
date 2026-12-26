@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ACCOUNT_HELP, EXHAUSTION_HELP, GATEWAY_VERSION, ROUTING_HELP } from '@wireseal/shared/discovery';
 import {
   ALL_MODELS,
   DECISION_MODELS,
@@ -12,17 +13,13 @@ import {
   STARTER_COMBO_TEMPLATES,
 } from '@wireseal/shared';
 import { getModelPageHref } from '@/lib/model-slugs';
-import { readRuntimeEnvVar } from '@/lib/runtime-env';
-import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
+import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 import { ALL_COMPARE_PAGES } from '../compare/compare-catalog';
 import { ALL_GUIDE_PAGES } from '../guides/guides-catalog';
 import { MULTIMODAL_HUB_LIST } from '../free/modality-hub';
 import { MODEL_FAMILY_HUBS } from '../free/family-catalog';
 
 export const dynamic = 'force-dynamic';
-
-const PRODUCTION_APP_URL = 'https://wireseal.dev';
-const PRODUCTION_API_URL = 'https://api.wireseal.dev';
 
 function formatModelPrivacyTag(model: (typeof ALL_MODELS)[number]): string {
   const allZdr = model.routes.length > 0 && model.routes.every((r) => r.privacyPolicy === 'zdr');
@@ -55,16 +52,7 @@ function formatModalitySummary(): string {
 }
 
 export async function GET() {
-  const [runtimeAppUrl, runtimeApiBase] = await Promise.all([
-    readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
-    readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
-  ]);
-
-  const rawAppUrl = (runtimeAppUrl || getPublicAppUrl()).replace(/\/+$/, '');
-  const rawApiBase = (runtimeApiBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
-  const appUrl = rawAppUrl.includes('.workers.dev') ? PRODUCTION_APP_URL : rawAppUrl;
-  const apiBase = rawApiBase.includes('.workers.dev') ? PRODUCTION_API_URL : rawApiBase;
-
+  const { appUrl, apiBase } = await resolvePublicPortalUrls();
   const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
   const providerCount = PROVIDER_LIST.length;
 
@@ -72,14 +60,14 @@ export async function GET() {
   const flagshipDecisions = DECISION_MODELS.filter((m) => m.isFlagship).slice(0, 4);
 
   const lines = [
-    '# Wireseal (v5.1.0)',
+    `# Wireseal (v${GATEWAY_VERSION})`,
     '',
     `> Open-source OpenAI, Anthropic, and MCP gateway unifying zero-card $0.00 AI providers with Ed25519 receipts, C2SP Merkle logs, and 0% BYOK markup.`,
     `> Last verified: 2026-12-26`,
     '',
     '## When to Use Wireseal',
     '- **Free coding-agent & IDE inference:** Use `https://api.wireseal.dev/v1` (OpenAI) or `https://api.wireseal.dev/v1/messages` (Anthropic / Claude Code) with `wireseal/never-stop` when you need zero-card recurring free models with automatic HTTP 402/429 failover.',
-    '- **Zero-markup BYOK routing:** Route your own free-tier OAuth or BYOK keys across zero-card providers with 0% BYOK markup as of Dec 2026 (advance notice provided before any fee policy change, unlike OpenRouter’s 5% BYOK fee above 1M req/mo as of Dec 2026).',
+    '- **Zero-markup BYOK routing:** Route your own free-tier OAuth or BYOK keys across zero-card providers with 0% BYOK markup.',
     '- **Privacy-sensitive prompts:** Append `:zdr` for fail-closed Zero Data Retention routing (`HTTP 422` if unavailable) and `:redact` for reversible RAM-only secret & PII scrubbing.',
     '- **Cryptographic model verification:** Every response carries an Ed25519 receipt (`X-Wireseal-Signature`; persisted to D1 on incidents, 1% default sample, or `X-Wireseal-Persist-Receipt: true`) processed by the RFC 6962 C2SP Merkle compactor every 15 minutes (up to 500 persisted receipts per batch).',
     '- **MCP tool delegation:** Connect AI hosts (Claude, ChatGPT, Cursor, VS Code) to `https://api.wireseal.dev/mcp` (Streamable HTTP + OAuth 2.1 PKCE) to delegate subtasks, check live free pools, or verify receipts.',
@@ -118,7 +106,7 @@ export async function GET() {
     '',
     '## Machine-Readable Specs & API',
     `- [Full AI & Developer Reference (llms-full.txt)](${appUrl}/llms-full.txt): Exhaustive catalog of all ${totalModels} models, ${providerCount} providers, modifiers, headers, SDKs, and CLI commands.`,
-    `- [Agentic Resource Discovery (ard.json)](${appUrl}/.well-known/ard.json): Canonical ARD manifest indexing Wireseal MCP servers, OpenAPI, A2A agent card, NLWeb ask, and Ed25519/Merkle trust manifests.`,
+    `- [Agentic Resource Discovery (ard.json)](${appUrl}/.well-known/ard.json): Canonical ARD manifest indexing Wireseal MCP servers, OpenAPI, agent card, NLWeb ask, and Ed25519/Merkle trust manifests.`,
     `- [RFC 9727 API Catalog](${appUrl}/.well-known/api-catalog): \`application/linkset+json\` service discovery for \`${apiBase}/v1\` and \`${apiBase}/mcp\`.`,
     `- [MCP Server Card](${appUrl}/.well-known/mcp/server-card.json): \`application/mcp-server-card+json\` metadata for Product (\`${apiBase}/mcp\`) and Docs (\`${apiBase}/docs/mcp\`) servers.`,
     `- [Agent Authentication (auth.md)](${appUrl}/auth.md): Autonomous discovery, registration, claim, PKCE exchange, and revocation guide.`,
@@ -155,9 +143,14 @@ export async function GET() {
     `- [Terms of Service](${appUrl}/terms): User-owned credential terms and zero-markup platform boundaries.`,
     '',
     '## Key Facts',
+    `- [Account access](${appUrl}/keys) — ${ACCOUNT_HELP}`,
+    `- [Live catalog](${apiBase}/v1/models?include_media=true) — ${ROUTING_HELP}`,
+    `- [Routing errors](${appUrl}/openapi.json) — ${EXHAUSTION_HELP} Respect Retry-After.`,
+    `- [Setup and troubleshooting](${appUrl}/guides) — ${ALL_GUIDE_PAGES.length} guides. [Docs MCP](${apiBase}/docs/mcp) is read-only and requires no token.`,
+    `- [Agent card](${appUrl}/.well-known/agent-card.json) and [public skills](${appUrl}/.well-known/agent-skills/index.json). Install with \`npx skills add arshiaxbt/wireseal\`.`,
     `- Catalog: ${totalModels} verified models (${ALL_MODELS.length} LLMs: ${formatCategorySummary()}; ${MEDIA_MODELS.length} Multimodal/Decision: ${formatModalitySummary()}) across ${providerCount} zero-card providers.`,
     `- Semantic Aliases (${SEMANTIC_ALIASES.length + MEDIA_SEMANTIC_ALIASES.length}) & Starter Combos (${STARTER_COMBO_TEMPLATES.length}): \`wireseal/never-stop\`, \`wireseal/auto-code\`, \`wireseal/decision\`, plus up to ${MAX_USER_ROUTING_PRESETS} custom combos (${MAX_COMBO_STEPS} steps each).`,
-    '- Pricing: As of Dec 2026, $0.00/mo with 0% BYOK markup (advance notice provided before any fee policy change), Zero-Operator-AI-Spend, zero credit card required.',
+    '- Pricing: $0.00/mo with 0% BYOK markup (advance notice provided before any fee policy change), Zero-Operator-AI-Spend, zero credit card required.',
     '- Licensing: AGPL-3.0-only server/portal (commercial license available via support@wireseal.dev); Apache-2.0 for @wireseal/sdk, Python wireseal, @wireseal/shared, and wireseal-verify CLI.',
     `- Self-Hosting: Multi-arch Docker (\`ghcr.io/arshiaxbt/wireseal:latest\` with optional \`WIRESEAL_SELFHOST_API_KEY\` & dual-stack IPv6 \`HOST=::\`) or Cloudflare Workers + Neon Postgres (${appUrl}/pricing#support).`,
     '- SDK, CLI & Telemetry: `npm i @wireseal/sdk`, `pip install wireseal`, `npx wireseal-verify log-verify`, Scoped Virtual Keys (`/api/keys`), and multi-day Usage Analytics (`/api/keys/telemetry`).',

@@ -2,12 +2,18 @@
 import { NextResponse } from 'next/server';
 import {
   ALL_MODELS,
-  PROVIDER_LIST,
+  MAX_ACTIVE_KEYS_PER_USER,
+  MAX_KEYS_MINTED_PER_HOUR,
+  MAX_COMBO_STEPS,
   SEMANTIC_ALIASES,
 } from '@wireseal/shared/models';
-import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
-import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
-import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
+import { MEDIA_MODELS, MEDIA_SEMANTIC_ALIASES, type MediaModality } from '@wireseal/shared/media-models';
+import {
+  ACCOUNT_HELP, CATALOG, CATALOG_SUMMARY, EXHAUSTION_HELP, GATEWAY_VERSION,
+  KEY_LIMITS, MCP_PROTOCOL, MODEL_ROUTE_SCHEMA, ROUTING_HELP,
+} from '@wireseal/shared/discovery';
+import { EXHAUSTED_PROVIDER_KINDS, WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
+import { mcpAuthorizationCode, resolvePublicPortalUrls } from '@/lib/ard-catalog';
 
 const ALL_WIRESEAL_RESPONSE_HEADER_NAMES = [
   WIRESEAL_HEADERS.RECEIPT_ID,
@@ -93,48 +99,17 @@ export function OPTIONS() {
 }
 
 export async function GET() {
-  const apiBase = getPublicApiBaseUrl();
-  const appUrl = getPublicAppUrl();
+  const { appUrl, apiBase } = await resolvePublicPortalUrls();
   const portalOnlyServers = [{ url: appUrl, description: 'Wireseal Web Portal API' }];
 
-  const providerIdEnum = PROVIDER_LIST.map((p) => p.id);
+  const providerIdEnum = CATALOG.providerIds;
   const modelEnum = [
     ...ALL_MODELS.map((m) => m.id),
     ...SEMANTIC_ALIASES.map((a) => a.id),
   ];
-  const decisionModelIds = [...DECISION_MODELS.map((m) => m.id), 'wireseal/decision'];
-  const imageModelIds = [
-    ...MEDIA_MODELS.filter((m) => m.modality === 'image').map((m) => m.id),
-    'wireseal/image',
-  ];
-  const ttsModelIds = [
-    ...MEDIA_MODELS.filter((m) => m.modality === 'audio-tts').map((m) => m.id),
-    'wireseal/tts',
-  ];
-  const sttModelIds = [
-    ...MEDIA_MODELS.filter((m) => m.modality === 'audio-stt').map((m) => m.id),
-    'wireseal/stt',
-  ];
-  const embeddingModelIds = [
-    ...MEDIA_MODELS.filter((m) => m.modality === 'embeddings').map((m) => m.id),
-    'wireseal/embed',
-  ];
-  const rerankModelIds = [
-    ...MEDIA_MODELS.filter((m) => m.modality === 'rerank').map((m) => m.id),
-    'wireseal/rerank',
-  ];
-  const ocrModelIds = [
-    ...MEDIA_MODELS.filter((m) => m.modality === 'ocr').map((m) => m.id),
-    'wireseal/ocr',
-  ];
-  const threeDModelIds = [
-    ...MEDIA_MODELS.filter((m) => m.modality === '3d').map((m) => m.id),
-    'wireseal/3d',
-  ];
-  const videoModelIds = [
-    ...MEDIA_MODELS.filter((m) => m.modality === 'video').map((m) => m.id),
-    'nvidia/cosmos-3',
-  ];
+  const mediaModels = [...MEDIA_MODELS, ...MEDIA_SEMANTIC_ALIASES];
+  const mediaIds = (modality: MediaModality) =>
+    mediaModels.filter((model) => model.modality === modality).map((model) => model.id);
 
   const flexibleModelSchema = (
     description: string,
@@ -168,11 +143,6 @@ export async function GET() {
 
   const inferenceResponseHeaders = buildHeaderRefs(ALL_WIRESEAL_RESPONSE_HEADER_NAMES);
   const mediaResponseHeaders = buildHeaderRefs(MEDIA_WIRESEAL_RESPONSE_HEADER_NAMES);
-  const asyncAcceptedHeaders = {
-    Location: { $ref: '#/components/headers/Location' },
-    ...mediaResponseHeaders,
-  };
-
   const errorContent = {
     'application/json': {
       schema: { $ref: '#/components/schemas/ErrorResponse' },
@@ -182,10 +152,15 @@ export async function GET() {
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Wireseal V5.1 Public Multimodal Gateway, MCP & Authenticity API',
-      version: '5.1.0',
+      title: `Wireseal V${GATEWAY_VERSION.split('.').slice(0, 2).join('.')} Public Multimodal Gateway, MCP & Authenticity API`,
+      version: GATEWAY_VERSION,
       description:
-        'Open-source Zero-Card, Zero-Operator-AI-Spend unified gateway (OpenAI Chat Completions, Responses, Anthropic Messages, Streamable HTTP MCP, Calibrated Decisions /v1/decisions, Images, TTS, STT, Embeddings, Rerank, OCR, 3D, Video & NLWeb /ask) routing recurring free providers with 1-Click OAuth, Ed25519 receipts, C2SP Merkle transparency logs, Anti-StealC tool safety, Never-Stop Mode, V5.0 composable modifiers (:redact reversible secret scrubbing, :compact context compaction, :cache $0 edge cache, :online live web search), session-sticky prompt caching, strict json_schema auto-repair, granular provider routing, Scoped Virtual Keys, Usage Analytics, and zero-dependency TypeScript (@wireseal/sdk) & Python (wireseal) SDKs. Versioning & Deprecation Policy (RFC 8594): all gateway endpoints are URL-versioned under /v1/ and emit Deprecation and Sunset headers at least 90 calendar days prior to any breaking change or retirement. Rate Limits: responses include standard RateLimit-Policy, RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset headers (plus Retry-After on HTTP 429). Idempotency: write and inference endpoints accept an optional Idempotency-Key header for safe retry deduplication. Pagination: list endpoints use cursor-based pagination (cursor, limit, next_cursor, has_more). Async Jobs: long-running 3D and video generation endpoints support HTTP 202 Accepted responses with a Location header and structured status_url polling payload.',
+        `OpenAI Chat Completions, Responses, Anthropic Messages, Calibrated Decisions, media, Streamable HTTP MCP and Ed25519 receipts with 0% BYOK markup. ${CATALOG_SUMMARY} ${ACCOUNT_HELP} ${ROUTING_HELP} ${EXHAUSTION_HELP} Gateway POST requests echo Idempotency-Key for correlation. Retries may execute again.`,
+      'x-wireseal-catalog': CATALOG,
+      'x-wireseal-key-limits': {
+        maxActiveKeysPerUser: MAX_ACTIVE_KEYS_PER_USER,
+        maxKeysMintedPerHour: MAX_KEYS_MINTED_PER_HOUR,
+      },
       contact: {
         name: 'Wireseal Support',
         email: 'support@wireseal.dev',
@@ -274,18 +249,7 @@ export async function GET() {
           type: 'oauth2',
           description: 'OAuth 2.1 Authorization Code + PKCE (S256) with scoped least-privilege grants.',
           flows: {
-            authorizationCode: {
-              authorizationUrl: `${appUrl}/oauth/authorize`,
-              tokenUrl: `${appUrl}/api/oauth/mcp/token`,
-              scopes: {
-                'models:read': 'Read public model catalog, live status, and provider metadata.',
-                'inference:write': 'Execute LLM, Decision, and Multimodal inference through user-owned pools.',
-                'receipts:read': 'Retrieve and verify Ed25519 receipts and C2SP Merkle transparency proofs.',
-                'keys:manage': 'List, mint, and revoke Scoped Virtual Keys, combos, quotas, and read usage telemetry.',
-                'mcp:read': 'Call read-only MCP tools (list models, check pool health, verify receipts).',
-                'mcp:inference': 'Invoke MCP subtask delegation tools using connected free provider pools.',
-              },
-            },
+            authorizationCode: mcpAuthorizationCode(appUrl),
           },
         },
       },
@@ -295,22 +259,14 @@ export async function GET() {
           in: 'header',
           required: false,
           description:
-            'Optional client-generated idempotency key (UUIDv4 or opaque string up to 128 chars) enabling safe retry deduplication across write and inference requests without duplicate side effects.',
+            'Optional correlation key echoed on gateway POST responses. Does not deduplicate retries.',
           schema: { type: 'string', minLength: 1, maxLength: 128 },
-        },
-        CursorParam: {
-          name: 'cursor',
-          in: 'query',
-          required: false,
-          description:
-            'Opaque cursor token returned in `next_cursor` from a previous response for cursor-based pagination.',
-          schema: { type: 'string', minLength: 1, maxLength: 256 },
         },
         LimitParam: {
           name: 'limit',
           in: 'query',
           required: false,
-          description: 'Maximum number of records to return in this cursor window (1..100).',
+          description: 'Maximum number of incidents to return (1..100).',
           schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
         },
         ZdrHeader: {
@@ -326,7 +282,7 @@ export async function GET() {
           in: 'header',
           required: false,
           description:
-            'Opt in to Never-Stop Mode (`true` or `1`) so single-model requests expand into a deterministic 4-model distinct-provider peer chain on HTTP 402/429 (combinable with fail-closed :zdr).',
+            'Opt in to Never-Stop Mode (`true` or `1`) so single-model requests expand into a deterministic distinct-provider peer chain on HTTP 402/429 (combinable with fail-closed :zdr).',
           schema: { type: 'string', enum: ['true', '1'] },
         },
         RedactHeader: {
@@ -407,11 +363,6 @@ export async function GET() {
         },
       },
       headers: {
-        Location: {
-          description:
-            'Polling endpoint URL for an accepted asynchronous generation job returned with HTTP 202 Accepted.',
-          schema: { type: 'string', format: 'uri' },
-        },
         [WIRESEAL_HEADERS.RECEIPT_ID]: {
           description: 'Unique Wireseal cryptographic receipt identifier (rcpt_...).',
           schema: { type: 'string' },
@@ -553,6 +504,36 @@ export async function GET() {
         },
       },
       schemas: {
+        WiresealExhaustedProviderInfo: {
+          type: 'object',
+          description: 'One unsuccessful upstream attempt. Older responses can omit status and kind.',
+          required: ['provider', 'reason', 'retryAfterSeconds', 'cooldownUntilMs'],
+          properties: {
+            provider: { type: 'string', enum: providerIdEnum },
+            reason: { type: 'string' },
+            retryAfterSeconds: { type: 'number', minimum: 0 },
+            cooldownUntilMs: { type: 'integer', minimum: 0, description: 'Unix time in milliseconds.' },
+            status: { type: 'integer', minimum: 100, maximum: 599, description: 'Upstream HTTP status.' },
+            kind: { type: 'string', enum: EXHAUSTED_PROVIDER_KINDS },
+          },
+        },
+        WiresealErrorContext: {
+          type: 'object',
+          description: EXHAUSTION_HELP,
+          required: ['code'],
+          properties: {
+            code: { type: 'string' },
+            limitType: { type: 'string' },
+            requiredProviders: { type: 'array', items: { type: 'string', enum: providerIdEnum } },
+            connectedProviders: { type: 'array', items: { type: 'string', enum: providerIdEnum } },
+            exhaustedProviders: {
+              type: 'array',
+              items: { $ref: '#/components/schemas/WiresealExhaustedProviderInfo' },
+            },
+            supportsOAuth: { type: 'boolean' },
+            suggestedModifiers: { type: 'array', items: { type: 'string' } },
+          },
+        },
         ErrorDetail: {
           type: 'object',
           description: 'Structured machine-readable error payload.',
@@ -570,6 +551,7 @@ export async function GET() {
                 'Stable machine-readable error code (e.g. model_not_allowed_for_key, zdr_route_unavailable, zdr_online_conflict, api_key_expired, rate_limited).',
             },
             param: { type: ['string', 'null'], description: 'Optional offending request field.' },
+            wireseal: { $ref: '#/components/schemas/WiresealErrorContext' },
           },
         },
         ErrorResponse: {
@@ -717,40 +699,40 @@ export async function GET() {
             object: { type: 'string', enum: ['model'], description: 'Object discriminator (`model`).' },
             created: { type: 'integer', description: 'Unix timestamp (seconds) when the model was registered.' },
             owned_by: { type: 'string', description: 'Model family creator or organization.' },
+            live_available: { type: 'boolean', description: 'Availability of the model as a whole.' },
+            x_live_available: { type: 'boolean' },
+            liveAvailable: { type: 'boolean' },
+            x_accessible: { type: 'boolean', description: 'Usable with the current credentials and scope.' },
+            routes: {
+              type: 'array',
+              description: `${ROUTING_HELP} Aliases and combos may omit routes.`,
+              items: MODEL_ROUTE_SCHEMA,
+            },
             x_verification: {
               type: 'object',
               description: 'Live cryptographic verification and probe metadata.',
               properties: {
-                proofTier: {
-                  type: 'string',
-                  enum: ['T1-Audited', 'T2-Proven', 'T3-Attested'],
-                  description: 'Highest active authenticity proof tier.',
-                },
-                status: { type: 'string', description: 'Current live probe status (e.g. online, degraded).' },
-                providerCount: { type: 'integer', minimum: 0, description: 'Number of live upstream routes.' },
+                proof_tier: { type: 'string', enum: ['T1-Audited', 'T2-Proven', 'T3-Attested'] },
+                status: { type: 'string' },
+                trust_score: { type: ['number', 'null'] },
               },
             },
             x_privacy: {
               type: 'object',
-              description: 'Zero-Data-Retention and provider privacy classification.',
               properties: {
-                policy: {
-                  type: 'string',
-                  enum: ['zdr', 'zdr-capable', 'upstream-trains'],
-                  description: 'Privacy posture across configured upstream routes.',
-                },
-                zdrAvailable: {
-                  type: 'boolean',
-                  description: 'Whether at least one fail-closed `:zdr` route is available.',
-                },
-                zeroCard: { type: 'boolean', description: 'Whether all listed routes are $0.00 zero-credit-card.' },
+                policy: { type: 'string' },
+                zdr: { type: 'boolean' },
+                zdr_capable: { type: 'boolean' },
+                all_routes_zdr: { type: 'boolean' },
+                requires_zdr_modifier: { type: 'boolean' },
+                compliance_gate: { type: ['string', 'null'] },
               },
             },
           },
         },
         ModelListResponse: {
           type: 'object',
-          description: 'OpenAI-compatible list of live-verified models with cursor-based pagination.',
+          description: 'OpenAI-compatible list of live-verified models.',
           required: ['object', 'data'],
           properties: {
             object: { type: 'string', enum: ['list'], description: 'Collection type discriminator (`list`).' },
@@ -759,14 +741,9 @@ export async function GET() {
               description: 'Verified model entries matching the requested scope and filters.',
               items: { $ref: '#/components/schemas/ModelEntry' },
             },
-            has_more: {
-              type: 'boolean',
-              description: 'True when additional model entries can be fetched using `next_cursor`.',
-            },
-            next_cursor: {
-              type: ['string', 'null'],
-              description: 'Opaque cursor token to fetch the next window, or null when complete.',
-            },
+            catalog_filter: { type: 'string', enum: ['all', 'usable_only'] },
+            total_live_models: { type: 'integer', minimum: 0 },
+            providers: { type: 'object', additionalProperties: { type: 'object' } },
           },
         },
         ChatCompletionRequest: {
@@ -1018,7 +995,7 @@ export async function GET() {
           properties: {
             jsonrpc: { type: 'string', enum: ['2.0'], description: 'JSON-RPC protocol version (`2.0`).' },
             id: {
-              type: 'string',
+              type: ['string', 'integer'],
               description: 'JSON-RPC request correlation identifier (string or integer accepted).',
             },
             method: {
@@ -1046,12 +1023,12 @@ export async function GET() {
           required: ['jsonrpc', 'id'],
           properties: {
             jsonrpc: { type: 'string', enum: ['2.0'], description: 'JSON-RPC protocol version (`2.0`).' },
-            id: { type: ['string', 'null'], description: 'Echoed JSON-RPC request correlation identifier.' },
+            id: { type: ['string', 'integer', 'null'], description: 'Echoed JSON-RPC request correlation identifier.' },
             result: {
               type: 'object',
               description: 'MCP method result payload (server capabilities, tool catalog, or tool execution content).',
               properties: {
-                protocolVersion: { type: 'string', description: 'Negotiated MCP protocol version.' },
+                protocolVersion: { type: 'string', const: MCP_PROTOCOL, description: 'Negotiated MCP protocol version.' },
                 isError: { type: 'boolean', description: 'Whether a tool invocation returned a tool-level error.' },
                 content: {
                   type: 'array',
@@ -1110,7 +1087,7 @@ export async function GET() {
         },
         ScopedKeyListResponse: {
           type: 'object',
-          description: 'Cursor-paginated list of masked Scoped Virtual Keys owned by the authenticated user.',
+          description: 'List of masked Scoped Virtual Keys owned by the authenticated user.',
           required: ['keys'],
           properties: {
             keys: {
@@ -1118,12 +1095,18 @@ export async function GET() {
               description: 'Masked Scoped Virtual Key records.',
               items: { $ref: '#/components/schemas/MaskedScopedKey' },
             },
-            maxKeys: { type: 'integer', minimum: 1, description: 'Maximum active keys permitted per account.' },
-            has_more: { type: 'boolean', description: 'Whether additional key records exist beyond this cursor.' },
-            next_cursor: {
-              type: ['string', 'null'],
-              description: 'Opaque cursor for fetching the next window of keys, or null when complete.',
-            },
+            mode: { type: 'string', enum: ['demo', 'neon'] },
+          },
+        },
+        KeyCreationError: {
+          type: 'object',
+          required: ['error'],
+          properties: {
+            error: { type: 'string' },
+            code: { type: 'string', examples: ['max_active_keys_reached', 'api_key_rate_limit_exceeded'] },
+            limit: { type: 'integer', examples: [MAX_ACTIVE_KEYS_PER_USER, MAX_KEYS_MINTED_PER_HOUR] },
+            windowSeconds: { type: 'integer' },
+            retryAfterSeconds: { type: 'integer' },
           },
         },
         CreateScopedKeyRequest: {
@@ -1449,7 +1432,7 @@ export async function GET() {
         },
         ComboListResponse: {
           type: 'object',
-          description: 'Cursor-paginated list of authenticated user custom failover combos.',
+          description: 'List of authenticated user custom failover combos.',
           required: ['combos', 'maxCombos', 'maxSteps'],
           properties: {
             combos: {
@@ -1459,11 +1442,6 @@ export async function GET() {
             },
             maxCombos: { type: 'integer', minimum: 1, description: 'Maximum custom combos per account (10).' },
             maxSteps: { type: 'integer', minimum: 1, description: 'Maximum ordered steps per combo (8).' },
-            has_more: { type: 'boolean', description: 'Whether additional combos exist beyond this cursor.' },
-            next_cursor: {
-              type: ['string', 'null'],
-              description: 'Opaque cursor for fetching the next window of combos, or null when complete.',
-            },
           },
         },
         ComboUpsertRequest: {
@@ -1484,7 +1462,7 @@ export async function GET() {
               type: 'array',
               minItems: 1,
               maxItems: 8,
-              description: 'Ordered list of 1 to 8 model failover steps.',
+              description: `Ordered list of 1 to ${MAX_COMBO_STEPS} model failover steps.`,
               items: { $ref: '#/components/schemas/FailoverComboStep' },
             },
             zdrOnly: {
@@ -1784,12 +1762,7 @@ export async function GET() {
               description: 'Ordered incident records (newest first).',
               items: { $ref: '#/components/schemas/IncidentEntry' },
             },
-            count: { type: 'integer', minimum: 0, description: 'Number of incidents returned in this cursor window.' },
-            has_more: { type: 'boolean', description: 'True if older incidents can be fetched with `next_cursor`.' },
-            next_cursor: {
-              type: ['string', 'null'],
-              description: 'Opaque cursor for fetching older incidents, or null when no further records remain.',
-            },
+            count: { type: 'integer', minimum: 0, description: 'Number of incidents returned.' },
           },
         },
         ReceiptPayload: {
@@ -1871,7 +1844,7 @@ export async function GET() {
           properties: {
             model: flexibleModelSchema(
               'Calibrated Decision model ID or `wireseal/decision` router alias.',
-              decisionModelIds,
+              mediaIds('decision'),
               'wireseal/decision',
             ),
             input: {
@@ -1927,7 +1900,7 @@ export async function GET() {
           properties: {
             model: flexibleModelSchema(
               'Canonical free image model ID or `wireseal/image` router alias.',
-              imageModelIds,
+              mediaIds('image'),
               'wireseal/image',
             ),
             prompt: { type: 'string', minLength: 1, description: 'Text description of the image to generate or edit.' },
@@ -1972,7 +1945,7 @@ export async function GET() {
           properties: {
             model: flexibleModelSchema(
               'Canonical TTS model ID or `wireseal/tts` router alias.',
-              ttsModelIds,
+              mediaIds('audio-tts'),
               'wireseal/tts',
             ),
             input: { type: 'string', minLength: 1, description: 'Plaintext script to synthesize into speech audio.' },
@@ -2008,7 +1981,7 @@ export async function GET() {
             },
             model: flexibleModelSchema(
               'Canonical STT model ID or `wireseal/stt` router alias.',
-              sttModelIds,
+              mediaIds('audio-stt'),
               'wireseal/stt',
             ),
             language: { type: 'string', description: 'Optional ISO-639-1 input language hint (e.g. `en`, `es`, `fa`).' },
@@ -2038,7 +2011,7 @@ export async function GET() {
           properties: {
             model: flexibleModelSchema(
               'Canonical embedding model ID or `wireseal/embed` router alias.',
-              embeddingModelIds,
+              mediaIds('embeddings'),
               'wireseal/embed',
             ),
             input: {
@@ -2088,7 +2061,7 @@ export async function GET() {
           properties: {
             model: flexibleModelSchema(
               'Canonical reranker model ID or `wireseal/rerank` router alias.',
-              rerankModelIds,
+              mediaIds('rerank'),
               'wireseal/rerank',
             ),
             query: { type: 'string', minLength: 1, description: 'Search query string to rank documents against.' },
@@ -2129,7 +2102,7 @@ export async function GET() {
           properties: {
             model: flexibleModelSchema(
               'Canonical OCR model ID or `wireseal/ocr` router alias.',
-              ocrModelIds,
+              mediaIds('ocr'),
               'wireseal/ocr',
             ),
             image_url: {
@@ -2166,7 +2139,7 @@ export async function GET() {
           properties: {
             model: flexibleModelSchema(
               'Canonical 3D generation model ID or `wireseal/3d` router alias.',
-              threeDModelIds,
+              mediaIds('3d'),
               'wireseal/3d',
             ),
             prompt: { type: 'string', description: 'Text description of the 3D object to synthesize (required if `image` is omitted).' },
@@ -2195,8 +2168,8 @@ export async function GET() {
           properties: {
             model: flexibleModelSchema(
               'Canonical video generation model ID.',
-              videoModelIds,
-              'nvidia/cosmos-3',
+              mediaIds('video'),
+              mediaIds('video')[0],
             ),
             prompt: { type: 'string', minLength: 1, description: 'Scene and motion prompt for video generation.' },
             image: { type: 'string', description: 'Optional public HTTPS URL or base64 data URI starting frame.' },
@@ -2214,36 +2187,6 @@ export async function GET() {
             status: { type: 'string', enum: ['completed'], description: 'Completion state.' },
             video_url: { type: 'string', format: 'uri', description: 'URL to retrieve the synthesized video clip.' },
             b64_video: { type: 'string', description: 'Base64-encoded video payload when returned inline.' },
-          },
-        },
-        AsyncJobAcceptedResponse: {
-          type: 'object',
-          description:
-            'Asynchronous long-running generation job receipt returned with HTTP 202 Accepted and a Location header.',
-          required: ['job_id', 'status', 'status_url'],
-          properties: {
-            job_id: { type: 'string', description: 'Unique asynchronous generation job identifier.' },
-            status: {
-              type: 'string',
-              enum: ['queued', 'running', 'completed', 'failed'],
-              description: 'Current lifecycle state of the background generation job.',
-            },
-            status_url: {
-              type: 'string',
-              format: 'uri',
-              description: 'Polling URL to check job progress and fetch the completed artifact.',
-            },
-            model: { type: 'string', description: 'Canonical model ID assigned to execute the job.' },
-            retry_after_seconds: {
-              type: 'integer',
-              minimum: 1,
-              description: 'Recommended wait interval in seconds before polling `status_url`.',
-            },
-            created_at: {
-              type: 'string',
-              format: 'date-time',
-              description: 'UTC ISO-8601 timestamp when the job was accepted.',
-            },
           },
         },
         TransparencyCheckpointResponse: {
@@ -2411,9 +2354,21 @@ export async function GET() {
           tags: ['Catalog & Discovery'],
           summary: 'List live-verified free LLMs, Multimodal, and Calibrated Decision models across zero-card providers',
           description:
-            "Returns the OpenAI-compatible live model list enriched with x_verification, x_privacy, and cursor pagination metadata. Unauthenticated requests return the full live catalog across zero-card providers. Authenticated requests (Authorization: Bearer wsl_live_...) automatically return only models immediately usable on the caller's enabled Free Cloud pools and connected OAuth/BYOK credentials (respecting scoped key allowlists and ZDR-only key policies); pass include_unconnected=true (or connected_only=false) to retrieve the full live catalog.",
-          security: [{}, { BearerAuth: [] }, { OAuth2: ['models:read'] }],
+            "Returns the OpenAI-compatible live model list enriched with x_verification, x_privacy and routes[].live_available. Unauthenticated requests return the full live catalog across zero-card providers. Authenticated requests (Authorization: Bearer wsl_live_...) automatically return only models immediately usable on the caller's enabled Free Cloud pools and connected OAuth/BYOK credentials (respecting scoped key allowlists and ZDR-only key policies); pass include_unconnected=true (or connected_only=false) to retrieve the full live catalog.",
+          security: [{}, { BearerAuth: [] }, { OAuth2: ['mcp:read'] }],
           parameters: [
+            {
+              name: 'include_offline',
+              in: 'query',
+              schema: { type: 'boolean', default: false },
+              description: 'Include offline entries for inspection. Check routes[].live_available before routing.',
+            },
+            {
+              name: 'provider',
+              in: 'query',
+              schema: { type: 'string', enum: providerIdEnum },
+              description: 'Restrict results to an upstream provider.',
+            },
             {
               name: 'include_unconnected',
               in: 'query',
@@ -2443,19 +2398,7 @@ export async function GET() {
               required: false,
               schema: {
                 type: 'string',
-                enum: [
-                  'decision',
-                  'image',
-                  'audio-tts',
-                  'audio-s2s',
-                  'audio-stt',
-                  'music-midi',
-                  '3d',
-                  'video',
-                  'embeddings',
-                  'rerank',
-                  'ocr',
-                ],
+                enum: [...new Set(MEDIA_MODELS.map((model) => model.modality))],
               },
               description: 'Filter by specific media or decision modality (e.g. modality=decision).',
             },
@@ -2465,18 +2408,16 @@ export async function GET() {
               required: false,
               schema: {
                 type: 'string',
-                enum: ['decision', 'image', 'audio', '3d-video', 'rag-ocr'],
+                enum: [...new Set(MEDIA_MODELS.map((model) => model.tabGroup))],
               },
               description:
                 'Filter by portal tab group (e.g. tab_group=decision returns all Calibrated Decision models and wireseal/decision).',
             },
-            { $ref: '#/components/parameters/CursorParam' },
-            { $ref: '#/components/parameters/LimitParam' },
           ],
           responses: {
             '200': {
               description:
-                'OpenAI-compatible model list enriched with x_verification, x_privacy, and cursor pagination fields.',
+                'OpenAI-compatible model list enriched with x_verification, x_privacy and routes[].live_available.',
               content: {
                 'application/json': {
                   schema: { $ref: '#/components/schemas/ModelListResponse' },
@@ -2492,7 +2433,7 @@ export async function GET() {
           summary: 'OpenAI-compatible chat completions (streaming SSE & non-streaming)',
           description:
             'Executes OpenAI-compatible chat completions across user-owned zero-card free pools with automatic OmniRoute failover, Never-Stop Mode, V5.0 composable modifiers (:zdr, :redact, :compact, :online, :cache), Anti-StealC tool safety, and signed Ed25519 receipts.',
-          security: [{ BearerAuth: [] }, { OAuth2: ['inference:write'] }],
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: v50RequestParameters,
           requestBody: {
             required: true,
@@ -2542,7 +2483,7 @@ export async function GET() {
           summary: 'OpenAI Responses API compatible endpoint (streaming SSE & non-streaming)',
           description:
             'Executes OpenAI Responses API calls with composable V5.0 modifiers, sticky prompt caching, Anti-StealC tool validation, and Ed25519 receipt headers.',
-          security: [{ BearerAuth: [] }, { OAuth2: ['inference:write'] }],
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: v50RequestParameters,
           requestBody: {
             required: true,
@@ -2579,7 +2520,7 @@ export async function GET() {
             'Anthropic Messages API compatible endpoint (drop-in for Claude Code & Anthropic SDKs)',
           description:
             'Drop-in Anthropic Messages API proxy mapping Claude model aliases and canonical Wireseal models onto user-owned zero-card free pools with Ed25519 receipt sealing.',
-          security: [{ AnthropicApiKey: [] }, { OAuth2: ['inference:write'] }],
+          security: [{ AnthropicApiKey: [] }, { BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: v50RequestParameters,
           requestBody: {
             required: true,
@@ -2615,7 +2556,7 @@ export async function GET() {
           summary: 'Anthropic Messages API token counter compatible endpoint',
           description:
             'Estimates input prompt token count for an Anthropic Messages payload prior to inference.',
-          security: [{ AnthropicApiKey: [] }, { OAuth2: ['inference:write'] }],
+          security: [{ AnthropicApiKey: [] }, { BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }],
           requestBody: {
             required: true,
@@ -2637,14 +2578,33 @@ export async function GET() {
           },
         },
       },
+      '/docs/mcp': {
+        post: {
+          tags: ['MCP'],
+          summary: 'Search documentation and inspect endpoint schemas over read-only Streamable HTTP MCP',
+          security: [],
+          parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }],
+          requestBody: {
+            required: true,
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/McpJsonRpcRequest' } } },
+          },
+          responses: {
+            '200': {
+              description: 'Documentation MCP response.',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/McpJsonRpcResponse' } } },
+            },
+            '202': { description: 'Notification accepted without a response body.' },
+          },
+        },
+      },
       '/mcp': {
         post: {
           tags: ['MCP'],
           summary:
             'Streamable HTTP Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for Claude Code, Cursor & agents',
           description:
-            'Exposes Wireseal live catalog discovery, pool health checks, receipt verification (accessible without authentication), and authenticated BYOK model/media delegation tools over Streamable HTTP MCP JSON-RPC 2.0.',
-          security: [{}, { BearerAuth: [] }, { OAuth2: ['mcp:read', 'mcp:inference'] }],
+            'Anonymous catalog discovery and receipt verification, plus authenticated pool health, recent receipts and inference over Streamable HTTP MCP JSON-RPC 2.0.',
+          security: [{}, { BearerAuth: [] }, { OAuth2: ['mcp:read'] }, { OAuth2: ['mcp:inference'] }],
           parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }],
           requestBody: {
             required: true,
@@ -2655,9 +2615,10 @@ export async function GET() {
             },
           },
           responses: {
+            '202': { description: 'Notification accepted without a response body.' },
             '200': {
               description:
-                'JSON-RPC 2.0 MCP response exposing Wireseal catalog, status, receipt verification, and BYOK ask_model tools.',
+                'JSON-RPC 2.0 MCP response exposing Wireseal catalog, status, receipt verification, and inference tools.',
               content: {
                 'application/json': {
                   schema: { $ref: '#/components/schemas/McpJsonRpcResponse' },
@@ -2674,12 +2635,8 @@ export async function GET() {
           summary:
             'List authenticated user Scoped Virtual Keys with parsed expiry, RPM cap, scope preset, model allowlist, and auto-modifier flags',
           description:
-            'Returns masked Scoped Virtual Key records owned by the authenticated user with cursor-based pagination support.',
-          security: [{ SessionCookieAuth: [] }, { OAuth2: ['keys:manage'] }],
-          parameters: [
-            { $ref: '#/components/parameters/CursorParam' },
-            { $ref: '#/components/parameters/LimitParam' },
-          ],
+            'Returns masked Scoped Virtual Key records owned by the authenticated user.',
+          security: [{ SessionCookieAuth: [] }],
           responses: {
             '200': {
               description: 'Masked Scoped Virtual Key records.',
@@ -2697,9 +2654,8 @@ export async function GET() {
           summary:
             'Mint a new Scoped Virtual Key (`wsl_live_...`, plaintext returned once) or run a live Gateway test ping',
           description:
-            'Creates a new Scoped Virtual Key with configurable expiry, RPM/RPD/TPD budgets, model allowlist, fail-closed ZDR, and default modifiers, returning the plaintext secret once.',
-          security: [{ SessionCookieAuth: [] }, { OAuth2: ['keys:manage'] }],
-          parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }],
+            `Creates a Scoped Virtual Key with optional budgets, model allowlist, ZDR and default modifiers. The plaintext secret is returned once. Limits are ${KEY_LIMITS}.`,
+          security: [{ SessionCookieAuth: [] }],
           requestBody: {
             required: true,
             content: {
@@ -2717,7 +2673,15 @@ export async function GET() {
                 },
               },
             },
-            '400': { description: 'Validation failed or max active key limit reached.', content: errorContent },
+            '400': {
+              description: `Invalid input or max_active_keys_reached (${MAX_ACTIVE_KEYS_PER_USER} active keys).`,
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/KeyCreationError' } } },
+            },
+            '429': {
+              description: `api_key_rate_limit_exceeded (${MAX_KEYS_MINTED_PER_HOUR} new keys per hour).`,
+              headers: { 'Retry-After': { schema: { type: 'integer', minimum: 1 } } },
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/KeyCreationError' } } },
+            },
             '401': { description: 'Authentication required.', content: errorContent },
           },
         },
@@ -2727,8 +2691,7 @@ export async function GET() {
             'Update a Scoped Virtual Key in place or rotate its secret while purging Edge KV',
           description:
             'Updates name, enabled state, RPM/RPD/TPD budgets, ZDR enforcement, scope preset, model allowlist, and auto-modifiers in place, or rotates the underlying secret and purges Edge KV.',
-          security: [{ SessionCookieAuth: [] }, { OAuth2: ['keys:manage'] }],
-          parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }],
+          security: [{ SessionCookieAuth: [] }],
           requestBody: {
             required: true,
             content: {
@@ -2755,7 +2718,7 @@ export async function GET() {
           summary: 'Revoke a Scoped Virtual Key and purge its SHA-256 cache entry from Edge KV',
           description:
             'Permanently revokes the specified Scoped Virtual Key and evicts its SHA-256 hash entry from Cloudflare Edge KV immediately.',
-          security: [{ SessionCookieAuth: [] }, { OAuth2: ['keys:manage'] }],
+          security: [{ SessionCookieAuth: [] }],
           requestBody: {
             required: true,
             content: {
@@ -2786,7 +2749,7 @@ export async function GET() {
             'Authenticated multi-day (7d/30d) usage analytics proxy returning daily series, per-key & per-model breakdowns, zero-PII recent logs, and window totals',
           description:
             'Fetches zero-PII multi-day request, token, cache-hit, failover, latency, and estimated USD savings telemetry for the authenticated account.',
-          security: [{ SessionCookieAuth: [] }, { OAuth2: ['keys:manage'] }],
+          security: [{ SessionCookieAuth: [] }],
           parameters: [
             {
               name: 'days',
@@ -2823,12 +2786,8 @@ export async function GET() {
           tags: ['Account & Keys'],
           summary: 'List authenticated user custom failover combos (wireseal/combo/<slug>)',
           description:
-            'Lists saved custom multi-step failover combos owned by the authenticated account with cursor-based pagination.',
-          security: [{ SessionCookieAuth: [] }, { OAuth2: ['keys:manage'] }],
-          parameters: [
-            { $ref: '#/components/parameters/CursorParam' },
-            { $ref: '#/components/parameters/LimitParam' },
-          ],
+            'Lists saved custom multi-step failover combos owned by the authenticated account.',
+          security: [{ SessionCookieAuth: [] }],
           responses: {
             '200': {
               description: 'User custom routing presets.',
@@ -2846,8 +2805,7 @@ export async function GET() {
           summary: 'Create a custom ordered failover combo (up to 8 steps, max 10 combos) and purge Edge KV',
           description:
             'Creates a named custom routing preset addressable as `wireseal/combo/<slug>` and purges the user combo cache in Edge KV.',
-          security: [{ SessionCookieAuth: [] }, { OAuth2: ['keys:manage'] }],
-          parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }],
+          security: [{ SessionCookieAuth: [] }],
           requestBody: {
             required: true,
             content: {
@@ -2874,8 +2832,7 @@ export async function GET() {
           summary: 'Update an existing custom failover combo and purge Edge KV',
           description:
             'Replaces the slug, display name, ordered failover steps, or ZDR setting of an existing custom combo and purges Edge KV.',
-          security: [{ SessionCookieAuth: [] }, { OAuth2: ['keys:manage'] }],
-          parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }],
+          security: [{ SessionCookieAuth: [] }],
           requestBody: {
             required: true,
             content: {
@@ -2901,7 +2858,7 @@ export async function GET() {
           tags: ['Account & Keys'],
           summary: 'Delete a custom failover combo and purge Edge KV',
           description: 'Deletes a saved custom failover combo by `id` or `slug` and purges Edge KV.',
-          security: [{ SessionCookieAuth: [] }, { OAuth2: ['keys:manage'] }],
+          security: [{ SessionCookieAuth: [] }],
           requestBody: {
             required: true,
             content: {
@@ -2931,7 +2888,7 @@ export async function GET() {
             'Fetch live connected provider free-tier quota status for the authenticated user (RAM-only decrypt, Cache-Control: no-store)',
           description:
             'Decrypts connected provider credentials strictly in volatile RAM to query live upstream free-tier remaining allowances without persisting plaintext.',
-          security: [{ SessionCookieAuth: [] }, { OAuth2: ['keys:manage'] }],
+          security: [{ SessionCookieAuth: [] }],
           responses: {
             '200': {
               description: 'Live free-tier quota status keyed by upstream provider ID.',
@@ -2990,7 +2947,7 @@ export async function GET() {
           summary: 'Live per-provider rate-limit, usage, and HTTP 402/429 cooldown telemetry for the authenticated account',
           description:
             'Returns today’s per-provider request counts, active 402/429 cooldown timers, latest observed upstream RateLimit header snapshots, disabled zero-signup pools, and currently offline providers for the authenticated personal API key.',
-          security: [{ BearerAuth: [] }, { OAuth2: ['keys:manage'] }],
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:read'] }],
           parameters: [
             {
               name: 'day',
@@ -3020,7 +2977,7 @@ export async function GET() {
             'Clear active HTTP 402/429 provider cooldowns for the authenticated account (either a specific provider/keyLabel or clearAll: true)',
           description:
             'Immediately resets active HTTP 402/429 provider cooldown locks for one provider credential slot or across all providers on the authenticated account.',
-          security: [{ BearerAuth: [] }, { OAuth2: ['inference:write'] }],
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }],
           requestBody: {
             required: true,
@@ -3049,15 +3006,14 @@ export async function GET() {
           tags: ['Authenticity & Transparency'],
           summary: 'Recent Gateway cryptographic drift, silent-swap, tool-block & quarantine incidents',
           description:
-            'Public cursor-paginated feed of persisted Gateway cryptographic drift, silent model swap, Anti-StealC tool-block, and quarantine incidents.',
+            'Public feed of persisted Gateway cryptographic drift, silent model swap, Anti-StealC tool-block, and quarantine incidents.',
           security: [],
           parameters: [
-            { $ref: '#/components/parameters/CursorParam' },
             { $ref: '#/components/parameters/LimitParam' },
           ],
           responses: {
             '200': {
-              description: 'Chronological list of real persisted incidents with cursor pagination.',
+              description: 'Chronological list of real persisted incidents.',
               content: {
                 'application/json': {
                   schema: { $ref: '#/components/schemas/IncidentListResponse' },
@@ -3141,7 +3097,7 @@ export async function GET() {
             'Unified Calibrated Decision / System One API across zero-card recurring models (Google AI Studio, OpenRouter, Cloudflare Clef, NVIDIA NIM)',
           description:
             'Evaluates calibrated predicate (`noul`), categorical (`choice`), rubric (`score`), and span (`locate`) questions with automatic provider translation, optional `:zdr` and `:cache`, and Ed25519 receipt headers.',
-          security: [{ BearerAuth: [] }, { OAuth2: ['inference:write'] }],
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: [
             { $ref: '#/components/parameters/IdempotencyKey' },
             { $ref: '#/components/parameters/ZdrHeader' },
@@ -3183,7 +3139,7 @@ export async function GET() {
           summary: 'OpenAI-compatible image generation & editing with Ed25519 receipt',
           description:
             'Generates or edits images through user-owned zero-card free providers and returns OpenAI-compatible image output sealed with Ed25519 headers.',
-          security: [{ BearerAuth: [] }, { OAuth2: ['inference:write'] }],
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: [
             { $ref: '#/components/parameters/IdempotencyKey' },
             { $ref: '#/components/parameters/ZdrHeader' },
@@ -3217,7 +3173,7 @@ export async function GET() {
             'OpenAI-compatible TTS across zero-card speech providers with Ed25519 receipt',
           description:
             'Synthesizes natural speech audio (MP3/WAV) using connected zero-card free TTS providers and seals the response with Ed25519 headers.',
-          security: [{ BearerAuth: [] }, { OAuth2: ['inference:write'] }],
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: [
             { $ref: '#/components/parameters/IdempotencyKey' },
             { $ref: '#/components/parameters/ZdrHeader' },
@@ -3252,7 +3208,7 @@ export async function GET() {
           summary: 'OpenAI Whisper-compatible STT audio transcription with Ed25519 receipt',
           description:
             'Transcribes uploaded audio binaries (up to 25 MiB via multipart/form-data) through zero-card free speech-to-text providers with Ed25519 receipt sealing.',
-          security: [{ BearerAuth: [] }, { OAuth2: ['inference:write'] }],
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: [
             { $ref: '#/components/parameters/IdempotencyKey' },
             { $ref: '#/components/parameters/ZdrHeader' },
@@ -3285,7 +3241,7 @@ export async function GET() {
           summary: 'OpenAI-compatible text & multimodal embeddings with Ed25519 receipt and optional :cache edge caching',
           description:
             'Generates dense text or multimodal embedding vectors across zero-card providers with optional fail-closed `:zdr` and `$0` edge response caching.',
-          security: [{ BearerAuth: [] }, { OAuth2: ['inference:write'] }],
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: [
             { $ref: '#/components/parameters/IdempotencyKey' },
             { $ref: '#/components/parameters/ZdrHeader' },
@@ -3318,7 +3274,7 @@ export async function GET() {
           summary: 'Cross-encoder RAG document reranking with optional :cache edge caching',
           description:
             'Scores and sorts candidate retrieval passages against a query using zero-card cross-encoder rerankers with optional `:zdr` and `:cache`.',
-          security: [{ BearerAuth: [] }, { OAuth2: ['inference:write'] }],
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: [
             { $ref: '#/components/parameters/IdempotencyKey' },
             { $ref: '#/components/parameters/ZdrHeader' },
@@ -3351,7 +3307,7 @@ export async function GET() {
           summary: 'Structured document & table OCR with optional :cache edge caching',
           description:
             'Extracts structured text and tables from public HTTPS image URLs or base64 data URIs with SSRF protection, optional `:zdr`, `:cache`, and Ed25519 headers.',
-          security: [{ BearerAuth: [] }, { OAuth2: ['inference:write'] }],
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: [
             { $ref: '#/components/parameters/IdempotencyKey' },
             { $ref: '#/components/parameters/ZdrHeader' },
@@ -3381,10 +3337,10 @@ export async function GET() {
       '/v1/3d/generations': {
         post: {
           tags: ['Multimodal & RAG'],
-          summary: 'Text/image-to-3D .glb mesh generation (synchronous 200 or async 202 polling)',
+          summary: 'Text/image-to-3D .glb mesh generation',
           description:
-            'Synthesizes `.glb` 3D meshes from text or conditioning images. Returns HTTP 200 on immediate completion or HTTP 202 Accepted with a `Location` header and `{ job_id, status, status_url }` polling contract for long-running jobs.',
-          security: [{ BearerAuth: [] }, { OAuth2: ['inference:write'] }],
+            'Synthesizes `.glb` 3D meshes from text or conditioning images.',
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: [
             { $ref: '#/components/parameters/IdempotencyKey' },
             { $ref: '#/components/parameters/ZdrHeader' },
@@ -3411,26 +3367,16 @@ export async function GET() {
                 },
               },
             },
-            '202': {
-              description:
-                'Asynchronous 3D generation job accepted; poll the URL in the Location header or status_url.',
-              headers: asyncAcceptedHeaders,
-              content: {
-                'application/json': {
-                  schema: { $ref: '#/components/schemas/AsyncJobAcceptedResponse' },
-                },
-              },
-            },
           },
         },
       },
       '/v1/videos/generations': {
         post: {
           tags: ['Multimodal & RAG'],
-          summary: 'World/physics video generation (synchronous 200 or async 202 polling)',
+          summary: 'World/physics video generation',
           description:
-            'Synthesizes video clips from text or conditioning frames. Returns HTTP 200 when completed inline or HTTP 202 Accepted with a `Location` header and `{ job_id, status, status_url }` polling contract for asynchronous rendering jobs.',
-          security: [{ BearerAuth: [] }, { OAuth2: ['inference:write'] }],
+            'Synthesizes video clips from text or conditioning frames.',
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: [
             { $ref: '#/components/parameters/IdempotencyKey' },
             { $ref: '#/components/parameters/ZdrHeader' },
@@ -3451,16 +3397,6 @@ export async function GET() {
               content: {
                 'application/json': {
                   schema: { $ref: '#/components/schemas/VideoGenerationResponse' },
-                },
-              },
-            },
-            '202': {
-              description:
-                'Asynchronous video generation job accepted; poll the URL in the Location header or status_url.',
-              headers: asyncAcceptedHeaders,
-              content: {
-                'application/json': {
-                  schema: { $ref: '#/components/schemas/AsyncJobAcceptedResponse' },
                 },
               },
             },
@@ -3551,7 +3487,7 @@ export async function GET() {
           tags: ['Authenticity & Transparency'],
           summary: 'Web Portal cryptographic drift & quarantine incident feed (JSON or RSS 2.0 via ?format=rss)',
           description:
-            'Public cursor-paginated portal incident feed reporting verified model drift, silent swaps, and quarantines in JSON or RSS 2.0 XML.',
+            'Public portal incident feed reporting verified model drift, silent swaps, and quarantines in JSON or RSS 2.0 XML.',
           security: [],
           parameters: [
             {
@@ -3561,7 +3497,6 @@ export async function GET() {
               schema: { type: 'string', enum: ['json', 'rss'] },
               description: 'Output format (`json` or `rss`).',
             },
-            { $ref: '#/components/parameters/CursorParam' },
             { $ref: '#/components/parameters/LimitParam' },
           ],
           responses: {
@@ -3640,7 +3575,6 @@ export async function GET() {
           description:
             'Public NLWeb v0.55 JSON search endpoint supporting natural-language queries and optional `prefer.streaming` delivery control over Wireseal models, providers, comparisons, and setup guides.',
           security: [],
-          parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }],
           requestBody: {
             required: true,
             content: {
@@ -3835,6 +3769,7 @@ export async function GET() {
 
   const OPERATION_IDS: Record<string, string> = {
     'get /health': 'getGatewayHealth',
+    'post /docs/mcp': 'callDocsMcp',
     'get /v1/models': 'listModels',
     'get /v1/sandbox': 'getSandboxInfo',
     'get /v1/sandbox/models': 'listSandboxModels',
@@ -3899,6 +3834,12 @@ export async function GET() {
       }
 
       const responses = (rawOp.responses ?? {}) as Record<string, Record<string, unknown>>;
+      if (methodKey === 'post' && (pathKey === '/v1/chat/completions' ||
+        pathKey === '/v1/responses' || pathKey === '/v1/messages' ||
+        MEDIA_MODELS.some((model) => model.endpoint === pathKey))) {
+        responses['402'] ??= { description: 'Upstream balance exhausted.', content: errorContent };
+        responses['503'] ??= { description: 'No eligible live route (model_offline).', content: errorContent };
+      }
       if (!responses['400']) {
         responses['400'] = {
           description: 'Invalid request parameters or payload.',

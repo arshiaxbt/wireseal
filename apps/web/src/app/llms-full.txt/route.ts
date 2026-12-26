@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ACCOUNT_HELP, EXHAUSTION_HELP, GATEWAY_VERSION, ROUTING_HELP } from '@wireseal/shared/discovery';
 import {
   ALL_MODELS,
   DECISION_MODELS,
@@ -14,17 +15,13 @@ import {
   STARTER_COMBO_TEMPLATES,
 } from '@wireseal/shared';
 import { getModelPageHref } from '@/lib/model-slugs';
-import { readRuntimeEnvVar } from '@/lib/runtime-env';
-import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
+import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 import { ALL_COMPARE_PAGES } from '../compare/compare-catalog';
 import { ALL_GUIDE_PAGES } from '../guides/guides-catalog';
 import { MULTIMODAL_HUB_LIST } from '../free/modality-hub';
 import { MODEL_FAMILY_HUBS } from '../free/family-catalog';
 
 export const dynamic = 'force-dynamic';
-
-const PRODUCTION_APP_URL = 'https://wireseal.dev';
-const PRODUCTION_API_URL = 'https://api.wireseal.dev';
 
 function formatModalityCounts(appUrl: string): string[] {
   const grouped = new Map<string, (typeof MEDIA_MODELS)[number][]>();
@@ -50,21 +47,12 @@ function formatModalityCounts(appUrl: string): string[] {
 }
 
 export async function GET() {
-  const [runtimeAppUrl, runtimeApiBase] = await Promise.all([
-    readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
-    readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
-  ]);
-
-  const rawAppUrl = (runtimeAppUrl || getPublicAppUrl()).replace(/\/+$/, '');
-  const rawApiBase = (runtimeApiBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
-  const appUrl = rawAppUrl.includes('.workers.dev') ? PRODUCTION_APP_URL : rawAppUrl;
-  const apiBase = rawApiBase.includes('.workers.dev') ? PRODUCTION_API_URL : rawApiBase;
-
+  const { appUrl, apiBase } = await resolvePublicPortalUrls();
   const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
   const providerCount = PROVIDER_LIST.length;
 
   const lines = [
-    '# Wireseal (v5.1.0)',
+    `# Wireseal (v${GATEWAY_VERSION})`,
     '',
     `> Open-source OpenAI, Anthropic, and MCP gateway unifying zero-card $0.00 AI providers with Ed25519 receipts, C2SP Merkle logs, and 0% BYOK markup.`,
     '',
@@ -74,7 +62,9 @@ export async function GET() {
     '- Use `https://api.wireseal.dev/mcp` (Streamable HTTP + OAuth 2.1 PKCE) to delegate coding/reasoning subtasks or verify Ed25519 receipts directly from Claude, ChatGPT, Cursor, or VS Code.',
     '',
     '## Core Portal & Documentation',
-    `- [Wireseal Home](${appUrl}/): Public overview of the Wireseal V5.0 Free AI Gateway, Never-Stop cross-provider failover, and 100% truly $0.00 recurring zero-card free AI routing.`,
+    `- [Agent authentication](${appUrl}/auth.md) — Portal sign-in, API keys and OAuth for MCP hosts.`,
+    `- [Agentic Resource Discovery](${appUrl}/.well-known/ard.json), [API catalog](${appUrl}/.well-known/api-catalog) and [MCP card](${appUrl}/.well-known/mcp/server-card.json).`,
+    `- [Wireseal Home](${appUrl}/): Public overview of the Wireseal Free AI Gateway, Never-Stop cross-provider failover, and 100% truly $0.00 recurring zero-card free AI routing.`,
     `- [Wireseal API & Developer Portal](${appUrl}/developers): Canonical API reference hub covering base URLs, Scoped Virtual Keys, rate-limit headers, RFC 8594 deprecation policy, and machine-readable specs.`,
     `- [Free AI APIs](${appUrl}/free-ai-api): Directory of recurring $0.00 zero-card providers and verified free models.`,
     `- [Zero-Card Providers Directory](${appUrl}/providers): Provider-by-provider free quotas, reset schedules, ZDR privacy policies, and code snippets.`,
@@ -89,13 +79,13 @@ export async function GET() {
     `- [About Wireseal](${appUrl}/about): Mission, Zero-Operator-AI-Spend economics, cryptographic verification, and hybrid AGPL-3.0 / Apache-2.0 open-core governance.`,
     `- [Contact & Support](${appUrl}/contact): Direct email (support@wireseal.dev), GitHub Issues, Discussions, Security Advisories, and X (@Wireseal).`,
     `- [Wireseal Model Catalog](${appUrl}/models): Interactive ledger of all ${totalModels} live-verified $0.00 recurring AI models (${ALL_MODELS.length} LLMs and ${MEDIA_MODELS.length} multimodal & decision models, including ${DECISION_MODELS.length} calibrated Decision models) across ${providerCount} zero-card providers, with My Access view, inline side-by-side comparison, ZDR filtering, multi-column sorting, and live Trust Score verification.`,
-    `- [Scoped Virtual Keys, Usage Analytics & BYOK Vault](${appUrl}/keys): Mint Scoped Virtual Keys (\`expiresInDays\`, \`rateLimitMax\` 1..120 RPM, \`scopePreset\` \`all|zdr|fast|flagship|custom\`, \`allowedModels\` allowlist, per-key auto-\`:redact\`/\`:compact\`/\`:cache\`), inspect 7d/30d Usage Analytics (daily charts, per-key & per-model breakdown, zero-PII recent logs), connect 1-Click OAuth (OpenRouter, Kilo Gateway CIMD, BazaarLink PKCE, OrcaRouter PKCE), enable zero-signup cloud pools (AI Horde, BlockRun, Kilo Gateway), store up to ${MAX_CREDENTIALS_PER_USER} AES-256-GCM BYOK slots across ${providerCount} zero-card providers, and save up to ${MAX_USER_ROUTING_PRESETS} reusable failover combos (${MAX_COMBO_STEPS} steps each).`,
+    `- [Scoped Virtual Keys, Usage Analytics & BYOK Vault](${appUrl}/keys): Mint Scoped Virtual Keys (\`expiresInDays\`, \`rateLimitMax\` 1..120 RPM, \`scopePreset\` \`all|zdr|fast|flagship|custom\`, \`allowedModels\` allowlist, per-key auto-\`:redact\`/\`:compact\`/\`:cache\`), inspect 7d/30d Usage Analytics (daily charts, per-key & per-model breakdown, zero-PII recent logs), connect 1-Click OAuth (${PROVIDER_LIST.filter((p) => p.oauthSupported).map((p) => p.name).join(', ')}), enable zero-signup cloud pools (AI Horde, BlockRun, Kilo Gateway), store up to ${MAX_CREDENTIALS_PER_USER} AES-256-GCM BYOK slots across ${providerCount} zero-card providers, and save up to ${MAX_USER_ROUTING_PRESETS} reusable failover combos (${MAX_COMBO_STEPS} steps each).`,
     `- [Connect Guide & Official SDKs](${appUrl}/connect): Ready-to-paste setup snippets for Official TypeScript SDK (\`@wireseal/sdk\`), Native Vercel AI SDK Provider (\`@wireseal/ai-sdk-provider\` & \`@wireseal/sdk/ai-sdk\`), Official Python SDK (\`wireseal\` + \`AsyncWireseal\`), OpenAI Python/JS SDKs, Anthropic SDKs, Claude Code, Codex CLI, Cursor, Windsurf, Zed, Continue, Aider, Cline, Roo Code, Kilo Code, OpenWebUI, n8n, Streamable HTTP MCP, composable modifiers reference, granular \`provider\` routing, cURL, and the \`wireseal init\` CLI.`,
     `- [Authenticity Center & Browser Verifier](${appUrl}/verify): Client-side WebCrypto Ed25519 signature verifier and RFC 6962 C2SP Merkle inclusion proof checker, live silent-swap and tool-hijack drift radar, failover simulator, and public JWKS inspector.`,
     `- [Live Free LLM Registry & Status](${appUrl}/status): Continuous availability telemetry, 24-hour uptime sparklines, p50 time-to-first-token (TTFT), active quantization audit status, provider ZDR posture, and per-provider free-tier limits.`,
     `- [Concise AI Summary (llms.txt)](${appUrl}/llms.txt): Compact high-level overview of Wireseal V5.0 designed for rapid single-pass ingestion by AI assistants and search crawlers.`,
-    `- [OpenAPI 3.1 Specification](${appUrl}/openapi.json): Complete OpenAPI 3.1 (v5.1.0) JSON schema covering chat completions, Anthropic messages, OpenAI responses, MCP, Calibrated Decisions (/v1/decisions), all 8 media/RAG routes, Scoped Keys, Multi-Day Telemetry, receipts, status, incidents, and C2SP checkpoints.`,
-    `- [MCP Registry Server Manifest (server.json)](${appUrl}/server.json): Official MCP registry descriptor (v5.1.0) for Streamable HTTP (${apiBase}/mcp) and the zero-dependency wireseal-verify stdio bridge.`,
+    `- [OpenAPI 3.1 Specification](${appUrl}/openapi.json): Complete OpenAPI 3.1 (v${GATEWAY_VERSION}) JSON schema covering chat completions, Anthropic messages, OpenAI responses, MCP, Calibrated Decisions (/v1/decisions), all 8 media/RAG routes, Scoped Keys, Multi-Day Telemetry, receipts, status, incidents, and C2SP checkpoints.`,
+    `- [MCP Registry Server Manifest (server.json)](${appUrl}/server.json): Official MCP registry descriptor (v${GATEWAY_VERSION}) for Streamable HTTP (${apiBase}/mcp) and the zero-dependency wireseal-verify stdio bridge.`,
     `- [OAuth 2.1 Discovery Metadata](${appUrl}/.well-known/oauth-authorization-server): RFC 8414 OAuth 2.1 Authorization Server metadata supporting PKCE & Dynamic Client Registration for MCP clients.`,
     `- [Kilo Gateway OAuth 2.1 CIMD](${appUrl}/oauth/kilo-client.json): Zero-registration OAuth 2.1 Client ID Metadata Document for 1-Click Kilo Gateway authentication with automatic rotating token refresh.`,
     `- [Security Architecture](${appUrl}/security): Deep dive into canonical Ed25519 receipt signing, 15-minute C2SP tlog-tiles Merkle compaction, :redact RAM-only secret shield, Anti-StealC tool-call schema validation, AES-256-GCM credential encryption, and SSRF egress filtering.`,
@@ -105,8 +95,8 @@ export async function GET() {
     '## API Endpoints',
     `- OpenAI-Compatible Base URL: ${apiBase}/v1`,
     `- Chat Completions (OpenAI): POST ${apiBase}/v1/chat/completions (Bearer wsl_live_...; streaming SSE & JSON; supports \`wireseal/never-stop\`, inline comma-separated auto-switch chains, semantic aliases, all 8 composable modifiers \`:zdr\`, \`:fast\`, \`:fallback\`, \`:never-stop\`, \`:redact\`, \`:compact\`, \`:online\`, \`:cache\`, granular \`provider: { order, ignore, only, sort, allow_fallbacks }\`, strict \`json_schema\` auto-repair, and \`wireseal/combo/<slug>\`)`,
-    `- OpenAI Responses API: POST ${apiBase}/v1/responses (Bearer wsl_live_...; structured input, tools, SSE streaming, V5.0 modifiers & provider routing)`,
-    `- Anthropic Messages API (Claude Code): POST ${apiBase}/v1/messages (x-api-key: wsl_live_... + anthropic-version: 2023-06-01; automatic claude-* alias mapping, prompt caching passthrough, V5.0 modifiers & tool-call firewall)`,
+    `- OpenAI Responses API: POST ${apiBase}/v1/responses (Bearer wsl_live_...; structured input, tools, SSE streaming, modifiers & provider routing)`,
+    `- Anthropic Messages API (Claude Code): POST ${apiBase}/v1/messages (x-api-key: wsl_live_... + anthropic-version: 2023-06-01; automatic claude-* alias mapping, prompt caching passthrough, modifiers & tool-call firewall)`,
     `- Anthropic Token Counter: POST ${apiBase}/v1/messages/count_tokens`,
     `- Streamable HTTP MCP Server: POST ${apiBase}/mcp (JSON-RPC 2.0 MCP tools for catalog inspection, live status, receipt verification, and BYOK inference)`,
     `- Calibrated Decisions API (System One): POST ${apiBase}/v1/decisions (Bearer wsl_live_...; ${DECISION_MODELS.length} zero-card Decision models across Google AI Studio, OpenRouter, Cloudflare Clef & NVIDIA NIM; automatic state/input and noul criteria translation, ZDR enforcement, optional \`:cache\`, and \`wireseal/decision\` alias)`,
@@ -124,7 +114,7 @@ export async function GET() {
     `- Signed Receipt Lookup: GET ${apiBase}/v1/receipts/{receipt_id}`,
     `- Public Ed25519 JWKS: GET ${apiBase}/.well-known/wireseal-jwks.json`,
     `- C2SP Merkle Transparency Checkpoint: GET ${apiBase}/v1/transparency/checkpoint`,
-    `- Scoped Virtual Keys API (Portal): GET / POST / DELETE ${appUrl}/api/keys`,
+    `- Scoped Virtual Keys API (Portal): GET / POST / PATCH / DELETE ${appUrl}/api/keys`,
     `- Multi-Day Usage Analytics Proxy (Portal): GET ${appUrl}/api/keys/telemetry?days=7|30 (clamped 1..30)`,
     `- Live Status JSON (Portal): GET ${appUrl}/api/status`,
     `- Drift & Tool-Hijack Incidents (JSON / RSS): GET ${appUrl}/api/incidents (?format=rss)`,
@@ -133,26 +123,26 @@ export async function GET() {
     '- Reversible Pre-Egress Secret & PII Redaction Shield (`:redact` / `X-Wireseal-Redact: true`): Zero-storage in-RAM scrubber detecting API keys (`sk-`, `wsl_live_`, `ghp_`, `github_pat_`, `AIza`, `nvapi-`, `gsk_`, `xox*`, `AKIA`), JWTs, PEM private keys, DB connection URLs, emails, and bearer tokens. Replaces unique secrets deterministically with `__WSL_SECRET_1__`, `__WSL_SECRET_2__`, ... before contacting non-ZDR or ZDR upstreams, then restores originals across JSON and streaming SSE responses (using cross-chunk prefix lookahead) unless `X-Wireseal-Redact-Mode: one-way` is set. Emits `X-Wireseal-Redacted-Count`.',
     '- Smart Prompt Context Compactor (`:compact` / `X-Wireseal-Compact: true`): Deterministic heuristic prompt compactor collapsing repeated stack-trace frames, normalizing excessive blank lines, shrinking oversized inline base64/hex dumps in text/tool outputs, and trimming stale middle tool outputs (>4,000 chars) older than the last 4 turns while always preserving system prompts, latest user turn, recent 4 messages, and code indentation. Emits `X-Wireseal-Compacted-Chars` and `X-Wireseal-Compacted-Ratio`.',
     '- Zero-Cost Edge Exact-Match Response Caching (`:cache` / `X-Wireseal-Cache: true|auto`): Caches deterministic responses (`temperature: 0` on `auto`, or any non-streaming call on `:cache`/`true`) across `/v1/chat/completions`, `/v1/embeddings`, `/v1/rerank`, `/v1/ocr`, and `/v1/decisions` using Cloudflare Cache API (`300s` default TTL, configurable `30..3600s` via `X-Wireseal-Cache-Ttl`) scoped per user, skipping upstream inference on HIT while still signing valid Ed25519 receipts. Strictly emits `X-Wireseal-Cache: BYPASS` whenever `:zdr`, `:online`, `stream: true`, `no-store`, or active redactions are present.',
-    '- Live Web Search Grounding (`:online` / `X-Wireseal-Online: true`): Works across all 46 LLMs via parallel zero-key search injection (`[Live Web Search Results — YYYY-MM-DD UTC]`) plus native `x-kado-web-search: on` on Kado. Emits `X-Wireseal-Web-Search: active` and `X-Wireseal-Web-Sources: <count>`. Fails closed with `HTTP 422 zdr_online_conflict` when `:zdr` is active unless explicitly overridden.',
+    '- Live Web Search Grounding (`:online` / `X-Wireseal-Online: true`): Grounds chat requests via parallel zero-key search injection (`[Live Web Search Results — YYYY-MM-DD UTC]`) plus native `x-kado-web-search: on` on Kado. Emits `X-Wireseal-Web-Search: active` and `X-Wireseal-Web-Sources: <count>`. Fails closed with `HTTP 422 zdr_online_conflict` when `:zdr` is active unless explicitly overridden.',
     '- Session-Sticky Provider Affinity & Prompt Caching Analytics: Maintains a 10-minute isolate RAM affinity map keyed by `userId + (X-Wireseal-Session-Id || sha256(systemPrompt + firstUserTurn))` so multi-turn coding sessions stay pinned to a warm upstream provider when healthy. Forwards `cache_control` / `prompt_cache_key`, surfaces `X-Wireseal-Cache-Read-Tokens`, and aggregates prompt-cache savings in the 7d/30d Usage Dashboard.',
-    '- Strict Structured Output (`json_schema`) Routing & Auto-Repair: Routes `response_format.type === "json_schema"` preferentially to the 12 native `json_schema` providers (`X-Wireseal-Structured-Output: native`); for non-native providers or malformed outputs, strips markdown fences, fixes trailing commas, validates against JSON Schema, and performs up to 1 automatic repair pass (`validated` | `repaired`).',
+    '- Strict Structured Output (`json_schema`) Routing & Auto-Repair: Routes `response_format.type === "json_schema"` preferentially to native `json_schema` providers (`X-Wireseal-Structured-Output: native`); for non-native providers or malformed outputs, strips markdown fences, fixes trailing commas, validates against JSON Schema, and performs up to 1 automatic repair pass (`validated` | `repaired`).',
     '- Granular Request-Level `provider` Routing: Specify `provider: { order, ignore, only, sort: "latency" | "throughput" | "zdr", allow_fallbacks }` in the request JSON body (or via `X-Wireseal-Provider-Order`, `X-Wireseal-Provider-Ignore`, `X-Wireseal-Provider-Only`, `X-Wireseal-Sort`).',
     '- Scoped Virtual Keys (`POST/GET /api/keys`): Enforce per-key `expiresInDays` (`1..365` or never -> `401 api_key_expired`), custom `rateLimitMax` (`1..120` RPM), `scopePreset` (`all`, `zdr`, `fast`, `flagship`, `custom`), `allowedModels` allowlist (up to 50 canonical slugs -> `403 model_not_allowed_for_key`), and per-key auto-`:redact`, auto-`:compact`, and auto-`:cache` defaults.',
     '- Multi-Day (7d / 30d) Usage Analytics Dashboard (`/keys` Usage tab & `/api/keys/telemetry?days=7|30`): Durable Object SQLite multi-day rollups (35-day retention) providing daily time series, per-API-key usage, per-model latency & cache breakdown, window totals, and last 50 zero-PII request logs with 1-click receipt verification links.',
-    '- Never-Stop Mode (`wireseal/never-stop`, `:never-stop`, `X-Wireseal-Never-Stop`), Inline Chains & Saved Combos: Drop-in 8-model cross-provider flagship cascade or 4-model peer chain on HTTP 402/429, inline comma-separated chains, and up to ' +
+    '- Never-Stop Mode (`wireseal/never-stop`, `:never-stop`, `X-Wireseal-Never-Stop`), Inline Chains & Saved Combos: Drop-in cross-provider flagship cascade or peer chain on HTTP 402/429, inline comma-separated chains, and up to ' +
       `${MAX_USER_ROUTING_PRESETS} saved \`wireseal/combo/<slug>\` presets (${MAX_COMBO_STEPS} steps each), while bare pinned models enforce strict Zero-Silent-Fallback.`,
     '- Per-Response Ed25519 Receipts, C2SP Merkle Log & Anti-StealC Firewall: Canonical Ed25519 signature on every response (`X-Wireseal-Receipt-Persisted` reports D1 persistence: 1% default sample, 100% of incidents, or `X-Wireseal-Persist-Receipt: true`), RFC 6962 `tlog-tiles` Merkle compactor running every 15 minutes (up to 500 persisted receipts per batch), Anti-StealC tool-call schema validation, SSRF egress blocking, and fail-closed `:zdr`.',
     '',
     '## Official Zero-Dependency SDKs (Apache-2.0)',
-    '- TypeScript / JavaScript SDK (`@wireseal/sdk` v2): `npm install @wireseal/sdk` — zero runtime dependencies (Node >= 20, Cloudflare Workers, Vercel Edge, Deno, Bun, browsers). Exports `createWiresealClient`, `Wireseal`, `buildWiresealModelId`, `parseWiresealHeaders`, and typed methods across all 17 endpoints (`chat.completions`, `responses`, `messages`, `decisions`, `embeddings`, `images.generate`, `audio.speech`, `audio.transcriptions`, `rerank`, `ocr`, `threeD.generate`, `videos.generate`, `models.list`, `receipts.get`, `receipts.verify`, `status`, `observatory`, `incidents`, `account`).',
+    '- TypeScript / JavaScript SDK (`@wireseal/sdk` v2): `npm install @wireseal/sdk` — zero runtime dependencies (Node >= 20, Cloudflare Workers, Vercel Edge, Deno, Bun, browsers). Exports `createWiresealClient`, `Wireseal`, `buildWiresealModelId`, `parseWiresealHeaders`, and typed methods across the gateway endpoints (`chat.completions`, `responses`, `messages`, `decisions`, `embeddings`, `images.generate`, `audio.speech`, `audio.transcriptions`, `rerank`, `ocr`, `threeD.generate`, `videos.generate`, `models.list`, `receipts.get`, `receipts.verify`, `status`, `observatory`, `incidents`, `account`).',
     '- Native Vercel AI SDK Provider (`@wireseal/ai-sdk-provider` & `@wireseal/sdk/ai-sdk`): `npm install @wireseal/ai-sdk-provider` — `ProviderV2` / `LanguageModelV2` native provider (`createWiresealProvider`, `wireseal`) attaching isolated per-call Ed25519 receipt metadata to `providerMetadata.wireseal`.',
-    '- Python SDK (`wireseal` v2): `pip install wireseal` (Python 3.10+, zero mandatory dependencies, `py.typed`, sync `Wireseal` + async `AsyncWireseal`) — covers all 17 endpoints including `chat_completions`, `messages`, `responses`, `decisions`, `embeddings`, `images_generate`, `audio_speech`, `audio_transcriptions`, `rerank`, `ocr`, `generate_3d`, `generate_video`, `verify_receipt`, `observatory`, and optional `create_openai_client()`.',
+    '- Python SDK (`wireseal` v2): `pip install wireseal` (Python 3.10+, zero mandatory dependencies, `py.typed`, sync `Wireseal` + async `AsyncWireseal`) — covers the gateway endpoints including `chat_completions`, `messages`, `responses`, `decisions`, `embeddings`, `images_generate`, `audio_speech`, `audio_transcriptions`, `rerank`, `ocr`, `generate_3d`, `generate_video`, `verify_receipt`, `observatory`, and optional `create_openai_client()`.',
     '',
     '## Authentication & Wireseal Headers',
     '- OpenAI-compatible authentication: `Authorization: Bearer wsl_live_...`',
     '- Anthropic-compatible authentication: `x-api-key: wsl_live_...` and `anthropic-version: 2023-06-01`',
     '- Optional Request Headers:',
-    '  - `X-Wireseal-Never-Stop: true` — opt in to Never-Stop 4-model distinct-provider peer failover on HTTP 402/429 (also `:never-stop` or `wireseal/never-stop`)',
+    '  - `X-Wireseal-Never-Stop: true` — opt in to Never-Stop distinct-provider peer failover on HTTP 402/429 (also `:never-stop` or `wireseal/never-stop`)',
     '  - `X-Wireseal-Allow-Fallback: true|false` — opt in/out of cross-model or cross-provider failover',
     '  - `X-Wireseal-Zdr-Only: true` — fail closed (HTTP 422) if no Zero-Data-Retention route is available (also `:zdr`)',
     '  - `X-Wireseal-Redact: true` & `X-Wireseal-Redact-Mode: reversible|one-way` — reversible RAM-only secret & PII redaction shield (also `:redact`)',
@@ -215,13 +205,18 @@ export async function GET() {
     '- Auto-configure Claude Code, Cursor, Cline, OpenCode, or `.env` (Never-Stop `wireseal/never-stop` ON by default; pass `--no-never-stop` for strict pinning): `npx --package=wireseal-verify wireseal init --client claude-code`',
     '- Start local stdio MCP bridge for coding agents: `npx --package=wireseal-verify wireseal mcp`',
     `- Verify the C2SP Merkle transparency log & detect equivocation: \`npx wireseal-verify log-verify --api ${apiBase}\``,
-    `- Verify a signed Ed25519 receipt offline against published JWKS: \`npx wireseal-verify receipt <receipt_id> --api ${apiBase}\``,
-    `- Run a blind authenticity probe from your own IP: \`npx wireseal-verify probe prime-intellect/intellect-4:free --api ${apiBase}\``,
-    `- Run a blind A/B differential audit against a local official key (--byok stays local): \`npx wireseal-verify diff qwen/qwen3.8-27b --provider groq --byok "$GROQ_API_KEY" --api ${apiBase}\``,
+    `- Fetch and verify a signed Ed25519 receipt against published JWKS: \`npx wireseal-verify receipt "$RECEIPT_ID" --api ${apiBase}\``,
+    `- Run a blind authenticity probe from your own IP: \`npx wireseal-verify probe "$MODEL_ID" --api ${apiBase}\``,
+    `- Run a blind A/B differential audit against a local official key (--byok stays local): \`npx wireseal-verify diff "$MODEL_ID" --provider groq --byok "$GROQ_API_KEY" --api ${apiBase}\``,
     '',
     '## Key Facts',
+    `- [Account access](${appUrl}/keys) — ${ACCOUNT_HELP}`,
+    `- [Live catalog](${apiBase}/v1/models?include_media=true) — ${ROUTING_HELP}`,
+    `- [Routing errors](${appUrl}/openapi.json) — ${EXHAUSTION_HELP} Respect Retry-After.`,
+    `- [Setup and troubleshooting](${appUrl}/guides) — ${ALL_GUIDE_PAGES.length} guides. [Docs MCP](${apiBase}/docs/mcp) is read-only and requires no token.`,
+    `- [Agent card](${appUrl}/.well-known/agent-card.json) and [public skills](${appUrl}/.well-known/agent-skills/index.json). Install with \`npx skills add arshiaxbt/wireseal\`.`,
     `- Catalog Size: ${totalModels} verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} multimodal & decision models, including ${DECISION_MODELS.length} calibrated Decision models) across ${providerCount} zero-card providers.`,
-    '- Cost & Business Model: 100% truly $0.00 recurring free tiers only (zero finite starter-credit traps, zero credit card), as of Dec 2026 $0.00 with 0% BYOK markup (advance notice provided before any fee policy change), 100% Zero-Operator-AI-Spend — Wireseal does not sell tokens or pool operator-funded keys. Note: for Groq Free ZDR, verify data logging is disabled in Groq Data Controls (https://console.groq.com/settings/data-controls).',
+    '- Cost & Business Model: 100% truly $0.00 recurring free tiers only (zero finite starter-credit traps, zero credit card), with 0% BYOK markup (advance notice provided before any fee policy change), 100% Zero-Operator-AI-Spend — Wireseal does not sell tokens or pool operator-funded keys. Note: for Groq Free ZDR, verify data logging is disabled in Groq Data Controls (https://console.groq.com/settings/data-controls).',
     '- Open-Source Licensing: Hybrid Open-Core — AGPL-3.0-only for `apps/gateway`, `apps/verifier`, `apps/web`, and `packages/db` (commercial license & SLA via `support@wireseal.dev`); Apache-2.0 for `@wireseal/shared`, `@wireseal/sdk`, Python `wireseal`, and standalone `wireseal-verify` CLI.',
     '- Self-Hosting & Support: Prebuilt multi-arch OCI image (`ghcr.io/arshiaxbt/wireseal:latest`) with optional constant-time `WIRESEAL_SELFHOST_API_KEY` and IPv6 dual-stack (`HOST=::`), or Cloudflare Workers + Neon Postgres. Optional hosting support: `0xarshia.eth` (`https://wireseal.dev/pricing#support`).',
     '- Edge Runtime: Cloudflare Workers (Hono gateway, Durable Object quota & 30d analytics coordinator, Edge Cache API, D1 receipts, KV ciphertext cache, Next.js 16 OpenNext portal) + Neon Postgres Free ($0/mo up to ~48K req/day).',
@@ -245,6 +240,7 @@ export async function GET() {
     status: 200,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
       'X-Robots-Tag': 'noindex, follow',
     },

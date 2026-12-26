@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ACCOUNT_HELP, CATALOG, EXHAUSTION_HELP, GATEWAY_VERSION, ROUTING_HELP } from '@wireseal/shared/discovery';
 import {
   ALL_MODELS,
   MAX_COMBO_STEPS,
@@ -11,22 +12,23 @@ import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 const PROVIDER_COUNT = PROVIDER_LIST.length;
 
-const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.1.0)
+const PRICING_MARKDOWN = `# Pricing — Wireseal (v${GATEWAY_VERSION})
 
-> Last verified: 2026-12-26 · As of Dec 2026, Wireseal is $0.00/month with 0% BYOK markup and zero credit card required; advance notice provided before any fee policy change.
+> Wireseal is $0.00/month with 0% BYOK markup and zero credit card required; advance notice provided before any fee policy change.
 
 ## Hosted Public Gateway (https://wireseal.dev)
-- **Price:** $0.00 / month (As of Dec 2026; advance notice provided before any fee policy change)
-- **BYOK Markup:** 0% (Wireseal never charges a platform fee, token surcharge, or credit-card deposit as of Dec 2026)
+- **Price:** $0.00 / month (advance notice provided before any fee policy change)
+- **BYOK Markup:** 0% (Wireseal never charges a platform fee, token surcharge, or credit-card deposit)
 - **Credit Card Required:** No
 - **Model Catalog:** ${TOTAL_MODELS} verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision models, including ${DECISION_MODELS.length} calibrated Decision models)
 - **Upstream Providers:** ${PROVIDER_COUNT} strictly recurring $0.00 zero-card providers (zero finite starter-credit traps)
 - **Connect Modes:**
-  - 1-Click OAuth PKCE (OpenRouter, Kilo Gateway CIMD, BazaarLink, OrcaRouter, Cloudflare Workers AI, Kado)
+  - Upstream OAuth (${PROVIDER_LIST.filter((p) => p.oauthSupported).map((p) => p.name).join(', ')})
   - Zero-signup remote cloud pools (AI Horde, BlockRun, Kilo Gateway)
   - Encrypted AES-256-GCM BYOK vault (up to ${MAX_CREDENTIALS_PER_USER} credential slots per account)
   - Stateless per-request passthrough via \`X-Provider-Key\` header (zero storage)
-- **Scoped Virtual Keys:** Up to 10 active \`wsl_live_...\` keys per account (max 5 minted/hour), configurable expiry (\`1..365\` days or never), custom rate limits (\`1..120\` RPM + optional daily RPD/TPD budgets per key), pause/resume, in-place secret rotation, scope presets (\`all\`, \`zdr\`, \`fast\`, \`flagship\`, \`custom\`), and up to 50 allowed model IDs per key
+- **Scoped Virtual Keys:** ${ACCOUNT_HELP} Keys support configurable expiry (\`1..365\` days or never), custom rate limits (\`1..120\` RPM + optional daily RPD/TPD budgets per key), pause/resume, in-place secret rotation, scope presets (\`all\`, \`zdr\`, \`fast\`, \`flagship\`, \`custom\`), and up to 50 allowed model IDs per key
+- [Setup and troubleshooting](https://wireseal.dev/guides) includes ${CATALOG.guides} guides. ${ROUTING_HELP} ${EXHAUSTION_HELP}
 - **Custom Failover Combos:** Up to ${MAX_USER_ROUTING_PRESETS} saved \`wireseal/combo/<slug>\` chains (${MAX_COMBO_STEPS} steps each)
 - **Included Features ($0.00):**
   - OpenAI Chat Completions (\`/v1/chat/completions\`), Responses (\`/v1/responses\`), Anthropic Messages (\`/v1/messages\`), Calibrated Decisions (\`/v1/decisions\`), Multimodal routes, and Streamable HTTP MCP (\`/mcp\`)
@@ -45,7 +47,7 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.1.0)
 ## Comparison Summary
 | Capability | Wireseal | OpenRouter | LiteLLM |
 | :--- | :--- | :--- | :--- |
-| Platform / BYOK Markup | 0% (Dec 2026 policy; $0.00) | 5% BYOK fee above 1M req/mo (Dec 2026) | Self-hosted / paid enterprise |
+| Platform / BYOK Markup | 0% ($0.00) | 5% BYOK fee above 1M req/mo | Self-hosted / paid enterprise |
 | Live Web Search (\`:online\`) | $0.00 included | $4 per 1,000 search results | External tool setup |
 | Cryptographic Receipts | Ed25519 + C2SP Merkle log | None | None |
 | Credit Card Required | Never | For paid / high-tier usage | Depends on upstream |
@@ -67,6 +69,7 @@ export async function GET() {
   return new Response(PRICING_MARKDOWN, {
     status: 200,
     headers: {
+      'Access-Control-Allow-Origin': '*',
       'Content-Type': 'text/markdown; charset=utf-8',
       'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
       'X-Robots-Tag': 'noindex, follow',
@@ -78,6 +81,7 @@ export async function HEAD() {
   return new Response(null, {
     status: 200,
     headers: {
+      'Access-Control-Allow-Origin': '*',
       'Content-Type': 'text/markdown; charset=utf-8',
       'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
       'X-Robots-Tag': 'noindex, follow',

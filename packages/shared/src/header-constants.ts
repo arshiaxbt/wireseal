@@ -142,11 +142,13 @@ export type WiresealErrorLimitType =
   | 'credential_required'
   | 'model_offline';
 
-export type WiresealExhaustedProviderKind =
-  | 'rate_limited'
-  | 'quota_exhausted'
-  | 'timeout'
-  | 'upstream_error';
+export const EXHAUSTED_PROVIDER_KINDS = [
+  'rate_limited',
+  'quota_exhausted',
+  'timeout',
+  'upstream_error',
+] as const;
+export type WiresealExhaustedProviderKind = (typeof EXHAUSTED_PROVIDER_KINDS)[number];
 
 export interface WiresealExhaustedProviderInfo {
   readonly provider: UpstreamProviderId;

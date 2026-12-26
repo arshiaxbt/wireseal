@@ -6,6 +6,8 @@ import { NextRequest } from 'next/server';
 import {
   decryptSecret,
   encryptSecret,
+  AUTHENTICATED_MCP_TOOLS,
+  PUBLIC_MCP_TOOLS,
   UPSTREAM_PROVIDER_IDS,
   type WiresealReceipt,
 } from '@wireseal/shared';
@@ -829,11 +831,10 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
       expect(res.status).toBe(200);
       const text = await res.text();
       expect(text).toContain('version: "5.1.0"');
-      expect(text).toContain('wireseal_decide');
-      expect(text).toContain('wireseal_ocr');
-      expect(text).toContain('wireseal_embed');
-      expect(text).toContain('wireseal_image');
-      expect(text).toContain('@wireseal/sdk@2.0.0');
+      for (const name of [...PUBLIC_MCP_TOOLS, ...AUTHENTICATED_MCP_TOOLS]) {
+        expect(text).toContain('`' + name + '`');
+      }
+      expect(text).toContain("from '@wireseal/sdk'");
       expect(text).toContain('@wireseal/ai-sdk-provider');
       expect(text).toContain('@wireseal/cli');
       expect(text).toContain('X-Wireseal-Persist-Receipt: true');

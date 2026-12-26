@@ -32,6 +32,8 @@
     }
   },
   "skills": [
-    ".agents/skills/wireseal-gateway/SKILL.md"
+    "skills/wireseal-gateway/SKILL.md",
+    "skills/wireseal-verify/SKILL.md",
+    "skills/wireseal-mcp/SKILL.md"
   ]
 }

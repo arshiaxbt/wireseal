@@ -187,8 +187,8 @@ const SPECIAL_CONTENT_TYPES = {
   '/schemamap.xml': 'application/xml; charset=utf-8',
   '/openapi.json': 'application/json; charset=utf-8',
   '/server.json': 'application/json; charset=utf-8',
-  '/.well-known/ard.json': 'application/json; charset=utf-8',
-  '/.well-known/ai-catalog.json': 'application/json; charset=utf-8',
+  '/.well-known/ard.json': 'application/ai-catalog+json',
+  '/.well-known/ai-catalog.json': 'application/ai-catalog+json',
   '/.well-known/api-catalog':
     'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"',
   '/.well-known/mcp/server-card.json': 'application/mcp-server-card+json; charset=utf-8',

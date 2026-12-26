@@ -14,7 +14,7 @@ export async function GET() {
     '> Step-by-step zero-card free AI setup guides for coding IDEs, CLI agents, TypeScript & Python frameworks, fail-closed ZDR routing, and HTTP 429 quota rescue.',
     '',
     '## Index & Interactive Tools',
-    `- [All Developer Guides](${appUrl}/guides): Complete index of copy-paste IDE, SDK, and error-rescue guides.`,
+    `- [All Developer Guides](${appUrl}/guides): ${ALL_GUIDE_PAGES.length} copy-paste IDE, SDK, and error-rescue guides.`,
     `- [Interactive Connect Wizard](${appUrl}/connect): 1-command CLI setup and copy-paste client configs.`,
     `- [Root Wireseal AI Index](${appUrl}/llms.txt): Main site index and machine-readable specifications.`,
     '',

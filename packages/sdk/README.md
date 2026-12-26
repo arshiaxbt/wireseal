@@ -47,6 +47,8 @@ if (meta.receiptId) {
 }
 ```
 
+`meta.compatFallback` contains the trimmed `X-Wireseal-Compat-Fallback` header, such as `json_schema, tool_arguments`. It is `null` when the header is absent or blank. Streams and `WiresealError` expose the same field on `meta`.
+
 ## Endpoints
 
 - `client.chat.completions.create(params)` — OpenAI chat completions, sync & SSE (`POST /v1/chat/completions`)

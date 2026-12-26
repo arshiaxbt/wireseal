@@ -108,6 +108,7 @@ describe('parseWiresealHeaders', () => {
       'X-Wireseal-Web-Search': 'active',
       'X-Wireseal-Web-Sources': '3',
       'X-Wireseal-Structured-Output': 'native',
+      'X-Wireseal-Compat-Fallback': 'tool_arguments',
       'X-Wireseal-Failover-Count': '1',
       'X-Wireseal-Failover-Reason': 'upstream_429_rate_limited',
       'X-Wireseal-Attempted-Providers': 'groq, openrouter',
@@ -138,6 +139,7 @@ describe('parseWiresealHeaders', () => {
       webSourceUrls: [],
       webCitations: [],
       structuredOutput: 'native',
+      compatFallback: 'tool_arguments',
       requestedModel: 'openai/gpt-6.2-sol:zdr:redact:online:cache',
       upstreamRequestId: 'req_987',
       proofTier: 'T2-Proven',
@@ -154,6 +156,16 @@ describe('parseWiresealHeaders', () => {
       mappedFrom: 'wireseal/auto',
       redactMode: 'one-way',
     });
+  });
+
+  it('preserves multiple compatibility fallbacks and treats missing or blank values as null', () => {
+    const header = 'X-Wireseal-Compat-Fallback';
+    expect(WIRESEAL_SDK_HEADERS.COMPAT_FALLBACK).toBe(header);
+    expect(parseWiresealHeaders({
+      'x-WIRESEAL-compat-Fallback': '  json_schema, tool_arguments  ',
+    }).compatFallback).toBe('json_schema, tool_arguments');
+    expect(parseWiresealHeaders([[header, '  ']]).compatFallback).toBeNull();
+    expect(parseWiresealHeaders({}).compatFallback).toBeNull();
   });
 
   it('supports plain objects, CSV web sources, percentage ratios, and empty headers', () => {
@@ -281,6 +293,7 @@ describe('Wireseal client', () => {
             'Content-Type': 'application/json',
             'X-Wireseal-Receipt-Id': 'rcpt_sync123456789012',
             'X-Wireseal-Signature': 'sig_sync_abc',
+            'X-Wireseal-Compat-Fallback': 'json_schema',
             'X-Wireseal-Model-Served': 'openai/gpt-6.2-sol',
             'X-Wireseal-Upstream-Provider': 'groq',
             'X-Wireseal-Zdr-Enforced': 'true',
@@ -351,6 +364,7 @@ describe('Wireseal client', () => {
     expect(result.data.choices[0]?.message.content).toBe('Verified response');
     expect(result.meta.receiptId).toBe('rcpt_sync123456789012');
     expect(result.meta.signature).toBe('sig_sync_abc');
+    expect(result.meta.compatFallback).toBe('json_schema');
     expect(result.meta.servedProvider).toBe('groq');
     expect(result.meta.zdrEnforced).toBe(true);
     expect(result.meta.redactedCount).toBe(2);
@@ -368,6 +382,7 @@ describe('Wireseal client', () => {
     const mockFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
       createSseResponse(sseFragments, {
         'X-Wireseal-Receipt-Id': 'rcpt_stream1234567890',
+        'X-Wireseal-Compat-Fallback': 'tool_arguments',
         'X-Wireseal-Model-Served': 'deepseek/deepseek-v3',
         'X-Wireseal-Upstream-Provider': 'openrouter',
         'X-Wireseal-Never-Stop-Active': 'true',
@@ -397,6 +412,7 @@ describe('Wireseal client', () => {
     expect(chunks).toHaveLength(2);
     expect(text).toBe('Hello!');
     expect(stream.meta.signature).toBe('sig_stream_final');
+    expect(stream.meta.compatFallback).toBe('tool_arguments');
     expect(stream.receiptTrailer?.sig).toBe('sig_stream_final');
     expect(stream.meta.toolSafety).toBe('no-tools');
 
@@ -492,6 +508,7 @@ describe('Wireseal client', () => {
             'Content-Type': 'application/json',
             'Retry-After': '15',
             'X-Wireseal-Failover-Count': '2',
+            'X-Wireseal-Compat-Fallback': 'json_schema',
           },
         },
       ),
@@ -510,6 +527,7 @@ describe('Wireseal client', () => {
       type: 'rate_limit_error',
       retryAfterSeconds: 15,
       message: 'Rate limit exceeded',
+      meta: { compatFallback: 'json_schema' },
     });
 
     try {

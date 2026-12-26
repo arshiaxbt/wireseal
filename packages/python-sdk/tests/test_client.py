@@ -171,6 +171,7 @@ def _make_handler(state: _MockGatewayState) -> type[BaseHTTPRequestHandler]:
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Retry-After", "12")
                     self.send_header("X-Wireseal-Failover-Count", "3")
+                    self.send_header("X-Wireseal-Compat-Fallback", "json_schema")
                     self.send_header("Content-Length", str(len(err_body)))
                     self.end_headers()
                     self.wfile.write(err_body)
@@ -207,6 +208,7 @@ def _make_handler(state: _MockGatewayState) -> type[BaseHTTPRequestHandler]:
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                     self.send_header("X-Wireseal-Receipt-Id", "rcpt_pystream12345678")
+                    self.send_header("X-Wireseal-Compat-Fallback", "tool_arguments")
                     self.send_header("X-Wireseal-Model-Served", "openai/gpt-6.2-sol")
                     self.send_header("X-Wireseal-Upstream-Provider", "openrouter")
                     self.send_header("X-Wireseal-Never-Stop-Active", "true")
@@ -232,6 +234,7 @@ def _make_handler(state: _MockGatewayState) -> type[BaseHTTPRequestHandler]:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("X-Wireseal-Receipt-Id", "rcpt_pysync1234567890")
                 self.send_header("X-Wireseal-Signature", "sig_py_sync")
+                self.send_header("X-Wireseal-Compat-Fallback", "json_schema")
                 self.send_header("X-Wireseal-Model-Served", "openai/gpt-6.2-sol")
                 self.send_header("X-Wireseal-Upstream-Provider", "groq")
                 self.send_header("X-Wireseal-Zdr-Enforced", "true")
@@ -418,6 +421,14 @@ class TestBuildModelId(unittest.TestCase):
 
 
 class TestParseWiresealHeaders(unittest.TestCase):
+    def test_optional_compat_fallback(self) -> None:
+        header = "X-Wireseal-Compat-Fallback"
+        self.assertEqual(wireseal.WIRESEAL_HEADERS["COMPAT_FALLBACK"], header)
+        meta = parse_wireseal_headers({"x-WIRESEAL-compat-Fallback": "  json_schema, tool_arguments  "})
+        self.assertEqual(meta.compat_fallback, "json_schema, tool_arguments")
+        self.assertIsNone(parse_wireseal_headers([(header, "  ")]).compat_fallback)
+        self.assertIsNone(parse_wireseal_headers({}).compat_fallback)
+
     def test_parses_all_fields_case_insensitively(self) -> None:
         meta = parse_wireseal_headers(
             {
@@ -643,6 +654,7 @@ class TestWiresealClientHttp(unittest.TestCase):
 
         self.assertEqual(res.meta.receipt_id, "rcpt_pysync1234567890")
         self.assertEqual(res.meta.signature, "sig_py_sync")
+        self.assertEqual(res.meta.compat_fallback, "json_schema")
         self.assertEqual(res.meta.served_provider, "groq")
         self.assertTrue(res.meta.zdr_enforced)
         self.assertEqual(res.meta.cache_status, "HIT")
@@ -675,6 +687,7 @@ class TestWiresealClientHttp(unittest.TestCase):
         self.assertEqual(len(chunks), 2)
         self.assertEqual(text, "Wireseal")
         self.assertEqual(stream.meta.signature, "sig_py_stream_final")
+        self.assertEqual(stream.meta.compat_fallback, "tool_arguments")
         self.assertEqual(stream.meta.tool_safety, "schema-valid")
         self.assertIsNotNone(stream.receipt_trailer)
 
@@ -713,6 +726,7 @@ class TestWiresealClientHttp(unittest.TestCase):
         self.assertEqual(err.error_type, "rate_limit_error")
         self.assertEqual(err.retry_after, 12.0)
         self.assertEqual(err.meta.failover_count, 3)
+        self.assertEqual(err.meta.compat_fallback, "json_schema")
 
 
 class TestCreateOpenAIClient(unittest.TestCase):
@@ -953,6 +967,7 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
                 )
                 assert isinstance(chat, WiresealResponse)
                 self.assertEqual(chat.meta.receipt_id, "rcpt_pysync1234567890")
+                self.assertEqual(chat.meta.compat_fallback, "json_schema")
 
                 stream = await client.chat_completions(
                     model="openai/gpt-6.2-sol",
@@ -964,6 +979,7 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
                 chunks = [chunk async for chunk in stream]
                 self.assertEqual(len(chunks), 2)
                 self.assertEqual(stream.meta.signature, "sig_py_stream_final")
+                self.assertEqual(stream.meta.compat_fallback, "tool_arguments")
 
                 obs, tel, ver = await asyncio.gather(
                     client.observatory(),

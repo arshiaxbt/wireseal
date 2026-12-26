@@ -84,6 +84,7 @@ export const WIRESEAL_SDK_HEADERS = {
   WEB_SOURCES: 'X-Wireseal-Web-Sources',
   WEB_CITATIONS: 'X-Wireseal-Web-Citations',
   STRUCTURED_OUTPUT: 'X-Wireseal-Structured-Output',
+  COMPAT_FALLBACK: 'X-Wireseal-Compat-Fallback',
   RECEIPT_PERSISTED: 'X-Wireseal-Receipt-Persisted',
   PROVIDER_ORDER: 'X-Wireseal-Provider-Order',
   PROVIDER_IGNORE: 'X-Wireseal-Provider-Ignore',
@@ -148,6 +149,8 @@ export interface WiresealResponseMeta {
   readonly webSourceUrls: readonly string[];
   readonly webCitations: readonly WiresealWebCitation[];
   readonly structuredOutput: string | null;
+  /** Comma-separated compatibility fallbacks reported by the gateway. */
+  readonly compatFallback?: string | null;
   readonly requestedModel: string | null;
   readonly upstreamRequestId: string | null;
   readonly proofTier: string | null;
@@ -1235,6 +1238,7 @@ export function parseWiresealHeaders(headers: WiresealHeadersLike): WiresealResp
     webSourceUrls,
     webCitations,
     structuredOutput: getHeader(map, WIRESEAL_SDK_HEADERS.STRUCTURED_OUTPUT),
+    compatFallback: getHeader(map, WIRESEAL_SDK_HEADERS.COMPAT_FALLBACK),
     requestedModel: getHeader(map, WIRESEAL_SDK_HEADERS.MODEL_REQUESTED),
     upstreamRequestId: rawUpstreamReqId && rawUpstreamReqId !== 'none' ? rawUpstreamReqId : null,
     proofTier: getHeader(map, WIRESEAL_SDK_HEADERS.PROOF_TIER),

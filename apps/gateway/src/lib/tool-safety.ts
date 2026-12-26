@@ -710,6 +710,12 @@ export function createSafeEgressOpenAiSseStream(options: {
     fnArgsDelta: unknown,
     controller: ReadableStreamDefaultController<Uint8Array>,
   ): { readonly ok: boolean; readonly stripDuplicateName: boolean } {
+    if (
+      (fnNameDelta != null && typeof fnNameDelta !== 'string') ||
+      (fnArgsDelta != null && typeof fnArgsDelta !== 'string')
+    ) {
+      return { ok: blockNow(controller, ['malformed_tool_frame']), stripDuplicateName: false };
+    }
     let acc = toolAccumulators.get(accKey);
     if (!acc) {
       acc = { choiceIdx, name: '', arguments: '', nameComplete: false };
@@ -838,8 +844,8 @@ export function createSafeEgressOpenAiSseStream(options: {
         const now = options.errorContext.nowMs ? options.errorContext.nowMs() : Date.now();
         const retryAfterSec = is402 ? 900 : 45;
         errObj.wireseal = {
-          code: is402 ? 'upstream_balance_exhausted' : 'upstream_rate_limited',
-          limitType: is402 ? 'balance_exhausted' : 'rpm',
+          code: is402 ? 'upstream_balance_exhausted' : is429 ? 'upstream_rate_limited' : 'model_offline',
+          limitType: is402 ? 'balance_exhausted' : is429 ? 'rpm' : 'model_offline',
           ...(options.errorContext.requiredProviders
             ? { requiredProviders: options.errorContext.requiredProviders }
             : {}),
@@ -867,9 +873,24 @@ export function createSafeEgressOpenAiSseStream(options: {
         const choiceIdx = typeof choice.index === 'number' ? choice.index : arrIdx;
 
         const toolCalls = choice.delta?.tool_calls;
-        if (Array.isArray(toolCalls) && toolCalls.length > 0) {
+        const legacyFnCall = choice.delta?.function_call;
+        // JSON.parse does not enforce the delta types. Never pass malformed
+        // containers to the client as an uninspected no-tools frame.
+        if (
+          (toolCalls != null && !Array.isArray(toolCalls)) ||
+          (legacyFnCall != null && !isPlainJsonObject(legacyFnCall))
+        ) {
+          return { ok: blockNow(controller, ['malformed_tool_frame']), frameMutated };
+        }
+        if (toolCalls) {
           for (const tc of toolCalls) {
             const toolIdx = tc?.index ?? 0;
+            if (
+              !isPlainJsonObject(tc) || !Number.isSafeInteger(toolIdx) || toolIdx < 0 ||
+              (tc.function != null && !isPlainJsonObject(tc.function))
+            ) {
+              return { ok: blockNow(controller, ['malformed_tool_frame']), frameMutated };
+            }
             const res = applyToolDelta(
               `${choiceIdx}:tc:${toolIdx}`,
               choiceIdx,
@@ -885,8 +906,7 @@ export function createSafeEgressOpenAiSseStream(options: {
           }
         }
 
-        const legacyFnCall = choice.delta?.function_call;
-        if (legacyFnCall && typeof legacyFnCall === 'object') {
+        if (legacyFnCall) {
           const res = applyToolDelta(
             `${choiceIdx}:fc`,
             choiceIdx,
@@ -1147,7 +1167,7 @@ export function createSafeEgressOpenAiSseStream(options: {
                 code: 'upstream_stream_error',
                 message: errMsg,
                 wireseal: {
-                  code: 'upstream_rate_limited',
+                  code: 'model_offline',
                   limitType: 'cooldown',
                   ...(options.errorContext.requiredProviders
                     ? { requiredProviders: options.errorContext.requiredProviders }

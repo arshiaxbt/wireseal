@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { sha256Hex } from '@wireseal/shared';
+import { describe, expect, it } from 'vitest';
+import { createReceiptHashingStream } from '../lib/receipt-stream.js';
+import { createSafeEgressOpenAiSseStream } from '../lib/tool-safety.js';
+import { peekFirstSseEvent } from '../lib/upstreams/openai-compat.js';
+import { seededInt } from './seeded.js';
+
+const encoder = new TextEncoder();
+const seeds = [0, ...Array.from({ length: 8 }, (_, i) => 0x5eed + i)];
+const data = (body: unknown) => `data: ${JSON.stringify(body)}\n\n`;
+const done = 'data: [DONE]\n\n';
+const welcome = ': ping\n\n' + data({ model: 'test', choices: [{ delta: { content: 'café 東京 🪼' } }] });
+const delta = (value: unknown) => data({ choices: [{ index: 0, delta: value }] });
+const tool = (name?: string, args?: string, index = 0) =>
+  delta({ tool_calls: [{ index, function: { name, arguments: args } }] });
+const legacy = (name: string, args = '') => delta({ function_call: { name, arguments: args } });
+
+// Encode once, then split raw bytes (including inside UTF-8 code points and CRLF).
+// -1 is the unsplit control, 0 feeds one byte per pull. No timers or real upstream.
+function chunks(input: string | Uint8Array, seed: number, interrupt = false) {
+  const bytes = typeof input === 'string' ? encoder.encode(input) : input;
+  const pick = seededInt(seed);
+  let offset = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= bytes.length) {
+        if (interrupt) controller.error(new Error('interrupted'));
+        else controller.close();
+        return;
+      }
+      const size = seed < 0 ? bytes.length : seed === 0 ? 1 : 1 + pick(37);
+      controller.enqueue(bytes.subarray(offset, offset + size));
+      offset += size;
+    },
+  }, { highWaterMark: 0 });
+}
+
+const peek = (stream: ReadableStream<Uint8Array>) =>
+  peekFirstSseEvent({ stream, provider: 'groq', scrubSecrets: text => text });
+
+async function read(input: string | Uint8Array, seed: number, interrupt = false) {
+  const source = await peek(chunks(input, seed, interrupt));
+  const guard = createSafeEgressOpenAiSseStream({
+    source, receiptId: 'fixture', upstreamModelRequested: 'test', canonicalModelId: 'test',
+    declaredTools: new Set(['lookup']),
+    declaredToolSchemas: new Map([['lookup', {
+      type: 'object', required: ['city'], properties: { city: { type: 'string' } },
+    }]]),
+    errorContext: { provider: 'groq', nowMs: () => 1000 },
+  });
+  const [text, report] = await Promise.all([new Response(guard.readable).text(), guard.reportPromise]);
+  expect(source.locked).toBe(false);
+  return { text, report };
+}
+
+async function invariant(input: string | Uint8Array, interrupt = false) {
+  const control = await read(input, -1, interrupt);
+  for (const seed of seeds) {
+    expect(await read(input, seed, interrupt), `chunk seed ${seed}`).toEqual(control);
+  }
+  return control;
+}
+
+describe('SSE replay and tool safety independent of byte chunking', () => {
+  it('replays exact UTF-8 bytes and preserves usage and receipt digests across CRLF splits', async () => {
+    const input = (welcome + data({ usage: { prompt_tokens: 7, completion_tokens: 3 } }) + done)
+      .replaceAll('\n', '\r\n');
+    const bytes = encoder.encode(input);
+    const digest = await sha256Hex(bytes);
+    for (const seed of seeds) {
+      const source = await peek(chunks(bytes, seed));
+      const { readable, telemetryPromise } = createReceiptHashingStream({ source, startedAtMs: 1, now: () => 2 });
+      expect(await new Response(readable).text()).toBe(input);
+      expect(await telemetryPromise).toMatchObject({
+        responseSha256: digest, bytesStreamed: bytes.length, promptTokens: 7, completionTokens: 3,
+      });
+    }
+  });
+
+  it('preserves parallel tool arguments, deduplicates repeated names and stops at DONE', async () => {
+    const first = tool('loo') + tool('lookup', '{"city":"京', 1) + tool('kup', '{"city":"Zü');
+    const last = tool(undefined, '都"}', 1);
+    const input = welcome + first + last + tool('lookup', 'rich"}') + done + delta({ content: 'late' });
+    const { text, report } = await invariant(input.replaceAll('\n', '\r\n'));
+    expect(text).toBe(welcome + first + last + tool(undefined, 'rich"}') + done);
+    expect(report).toMatchObject({ toolCallSafety: 'schema-valid', upstreamModelReturned: 'test' });
+    const legacyCall = legacy('look') + legacy('up', '{"city":"🌧"}');
+    expect((await invariant(welcome + legacyCall + done)).report.toolCallSafety).toBe('schema-valid');
+  });
+
+  it.each([
+    ['undeclared suffix', tool('loo') + tool('se', '{}')],
+    ['legacy call', legacy('other', '{}')],
+    ['prefix at DONE', tool('look')],
+    ['prefix at EOF', tool('look').trimEnd()],
+    ['hidden key', tool('other', '{}').replace('tool_calls', 'tool_\\u0063alls')],
+    ['second choice', data({ choices: [{ delta: {} }, { delta: { function_call: { name: 'other' } } }] })],
+    ['truncated JSON', 'data: {"choices":[{"delta":{"tool_calls":\n\n'],
+    ['multi-data block', 'data: {"choices":[]}\n' + tool('other', '{}')],
+    ['wrong container', delta({ tool_calls: { function: { name: 'other' } } })],
+    ['wrong legacy type', delta({ function_call: 'other' })],
+    ['negative index', tool('lookup', '{}', -1)],
+    ['malformed call entry', tool('lookup') + delta({ tool_calls: ['other'] })],
+    ['invalid arguments delta', delta({ function_call: { name: 'lookup', arguments: [] } })],
+  ])('discards unconfirmed frames for %s', async (kind, body) => {
+    const input = welcome + body + (kind === 'prefix at EOF' ? '' : done);
+    const { text, report } = await invariant(input);
+    expect(report.toolCallSafety).toBe('blocked-undeclared');
+    expect(report.blockedToolNames.length).toBeGreaterThan(0);
+    expect(text).toContain('upstream_forged_tool_call_blocked');
+    expect(text).not.toMatch(/"tool_calls"|"function_call"|tool_\\u/);
+    expect(text.split('[DONE]')).toHaveLength(2);
+  });
+
+  it('flags invalid JSON and schema violations on declared calls', async () => {
+    for (const args of ['{"city":', '[]', '{}', '{"city":1}']) {
+      const { report } = await invariant(welcome + tool('lookup', args) + done);
+      expect(report).toMatchObject({ toolCallSafety: 'malformed-json', malformedToolNames: ['lookup'] });
+    }
+  });
+
+  it('survives malformed ordinary data, truncated UTF-8 and unterminated final frames', async () => {
+    const prefix = welcome + delta({ tool_calls: null, function_call: null });
+    const broken = Uint8Array.from([...encoder.encode(prefix + 'data: {oops\n\ndata: '), 0xf0, 0x9f]);
+    const { text, report } = await invariant(broken);
+    expect(text).toBe(prefix + 'data: {oops\n\ndata: �\n\n');
+    expect(report.toolCallSafety).toBe('no-tools');
+  });
+
+  it('keeps pulling after empty transport chunks following the peek', async () => {
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const part of [welcome, '', '', done]) controller.enqueue(encoder.encode(part));
+        controller.close();
+      },
+    });
+    expect(await new Response(await peek(source)).text()).toBe(welcome + done);
+    expect(source.locked).toBe(false);
+  });
+
+  it('classifies errors after the first frame and settles on an interrupted provider read', async () => {
+    for (const status of [402, 429, 503]) {
+      const error = data({ error: { code: status, message: '失敗' } });
+      const { text, report } = await invariant(welcome + 'event: error\n' + error + done);
+      expect(report).toMatchObject({ midStreamErrorStatus: status, midStreamErrorMessage: '失敗' });
+      const code = status === 402 ? 'upstream_balance_exhausted' : status === 429 ? 'upstream_rate_limited' : 'model_offline';
+      expect(text).toContain(`"wireseal":{"code":"${code}"`);
+      expect(text.endsWith(done)).toBe(true);
+    }
+    const { text, report } = await invariant(welcome, true);
+    expect(report).toMatchObject({ midStreamErrorStatus: 502, midStreamErrorCode: 'upstream_stream_error' });
+    expect(text).not.toContain('upstream_rate_limited');
+    expect(text.endsWith(done)).toBe(true);
+  });
+
+  it('fails over on empty or first-frame errors after keepalives', async () => {
+    for (const seed of seeds) {
+      for (const [body, status] of [
+        ['', 502], [done, 502], ['event: error\ndata: broken\n\n', 502],
+        [data({ error: { code: 429 } }), 429], [data({ error: { status: 402 } }).trimEnd(), 402],
+      ] as const) {
+        const source = chunks(': hello\r\n\r\n' + body, seed);
+        await expect(peek(source)).rejects.toMatchObject({ status });
+        expect(source.locked).toBe(false);
+      }
+    }
+  });
+});

@@ -346,6 +346,16 @@ export interface SignedMerkleCheckpoint {
   readonly note: string;
 }
 
+// Signed notes use canonical, padded RFC 4648 base64. The general-purpose decoder
+// also accepts whitespace and missing padding, which are invalid in a checkpoint.
+function decodeCheckpointBase64(text: string): Uint8Array<ArrayBuffer> {
+  const decoded = base64ToBytes(text);
+  if (bytesToBase64(decoded) !== text) throw new Error('Non-canonical checkpoint base64');
+  return decoded;
+}
+
+const INVALID_NOTE_CONTROL = /[\x00-\x09\x0b-\x1f]/;
+
 /**
  * Formats a C2SP tlog-checkpoint body:
  * <origin>\n
@@ -355,7 +365,7 @@ export interface SignedMerkleCheckpoint {
  */
 export function formatCheckpoint(input: MerkleCheckpointInput): string {
   const origin = input.origin.trim();
-  if (!origin || origin.includes('\n') || origin.includes('\r')) {
+  if (!origin || origin.includes('\n') || INVALID_NOTE_CONTROL.test(origin)) {
     throw new Error('Checkpoint origin must be a single non-empty line');
   }
   if (!Number.isSafeInteger(input.treeSize) || input.treeSize < 0) {
@@ -364,7 +374,7 @@ export function formatCheckpoint(input: MerkleCheckpointInput): string {
 
   const rootHashBase64 =
     typeof input.rootHash === 'string' ? input.rootHash : bytesToBase64(input.rootHash);
-  const decoded = base64ToBytes(rootHashBase64);
+  const decoded = decodeCheckpointBase64(rootHashBase64);
   if (decoded.byteLength !== MERKLE_HASH_BYTES) {
     throw new Error('Checkpoint rootHash must decode to 32 bytes');
   }
@@ -372,7 +382,7 @@ export function formatCheckpoint(input: MerkleCheckpointInput): string {
   const lines = [origin, String(input.treeSize), rootHashBase64];
   if (input.extensions) {
     for (const ext of input.extensions) {
-      if (!ext || ext.includes('\n') || ext.includes('\r')) {
+      if (!ext || ext.includes('\n') || INVALID_NOTE_CONTROL.test(ext)) {
         throw new Error('Checkpoint extension lines must be non-empty single lines');
       }
       lines.push(ext);
@@ -440,7 +450,7 @@ export async function signCheckpoint(
   publicKey?: CheckpointVerifyKey,
 ): Promise<SignedMerkleCheckpoint> {
   const cleanKeyName = keyName.trim();
-  if (!cleanKeyName || /\s/.test(cleanKeyName)) {
+  if (!cleanKeyName || /\s/.test(cleanKeyName) || INVALID_NOTE_CONTROL.test(cleanKeyName)) {
     throw new Error('Checkpoint keyName must be non-empty and contain no whitespace');
   }
 
@@ -615,12 +625,12 @@ export async function verifyCheckpoint(
   try {
     const noteText = typeof signed === 'string' ? signed : signed.note;
     const sepIndex = noteText.indexOf('\n\n');
-    if (sepIndex === -1) {
+    if (sepIndex === -1 || !noteText.endsWith('\n') || INVALID_NOTE_CONTROL.test(noteText)) {
       return { valid: false };
     }
 
     const body = noteText.slice(0, sepIndex + 1);
-    const sigSection = noteText.slice(sepIndex + 2);
+    const sigSection = noteText.slice(sepIndex + 2, -1);
     const bodyLines = body.slice(0, -1).split('\n');
     if (bodyLines.length < 3) {
       return { valid: false };
@@ -630,7 +640,7 @@ export async function verifyCheckpoint(
     const treeSizeText = bodyLines[1]!;
     const rootHashBase64 = bodyLines[2]!;
 
-    if (expectedOrigin !== undefined && origin !== expectedOrigin) {
+    if (!origin.trim() || (expectedOrigin !== undefined && origin !== expectedOrigin)) {
       return { valid: false };
     }
     if (!/^(0|[1-9][0-9]*)$/.test(treeSizeText)) {
@@ -640,38 +650,39 @@ export async function verifyCheckpoint(
     if (!Number.isSafeInteger(treeSize)) {
       return { valid: false };
     }
-
-    const rootHash = base64ToBytes(rootHashBase64);
-    if (rootHash.byteLength !== MERKLE_HASH_BYTES) {
+    // Callers receiving the structured form may consume its fields directly.
+    // They must describe the same checkpoint as the signed text.
+    if (typeof signed !== 'string' && (
+      signed.body !== body || signed.origin !== origin ||
+      signed.treeSize !== treeSize || signed.rootHashBase64 !== rootHashBase64
+    )) {
       return { valid: false };
     }
 
-    const sigLines = sigSection
-      .split('\n')
-      .filter((line) => line.length > 0);
-    if (sigLines.length === 0) {
+    const rootHash = decodeCheckpointBase64(rootHashBase64);
+    if (
+      rootHash.byteLength !== MERKLE_HASH_BYTES ||
+      (treeSize === 0 && !constantTimeEqual(rootHash, await computeMerkleRoot([])))
+    ) {
       return { valid: false };
     }
 
+    // Validate the entire signature section, including lines after a trusted
+    // signature. Well-formed signatures by unknown witnesses are allowed.
     const bodyBytes = utf8ToBytes(body);
-    for (const line of sigLines) {
-      if (!line.startsWith('— ')) {
-        continue;
-      }
-      const rest = line.slice(2);
-      const spaceIdx = rest.indexOf(' ');
-      if (spaceIdx <= 0) {
-        continue;
-      }
-      const keyName = rest.slice(0, spaceIdx);
-      const encodedSig = rest.slice(spaceIdx + 1);
-      const payloadBytes = base64ToBytes(encodedSig);
-      if (payloadBytes.byteLength !== 68) {
-        continue;
-      }
-
+    const rawPubForId = await resolveRawPublicKeyForKeyId(publicKey);
+    const seen = new Set<string>();
+    let verifiedKeyName: string | undefined;
+    for (const line of sigSection.split('\n')) {
+      const match = /^— (\S+) (\S+)$/.exec(line);
+      if (!match) return { valid: false };
+      const keyName = match[1]!;
+      const payloadBytes = decodeCheckpointBase64(match[2]!);
+      if (payloadBytes.length <= 4) return { valid: false };
       const keyIdPrefix = payloadBytes.subarray(0, 4);
-      const rawPubForId = await resolveRawPublicKeyForKeyId(publicKey);
+      const signer = `${keyName} ${bytesToBase64(keyIdPrefix)}`;
+      if (seen.has(signer)) return { valid: false };
+      seen.add(signer);
       const c2spMatch = rawPubForId
         ? constantTimeEqual(keyIdPrefix, await computeC2spEd25519KeyId(keyName, rawPubForId))
         : false;
@@ -682,20 +693,17 @@ export async function verifyCheckpoint(
         continue;
       }
 
+      if (payloadBytes.byteLength !== 68) return { valid: false };
       const rawSig = toArrayBufferBytes(payloadBytes.subarray(4));
-      const ok = await verifyEd25519CheckpointSignature(publicKey, rawSig, bodyBytes);
-      if (ok) {
-        return {
-          valid: true,
-          origin,
-          treeSize,
-          rootHash,
-          keyName,
-        };
+      if (!(await verifyEd25519CheckpointSignature(publicKey, rawSig, bodyBytes))) return { valid: false };
+      if (typeof signed === 'string' || (signed.keyName === keyName && signed.signatureBase64 === match[2])) {
+        verifiedKeyName ??= keyName;
       }
     }
 
-    return { valid: false };
+    return verifiedKeyName
+      ? { valid: true, origin, treeSize, rootHash, keyName: verifiedKeyName }
+      : { valid: false };
   } catch {
     return { valid: false };
   }
@@ -730,7 +738,7 @@ export function tilePathFor(
   if (level !== 'data' && (!Number.isInteger(level) || level < 0 || level > 63)) {
     throw new RangeError(`Invalid C2SP tile level: ${String(level)}`);
   }
-  if (!Number.isInteger(index) || index < 0) {
+  if (!Number.isSafeInteger(index) || index < 0) {
     throw new RangeError(`Invalid C2SP tile index: ${index}`);
   }
   if (

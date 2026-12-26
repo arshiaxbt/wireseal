@@ -18,7 +18,17 @@ function largestPowerOfTwoLessThan(n: number): number {
 }
 
 function isPowerOfTwo(n: number): boolean {
-  return n > 0 && (n & (n - 1)) === 0;
+  const value = BigInt(n);
+  return value > 0n && (value & (value - 1n)) === 0n;
+}
+
+function assertTreeRange(start: number, end: number, treeSize: number): void {
+  if (
+    !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || !Number.isSafeInteger(treeSize) ||
+    start < 0 || start > end || end > treeSize
+  ) {
+    throw new RangeError(`Invalid subtree [${start}, ${end}) for tree size ${treeSize}`);
+  }
 }
 
 function log2PowerOfTwo(n: number): number {
@@ -62,11 +72,14 @@ export class TileFetcher {
     index: number,
     treeSize: number,
   ): Promise<Uint8Array<ArrayBuffer>[]> {
+    if (!Number.isSafeInteger(treeSize) || treeSize <= 0) {
+      throw new RangeError(`Invalid tile tree size ${treeSize}`);
+    }
     const levelSpan = Math.pow(TILE_WIDTH, level);
     const totalNodesAtLevel = Math.floor(treeSize / levelSpan);
     const remaining = totalNodesAtLevel - index * TILE_WIDTH;
     if (remaining <= 0) {
-      throw new Error(
+      throw new RangeError(
         `Tile (${level}, ${index}) is out of range for treeSize ${treeSize}`,
       );
     }
@@ -132,6 +145,7 @@ export class TileFetcher {
     end: number,
     treeSize: number,
   ): Promise<Uint8Array<ArrayBuffer>> {
+    assertTreeRange(start, end, treeSize);
     const length = end - start;
     if (length === 0) {
       return computeMerkleRoot([]);
@@ -195,6 +209,7 @@ export class TileFetcher {
     firstTreeSize: number,
     secondTreeSize: number,
   ): Promise<Uint8Array<ArrayBuffer>[]> {
+    assertTreeRange(0, firstTreeSize, secondTreeSize);
     if (firstTreeSize === 0 || firstTreeSize === secondTreeSize) {
       return [];
     }

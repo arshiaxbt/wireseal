@@ -413,6 +413,7 @@ export const ZH_KEYS_UI: KeysUiStrings = {
     session_failed: '无法启动会话，请重试。',
     state_mismatch: 'OAuth 校验已过期，请重新连接。',
     vault_unavailable: '保险库不可用：缺少 WIRESEAL_BYOK_MASTER_KEY。',
+    credential_limit_reached: '已达到凭据数量上限。请删除闲置的密钥后重试。',
     account_already_linked: '该供应商账号已绑定至其他 Wireseal 账号。',
     missing_code: '缺少授权码，请重试。',
     exchange_failed: 'OAuth 令牌交换失败，请重试。',

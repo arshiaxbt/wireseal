@@ -10,10 +10,9 @@ import {
   utf8ToBytes,
   type EncryptedEnvelope,
 } from '@wireseal/shared';
-import { apikey, createNeonHttpDb, serializeApiKeyMetadata } from '@wireseal/db';
-import { and, eq, isNull } from 'drizzle-orm';
+import { createNeonHttpDb, serializeApiKeyMetadata } from '@wireseal/db';
 import {
-  checkApiKeyMintQuotaInNeon,
+  mintApiKeyInNeon,
   checkDemoKeyMintQuota,
   recordDemoKeyMint,
 } from './api-key-limits';
@@ -1503,7 +1502,16 @@ async function mintScopedMcpApiKey(input: MintMcpApiKeyInput): Promise<MintMcpAp
     }
 
     const db = createNeonHttpDb(databaseUrl);
-    const quotaCheck = await checkApiKeyMintQuotaInNeon(db, input.userId, now);
+    const quotaCheck = await mintApiKeyInNeon(db, {
+      id: keyId,
+      name: keyName,
+      start: visibleStart,
+      key: keyHash,
+      userId: input.userId,
+      rateLimitMax: 120,
+      metadata: serializedMetadata,
+      expiresAt: null,
+    });
     if (!quotaCheck.ok) {
       return {
         ok: false,
@@ -1515,23 +1523,6 @@ async function mintScopedMcpApiKey(input: MintMcpApiKeyInput): Promise<MintMcpAp
           : {}),
       };
     }
-
-    await db.insert(apikey).values({
-      id: keyId,
-      name: keyName,
-      start: visibleStart,
-      prefix: 'wsl_live_',
-      key: keyHash,
-      userId: input.userId,
-      enabled: true,
-      rateLimitEnabled: true,
-      rateLimitTimeWindow: 60_000,
-      rateLimitMax: 120,
-      requestCount: 0,
-      metadata: serializedMetadata,
-      createdAt: now,
-      updatedAt: now,
-    });
 
     // Immediately warm Gateway KV cache so first MCP tool call authenticates with 0ms DB cold start
     if (input.kv) {

@@ -2,7 +2,9 @@
 import { NextResponse } from 'next/server';
 import { createNeonHttpDb, user, verification } from '@wireseal/db';
 import { sha256Hex } from '@wireseal/shared';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import { mutateForUser } from '@/lib/user-mutation';
+import { pendingEmailLinks } from '@/lib/link-email';
 import { getAuth, resolveBaseUrl } from '@/lib/auth';
 import { readRuntimeEnvVar } from '@/lib/credentials-store';
 
@@ -155,50 +157,50 @@ async function handleGet(request: Request) {
     return redirect303(`${baseUrl}/keys?link_error=invalid_or_expired`);
   }
 
-  // ATOMIC SINGLE-USE: delete token row BEFORE updating user so concurrent replays cannot both win.
-  const deletedRows = await db
-    .delete(verification)
-    .where(eq(verification.id, row.id))
-    .returning({ id: verification.id });
-  if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+  const payload = JSON.parse(row.value) as {
+    userId?: unknown;
+    email?: unknown;
+    originalEmail?: unknown;
+  };
+  const { userId, email, originalEmail } = payload;
+  if (
+    typeof userId !== 'string' || !userId ||
+    typeof email !== 'string' || !email ||
+    typeof originalEmail !== 'string' || !originalEmail
+  ) {
+    // Outstanding pre-upgrade tokens have no account binding and cannot be trusted.
     return redirect303(`${baseUrl}/keys?link_error=invalid_or_expired`);
-  }
-
-  let parsedPayload: { userId?: unknown; email?: unknown };
-  try {
-    parsedPayload = JSON.parse(row.value) as { userId?: unknown; email?: unknown };
-  } catch {
-    return redirect303(`${baseUrl}/keys?link_error=invalid_or_expired`);
-  }
-
-  const targetUserId = typeof parsedPayload.userId === 'string' ? parsedPayload.userId.trim() : '';
-  const targetEmail =
-    typeof parsedPayload.email === 'string' ? parsedPayload.email.trim().toLowerCase() : '';
-  if (!targetUserId || !targetEmail) {
-    return redirect303(`${baseUrl}/keys?link_error=invalid_or_expired`);
-  }
-
-  // Re-check email uniqueness against OTHER users before mutating user row.
-  const existingByEmail = await db
-    .select({ id: user.id })
-    .from(user)
-    .where(eq(user.email, targetEmail))
-    .limit(1);
-
-  if (existingByEmail[0] && existingByEmail[0].id !== targetUserId) {
-    return redirect303(`${baseUrl}/keys?link_error=email_already_in_use`);
   }
 
   try {
-    await db
-      .update(user)
-      .set({
-        email: targetEmail,
-        emailVerified: true,
-        updatedAt: new Date(),
-      })
-      .where(eq(user.id, targetUserId));
-  } catch {
+    const [result] = await mutateForUser<{ linked: boolean; taken: boolean }>(db, userId, sql`
+      WITH claimed AS (
+        DELETE FROM ${verification}
+        WHERE id = ${row.id} AND identifier = ${identifier} AND value = ${row.value}
+          AND expires_at > statement_timestamp()
+        RETURNING id
+      ), siblings AS (
+        DELETE FROM ${verification}
+        WHERE id <> ${row.id} AND ${pendingEmailLinks(userId)}
+          AND EXISTS (SELECT 1 FROM claimed)
+      ), taken AS (
+        SELECT 1 FROM ${user} WHERE email = ${email} AND id <> ${userId}
+      ), changed AS (
+        UPDATE ${user} SET email = ${email}, email_verified = true, updated_at = statement_timestamp()
+        WHERE id = ${userId} AND email = ${originalEmail}
+          AND EXISTS (SELECT 1 FROM claimed) AND NOT EXISTS (SELECT 1 FROM taken)
+        RETURNING id
+      )
+      SELECT EXISTS (SELECT 1 FROM changed) AS linked,
+             EXISTS (SELECT 1 FROM claimed) AND EXISTS (SELECT 1 FROM taken) AS taken
+    `);
+    if (!result?.linked) {
+      const error = result?.taken ? 'email_already_in_use' : 'invalid_or_expired';
+      return redirect303(`${baseUrl}/keys?link_error=${error}`);
+    }
+  } catch (error) {
+    // A competing account can also win the unique email constraint during the UPDATE.
+    if ((error as { code?: string })?.code !== '23505') throw error;
     return redirect303(`${baseUrl}/keys?link_error=email_already_in_use`);
   }
 

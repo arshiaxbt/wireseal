@@ -5,6 +5,7 @@ import {
   decryptSecret,
   encryptSecret,
   generateAesGcmMasterKeyBase64,
+  MAX_CREDENTIALS_PER_USER,
   UPSTREAM_PROVIDER_IDS,
   type ComplianceGate,
   type QuotaSource,
@@ -12,13 +13,16 @@ import {
   type WiresealModel,
 } from '@wireseal/shared';
 import {
+  account,
   createNeonHttpDb,
   userProviderCredentials,
   type ApiKeyScopePreset,
+  type NeonHttpDb,
 } from '@wireseal/db';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { getAuth } from './auth';
-import { isRetiredCredential } from './utils';
+import { isRetiredCredential, RETIRED_PROVIDER_IDS } from './utils';
+import { lockOAuthIdentity, lockUser, mutateForUser, readCommitted } from './user-mutation';
 import {
   getCloudflareEnv,
   getCloudflareExecutionContext,
@@ -538,15 +542,7 @@ export const DEMO_SESSION_COOKIE_NAME = 'wireseal_demo_session';
 declare global {
   var __wiresealDemoCredentials: Map<string, StoredCredentialSummary[]> | undefined;
   var __wiresealDemoKeys: Map<string, MaskedApiKeyRecord[]> | undefined;
-  var __wiresealFallbackMasterKey: Promise<string> | undefined;
-  var __wiresealInFlightOAuthRefreshes: Map<string, Promise<StoredOAuthEnvelope | null>> | undefined;
-}
-
-function getInFlightOAuthRefreshes(): Map<string, Promise<StoredOAuthEnvelope | null>> {
-  if (!globalThis.__wiresealInFlightOAuthRefreshes) {
-    globalThis.__wiresealInFlightOAuthRefreshes = new Map();
-  }
-  return globalThis.__wiresealInFlightOAuthRefreshes;
+  var __wiresealFallbackMasterKey: string | undefined;
 }
 
 function computeCredentialKeyHint(
@@ -731,7 +727,8 @@ export async function getVaultMasterKey(isDemo: boolean): Promise<string | null>
     return null;
   }
   if (!globalThis.__wiresealFallbackMasterKey) {
-    globalThis.__wiresealFallbackMasterKey = generateAesGcmMasterKeyBase64();
+    const generated = await generateAesGcmMasterKeyBase64();
+    globalThis.__wiresealFallbackMasterKey ??= generated;
   }
   return globalThis.__wiresealFallbackMasterKey;
 }
@@ -866,6 +863,12 @@ export async function listUserCredentials(
 }
 
 export interface UpsertCredentialInput {
+  /** Only a signed-in link may attach a new identity. A login must still own its existing link. */
+  readonly accountLink?: {
+    readonly newLinkId: string | null;
+    readonly accountId: string;
+    readonly scope: string | null;
+  };
   readonly actor: CredentialActor;
   readonly provider: UpstreamProviderId;
   readonly keyLabel?: string;
@@ -880,7 +883,13 @@ export type UpsertCredentialResult =
       readonly ok: true;
       readonly credential: StoredCredentialSummary & { readonly encryption: 'AES-256-GCM' };
     }
-  | { readonly ok: false; readonly status: 503; readonly error: string };
+  | { readonly ok: false; readonly status: 400 | 409 | 503; readonly error: string };
+
+const credentialLimitReached = {
+  ok: false,
+  status: 400,
+  error: `Maximum of ${MAX_CREDENTIALS_PER_USER} stored provider credentials per account reached. Remove an unused key slot before adding another.`,
+} as const;
 
 export async function upsertEncryptedCredential(
   input: UpsertCredentialInput,
@@ -907,7 +916,7 @@ export async function upsertEncryptedCredential(
   const expiresAtDate = input.expiresAt ?? null;
   const randomIdBytes = new Uint8Array(new ArrayBuffer(12));
   globalThis.crypto.getRandomValues(randomIdBytes);
-  const id = `cred_${bytesToBase64Url(randomIdBytes)}`;
+  let id = `cred_${bytesToBase64Url(randomIdBytes)}`;
 
   const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
   if (!input.actor.isDemo) {
@@ -919,47 +928,93 @@ export async function upsertEncryptedCredential(
       };
     }
     const db = createNeonHttpDb(databaseUrl);
-    await db
-      .insert(userProviderCredentials)
-      .values({
-        id,
-        userId: input.actor.userId,
-        provider: input.provider,
-        keyLabel,
-        credentialType: input.credentialType,
-        ciphertext: envelope.ciphertext,
-        iv: envelope.iv,
-        authTag: envelope.authTag,
-        keyHint,
-        complianceGate: input.complianceGate,
-        complianceAttestedAt: input.complianceGate ? now : null,
-        expiresAt: expiresAtDate,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: [
-          userProviderCredentials.userId,
-          userProviderCredentials.provider,
-          userProviderCredentials.keyLabel,
-        ],
-        set: {
-          credentialType: input.credentialType,
-          ciphertext: envelope.ciphertext,
-          iv: envelope.iv,
-          authTag: envelope.authTag,
-          keyHint,
-          complianceGate: input.complianceGate,
-          complianceAttestedAt: input.complianceGate ? now : null,
-          expiresAt: expiresAtDate,
-          updatedAt: now,
-        },
-      });
+    const { userId } = input.actor;
+    const { provider, accountLink } = input;
+
+    // Mirror isRetiredCredential, including legacy Z AI slots without consent.
+    // Replacing an active slot is legal even on accounts already above the cap.
+    const capacity = sql`
+      WITH active AS (
+        SELECT provider, key_label FROM ${userProviderCredentials}
+        WHERE user_id = ${userId}
+          AND ${notInArray(userProviderCredentials.provider, [...RETIRED_PROVIDER_IDS])}
+          AND (provider <> 'z-ai' OR
+               (compliance_gate = 'z-ai-regional-non-zdr' AND compliance_attested_at IS NOT NULL))
+      )
+      SELECT 1 WHERE (SELECT count(*) FROM active) < ${MAX_CREDENTIALS_PER_USER}
+        OR EXISTS (SELECT 1 FROM active WHERE provider = ${provider} AND key_label = ${keyLabel})
+    `;
+    const upsert = sql`
+      INSERT INTO ${userProviderCredentials} (
+        id, user_id, provider, key_label, credential_type, ciphertext, iv, auth_tag, key_hint,
+        compliance_gate, compliance_attested_at, expires_at, created_at, updated_at
+      )
+      SELECT ${id}, ${userId}, ${provider}, ${keyLabel}, ${input.credentialType},
+             ${envelope.ciphertext}, ${envelope.iv}, ${envelope.authTag}, ${keyHint},
+             ${input.complianceGate}, ${input.complianceGate ? now.toISOString() : null},
+             ${expiresAtDate?.toISOString() ?? null}, ${now.toISOString()}, ${now.toISOString()}
+      FROM permitted
+      ON CONFLICT (user_id, provider, key_label) DO UPDATE SET
+        credential_type = excluded.credential_type, ciphertext = excluded.ciphertext,
+        iv = excluded.iv, auth_tag = excluded.auth_tag, key_hint = excluded.key_hint,
+        compliance_gate = excluded.compliance_gate, compliance_attested_at = excluded.compliance_attested_at,
+        expires_at = excluded.expires_at, updated_at = excluded.updated_at
+      RETURNING id
+    `;
+
+    if (accountLink) {
+      const match = and(eq(account.providerId, provider), eq(account.accountId, accountLink.accountId));
+      // Only a confirmed owner may write the slot. RETURNING ties the
+      // credential to the exact link created or matched in this transaction.
+      const [, , , result, owners] = await db.batch([
+        readCommitted(db),
+        lockOAuthIdentity(db, provider, accountLink.accountId),
+        lockUser(db, userId),
+        db.execute<{ id: string | null; available: boolean }>(sql`
+          WITH slot AS (${capacity}), linked AS (
+            SELECT DISTINCT user_id FROM ${account} WHERE ${match} LIMIT 2
+          ), attached AS (
+            INSERT INTO ${account} (id, account_id, provider_id, user_id, scope, created_at, updated_at)
+            SELECT ${accountLink.newLinkId}, ${accountLink.accountId}, ${provider}, ${userId}, ${accountLink.scope},
+                   statement_timestamp(), statement_timestamp()
+            FROM slot WHERE ${accountLink.newLinkId !== null} AND NOT EXISTS (SELECT 1 FROM linked)
+            RETURNING user_id
+          ), relinked AS (
+            UPDATE ${account} SET scope = ${accountLink.scope}, updated_at = statement_timestamp()
+            WHERE ${match} AND user_id = ${userId} AND (SELECT count(*) FROM linked) = 1
+              AND EXISTS (SELECT 1 FROM slot)
+            RETURNING user_id
+          ), permitted AS (
+            SELECT 1 WHERE EXISTS (SELECT 1 FROM attached WHERE user_id = ${userId})
+                        OR EXISTS (SELECT 1 FROM relinked WHERE user_id = ${userId})
+          ), saved AS (${upsert})
+          SELECT (SELECT id FROM saved) AS id, EXISTS (SELECT 1 FROM slot) AS available
+        `),
+        db.selectDistinct({ userId: account.userId }).from(account).where(match).limit(2),
+      ]);
+      const saved = result.rows[0];
+      if (!saved?.available) return credentialLimitReached;
+      if (!saved.id || owners.length !== 1 || owners[0]?.userId !== userId) {
+        return { ok: false, status: 409, error: 'Unable to confirm provider account ownership.' };
+      }
+      id = saved.id;
+    } else {
+      const [saved] = await mutateForUser(db, userId, sql`WITH permitted AS (${capacity}) ${upsert}`);
+      if (!saved) return credentialLimitReached;
+      id = saved.id;
+    }
     await purgeUserCredentialCache(input.actor.userId);
   } else {
-    const existing = (getDemoCredsStore().get(input.actor.userId) ?? []).filter(
-      (c) => !(c.provider === input.provider && c.keyLabel === keyLabel),
-    );
+    const slots = getDemoCredsStore().get(input.actor.userId) ?? [];
+    const current = slots.find((c) => c.provider === input.provider && c.keyLabel === keyLabel);
+    if (
+      (!current || isRetiredCredential(current)) &&
+      slots.filter((c) => !isRetiredCredential(c)).length >= MAX_CREDENTIALS_PER_USER
+    ) {
+      return credentialLimitReached;
+    }
+    id = current?.id ?? id;
+    const existing = slots.filter((c) => c !== current);
     const summary: StoredCredentialSummary = {
       id,
       provider: input.provider,
@@ -1038,6 +1093,106 @@ export async function deleteUserCredential(
   }
 }
 
+type VaultRow = typeof userProviderCredentials.$inferSelect;
+type UsableCredential = { apiKey: string; credentialType: string };
+
+async function decryptVaultRow(row: VaultRow, masterKey: string, userId: string) {
+  const base = `${userId}:${row.provider}`;
+  const label = normalizeKeyLabel(row.keyLabel);
+  const labeled = `${base}:${label}`;
+  // Preserve the actual AAD of older, unlabeled vault entries on refresh.
+  for (const aad of label === 'primary' ? [base, labeled] : [labeled, base]) {
+    try {
+      const decrypted = await decryptSecret({
+        algorithm: 'AES-256-GCM',
+        ciphertext: row.ciphertext,
+        iv: row.iv,
+        authTag: row.authTag,
+      }, masterKey, aad);
+      return { secret: decrypted.trim(), aad };
+    } catch {
+      // Try the alternate AAD.
+    }
+  }
+  return null;
+}
+
+/**
+ * Each request owns its provider I/O. Only the writer that still owns this
+ * exact ciphertext version may persist (and use) a rotated token. Others read
+ * the winning slot once, without starting another refresh.
+ */
+export async function resolveVaultCredential(
+  db: NeonHttpDb,
+  userId: string,
+  row: VaultRow,
+  masterKey: string,
+  allowRefresh = true,
+): Promise<UsableCredential | null> {
+  if (isRetiredCredential(row)) return null;
+  const decrypted = await decryptVaultRow(row, masterKey, userId);
+  if (!decrypted?.secret) return null;
+  const { secret, aad } = decrypted;
+  const oauth = parseStoredOAuthEnvelope(secret);
+  const credentialType = row.credentialType;
+  if (!oauth) {
+    if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) return null;
+    return { apiKey: secret, credentialType };
+  }
+  if (oauth.provider !== row.provider) return null;
+  const now = Date.now();
+  if (!allowRefresh || !oauth.refreshToken || now < oauth.expiresAtMs - OAUTH_REFRESH_SKEW_MS) {
+    return now < oauth.expiresAtMs
+      ? { apiKey: formatOAuthEnvelopeSecret(oauth), credentialType }
+      : null;
+  }
+
+  const slot = and(
+    eq(userProviderCredentials.userId, userId),
+    eq(userProviderCredentials.provider, row.provider),
+    eq(userProviderCredentials.keyLabel, row.keyLabel),
+  );
+  const refreshed = await refreshStoredOAuthEnvelope({ envelope: oauth, nowMs: now });
+  if (refreshed) {
+    try {
+      const serialized = serializeStoredOAuthEnvelope(refreshed);
+      const encrypted = await encryptSecret(serialized, masterKey, aad);
+      const updated = await db
+        .update(userProviderCredentials)
+        .set({
+          ciphertext: encrypted.ciphertext,
+          iv: encrypted.iv,
+          authTag: encrypted.authTag,
+          keyHint: computeCredentialKeyHint(row.provider, serialized, refreshed),
+          expiresAt: row.expiresAt ? new Date(refreshed.expiresAtMs) : null,
+          updatedAt: new Date(),
+        })
+        .where(and(
+          slot,
+          eq(userProviderCredentials.id, row.id),
+          eq(userProviderCredentials.iv, row.iv),
+        ))
+        .returning({ id: userProviderCredentials.id });
+      if (updated.length === 1 && updated[0]?.id === row.id) {
+        await purgeUserCredentialCache(userId);
+        return { apiKey: formatOAuthEnvelopeSecret(refreshed), credentialType };
+      }
+    } catch {
+      // A failed/ambiguous commit cannot authorize use of the candidate token.
+    }
+  }
+
+  // A concurrent refresh may also have consumed a single-use refresh token.
+  // On transient upstream failure a still-valid stored token remains usable.
+  try {
+    const [current] = await db.select().from(userProviderCredentials).where(slot).limit(1);
+    if (!current || (refreshed && current.id === row.id && current.iv === row.iv)) return null;
+    return resolveVaultCredential(db, userId, current, masterKey, false);
+  } catch {
+    return null;
+  }
+}
+
 export interface DecryptedUserRouteCredential {
   readonly provider: UpstreamProviderId;
   readonly keyLabel: string;
@@ -1096,122 +1251,13 @@ export async function decryptUserProviderCredentialForModel(
       });
 
     for (const row of matchingRows) {
-      const label = normalizeKeyLabel(row.keyLabel);
-      const envelope = {
-        algorithm: 'AES-256-GCM' as const,
-        ciphertext: row.ciphertext,
-        iv: row.iv,
-        authTag: row.authTag,
-      };
-
-      let decrypted: string | null = null;
-      let matchedAad = `${actor.userId}:${route.provider}`;
-      try {
-        decrypted = await decryptSecret(envelope, masterKey, matchedAad);
-      } catch {
-        try {
-          matchedAad = `${actor.userId}:${route.provider}:${label}`;
-          decrypted = await decryptSecret(envelope, masterKey, matchedAad);
-        } catch {
-          decrypted = null;
-        }
-      }
-
-      if (!decrypted?.trim()) continue;
-      const trimmedPlaintext = decrypted.trim();
-      const oauthEnvelope = parseStoredOAuthEnvelope(trimmedPlaintext);
-
-      if (oauthEnvelope) {
-        const currentNowMs = Date.now();
-        let usableSecret: string | null = null;
-
-        if (currentNowMs < oauthEnvelope.expiresAtMs - OAUTH_REFRESH_SKEW_MS) {
-          usableSecret = formatOAuthEnvelopeSecret(oauthEnvelope);
-        } else if (oauthEnvelope.refreshToken) {
-          const inFlightMap = getInFlightOAuthRefreshes();
-          const flightKey = `${actor.userId}:${oauthEnvelope.provider}:${label}`;
-          let refreshPromise = inFlightMap.get(flightKey);
-          if (!refreshPromise) {
-            const created = (async (): Promise<StoredOAuthEnvelope | null> => {
-              const refreshed = await refreshStoredOAuthEnvelope({
-                envelope: oauthEnvelope,
-                nowMs: Date.now(),
-              });
-              if (!refreshed) return null;
-
-              // Atomically persist the rotated refresh token into Neon DB and purge Gateway KV cache
-              // BEFORE returning so single-use refresh tokens (e.g. Kilo) are never lost!
-              const serialized = serializeStoredOAuthEnvelope(refreshed);
-              const reEncrypted = await encryptSecret(serialized, masterKey, matchedAad);
-              const updatedKeyHint = computeCredentialKeyHint(
-                refreshed.provider,
-                serialized,
-                refreshed,
-              );
-              await db
-                .update(userProviderCredentials)
-                .set({
-                  ciphertext: reEncrypted.ciphertext,
-                  iv: reEncrypted.iv,
-                  authTag: reEncrypted.authTag,
-                  keyHint: updatedKeyHint,
-                  expiresAt: row.expiresAt ? new Date(refreshed.expiresAtMs) : null,
-                  updatedAt: new Date(),
-                })
-                .where(
-                  and(
-                    eq(userProviderCredentials.userId, actor.userId),
-                    eq(userProviderCredentials.provider, oauthEnvelope.provider),
-                    eq(userProviderCredentials.keyLabel, row.keyLabel),
-                  ),
-                );
-              await purgeUserCredentialCache(actor.userId);
-              return refreshed;
-            })().finally(() => {
-              if (inFlightMap.get(flightKey) === created) {
-                inFlightMap.delete(flightKey);
-              }
-            });
-            inFlightMap.set(flightKey, created);
-            refreshPromise = created;
-          }
-
-          let refreshedEnvelope: StoredOAuthEnvelope | null = null;
-          try {
-            refreshedEnvelope = await refreshPromise;
-          } catch {
-            refreshedEnvelope = null;
-          }
-
-          if (refreshedEnvelope) {
-            usableSecret = formatOAuthEnvelopeSecret(refreshedEnvelope);
-          } else if (Date.now() < oauthEnvelope.expiresAtMs) {
-            // Transient refresh failure inside the 60s skew window while token is still valid
-            usableSecret = formatOAuthEnvelopeSecret(oauthEnvelope);
-          }
-        } else if (currentNowMs < oauthEnvelope.expiresAtMs) {
-          usableSecret = formatOAuthEnvelopeSecret(oauthEnvelope);
-        }
-
-        if (!usableSecret) continue;
-        return {
-          provider: route.provider,
-          keyLabel: label,
-          apiKey: usableSecret,
-          quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
-        };
-      }
-
-      // Non-envelope credential on a refreshable provider still obeys row.expiresAt
-      if (row.expiresAt && row.expiresAt.getTime() <= nowMs) {
-        continue;
-      }
-
+      const resolved = await resolveVaultCredential(db, actor.userId, row, masterKey);
+      if (!resolved) continue;
       return {
         provider: route.provider,
-        keyLabel: label,
-        apiKey: trimmedPlaintext,
-        quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
+        keyLabel: normalizeKeyLabel(row.keyLabel),
+        apiKey: resolved.apiKey,
+        quotaSource: mapCredentialTypeToQuotaSource(resolved.credentialType),
       };
     }
   }

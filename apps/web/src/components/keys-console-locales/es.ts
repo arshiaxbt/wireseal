@@ -414,6 +414,7 @@ export const ES_KEYS_UI: KeysUiStrings = {
     session_failed: 'No se pudo iniciar sesión. Reintenta.',
     state_mismatch: 'Verificación OAuth expirada. Reintenta.',
     vault_unavailable: 'Bóveda no disponible: falta WIRESEAL_BYOK_MASTER_KEY.',
+    credential_limit_reached: 'Se alcanzó el límite de credenciales. Elimina una clave que no uses y vuelve a intentarlo.',
     account_already_linked: 'Cuenta ya vinculada a otra cuenta Wireseal.',
     missing_code: 'Falta código de autorización. Reintenta.',
     exchange_failed: 'Falló el intercambio OAuth. Reintenta.',

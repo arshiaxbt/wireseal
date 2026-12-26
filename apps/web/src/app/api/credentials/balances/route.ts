@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { decryptSecret, encryptSecret, parseCloudflareByokCredential } from '@wireseal/shared';
+import { parseCloudflareByokCredential } from '@wireseal/shared';
 import { createNeonHttpDb, userProviderCredentials } from '@wireseal/db';
 import { and, eq, inArray } from 'drizzle-orm';
 import {
-  formatOAuthEnvelopeSecret,
   getVaultMasterKey,
   normalizeKeyLabel,
-  OAUTH_REFRESH_SKEW_MS,
-  parseStoredOAuthEnvelope,
-  purgeUserCredentialCache,
   readRuntimeEnvVar,
-  refreshStoredOAuthEnvelope,
   resolveCredentialActor,
-  serializeStoredOAuthEnvelope,
+  resolveVaultCredential,
 } from '@/lib/credentials-store';
 
 export interface ProviderBalanceSummary {
@@ -64,38 +59,6 @@ const BALANCE_PROVIDERS = [
   'inpherio',
   'siliconflow',
 ] as const;
-
-async function decryptRowKey(
-  userId: string,
-  provider: string,
-  keyLabel: string,
-  row: { readonly ciphertext: string; readonly iv: string; readonly authTag: string },
-  masterKey: string,
-): Promise<{ readonly decrypted: string; readonly matchedAad: string } | null> {
-  const envelope = {
-    algorithm: 'AES-256-GCM' as const,
-    ciphertext: row.ciphertext,
-    iv: row.iv,
-    authTag: row.authTag,
-  };
-  const label = normalizeKeyLabel(keyLabel);
-  const primaryAad =
-    label === 'primary' ? `${userId}:${provider}` : `${userId}:${provider}:${label}`;
-  try {
-    const val = await decryptSecret(envelope, masterKey, primaryAad);
-    const trimmed = val.trim();
-    return trimmed ? { decrypted: trimmed, matchedAad: primaryAad } : null;
-  } catch {
-    try {
-      const fallbackAad = `${userId}:${provider}`;
-      const val = await decryptSecret(envelope, masterKey, fallbackAad);
-      const trimmed = val.trim();
-      return trimmed ? { decrypted: trimmed, matchedAad: fallbackAad } : null;
-    } catch {
-      return null;
-    }
-  }
-}
 
 function unwrapOAuthAccessToken(rawKey: string): { readonly token: string; readonly accountId?: string } {
   const trimmed = rawKey.trim();
@@ -338,15 +301,7 @@ async function handleGet(request: Request) {
 
   const db = createNeonHttpDb(databaseUrl);
   const rows = await db
-    .select({
-      provider: userProviderCredentials.provider,
-      keyLabel: userProviderCredentials.keyLabel,
-      ciphertext: userProviderCredentials.ciphertext,
-      iv: userProviderCredentials.iv,
-      authTag: userProviderCredentials.authTag,
-      expiresAt: userProviderCredentials.expiresAt,
-      createdAt: userProviderCredentials.createdAt,
-    })
+    .select()
     .from(userProviderCredentials)
     .where(
       and(
@@ -355,7 +310,6 @@ async function handleGet(request: Request) {
       ),
     );
 
-  const nowMs = Date.now();
   const primaryByProvider = new Map<string, (typeof rows)[number]>();
   for (const row of rows) {
     const prev = primaryByProvider.get(row.provider);
@@ -372,72 +326,9 @@ async function handleGet(request: Request) {
 
   const entries = await Promise.all(
     Array.from(primaryByProvider.entries()).map(async ([provider, row]) => {
-      const decryptedResult = await decryptRowKey(
-        actor.userId,
-        provider,
-        row.keyLabel,
-        row,
-        masterKey,
-      );
-      if (!decryptedResult) return null;
-
-      let effectiveRaw = decryptedResult.decrypted;
-      const oauthEnvelope = parseStoredOAuthEnvelope(effectiveRaw);
-
-      if (oauthEnvelope) {
-        const currentNowMs = Date.now();
-        if (currentNowMs >= oauthEnvelope.expiresAtMs - OAUTH_REFRESH_SKEW_MS) {
-          if (oauthEnvelope.refreshToken) {
-            const refreshed = await refreshStoredOAuthEnvelope({
-              envelope: oauthEnvelope,
-              nowMs: currentNowMs,
-            });
-            if (refreshed) {
-              const serialized = serializeStoredOAuthEnvelope(refreshed);
-              try {
-                const reEncrypted = await encryptSecret(
-                  serialized,
-                  masterKey,
-                  decryptedResult.matchedAad,
-                );
-                await db
-                  .update(userProviderCredentials)
-                  .set({
-                    ciphertext: reEncrypted.ciphertext,
-                    iv: reEncrypted.iv,
-                    authTag: reEncrypted.authTag,
-                    expiresAt: row.expiresAt ? new Date(refreshed.expiresAtMs) : null,
-                    updatedAt: new Date(),
-                  })
-                  .where(
-                    and(
-                      eq(userProviderCredentials.userId, actor.userId),
-                      eq(userProviderCredentials.provider, oauthEnvelope.provider),
-                      eq(userProviderCredentials.keyLabel, row.keyLabel),
-                    ),
-                  );
-                await purgeUserCredentialCache(actor.userId);
-              } catch {
-                // Continue probing with freshly obtained token even if DB update is transient
-              }
-              effectiveRaw = formatOAuthEnvelopeSecret(refreshed);
-            } else if (currentNowMs >= oauthEnvelope.expiresAtMs) {
-              return null;
-            } else {
-              effectiveRaw = formatOAuthEnvelopeSecret(oauthEnvelope);
-            }
-          } else if (currentNowMs >= oauthEnvelope.expiresAtMs) {
-            return null;
-          } else {
-            effectiveRaw = formatOAuthEnvelopeSecret(oauthEnvelope);
-          }
-        } else {
-          effectiveRaw = formatOAuthEnvelopeSecret(oauthEnvelope);
-        }
-      } else if (row.expiresAt && row.expiresAt.getTime() <= nowMs) {
-        return null;
-      }
-
+      const resolved = await resolveVaultCredential(db, actor.userId, row, masterKey);
+      if (!resolved) return null;
+      const effectiveRaw = resolved.apiKey;
       const { token } = unwrapOAuthAccessToken(effectiveRaw);
 
       let summary: ProviderBalanceSummary | null = null;

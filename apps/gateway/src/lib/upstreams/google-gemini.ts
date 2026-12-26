@@ -10,6 +10,7 @@ import {
   MAX_UPSTREAM_RESPONSE_BYTES,
   parseRetryAfterSeconds,
   readResponseTextWithCap,
+  scrubUpstreamAccountIdentifiers,
   SecurityPolicyError,
   UpstreamHttpError,
   type NormalizedChatRequest,
@@ -20,8 +21,8 @@ import {
 } from './types.js';
 
 const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
-const DEFAULT_GEMINI_TTFB_TIMEOUT_MS = 15_000;
-const REASONING_GEMINI_TTFB_TIMEOUT_MS = 25_000;
+export const DEFAULT_GEMINI_TTFB_TIMEOUT_MS = 30_000;
+export const REASONING_GEMINI_TTFB_TIMEOUT_MS = 45_000;
 
 /**
  * FAIL-CLOSED security rule:
@@ -184,11 +185,13 @@ export function parseDataUrl(url: string): { mimeType: string; data: string } | 
 }
 
 function scrubSecretFromText(text: string, secret: string | null | undefined): string {
+  if (!text) return text;
+  let sanitized = scrubUpstreamAccountIdentifiers(text);
   const trimmed = secret?.trim();
-  if (!trimmed || trimmed.length < 6 || !text) {
-    return text;
+  if (!trimmed || trimmed.length < 6) {
+    return sanitized;
   }
-  let sanitized = text.split(trimmed).join('[REDACTED]');
+  sanitized = sanitized.split(trimmed).join('[REDACTED]');
   const encoded = encodeURIComponent(trimmed);
   if (encoded !== trimmed && encoded.length >= 6) {
     sanitized = sanitized.split(encoded).join('[REDACTED]');

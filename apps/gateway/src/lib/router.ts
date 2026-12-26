@@ -18,6 +18,7 @@ import {
   sha256Hex,
   UPSTREAM_PROVIDER_IDS,
   WIRESEAL_HEADERS,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type LlmUpstreamProviderId,
   type ModelHealthEntry,
   type ModelHealthSnapshotV1,
@@ -78,6 +79,7 @@ import {
   acquireQuotaWithCooldowns,
   BALANCE_EXHAUSTED_COOLDOWN_REASON,
   BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
+  clampCooldownSeconds,
   getActiveProviderCooldowns,
   PARTIAL_BALANCE_COOLDOWN_REASON,
   releaseQuotaLease,
@@ -90,8 +92,10 @@ import {
 import { toUpstream429RateLimitSnapshot } from './rate-limit-headers.js';
 import {
   ClientAbortedError,
+  DEFAULT_GEMINI_TTFB_TIMEOUT_MS,
   DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS,
   dispatchToUpstream,
+  REASONING_GEMINI_TTFB_TIMEOUT_MS,
   REASONING_UPSTREAM_TTFB_TIMEOUT_MS,
   UpstreamHttpError,
   type NormalizedChatRequest,
@@ -143,11 +147,13 @@ function buildCredentialRequiredError(options: {
   readonly subjectLabel: string;
   readonly requiredProviders: readonly UpstreamProviderId[];
   readonly connectedProviders: readonly UpstreamProviderId[];
+  readonly offlineZeroSignupProviders?: readonly UpstreamProviderId[];
   readonly isAlias: boolean;
   readonly customDefaultMessage?: string;
 }): RouteResolutionError {
   const required = [...new Set(options.requiredProviders)];
   const connected = [...new Set(options.connectedProviders)];
+  const offlineZeroSignup = [...new Set(options.offlineZeroSignupProviders ?? [])];
   const unconnectedRequired = required.filter((p) => !connected.includes(p));
   const displayRequired = unconnectedRequired.length > 0 ? unconnectedRequired : required;
   const supportsOAuth = displayRequired.some((p) => PROVIDER_METADATA[p].oauthSupported);
@@ -164,20 +170,26 @@ function buildCredentialRequiredError(options: {
       ? nonOpenRouter.slice(0, 4).map(formatProviderCredentialLabel).join(', ') +
         (nonOpenRouter.length > 4 ? `, +${nonOpenRouter.length - 4} more` : '')
       : '';
+  const offlineZeroSignupClause =
+    offlineZeroSignup.length > 0
+      ? ` (zero-signup ${offlineZeroSignup.map((p) => PROVIDER_METADATA[p]?.name ?? p).join(', ')} temporarily offline)`
+      : '';
 
   let message: string;
   if (!hasOpenRouter) {
     if (openRouterConnected) {
-      message = `${options.subjectLabel} is not served by OpenRouter — it requires your own free credential for ${providerListText}. Pass X-Provider-Key or connect one in /keys. Wireseal never uses operator API keys.`;
+      message = offlineZeroSignupClause
+        ? `${options.subjectLabel} has no active route right now${offlineZeroSignupClause} and is not served by OpenRouter — it requires your own free credential for ${providerListText}. Pass X-Provider-Key or connect one in /keys. Wireseal never uses operator API keys.`
+        : `${options.subjectLabel} is not served by OpenRouter — it requires your own free credential for ${providerListText}. Pass X-Provider-Key or connect one in /keys. Wireseal never uses operator API keys.`;
     } else {
-      message = `${options.subjectLabel} requires your own free provider credential for ${providerListText} (OpenRouter does not offer a free route for this model). Wireseal never uses operator API keys.`;
+      message = `${options.subjectLabel} requires your own free provider credential for ${providerListText}${offlineZeroSignupClause} (OpenRouter does not offer a free route for this model). Wireseal never uses operator API keys.`;
     }
   } else if (openRouterConnected) {
-    message = `${options.subjectLabel} has no active route on your connected providers (${connected.join(', ')}); connect ${nonOpenRouterText || providerListText} or pass X-Provider-Key. Wireseal never uses operator API keys.`;
+    message = `${options.subjectLabel} has no active route on your connected providers (${connected.join(', ')})${offlineZeroSignupClause}; connect ${nonOpenRouterText || providerListText} or pass X-Provider-Key. Wireseal never uses operator API keys.`;
   } else if (options.customDefaultMessage) {
     message = options.customDefaultMessage;
   } else {
-    message = `${options.subjectLabel} requires your own free provider credential (connect 1-Click OpenRouter OAuth${nonOpenRouterText ? `, ${nonOpenRouterText},` : ''} or pass X-Provider-Key). Wireseal never uses operator API keys.`;
+    message = `${options.subjectLabel} requires your own free provider credential${offlineZeroSignupClause} (connect 1-Click OpenRouter OAuth${nonOpenRouterText ? `, ${nonOpenRouterText},` : ''} or pass X-Provider-Key). Wireseal never uses operator API keys.`;
   }
 
   return new RouteResolutionError({
@@ -187,7 +199,8 @@ function buildCredentialRequiredError(options: {
     wireseal: {
       code: 'user_credential_required',
       limitType: 'credential_required',
-      requiredProviders: required,
+      // Keep badge and message body strictly consistent by reporting the actionable providers.
+      requiredProviders: displayRequired,
       connectedProviders: connected,
       supportsOAuth,
       suggestedModifiers: options.isAlias ? [':never-stop'] : [':never-stop', ':fallback'],
@@ -1200,6 +1213,7 @@ function expandCandidatesForModel(options: {
   readonly skippedZdr: boolean;
   readonly skippedOffline: boolean;
   readonly skippedOfflineConnectedProviders: readonly UpstreamProviderId[];
+  readonly skippedOfflineZeroSignupProviders: readonly UpstreamProviderId[];
   readonly skippedPruned: boolean;
   readonly prunedReason?: string;
   readonly skippedCooldown: boolean;
@@ -1235,6 +1249,7 @@ function expandCandidatesForModel(options: {
   let skippedZdr = false;
   let skippedOffline = false;
   const skippedOfflineConnectedProviders: UpstreamProviderId[] = [];
+  const skippedOfflineZeroSignupProviders: UpstreamProviderId[] = [];
   let skippedPruned = false;
   let prunedReason: string | undefined = healthEntry?.prunedReason;
   let skippedCooldown = false;
@@ -1261,6 +1276,14 @@ function expandCandidatesForModel(options: {
             arr.indexOf(p) === idx &&
             (userCreds.get(p) ?? []).some((cred) => cred.quotaSource !== 'zero-signup-cloud'),
         ),
+      skippedOfflineZeroSignupProviders: model.routes
+        .map((r) => r.provider)
+        .filter(
+          (p, idx, arr) =>
+            arr.indexOf(p) === idx &&
+            ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(p) &&
+            (userCreds.get(p) ?? []).length > 0,
+        ),
       skippedPruned: true,
       ...(prunedReason ? { prunedReason } : {}),
       skippedCooldown: false,
@@ -1284,6 +1307,14 @@ function expandCandidatesForModel(options: {
           (p, idx, arr) =>
             arr.indexOf(p) === idx &&
             (userCreds.get(p) ?? []).some((cred) => cred.quotaSource !== 'zero-signup-cloud'),
+        ),
+      skippedOfflineZeroSignupProviders: model.routes
+        .map((r) => r.provider)
+        .filter(
+          (p, idx, arr) =>
+            arr.indexOf(p) === idx &&
+            ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(p) &&
+            (userCreds.get(p) ?? []).length > 0,
         ),
       skippedPruned: false,
       skippedCooldown: false,
@@ -1384,12 +1415,21 @@ function expandCandidatesForModel(options: {
     const hasConnectedCredForRoute = (userCreds.get(route.provider) ?? []).some(
       (cred) => cred.quotaSource !== 'zero-signup-cloud',
     );
+    const hasZeroSignupCredForRoute =
+      ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(route.provider) &&
+      (userCreds.get(route.provider) ?? []).length > 0;
     const recordOfflineConnected = () => {
       if (
         hasConnectedCredForRoute &&
         !skippedOfflineConnectedProviders.includes(route.provider)
       ) {
         skippedOfflineConnectedProviders.push(route.provider);
+      }
+      if (
+        hasZeroSignupCredForRoute &&
+        !skippedOfflineZeroSignupProviders.includes(route.provider)
+      ) {
+        skippedOfflineZeroSignupProviders.push(route.provider);
       }
     };
 
@@ -1437,11 +1477,26 @@ function expandCandidatesForModel(options: {
       if (blockedByCooldown) {
         skippedCooldown = true;
         skippedCooldownReasons.push(cd.reason);
+        const cdIsBalance = isBalanceCooldownReason(cd.reason);
+        const cdIsTimeout =
+          cd.reason === 'upstream_timeout' || cd.reason === 'upstream_408_timeout';
+        const cdIsRateLimit =
+          cd.reason === 'upstream_429' ||
+          cd.reason === 'upstream_429_rate_limited' ||
+          cd.reason === 'proactive_ratelimit_exhausted';
         exhaustedProviders.push({
           provider: route.provider,
           reason: cd.reason,
           retryAfterSeconds: cd.remainingSeconds,
           cooldownUntilMs: cd.cooldownUntilMs,
+          status: cdIsBalance ? 402 : cdIsRateLimit ? 429 : 503,
+          kind: cdIsBalance
+            ? 'quota_exhausted'
+            : cdIsTimeout
+              ? 'timeout'
+              : cdIsRateLimit
+                ? 'rate_limited'
+                : 'upstream_error',
         });
         minCooldownSeconds =
           minCooldownSeconds === null
@@ -1468,6 +1523,7 @@ function expandCandidatesForModel(options: {
     skippedZdr,
     skippedOffline,
     skippedOfflineConnectedProviders,
+    skippedOfflineZeroSignupProviders,
     skippedPruned,
     ...(prunedReason ? { prunedReason } : {}),
     skippedCooldown,
@@ -2781,6 +2837,7 @@ export async function planRouteExecution(options: {
       subjectLabel: `Model "${targetModel.id}"`,
       requiredProviders: pinnedRequiredProviders,
       connectedProviders: effectiveConnectedProviders,
+      offlineZeroSignupProviders: primary.skippedOfflineZeroSignupProviders,
       isAlias: false,
     });
   }
@@ -2916,11 +2973,19 @@ export async function executeRoutedInference(options: {
     }
 
     try {
+      const isHeavyGemini =
+        candidate.model.category === 'reasoning' ||
+        Boolean(request.reasoning_effort) ||
+        candidate.model.id === 'google/gemini-4-hydrogen';
       const candidateTtfbTimeoutMs =
         ttfbTimeoutMs ??
-        (candidate.model.category === 'reasoning' || Boolean(request.reasoning_effort)
-          ? REASONING_UPSTREAM_TTFB_TIMEOUT_MS
-          : DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS);
+        (candidate.route.provider === 'google-ai-studio'
+          ? isHeavyGemini
+            ? REASONING_GEMINI_TTFB_TIMEOUT_MS
+            : DEFAULT_GEMINI_TTFB_TIMEOUT_MS
+          : candidate.model.category === 'reasoning' || Boolean(request.reasoning_effort)
+            ? REASONING_UPSTREAM_TTFB_TIMEOUT_MS
+            : DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS);
       const upstream = await dispatchToUpstream({
         route: candidate.route,
         servedModelId: candidate.model.id,
@@ -3176,19 +3241,43 @@ export async function executeRoutedInference(options: {
 
   if (attemptedErrors.length > 0) {
     const exhaustedProviders: WiresealExhaustedProviderInfo[] = attemptedErrors.map((entry) => {
-      const retryAfterSec =
-        entry.retryAfterSeconds !== null &&
-        Number.isFinite(entry.retryAfterSeconds) &&
-        entry.retryAfterSeconds > 0
-          ? Math.ceil(entry.retryAfterSeconds)
-          : entry.status === 402
-            ? BALANCE_EXHAUSTED_COOLDOWN_SECONDS
-            : 30;
+      const isBalance = entry.status === 402;
+      const isRateLimit = entry.status === 429;
+      const isTimeout =
+        entry.status === 408 || /ttfb timeout|upstream_timeout/i.test(entry.message);
+      const kind = isBalance
+        ? 'quota_exhausted'
+        : isRateLimit
+          ? 'rate_limited'
+          : isTimeout
+            ? 'timeout'
+            : 'upstream_error';
+      if (isTimeout || (!isBalance && !isRateLimit)) {
+        return {
+          provider: entry.provider,
+          reason: entry.message.slice(0, 160),
+          retryAfterSeconds: 0,
+          cooldownUntilMs: nowMs + queuedMs,
+          status: entry.status,
+          kind,
+        };
+      }
+      // Align reported cooldown window with QuotaCoordinatorDO's exact clampCooldownSeconds()
+      // so UI cooldown badges never display raw multi-hour upstream Retry-After headers (e.g. 13939s).
+      const cooldownReason = isBalance ? BALANCE_EXHAUSTED_COOLDOWN_REASON : 'upstream_429';
+      const retryAfterSec = clampCooldownSeconds(
+        entry.retryAfterSeconds !== null && Number.isFinite(entry.retryAfterSeconds)
+          ? entry.retryAfterSeconds
+          : undefined,
+        cooldownReason,
+      );
       return {
         provider: entry.provider,
         reason: entry.message.slice(0, 160),
         retryAfterSeconds: retryAfterSec,
         cooldownUntilMs: nowMs + queuedMs + retryAfterSec * 1000,
+        status: entry.status,
+        kind,
       };
     });
 

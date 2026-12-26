@@ -142,11 +142,19 @@ export type WiresealErrorLimitType =
   | 'credential_required'
   | 'model_offline';
 
+export type WiresealExhaustedProviderKind =
+  | 'rate_limited'
+  | 'quota_exhausted'
+  | 'timeout'
+  | 'upstream_error';
+
 export interface WiresealExhaustedProviderInfo {
   readonly provider: UpstreamProviderId;
   readonly reason: string;
   readonly retryAfterSeconds: number;
   readonly cooldownUntilMs: number;
+  readonly status?: number;
+  readonly kind?: WiresealExhaustedProviderKind;
 }
 
 export interface WiresealErrorContext {

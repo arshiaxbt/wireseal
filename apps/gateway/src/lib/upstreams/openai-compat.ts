@@ -15,6 +15,7 @@ import {
   MAX_UPSTREAM_RESPONSE_BYTES,
   parseRetryAfterSeconds,
   readResponseTextWithCap,
+  scrubUpstreamAccountIdentifiers,
   UpstreamHttpError,
   type NormalizedChatRequest,
   type NormalizedContentPart,
@@ -248,8 +249,8 @@ const AIHORDE_MIN_MAX_TOKENS = 16;
 const AIHORDE_DEFAULT_MAX_TOKENS = 512;
 export const AIHORDE_CLIENT_AGENT = 'wireseal:1.0:https://wireseal.dev';
 
-export const DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS = 15_000;
-export const REASONING_UPSTREAM_TTFB_TIMEOUT_MS = 25_000;
+export const DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS = 20_000;
+export const REASONING_UPSTREAM_TTFB_TIMEOUT_MS = 40_000;
 
 const DEFAULT_ENDPOINTS: Record<OpenAiCompatProviderId, string> = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
@@ -1269,8 +1270,9 @@ export async function invokeOpenAiCompat(
 
   const upstreamOrigin = extractUrlOrigin(endpoint);
   const scrubSecrets = (text: string): string => {
-    if (isZeroSignupKeyless) return text;
-    let sanitized = scrubSecretFromText(text, trimmedKey);
+    const accountScrubbed = scrubUpstreamAccountIdentifiers(text);
+    if (isZeroSignupKeyless) return accountScrubbed;
+    let sanitized = scrubSecretFromText(accountScrubbed, trimmedKey);
     if (effectiveBearerToken !== trimmedKey) {
       sanitized = scrubSecretFromText(sanitized, effectiveBearerToken);
     }

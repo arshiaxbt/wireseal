@@ -325,6 +325,20 @@ export function parseRetryAfterSeconds(headerValue: string | null): number | nul
   return null;
 }
 
+/**
+ * Redacts raw upstream provider account / organization / tenant identifiers from
+ * error payloads (e.g. NVIDIA NIM `Not found for account '<id>'` relayed via Kilo/OpenRouter).
+ */
+export function scrubUpstreamAccountIdentifiers(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(/\bfor account\s+\\?['"][^'"\\]{1,128}\\?['"]/gi, "for account '[REDACTED]'")
+    .replace(
+      /(\b(?:account_id|accountId|org_id|organization_id|tenant_id)\\?["']?\s*[:=]\s*\\?["']?)[^"',}\s\\]{4,128}/gi,
+      '$1[REDACTED]',
+    );
+}
+
 export function extractUpstreamRequestId(headers: Headers): string | null {
   const candidates = [
     headers.get('x-request-id'),

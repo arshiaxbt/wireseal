@@ -7,7 +7,9 @@ import {
   formatChatTurnFooter as _formatChatTurnFooter,
   formatLogVerifyResult as _formatLogVerifyResult,
   formatReceiptResult as _formatReceiptResult,
+  getBooleanFlag,
   HEADER_WIRESEAL_WEB_CITATIONS as _HEADER_WIRESEAL_WEB_CITATIONS,
+  parseArgs,
   parseWebCitationsHeader as _parseWebCitationsHeader,
   runChat as _runChat,
   runChatRepl as _runChatRepl,
@@ -27,6 +29,7 @@ import {
   runUsage as _runUsage,
   streamChatTurn as _streamChatTurn,
 } from 'wireseal-verify';
+import { completionUsage, generateCompletion } from './completion.js';
 import type {
   ChatCommandOptions,
   ChatReplOptions,
@@ -119,7 +122,36 @@ export type {
 export const CLI_VERSION: string = _CLI_VERSION;
 export const DEFAULT_STATE_FILE: string = _DEFAULT_STATE_FILE;
 export const HEADER_WIRESEAL_WEB_CITATIONS: string = _HEADER_WIRESEAL_WEB_CITATIONS;
-export const runCli: (argv: readonly string[], io?: CliIo) => Promise<number> = _runCli;
+
+export async function runCli(argv: readonly string[], io?: CliIo): Promise<number> {
+  const { command, flags, positionals } = parseArgs(argv);
+  if (getBooleanFlag(flags, 'version')) return _runCli(argv, io);
+
+  const stdout = io?.stdout ?? console.log;
+  if (command === 'completion') {
+    if (getBooleanFlag(flags, 'help')) {
+      stdout(`Usage: ${completionUsage}`);
+      return 0;
+    }
+    const script = positionals.length === 1 && Object.keys(flags).length === 0
+      ? generateCompletion(positionals[0]!)
+      : undefined;
+    if (!script) {
+      const stderr = io?.stderr ?? console.error;
+      stderr(`Usage: ${completionUsage}`);
+      return 1;
+    }
+    stdout(script);
+    return 0;
+  }
+
+  const code = await _runCli(argv, io);
+  if (!command || getBooleanFlag(flags, 'help')) {
+    stdout(`\nShell completion:\n  ${completionUsage}`);
+  }
+  return code;
+}
+
 export const runInit: (options?: InitCommandOptions) => Promise<InitResult> = _runInit;
 export const runLogin: (options?: LoginCommandOptions) => Promise<LoginResult> = _runLogin;
 export const runModels: (options?: ModelsCommandOptions) => Promise<ModelsResult> = _runModels;

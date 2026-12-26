@@ -25,6 +25,24 @@ npx @wireseal/cli doctor
 npx @wireseal/cli mcp
 ```
 
+## Shell completion
+
+With `wireseal` on your PATH, run the line for your shell to enable Tab completion in the current session.
+
+```sh
+# Bash
+source <(wireseal completion bash)
+
+# Zsh, after compinit
+source <(wireseal completion zsh)
+
+# Fish
+wireseal completion fish | source
+```
+
+For future sessions, add the line to `~/.bashrc`, `~/.zshrc`, or `~/.config/fish/config.fish`.
+The generator writes only the script to standard output. Completion works offline.
+
 ## License
 
 Apache-2.0 — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE).

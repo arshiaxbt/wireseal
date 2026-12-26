@@ -610,7 +610,7 @@ describe('wireseal init', () => {
     });
     expect(okResult.ok).toBe(true);
     expect(formatInitResult(okResult, true)).toContain(
-      'Star on GitHub: https://github.com/arshiaxbt/wireseal',
+      '★ Useful? Star Wireseal on GitHub: https://github.com/arshiaxbt/wireseal',
     );
 
     const dryResult = await runInit({
@@ -623,9 +623,9 @@ describe('wireseal init', () => {
       fetchFn: mockFetch,
       env: { NO_COLOR: '1' },
     });
-    expect(formatInitResult(dryResult, true)).not.toContain('Star on GitHub');
+    expect(formatInitResult(dryResult, true)).not.toContain('Star Wireseal');
 
     const failedFormatted = formatInitResult({ ...okResult, ok: false }, true);
-    expect(failedFormatted).not.toContain('Star on GitHub');
+    expect(failedFormatted).not.toContain('Star Wireseal');
   });
 });

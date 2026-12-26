@@ -571,6 +571,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
 - **Model Catalog:** ${totalModels} verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision models) across ${PROVIDER_LIST.length} recurring zero-card providers.
 - **Included at $0.00 (Dec 2026 Policy):** OpenAI Chat/Responses, Anthropic \`/v1/messages\`, Calibrated Decisions (\`/v1/decisions\`), Streamable HTTP MCP (\`/mcp\`), Ed25519 receipts + 15-minute C2SP Merkle compaction, Scoped Virtual Keys, and all 8 modifiers (\`:zdr\`, \`:redact\`, \`:compact\`, \`:cache\`, \`:online\`, \`:never-stop\`, \`:fast\`, \`:fallback\`).
 - **Comparison Note:** OpenRouter charges a 5% BYOK fee above 1M req/mo as of Dec 2026 and $4 per 1,000 search results for \`:online\`; Wireseal provides \`:online\` at $0.00 on your connected pools.
+- **Commercial AGPL-3.0 License & Hosting Support:** Commercial licensing or Enterprise SLA via \`support@wireseal.dev\`. Optional crypto support for hosting (ETH / USDC): \`0xarshia.eth\` (\`0xcd0b67a61e5e8f4616c19e421e929813b6d947df\`). See ${APP_URL}/pricing#support.
 - **Get Started:** ${APP_URL}/keys`,
     };
   }

@@ -13,7 +13,7 @@ const PROVIDER_COUNT = PROVIDER_LIST.length;
 
 const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.1.0)
 
-> Last verified: 2026-12-25 · As of Dec 2026, Wireseal is $0.00/month with 0% BYOK markup and zero credit card required; advance notice provided before any fee policy change.
+> Last verified: 2026-12-26 · As of Dec 2026, Wireseal is $0.00/month with 0% BYOK markup and zero credit card required; advance notice provided before any fee policy change.
 
 ## Hosted Public Gateway (https://wireseal.dev)
 - **Price:** $0.00 / month (As of Dec 2026; advance notice provided before any fee policy change)
@@ -50,11 +50,17 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.1.0)
 | Cryptographic Receipts | Ed25519 + C2SP Merkle log | None | None |
 | Credit Card Required | Never | For paid / high-tier usage | Depends on upstream |
 
+## Commercial License & Hosting Support
+- **Commercial AGPL-3.0 License & Enterprise SLA:** Need to embed the \`AGPL-3.0-only\` gateway inside closed-source software, or want a commercial SLA? Contact \`support@wireseal.dev\`.
+- **Optional Crypto Support (Hosting):** Help cover Cloudflare Workers & Postgres hosting (ETH / USDC on Ethereum, Base, or Arbitrum): \`0xarshia.eth\` (\`0xcd0b67a61e5e8f4616c19e421e929813b6d947df\`).
+
 ## Support & Contact
 - Website: https://wireseal.dev
+- Pricing & Support: https://wireseal.dev/pricing#support
 - Developer Portal: https://wireseal.dev/developers
 - Email: support@wireseal.dev
 - GitHub Issues: https://github.com/arshiaxbt/wireseal/issues
+- X (Twitter): https://x.com/Wireseal
 `;
 
 export async function GET() {

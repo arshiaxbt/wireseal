@@ -6,8 +6,13 @@ import {
   type UpstreamProviderId,
 } from '@wireseal/shared';
 import { parseRateLimitHeaders, type RateLimitHints } from '../rate-limit-headers.js';
-import { detectSilentModelSwap } from '../tool-safety.js';
+import {
+  detectSilentModelSwap,
+  normalizeBufferedToolArguments,
+  normalizeCompletionToolArguments,
+} from '../tool-safety.js';
 import { assertSafeMediaInputUrl } from './google-gemini.js';
+import { buildJsonSchemaFallback, type ChatPayload } from './json-schema-fallback.js';
 import {
   ClientAbortedError,
   DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS,
@@ -20,6 +25,7 @@ import {
   redactUpstreamAccountFieldsInJson,
   scrubUpstreamAccountIdentifiers,
   UpstreamHttpError,
+  type CompatFallback,
   type NormalizedChatRequest,
   type NormalizedContentPart,
   type NormalizedMessage,
@@ -142,45 +148,6 @@ const STRICT_TOOL_REJECTING_PROVIDERS = new Set<OpenAiCompatProviderId>([
 
 /** Strict providers that reject `seed` and `user` request parameters. */
 const SEED_USER_UNSUPPORTED_PROVIDERS = new Set<OpenAiCompatProviderId>([
-  'cohere',
-  'cloudflare-workers-ai',
-  'vaaya',
-  'clod',
-  'freeinference',
-  'orcarouter',
-  'bazaarlink',
-  'nous-portal',
-  'amd-token-factory',
-  'modelscope',
-  'coarena',
-  'kado',
-  'aihorde',
-  'blockrun',
-  'munito',
-  'tokenrouter',
-  'dl-new',
-  'kitani',
-  'tokenharbor',
-  'zro',
-  'waterfall',
-  'llmtr',
-  'gonka',
-  'runcrate',
-  'routeway',
-  'merkium',
-  'opentyphoon',
-  'plugsky',
-  'malibu',
-  'synap402',
-  'moondream',
-  'inpherio',
-  'siliconflow',
-  'llm-kiwi',
-  'z-ai',
-]);
-
-/** Providers that reject `response_format: { type: 'json_schema', ... }` and require `json_object`. */
-const JSON_SCHEMA_DOWNGRADE_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'cohere',
   'cloudflare-workers-ai',
   'vaaya',
@@ -498,7 +465,7 @@ const MAX_SSE_PEEK_COMMENT_FRAMES = 24;
  *   throws `UpstreamHttpError` (`upstream_empty_sse_stream`) so `:never-stop` / failover triggers!
  * - If frame 1 contains `{"error": ...}` or `event: error`, throws the mapped `UpstreamHttpError`
  *   (`402` balance / `429` rate-limit / `502` error) so route/model failover triggers cleanly!
- * - Otherwise replays all peeked bytes verbatim ahead of the remaining upstream reader.
+ * - Otherwise replays the peeked bytes, optionally repairing complete buffered tool calls.
  */
 export async function peekFirstSseEvent(options: {
   readonly stream: ReadableStream<Uint8Array>;
@@ -506,6 +473,7 @@ export async function peekFirstSseEvent(options: {
   readonly scrubSecrets: (text: string) => string;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
+  readonly onToolArgumentsRepaired?: () => void;
 }): Promise<ReadableStream<Uint8Array>> {
   if (options.signal?.aborted) {
     await options.stream.cancel().catch(() => {});
@@ -782,6 +750,15 @@ export async function peekFirstSseEvent(options: {
     });
   } finally {
     cleanupListeners();
+  }
+
+  if (options.onToolArgumentsRepaired && bufferedBytes <= MAX_SSE_PEEK_BYTES) {
+    const repaired = normalizeBufferedToolArguments(decoded);
+    if (repaired !== null) {
+      bufferedChunks.length = 0;
+      bufferedChunks.push(new TextEncoder().encode(repaired));
+      options.onToolArgumentsRepaired();
+    }
   }
 
   let replayIdx = 0;
@@ -1125,33 +1102,16 @@ function sanitizeToolsForProvider(
   });
 }
 
-function sanitizeResponseFormatForProvider(
-  responseFormat: unknown,
-  provider: OpenAiCompatProviderId,
-): unknown {
-  if (responseFormat === undefined || responseFormat === null) return undefined;
-  if (
-    JSON_SCHEMA_DOWNGRADE_PROVIDERS.has(provider) &&
-    responseFormat &&
-    typeof responseFormat === 'object' &&
-    !Array.isArray(responseFormat) &&
-    (responseFormat as { type?: unknown }).type === 'json_schema'
-  ) {
-    return { type: 'json_object' };
-  }
-  return responseFormat;
-}
-
 function buildPayload(
   request: NormalizedChatRequest,
   upstreamModelId: string,
   supportsLogprobs: boolean,
   provider: OpenAiCompatProviderId,
   maxOutputTokens?: number,
-): Record<string, unknown> {
+): ChatPayload {
   const preservesCacheControl = CACHE_CONTROL_CAPABLE_PROVIDERS.has(provider);
 
-  const payload: Record<string, unknown> = {
+  const payload: ChatPayload = {
     model: upstreamModelId,
     messages: sanitizeMessagesForProvider(
       request.messages,
@@ -1223,12 +1183,8 @@ function buildPayload(
     payload.seed = request.seed;
   }
 
-  const sanitizedResponseFormat = sanitizeResponseFormatForProvider(
-    request.response_format,
-    provider,
-  );
-  if (sanitizedResponseFormat !== undefined) {
-    payload.response_format = sanitizedResponseFormat;
+  if (request.response_format != null) {
+    payload.response_format = request.response_format;
   }
 
   if (request.user !== undefined && !SEED_USER_UNSUPPORTED_PROVIDERS.has(provider)) {
@@ -1248,6 +1204,22 @@ function buildPayload(
 
 export async function invokeOpenAiCompat(
   options: InvokeOpenAiCompatOptions,
+): Promise<UpstreamInvocationResult> {
+  const compatFallbacks: CompatFallback[] = [];
+  try {
+    const result = await invokeCandidate(options, compatFallbacks);
+    return compatFallbacks.length ? { ...result, compatFallbacks } : result;
+  } catch (err) {
+    if (err instanceof UpstreamHttpError && compatFallbacks.length) {
+      err.compatFallbacks = compatFallbacks;
+    }
+    throw err;
+  }
+}
+
+async function invokeCandidate(
+  options: InvokeOpenAiCompatOptions,
+  compatFallbacks: CompatFallback[],
 ): Promise<UpstreamInvocationResult> {
   const trimmedKey = options.apiKey?.trim() ?? '';
   const isZeroSignupKeyless =
@@ -1409,15 +1381,10 @@ export async function invokeOpenAiCompat(
     }
   }
 
-  const requestStartedAtMs = Date.now();
-  const response = await executeUpstreamPost(payload);
-  const rateLimitObservedAtMs = options.now ? options.now() : options.nowMs;
-  const rateLimitHints = parseRateLimitHeaders(response.headers, rateLimitObservedAtMs);
-
-  const readErrorPayload = async (
-    failedResponse: Response,
-  ): Promise<{ readonly errorDetail: string }> => {
+  const readErrorPayload = async (failedResponse: Response) => {
     let errorDetail = `Upstream ${options.provider} returned HTTP ${failedResponse.status}`;
+    let parsed: unknown;
+    let message = '';
     try {
       const text = await readResponseTextWithCap(
         failedResponse,
@@ -1427,11 +1394,14 @@ export async function invokeOpenAiCompat(
       );
       if (text) {
         try {
-          const parsed = redactUpstreamAccountFieldsInJson(JSON.parse(text) as unknown);
-          errorDetail = extractUpstreamErrorDetail(parsed, scrubSecrets(text.slice(0, 300)));
+          parsed = redactUpstreamAccountFieldsInJson(JSON.parse(text) as unknown);
+          message = typeof parsed === 'string' ? parsed : extractUpstreamErrorDetail(parsed, '');
         } catch {
-          errorDetail = scrubSecrets(text.slice(0, 300));
+          message = text.slice(0, 300);
         }
+        // Keep a raw fallback for error reporting, never for capability detection.
+        message = scrubSecrets(message);
+        errorDetail = message || scrubSecrets(text.slice(0, 300));
       }
     } catch (err) {
       if (err instanceof ClientAbortedError) {
@@ -1439,11 +1409,39 @@ export async function invokeOpenAiCompat(
       }
       // ignore body read error/timeout on failed upstream response so original HTTP status surfaces
     }
-    return { errorDetail: scrubSecrets(errorDetail) };
+    return { errorDetail, message, parsed };
   };
 
-  if (!response.ok) {
-    const { errorDetail } = await readErrorPayload(response);
+  const post = async (body: ChatPayload) => {
+    const requestStartedAtMs = Date.now();
+    const response = await executeUpstreamPost(body);
+    const rateLimitObservedAtMs = options.now ? options.now() : options.nowMs;
+    const rateLimitHints = parseRateLimitHeaders(response.headers, rateLimitObservedAtMs);
+    const error = response.ok ? null : await readErrorPayload(response);
+    return { requestStartedAtMs, response, rateLimitObservedAtMs, rateLimitHints, error };
+  };
+
+  // Only a real HTTP rejection can trigger a single retry, never a 200 error envelope,
+  // an SSE event, or a provider capability list. Keep the retry local to this candidate.
+  let attempt = await post(payload);
+  if (
+    attempt.error &&
+    (attempt.response.status === 400 || attempt.response.status === 422) &&
+    !isBalanceExhaustedErrorText(attempt.error.errorDetail)
+  ) {
+    const fallback = buildJsonSchemaFallback(
+      payload,
+      attempt.error.message,
+      attempt.error.parsed,
+    );
+    if (fallback) {
+      compatFallbacks.push('json_schema');
+      attempt = await post(fallback);
+    }
+  }
+  const { requestStartedAtMs, response, rateLimitObservedAtMs, rateLimitHints, error } = attempt;
+  if (error) {
+    const { errorDetail } = error;
     const retryAfter =
       rateLimitHints.retryAfterSeconds ??
       rateLimitHints.resetRequestsSeconds ??
@@ -1528,6 +1526,7 @@ export async function invokeOpenAiCompat(
       provider: options.provider,
       scrubSecrets,
       timeoutMs: remainingTtfbTimeoutMs,
+      onToolArgumentsRepaired: () => compatFallbacks.push('tool_arguments'),
       ...(options.signal ? { signal: options.signal } : {}),
     });
     return {
@@ -1592,6 +1591,9 @@ export async function invokeOpenAiCompat(
     options.servedModelId,
   );
 
+  const rawChoices = Array.isArray(rawJson.choices) ? rawJson.choices : [];
+  const choices = normalizeCompletionToolArguments(rawChoices);
+  if (choices !== rawChoices) compatFallbacks.push('tool_arguments');
   const nowSec = Math.floor(options.nowMs / 1000);
   return {
     stream: false,
@@ -1601,7 +1603,7 @@ export async function invokeOpenAiCompat(
       object: 'chat.completion',
       created: rawJson.created || nowSec,
       model: options.servedModelId,
-      choices: Array.isArray(rawJson.choices) ? rawJson.choices : [],
+      choices,
     },
     upstreamRequestId,
     upstreamOrigin,

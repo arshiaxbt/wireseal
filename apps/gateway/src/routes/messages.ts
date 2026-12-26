@@ -48,6 +48,7 @@ import {
 } from '../lib/quota-do.js';
 import { toProviderRateLimitSnapshot } from '../lib/rate-limit-headers.js';
 import {
+  buildCompatFallbackHeaders,
   buildWiresealHeaders,
   createReceiptHashingStream,
   createSignedWiresealReceipt,
@@ -610,6 +611,7 @@ export const messagesRoute = new Hono<AppEnv>()
           toolCallSafety: cachedToolSafety,
           ...(mappedFrom ? { mappedFrom } : {}),
           cacheStatus: 'HIT',
+          compatFallbacks: cachedHit.compatFallbacks,
           rateLimit: hitQuota.rateLimit,
           ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
           ...(compactionStats
@@ -815,7 +817,7 @@ export const messagesRoute = new Hono<AppEnv>()
           err.message,
           err.retryAfterSeconds,
           err.code,
-          rlHeaders,
+          { ...rlHeaders, ...buildCompatFallbackHeaders(err.compatFallbacks) },
           err.wireseal ? { wireseal: err.wireseal } : undefined,
         );
       }
@@ -849,6 +851,7 @@ export const messagesRoute = new Hono<AppEnv>()
     if (!routed.upstream.stream) {
       let structuredOutputStatus: StructuredOutputHeaderStatus | null = null;
       let processedCompletion = routed.upstream.completion;
+      let compatFallbacks = routed.upstream.compatFallbacks;
       let finalUpstreamModelReturned = routed.upstream.upstreamModelReturned;
       let finalUpstreamRequestId = routed.upstream.upstreamRequestId;
       let finalSilentSwapDetected = routed.upstream.silentSwapDetected;
@@ -857,6 +860,7 @@ export const messagesRoute = new Hono<AppEnv>()
       if (preferNativeJsonSchema) {
         const enforced = await enforceStructuredOutput({
           completion: processedCompletion,
+          compatFallbacks,
           responseFormat: openAiReq.response_format,
           provider: routed.candidate.route.provider,
           request: openAiReq,
@@ -877,6 +881,7 @@ export const messagesRoute = new Hono<AppEnv>()
             : {}),
         });
         processedCompletion = enforced.completion;
+        compatFallbacks = enforced.compatFallbacks;
         structuredOutputStatus = enforced.status;
         finalUpstreamModelReturned = enforced.upstreamModelReturned;
         finalUpstreamRequestId = enforced.upstreamRequestId;
@@ -1001,6 +1006,7 @@ export const messagesRoute = new Hono<AppEnv>()
         ...(cacheHeaderStatus ? { cacheStatus: cacheHeaderStatus } : {}),
         ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
         ...(structuredOutputStatus ? { structuredOutput: structuredOutputStatus } : {}),
+        compatFallbacks,
         ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
         ...(compactionStats
           ? {
@@ -1032,6 +1038,7 @@ export const messagesRoute = new Hono<AppEnv>()
               proofTier: routed.candidate.proofTier,
               quotaSource: routed.candidate.quotaSource,
               toolCallSafety: toolInspection.status,
+              compatFallbacks,
               promptTokens,
               completionTokens,
             },
@@ -1248,6 +1255,7 @@ export const messagesRoute = new Hono<AppEnv>()
       attemptedProviders: routed.attemptedProviders,
       zdrEnforced: plan.zdrOnly,
       toolCallSafety: 'streaming',
+      compatFallbacks: upstreamStream.compatFallbacks,
       rateLimit: lease.rateLimit,
       ...(mappedFrom ? { mappedFrom } : {}),
       ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),

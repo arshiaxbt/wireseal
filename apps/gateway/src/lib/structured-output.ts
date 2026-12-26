@@ -4,6 +4,7 @@ import {
   type UpstreamProviderId,
 } from '@wireseal/shared';
 import type { GatewayBindings } from '../env.js';
+import { extractJsonSchemaSpec, stripTrailingCommasOutsideStrings } from './json-compat.js';
 import { setProviderCooldown } from './quota-do.js';
 import {
   buildUpstream429RateLimitHints,
@@ -14,87 +15,14 @@ import type { RouteCandidate } from './router.js';
 import {
   dispatchToUpstream,
   UpstreamHttpError,
+  type CompatFallback,
   type NormalizedChatRequest,
   type OpenAiChatCompletion,
 } from './upstreams/index.js';
 
 export type StructuredOutputHeaderStatus = 'native' | 'validated' | 'repaired' | 'failed';
 
-export interface ExtractedJsonSchemaSpec {
-  readonly name: string;
-  readonly schema: Record<string, unknown>;
-  readonly strict: boolean;
-}
-
-export function extractJsonSchemaSpec(responseFormat: unknown): ExtractedJsonSchemaSpec | null {
-  if (!responseFormat || typeof responseFormat !== 'object' || Array.isArray(responseFormat)) {
-    return null;
-  }
-  const rf = responseFormat as {
-    type?: unknown;
-    json_schema?: {
-      name?: unknown;
-      schema?: unknown;
-      strict?: unknown;
-    };
-  };
-  if (rf.type !== 'json_schema') return null;
-  const js = rf.json_schema;
-  if (!js || typeof js !== 'object' || Array.isArray(js)) return null;
-  if (!js.schema || typeof js.schema !== 'object' || Array.isArray(js.schema)) return null;
-
-  return {
-    name: typeof js.name === 'string' && js.name.trim().length > 0 ? js.name.trim() : 'response_schema',
-    schema: js.schema as Record<string, unknown>,
-    strict: js.strict === true,
-  };
-}
-
-/**
- * Strips trailing commas before `}` or `]` outside quoted JSON strings.
- */
-function stripTrailingCommasOutsideStrings(input: string): string {
-  let out = '';
-  let inString = false;
-  let escaped = false;
-
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i]!;
-    if (inString) {
-      out += ch;
-      if (escaped) {
-        escaped = false;
-      } else if (ch === '\\') {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      continue;
-    }
-
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-      continue;
-    }
-
-    if (ch === ',') {
-      let lookahead = i + 1;
-      while (lookahead < input.length && /\s/.test(input[lookahead]!)) {
-        lookahead++;
-      }
-      const nextChar = input[lookahead];
-      if (nextChar === '}' || nextChar === ']') {
-        // Drop trailing comma cleanly
-        continue;
-      }
-    }
-
-    out += ch;
-  }
-
-  return out;
-}
+export { extractJsonSchemaSpec, type ExtractedJsonSchemaSpec } from './json-compat.js';
 
 /**
  * Extracts raw JSON from markdown fences (```` ```json ... ``` ````) or surrounding prose
@@ -370,6 +298,7 @@ function replaceCompletionContent(
  */
 export async function enforceStructuredOutput(options: {
   readonly completion: OpenAiChatCompletion;
+  readonly compatFallbacks?: readonly CompatFallback[];
   readonly responseFormat: unknown;
   readonly provider: UpstreamProviderId;
   readonly request: NormalizedChatRequest;
@@ -388,6 +317,7 @@ export async function enforceStructuredOutput(options: {
   readonly rateLimitObservedAtMs?: number;
 }): Promise<{
   readonly completion: OpenAiChatCompletion;
+  readonly compatFallbacks?: readonly CompatFallback[];
   readonly status: StructuredOutputHeaderStatus | null;
   readonly upstreamModelReturned: string | null;
   readonly upstreamRequestId: string | null;
@@ -395,6 +325,7 @@ export async function enforceStructuredOutput(options: {
   readonly rateLimitHints?: RateLimitHints;
   readonly rateLimitObservedAtMs?: number;
 }> {
+  let compatFallbacks = options.compatFallbacks;
   let latestUpstreamModelReturned = options.upstreamModelReturned ?? null;
   let latestUpstreamRequestId = options.upstreamRequestId ?? null;
   let combinedSilentSwap = options.silentSwapDetected === true;
@@ -407,6 +338,7 @@ export async function enforceStructuredOutput(options: {
   ) => ({
     completion,
     status,
+    compatFallbacks,
     upstreamModelReturned: latestUpstreamModelReturned,
     upstreamRequestId: latestUpstreamRequestId,
     silentSwapDetected: combinedSilentSwap,
@@ -437,7 +369,8 @@ export async function enforceStructuredOutput(options: {
   }
 
   const rawText = typeof firstChoice.message.content === 'string' ? firstChoice.message.content : '';
-  const isNativeProvider = JSON_SCHEMA_NATIVE_PROVIDERS.has(options.provider);
+  const downgraded = compatFallbacks?.includes('json_schema');
+  const isNativeProvider = !downgraded && JSON_SCHEMA_NATIVE_PROVIDERS.has(options.provider);
 
   const parsedInitial = cleanAndParseJson(rawText);
   let validationErrors: readonly string[] = [];
@@ -457,6 +390,15 @@ export async function enforceStructuredOutput(options: {
   } else {
     validationErrors = [parsedInitial.error];
   }
+
+  // The format fallback already spent the retry. Never resubmit the rejected schema.
+  const failed = () => buildResult(
+    parsedInitial.ok
+      ? replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value))
+      : options.completion,
+    'failed',
+  );
+  if (downgraded) return failed();
 
   // Up to 1 fast auto-repair retry passing the schema + validation errors back to the upstream
   const repairPrompt = [
@@ -498,6 +440,9 @@ export async function enforceStructuredOutput(options: {
     });
 
     if (!repairedUpstream.stream) {
+      if (repairedUpstream.compatFallbacks?.includes('json_schema')) {
+        compatFallbacks = [...(compatFallbacks ?? []), 'json_schema'];
+      }
       latestUpstreamModelReturned =
         repairedUpstream.upstreamModelReturned ?? latestUpstreamModelReturned;
       latestUpstreamRequestId = repairedUpstream.upstreamRequestId ?? latestUpstreamRequestId;
@@ -601,12 +546,5 @@ export async function enforceStructuredOutput(options: {
     // Non-fatal: return best available response below
   }
 
-  if (parsedInitial.ok) {
-    return buildResult(
-      replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value)),
-      'failed',
-    );
-  }
-
-  return buildResult(options.completion, 'failed');
+  return failed();
 }

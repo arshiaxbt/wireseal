@@ -3173,6 +3173,8 @@ export async function executeRoutedInference(options: {
       // other uncooled candidate exists, perform at most 1 bounded wait and retry cleanly!
       if (
         err.status === 429 &&
+        // A schema downgrade already retried this candidate. Do not restart negotiation.
+        !err.compatFallbacks?.includes('json_schema') &&
         !canFailoverToNext &&
         !hasQueued &&
         err.retryAfterSeconds !== null &&
@@ -3349,6 +3351,7 @@ export async function executeRoutedInference(options: {
         const msg = `All connected provider routes for "${plan.targetModel.id}" returned balance exhaustion (${providersSummary}). Retry after ${retryAfterSeconds}s or top up balance.`;
         throw new UpstreamHttpError({
           status: 402,
+          compatFallbacks: lastError?.compatFallbacks,
           code: 'all_provider_routes_balance_exhausted',
           provider: lastError?.provider ?? plan.candidates[0]!.route.provider,
           retryAfterSeconds,
@@ -3361,6 +3364,7 @@ export async function executeRoutedInference(options: {
       const msg = `All connected provider routes for "${plan.targetModel.id}" are currently busy (${providersSummary}). Retry after ${retryAfterSeconds}s.`;
       throw new UpstreamHttpError({
         status: finalStatus,
+        compatFallbacks: lastError?.compatFallbacks,
         code: anyRateLimited ? 'all_provider_routes_rate_limited' : 'all_provider_routes_unavailable',
         provider: lastError?.provider ?? plan.candidates[0]!.route.provider,
         retryAfterSeconds,
@@ -3372,6 +3376,7 @@ export async function executeRoutedInference(options: {
     if (lastError && (lastError.status === 402 || lastError.status === 429 || lastError.status >= 500)) {
       throw new UpstreamHttpError({
         status: lastError.status,
+        compatFallbacks: lastError.compatFallbacks,
         code: lastError.code,
         provider: lastError.provider,
         retryAfterSeconds: lastError.retryAfterSeconds,

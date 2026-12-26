@@ -42,6 +42,7 @@ import {
 } from '../lib/quota-do.js';
 import { toProviderRateLimitSnapshot } from '../lib/rate-limit-headers.js';
 import {
+  buildCompatFallbackHeaders,
   buildWiresealHeaders,
   createReceiptHashingStream,
   createSignedWiresealReceipt,
@@ -820,6 +821,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
             zdrEnforced: false,
             toolCallSafety: cachedToolSafety,
             cacheStatus: 'HIT',
+            compatFallbacks: cachedHit.compatFallbacks,
             receiptPersisted: Boolean(hitShouldPersist && hitReceiptStore),
             rateLimit: hitQuota.rateLimit,
             ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
@@ -969,6 +971,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           zdrEnforced: false,
           toolCallSafety: cachedToolSafety,
           cacheStatus: 'HIT',
+          compatFallbacks: cachedHit.compatFallbacks,
           receiptPersisted: Boolean(hitShouldPersist && hitReceiptStore),
           rateLimit: hitQuota.rateLimit,
           ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
@@ -1183,7 +1186,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         err.code,
         err.message,
         err.retryAfterSeconds,
-        rlHeaders,
+        { ...rlHeaders, ...buildCompatFallbackHeaders(err.compatFallbacks) },
         err.wireseal ? { wireseal: err.wireseal } : undefined,
       );
     }
@@ -1216,6 +1219,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     // Feature 5: Strict Structured Output (`json_schema`) Enforcement & Auto-Repair
     let structuredOutputStatus: StructuredOutputHeaderStatus | null = null;
     let processedCompletion = routed.upstream.completion;
+    let compatFallbacks = routed.upstream.compatFallbacks;
     let finalUpstreamModelReturned = routed.upstream.upstreamModelReturned;
     let finalUpstreamRequestId = routed.upstream.upstreamRequestId;
     let finalSilentSwapDetected = routed.upstream.silentSwapDetected;
@@ -1224,6 +1228,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     if (preferNativeJsonSchema) {
       const enforced = await enforceStructuredOutput({
         completion: processedCompletion,
+        compatFallbacks,
         responseFormat: normalizedRequest.response_format,
         provider: routed.candidate.route.provider,
         request: normalizedRequest,
@@ -1244,6 +1249,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           : {}),
       });
       processedCompletion = enforced.completion;
+      compatFallbacks = enforced.compatFallbacks;
       structuredOutputStatus = enforced.status;
       finalUpstreamModelReturned = enforced.upstreamModelReturned;
       finalUpstreamRequestId = enforced.upstreamRequestId;
@@ -1381,6 +1387,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           }
         : {}),
       ...(structuredOutputStatus ? { structuredOutput: structuredOutputStatus } : {}),
+      compatFallbacks,
       signature: signedReceipt.signature,
     });
 
@@ -1397,6 +1404,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
             proofTier: routed.candidate.proofTier,
             quotaSource: routed.candidate.quotaSource,
             toolCallSafety: toolInspection.status,
+            compatFallbacks,
             promptTokens,
             completionTokens,
           },
@@ -1617,6 +1625,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     attemptedProviders: routed.attemptedProviders,
     zdrEnforced: plan.zdrOnly,
     toolCallSafety: 'streaming',
+    compatFallbacks: upstreamStream.compatFallbacks,
     rateLimit: lease.rateLimit,
     ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
     ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
@@ -1766,6 +1775,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
               proofTier: routed.candidate.proofTier,
               quotaSource: routed.candidate.quotaSource,
               toolCallSafety: 'no-tools',
+              compatFallbacks: upstreamStream.compatFallbacks,
               promptTokens: telemetry.promptTokens,
               completionTokens: telemetry.completionTokens,
             },

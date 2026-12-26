@@ -24,6 +24,7 @@ import {
   verifyReceiptInBrowser,
   verifyReceiptMerkleInclusionInBrowser,
   type BrowserMerkleVerifyResult,
+  type BrowserVerifyResult,
   type LiveVerifyApiResponse,
 } from '@/lib/verify-client';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
@@ -33,10 +34,10 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { CopyButton } from './copy-button';
 import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
-import type { Locale } from '@/lib/i18n';
+import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
-import { cn, formatPrivacyPolicyBadge, formatRelativeTime, truncateMiddle } from '@/lib/utils';
-import { formatProviderName, formatProviderShort, getModelDirectOAuthStart } from '@/lib/catalog-utils';
+import { cn, formatRelativeTime, truncateMiddle } from '@/lib/utils';
+import { formatProviderShort, getModelDirectOAuthStart } from '@/lib/catalog-utils';
 
 type LocalVerifyState =
   | { status: 'idle' }
@@ -47,71 +48,17 @@ type LocalVerifyState =
       kid: string;
       merkle: BrowserMerkleVerifyResult;
     }
-  | { status: 'invalid'; reason: string };
-
-function formatVerificationStateLabel(state: string): string | null {
-  switch (state) {
-    case 'challenge-verified':
-      return 'Challenge-Verified';
-    case 'traffic-observed':
-      return 'Traffic-Observed';
-    case 'offline':
-      return 'Upstream Offline';
-    default:
-      return null;
-  }
-}
-
-const PROOF_DRAWER_RECEIPT_COPY: Readonly<
-  Record<
-    Locale,
-    {
-      readonly noSavedSubtitle: string;
-      readonly noSavedBody: string;
-      readonly savedBadge: string;
-      readonly modelMatchedBadge: string;
-      readonly zeroSilentSwapNote: string;
-    }
-  >
-> = {
-  en: {
-    noSavedSubtitle: 'No saved receipt yet',
-    noSavedBody:
-      'Every API response is Ed25519-signed. Run a live check below to generate and verify a receipt.',
-    savedBadge: 'Saved receipt',
-    modelMatchedBadge: 'Model matched',
-    zeroSilentSwapNote: 'Zero-Silent-Swap',
-  },
-  es: {
-    noSavedSubtitle: 'Aún sin recibo guardado',
-    noSavedBody:
-      'Cada respuesta de la API está firmada con Ed25519. Ejecuta una prueba abajo para generar y verificar un recibo.',
-    savedBadge: 'Recibo guardado',
-    modelMatchedBadge: 'Modelo verificado',
-    zeroSilentSwapNote: 'Zero-Silent-Swap',
-  },
-  zh: {
-    noSavedSubtitle: '暂无已保存回执',
-    noSavedBody:
-      '所有 API 响应均带有 Ed25519 签名。请在下方运行实时检测以生成并验证回执。',
-    savedBadge: '已保存回执',
-    modelMatchedBadge: '模型一致',
-    zeroSilentSwapNote: 'Zero-Silent-Swap',
-  },
-  fa: {
-    noSavedSubtitle: 'هنوز رسید ذخیره‌شده‌ای نیست',
-    noSavedBody:
-      'هر پاسخ API با Ed25519 امضا می‌شود. برای تولید و بررسی رسید، یک آزمایش زنده در پایین اجرا کنید.',
-    savedBadge: 'رسید ذخیره‌شده',
-    modelMatchedBadge: 'مدل منطبق',
-    zeroSilentSwapNote: 'بدون جایگزینی پنهان',
-  },
-};
+  | { status: 'invalid'; code: Extract<BrowserVerifyResult, { ok: false }>['code'] };
 
 export function ProofDrawer() {
   const { proofTarget, closeProof, directory, apiBaseUrl, onReceiptMinted } = useWireseal();
-  const { isRtl, locale } = useI18n();
-  const receiptCopy = PROOF_DRAWER_RECEIPT_COPY[locale];
+  const { isRtl, locale, dir, t } = useI18n();
+  const copy = t.proofDrawer;
+  const privacyLabels = {
+    zdr: copy.zdr,
+    'upstream-logs-no-train': copy.logs,
+    'upstream-trains': copy.trains,
+  };
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
   const liveAbortRef = React.useRef<AbortController | null>(null);
@@ -126,12 +73,19 @@ export function ProofDrawer() {
   );
   const [verifyState, setVerifyState] = React.useState<LocalVerifyState>({ status: 'idle' });
   const [nonce, setNonce] = React.useState<string>(() => createClientNonce());
-  const [customPrompt, setCustomPrompt] = React.useState<string>('');
+  const [customPrompt, setCustomPrompt] = React.useState<string | null>(null);
+  const prompt =
+    customPrompt ??
+    formatMessage(copy.defaultPrompt, {
+      model: proofTarget?.modelEntry.model.id ?? '',
+      json: JSON.stringify({ verified: true, nonce }),
+    });
   const [ephemeralProviderKey, setEphemeralProviderKey] = React.useState<string>('');
   const [showAdvancedChallenge, setShowAdvancedChallenge] = React.useState(false);
   const [runningLive, setRunningLive] = React.useState(false);
-  const [liveError, setLiveError] = React.useState<string | null>(null);
-  const [missingCredError, setMissingCredError] = React.useState(false);
+  const [liveError, setLiveError] = React.useState<
+    'missingKey' | 'rateLimit' | 'networkError' | number | null
+  >(null);
   const [liveOutput, setLiveOutput] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -145,14 +99,10 @@ export function ProofDrawer() {
     setActivePublicJwk(undefined);
     setVerifyState({ status: 'idle' });
     setLiveError(null);
-    setMissingCredError(false);
     setLiveOutput(null);
     setEphemeralProviderKey('');
-    const freshNonce = createClientNonce();
-    setNonce(freshNonce);
-    setCustomPrompt(
-      `Return strict JSON {"verified":true,"nonce":"${freshNonce}"} for ${proofTarget.modelEntry.model.id}.`,
-    );
+    setNonce(createClientNonce());
+    setCustomPrompt(null);
     return () => {
       liveAbortRef.current?.abort();
       liveAbortRef.current = null;
@@ -182,15 +132,11 @@ export function ProofDrawer() {
             merkle: merkleResult,
           });
         } else {
-          setVerifyState({ status: 'invalid', reason: sigResult.reason });
+          setVerifyState({ status: 'invalid', code: sigResult.code });
         }
-      } catch (err) {
+      } catch {
         if (verifySeqRef.current !== seq) return;
-        setVerifyState({
-          status: 'invalid',
-          reason:
-            err instanceof Error ? err.message : 'Browser Ed25519 verification failed.',
-        });
+        setVerifyState({ status: 'invalid', code: 'invalidSignature' });
       }
     },
     [directory.jwks, apiBaseUrl],
@@ -206,7 +152,6 @@ export function ProofDrawer() {
 
     setRunningLive(true);
     setLiveError(null);
-    setMissingCredError(false);
     try {
       const reqHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
       const trimmedKey = ephemeralProviderKey.trim();
@@ -220,7 +165,7 @@ export function ProofDrawer() {
         signal: controller.signal,
         body: JSON.stringify({
           modelId: targetModelId,
-          prompt: customPrompt.trim() || undefined,
+          prompt: prompt.trim() || undefined,
           nonce,
         }),
       });
@@ -231,10 +176,9 @@ export function ProofDrawer() {
       if (controller.signal.aborted || liveSeqRef.current !== seq) return;
 
       if (!res.ok || !data.receipt) {
-        if (data.code === 'missing_user_credential') {
-          setMissingCredError(true);
-        }
-        setLiveError(data.error ?? `Live proof challenge failed (HTTP ${res.status}).`);
+        if (data.code === 'missing_user_credential') setLiveError('missingKey');
+        else if (res.status === 429) setLiveError('rateLimit');
+        else setLiveError(res.status);
         return;
       }
 
@@ -245,7 +189,7 @@ export function ProofDrawer() {
       await runBrowserEd25519Verify(data.receipt, data.publicJwk);
     } catch {
       if (controller.signal.aborted || liveSeqRef.current !== seq) return;
-      setLiveError('Network error while contacting /api/verify/live.');
+      setLiveError('networkError');
     } finally {
       if (liveSeqRef.current === seq) {
         setRunningLive(false);
@@ -259,6 +203,7 @@ export function ProofDrawer() {
     [directory.offlineProviders],
   );
   const receipt = activeReceipt ?? entry?.latestReceipt ?? null;
+  const failovers = receipt?.failoverCount ?? 0;
   const cliCmd = receipt
     ? `npx wireseal-verify receipt ${receipt.receiptId}`
     : entry
@@ -278,6 +223,7 @@ export function ProofDrawer() {
           key="proof-drawer-dialog"
           className="fixed inset-0 z-50 flex justify-end"
           role="dialog"
+          dir={dir}
           aria-modal="true"
           aria-labelledby="proof-drawer-title"
         >
@@ -330,8 +276,12 @@ export function ProofDrawer() {
                       entry.healthState === 'pruned' ||
                       entry.verificationState === 'offline';
                     const stateLabel = isOffline
-                      ? 'Upstream Offline'
-                      : formatVerificationStateLabel(entry.verificationState);
+                      ? t.home.upstreamOffline
+                      : entry.verificationState === 'challenge-verified'
+                        ? t.status.challengeVerified
+                        : entry.verificationState === 'traffic-observed'
+                          ? t.status.trafficObserved
+                          : null;
                     if (!stateLabel) return null;
                     return (
                       <>
@@ -356,11 +306,13 @@ export function ProofDrawer() {
 
                   {entry.trustScore ? (
                     <span className="text-secondary-foreground tabular-nums">
-                      {entry.trustScore.total}/100 Trust
+                      {formatMessage(copy.trust, { score: entry.trustScore.total })}
                     </span>
                   ) : (
                     <span className="text-muted-foreground tabular-nums">
-                      {entry.passive.observedCalls24h} calls (24h)
+                      {entry.passive.observedCalls24h === 1
+                        ? copy.oneCall
+                        : formatMessage(copy.calls, { count: entry.passive.observedCalls24h })}
                     </span>
                   )}
 
@@ -383,20 +335,24 @@ export function ProofDrawer() {
 
                 <h2
                   id="proof-drawer-title"
+                  dir="ltr"
                   className="truncate text-base font-semibold tracking-tight"
                 >
                   {entry.model.name}
                 </h2>
                 <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                  {receipt ? receipt.modelServed : entry.model.id} ·{' '}
-                  {formatProviderName(receipt?.upstreamProvider ?? entry.activeProvider)} ·{' '}
+                  <bdi dir="ltr">{receipt ? receipt.modelServed : entry.model.id}</bdi> ·{' '}
+                  <bdi dir="ltr">
+                    {formatProviderShort(receipt?.upstreamProvider ?? entry.activeProvider)}
+                  </bdi> ·{' '}
                   {receipt ? (
-                    <>
-                      Signed{' '}
-                      <span suppressHydrationWarning>{formatRelativeTime(receipt.issuedAt)}</span>
-                    </>
+                    <span suppressHydrationWarning>
+                      {formatMessage(copy.signed, {
+                        time: formatRelativeTime(receipt.issuedAt, locale),
+                      })}
+                    </span>
                   ) : (
-                    <span>{receiptCopy.noSavedSubtitle}</span>
+                    <span>{copy.noSavedSubtitle}</span>
                   )}
                 </p>
               </div>
@@ -404,7 +360,7 @@ export function ProofDrawer() {
               <button
                 type="button"
                 onClick={closeProof}
-                aria-label="Close proof drawer"
+                aria-label={copy.close}
                 className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
               >
                 <X className="size-4" />
@@ -416,16 +372,16 @@ export function ProofDrawer() {
               <div className="flex flex-col divide-y divide-border">
                 {/* BLOCK 1: Real Persisted Cryptographic Receipt + [Verify Local] */}
                 <section className="flex flex-col gap-3 pb-5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-foreground">
-                      Ed25519 Receipt
+                      {copy.receipt}
                     </h3>
                     {receipt && (
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <CopyButton
                           value={JSON.stringify(receipt, null, 2)}
-                          label="Copy JSON"
-                          copiedLabel="Copied"
+                          label={copy.copyJson}
+                          copiedLabel={t.common.copied}
                         />
                         <Button
                           variant="primary"
@@ -438,7 +394,7 @@ export function ProofDrawer() {
                           ) : (
                             <ShieldCheck />
                           )}
-                          Verify Local
+                          {copy.verifyLocal}
                         </Button>
                       </div>
                     )}
@@ -449,7 +405,7 @@ export function ProofDrawer() {
                       data-receipt-lifecycle="true"
                       className="text-xs leading-relaxed text-muted-foreground"
                     >
-                      {receiptCopy.noSavedBody}
+                      {copy.noSavedBody}
                     </p>
                   ) : (
                     <>
@@ -479,7 +435,7 @@ export function ProofDrawer() {
                             className="overflow-hidden"
                           >
                             <div className="space-y-1 border-s-2 border-verified ps-3 py-1 text-xs text-verified">
-                              <div className="flex items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="flex items-center gap-1.5 font-medium">
                                   <svg
                                     viewBox="0 0 16 16"
@@ -496,16 +452,21 @@ export function ProofDrawer() {
                                       className="check-draw"
                                     />
                                   </svg>
-                                  Ed25519 signature valid (WebCrypto)
+                                  {copy.validSignature}
                                 </span>
-                                <span className="font-mono text-[11px] tabular-nums">
+                                <span dir="ltr" className="font-mono text-[11px] tabular-nums">
                                   {verifyState.durationMs}ms · {verifyState.kid}
                                 </span>
                               </div>
                               <div className="font-mono text-[10.5px] opacity-85">
                                 {verifyState.merkle.status === 'verified'
-                                  ? `RFC 6962 Tile Verified · Leaf #${verifyState.merkle.merkleIndex}/${verifyState.merkle.treeSize}`
-                                  : verifyState.merkle.reason}
+                                  ? formatMessage(copy.tileVerified, {
+                                      index: verifyState.merkle.merkleIndex,
+                                      size: verifyState.merkle.treeSize,
+                                    })
+                                  : verifyState.merkle.status === 'uncompacted'
+                                    ? copy.pending
+                                    : copy[verifyState.merkle.code]}
                               </div>
                             </div>
                           </motion.div>
@@ -537,7 +498,7 @@ export function ProofDrawer() {
                           >
                             <div className="flex items-center gap-2 border-s-2 border-failed ps-3 py-1 text-xs text-failed">
                               <AlertTriangle className="size-3.5 shrink-0" />
-                              <span>{verifyState.reason}</span>
+                              <span>{copy[verifyState.code]}</span>
                             </div>
                           </motion.div>
                         )}
@@ -545,7 +506,7 @@ export function ProofDrawer() {
 
                       <div className="divide-y divide-border/70 border-t border-border/70 text-xs">
                         <ReceiptRow
-                          label="Receipt ID"
+                          label={copy.receiptId}
                           value={receipt.receiptId}
                           mono
                           status={
@@ -555,21 +516,21 @@ export function ProofDrawer() {
                           }
                           badge={
                             receipt.signature === 'sample_ed25519_sig_preview_only'
-                              ? 'Demo sample'
-                              : receiptCopy.savedBadge
+                              ? copy.demo
+                              : copy.savedBadge
                           }
                         />
                         {receipt.upstreamOrigin && (
                           <ReceiptRow
-                            label="Pinned Origin"
+                            label={copy.origin}
                             value={receipt.upstreamOrigin}
                             mono
                             status="verified"
-                            badge="Pinned"
+                            badge={t.home.pinned}
                           />
                         )}
                         <ReceiptRow
-                          label="Model Match"
+                          label={copy.modelMatch}
                           value={`${receipt.upstreamModelRequested ?? receipt.modelRequested} → ${receipt.upstreamModelReturned ?? receipt.modelServed}`}
                           mono
                           status={
@@ -581,15 +542,15 @@ export function ProofDrawer() {
                           }
                           badge={
                             receipt.silentSwapDetected
-                              ? 'Silent Swap'
+                              ? copy.silentSwap
                               : !isValidReceiptModelMatch(receipt).ok
-                                ? 'Mismatch'
-                                : receiptCopy.modelMatchedBadge
+                                ? copy.mismatch
+                                : copy.modelMatchedBadge
                           }
                         />
                         {receipt.toolCallSafety && (
                           <ReceiptRow
-                            label="Tool Safety"
+                            label={copy.toolSafety}
                             value={receipt.toolCallSafety}
                             mono
                             status={
@@ -603,50 +564,68 @@ export function ProofDrawer() {
                             }
                             badge={
                               receipt.toolCallSafety === 'blocked-undeclared'
-                                ? 'Blocked'
+                                ? copy.blocked
                                 : receipt.toolCallSafety === 'malformed-json'
-                                  ? 'Malformed'
+                                  ? copy.malformed
                                   : receipt.toolCallSafety === 'no-tools'
-                                    ? 'No tools'
-                                    : 'Valid schema'
+                                    ? copy.noTools
+                                    : copy.validSchema
                             }
                           />
                         )}
                         <ReceiptRow
-                          label="Privacy & Failover"
-                          value={`${receipt.zdrEnforced ? 'ZDR-Only' : receipt.privacyPolicy ? formatPrivacyPolicyBadge(receipt.privacyPolicy).label : 'Standard'} · ${receipt.failoverCount ?? 0} failover${(receipt.failoverCount ?? 0) === 1 ? '' : 's'}${
-                            receipt.attemptedProviders && receipt.attemptedProviders.length > 0
-                              ? ` (${receipt.attemptedProviders.map(formatProviderShort).join(' → ')})`
-                              : ''
-                          }`}
+                          label={copy.privacy}
+                          value={
+                            <>
+                              {receipt.zdrEnforced
+                                ? t.common.zdrOnly
+                                : receipt.privacyPolicy
+                                  ? privacyLabels[receipt.privacyPolicy]
+                                  : copy.standard} ·{' '}
+                              {failovers === 1
+                                ? copy.oneFailover
+                                : formatMessage(copy.failovers, { count: failovers })}
+                              {receipt.attemptedProviders && receipt.attemptedProviders.length > 0 && (
+                                <bdi dir="ltr">
+                                  {' '}({receipt.attemptedProviders.map(formatProviderShort).join(' → ')})
+                                </bdi>
+                              )}
+                            </>
+                          }
                           status={receipt.zdrEnforced ? 'verified' : undefined}
                           badge={receipt.zdrEnforced ? 'ZDR' : receipt.quotaSource}
                         />
                         <ReceiptRow
-                          label="Request SHA-256"
+                          label={copy.requestHash}
                           value={truncateMiddle(receipt.requestSha256, 14, 10)}
                           mono
                         />
                         <ReceiptRow
-                          label="Response SHA-256"
+                          label={copy.responseHash}
                           value={truncateMiddle(receipt.responseSha256, 14, 10)}
                           mono
                         />
                         <ReceiptRow
-                          label="Ed25519 Sig"
+                          label={copy.signature}
                           value={`${truncateMiddle(receipt.signature, 12, 8)} (${receipt.keyId})`}
                           mono
                           status={verifyState.status === 'valid' ? 'verified' : undefined}
-                          badge={verifyState.status === 'valid' ? 'Verified' : 'EdDSA'}
+                          badge={verifyState.status === 'valid' ? t.common.verified : 'EdDSA'}
                         />
                         <ReceiptRow
-                          label="C2SP Merkle Log"
+                          label={copy.merkleLog}
                           value={
-                            receipt.merkleIndex !== null && receipt.merkleIndex !== undefined
-                              ? `leaf #${receipt.merkleIndex} · ${truncateMiddle(receipt.merkleRoot ?? 'compacted', 12, 6)}`
-                              : 'Pending 15m C2SP compaction'
+                            receipt.merkleIndex != null ? (
+                              <>
+                                {formatMessage(copy.leaf, { index: receipt.merkleIndex })}
+                                {receipt.merkleRoot && (
+                                  <bdi dir="ltr"> · {truncateMiddle(receipt.merkleRoot, 12, 6)}</bdi>
+                                )}
+                              </>
+                            ) : (
+                              copy.pending
+                            )
                           }
-                          mono
                           status={
                             verifyState.status === 'valid' && verifyState.merkle.status === 'verified'
                               ? 'verified'
@@ -654,10 +633,10 @@ export function ProofDrawer() {
                           }
                           badge={
                             verifyState.status === 'valid' && verifyState.merkle.status === 'verified'
-                              ? 'Tile Proven'
+                              ? copy.proven
                               : receipt.merkleIndex !== null && receipt.merkleIndex !== undefined
-                                ? 'Compacted'
-                                : 'Queued'
+                                ? copy.compacted
+                                : copy.queued
                           }
                         />
                       </div>
@@ -667,16 +646,16 @@ export function ProofDrawer() {
 
                 {/* BLOCK 3: Real 24h Passive Telemetry & Quantization (Hairline Grid) */}
                 <section className="flex flex-col gap-3 py-5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-xs font-semibold text-foreground">
-                      24h Telemetry &amp; Quantization
+                      {copy.telemetry}
                     </h3>
                   </div>
 
                   <div className="grid grid-cols-2 gap-px border-y border-border/70 bg-border/70 sm:grid-cols-4">
                     <div className="bg-surface-solid px-3 py-2.5">
-                      <div className="text-[10.5px] text-muted-foreground">24h Calls</div>
-                      <div className="mt-1 flex items-baseline gap-1.5">
+                      <div className="text-[10.5px] text-muted-foreground">{copy.callsLabel}</div>
+                      <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
                         <span
                           dir="ltr"
                           className="font-mono text-sm font-semibold text-foreground tabular-nums"
@@ -699,57 +678,60 @@ export function ProofDrawer() {
                           </span>
                         ) : (
                           <span dir="auto" className="text-[10.5px] text-verified">
-                            {receiptCopy.zeroSilentSwapNote}
+                            {copy.zeroSilentSwapNote}
                           </span>
                         )}
                       </div>
                     </div>
 
                     <div className="bg-surface-solid px-3 py-2.5">
-                      <div className="text-[10.5px] text-muted-foreground">p50 TTFT / Speed</div>
+                      <div className="text-[10.5px] text-muted-foreground">
+                        <bdi dir="ltr">p50</bdi> {t.status.colLatency}
+                      </div>
                       <div
-                        dir="ltr"
-                        className="mt-1 flex items-baseline gap-1.5 font-mono text-sm font-semibold text-foreground tabular-nums"
+                        className="mt-1 flex flex-wrap items-baseline gap-1.5 font-mono text-sm font-semibold text-foreground tabular-nums"
                       >
-                        <span>
+                        <span dir="ltr">
                           {entry.passive.p50TtftMs !== null
                             ? `${Math.round(entry.passive.p50TtftMs)}ms`
                             : '—'}
                         </span>
                         <span className="text-[10.5px] font-normal text-muted-foreground">
-                          {entry.passive.p50TokPerSec !== null
-                            ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
-                            : `~${entry.model.typicalTokPerSec} t/s`}
+                          <bdi dir="ltr">
+                            {entry.passive.p50TokPerSec !== null
+                              ? Math.round(entry.passive.p50TokPerSec)
+                              : `~${entry.model.typicalTokPerSec}`}
+                          </bdi>{' '}
+                          {t.common.tokensPerSecond}
                         </span>
                       </div>
                     </div>
 
                     <div className="bg-surface-solid px-3 py-2.5">
-                      <div className="text-[10.5px] text-muted-foreground">Tool Safety</div>
+                      <div className="text-[10.5px] text-muted-foreground">{copy.toolSafety}</div>
                       <div
-                        dir="ltr"
-                        className="mt-1 flex items-baseline gap-1.5 font-mono text-sm font-semibold text-foreground tabular-nums"
+                        className="mt-1 flex flex-wrap items-baseline gap-1.5 font-mono text-sm font-semibold text-foreground tabular-nums"
                       >
-                        <span>
+                        <span dir="ltr">
                           {entry.passive.toolSafetyPct !== null
                             ? `${entry.passive.toolSafetyPct}%`
                             : '—'}
                         </span>
                         <span className="text-[10.5px] font-normal text-muted-foreground">
-                          {entry.passive.toolBlockCount24h} blocked
+                          {formatMessage(copy.blockedCount, { count: entry.passive.toolBlockCount24h })}
                         </span>
                       </div>
                     </div>
 
                     <div className="bg-surface-solid px-3 py-2.5">
-                      <div className="text-[10.5px] text-muted-foreground">Quantization</div>
+                      <div className="text-[10.5px] text-muted-foreground">{t.status.colQuantization}</div>
                       <div
-                        dir="ltr"
+                        dir={entry.quantization ? 'ltr' : dir}
                         className="mt-1 font-mono text-xs font-semibold text-foreground tabular-nums"
                       >
                         {entry.quantization
                           ? `FP8+ ${Math.round(entry.quantization.fp8PlusPct)}%`
-                          : 'Unreported'}
+                          : copy.unreported}
                       </div>
                     </div>
                   </div>
@@ -757,13 +739,13 @@ export function ProofDrawer() {
 
                 {/* BLOCK 4: Run Real BYOK Challenge + CLI Verification */}
                 <section className="flex flex-col gap-3 pt-5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="text-xs font-semibold text-foreground">
-                        Run Live Check
+                        {copy.runLive}
                       </h3>
                       <p className="text-[11px] text-muted-foreground">
-                        Uses your saved key in /keys or a one-time RAM key.
+                        {copy.keyHint}
                       </p>
                     </div>
                     <button
@@ -771,7 +753,7 @@ export function ProofDrawer() {
                       onClick={() => setShowAdvancedChallenge((prev) => !prev)}
                       className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
                     >
-                      <span>{showAdvancedChallenge ? 'Hide options' : 'Customize'}</span>
+                      <span>{showAdvancedChallenge ? copy.hideOptions : copy.customize}</span>
                     </button>
                   </div>
 
@@ -779,7 +761,7 @@ export function ProofDrawer() {
                     <div className="flex flex-col gap-2.5">
                       <div className="flex items-end gap-2">
                         <label className="flex flex-1 flex-col gap-1">
-                          <span className="text-[11px] text-muted-foreground">Client Nonce</span>
+                          <span className="text-[11px] text-muted-foreground">{copy.nonce}</span>
                           <input
                             type="text"
                             value={nonce}
@@ -791,14 +773,11 @@ export function ProofDrawer() {
                         <button
                           type="button"
                           onClick={() => {
-                            const fresh = createClientNonce();
-                            setNonce(fresh);
-                            setCustomPrompt(
-                              `Return strict JSON {"verified":true,"nonce":"${fresh}"} for ${entry.model.id}.`,
-                            );
+                            setNonce(createClientNonce());
+                            setCustomPrompt(null);
                           }}
-                          title="New nonce"
-                          aria-label="New nonce"
+                          title={copy.newNonce}
+                          aria-label={copy.newNonce}
                           className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border px-2.5 font-mono text-[11px] text-muted-foreground hover:border-border-strong hover:text-foreground"
                         >
                           <RefreshCw className="size-3" />
@@ -807,25 +786,26 @@ export function ProofDrawer() {
 
                       <label className="flex flex-col gap-1">
                         <span className="text-[11px] text-muted-foreground">
-                          One-time X-Provider-Key (optional)
+                          {copy.providerKey}
                         </span>
                         <input
                           type="password"
                           value={ephemeralProviderKey}
                           onChange={(e) => setEphemeralProviderKey(e.target.value)}
-                          dir="ltr"
-                          placeholder="Leave blank to use saved /keys vault"
+                          dir={ephemeralProviderKey ? 'ltr' : dir}
+                          placeholder={copy.placeholder}
                           className="h-9 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                         />
                       </label>
 
                       <label className="flex flex-col gap-1">
                         <span className="text-[11px] text-muted-foreground">
-                          Challenge Prompt
+                          {copy.prompt}
                         </span>
                         <textarea
                           rows={2}
-                          value={customPrompt}
+                          dir="auto"
+                          value={prompt}
                           onChange={(e) => setCustomPrompt(e.target.value)}
                           className="min-h-[56px] resize-y rounded-lg border border-border bg-inset px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                         />
@@ -835,7 +815,10 @@ export function ProofDrawer() {
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <span className="font-mono text-[10.5px] text-muted-foreground">
-                      Routes: {entry.model.routes.map((r) => formatProviderShort(r.provider)).join(' · ')}
+                      {copy.routes}:{' '}
+                      <bdi dir="ltr">
+                        {entry.model.routes.map((r) => formatProviderShort(r.provider)).join(' · ')}
+                      </bdi>
                     </span>
                     <button
                       type="button"
@@ -848,12 +831,12 @@ export function ProofDrawer() {
                       ) : (
                         <Zap className="size-3.5" />
                       )}
-                      <span>{runningLive ? 'Probing upstream...' : 'Run Live Check'}</span>
+                      <span>{runningLive ? copy.probing : copy.runLive}</span>
                     </button>
                   </div>
 
                   <AnimatePresence initial={false}>
-                    {liveError && (
+                    {liveError !== null && (
                       <motion.div
                         key="live-error"
                         initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
@@ -878,8 +861,12 @@ export function ProofDrawer() {
                         className="overflow-hidden"
                       >
                         <div className="space-y-2 rounded-lg border border-failed-border bg-failed-bg px-3 py-2.5 text-xs text-failed">
-                          <p>{liveError}</p>
-                          {missingCredError && (
+                          <p>
+                            {typeof liveError === 'number'
+                              ? formatMessage(copy.liveFailed, { status: liveError })
+                              : copy[liveError]}
+                          </p>
+                          {liveError === 'missingKey' && (
                             <div className="flex flex-wrap items-center gap-2 pt-0.5">
                               {directOAuth ? (
                                 <a
@@ -887,7 +874,7 @@ export function ProofDrawer() {
                                   className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90"
                                 >
                                   <Zap className="size-3" />
-                                  Connect {directOAuth.providerName} Free (1-Click)
+                                  {formatMessage(copy.connectOAuth, { provider: directOAuth.providerName })}
                                   <ArrowRight className="size-3 rtl:rotate-180" />
                                 </a>
                               ) : (
@@ -897,7 +884,9 @@ export function ProofDrawer() {
                                   className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90"
                                 >
                                   <KeyRound className="size-3" />
-                                  Connect Free {formatProviderName(primaryProvider)} Key
+                                  {formatMessage(copy.connectKey, {
+                                    provider: formatProviderShort(primaryProvider),
+                                  })}
                                   <ArrowRight className="size-3 rtl:rotate-180" />
                                 </Link>
                               )}
@@ -933,13 +922,13 @@ export function ProofDrawer() {
                       >
                         <div className="rounded-lg border border-verified-border bg-inset p-2.5">
                           <div className="mb-1 text-[11px] font-medium text-verified">
-                            Real BYOK challenge receipt returned &amp; locally verified
+                            {copy.output}
                           </div>
                           <pre
                             dir="ltr"
                             tabIndex={0}
                             role="region"
-                            aria-label="Live verification output"
+                            aria-label={copy.output}
                             className="overflow-x-auto font-mono text-[11px] text-secondary-foreground"
                           >
                             {liveOutput}
@@ -956,7 +945,7 @@ export function ProofDrawer() {
                         {cliCmd}
                       </span>
                     </div>
-                    <CopyButton value={cliCmd} label="Copy CLI" copiedLabel="Copied" />
+                    <CopyButton value={cliCmd} label={copy.copyCli} copiedLabel={t.common.copied} />
                   </div>
                 </section>
               </div>
@@ -976,26 +965,27 @@ function ReceiptRow({
   badge,
 }: {
   readonly label: string;
-  readonly value: string;
+  readonly value: React.ReactNode;
   readonly mono?: boolean;
   readonly status?: 'verified' | 'degraded' | 'failed';
   readonly badge?: string;
 }) {
   return (
     <div className="flex items-center justify-between gap-3 py-2.5">
-      <span className="shrink-0 text-[11px] text-muted-foreground">{label}</span>
+      <span className="text-[11px] text-muted-foreground">{label}</span>
       <div className="flex min-w-0 items-center gap-2">
         <span
           dir={mono ? 'ltr' : undefined}
           className={cn(
-            'truncate text-foreground',
-            mono && 'font-mono text-[11px] tabular-nums',
+            'text-foreground',
+            mono ? 'truncate font-mono text-[11px] tabular-nums' : 'break-words',
           )}
         >
           {value}
         </span>
         {badge && (
           <Badge
+            dir="auto"
             variant={
               status === 'verified'
                 ? 'verified'

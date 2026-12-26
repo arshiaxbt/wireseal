@@ -2,6 +2,7 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import type { WiresealModel } from '@wireseal/shared/models';
+import type { Messages } from './i18n/types';
 import type { PrivacyPolicy } from '@wireseal/shared/headers';
 
 export {
@@ -50,9 +51,17 @@ export function formatContextLength(tokens: number): string {
   return String(tokens);
 }
 
-export function formatRelativeTime(isoTimestamp: string | null | undefined): string {
+export function formatRelativeTime(isoTimestamp: string | null | undefined, locale?: string): string {
   if (!isoTimestamp) return 'pending';
   const deltaMs = Date.now() - new Date(isoTimestamp).getTime();
+  if (locale) {
+    const elapsed = Number.isFinite(deltaMs) ? Math.max(0, deltaMs / 1000) : 0;
+    const rtf = new Intl.RelativeTimeFormat(locale, { style: 'short' });
+    if (elapsed < 60) return rtf.format(-Math.max(1, Math.floor(elapsed)), 'second');
+    if (elapsed < 3600) return rtf.format(-Math.floor(elapsed / 60), 'minute');
+    if (elapsed < 86400) return rtf.format(-Math.floor(elapsed / 3600), 'hour');
+    return rtf.format(-Math.floor(elapsed / 86400), 'day');
+  }
   if (!Number.isFinite(deltaMs) || deltaMs < 0) return 'just now';
   const seconds = Math.floor(deltaMs / 1000);
   if (seconds < 45) return `${Math.max(1, seconds)}s ago`;
@@ -258,18 +267,21 @@ export function formatPrivacyPolicyBadge(policy: PrivacyPolicy): PrivacyPolicyBa
   }
 }
 
-export function formatModalitiesLabel(model: WiresealModel): string {
+export function formatModalitiesLabel(
+  model: WiresealModel,
+  labels?: Messages['compareDrawer'],
+): string {
   const mods = model.inputModalities;
   if (mods.includes('audio') && mods.includes('video') && mods.includes('image')) {
-    return 'Omni (T·I·V·A)';
+    return labels?.omni ?? 'Omni (T·I·V·A)';
   }
   if (mods.includes('video') && mods.includes('image')) {
-    return 'Text · Image · Video';
+    return labels?.video ?? 'Text · Image · Video';
   }
   if (mods.includes('image')) {
-    return 'Text · Image';
+    return labels?.image ?? 'Text · Image';
   }
-  return model.supportsTools ? 'Text · Tools' : 'Text · Code';
+  return model.supportsTools ? (labels?.tools ?? 'Text · Tools') : (labels?.code ?? 'Text · Code');
 }
 
 export function formatModalitiesCompact(model: WiresealModel): string {

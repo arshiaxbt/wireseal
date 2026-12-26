@@ -80,6 +80,7 @@ export interface GatewayBindings {
   WIRESEAL_ED25519_KEY_ID?: string;
   WIRESEAL_ED25519_ADDITIONAL_PUBLIC_JWKS?: string;
   WIRESEAL_BYOK_MASTER_KEY?: string;
+  WIRESEAL_SELFHOST_API_KEY?: string;
   WIRESEAL_INTERNAL_SECRET?: string;
   INTERNAL_VERIFIER_SECRET?: string;
   SENTRY_DSN?: string;

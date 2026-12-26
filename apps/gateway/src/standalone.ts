@@ -35,6 +35,9 @@ export function buildStandaloneBindings(env: NodeJS.ProcessEnv): GatewayBindings
     ...(env.WIRESEAL_BYOK_MASTER_KEY
       ? { WIRESEAL_BYOK_MASTER_KEY: env.WIRESEAL_BYOK_MASTER_KEY }
       : {}),
+    ...(env.WIRESEAL_SELFHOST_API_KEY
+      ? { WIRESEAL_SELFHOST_API_KEY: env.WIRESEAL_SELFHOST_API_KEY }
+      : {}),
     ...(env.WIRESEAL_INTERNAL_SECRET
       ? { WIRESEAL_INTERNAL_SECRET: env.WIRESEAL_INTERNAL_SECRET }
       : {}),
@@ -145,7 +148,8 @@ export function startStandaloneServer(options?: {
   // Standard Node.js 20+ HTTP server with streaming SSE support
   const server = http.createServer(async (req, res) => {
     try {
-      const originHost = req.headers.host || `${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`;
+      const fallbackHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
+      const originHost = req.headers.host || `${fallbackHost}:${port}`;
       const proto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
       const url = `${proto}://${originHost}${req.url ?? '/'}`;
       const body = await readNodeRequestBody(req);

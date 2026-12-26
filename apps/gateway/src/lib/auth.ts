@@ -798,6 +798,36 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
     : false;
 
   if (apiKey) {
+    // Optional self-hosted static API key (e.g. Docker / Railway 1-click deploys without Cloudflare KV/Postgres).
+    // Strictly inactive unless explicitly configured with >= 16 characters (never set on hosted api.wireseal.dev).
+    const selfHostApiKey = env.WIRESEAL_SELFHOST_API_KEY?.trim();
+    if (selfHostApiKey && selfHostApiKey.length >= 16) {
+      const [providedDigest, expectedDigest] = await Promise.all([
+        crypto.subtle.digest('SHA-256', utf8ToBytes(apiKey)),
+        crypto.subtle.digest('SHA-256', utf8ToBytes(selfHostApiKey)),
+      ]);
+      if (constantTimeEqual(new Uint8Array(providedDigest), new Uint8Array(expectedDigest))) {
+        const parsedRpm = Number.parseInt(env.USER_DEFAULT_RPM ?? '120', 10);
+        const effectiveRpm = Number.isFinite(parsedRpm) && parsedRpm > 0 ? parsedRpm : 120;
+        if (typeof c.set === 'function') {
+          c.set('rateLimitRpm', effectiveRpm);
+        }
+        return {
+          ok: true,
+          principal: {
+            userId: 'selfhost',
+            apiKeyId: 'selfhost-env',
+            isPlayground: false,
+            isLiveProof,
+            zdrOnly: headerZdrOnly,
+            rateLimitRpm: effectiveRpm,
+            ...(statelessProviderKey ? { statelessProviderKey, statelessProviderAuth } : {}),
+            ...(preferredProvider ? { preferredProvider } : {}),
+          },
+        };
+      }
+    }
+
     const keyHash = await sha256Hex(apiKey);
     const kvKey = `${KV_API_KEY_PREFIX}${keyHash}`;
 

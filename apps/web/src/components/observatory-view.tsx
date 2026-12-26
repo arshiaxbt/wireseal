@@ -7,6 +7,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowUpDown,
+  ArrowUpRight,
   Clock,
   Loader2,
   RefreshCw,
@@ -17,10 +18,14 @@ import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { cn } from '@/lib/utils';
+import { CopyButton } from './copy-button';
 import { formatObservatoryExport } from './observatory-export';
+import { summarizeObservatoryIntegrity, type IntegrityRoute } from './observatory-integrity';
 
 const MIN_GLOBAL_OBSERVATORY_SAMPLES = 10;
 const MIN_ROW_OBSERVATORY_SAMPLES = 5;
+const VERIFY_LOG_COMMAND = 'npx wireseal-verify log-verify --api https://api.wireseal.dev';
+const INTEGRITY_PREVIEW_SIZE = 4;
 
 export interface ObservatoryProviderRow {
   readonly provider: string;
@@ -66,6 +71,220 @@ export interface ObservatorySnapshot {
   };
   readonly providers: readonly ObservatoryProviderRow[];
   readonly fastest_routes: readonly ObservatoryModelRouteRow[];
+  readonly integrity_routes?: readonly IntegrityRoute[];
+}
+
+function IntegrityTracker({ data }: { readonly data: ObservatorySnapshot | null }) {
+  const { t, locale } = useI18n();
+  const labels = t.observatory;
+  const [expanded, setExpanded] = React.useState(false);
+  const { providers, verifiedProviders, silentSwapCount24h } = React.useMemo(
+    () => summarizeObservatoryIntegrity(data?.integrity_routes ?? []),
+    [data?.integrity_routes],
+  );
+  const visible = providers.slice(0, expanded ? providers.length : INTEGRITY_PREVIEW_SIZE);
+  // Keep the strongest verified result visible even when alerts fill the preview.
+  if (!expanded && verifiedProviders > 0 && !visible.some((p) => p.verified)) {
+    visible[visible.length - 1] = providers.find((p) => p.verified)!;
+  }
+  const hasData = providers.length > 0;
+  const hasAlerts = providers.some((p) => p.flaggedRoutes.length > 0);
+  const canExpand =
+    providers.length > INTEGRITY_PREVIEW_SIZE || providers.some((p) => p.flaggedRoutes.length > 1);
+  const names = React.useMemo(
+    () => new Map(data?.providers.map((p) => [p.provider, p.name])),
+    [data?.providers],
+  );
+
+  function renderRow(row: (typeof providers)[number] | IntegrityRoute, providerName?: string) {
+    const flagged = 'flaggedRoutes' in row ? row.flaggedRoutes.length > 0 : true;
+    const verified = 'verified' in row && row.verified;
+    const rate = row.modelMatchPct;
+    const match =
+      rate == null
+        ? '—'
+        : rate > 99.99 && (rate < 100 || row.silentSwapCount24h > 0)
+          ? '<100%'
+          : `${rate.toLocaleString(locale, { maximumFractionDigits: 2 })}%`;
+    const model = row.modelId && (
+      <bdi
+        dir="ltr"
+        title={row.modelId}
+        className="block min-w-0 truncate font-mono font-normal text-muted-foreground rtl:text-right"
+      >
+        {row.modelId}
+      </bdi>
+    );
+    const swapProvider = row.swapProviders?.[0];
+    const swapOn =
+      !row.provider && swapProvider
+        ? formatMessage(labels.swapOnTemplate, {
+            provider: names.get(swapProvider) ?? swapProvider,
+          })
+        : null;
+    const proof = row.receiptId && (
+      <Link
+        href={`/verify?receipt=${encodeURIComponent(row.receiptId)}`}
+        prefetch={false}
+        title={labels.verifyReceipt}
+        aria-label={[swapOn ?? providerName, row.modelId, labels.verifyReceipt]
+          .filter(Boolean)
+          .join(' · ')}
+        className="inline-flex min-w-0 max-w-full items-center gap-1 align-middle hover:underline"
+      >
+        <span className="truncate">{swapOn ?? providerName ?? model}</span>
+        <ArrowUpRight aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+      </Link>
+    );
+    return (
+      <React.Fragment key={providerName ? 'provider' : row.modelId}>
+        <tr className={cn('border-t border-border/60', providerName && model && '[&>td]:pt-2')}>
+          <th
+            scope="row"
+            className={cn(
+              'min-w-0 truncate py-2 ps-3 pe-1 text-start font-medium rtl:text-right',
+              !providerName && 'ps-5',
+              providerName && model && 'pb-0',
+            )}
+          >
+            {swapOn ? providerName : proof || providerName || model}
+          </th>
+          <td className="text-muted-foreground">
+            <bdi dir="ltr">{row.observedCalls24h.toLocaleString(locale)}</bdi>
+          </td>
+          <td className={cn(verified && 'text-verified', flagged && 'text-degraded')}>
+            {verified && <span className="sr-only">{t.common.verified} </span>}
+            {flagged && (
+              <span className="sr-only">
+                {row.silentSwapCount24h > 0
+                  ? t.proofDrawer.silentSwap
+                  : t.proofDrawer.mismatch}{' '}
+              </span>
+            )}
+            <bdi dir="ltr">{match}</bdi>
+          </td>
+          <td className={cn('pe-3', row.silentSwapCount24h > 0 && 'text-degraded')}>
+            <bdi dir="ltr">{row.silentSwapCount24h.toLocaleString(locale)}</bdi>
+          </td>
+        </tr>
+        {providerName && model && (
+          <tr>
+            <td colSpan={4} className="min-w-0 px-3 pb-2 text-start">
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                {model}
+                {swapOn && <span className="max-w-1/2 min-w-0 shrink-0">{proof}</span>}
+              </div>
+            </td>
+          </tr>
+        )}
+      </React.Fragment>
+    );
+  }
+
+  return (
+    <section aria-labelledby="integrity-title" className="min-w-0 space-y-2.5 text-xs">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h2 id="integrity-title" className="flex min-w-0 items-center gap-1.5 font-semibold">
+          <ShieldCheck aria-hidden className="size-3.5 shrink-0 text-verified" />
+          {labels.integrityTitle}
+        </h2>
+        <span className="text-[11px] text-muted-foreground">{labels.integritySource}</span>
+      </div>
+      <div className="min-w-0 rounded-lg border border-border">
+        <dl className="grid min-w-0 grid-cols-2 gap-y-3 rounded-t-lg bg-surface/60 py-3 text-[11px] text-muted-foreground lg:grid-cols-[1fr_1.2fr_2.4fr]">
+          <div className="flex min-w-0 flex-col justify-between px-3">
+            <dt>{labels.verifiedProviders}</dt>
+            <dd
+              className={cn(
+                'mt-1 font-mono text-lg font-semibold tabular-nums',
+                verifiedProviders > 0 && 'text-verified',
+              )}
+            >
+              <bdi dir="ltr">{hasData ? verifiedProviders.toLocaleString(locale) : '—'}</bdi>
+            </dd>
+          </div>
+          <div className="flex min-w-0 flex-col justify-between border-s border-border px-3">
+            <dt>{labels.swapAlerts}</dt>
+            <dd
+              className={cn(
+                'mt-1 font-mono text-lg font-semibold tabular-nums',
+                silentSwapCount24h > 0 && 'text-degraded',
+              )}
+            >
+              <bdi dir="ltr">{hasData ? silentSwapCount24h.toLocaleString(locale) : '—'}</bdi>
+            </dd>
+          </div>
+          <div className="col-span-2 min-w-0 border-border px-3 lg:col-span-1 lg:border-s">
+            <dt>{labels.verifyLog}</dt>
+            <dd className="mt-1 flex min-w-0 items-center justify-between gap-2">
+              <code
+                dir="ltr"
+                className="min-w-0 select-all font-mono text-foreground [overflow-wrap:anywhere]"
+              >
+                {VERIFY_LOG_COMMAND}
+              </code>
+              <CopyButton
+                iconOnly
+                value={VERIFY_LOG_COMMAND}
+                label={labels.copyLogCommand}
+                copiedLabel={t.common.copied}
+                className="size-8"
+              />
+            </dd>
+          </div>
+        </dl>
+        {!hasAlerts && (
+          <p className="border-t border-border px-3 py-2 text-muted-foreground">
+            {hasData ? labels.noSwaps : labels.awaitingChecks}
+          </p>
+        )}
+        {hasData && (
+          <table className="w-full min-w-0 table-fixed border-t border-border text-end text-[11px] [overflow-wrap:anywhere]">
+            <thead className="text-muted-foreground">
+              <tr className="[&>th]:py-2 [&>th]:font-medium">
+                <th scope="col" className="ps-3 text-start">
+                  {labels.providerModel}
+                </th>
+                <th scope="col" className="w-[17%] text-end sm:w-28">
+                  {labels.checks}
+                </th>
+                <th scope="col" className="w-[23%] text-end sm:w-28">
+                  {labels.match}
+                </th>
+                <th scope="col" className="w-[18%] pe-3 text-end sm:w-28">
+                  {labels.swaps}
+                </th>
+              </tr>
+            </thead>
+            {visible.map((row) => {
+              const name = row.provider
+                ? (names.get(row.provider) ?? row.provider)
+                : labels.modelOnly;
+              return (
+                <tbody key={row.provider ?? row.modelId} className="tabular-nums">
+                  {renderRow(row, name)}
+                  {!row.modelId &&
+                    (expanded ? row.flaggedRoutes : row.flaggedRoutes.slice(0, 1)).map((route) =>
+                      renderRow(route),
+                    )}
+                </tbody>
+              );
+            })}
+          </table>
+        )}
+        {canExpand && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+            className="w-full cursor-pointer border-t border-border py-2 text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            {expanded ? labels.showLess : labels.showAll}
+          </button>
+        )}
+      </div>
+    </section>
+  );
 }
 
 type FilterMode = 'all' | 'oauth' | 'zdr' | 'observed';
@@ -247,6 +466,8 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
           </div>
         </div>
       </section>
+
+      <IntegrityTracker data={data} />
 
       {/* Filters & Search */}
       <div className="flex flex-wrap items-center justify-between gap-3">

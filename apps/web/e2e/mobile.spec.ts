@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page } from '@playwright/test';
+import { loadLocaleMessages } from '../src/lib/i18n';
 import { fa } from '../src/lib/i18n/locales/fa';
 import {
   LOCALE_COOKIE_NAME,
@@ -67,6 +68,80 @@ for (const locale of SUPPORTED_LOCALES) {
       expect(errors).toEqual([]);
     });
   }
+
+  test(`${locale} /observatory fits long model IDs and copies the Merkle command at 375px`, async ({
+    page,
+  }) => {
+    const { observatory, common } = await loadLocaleMessages(locale);
+    const modelId = `test/${'long-model-id-'.repeat(12)}`;
+    const clean = {
+      modelId: 'test/matched',
+      provider: 'matched',
+      observedCalls24h: 4,
+      modelMatchPct: 100,
+      silentSwapCount24h: 0,
+    };
+    const flagged = {
+      modelId,
+      provider: 'flagged',
+      observedCalls24h: 4,
+      modelMatchPct: 75,
+      silentSwapCount24h: 1,
+      receiptId: 'test-swap',
+    };
+    const lowMatches = ['a', 'b', 'c'].map((provider) => ({
+      ...clean,
+      provider,
+      modelId: `test/${provider}`,
+      modelMatchPct: 98,
+      observedCalls24h: 50,
+    }));
+    let integrity = [clean, flagged, ...lowMatches];
+    await page.route('**/api/observatory', (route) =>
+      route.fulfill({
+        json: { providers: [], fastest_routes: [], integrity_routes: integrity },
+      }),
+    );
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await visit(page, locale, '/observatory');
+    const tracker = page.getByRole('region', { name: observatory.integrityTitle });
+    const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+    await refresh.click();
+    const model = tracker.getByText(modelId, { exact: true });
+    await expect(model).toBeVisible();
+    await expect(tracker.getByText(clean.modelId, { exact: true })).toBeVisible();
+    await expect(tracker.getByText('test/c', { exact: true })).toHaveCount(0);
+    await tracker.getByRole('button', { name: observatory.showAll }).click();
+    await expect(tracker.getByText('test/c', { exact: true })).toBeVisible();
+    await expect(tracker.getByRole('link')).toHaveAttribute('href', '/verify?receipt=test-swap');
+    expect(
+      await model.evaluate((el) => ({
+        direction: getComputedStyle(el).direction,
+        truncated:
+          el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis',
+      })),
+    ).toEqual({ direction: 'ltr', truncated: true });
+    expect(
+      await tracker.evaluate((section) => {
+        const html = document.documentElement;
+        const main = section.closest('main')!;
+        return Math.max(...[html, main, section].map((el) => el.scrollWidth - el.clientWidth));
+      }),
+    ).toBe(0);
+    await tracker.getByRole('button', { name: observatory.copyLogCommand }).click();
+    await expect(tracker.getByRole('button', { name: common.copied })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      'npx wireseal-verify log-verify --api https://api.wireseal.dev',
+    );
+
+    integrity = [clean];
+    await refresh.click();
+    await expect(tracker.getByText(observatory.noSwaps)).toBeVisible();
+    integrity = [];
+    await refresh.click();
+    await expect(tracker.getByText(observatory.awaitingChecks)).toBeVisible();
+    await expect(tracker.getByText(observatory.noSwaps)).toHaveCount(0);
+  });
 }
 
 test('Persian Observatory keeps coverage values aligned with their labels', async ({ page }) => {

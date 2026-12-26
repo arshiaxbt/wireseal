@@ -6,6 +6,8 @@
 declare module '@playwright/test' {
   export interface Locator {
     first(): Locator;
+    getByRole(role: string, options?: { name?: string | RegExp; exact?: boolean }): Locator;
+    getByText(text: string, options?: { exact?: boolean }): Locator;
     click(): Promise<void>;
     evaluate<R>(fn: (element: HTMLElement) => R): Promise<R>;
     count(): Promise<number>;
@@ -23,6 +25,7 @@ declare module '@playwright/test' {
   }
 
   export interface BrowserContext {
+    grantPermissions(permissions: string[]): Promise<void>;
     addCookies(
       cookies: Array<{
         name: string;
@@ -34,7 +37,12 @@ declare module '@playwright/test' {
     ): Promise<void>;
   }
 
+  export interface Route {
+    fulfill(options: { json: unknown }): Promise<void>;
+  }
+
   export interface Page {
+    route(pattern: string, handler: (route: Route) => Promise<void>): Promise<void>;
     goto(
       url: string,
       options?: { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle' | 'commit'; timeout?: number },
@@ -63,6 +71,8 @@ declare module '@playwright/test' {
     toContain(expected: string): void;
     toMatch(expected: RegExp | string): void;
     toBeVisible(options?: { timeout?: number }): Promise<void>;
+    toHaveAttribute(name: string, expected: string): Promise<void>;
+    toHaveCount(count: number): Promise<void>;
   }
 
   export function expect<T>(actual: T, message?: string): ExpectMatchers<T>;

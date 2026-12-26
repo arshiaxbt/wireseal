@@ -72,7 +72,7 @@ export async function GET() {
     `- [Setup & Error-Rescue Guides](${appUrl}/guides): Step-by-step guides — ${ALL_GUIDE_PAGES.map((g) => `[${g.shortTitle}](${appUrl}/guides/${g.slug})`).join(', ')}.`,
     `- [Dedicated Multimodal Free API Hubs](${appUrl}/free-ai-api): ${MULTIMODAL_HUB_LIST.map((h) => `[${h.shortTitle}](${appUrl}/${h.slug})`).join(', ')}.`,
     `- [Model-Family Free API Hubs](${appUrl}/free/deepseek-api): ${MODEL_FAMILY_HUBS.map((h) => `[${h.shortTitle}](${appUrl}/free/${h.family})`).join(', ')}.`,
-    `- [Live Telemetry Observatory](${appUrl}/observatory): Public free-AI speed, uptime, p50 TTFT, and 429 reliability leaderboard powered by live gateway telemetry (\`${apiBase}/v1/observatory\`).`,
+    `- [Live Telemetry Observatory](${appUrl}/observatory) combines speed, uptime, p50 TTFT and 429 rates (\`${apiBase}/v1/observatory\`) with 24h model identity checks from saved receipts. The tracker flags routes with a silent swap or a match rate below 99%.`,
     `- [Structured Pricing (pricing.md)](${appUrl}/pricing.md): Machine-readable $0.00 pricing, 0% BYOK markup, rate limits, and self-hosting footprint.`,
     `- [Agent Setup Skill (SKILL.md)](${appUrl}/SKILL.md): Installable agent instruction file for configuring Wireseal in Claude Code, Cursor, Codex, and OpenCode.`,
     `- [AI Catalog Manifest](${appUrl}/.well-known/ai-catalog.json): Machine-readable discovery manifest listing MCP, OpenAPI, JWKS, and transparency endpoints.`,

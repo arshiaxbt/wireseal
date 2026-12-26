@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { getGatewayServiceBinding } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl } from '@/lib/utils';
+import { getObservatoryIntegrityRoutes } from '@/lib/wireseal-data';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,18 +12,14 @@ export async function GET() {
   const targetUrl = `${apiBase}/v1/observatory`;
 
   try {
-    const res = gatewayService
-      ? await gatewayService.fetch(targetUrl, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          signal: AbortSignal.timeout(8_000),
-        })
-      : await fetch(targetUrl, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          cache: 'no-store',
-          signal: AbortSignal.timeout(8_000),
-        });
+    const request = new Request(targetUrl, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(8_000),
+    });
+    const [res, integrity_routes] = await Promise.all([
+      gatewayService ? gatewayService.fetch(request) : fetch(request, { cache: 'no-store' }),
+      getObservatoryIntegrityRoutes().catch(() => []),
+    ]);
 
     if (!res.ok) {
       return NextResponse.json(
@@ -31,14 +28,15 @@ export async function GET() {
       );
     }
 
-    const body = await res.text();
-    return new NextResponse(body, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=120',
+    const snapshot = await res.json();
+    return NextResponse.json(
+      { ...snapshot, integrity_routes },
+      {
+        headers: {
+          'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=120',
+        },
       },
-    });
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Unable to fetch observatory telemetry.' },

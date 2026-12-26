@@ -69,4 +69,25 @@ describe('formatObservatoryExport', () => {
       providers: rows,
     });
   });
+
+  it.each(['csv', 'json'] as const)(
+    'keeps global integrity rows out of filtered %s downloads',
+    (format) => {
+      const withIntegrity = {
+        ...snapshot,
+        integrity_routes: [
+          {
+            provider: 'beta',
+            modelId: 'other',
+            observedCalls24h: 2,
+            modelMatchPct: 50,
+            silentSwapCount24h: 1,
+          },
+        ],
+      };
+      expect(formatObservatoryExport(withIntegrity, [provider], format)).toBe(
+        formatObservatoryExport(snapshot, [provider], format),
+      );
+    },
+  );
 });

@@ -443,6 +443,56 @@ function getSqlClientFromDb(db: ReturnType<typeof openPostgresDb>): TaggedSqlCli
   return typeof sqlClient === 'function' ? sqlClient : null;
 }
 
+async function executeApiKeyUsageUpdate(
+  sqlClient: TaggedSqlClient,
+  entry: PendingApiKeyUsageEntry,
+): Promise<void> {
+  // Pass ISO-8601 strings with explicit ::timestamptz casts rather than Date objects:
+  // drizzle-orm/postgres-js overwrites postgres.js's OID 1184 serializer with an identity
+  // function, so raw db.$client calls with Date throw ERR_INVALID_ARG_TYPE in postgres.js Bind().
+  const lastIso = new Date(entry.lastRequestMs).toISOString();
+  await sqlClient`UPDATE apikey SET request_count = request_count + ${entry.delta}, last_request = ${lastIso}::timestamptz, updated_at = ${lastIso}::timestamptz WHERE id = ${entry.apiKeyId} AND user_id = ${entry.userId}`;
+}
+
+function logApiKeyUsageFlushError(
+  env: GatewayBindings,
+  entry: PendingApiKeyUsageEntry,
+  err: unknown,
+): void {
+  const errObj =
+    err && typeof err === 'object'
+      ? (err as { name?: unknown; code?: unknown; message?: unknown })
+      : null;
+  const rawMsg =
+    err instanceof Error
+      ? err.message
+      : typeof errObj?.message === 'string'
+        ? errObj.message
+        : String(err);
+  const safeMsg = rawMsg
+    .replace(/postgres(?:ql)?:\/\/\S+/gi, 'postgres://[REDACTED]')
+    .replace(/\bwsl_(?:live|play)_[A-Za-z0-9_-]+/g, 'wsl_[REDACTED]')
+    .slice(0, 240);
+  console.error(
+    '[wireseal-gateway] api key usage flush failed:',
+    JSON.stringify({
+      event: 'apikey_usage_flush_failed',
+      apiKeyId: entry.apiKeyId,
+      delta: entry.delta,
+      driver: env.NEON_HD?.connectionString
+        ? 'hyperdrive'
+        : env.DATABASE_URL
+          ? 'neon-http'
+          : 'none',
+      errorName: typeof errObj?.name === 'string' ? errObj.name : 'Error',
+      ...(typeof errObj?.code === 'string' || typeof errObj?.code === 'number'
+        ? { errorCode: String(errObj.code) }
+        : {}),
+      errorMessage: safeMsg,
+    }),
+  );
+}
+
 async function flushApiKeyUsageEntryToNeon(
   env: GatewayBindings,
   entry: PendingApiKeyUsageEntry,
@@ -453,10 +503,10 @@ async function flushApiKeyUsageEntryToNeon(
   if (!sqlClient) return 'skipped';
 
   try {
-    const lastDate = new Date(entry.lastRequestMs);
-    await sqlClient`UPDATE apikey SET request_count = request_count + ${entry.delta}, last_request = ${lastDate}, updated_at = ${lastDate} WHERE id = ${entry.apiKeyId} AND user_id = ${entry.userId}`;
+    await executeApiKeyUsageUpdate(sqlClient, entry);
     return 'flushed';
-  } catch {
+  } catch (err) {
+    logApiKeyUsageFlushError(env, entry, err);
     return 'failed';
   } finally {
     await closeWiresealDb(db);
@@ -519,8 +569,7 @@ export async function flushPendingApiKeyUsage(env: GatewayBindings): Promise<num
     for (const entry of entries) {
       if (entry.delta <= 0) continue;
       try {
-        const lastDate = new Date(entry.lastRequestMs);
-        await sqlClient`UPDATE apikey SET request_count = request_count + ${entry.delta}, last_request = ${lastDate}, updated_at = ${lastDate} WHERE id = ${entry.apiKeyId} AND user_id = ${entry.userId}`;
+        await executeApiKeyUsageUpdate(sqlClient, entry);
         setBoundedMapEntry(
           lastFlushedApiKeyUsageAt,
           entry.apiKeyId,
@@ -528,7 +577,8 @@ export async function flushPendingApiKeyUsage(env: GatewayBindings): Promise<num
           API_KEY_USAGE_MAX_BUFFER_ENTRIES,
         );
         flushed++;
-      } catch {
+      } catch (err) {
+        logApiKeyUsageFlushError(env, entry, err);
         restorePendingApiKeyUsageEntry(entry, entry.lastRequestMs);
       }
     }
@@ -1335,9 +1385,8 @@ async function performOAuthTokenRefresh(options: {
 
   // Atomically re-encrypt and persist the rotated envelope BEFORE returning so single-use refresh tokens are never lost!
   const reEncrypted = await encryptSecret(JSON.stringify(refreshedEnvelope), masterKey, aad);
-  const updatedAtDate = new Date(nowMs);
-  const nextExpiresAtDate = rowExpiresAt ? new Date(refreshedEnvelope.expiresAtMs) : null;
-  const nextExpiresAtIso = nextExpiresAtDate ? nextExpiresAtDate.toISOString() : null;
+  const updatedAtIso = new Date(nowMs).toISOString();
+  const nextExpiresAtIso = rowExpiresAt ? new Date(refreshedEnvelope.expiresAtMs).toISOString() : null;
 
   let pgPersisted = false;
   for (let attempt = 0; attempt < 2 && !pgPersisted; attempt++) {
@@ -1346,7 +1395,7 @@ async function performOAuthTokenRefresh(options: {
     try {
       const sqlClient = getSqlClientFromDb(db);
       if (!sqlClient) break;
-      await sqlClient`UPDATE user_provider_credentials SET ciphertext = ${reEncrypted.ciphertext}, iv = ${reEncrypted.iv}, auth_tag = ${reEncrypted.authTag}, expires_at = ${nextExpiresAtDate}, updated_at = ${updatedAtDate} WHERE user_id = ${userId} AND provider = ${envelope.provider} AND key_label = ${keyLabel}`;
+      await sqlClient`UPDATE user_provider_credentials SET ciphertext = ${reEncrypted.ciphertext}, iv = ${reEncrypted.iv}, auth_tag = ${reEncrypted.authTag}, expires_at = ${nextExpiresAtIso}::timestamptz, updated_at = ${updatedAtIso}::timestamptz WHERE user_id = ${userId} AND provider = ${envelope.provider} AND key_label = ${keyLabel}`;
       pgPersisted = true;
     } catch (err) {
       if (attempt === 1) {

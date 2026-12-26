@@ -23,6 +23,13 @@ import {
   getGatewayServiceBinding,
   type GatewayServiceBinding,
 } from '@/lib/runtime-env';
+import {
+  checkActiveKeyCapInNeon,
+  checkApiKeyMintQuotaInNeon,
+  checkDemoActiveKeyCap,
+  checkDemoKeyMintQuota,
+  recordDemoKeyMint,
+} from '@/lib/api-key-limits';
 import { buildDemoSessionClearCookie } from '@/lib/oauth-session';
 import { verifyTurnstileToken } from '@/lib/turnstile';
 import { getPublicApiBaseUrl, isRetiredProvider } from '@/lib/utils';
@@ -120,7 +127,6 @@ async function buildKeysUnauthorizedHeaders(): Promise<Record<string, string>> {
   };
 }
 
-const MAX_ACTIVE_KEYS_PER_USER = 25;
 const DEFAULT_USER_API_KEY_RPM = 120;
 const MAX_ALLOWED_MODELS_PER_KEY = 50;
 const MS_PER_DAY = 86_400_000;
@@ -818,17 +824,27 @@ async function handlePost(request: Request) {
       return NextResponse.json({ error: 'Database unavailable.' }, { status: 503 });
     }
     const db = createNeonHttpDb(databaseUrl);
-    const activeRows = await db
-      .select({ id: apikey.id })
-      .from(apikey)
-      .where(and(eq(apikey.userId, actor.userId), isNull(apikey.revokedAt)))
-      .limit(MAX_ACTIVE_KEYS_PER_USER + 1);
-    if (activeRows.length >= MAX_ACTIVE_KEYS_PER_USER) {
+    const quotaCheck = await checkApiKeyMintQuotaInNeon(db, actor.userId, now);
+    if (!quotaCheck.ok) {
       return NextResponse.json(
         {
-          error: `Maximum of ${MAX_ACTIVE_KEYS_PER_USER} active API keys per account reached. Revoke an unused key before minting another.`,
+          error: quotaCheck.error,
+          code: quotaCheck.code,
+          limit: quotaCheck.limit,
+          ...(quotaCheck.windowSeconds !== undefined
+            ? { windowSeconds: quotaCheck.windowSeconds }
+            : {}),
+          ...(quotaCheck.retryAfterSeconds !== undefined
+            ? { retryAfterSeconds: quotaCheck.retryAfterSeconds }
+            : {}),
         },
-        { status: 400 },
+        {
+          status: quotaCheck.status,
+          headers:
+            quotaCheck.retryAfterSeconds !== undefined
+              ? { 'Retry-After': String(quotaCheck.retryAfterSeconds) }
+              : undefined,
+        },
       );
     }
     await db.insert(apikey).values({
@@ -850,14 +866,30 @@ async function handlePost(request: Request) {
     });
   } else {
     const existing = getDemoKeysStore().get(actor.userId) ?? [];
-    if (existing.length >= MAX_ACTIVE_KEYS_PER_USER) {
+    const quotaCheck = checkDemoKeyMintQuota(actor.userId, existing, now.getTime());
+    if (!quotaCheck.ok) {
       return NextResponse.json(
         {
-          error: `Maximum of ${MAX_ACTIVE_KEYS_PER_USER} active API keys per account reached. Revoke an unused key before minting another.`,
+          error: quotaCheck.error,
+          code: quotaCheck.code,
+          limit: quotaCheck.limit,
+          ...(quotaCheck.windowSeconds !== undefined
+            ? { windowSeconds: quotaCheck.windowSeconds }
+            : {}),
+          ...(quotaCheck.retryAfterSeconds !== undefined
+            ? { retryAfterSeconds: quotaCheck.retryAfterSeconds }
+            : {}),
         },
-        { status: 400 },
+        {
+          status: quotaCheck.status,
+          headers:
+            quotaCheck.retryAfterSeconds !== undefined
+              ? { 'Retry-After': String(quotaCheck.retryAfterSeconds) }
+              : undefined,
+        },
       );
     }
+    recordDemoKeyMint(actor.userId, now.getTime());
     const record: MaskedApiKeyRecord = {
       id: keyId,
       name: keyName,
@@ -1052,6 +1084,16 @@ async function handlePatch(request: Request) {
     const nextEnabled = parsed.data.enabled ?? existing.enabled;
     const nextRpm = parsed.data.rateLimitMax ?? existing.rateLimitMax ?? DEFAULT_USER_API_KEY_RPM;
 
+    if (!existing.enabled && nextEnabled === true) {
+      const capCheck = await checkActiveKeyCapInNeon(db, actor.userId, now);
+      if (!capCheck.ok) {
+        return NextResponse.json(
+          { error: capCheck.error, code: capCheck.code, limit: capCheck.limit },
+          { status: capCheck.status },
+        );
+      }
+    }
+
     await db
       .update(apikey)
       .set({
@@ -1129,10 +1171,20 @@ async function handlePatch(request: Request) {
       : parsed.data.scopePreset !== undefined && parsed.data.scopePreset !== 'custom'
         ? []
         : current.allowedModels;
+  const nextDemoEnabled = parsed.data.enabled ?? current.enabled;
+  if (!current.enabled && nextDemoEnabled === true) {
+    const capCheck = checkDemoActiveKeyCap(demoList, now.getTime());
+    if (!capCheck.ok) {
+      return NextResponse.json(
+        { error: capCheck.error, code: capCheck.code, limit: capCheck.limit },
+        { status: capCheck.status },
+      );
+    }
+  }
   const updated: MaskedApiKeyRecord = {
     ...current,
     name: parsed.data.name ?? current.name,
-    enabled: parsed.data.enabled ?? current.enabled,
+    enabled: nextDemoEnabled,
     rateLimitMax: parsed.data.rateLimitMax ?? current.rateLimitMax,
     rateLimitRpd:
       parsed.data.rateLimitRpd !== undefined ? parsed.data.rateLimitRpd : (current.rateLimitRpd ?? null),

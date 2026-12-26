@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { NeonHttpDb } from '@wireseal/db';
+import type { GatewayServiceBinding, WiresealCloudflareEnv } from '../runtime-env';
+
+const {
+  mockCreateNeonHttpDb,
+  mockGetAuth,
+  mockGetCloudflareEnv,
+  mockGetGatewayServiceBinding,
+  mockNextHeadersState,
+} = vi.hoisted(() => ({
+  mockCreateNeonHttpDb: vi.fn(),
+  mockGetAuth: vi.fn(),
+  mockGetCloudflareEnv: vi.fn<() => Promise<WiresealCloudflareEnv | null>>(async () => null),
+  mockGetGatewayServiceBinding: vi.fn<() => Promise<GatewayServiceBinding | null>>(
+    async () => null,
+  ),
+  mockNextHeadersState: { current: new Headers() },
+}));
+
+vi.mock('next/headers', () => ({
+  headers: async () => mockNextHeadersState.current,
+}));
+
+vi.mock('@wireseal/db', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@wireseal/db')>();
+  return {
+    ...actual,
+    createNeonHttpDb: (...args: unknown[]) => mockCreateNeonHttpDb(...args),
+  };
+});
+
+vi.mock('../auth', () => ({
+  getAuth: (...args: unknown[]) => mockGetAuth(...args),
+}));
+
+vi.mock('../runtime-env', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../runtime-env')>();
+  return {
+    ...actual,
+    getCloudflareEnv: () => mockGetCloudflareEnv(),
+    getGatewayServiceBinding: () => mockGetGatewayServiceBinding(),
+  };
+});
+
+import {
+  checkActiveKeyCapInNeon,
+  checkApiKeyMintQuotaInNeon,
+  KEY_MINT_RATE_WINDOW_SECONDS,
+  MAX_ACTIVE_KEYS_PER_USER,
+  MAX_KEYS_MINTED_PER_HOUR,
+  resetDemoKeyMintHistoryForTests,
+} from '../api-key-limits';
+import { getDemoKeysStore } from '../credentials-store';
+import {
+  DELETE as deleteKey,
+  PATCH as patchKey,
+  POST as postKey,
+} from '@/app/api/keys/route';
+
+function makeMockNeonDb(options: {
+  readonly recentCreatedAts: readonly Date[];
+  readonly activeIds: readonly string[];
+}): NeonHttpDb {
+  let callIndex = 0;
+  return {
+    select: vi.fn(() => ({
+      from: vi.fn(() => ({
+        where: vi.fn(() => {
+          const isRateLimitQuery = callIndex++ === 0;
+          if (isRateLimitQuery) {
+            return {
+              orderBy: vi.fn(() => ({
+                limit: vi.fn(async () =>
+                  options.recentCreatedAts.map((createdAt) => ({ createdAt })),
+                ),
+              })),
+            };
+          }
+          return {
+            limit: vi.fn(async () => options.activeIds.map((id) => ({ id }))),
+          };
+        }),
+      })),
+    })),
+  } as unknown as NeonHttpDb;
+}
+
+describe('Virtual API Key Anti-Abuse Limits', () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    delete process.env.DATABASE_URL;
+    delete process.env.ENVIRONMENT;
+    delete process.env.VERCEL_ENV;
+    delete process.env.TURNSTILE_SECRET_KEY;
+    getDemoKeysStore().clear();
+    resetDemoKeyMintHistoryForTests();
+    mockCreateNeonHttpDb.mockReset();
+    mockGetAuth.mockResolvedValue({
+      api: { getSession: vi.fn(async () => null) },
+    });
+    mockGetCloudflareEnv.mockResolvedValue(null);
+    mockGetGatewayServiceBinding.mockResolvedValue(null);
+    mockNextHeadersState.current = new Headers({
+      host: 'localhost:3000',
+      'x-wireseal-demo-session': '1',
+    });
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    vi.restoreAllMocks();
+  });
+
+  it('uses sensible limits (10 active enabled keys, 5 minted per hour)', () => {
+    expect(MAX_ACTIVE_KEYS_PER_USER).toBe(10);
+    expect(MAX_KEYS_MINTED_PER_HOUR).toBe(5);
+    expect(KEY_MINT_RATE_WINDOW_SECONDS).toBe(3600);
+  });
+
+  it('blocks the 6th key minted in an hour with HTTP 429 and Retry-After even if earlier keys were deleted', async () => {
+    const mintedIds: string[] = [];
+    for (let i = 0; i < MAX_KEYS_MINTED_PER_HOUR; i++) {
+      const res = await postKey(
+        new Request('http://localhost:3000/api/keys', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: `Key ${i + 1}` }),
+        }),
+      );
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as { id: string };
+      mintedIds.push(body.id);
+
+      // Delete immediately to simulate a create-and-revoke bot loop
+      const delRes = await deleteKey(
+        new Request('http://localhost:3000/api/keys', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: body.id }),
+        }),
+      );
+      expect(delRes.status).toBe(200);
+    }
+    expect(mintedIds).toHaveLength(5);
+
+    const sixthRes = await postKey(
+      new Request('http://localhost:3000/api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Key 6 Loop' }),
+      }),
+    );
+    expect(sixthRes.status).toBe(429);
+    const retryAfter = Number(sixthRes.headers.get('retry-after'));
+    expect(Number.isFinite(retryAfter) && retryAfter > 0 && retryAfter <= 3600).toBe(true);
+    const errBody = (await sixthRes.json()) as {
+      code: string;
+      limit: number;
+      windowSeconds: number;
+      retryAfterSeconds: number;
+    };
+    expect(errBody.code).toBe('api_key_rate_limit_exceeded');
+    expect(errBody.limit).toBe(5);
+    expect(errBody.windowSeconds).toBe(3600);
+    expect(errBody.retryAfterSeconds).toBeGreaterThan(0);
+  });
+
+  it('blocks minting and re-enabling beyond 10 active enabled keys with HTTP 400 while ignoring paused/expired keys', async () => {
+    const store = getDemoKeysStore();
+    const nowIso = new Date().toISOString();
+    const expiredIso = new Date(Date.now() - 60_000).toISOString();
+    store.set('demo-user-local', [
+      ...Array.from({ length: 10 }, (_, idx) => ({
+        id: `active_${idx}`,
+        name: `Active ${idx}`,
+        start: 'wsl_live_act',
+        prefix: 'wsl_live_',
+        enabled: true,
+        createdAt: nowIso,
+        lastRequest: null,
+        requestCount: 0,
+        expiresAt: null,
+        rateLimitMax: 120,
+        zdrOnly: false,
+        scopePreset: 'all' as const,
+        allowedModels: [],
+        redactSecrets: false,
+        compactContext: false,
+        cacheEnabled: false,
+      })),
+      {
+        id: 'paused_1',
+        name: 'Paused Key',
+        start: 'wsl_live_psd',
+        prefix: 'wsl_live_',
+        enabled: false,
+        createdAt: nowIso,
+        lastRequest: null,
+        requestCount: 0,
+        expiresAt: null,
+        rateLimitMax: 120,
+        zdrOnly: false,
+        scopePreset: 'all' as const,
+        allowedModels: [],
+        redactSecrets: false,
+        compactContext: false,
+        cacheEnabled: false,
+      },
+      {
+        id: 'expired_1',
+        name: 'Expired Key',
+        start: 'wsl_live_exp',
+        prefix: 'wsl_live_',
+        enabled: true,
+        createdAt: nowIso,
+        lastRequest: null,
+        requestCount: 0,
+        expiresAt: expiredIso,
+        rateLimitMax: 120,
+        zdrOnly: false,
+        scopePreset: 'all' as const,
+        allowedModels: [],
+        redactSecrets: false,
+        compactContext: false,
+        cacheEnabled: false,
+      },
+    ]);
+
+    const overCapRes = await postKey(
+      new Request('http://localhost:3000/api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Eleventh Active Key' }),
+      }),
+    );
+    expect(overCapRes.status).toBe(400);
+    const overCapBody = (await overCapRes.json()) as { code: string; limit: number };
+    expect(overCapBody.code).toBe('max_active_keys_reached');
+    expect(overCapBody.limit).toBe(10);
+
+    const reEnableRes = await patchKey(
+      new Request('http://localhost:3000/api/keys', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'paused_1', enabled: true }),
+      }),
+    );
+    expect(reEnableRes.status).toBe(400);
+    const reEnableBody = (await reEnableRes.json()) as { code: string; limit: number };
+    expect(reEnableBody.code).toBe('max_active_keys_reached');
+  });
+
+  it('enforces Neon rate limit before active cap and calculates sliding-window Retry-After accurately', async () => {
+    const now = new Date('2026-12-26T12:00:00.000Z');
+    const oldestInWindow = new Date('2026-12-26T11:20:00.000Z'); // expires in 20m = 1200s
+    const rateLimitedDb = makeMockNeonDb({
+      recentCreatedAts: [
+        new Date('2026-12-26T11:55:00.000Z'),
+        new Date('2026-12-26T11:50:00.000Z'),
+        new Date('2026-12-26T11:40:00.000Z'),
+        new Date('2026-12-26T11:30:00.000Z'),
+        oldestInWindow,
+      ],
+      activeIds: [],
+    });
+    const rl = await checkApiKeyMintQuotaInNeon(rateLimitedDb, 'usr_1', now);
+    expect(rl.ok).toBe(false);
+    if (!rl.ok) {
+      expect(rl.status).toBe(429);
+      expect(rl.code).toBe('api_key_rate_limit_exceeded');
+      expect(rl.retryAfterSeconds).toBe(1200);
+    }
+
+    const cappedDb = makeMockNeonDb({
+      recentCreatedAts: [new Date('2026-12-26T11:50:00.000Z')],
+      activeIds: Array.from({ length: 10 }, (_, i) => `k_${i}`),
+    });
+    const cap = await checkApiKeyMintQuotaInNeon(cappedDb, 'usr_1', now);
+    expect(cap.ok).toBe(false);
+    if (!cap.ok) {
+      expect(cap.status).toBe(400);
+      expect(cap.code).toBe('max_active_keys_reached');
+    }
+
+    const singleCapDb = {
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn(async () => Array.from({ length: 9 }, (_, i) => ({ id: `k_${i}` }))),
+          })),
+        })),
+      })),
+    } as unknown as NeonHttpDb;
+    expect(await checkActiveKeyCapInNeon(singleCapDb, 'usr_1', now)).toEqual({ ok: true });
+  });
+});

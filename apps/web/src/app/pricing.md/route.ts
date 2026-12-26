@@ -26,7 +26,7 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v5.1.0)
   - Zero-signup remote cloud pools (AI Horde, BlockRun, Kilo Gateway)
   - Encrypted AES-256-GCM BYOK vault (up to ${MAX_CREDENTIALS_PER_USER} credential slots per account)
   - Stateless per-request passthrough via \`X-Provider-Key\` header (zero storage)
-- **Scoped Virtual Keys:** Up to 25 active \`wsl_live_...\` keys per account, configurable expiry (\`1..365\` days or never), custom rate limits (\`1..120\` RPM + optional daily RPD/TPD budgets per key), pause/resume, in-place secret rotation, scope presets (\`all\`, \`zdr\`, \`fast\`, \`flagship\`, \`custom\`), and up to 50 allowed model IDs per key
+- **Scoped Virtual Keys:** Up to 10 active \`wsl_live_...\` keys per account (max 5 minted/hour), configurable expiry (\`1..365\` days or never), custom rate limits (\`1..120\` RPM + optional daily RPD/TPD budgets per key), pause/resume, in-place secret rotation, scope presets (\`all\`, \`zdr\`, \`fast\`, \`flagship\`, \`custom\`), and up to 50 allowed model IDs per key
 - **Custom Failover Combos:** Up to ${MAX_USER_ROUTING_PRESETS} saved \`wireseal/combo/<slug>\` chains (${MAX_COMBO_STEPS} steps each)
 - **Included Features ($0.00):**
   - OpenAI Chat Completions (\`/v1/chat/completions\`), Responses (\`/v1/responses\`), Anthropic Messages (\`/v1/messages\`), Calibrated Decisions (\`/v1/decisions\`), Multimodal routes, and Streamable HTTP MCP (\`/mcp\`)

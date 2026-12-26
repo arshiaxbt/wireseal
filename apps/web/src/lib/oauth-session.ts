@@ -18,6 +18,7 @@ import {
   user as userTable,
 } from '@wireseal/db';
 import { and, eq, isNull } from 'drizzle-orm';
+import { checkMintRateLimitInNeon } from './api-key-limits';
 import { getAuth } from './auth';
 import {
   DEMO_SESSION_COOKIE_NAME,
@@ -817,6 +818,11 @@ async function maybeAutoMintFirstApiKey(
       .limit(1);
 
     if (existingKeys.length > 0) {
+      return null;
+    }
+
+    const rateLimit = await checkMintRateLimitInNeon(db, actor.userId, now);
+    if (!rateLimit.ok) {
       return null;
     }
 

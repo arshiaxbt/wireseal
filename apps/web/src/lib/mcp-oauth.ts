@@ -12,6 +12,11 @@ import {
 } from '@wireseal/shared';
 import { apikey, createNeonHttpDb, serializeApiKeyMetadata } from '@wireseal/db';
 import { and, eq, isNull } from 'drizzle-orm';
+import {
+  checkApiKeyMintQuotaInNeon,
+  checkDemoKeyMintQuota,
+  recordDemoKeyMint,
+} from './api-key-limits';
 import { resolveBaseUrl } from './auth';
 import {
   getDemoKeysStore,
@@ -39,7 +44,6 @@ const MCP_CLIENT_TTL_MS = MCP_CLIENT_TTL_SECONDS * 1000;
 const MCP_CODE_TTL_SECONDS = 300; // 5 minutes
 const MCP_CODE_TTL_MS = MCP_CODE_TTL_SECONDS * 1000;
 const API_KEY_KV_CACHE_TTL_SECONDS = 3600;
-const MAX_ACTIVE_KEYS_PER_USER = 25;
 const MAX_REDIRECT_URIS_PER_CLIENT = 8;
 const MAX_CIMD_REDIRECT_URIS = 16;
 const MAX_CIMD_BODY_BYTES = 64 * 1024; // 64KB strict cap
@@ -1452,7 +1456,13 @@ export interface MintMcpApiKeyInput {
 
 export type MintMcpApiKeyResult =
   | { readonly ok: true; readonly plaintextKey: string; readonly keyId: string }
-  | { readonly ok: false; readonly status: 400 | 503; readonly error: string; readonly error_description: string };
+  | {
+      readonly ok: false;
+      readonly status: 400 | 429 | 503;
+      readonly error: string;
+      readonly error_description: string;
+      readonly retryAfterSeconds?: number;
+    };
 
 async function mintScopedMcpApiKey(input: MintMcpApiKeyInput): Promise<MintMcpApiKeyResult> {
   const rawSecretBytes = new Uint8Array(new ArrayBuffer(32));
@@ -1484,18 +1494,16 @@ async function mintScopedMcpApiKey(input: MintMcpApiKeyInput): Promise<MintMcpAp
     }
 
     const db = createNeonHttpDb(databaseUrl);
-    const activeRows = await db
-      .select({ id: apikey.id })
-      .from(apikey)
-      .where(and(eq(apikey.userId, input.userId), isNull(apikey.revokedAt)))
-      .limit(MAX_ACTIVE_KEYS_PER_USER + 1);
-
-    if (activeRows.length >= MAX_ACTIVE_KEYS_PER_USER) {
+    const quotaCheck = await checkApiKeyMintQuotaInNeon(db, input.userId, now);
+    if (!quotaCheck.ok) {
       return {
         ok: false,
-        status: 400,
-        error: 'access_denied',
-        error_description: `Maximum of ${MAX_ACTIVE_KEYS_PER_USER} active Wireseal API keys reached. Revoke an unused key at /keys and retry.`,
+        status: quotaCheck.status,
+        error: quotaCheck.status === 429 ? 'temporarily_unavailable' : 'access_denied',
+        error_description: quotaCheck.error,
+        ...(quotaCheck.retryAfterSeconds !== undefined
+          ? { retryAfterSeconds: quotaCheck.retryAfterSeconds }
+          : {}),
       };
     }
 
@@ -1552,14 +1560,19 @@ async function mintScopedMcpApiKey(input: MintMcpApiKeyInput): Promise<MintMcpAp
 
   const demoStore = getDemoKeysStore();
   const existing = demoStore.get(input.userId) ?? [];
-  if (existing.length >= MAX_ACTIVE_KEYS_PER_USER) {
+  const demoQuota = checkDemoKeyMintQuota(input.userId, existing, now.getTime());
+  if (!demoQuota.ok) {
     return {
       ok: false,
-      status: 400,
-      error: 'access_denied',
-      error_description: `Maximum of ${MAX_ACTIVE_KEYS_PER_USER} active API keys reached.`,
+      status: demoQuota.status,
+      error: demoQuota.status === 429 ? 'temporarily_unavailable' : 'access_denied',
+      error_description: demoQuota.error,
+      ...(demoQuota.retryAfterSeconds !== undefined
+        ? { retryAfterSeconds: demoQuota.retryAfterSeconds }
+        : {}),
     };
   }
+  recordDemoKeyMint(input.userId, now.getTime());
 
   const record: MaskedApiKeyRecord = {
     id: keyId,
@@ -1605,9 +1618,10 @@ export type ExchangeMcpTokenResult =
     }
   | {
       readonly ok: false;
-      readonly status: 400 | 503;
+      readonly status: 400 | 429 | 503;
       readonly error: string;
       readonly error_description: string;
+      readonly retryAfterSeconds?: number;
     };
 
 export async function exchangeMcpAuthorizationCode(

@@ -239,43 +239,44 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
         return [];
       });
       const selectLimitMock = vi.fn(async () => []);
+      const listedRows = [
+        {
+          id: 'key_neon_scoped_1',
+          name: 'Neon Fast Key',
+          start: 'wsl_live_abcdef',
+          prefix: 'wsl_live_',
+          enabled: true,
+          expiresAt: new Date('2027-01-22T00:00:00.000Z'),
+          rateLimitMax: 45,
+          metadata: serializeApiKeyMetadata({
+            zdrOnly: false,
+            scopePreset: 'fast',
+            allowedModels: ['google/gemini-helium'],
+            redactSecrets: true,
+            compactContext: false,
+            cacheEnabled: true,
+          }),
+          createdAt: new Date('2026-12-23T00:00:00.000Z'),
+          lastRequest: new Date('2026-12-23T19:00:00.000Z'),
+          requestCount: 42,
+        },
+        {
+          id: 'key_neon_legacy_2',
+          name: null,
+          start: null,
+          prefix: 'wsl_live_',
+          enabled: true,
+          expiresAt: null,
+          rateLimitMax: null,
+          metadata: null,
+          createdAt: new Date('2026-11-01T00:00:00.000Z'),
+          lastRequest: null,
+          requestCount: 0,
+        },
+      ];
       const selectWhereMock = vi.fn(() => ({
         limit: selectLimitMock,
-        orderBy: vi.fn(async () => [
-          {
-            id: 'key_neon_scoped_1',
-            name: 'Neon Fast Key',
-            start: 'wsl_live_abcdef',
-            prefix: 'wsl_live_',
-            enabled: true,
-            expiresAt: new Date('2027-01-22T00:00:00.000Z'),
-            rateLimitMax: 45,
-            metadata: serializeApiKeyMetadata({
-              zdrOnly: false,
-              scopePreset: 'fast',
-              allowedModels: ['google/gemini-helium'],
-              redactSecrets: true,
-              compactContext: false,
-              cacheEnabled: true,
-            }),
-            createdAt: new Date('2026-12-23T00:00:00.000Z'),
-            lastRequest: new Date('2026-12-23T19:00:00.000Z'),
-            requestCount: 42,
-          },
-          {
-            id: 'key_neon_legacy_2',
-            name: null,
-            start: null,
-            prefix: 'wsl_live_',
-            enabled: true,
-            expiresAt: null,
-            rateLimitMax: null,
-            metadata: null,
-            createdAt: new Date('2026-11-01T00:00:00.000Z'),
-            lastRequest: null,
-            requestCount: 0,
-          },
-        ]),
+        orderBy: vi.fn(() => Object.assign(Promise.resolve(listedRows), { limit: selectLimitMock })),
       }));
 
       mockCreateNeonHttpDb.mockReturnValue({

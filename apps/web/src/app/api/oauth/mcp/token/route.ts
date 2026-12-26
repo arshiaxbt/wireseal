@@ -168,7 +168,16 @@ export async function POST(request: Request) {
         error: result.error,
         error_description: result.error_description,
       },
-      { status: result.status, headers: TOKEN_RESPONSE_HEADERS },
+      {
+        status: result.status,
+        headers:
+          result.retryAfterSeconds !== undefined
+            ? {
+                ...TOKEN_RESPONSE_HEADERS,
+                'Retry-After': String(result.retryAfterSeconds),
+              }
+            : TOKEN_RESPONSE_HEADERS,
+      },
     );
   }
 

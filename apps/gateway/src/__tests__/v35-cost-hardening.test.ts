@@ -182,7 +182,11 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
       expect(hookCalls).toBe(1);
       expect(mockSqlState.calls).toHaveLength(1);
       expect(mockSqlState.calls[0]!.query).toContain('UPDATE apikey SET request_count = request_count +');
+      expect(mockSqlState.calls[0]!.query).toContain('::timestamptz');
       expect(mockSqlState.calls[0]!.values[0]).toBe(1);
+      expect(typeof mockSqlState.calls[0]!.values[1]).toBe('string');
+      expect(mockSqlState.calls[0]!.values[1]).toBe('2026-12-21T12:00:00.000Z');
+      expect(mockSqlState.calls[0]!.values[2]).toBe('2026-12-21T12:00:00.000Z');
       expect(mockSqlState.calls[0]!.values[3]).toBe('key_batch_1');
       expect(mockSqlState.calls[0]!.values[4]).toBe('user_batch_1');
       expect(getPendingApiKeyUsageCountForTests('key_batch_1')).toBe(0);
@@ -292,43 +296,54 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
       expect(mockSqlState.calls[1]!.values[0]).toBe(1);
       expect(getPendingApiKeyUsageCountForTests('key_manual_1')).toBe(0);
 
-      // Neon outage never throws/fails inference, safely restores delta, and does not spam retries on every call
+      // Neon outage never throws/fails inference, logs structured redacted error, restores delta, and does not spam retries
       mockSqlState.calls.length = 0;
       mockSqlState.shouldThrow = true;
-      await expect(
-        incrementApiKeyUsageAsync({
-          env,
-          apiKeyId: 'key_err_1',
-          userId: 'user_err_1',
-          nowMs: t0,
-        }),
-      ).resolves.toBeUndefined();
-      expect(mockSqlState.calls).toHaveLength(1);
-      expect(getPendingApiKeyUsageCountForTests('key_err_1')).toBe(1);
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await expect(
+          incrementApiKeyUsageAsync({
+            env,
+            apiKeyId: 'key_err_1',
+            userId: 'user_err_1',
+            nowMs: t0,
+          }),
+        ).resolves.toBeUndefined();
+        expect(mockSqlState.calls).toHaveLength(1);
+        expect(getPendingApiKeyUsageCountForTests('key_err_1')).toBe(1);
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        const loggedPayload = String(errorSpy.mock.calls[0]?.[1] ?? '');
+        expect(loggedPayload).toContain('"event":"apikey_usage_flush_failed"');
+        expect(loggedPayload).toContain('"apiKeyId":"key_err_1"');
+        expect(loggedPayload).toContain('"driver":"neon-http"');
+        expect(loggedPayload).not.toContain('postgres://user:pass@');
 
-      // Immediate next call within 60s buffers instead of spamming broken Neon
-      await expect(
-        incrementApiKeyUsageAsync({
-          env,
-          apiKeyId: 'key_err_1',
-          userId: 'user_err_1',
-          nowMs: t0 + 1_000,
-        }),
-      ).resolves.toBeUndefined();
-      expect(mockSqlState.calls).toHaveLength(1);
-      expect(getPendingApiKeyUsageCountForTests('key_err_1')).toBe(2);
+        // Immediate next call within 60s buffers instead of spamming broken Neon
+        await expect(
+          incrementApiKeyUsageAsync({
+            env,
+            apiKeyId: 'key_err_1',
+            userId: 'user_err_1',
+            nowMs: t0 + 1_000,
+          }),
+        ).resolves.toBeUndefined();
+        expect(mockSqlState.calls).toHaveLength(1);
+        expect(getPendingApiKeyUsageCountForTests('key_err_1')).toBe(2);
 
-      // Crossing 60s window retries cleanly and restores full delta if still failing
-      await expect(
-        incrementApiKeyUsageAsync({
-          env,
-          apiKeyId: 'key_err_1',
-          userId: 'user_err_1',
-          nowMs: t0 + API_KEY_USAGE_FLUSH_INTERVAL_MS,
-        }),
-      ).resolves.toBeUndefined();
-      expect(mockSqlState.calls).toHaveLength(2);
-      expect(getPendingApiKeyUsageCountForTests('key_err_1')).toBe(3);
+        // Crossing 60s window retries cleanly and restores full delta if still failing
+        await expect(
+          incrementApiKeyUsageAsync({
+            env,
+            apiKeyId: 'key_err_1',
+            userId: 'user_err_1',
+            nowMs: t0 + API_KEY_USAGE_FLUSH_INTERVAL_MS,
+          }),
+        ).resolves.toBeUndefined();
+        expect(mockSqlState.calls).toHaveLength(2);
+        expect(getPendingApiKeyUsageCountForTests('key_err_1')).toBe(3);
+      } finally {
+        errorSpy.mockRestore();
+      }
     });
 
     it('flushes first-hit apikey.request_count & last_request via safeWaitUntil on the very first /v1/chat/completions request', async () => {

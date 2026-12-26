@@ -618,7 +618,6 @@ describe('V4.2 100% $0.00 Recurring Zero-Card 51-Model 2026 LLM Catalog, 48-Mode
       ['amd-token-factory', 'Gemma-4-31B'],
       ['waterfall', 'gemma-4-31b-free'],
       ['llmtr', 'evren/gemma-4-31b'],
-      ['aihorde', 'koboldcpp/gemma-4-31B-it-heretic'],
     ]);
     // Fixed Cloudflare Workers AI slug + Synap402 ZDR + Kitani + LLMTR
     expect(
@@ -825,7 +824,7 @@ describe('V4.2 100% $0.00 Recurring Zero-Card 51-Model 2026 LLM Catalog, 48-Mode
     expect(listPublicModels({ provider: 'modelscope' })).toHaveLength(10);
     expect(listPublicModels({ provider: 'coarena' })).toHaveLength(4);
     expect(listPublicModels({ provider: 'kado' })).toHaveLength(1);
-    expect(listPublicModels({ provider: 'aihorde' })).toHaveLength(4);
+    expect(listPublicModels({ provider: 'aihorde' })).toHaveLength(3);
     expect(listPublicModels({ provider: 'blockrun' })).toHaveLength(9);
     expect(listPublicModels({ provider: 'munito' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'tokenrouter' })).toHaveLength(2);

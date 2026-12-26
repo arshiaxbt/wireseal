@@ -656,6 +656,8 @@ async function scanOpenRouter(providerMeta, existingRoutes, syntheticPaidFlip) {
   for (const route of existingRoutes) {
     const row = byId.get(route.upstreamModelId);
     if (!row) {
+      // OpenRouter serves /v1/decisions models without a public /decisions/models catalog endpoint
+      if (route.kind === 'decision') continue;
       retired.push(route);
       continue;
     }
@@ -952,14 +954,23 @@ async function scanInpherio(providerMeta, existingRoutes, syntheticPaidFlip) {
   };
 }
 
+const SEPARATE_MEDIA_ENDPOINT_PROVIDERS = new Set(['nvidia-nim', 'clod']);
+
 function diffGenericRows(providerId, mode, rows, existingRoutes, filterSuggestion) {
-  const byId = new Map(rows.map((r) => [extractModelId(r), r]));
-  const existingSet = new Set(existingRoutes.map((r) => r.upstreamModelId));
-  const retired = existingRoutes.filter((r) => !byId.has(r.upstreamModelId));
+  const byId = new Map(rows.map((r) => [extractModelId(r).trim(), r]));
+  const existingSet = new Set(existingRoutes.map((r) => r.upstreamModelId.trim()));
+  const retired = existingRoutes.filter((r) => {
+    // Providers like NVIDIA NIM (ai.api.nvidia.com/v1/genai|cv|retrieval) and CLoD host
+    // non-LLM media routes outside their chat /v1/models listing.
+    if (SEPARATE_MEDIA_ENDPOINT_PROVIDERS.has(providerId) && r.kind !== 'llm') {
+      return false;
+    }
+    return !byId.has(r.upstreamModelId.trim());
+  });
   const paidFlips = detectPaidFlipsFromRows(existingRoutes, byId);
   const freeRows = rows.filter(isFreeCandidateRow);
   const newModels = freeRows
-    .map((r) => extractModelId(r))
+    .map((r) => extractModelId(r).trim())
     .filter((id) => id && !existingSet.has(id) && !isNoisySuggestion(id) && (!filterSuggestion || filterSuggestion(id)))
     .slice(0, 15)
     .map((id) => ({ id, name: id, contextLength: 0, created: null }));

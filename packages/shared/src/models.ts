@@ -1883,17 +1883,6 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           complianceGate: 'upstream-free-non-zdr',
           priority: 7,
         },
-        {
-          provider: 'aihorde',
-          upstreamModelId: 'koboldcpp/gemma-4-31B-it-heretic',
-          zeroKyc: false,
-          requiresUserCredential: true,
-          supportsLogprobs: false,
-          probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'upstream-logs-no-train',
-          complianceGate: 'volunteer-gpu-non-zdr',
-          priority: 8,
-        },
       ],
     },
     {

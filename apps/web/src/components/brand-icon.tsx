@@ -76,7 +76,8 @@ export type BrandKey =
   | 'malibu'
   | 'synap402'
   | 'inpherio'
-  | 'siliconflow';
+  | 'siliconflow'
+  | 'llm-kiwi';
 
 export interface BrandMeta {
   readonly key: BrandKey;
@@ -450,6 +451,11 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
     name: 'Inpherio',
     tagline: '25 RPD / 20K TPD Free Open Grid',
   },
+  'llm-kiwi': {
+    key: 'llm-kiwi',
+    name: 'LLM.kiwi',
+    tagline: 'Free BYOK with fair-use limits',
+  },
   siliconflow: {
     key: 'siliconflow',
     name: 'SiliconFlow',
@@ -716,6 +722,9 @@ const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
     fillRule: 'evenodd',
     d: 'M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5Zm0 2.9L6.1 8.5v7L12 18.6l5.9-3.1v-7L12 5.4Zm-1.2 3.2h2.4v6.8h-2.4V8.6Z',
   },
+  'llm-kiwi': {
+    d: 'M4 3h4v8l7-8h5l-8 9 8 9h-5l-7-8v8H4Z',
+  },
   siliconflow: {
     fillRule: 'evenodd',
     d: 'M4 6.5C4 4.6 5.6 3 7.5 3h9C18.4 3 20 4.6 20 6.5c0 1.3-.7 2.4-1.8 3H8.4a1.4 1.4 0 0 0 0 2.8h8.1A3.5 3.5 0 0 1 20 15.8v1.7c0 1.9-1.6 3.5-3.5 3.5h-9A3.5 3.5 0 0 1 4 17.5c0-1.3.7-2.4 1.8-3h9.8a1.4 1.4 0 0 0 0-2.8H7.5A3.5 3.5 0 0 1 4 8.2V6.5Z',
@@ -860,6 +869,8 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
       return 'synap402';
     case 'inpherio':
       return 'inpherio';
+    case 'llm-kiwi':
+      return 'llm-kiwi';
     case 'siliconflow':
       return 'siliconflow';
     case 'black-forest-labs':

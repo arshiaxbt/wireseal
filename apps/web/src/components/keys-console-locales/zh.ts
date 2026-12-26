@@ -33,6 +33,11 @@ const ZH_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
     body: '路由至 api-inference.modelscope.cn（每日 2,000 次），需实名账号。',
     checkbox: '我选择开启 ModelScope 中国区路由并确认账号资格。',
   },
+  'z-ai-regional-non-zdr': {
+    title: 'Z AI 区域路由',
+    body: 'Z AI 可能保留提示和输出用于训练。启用 :zdr 时会被屏蔽。',
+    checkbox: '我确认符合区域要求，并同意 Z AI 的非 ZDR 处理方式。',
+  },
   'elevenlabs-non-commercial': {
     title: 'ElevenLabs 免费层',
     body: 'ElevenLabs 免费层（10,000 额度/月）仅限非商业开发原型。',

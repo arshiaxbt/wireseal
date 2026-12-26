@@ -159,6 +159,7 @@ export interface EncryptedCredentialCacheRow {
   readonly provider: string;
   readonly keyLabel: string;
   readonly credentialType: string;
+  readonly complianceGate?: string | null;
   readonly ciphertext: string;
   readonly iv: string;
   readonly authTag: string;
@@ -1530,7 +1531,7 @@ function resolveStatelessQuotaSource(
     return 'oauth-kado';
   }
   if (
-    statelessProviderAuth === 'zero-signup-cloud' ||
+    (statelessProviderAuth === 'zero-signup-cloud' && ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(targetProvider)) ||
     (targetProvider === 'blockrun' && statelessProviderKey.trim().toLowerCase() === 'keyless') ||
     (targetProvider === 'kilo-gateway' && statelessProviderKey.trim().toLowerCase() === 'keyless') ||
     (targetProvider === 'aihorde' && statelessProviderKey.trim() === '0000000000')
@@ -1652,12 +1653,12 @@ function normalizeEntries(
 }
 
 /**
- * Loads ALL user provider credentials across all 41 approved zero-card providers,
+ * Loads ALL user provider credentials across all approved zero-card providers,
  * including multiple labeled keys per provider (`keyLabel`) for OmniRoute multi-key rotation,
  * and transparently decrypts + single-flight refreshes rotating OAuth envelopes (`kilo-gateway`,
  * `cloudflare-workers-ai`, `kado`).
  * Automatically excludes expired non-refreshable credentials (`expiresAt <= nowMs`) and silently
- * skips any legacy/retired provider rows (e.g. `pollinations-byop`, `sambanova`, `z-ai`, `tripo3d`,
+ * skips any legacy/retired provider rows (e.g. `pollinations-byop`, `sambanova`, `tripo3d`,
  * `assemblyai`, `jina`) so existing users never hit HTTP 500.
  */
 export async function resolveAllUserProviderCredentials(options: {
@@ -1816,7 +1817,7 @@ export async function resolveAllUserProviderCredentials(options: {
             await closeWiresealDb(db);
           }
 
-          // Silently skip any legacy/retired provider rows (e.g. pollinations-byop, sambanova, z-ai,
+          // Silently skip any legacy/retired provider rows (e.g. pollinations-byop, sambanova,
           // tripo3d, assemblyai, jina) so existing Neon rows never break credential loading.
           const activeRows = rows.filter(
             (row) => typeof row.provider === 'string' && VALID_PROVIDERS.has(row.provider),
@@ -1835,6 +1836,7 @@ export async function resolveAllUserProviderCredentials(options: {
             provider: row.provider,
             keyLabel: row.keyLabel?.trim() || 'primary',
             credentialType: row.credentialType,
+            complianceGate: row.complianceAttestedAt ? row.complianceGate : null,
             ciphertext: row.ciphertext,
             iv: row.iv,
             authTag: row.authTag,
@@ -1876,6 +1878,10 @@ export async function resolveAllUserProviderCredentials(options: {
       const masterKey = env.WIRESEAL_BYOK_MASTER_KEY.trim();
       const eligibleRows = encryptedRows.filter((row) => {
         if (!row || typeof row.provider !== 'string' || !VALID_PROVIDERS.has(row.provider)) {
+          return false;
+        }
+        // Pre-retirement Z AI keys must be re-saved with explicit regional consent.
+        if (row.provider === 'z-ai' && row.complianceGate !== PROVIDER_METADATA['z-ai'].complianceGate) {
           return false;
         }
         if (candidateProviders && candidateProviders.size > 0 && !candidateProviders.has(row.provider as UpstreamProviderId)) {

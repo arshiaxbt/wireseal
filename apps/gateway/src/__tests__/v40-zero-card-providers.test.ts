@@ -26,8 +26,6 @@ import {
   seedApiKeyInKv,
 } from './helpers.js';
 
-const ALL_37_LLM_PROVIDERS = LLM_PROVIDER_IDS;
-
 describe('Wireseal V4.0 — 100% Zero-Card Forever Backward Compatibility & Quota Coverage', () => {
   beforeEach(() => {
     resetAuthCachesForTests();
@@ -37,7 +35,7 @@ describe('Wireseal V4.0 — 100% Zero-Card Forever Backward Compatibility & Quot
     resetSigningKeyCacheForTests();
   });
 
-  it('silently skips ALL 6 retired provider rows in encrypted KV/DB credential caches without throwing HTTP 500', async () => {
+  it('silently skips retired rows and unconfirmed legacy Z AI keys in encrypted KV/DB credential caches without throwing HTTP 500', async () => {
     const kv = new MockKVNamespace();
     const masterKey = Buffer.alloc(32, 0x5a).toString('base64');
     const userId = 'user_legacy_v3_migrated';
@@ -46,7 +44,7 @@ describe('Wireseal V4.0 — 100% Zero-Card Forever Backward Compatibility & Quot
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
 
     // Encrypt BOTH legacy retired rows (from pre-V4 Neon DB / KV) AND valid V4.0 rows
-    const retiredProviders = [
+    const inactiveProviders = [
       'pollinations-byop',
       'sambanova',
       'z-ai',
@@ -56,7 +54,7 @@ describe('Wireseal V4.0 — 100% Zero-Card Forever Backward Compatibility & Quot
     ] as const;
 
     const retiredRows = await Promise.all(
-      retiredProviders.map(async (provider, idx) => {
+      inactiveProviders.map(async (provider, idx) => {
         const enc = await encryptSecret(`legacy_secret_${provider}`, masterKey, `${userId}:${provider}`);
         return {
           provider,
@@ -113,7 +111,7 @@ describe('Wireseal V4.0 — 100% Zero-Card Forever Backward Compatibility & Quot
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. Direct resolveAllUserProviderCredentials silently skips all 6 retired providers & returns ONLY valid V4 rows
+    // 1. Direct resolveAllUserProviderCredentials silently skips retired providers and unconfirmed keys & returns ONLY valid V4 rows
     const resolved = await resolveAllUserProviderCredentials({
       principal: {
         userId,
@@ -139,7 +137,7 @@ describe('Wireseal V4.0 — 100% Zero-Card Forever Backward Compatibility & Quot
     const legacyRuntimeResolver = (async () => [
       { provider: 'pollinations-byop', keyLabel: 'primary', apiKey: 'sk_old', quotaSource: 'byok' },
       { provider: 'sambanova', keyLabel: 'primary', apiKey: 'sn_old', quotaSource: 'byok' },
-      { provider: 'z-ai', keyLabel: 'primary', apiKey: 'zai_old', quotaSource: 'byok' },
+      { provider: 'jina', keyLabel: 'primary', apiKey: 'jina_old', quotaSource: 'byok' },
       { provider: 'clod', keyLabel: 'primary', apiKey: 'clod_live_1', quotaSource: 'byok' },
     ]) as unknown as NonNullable<
       Parameters<typeof resolveAllUserProviderCredentials>[0]['runtimeListResolver']
@@ -199,13 +197,13 @@ describe('Wireseal V4.0 — 100% Zero-Card Forever Backward Compatibility & Quot
     expect(seenUrls).toEqual(['https://vaaya.ai/api/llm/v1/chat/completions']);
   });
 
-  it('defines quota rate/window defaults for all 39 LLM providers and aligns with @wireseal/shared 43-provider roster', () => {
-    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(43);
-    expect(ALL_37_LLM_PROVIDERS).toHaveLength(39);
+  it('defines quota rate/window defaults for all LLM providers in the shared catalog', () => {
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(45);
+    expect(LLM_PROVIDER_IDS).toHaveLength(41);
     expect(Object.keys(PROVIDER_RATE_WINDOW_DEFAULTS).sort()).toEqual(
-      [...ALL_37_LLM_PROVIDERS].sort(),
+      [...LLM_PROVIDER_IDS].sort(),
     );
-    for (const provider of ALL_37_LLM_PROVIDERS) {
+    for (const provider of LLM_PROVIDER_IDS) {
       const cfg = PROVIDER_RATE_WINDOW_DEFAULTS[provider];
       expect(cfg.rpm, provider).toBeGreaterThan(0);
       expect(cfg.rpd, provider).toBeGreaterThan(0);

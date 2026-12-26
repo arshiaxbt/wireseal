@@ -1021,6 +1021,6 @@ describe('Wireseal V3.4/V4.0 — HTTP 402 Failover, 15m Cooldowns, Zero-Card Ada
     const stored = await kv.get<ConsolidatedCatalogCacheV2>(KV_CATALOG_LIVE_KEY, 'json');
     expect(stored?.providers.vaaya?.ids).toContain('deepseek/deepseek-v4.1-flash:free');
     expect(stored?.providers.clod?.ids).toContain('clod/gemma-4-31b-it');
-    expect(ALL_MODELS.length).toBe(51);
+    expect(ALL_MODELS.length).toBe(53);
   });
 });

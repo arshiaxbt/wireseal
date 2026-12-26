@@ -33,6 +33,11 @@ const FA_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
     body: 'به api-inference.modelscope.cn (۲٬۰۰۰ درخواست/روز) هدایت می‌شود و نیازمند حساب تأییدشده است.',
     checkbox: 'مسیریابی منطقه‌ای ModelScope را می‌پذیرم و واجد شرایطم.',
   },
+  'z-ai-regional-non-zdr': {
+    title: 'مسیریابی منطقه‌ای Z AI',
+    body: 'ممکن است Z AI ورودی‌ها و خروجی‌ها را برای آموزش نگه دارد. با :zdr مسدود می‌شود.',
+    checkbox: 'واجد شرایط منطقه‌ای هستم و پردازش بدون ZDR توسط Z AI را می‌پذیرم.',
+  },
   'elevenlabs-non-commercial': {
     title: 'پلن رایگان ElevenLabs',
     body: 'پلن رایگان ElevenLabs (۱۰٬۰۰۰ اعتبار/ماه) فقط برای توسعه غیرتجاری است.',

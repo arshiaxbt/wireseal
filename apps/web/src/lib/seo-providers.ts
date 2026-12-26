@@ -151,6 +151,7 @@ const REGIONAL_SET: ReadonlySet<string> = new Set<string>([
   'amd-token-factory',
   'modelscope',
   'siliconflow',
+  'z-ai',
 ]);
 
 const OAUTH_START_PATHS: Readonly<Partial<Record<UpstreamProviderId, string>>> = {
@@ -206,6 +207,8 @@ const PROVIDER_BRAND_KEYS: Readonly<Record<UpstreamProviderId, BrandKey>> = {
   'fish-audio': 'fish-audio',
   inpherio: 'inpherio',
   siliconflow: 'siliconflow',
+  'llm-kiwi': 'llm-kiwi',
+  'z-ai': 'z-ai',
 };
 
 const COMPLIANCE_DISCLOSURES: Readonly<
@@ -234,6 +237,10 @@ const COMPLIANCE_DISCLOSURES: Readonly<
   'modelscope-cn-kyc': {
     title: 'ModelScope CN Account Verification',
     note: 'Routes to api-inference.modelscope.cn (2,000 req/day) and requires a verified ModelScope account.',
+  },
+  'z-ai-regional-non-zdr': {
+    title: 'Z AI Regional Opt-In',
+    note: 'Confirm regional eligibility before routing to api.z.ai. Z AI may retain prompts and outputs for training. Blocked under :zdr.',
   },
   'elevenlabs-non-commercial': {
     title: 'ElevenLabs Free Non-Commercial Tier',

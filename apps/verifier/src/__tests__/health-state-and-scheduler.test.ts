@@ -346,8 +346,20 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
       }),
     );
 
+    const retiredRoute = {
+      calls24h: 4,
+      successes24h: 0,
+      rateLimit429Count24h: 0,
+      balance402Count24h: 0,
+      error5xxCount24h: 0,
+      consecutiveFailures: 4,
+      lastErrorCode: 'upstream_410',
+      lastErrorMessage: 'Model permanently retired upstream',
+      lastObservedAt: new Date(baseMs - 60_000).toISOString(),
+    };
+
     // Seed passive Gateway failure telemetry:
-    // - minimax/minimax-m3 failing with GLOBAL structural errors (upstream_410 + silent_swap) on BOTH routes -> pruned!
+    // - minimax/minimax-m3 failing with GLOBAL structural errors (upstream_410 + silent_swap) on all routes -> pruned!
     // - z-ai/glm-5.3:free failing with paid_flip only on openrouter -> only openrouter pruned, 3 healthy routes remain!
     // - deepseek/deepseek-v4.1-flash-1214 failing on orcarouter with account-scoped 429 -> capped at `degraded`, NEVER globally pruned!
     // - google/gemini-helium failing on google-ai-studio with transient 503 -> capped at `degraded`, NEVER globally pruned!
@@ -359,17 +371,8 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
         windowStartMs: baseMs - 3_600_000,
         providers: {},
         modelProviders: {
-          'minimax/minimax-m3::modelscope': {
-            calls24h: 4,
-            successes24h: 0,
-            rateLimit429Count24h: 0,
-            balance402Count24h: 0,
-            error5xxCount24h: 0,
-            consecutiveFailures: 4,
-            lastErrorCode: 'upstream_410',
-            lastErrorMessage: 'Model permanently retired upstream',
-            lastObservedAt: new Date(baseMs - 60_000).toISOString(),
-          },
+          'minimax/minimax-m3::modelscope': retiredRoute,
+          'minimax/minimax-m3::llm-kiwi': retiredRoute,
           'minimax/minimax-m3::runcrate': {
             calls24h: 3,
             successes24h: 0,
@@ -423,7 +426,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     const passiveObs = parsePassiveTelemetryObservations(
       await kv.get(KV_OBSERVATORY_TELEMETRY_KEY),
     );
-    expect(passiveObs).toHaveLength(5);
+    expect(passiveObs).toHaveLength(6);
 
     const env: VerifierEnv = {
       ENVIRONMENT: 'test',
@@ -477,7 +480,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     expect(ModelHealthSnapshotV1Schema.parse(health1)).toEqual(health1);
     expect(health1!.probesExecuted).toBe(8);
 
-    // Passive telemetry pruned minimax/minimax-m3 (all 2 routes failed >=3 with 0 successes) -> model pruned!
+    // Passive telemetry pruned minimax/minimax-m3 (all routes failed >=3 with 0 successes) -> model pruned!
     expect(health1!.models['minimax/minimax-m3']?.state).toBe('pruned');
     expect(health1!.models['minimax/minimax-m3']?.healthyRoutes).toBe(0);
 

@@ -527,10 +527,30 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
   });
 
   describe('4. Retired Credential Filtering & API Key rateLimitMax=120', () => {
+    it.each([
+      ['llm-kiwi', 'upstream-free-non-zdr'],
+      ['z-ai', 'z-ai-regional-non-zdr'],
+    ])('requires explicit consent and BYOK to save %s', async (provider, complianceGate) => {
+      const save = (complianceAccepted: boolean, credentialType = 'byok') =>
+        postCredentials(new Request('http://localhost:3000/api/credentials', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider, credentialType, apiKey: 'test_byok_key', complianceAccepted }),
+        }));
+
+      expect((await save(false)).status).toBe(400);
+      expect((await save(true, 'zero-signup-cloud')).status).toBe(400);
+      const accepted = await save(true);
+      expect(accepted.status).toBe(200);
+      expect(await accepted.json()).toMatchObject({
+        credential: { provider, credentialType: 'byok', complianceGate, complianceAttestedAt: expect.any(String) },
+      });
+    });
+
     it('ignores retired legacy provider rows when counting against MAX_CREDENTIALS_PER_USER', async () => {
       const existing: StoredCredentialSummary[] = [];
       // Fill MAX_CREDENTIALS_PER_USER - 1 active slots
-      const activeProviders = UPSTREAM_PROVIDER_IDS.filter((p) => p !== 'groq');
+      const activeProviders = UPSTREAM_PROVIDER_IDS.filter((p) => p !== 'groq' && p !== 'z-ai');
       for (let i = 0; i < MAX_CREDENTIALS_PER_USER - 1; i++) {
         existing.push({
           id: `cred_active_${i}`,

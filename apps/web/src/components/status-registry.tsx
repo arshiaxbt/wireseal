@@ -161,6 +161,10 @@ function formatCompactLimitSummary(
       return 'Moondream · $5/mo cr';
     case 'inpherio':
       return 'Inpherio · 25 req/d';
+    case 'llm-kiwi':
+      return 'LLM.kiwi · Fair use';
+    case 'z-ai':
+      return 'Z AI · Free tier';
     case 'siliconflow':
       return 'SiliconFlow · Free tier';
     default:

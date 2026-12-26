@@ -68,6 +68,14 @@ if (meta.receiptId) {
 - `client.incidents.list(params?)` — Drift & quarantine incidents (`GET /v1/incidents`)
 - `client.account.telemetry(params?)` / `client.account.clearCooldowns(params)` — Usage telemetry & provider cooldown management (`GET /v1/account/telemetry`, `POST /v1/account/cooldowns/clear`)
 
+## Route availability and errors
+
+`client.models.list({ include_offline: true, connected_only: false })` includes offline models and routes outside the connected provider set. Inspect `result.data.data` for model entries. A model can be live while one of its `routes` has `live_available: false`. Missing availability means unknown.
+
+`WiresealError.isInstance(err)` narrows caught HTTP and stream errors. Read `err.code` for the API error, `err.wireseal?.code` for the routing decision, and `err.retryAfterSeconds` for the response delay. `parseWiresealErrorContext(err)` also accepts decoded error bodies.
+
+Each entry in `err.exhaustedProviders` includes the provider, reason, retry delay and cooldown expiry. The gateway may include an HTTP `status` and a `kind` of `rate_limited`, `quota_exhausted`, `timeout` or `upstream_error`. Older responses can omit both.
+
 ## License
 
 Apache-2.0 — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE).

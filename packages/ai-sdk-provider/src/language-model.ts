@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  errorRecord,
+  parseRetryAfter,
+  streamErrorStatus,
+  parseWiresealErrorContext,
+  type WiresealErrorContext,
+} from './gateway.js';
+import {
   applyStreamReceiptTrailer,
   buildWiresealModelId,
   buildWiresealRequestHeaders,
@@ -26,6 +33,7 @@ import type {
   WiresealProviderRouting,
 } from './types.js';
 
+const WIRESEAL_ERROR_SYMBOL = Symbol.for('wireseal.WiresealProviderError');
 const VERCEL_AI_ERROR_SYMBOL = Symbol.for('vercel.ai.error');
 const VERCEL_AI_API_CALL_ERROR_SYMBOL = Symbol.for('vercel.ai.error.AI_APICallError');
 
@@ -48,8 +56,17 @@ export class WiresealProviderError extends Error {
   readonly responseHeaders?: Record<string, string>;
   readonly responseBody: string;
   readonly isRetryable: boolean;
+  readonly code: string | undefined;
+  readonly type: string | undefined;
+  readonly retryAfterSeconds: number | null;
+  readonly wireseal: WiresealErrorContext | undefined;
+
   readonly data?: unknown;
   override readonly cause?: unknown;
+
+  get exhaustedProviders() {
+    return this.wireseal?.exhaustedProviders ?? [];
+  }
 
   constructor(options: WiresealProviderErrorOptions) {
     super(options.message, options.cause !== undefined ? { cause: options.cause } : undefined);
@@ -66,7 +83,15 @@ export class WiresealProviderError extends Error {
         options.statusCode === 429 ||
         options.statusCode >= 500);
     this.data = options.data;
+    const err = errorRecord(this.data);
+    this.code = typeof err?.code === 'string' ? err.code.trim() || undefined : undefined;
+    this.type = typeof err?.type === 'string' ? err.type.trim() || undefined : undefined;
+    this.wireseal = parseWiresealErrorContext(this.data);
+    this.retryAfterSeconds = parseRetryAfter(
+      this.responseHeaders?.['retry-after'] ?? this.responseHeaders?.['Retry-After'],
+    );
     this.cause = options.cause;
+    Object.defineProperty(this, WIRESEAL_ERROR_SYMBOL, { value: true });
     Object.defineProperty(this, VERCEL_AI_ERROR_SYMBOL, { value: true });
     Object.defineProperty(this, VERCEL_AI_API_CALL_ERROR_SYMBOL, { value: true });
   }
@@ -76,10 +101,39 @@ export class WiresealProviderError extends Error {
       error instanceof WiresealProviderError ||
       (error !== null &&
         typeof error === 'object' &&
-        VERCEL_AI_API_CALL_ERROR_SYMBOL in error &&
-        (error as Record<symbol, unknown>)[VERCEL_AI_API_CALL_ERROR_SYMBOL] === true)
+        WIRESEAL_ERROR_SYMBOL in error &&
+        (error as Record<symbol, unknown>)[WIRESEAL_ERROR_SYMBOL] === true)
     );
   }
+}
+
+export async function throwResponseError(
+  response: Response,
+  url: string,
+  requestBodyValues: unknown,
+): Promise<never> {
+  const responseBody = await response.text().catch(() => '');
+  let message = `Wireseal API error (HTTP ${response.status})`;
+  let data: unknown;
+  if (responseBody) {
+    try {
+      data = JSON.parse(responseBody);
+      const err = errorRecord(data);
+      const detail = err?.message ?? err?.error;
+      if (typeof detail === 'string' && detail.trim()) message = detail.trim();
+    } catch {
+      message = responseBody.slice(0, 300);
+    }
+  }
+  throw new WiresealProviderError({
+    message,
+    url,
+    requestBodyValues,
+    statusCode: response.status,
+    responseHeaders: headersToRecord(response.headers),
+    responseBody,
+    data,
+  });
 }
 
 function isMeaningfulErrorValue(val: unknown): boolean {
@@ -494,37 +548,6 @@ export class WiresealLanguageModel implements LanguageModelV2 {
     };
   }
 
-  private async throwResponseError(
-    response: Response,
-    url: string,
-    requestBodyValues: unknown,
-  ): Promise<never> {
-    const rawText = await response.text().catch(() => '');
-    let message = `Wireseal API error (HTTP ${response.status})`;
-    let parsedData: unknown;
-    if (rawText) {
-      try {
-        const parsed = JSON.parse(rawText) as { error?: { message?: string }; message?: string };
-        parsedData = parsed;
-        const extracted = parsed?.error?.message ?? parsed?.message;
-        if (typeof extracted === 'string' && extracted.trim()) {
-          message = extracted.trim();
-        }
-      } catch {
-        message = rawText.slice(0, 300);
-      }
-    }
-    throw new WiresealProviderError({
-      message,
-      url,
-      requestBodyValues,
-      statusCode: response.status,
-      responseHeaders: headersToRecord(response.headers),
-      responseBody: rawText,
-      ...(parsedData !== undefined ? { data: parsedData } : {}),
-    });
-  }
-
   async doGenerate(options: LanguageModelV2CallOptions): Promise<LanguageModelV2GenerateResult> {
     const { url, headers, body, warnings } = this.buildRequest(options, false);
 
@@ -536,7 +559,7 @@ export class WiresealLanguageModel implements LanguageModelV2 {
     });
 
     if (!response.ok) {
-      await this.throwResponseError(response, url, body);
+      await throwResponseError(response, url, body);
     }
 
     const wiresealMeta = extractWiresealProviderMetadata(response.headers);
@@ -633,7 +656,7 @@ export class WiresealLanguageModel implements LanguageModelV2 {
     });
 
     if (!response.ok) {
-      await this.throwResponseError(response, url, body);
+      await throwResponseError(response, url, body);
     }
 
     const initialMeta = extractWiresealProviderMetadata(response.headers);
@@ -726,8 +749,9 @@ export class WiresealLanguageModel implements LanguageModelV2 {
             controller.enqueue({ type: 'raw', rawValue: parsed });
           }
 
-          if (isMeaningfulErrorValue(parsed.error)) {
-            const rawErr = parsed.error;
+          const hasError = isMeaningfulErrorValue(parsed.error);
+          if (hasError || parsed.type === 'response.failed') {
+            const rawErr = hasError ? parsed.error : errorRecord(parsed);
             const errObj =
               typeof rawErr === 'object' && rawErr !== null && !Array.isArray(rawErr)
                 ? (rawErr as Record<string, unknown>)
@@ -738,23 +762,6 @@ export class WiresealLanguageModel implements LanguageModelV2 {
                 : typeof rawErr === 'string' && rawErr.trim()
                   ? rawErr.trim()
                   : 'Wireseal mid-stream error';
-            const errType = typeof errObj?.type === 'string' ? errObj.type : undefined;
-            const statusCode =
-              typeof errObj?.status === 'number'
-                ? errObj.status
-                : typeof errObj?.status_code === 'number'
-                  ? errObj.status_code
-                  : typeof errObj?.code === 'number'
-                    ? errObj.code
-                    : errType === 'security_policy_error' || errType === 'permission_error'
-                      ? 403
-                      : errType === 'rate_limit_error'
-                        ? 429
-                        : errType === 'authentication_error'
-                          ? 401
-                          : errType === 'invalid_request_error'
-                            ? 400
-                            : 502;
             closeActiveReasoning();
             closeActiveText();
             toolCalls.clear();
@@ -766,7 +773,7 @@ export class WiresealLanguageModel implements LanguageModelV2 {
                 message,
                 url,
                 requestBodyValues: body,
-                statusCode,
+                statusCode: streamErrorStatus(errObj),
                 responseHeaders,
                 responseBody: payload,
                 data: parsed,

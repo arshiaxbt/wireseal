@@ -708,3 +708,32 @@ describe('runChatRepl interactive streaming REPL', () => {
     expect(raw.join('')).toContain('Still alive!');
   });
 });
+
+it.each(['1oops', '1.5', '1, 2', '-1', '9007199254740992'])(
+  'discards malformed count %s and invalid receipt metadata',
+  async (count) => {
+    const turn = await streamChatTurn({
+      messages: [{ role: 'user', content: 'hello' }],
+      apiKey: 'test',
+      fetchFn: async () =>
+        createChunkedSseResponse(
+          ['data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'],
+          {
+            'X-Wireseal-Failover-Count': count,
+            'X-Wireseal-Redacted-Count': count,
+            'X-Wireseal-Receipt-Persisted': 'true, false',
+            'X-Wireseal-Web-Citations': '%garbage',
+            'X-Wireseal-Zdr-Enforced': 'maybe',
+          },
+        ),
+    });
+    expect(turn).toMatchObject({
+      content: 'ok',
+      failoverCount: 0,
+      redactedCount: 0,
+      receiptPersisted: null,
+      webCitations: [],
+      zdrEnforced: false,
+    });
+  },
+);

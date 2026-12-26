@@ -8,7 +8,7 @@ import {
   type LanguageModelV2 as OfficialLanguageModelV2,
   type ProviderV2 as OfficialProviderV2,
 } from '@ai-sdk/provider';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   createWiresealProvider,
   isSafeImageUrl,
@@ -18,6 +18,9 @@ import {
   WiresealNoSuchModelError,
   WiresealProviderError,
   type LanguageModelV2StreamPart,
+  parseWiresealErrorContext,
+  type WiresealExhaustedProviderInfo,
+  type WiresealModelRoute,
 } from '../index.js';
 
 function encodeBase64UrlJson(value: unknown): string {
@@ -1242,4 +1245,152 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     });
     expect(Array.from(safeRedirectRes.images[0] as Uint8Array)).toEqual([1, 2, 3, 4]);
   });
+});
+
+describe('gateway routing contract', () => {
+  const exhausted: WiresealExhaustedProviderInfo = {
+    provider: 'groq',
+    reason: 'upstream_timeout',
+    retryAfterSeconds: 0,
+    cooldownUntilMs: 42,
+    status: 504,
+    kind: 'timeout',
+  };
+  const context = { code: 'provider_cooldown_exhausted', exhaustedProviders: [exhausted] };
+  const error = {
+    code: 'rate_limit_exceeded',
+    type: 'rate_limit_error',
+    message: 'busy',
+    wireseal: context,
+  };
+
+  it('lists per-route availability with configured auth, headers and filters', async () => {
+    const provider = createWiresealProvider({
+      apiKey: 'test',
+      baseURL: 'https://example.test/v1/',
+      headers: { 'X-Test': 'default' },
+      fetch: async (url, init) => {
+        expect(String(url)).toBe(
+          'https://example.test/v1/models?include_media=true&include_offline=false',
+        );
+        const headers = new Headers(init?.headers);
+        expect(headers.get('Authorization')).toBe('Bearer test');
+        expect(headers.get('X-Test')).toBe('override');
+        return Response.json({
+          object: 'list',
+          data: [
+            {
+              id: 'm',
+              object: 'model',
+              live_available: true,
+              routes: [{ provider: 'groq', live_available: false }],
+            },
+          ],
+        });
+      },
+    });
+    const result = await provider.models.list({
+      include_media: true,
+      include_offline: false,
+      headers: { 'x-test': 'override' },
+    });
+    const route = result.data[0]?.routes?.[0];
+    expectTypeOf(route).toEqualTypeOf<WiresealModelRoute | undefined>();
+    expectTypeOf(route?.live_available).toEqualTypeOf<boolean | undefined>();
+    expect(route?.live_available).toBe(false);
+  });
+
+  it('applies modifier precedence to both slug and headers', async () => {
+    const provider = createWiresealProvider({
+      defaultModifiers: { zdr: true, cache: true, online: true },
+      fetch: async (_, init) => {
+        expect(JSON.parse(String(init?.body)).model).toBe('m:free:zdr:never-stop:redact:online');
+        const headers = new Headers(init?.headers);
+        for (const key of ['Zdr-Only', 'Never-Stop', 'Redact', 'Online']) {
+          expect(headers.get('X-Wireseal-' + key)).toBe('true');
+        }
+        expect(headers.has('X-Wireseal-Cache')).toBe(false);
+        return Response.json({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] });
+      },
+    });
+    await provider('m:free:CACHE:REDACT', {
+      modifiers: { redact: true, online: false },
+    }).doGenerate({
+      prompt: [],
+      providerOptions: { wireseal: { modifiers: { neverStop: true, online: true, cache: false } } },
+    });
+  });
+
+  it('exposes consistent HTTP error details across all model families and discovery', async () => {
+    const provider = createWiresealProvider({
+      fetch: async () =>
+        Response.json({ error }, { status: 429, headers: { 'Retry-After': '1.5' } }),
+    });
+    for (const request of [
+      () => provider.models.list(),
+      () => provider('m').doGenerate({ prompt: [] }),
+      () => provider.textEmbeddingModel('m').doEmbed({ values: ['hi'] }),
+      () =>
+        provider.imageModel('m').doGenerate({
+          prompt: 'hi',
+          n: 1,
+          size: undefined,
+          aspectRatio: undefined,
+          seed: undefined,
+          providerOptions: {},
+        }),
+    ]) {
+      const caught: unknown = await request().catch((e) => e);
+      if (!WiresealProviderError.isInstance(caught))
+        throw new Error('Expected a WiresealProviderError');
+      expect(APICallError.isInstance(caught)).toBe(true);
+      expect(caught).toMatchObject({
+        statusCode: 429,
+        retryAfterSeconds: 1.5,
+        isRetryable: true,
+        code: error.code,
+        type: error.type,
+        wireseal: context,
+        exhaustedProviders: [exhausted],
+        data: { error },
+      });
+      expect(parseWiresealErrorContext(caught)).toEqual(context);
+    }
+    expect(
+      WiresealProviderError.isInstance({ [Symbol.for('vercel.ai.error.AI_APICallError')]: true }),
+    ).toBe(false);
+  });
+
+  it('emits typed routing details for nested streaming errors', async () => {
+    const event = { type: 'response.failed', response: { error: { ...error, type: undefined } } };
+    const provider = createWiresealProvider({
+      fetch: async () => createSseResponse([`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`]),
+    });
+    const { stream } = await provider('m').doStream({ prompt: [] });
+    const parts = await readAllStreamParts(stream);
+    expect(parts.find((p) => p.type === 'error')?.error).toMatchObject({
+      statusCode: 429,
+      code: error.code,
+      wireseal: context,
+      exhaustedProviders: [exhausted],
+    });
+    expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: 'error' });
+  });
+});
+
+it('does not retry or remove ZDR on a 422 response', async () => {
+  const fetch = vi.fn(async () =>
+    Response.json(
+      { error: { code: 'zdr_route_unavailable', message: 'No ZDR route' } },
+      { status: 422 },
+    ),
+  );
+  const provider = createWiresealProvider({ fetch });
+  await expect(provider('m:zdr').doGenerate({ prompt: [] })).rejects.toMatchObject({
+    statusCode: 422,
+    code: 'zdr_route_unavailable',
+    isRetryable: false,
+    exhaustedProviders: [],
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
 });

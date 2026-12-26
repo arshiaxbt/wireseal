@@ -3,6 +3,7 @@ import {
   buildWiresealModelId,
   buildWiresealRequestHeaders,
   DEFAULT_WIRESEAL_BASE_URL,
+  mergeWiresealModifiers,
   parseWiresealHeaders,
   type ProviderRoutingOptions,
   type WiresealModelModifiers,
@@ -297,10 +298,7 @@ export function createWireseal(options: CreateWiresealAiSdkOptions): WiresealAiS
     },
     model: {
       value: (modelId: string, overrides?: WiresealModelModifiers): string => {
-        const merged: WiresealModelModifiers = {
-          ...(options.defaultModifiers ?? {}),
-          ...(overrides ?? {}),
-        };
+        const merged = mergeWiresealModifiers(options.defaultModifiers, overrides);
         return buildWiresealModelId(modelId, merged);
       },
       enumerable: false,

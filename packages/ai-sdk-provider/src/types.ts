@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { ModelsListParams, ModelsListResponse } from './gateway.js';
 
 /**
  * JSON-compatible primitive / structural types matching `@ai-sdk/provider` v2 (`JSONValue` / `JSONObject`).
@@ -236,7 +237,7 @@ export interface LanguageModelV2CallOptions {
   readonly includeRawChunks?: boolean;
   readonly abortSignal?: AbortSignal;
   readonly headers?: Record<string, string | undefined>;
-  readonly providerOptions?: Record<string, Record<string, unknown>>;
+  readonly providerOptions?: WiresealCallProviderOptions;
 }
 
 export type LanguageModelV2Content =
@@ -322,6 +323,12 @@ export interface LanguageModelV2 {
   doStream(options: LanguageModelV2CallOptions): Promise<LanguageModelV2StreamResult>;
 }
 
+/** Typed routing overrides under providerOptions.wireseal, alongside other AI providers. */
+export type WiresealCallProviderOptions = Record<string, Record<string, unknown>> & {
+  readonly wireseal?: Pick<WiresealModelSettings, 'modifiers' | 'provider' | 'sessionId'> &
+    Record<string, unknown>;
+};
+
 export interface WiresealModelSettings {
   readonly modifiers?: WiresealModelModifiers;
   readonly provider?: WiresealProviderRouting;
@@ -339,7 +346,7 @@ export interface EmbeddingModelV2CallOptions<VALUE = string> {
   readonly values: Array<VALUE>;
   readonly abortSignal?: AbortSignal;
   readonly headers?: Record<string, string | undefined>;
-  readonly providerOptions?: Record<string, Record<string, unknown>>;
+  readonly providerOptions?: WiresealCallProviderOptions;
 }
 
 export interface EmbeddingModelV2Result {
@@ -392,7 +399,7 @@ export interface ImageModelV2CallOptions {
   readonly size: `${number}x${number}` | undefined;
   readonly aspectRatio: `${number}:${number}` | undefined;
   readonly seed: number | undefined;
-  readonly providerOptions: Record<string, Record<string, unknown>>;
+  readonly providerOptions: WiresealCallProviderOptions;
   readonly abortSignal?: AbortSignal;
   readonly headers?: Record<string, string | undefined>;
 }
@@ -466,6 +473,7 @@ export interface ProviderV2 {
 }
 
 export interface WiresealProvider extends ProviderV2 {
+  readonly models: { list(params?: ModelsListParams): Promise<ModelsListResponse> };
   (modelId: string, settings?: WiresealModelSettings): LanguageModelV2;
   readonly specificationVersion: 'v2';
 }

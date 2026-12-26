@@ -17,6 +17,7 @@ import {
 import {
   DEFAULT_API_BASE_URL,
   normalizeApiBaseUrl,
+  parseCountHeader,
   type FetchLike,
 } from '../lib/http.js';
 import {
@@ -533,8 +534,6 @@ async function callWiresealGateway(
   const served = res.headers.get(HEADER_WIRESEAL_MODEL_SERVED);
   const silentSwapHeader = res.headers.get(HEADER_WIRESEAL_SILENT_SWAP);
   const failoverCountHeader = res.headers.get(HEADER_WIRESEAL_FAILOVER_COUNT);
-  const parsedFailoverCount =
-    failoverCountHeader !== null ? Number.parseInt(failoverCountHeader, 10) : 0;
   const silentSwapFromHeader = silentSwapHeader?.trim().toLowerCase() === 'true';
 
   let silentFallbackDetected = false;
@@ -543,8 +542,7 @@ async function callWiresealGateway(
       modelRequested: requested,
       modelServed: served,
       silentSwapDetected: silentSwapFromHeader,
-      failoverCount:
-        Number.isFinite(parsedFailoverCount) && parsedFailoverCount > 0 ? parsedFailoverCount : 0,
+      failoverCount: parseCountHeader(failoverCountHeader),
     });
     silentFallbackDetected = !match.ok;
   }

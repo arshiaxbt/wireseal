@@ -210,7 +210,7 @@ function parseBool(val: string | null): boolean {
 function parseIntOrNull(val: string | null): number | null {
   if (!val || !/^\d+$/.test(val)) return null;
   const n = Number.parseInt(val, 10);
-  return Number.isFinite(n) && n >= 0 ? n : null;
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
 function parseWebSearch(val: string | null): boolean {

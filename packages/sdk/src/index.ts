@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  errorRecord,
+  modelsPath,
+  parseRetryAfter,
+  streamErrorStatus,
+  parseWiresealErrorContext,
+  type ModelsListParams,
+  type ModelsListResponse,
+  type WiresealErrorContext,
+} from './gateway.js';
+import {
   canonicalizeReceiptPayload,
   verifyReceiptSignature,
   type Ed25519PublicJwk,
@@ -7,6 +17,17 @@ import {
   type VerifiableReceipt,
   type WiresealJwks,
 } from './verify.js';
+
+export {
+  parseWiresealErrorContext,
+  type ModelsListParams,
+  type ModelsListResponse,
+  type WiresealErrorContext,
+  type WiresealExhaustedProviderInfo,
+  type WiresealExhaustedProviderKind,
+  type WiresealModelEntry,
+  type WiresealModelRoute,
+} from './gateway.js';
 
 export {
   canonicalizeReceiptPayload,
@@ -416,32 +437,6 @@ export interface EmbeddingResponse {
   readonly [key: string]: unknown;
 }
 
-export interface ModelsListParams {
-  readonly modality?: string;
-  readonly tab?: string;
-  readonly include_media?: boolean;
-  readonly headers?: Record<string, string>;
-  readonly signal?: AbortSignal;
-}
-
-export interface WiresealModelEntry {
-  readonly id: string;
-  readonly object: 'model' | string;
-  readonly created?: number;
-  readonly owned_by?: string;
-  readonly name?: string;
-  readonly [key: string]: unknown;
-}
-
-export interface ModelsListResponse {
-  readonly object: 'list' | string;
-  readonly data: readonly WiresealModelEntry[];
-  readonly authenticated_user?: string;
-  readonly connected_providers?: readonly string[];
-  readonly providers?: Record<string, unknown>;
-  readonly [key: string]: unknown;
-}
-
 export interface WiresealReceipt {
   readonly version: string;
   readonly receiptId: string;
@@ -758,6 +753,16 @@ export class WiresealError extends Error {
   readonly retryAfterSeconds: number | null;
   readonly meta: WiresealResponseMeta;
   readonly body: unknown;
+  readonly wireseal: WiresealErrorContext | undefined;
+  readonly isRetryable: boolean;
+
+  get exhaustedProviders() {
+    return this.wireseal?.exhaustedProviders ?? [];
+  }
+
+  static isInstance(error: unknown): error is WiresealError {
+    return error instanceof WiresealError;
+  }
 
   constructor(options: {
     readonly message: string;
@@ -776,6 +781,8 @@ export class WiresealError extends Error {
     this.retryAfterSeconds = options.retryAfterSeconds ?? null;
     this.meta = options.meta;
     this.body = options.body;
+    this.wireseal = parseWiresealErrorContext(options.body);
+    this.isRetryable = [408, 409, 429].includes(this.status) || this.status >= 500;
   }
 }
 
@@ -1050,9 +1057,9 @@ function parseWebSearchHeader(val: string | null): boolean {
 
 function parseOptionalInt(val: string | null): number | null {
   if (!val) return null;
-  if (!/^-?\d+$/.test(val)) return null;
+  if (!/^\d+$/.test(val)) return null;
   const n = Number.parseInt(val, 10);
-  return Number.isFinite(n) && n >= 0 ? n : null;
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
 function parseOptionalRatio(val: string | null): number | null {
@@ -1319,35 +1326,9 @@ function buildStreamWiresealError(
     typeof errObj?.type === 'string' && errObj.type.trim()
       ? errObj.type.trim()
       : undefined;
-  const status =
-    typeof errObj?.status === 'number'
-      ? errObj.status
-      : typeof errObj?.status_code === 'number'
-        ? errObj.status_code
-        : typeof errObj?.code === 'number'
-          ? errObj.code
-          : type === 'security_policy_error' ||
-              type === 'permission_error' ||
-              code === 'security_policy_error' ||
-              code === 'permission_error' ||
-              code === 'upstream_forged_tool_call_blocked'
-            ? 403
-            : type === 'rate_limit_error' ||
-                code === 'rate_limit_error' ||
-                code === 'rate_limit_exceeded' ||
-                code === 'upstream_429'
-              ? 429
-              : type === 'authentication_error' ||
-                  code === 'authentication_error' ||
-                  code === 'invalid_api_key'
-                ? 401
-                : type === 'invalid_request_error' || code === 'invalid_request_error'
-                  ? 400
-                  : 502;
-
   return new WiresealError({
     message,
-    status,
+    status: streamErrorStatus(errObj),
     ...(code ? { code } : {}),
     ...(type ? { type } : {}),
     meta,
@@ -1673,19 +1654,6 @@ function normalizeBaseUrl(raw?: string): string {
   return value;
 }
 
-function parseRetryAfter(value: string | null): number | null {
-  if (!value) return null;
-  const trimmed = value.trim();
-  if (/^\d+(\.\d+)?$/.test(trimmed)) {
-    return Number(trimmed);
-  }
-  const dateMs = Date.parse(trimmed);
-  if (Number.isFinite(dateMs)) {
-    return Math.max(0, Math.ceil((dateMs - Date.now()) / 1000));
-  }
-  return null;
-}
-
 async function parseErrorResponse(response: Response, meta: WiresealResponseMeta): Promise<WiresealError> {
   const retryAfterSeconds = parseRetryAfter(response.headers.get('retry-after'));
   let body: unknown;
@@ -1698,12 +1666,9 @@ async function parseErrorResponse(response: Response, meta: WiresealResponseMeta
     if (text) {
       try {
         body = JSON.parse(text) as unknown;
-        if (body && typeof body === 'object' && !Array.isArray(body)) {
-          const record = body as Record<string, unknown>;
-          const errObj =
-            record.error && typeof record.error === 'object' && !Array.isArray(record.error)
-              ? (record.error as Record<string, unknown>)
-              : record;
+        const errObj = errorRecord(body);
+        if (errObj) {
+          if (typeof errObj.error === 'string' && errObj.error.trim()) message = errObj.error.trim();
           if (typeof errObj.message === 'string' && errObj.message.trim()) {
             message = errObj.message.trim();
           }
@@ -2230,16 +2195,9 @@ export class Wireseal {
   private async listModels(
     params?: ModelsListParams,
   ): Promise<WiresealResult<ModelsListResponse>> {
-    const search = new URLSearchParams();
-    if (params?.modality) search.set('modality', params.modality);
-    if (params?.tab) search.set('tab_group', params.tab);
-    if (params?.include_media !== undefined) {
-      search.set('include_media', String(params.include_media));
-    }
-    const qs = search.toString();
     const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
       method: 'GET',
-      path: qs ? `/models?${qs}` : '/models',
+      path: modelsPath(params),
       headers: params?.headers,
       signal: params?.signal,
     });

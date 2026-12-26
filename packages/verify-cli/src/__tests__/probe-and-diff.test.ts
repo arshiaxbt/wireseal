@@ -440,6 +440,22 @@ describe('wireseal-verify probe', () => {
       ),
     ).toBe(0);
 
+    // A malformed count cannot authorize a pinned model change.
+    const malformed = captureCli();
+    const fetchFailover = makeFetch(gwFailover);
+    const exit = await runCli(['probe', 'z-ai/glm-5.3:free', '--json'], {
+      ...malformed.io,
+      fetchFn: async (input, init) => {
+        const response = await fetchFailover(input, init);
+        if (String(input).endsWith('/chat/completions')) {
+          response.headers.set(HEADER_WIRESEAL_FAILOVER_COUNT, '1junk');
+        }
+        return response;
+      },
+    });
+    expect(exit).toBe(1);
+    expect(JSON.parse(malformed.out.join('')).silentFallbackDetected).toBe(true);
+
     // 3. Upstream silent swap always fails even on semantic alias
     const gwSwap = await createMockGatewayServer({
       modelServedOverride: 'google/gemini-helium',

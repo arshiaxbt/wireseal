@@ -340,15 +340,18 @@ export class R2ReceiptStore implements ReceiptStore {
 
   async pruneExpiredReceipts(olderThanIso: string): Promise<number> {
     const cutoffMs = Date.parse(olderThanIso);
+    const nowMs = Date.now();
     const entries = await this.listAllReceiptEnvelopes();
     const expiredKeys: string[] = [];
 
     for (const { key, envelope } of entries) {
       const expiresMs = Date.parse(envelope.expiresAt);
       const issuedMs = Date.parse(envelope.receipt.issuedAt);
+      const isMerklized =
+        envelope.receipt.merkleIndex !== undefined && envelope.receipt.merkleIndex !== null;
       if (
-        (Number.isFinite(expiresMs) && expiresMs <= cutoffMs) ||
-        (Number.isFinite(issuedMs) && issuedMs < cutoffMs)
+        (Number.isFinite(expiresMs) && expiresMs <= nowMs) ||
+        (isMerklized && Number.isFinite(issuedMs) && issuedMs < cutoffMs)
       ) {
         expiredKeys.push(key);
       }

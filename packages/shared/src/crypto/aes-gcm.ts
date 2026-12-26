@@ -76,7 +76,16 @@ export async function importAesGcmKeyFromBase64(
 }
 
 async function resolveKey(masterKey: CryptoKey | string): Promise<CryptoKey> {
-  return typeof masterKey === 'string' ? importAesGcmKeyFromBase64(masterKey) : masterKey;
+  const key =
+    typeof masterKey === 'string' ? await importAesGcmKeyFromBase64(masterKey) : masterKey;
+  if (
+    key.type !== 'secret' ||
+    key.algorithm.name !== 'AES-GCM' ||
+    (key.algorithm as AesKeyAlgorithm).length !== 256
+  ) {
+    throw new Error('Expected an AES-256-GCM key');
+  }
+  return key;
 }
 
 /**

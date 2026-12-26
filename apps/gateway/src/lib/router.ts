@@ -2976,6 +2976,13 @@ export async function executeRoutedInference(options: {
     }
 
     try {
+      const slowTtfbMs =
+        candidate.model.id === 'nvidia/nemotron-3.5-super-vl:free'
+          ? 45_000
+          : candidate.model.id === 'nvidia/nemotron-3.5-lightning:free' ||
+              candidate.model.id === 'reflection/beam-contributor'
+            ? 40_000
+            : undefined;
       const isHeavyGemini =
         candidate.model.category === 'reasoning' ||
         Boolean(request.reasoning_effort) ||
@@ -2986,9 +2993,11 @@ export async function executeRoutedInference(options: {
           ? isHeavyGemini
             ? REASONING_GEMINI_TTFB_TIMEOUT_MS
             : DEFAULT_GEMINI_TTFB_TIMEOUT_MS
-          : candidate.model.category === 'reasoning' || Boolean(request.reasoning_effort)
-            ? REASONING_UPSTREAM_TTFB_TIMEOUT_MS
-            : DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS);
+          : slowTtfbMs !== undefined
+            ? slowTtfbMs
+            : candidate.model.category === 'reasoning' || Boolean(request.reasoning_effort)
+              ? REASONING_UPSTREAM_TTFB_TIMEOUT_MS
+              : DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS);
       const upstream = await dispatchToUpstream({
         route: candidate.route,
         servedModelId: candidate.model.id,
@@ -3076,12 +3085,21 @@ export async function executeRoutedInference(options: {
       }
       lastError = err;
 
-      if (err.status === 402 || err.status === 429 || err.status >= 500) {
+      if (
+        err.status === 402 ||
+        err.status === 404 ||
+        err.status === 410 ||
+        err.status === 429 ||
+        err.status >= 500
+      ) {
         const failTelemetry = recordLiveTelemetryFailure(env, {
           provider: candidate.route.provider,
           modelId: candidate.model.id,
           status: err.status,
-          errorCode: err.code,
+          errorCode:
+            err.status === 404 || err.status === 410
+              ? `upstream_${err.status}`
+              : err.code,
           errorMessage: err.message,
           nowMs: nowMs + queuedMs,
         });

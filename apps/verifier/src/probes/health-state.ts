@@ -112,6 +112,7 @@ export interface PassiveRouteObservation {
   readonly error5xxCount24h: number;
   readonly silentSwapCount24h: number;
   readonly consecutiveFailures: number;
+  readonly consecutive404Failures?: number;
   readonly hasExplicitConsecutive: boolean;
   readonly lastObservedAt: string;
   readonly lastErrorCode?: string;
@@ -285,6 +286,12 @@ export function parsePassiveTelemetryObservations(
       b.consecutiveFailures >= 0
         ? Math.floor(b.consecutiveFailures)
         : null;
+    const explicitConsecutive404 =
+      typeof b.consecutive404Failures === 'number' &&
+      Number.isFinite(b.consecutive404Failures) &&
+      b.consecutive404Failures >= 0
+        ? Math.floor(b.consecutive404Failures)
+        : undefined;
     const hasExplicitConsecutive = explicitConsecutive !== null;
     const consecutiveFailures =
       explicitConsecutive !== null
@@ -323,6 +330,9 @@ export function parsePassiveTelemetryObservations(
       error5xxCount24h,
       silentSwapCount24h,
       consecutiveFailures,
+      ...(explicitConsecutive404 !== undefined
+        ? { consecutive404Failures: explicitConsecutive404 }
+        : {}),
       hasExplicitConsecutive,
       lastObservedAt,
       ...(lastErrorCode ? { lastErrorCode } : {}),
@@ -486,11 +496,14 @@ export function reconcileModelHealthSnapshot(
         // Personal BYOK / OAuth route: ONLY truly global structural errors may prune globally.
         // Account-scoped/transient 429, 402, 503, 5xx, timeout are strictly capped at `degraded`
         // (and expire after PASSIVE_DEGRADED_DECAY_MS) so one user never poisons other users!
-        const effectiveErrorCode =
-          obs.silentSwapCount24h > 0 ? 'silent_swap' : obs.lastErrorCode;
+        const effectiveErrorCode = obs.lastErrorCode;
+        const effectiveConsecutive =
+          effectiveErrorCode === 'upstream_404' && obs.consecutive404Failures !== undefined
+            ? obs.consecutive404Failures
+            : obs.consecutiveFailures;
         const canGloballyPruneByok = isPassiveByokPruneEligible(
           effectiveErrorCode,
-          obs.consecutiveFailures,
+          effectiveConsecutive,
         );
         if (canGloballyPruneByok) {
           if (obsAgeMs >= getPassivePruneDecayMs(effectiveErrorCode)) {
@@ -542,10 +555,7 @@ export function reconcileModelHealthSnapshot(
       }
 
       // Shared zero-signup cloud pool: keep full passive pruning (actively re-probed every 15m).
-      const isImmediatePassiveError =
-        isImmediatePruneErrorCode(obs.lastErrorCode) ||
-        obs.balance402Count24h > 0 ||
-        obs.silentSwapCount24h > 0;
+      const isImmediatePassiveError = isImmediatePruneErrorCode(obs.lastErrorCode);
 
       if (obs.consecutiveFailures >= PASSIVE_FAILURE_PRUNE_THRESHOLD || isImmediatePassiveError) {
         const nextRoute = transitionRouteHealth(prevRoute, {

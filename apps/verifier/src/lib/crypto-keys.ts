@@ -7,6 +7,7 @@ import {
   generateEd25519KeyPair,
   importPrivateKeyFromPkcs8Base64,
   importPublicKeyFromJwk,
+  sha256Hex,
   utf8ToBytes,
   type Ed25519PublicJwk,
 } from '@wireseal/shared';
@@ -97,7 +98,9 @@ export async function resolveSigningKeyMaterial(
   const configuredPrivateKey = env.WIRESEAL_ED25519_PRIVATE_KEY?.trim();
 
   if (configuredPrivateKey) {
-    const cacheKey = `${keyId}:${configuredPrivateKey.slice(0, 24)}:${configuredPrivateKey.length}`;
+    const cacheKey = `${keyId}:${await sha256Hex(
+      base64ToBytes(normalizePrivateKeyPemOrBase64(configuredPrivateKey)),
+    )}`;
     let pending = configuredKeyCache.get(cacheKey);
     if (!pending) {
       pending = loadConfiguredEd25519Key(configuredPrivateKey, keyId).catch((err) => {

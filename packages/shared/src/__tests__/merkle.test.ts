@@ -230,4 +230,65 @@ describe('C2SP tlog-tiles Merkle tree & checkpoints', () => {
       buildInclusionProofFromTiles(270, 270, async () => null),
     ).rejects.toThrow(RangeError);
   });
+
+  it('derives standard C2SP Ed25519 key IDs, preserves legacy verification only when enabled, and enforces empty-tree/safe-int/tile-width invariants', async () => {
+    const keyPair = await generateEd25519KeyPair(true);
+    const keyName = 'wireseal.dev/tlog/test-key';
+    const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', keyPair.publicKey));
+    const leaf = await hashLeaf('c2sp-entry');
+    const root = await computeMerkleRoot([leaf]);
+    const emptyRoot = await computeMerkleRoot([]);
+
+    // Standard C2SP signed-note key ID: SHA-256(keyName || 0x0a || 0x01 || rawPublicKey)[0..4]
+    const expectedKeyIdInput = concatBytes(
+      new TextEncoder().encode(keyName),
+      new Uint8Array([0x0a, 0x01]),
+      rawPub,
+    );
+    const expectedKeyId = new Uint8Array(
+      await globalThis.crypto.subtle.digest('SHA-256', expectedKeyIdInput),
+    ).subarray(0, 4);
+
+    const signed = await signCheckpoint(
+      { origin: 'wireseal.dev/tlog/v1', treeSize: 1, rootHash: root },
+      keyPair.privateKey,
+      keyName,
+      keyPair.publicKey,
+    );
+    const sigPayload = Buffer.from(signed.signatureBase64, 'base64');
+    expect(sigPayload.subarray(0, 4)).toEqual(Buffer.from(expectedKeyId));
+    expect((await verifyCheckpoint(signed, keyPair.publicKey, 'wireseal.dev/tlog/v1', { allowLegacyKeyId: false })).valid).toBe(true);
+
+    // Legacy key-name-only key ID is rejected when allowLegacyKeyId=false
+    const legacyKeyId = new Uint8Array(
+      await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(keyName)),
+    ).subarray(0, 4);
+    const legacySig = Buffer.from(
+      concatBytes(legacyKeyId, sigPayload.subarray(4)),
+    ).toString('base64');
+    const legacyNote = `${signed.body}\n— ${keyName} ${legacySig}\n`;
+    expect((await verifyCheckpoint(legacyNote, keyPair.publicKey, 'wireseal.dev/tlog/v1')).valid).toBe(true);
+    expect((await verifyCheckpoint(legacyNote, keyPair.publicKey, 'wireseal.dev/tlog/v1', { allowLegacyKeyId: false })).valid).toBe(false);
+
+    // Empty-tree consistency check MUST compare secondRoot when secondTreeSize === 0
+    const zeroRoot = new Uint8Array(32);
+    expect(await verifyConsistencyProof(0, 0, emptyRoot, zeroRoot, [])).toBe(false);
+    expect(await verifyConsistencyProof(0, 0, emptyRoot, emptyRoot, [])).toBe(true);
+
+    // 32-bit bitwise truncation regression: 4294967297 is NOT a power of two
+    // and unsafe integers must be rejected at public Merkle entry points
+    expect(await verifyConsistencyProof(4_294_967_297, 4_294_967_298, emptyRoot, zeroRoot, [])).toBe(false);
+    const unsafeInt = Number.MAX_SAFE_INTEGER + 1;
+    expect(() =>
+      formatCheckpoint({ origin: 'wireseal.dev/tlog/v1', treeSize: unsafeInt, rootHash: emptyRoot }),
+    ).toThrow(RangeError);
+    await expect(buildInclusionProofFromTiles(0, unsafeInt, async () => null)).rejects.toThrow(RangeError);
+    await expect(buildConsistencyProofFromTiles(1, unsafeInt, async () => null)).rejects.toThrow(RangeError);
+
+    // Truncated partial tile (1 hash when width=2 expected) must NOT satisfy readTileSlice
+    const truncated = buildTileBytes([leaf]);
+    await expect(
+      buildInclusionProofFromTiles(1, 2, async (path) => (path === tilePathFor(0, 0, 2) ? truncated : null)),
+    ).rejects.toThrow(/Missing or incomplete C2SP tile/);
+  });
 });

@@ -1204,6 +1204,18 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
           modelServed: 'thinkingmachines/inkling-2-small',
           finishReason: 'stop',
           completionTokens: 142,
+          toolCalls: req.tools?.length
+            ? [
+                {
+                  id: 'call_inkling_echo_1',
+                  type: 'function',
+                  function: {
+                    name: 'wireseal_attest_echo',
+                    arguments: JSON.stringify({ nonce: req.nonce, verified: true }),
+                  },
+                },
+              ]
+            : [],
         });
       },
     };

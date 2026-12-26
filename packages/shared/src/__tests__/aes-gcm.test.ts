@@ -39,6 +39,15 @@ describe('AES-256-GCM envelope encryption (WebCrypto)', () => {
 
   it('rejects non-256-bit master keys', async () => {
     await expect(importAesGcmKeyFromBase64('c2hvcnQ=')).rejects.toThrow(/32 bytes/);
+    const aes128Key = await globalThis.crypto.subtle.generateKey(
+      { name: 'AES-GCM', length: 128 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
+    await expect(encryptSecret('secret-value', aes128Key)).rejects.toThrow(/AES-256-GCM/);
+    const aes256 = await generateAesGcmMasterKeyBase64();
+    const env = await encryptSecret('secret-value', aes256);
+    await expect(decryptSecret(env, aes128Key)).rejects.toThrow(/AES-256-GCM/);
   });
 
   it('caches imported CryptoKey per base64 string up to 8 entries to avoid repeated importKey calls', async () => {

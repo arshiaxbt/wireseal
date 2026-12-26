@@ -315,22 +315,35 @@ describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
     expect(await verifyReceipt(loaded1!, r1.publicKey)).toBe(true);
   });
 
-  it('prunes expired/old receipts by cutoff ISO timestamp (7-day retention)', async () => {
+  it('prunes expired or merklized old receipts while preserving unlogged unexpired receipts', async () => {
     const store = create();
     const now = Date.now();
     const tenDaysAgo = new Date(now - 10 * 24 * 60 * 60 * 1000).toISOString();
     const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
     const oneHourAgo = new Date(now - 60 * 60 * 1000).toISOString();
 
-    const oldReceipt = await makeSignedReceipt({ issuedAt: tenDaysAgo });
+    const oldUnmerklized = await makeSignedReceipt({ issuedAt: tenDaysAgo });
+    const oldMerklized = await makeSignedReceipt({ issuedAt: tenDaysAgo });
+    const freshShortLived = await makeSignedReceipt({ issuedAt: oneHourAgo });
     const freshReceipt = await makeSignedReceipt({ issuedAt: oneHourAgo });
 
-    await store.putReceipt(oldReceipt.receipt, 30 * 24 * 60 * 60);
+    await store.putReceipt(oldUnmerklized.receipt, 30 * 24 * 60 * 60);
+    await store.putReceipt(oldMerklized.receipt, 30 * 24 * 60 * 60);
+    const rootHash = await sha256Hex('merklized-old-root');
+    await store.markReceiptsMerklized([
+      { receiptId: oldMerklized.receipt.receiptId, merkleIndex: 0, merkleRoot: rootHash },
+    ]);
+    await store.putReceipt(freshShortLived.receipt, 1);
     await store.putReceipt(freshReceipt.receipt, 30 * 24 * 60 * 60);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
 
     const pruned = await store.pruneExpiredReceipts(sevenDaysAgo);
-    expect(pruned).toBe(1);
-    expect(await store.getReceipt(oldReceipt.receipt.receiptId)).toBeNull();
+    expect(pruned).toBe(2);
+    expect(await store.getReceipt(oldMerklized.receipt.receiptId)).toBeNull();
+    expect(await store.getReceipt(freshShortLived.receipt.receiptId)).toBeNull();
+    expect(await store.getReceipt(oldUnmerklized.receipt.receiptId)).toEqual(
+      oldUnmerklized.receipt,
+    );
     expect(await store.getReceipt(freshReceipt.receipt.receiptId)).toEqual(freshReceipt.receipt);
   });
 
@@ -1204,5 +1217,45 @@ describe('createReceiptStore factory and Drizzle Neon Postgres schema', () => {
     expect(v32MigrationSql).toContain('CREATE TABLE IF NOT EXISTS "user_routing_presets"');
     expect(v32MigrationSql).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "idx_user_routing_presets_user_slug"');
     expect(v32MigrationSql).toContain('CREATE INDEX IF NOT EXISTS "idx_user_routing_presets_user_id"');
+  });
+
+  it('keyset-paginates D1 listUnmerklizedReceipts past malformed oldest rows without starving valid receipts', async () => {
+    const d1 = createSqliteBackedD1();
+    const store = new D1ReceiptStore(d1);
+    const now = Date.now();
+    const oldestIso = new Date(now - 2 * 60 * 60 * 1000).toISOString();
+    const newerIso = new Date(now - 60 * 60 * 1000).toISOString();
+    const futureExpires = new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+    await d1
+      .prepare(
+        `INSERT INTO receipts (
+           receipt_id, model_requested, model_served, upstream_provider,
+           proof_tier, receipt_json, issued_at, expires_at, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        'rcpt_corrupt_oldest',
+        'google/gemma-4-31b-it:free',
+        'google/gemma-4-31b-it:free',
+        'openrouter',
+        'T1-Audited',
+        '{invalid-json',
+        oldestIso,
+        futureExpires,
+        oldestIso,
+      )
+      .run();
+
+    const valid = await makeSignedReceipt({ issuedAt: newerIso });
+    await store.putReceipt(valid.receipt, 7 * 24 * 60 * 60);
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const pending = await store.listUnmerklizedReceipts(1);
+      expect(pending.map((r) => r.receiptId)).toEqual([valid.receipt.receiptId]);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

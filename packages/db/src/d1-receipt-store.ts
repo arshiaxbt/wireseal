@@ -386,39 +386,80 @@ export class D1ReceiptStore implements ReceiptStore {
       });
 
     const nowIso = new Date().toISOString();
-    const res = await this.db
-      .prepare(
-        `SELECT receipt_id, receipt_json, merkle_index, merkle_root, issued_at, created_at, expires_at
-         FROM receipts
-         WHERE merkle_index IS NULL AND expires_at > ?
-         ORDER BY issued_at ASC, created_at ASC, receipt_id ASC
-         LIMIT ?`,
-      )
-      .bind(nowIso, safeLimit)
-      .all<FullReceiptRow>();
-
-    const rows = res.results ?? [];
     const records: StoredReceiptRecord[] = [];
-    for (const row of rows) {
-      try {
-        records.push({
-          receiptId: row.receipt_id,
-          receipt: parseReceiptRow(row),
-          merkleIndex:
-            row.merkle_index !== undefined && row.merkle_index !== null
-              ? Number(row.merkle_index)
-              : null,
-          merkleRoot: row.merkle_root ?? null,
+    const pageSize = Math.max(safeLimit, 50);
+    let cursor: { issuedAt: string; createdAt: string; receiptId: string } | null = null;
+
+    while (records.length < safeLimit) {
+      const res: { results?: readonly FullReceiptRow[] } = cursor
+        ? await this.db
+            .prepare(
+              `SELECT receipt_id, receipt_json, merkle_index, merkle_root, issued_at, created_at, expires_at
+               FROM receipts
+               WHERE merkle_index IS NULL
+                 AND expires_at > ?
+                 AND (
+                   issued_at > ?
+                   OR (issued_at = ? AND created_at > ?)
+                   OR (issued_at = ? AND created_at = ? AND receipt_id > ?)
+                 )
+               ORDER BY issued_at ASC, created_at ASC, receipt_id ASC
+               LIMIT ?`,
+            )
+            .bind(
+              nowIso,
+              cursor.issuedAt,
+              cursor.issuedAt,
+              cursor.createdAt,
+              cursor.issuedAt,
+              cursor.createdAt,
+              cursor.receiptId,
+              pageSize,
+            )
+            .all<FullReceiptRow>()
+        : await this.db
+            .prepare(
+              `SELECT receipt_id, receipt_json, merkle_index, merkle_root, issued_at, created_at, expires_at
+               FROM receipts
+               WHERE merkle_index IS NULL AND expires_at > ?
+               ORDER BY issued_at ASC, created_at ASC, receipt_id ASC
+               LIMIT ?`,
+            )
+            .bind(nowIso, pageSize)
+            .all<FullReceiptRow>();
+
+      const rows = res.results ?? [];
+      if (rows.length === 0) break;
+
+      for (const row of rows) {
+        cursor = {
           issuedAt: row.issued_at,
           createdAt: row.created_at,
-          expiresAt: row.expires_at,
-        });
-      } catch (err) {
-        console.warn(
-          `[d1-receipt-store] Skipping unparseable unmerklized receipt "${row.receipt_id}" during compaction:`,
-          err instanceof Error ? err.message : String(err),
-        );
+          receiptId: row.receipt_id,
+        };
+        try {
+          records.push({
+            receiptId: row.receipt_id,
+            receipt: parseReceiptRow(row),
+            merkleIndex:
+              row.merkle_index !== undefined && row.merkle_index !== null
+                ? Number(row.merkle_index)
+                : null,
+            merkleRoot: row.merkle_root ?? null,
+            issuedAt: row.issued_at,
+            createdAt: row.created_at,
+            expiresAt: row.expires_at,
+          });
+          if (records.length >= safeLimit) break;
+        } catch (err) {
+          console.warn(
+            `[d1-receipt-store] Skipping unparseable unmerklized receipt "${row.receipt_id}" during compaction:`,
+            err instanceof Error ? err.message : String(err),
+          );
+        }
       }
+
+      if (rows.length < pageSize) break;
     }
     return records;
   }
@@ -448,7 +489,7 @@ export class D1ReceiptStore implements ReceiptStore {
   async pruneExpiredReceipts(olderThanIso: string): Promise<number> {
     const nowIso = new Date().toISOString();
     const result = await this.db
-      .prepare(`DELETE FROM receipts WHERE issued_at < ? OR expires_at <= ?`)
+      .prepare(`DELETE FROM receipts WHERE (issued_at < ? AND merkle_index IS NOT NULL) OR expires_at <= ?`)
       .bind(olderThanIso, nowIso)
       .run();
     return result.meta?.changes ?? 0;

@@ -38,6 +38,7 @@ export interface ProviderRollingTelemetry {
   error5xxCount24h: number;
   silentSwapCount24h?: number;
   consecutiveFailures?: number;
+  consecutive404Failures?: number;
   lastErrorCode?: string | null;
   lastErrorMessage?: string | null;
   totalLatencyMs: number;
@@ -152,6 +153,7 @@ function createEmptyRollingBucket(): ProviderRollingTelemetry {
     error5xxCount24h: 0,
     silentSwapCount24h: 0,
     consecutiveFailures: 0,
+    consecutive404Failures: 0,
     lastErrorCode: null,
     lastErrorMessage: null,
     totalLatencyMs: 0,
@@ -183,6 +185,7 @@ function applyObservationToBucket(bucket: ProviderRollingTelemetry, obs: Pending
   if (obs.silentSwap) {
     bucket.silentSwapCount24h = (bucket.silentSwapCount24h ?? 0) + 1;
     bucket.consecutiveFailures = (bucket.consecutiveFailures ?? 0) + 1;
+    bucket.consecutive404Failures = 0;
     bucket.lastErrorCode = (obs.errorCode ?? 'silent_swap').slice(0, 64);
     if (obs.errorMessage) {
       bucket.lastErrorMessage = obs.errorMessage.slice(0, 200);
@@ -190,6 +193,7 @@ function applyObservationToBucket(bucket: ProviderRollingTelemetry, obs: Pending
   } else if (obs.status >= 200 && obs.status < 300) {
     bucket.successes24h += 1;
     bucket.consecutiveFailures = 0;
+    bucket.consecutive404Failures = 0;
   } else {
     if (obs.status === 429) {
       bucket.rateLimit429Count24h += 1;
@@ -198,7 +202,18 @@ function applyObservationToBucket(bucket: ProviderRollingTelemetry, obs: Pending
     } else if (obs.status >= 500) {
       bucket.error5xxCount24h += 1;
     }
-    if (obs.status === 402 || obs.status === 429 || obs.status >= 500) {
+    if (obs.status === 404) {
+      bucket.consecutive404Failures = (bucket.consecutive404Failures ?? 0) + 1;
+    } else {
+      bucket.consecutive404Failures = 0;
+    }
+    if (
+      obs.status === 402 ||
+      obs.status === 404 ||
+      obs.status === 410 ||
+      obs.status === 429 ||
+      obs.status >= 500
+    ) {
       bucket.consecutiveFailures = (bucket.consecutiveFailures ?? 0) + 1;
       bucket.lastErrorCode = (obs.errorCode ?? `upstream_${obs.status}`).slice(0, 64);
       if (obs.errorMessage) {
@@ -267,6 +282,7 @@ function cloneRollingBucket(src: ProviderRollingTelemetry): ProviderRollingTelem
     error5xxCount24h: src.error5xxCount24h,
     silentSwapCount24h: src.silentSwapCount24h ?? 0,
     consecutiveFailures: src.consecutiveFailures ?? 0,
+    consecutive404Failures: src.consecutive404Failures ?? 0,
     lastErrorCode: src.lastErrorCode ?? null,
     lastErrorMessage: src.lastErrorMessage ?? null,
     totalLatencyMs: src.totalLatencyMs,

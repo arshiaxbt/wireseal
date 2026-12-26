@@ -830,10 +830,14 @@ export class InMemoryReceiptStore implements ReceiptStore {
 
   async pruneExpiredReceipts(olderThanIso: string): Promise<number> {
     const cutoffMs = Date.parse(olderThanIso);
+    const nowMs = Date.now();
     let deleted = 0;
     for (const [id, record] of this.receipts.entries()) {
       const issuedMs = Date.parse(record.receipt.issuedAt);
-      if (record.expiresAtMs <= cutoffMs || (Number.isFinite(issuedMs) && issuedMs < cutoffMs)) {
+      if (
+        record.expiresAtMs <= nowMs ||
+        (record.merkleIndex !== null && Number.isFinite(issuedMs) && issuedMs < cutoffMs)
+      ) {
         this.receipts.delete(id);
         deleted++;
       }

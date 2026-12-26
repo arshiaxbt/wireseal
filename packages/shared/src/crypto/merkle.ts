@@ -55,7 +55,9 @@ function largestPowerOfTwoLessThan(n: number): number {
 }
 
 function isPowerOfTwo(n: number): boolean {
-  return n > 0 && (n & (n - 1)) === 0;
+  if (!Number.isSafeInteger(n) || n <= 0) return false;
+  const v = BigInt(n);
+  return (v & (v - 1n)) === 0n;
 }
 
 function assertValidLeafHashes(leafHashes: readonly Uint8Array[]): void {
@@ -146,8 +148,8 @@ export async function verifyInclusionProof(
   expectedRoot: Uint8Array,
 ): Promise<boolean> {
   if (
-    !Number.isInteger(index) ||
-    !Number.isInteger(treeSize) ||
+    !Number.isSafeInteger(index) ||
+    !Number.isSafeInteger(treeSize) ||
     index < 0 ||
     treeSize <= 0 ||
     index >= treeSize ||
@@ -250,8 +252,8 @@ export async function verifyConsistencyProof(
   proof: readonly Uint8Array[],
 ): Promise<boolean> {
   if (
-    !Number.isInteger(firstTreeSize) ||
-    !Number.isInteger(secondTreeSize) ||
+    !Number.isSafeInteger(firstTreeSize) ||
+    !Number.isSafeInteger(secondTreeSize) ||
     firstTreeSize < 0 ||
     secondTreeSize < 0 ||
     firstTreeSize > secondTreeSize ||
@@ -264,7 +266,10 @@ export async function verifyConsistencyProof(
   if (firstTreeSize === 0) {
     if (proof.length !== 0) return false;
     const emptyRoot = await computeMerkleRoot([]);
-    return constantTimeEqual(firstRoot, emptyRoot);
+    return (
+      constantTimeEqual(firstRoot, emptyRoot) &&
+      (secondTreeSize !== 0 || constantTimeEqual(secondRoot, emptyRoot))
+    );
   }
 
   if (firstTreeSize === secondTreeSize) {
@@ -353,8 +358,8 @@ export function formatCheckpoint(input: MerkleCheckpointInput): string {
   if (!origin || origin.includes('\n') || origin.includes('\r')) {
     throw new Error('Checkpoint origin must be a single non-empty line');
   }
-  if (!Number.isInteger(input.treeSize) || input.treeSize < 0) {
-    throw new RangeError('Checkpoint treeSize must be a non-negative integer');
+  if (!Number.isSafeInteger(input.treeSize) || input.treeSize < 0) {
+    throw new RangeError('Checkpoint treeSize must be a non-negative safe integer');
   }
 
   const rootHashBase64 =
@@ -377,12 +382,62 @@ export function formatCheckpoint(input: MerkleCheckpointInput): string {
 }
 
 /**
+ * Computes the standard C2SP Ed25519 signed-note 4-byte key ID:
+ * `SHA-256(keyName || 0x0a || 0x01 || rawPublicKey)[0..4]`.
+ */
+export async function computeC2spEd25519KeyId(
+  keyName: string,
+  rawPublicKey: Uint8Array,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const hash = await sha256Bytes(
+    concatBytes(utf8ToBytes(keyName), new Uint8Array([0x0a, 0x01]), rawPublicKey),
+  );
+  return toArrayBufferBytes(hash.subarray(0, 4));
+}
+
+async function resolveRawPublicKeyForKeyId(
+  key: CheckpointVerifyKey,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (key instanceof Uint8Array) {
+    return key.byteLength === 32 ? toArrayBufferBytes(key) : null;
+  }
+  if (isCheckpointEd25519Jwk(key)) {
+    if (key.kty !== 'OKP' || key.crv !== 'Ed25519' || !key.x) return null;
+    const raw = base64UrlToBytes(key.x);
+    return raw.byteLength === 32 ? raw : null;
+  }
+  const subtle = typeof globalThis.crypto !== 'undefined' ? globalThis.crypto.subtle : undefined;
+  if (key.extractable && subtle && typeof subtle.exportKey === 'function') {
+    try {
+      if (key.type === 'public') {
+        const exported = await subtle.exportKey('raw', key);
+        const bytes = new Uint8Array(exported);
+        return bytes.byteLength === 32 ? toArrayBufferBytes(bytes) : null;
+      }
+      if (key.type === 'private') {
+        const jwk = (await subtle.exportKey('jwk', key)) as { x?: string };
+        if (typeof jwk.x === 'string' && jwk.x.length > 0) {
+          const raw = base64UrlToBytes(jwk.x);
+          return raw.byteLength === 32 ? raw : null;
+        }
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
  * Signs a C2SP checkpoint as a C2SP signed-note using WebCrypto Ed25519.
+ * Uses the standard C2SP 4-byte key ID when `publicKey` is provided (or when `privateKey` is extractable);
+ * falls back to legacy key-name-only hash only if the raw public key is unavailable.
  */
 export async function signCheckpoint(
   input: MerkleCheckpointInput,
   privateKey: CryptoKey,
   keyName: string,
+  publicKey?: CheckpointVerifyKey,
 ): Promise<SignedMerkleCheckpoint> {
   const cleanKeyName = keyName.trim();
   if (!cleanKeyName || /\s/.test(cleanKeyName)) {
@@ -399,8 +454,13 @@ export async function signCheckpoint(
     utf8ToBytes(body),
   );
   const sigBytes = new Uint8Array(sigBuffer);
-  const keyIdHash = await sha256Bytes(utf8ToBytes(cleanKeyName));
-  const notePayload = concatBytes(keyIdHash.subarray(0, 4), sigBytes);
+  const rawPublicKey =
+    (publicKey ? await resolveRawPublicKeyForKeyId(publicKey) : null) ??
+    (await resolveRawPublicKeyForKeyId(privateKey));
+  const keyIdBytes = rawPublicKey
+    ? await computeC2spEd25519KeyId(cleanKeyName, rawPublicKey)
+    : (await sha256Bytes(utf8ToBytes(cleanKeyName))).subarray(0, 4);
+  const notePayload = concatBytes(keyIdBytes, sigBytes);
   const signatureBase64 = bytesToBase64(notePayload);
   const note = `${body}\n— ${cleanKeyName} ${signatureBase64}\n`;
 
@@ -549,7 +609,9 @@ export async function verifyCheckpoint(
   signed: string | SignedMerkleCheckpoint,
   publicKey: CheckpointVerifyKey,
   expectedOrigin?: string,
+  options?: { readonly allowLegacyKeyId?: boolean },
 ): Promise<VerifiedCheckpointResult> {
+  const allowLegacyKeyId = options?.allowLegacyKeyId ?? true;
   try {
     const noteText = typeof signed === 'string' ? signed : signed.note;
     const sepIndex = noteText.indexOf('\n\n');
@@ -609,8 +671,14 @@ export async function verifyCheckpoint(
       }
 
       const keyIdPrefix = payloadBytes.subarray(0, 4);
-      const expectedKeyIdHash = await sha256Bytes(utf8ToBytes(keyName));
-      if (!constantTimeEqual(keyIdPrefix, expectedKeyIdHash.subarray(0, 4))) {
+      const rawPubForId = await resolveRawPublicKeyForKeyId(publicKey);
+      const c2spMatch = rawPubForId
+        ? constantTimeEqual(keyIdPrefix, await computeC2spEd25519KeyId(keyName, rawPubForId))
+        : false;
+      const legacyMatch = allowLegacyKeyId
+        ? constantTimeEqual(keyIdPrefix, (await sha256Bytes(utf8ToBytes(keyName))).subarray(0, 4))
+        : false;
+      if (!c2spMatch && !legacyMatch) {
         continue;
       }
 
@@ -769,11 +837,15 @@ function createCachedTileReader(treeSize: number, tileFetcher: C2spTileFetcher) 
     const primaryPath = tilePathFor(level, index, partialWidth);
 
     let hashes = await fetchRawTile(primaryPath);
+    if (hashes !== null && hashes.length !== expectedWidth) {
+      hashes = null;
+    }
 
     // Per C2SP tlog-tiles, a server may serve the full tile even when a partial tile is requested.
     if (hashes === null && partialWidth !== undefined) {
       const fullPath = tilePathFor(level, index);
-      hashes = await fetchRawTile(fullPath);
+      const fullHashes = await fetchRawTile(fullPath);
+      hashes = fullHashes !== null && fullHashes.length === TILE_WIDTH ? fullHashes : null;
     }
 
     if (hashes === null || hashes.length < expectedWidth) {
@@ -845,8 +917,8 @@ export async function buildInclusionProofFromTiles(
   tileFetcher: C2spTileFetcher,
 ): Promise<Uint8Array<ArrayBuffer>[]> {
   if (
-    !Number.isInteger(leafIndex) ||
-    !Number.isInteger(treeSize) ||
+    !Number.isSafeInteger(leafIndex) ||
+    !Number.isSafeInteger(treeSize) ||
     treeSize <= 0 ||
     leafIndex < 0 ||
     leafIndex >= treeSize
@@ -893,8 +965,8 @@ export async function buildConsistencyProofFromTiles(
   tileFetcher: C2spTileFetcher,
 ): Promise<Uint8Array<ArrayBuffer>[]> {
   if (
-    !Number.isInteger(firstTreeSize) ||
-    !Number.isInteger(secondTreeSize) ||
+    !Number.isSafeInteger(firstTreeSize) ||
+    !Number.isSafeInteger(secondTreeSize) ||
     firstTreeSize < 0 ||
     secondTreeSize < 0 ||
     firstTreeSize > secondTreeSize

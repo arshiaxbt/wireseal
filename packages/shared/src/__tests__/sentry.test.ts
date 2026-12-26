@@ -272,4 +272,31 @@ describe('captureSentryException', () => {
     expect(await promise).toBe(false);
     expect(aborted).toBe(true);
   });
+
+  it('uses redirect: manual and rejects 3xx redirects without following them', async () => {
+    let seenRedirect: RequestRedirect | undefined;
+    let bodyCancelled = false;
+    const redirectFetch = vi.fn<typeof fetch>(async (_input, init) => {
+      seenRedirect = init?.redirect;
+      const stream = new ReadableStream<Uint8Array>({
+        cancel() {
+          bodyCancelled = true;
+        },
+      });
+      return new Response(stream, {
+        status: 302,
+        headers: { Location: 'https://evil.example/steal' },
+      });
+    });
+
+    const ok = await captureSentryException(
+      'https://publickey123@o1.ingest.sentry.io/42',
+      new Error('redirect test'),
+      {},
+      redirectFetch,
+    );
+    expect(ok).toBe(false);
+    expect(seenRedirect).toBe('manual');
+    expect(bodyCancelled).toBe(true);
+  });
 });

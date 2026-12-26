@@ -533,8 +533,13 @@ export async function captureSentryException(
       method: 'POST',
       headers: envelope.headers,
       body: envelope.body,
+      redirect: 'manual',
       signal: controller.signal,
     });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      return false;
+    }
     return Boolean(response && response.ok);
   } catch {
     return false;

@@ -408,6 +408,7 @@ const SENSITIVE_UPSTREAM_IDENTIFIER_KEYS = new Set([
   'org_id',
   'organization_id',
   'tenant_id',
+  'user_id',
 ]);
 
 /**
@@ -421,7 +422,7 @@ export function scrubUpstreamAccountIdentifiers(text: string): string {
   return text
     .replace(/\bfor account\s+\\?['"][^'"\\]{1,128}\\?['"]/gi, "for account '[REDACTED]'")
     .replace(
-      /(\b(?:account_id|accountId|org_id|organization_id|tenant_id)\\?["']?\s*[:=]\s*\\?["']?)[^"',}\s\\]{4,128}/gi,
+      /(\b(?:account_id|accountId|org_id|organization_id|tenant_id|user_id)\\?["']?\s*[:=]\s*\\?["']?)[^"',}\s\\]{4,128}/gi,
       '$1[REDACTED]',
     );
 }

@@ -473,8 +473,24 @@ export async function runModelProbe(
 export const DEFAULT_ACTIVE_PROBE_CAP = 8;
 export const ACTIVE_PROBE_TIMEOUT_MS = 6_000;
 export const MAX_AIHORDE_PROBES_PER_TICK = 1;
+export const MAX_PROBE_CHECK_AGE_MS = 6 * 60 * 60 * 1000; // 6h overdue promotion ceiling
 const ACTIVE_PROBE_CONCURRENCY = 4;
 const AIHORDE_POLL_DELAY_MS = 500;
+
+const MINIMAL_TOOLCALL_PROBE_TOOLS = [
+  {
+    type: 'function' as const,
+    function: {
+      name: 'wireseal_probe_ping',
+      description: 'Health check no-op tool.',
+      parameters: {
+        type: 'object',
+        properties: { ok: { type: 'boolean' } },
+        required: ['ok'],
+      },
+    },
+  },
+];
 
 export interface ActiveZeroSignupProbeTarget {
   readonly model: WiresealModel;
@@ -516,6 +532,7 @@ export function selectRotatingProbeBatch(options: {
   readonly previousSnapshot: ModelHealthSnapshotV1 | null;
   readonly maxProbes?: number;
   readonly maxAiHordeProbes?: number;
+  readonly nowMs?: number;
 }): ActiveZeroSignupProbeTarget[] {
   const cap = Math.max(0, Math.min(DEFAULT_ACTIVE_PROBE_CAP, Math.floor(options.maxProbes ?? DEFAULT_ACTIVE_PROBE_CAP)));
   const maxAiHorde = Math.max(0, Math.min(MAX_AIHORDE_PROBES_PER_TICK, options.maxAiHordeProbes ?? MAX_AIHORDE_PROBES_PER_TICK));
@@ -523,14 +540,16 @@ export function selectRotatingProbeBatch(options: {
     return [];
   }
 
+  const nowMs = options.nowMs ?? Date.now();
   const ranked = options.targets.map((target, index) => {
     const prev = options.previousSnapshot?.models[target.model.id]?.routes[target.routeKey];
-    let priorityBucket = 0; // 0 = never checked
+    let priorityBucket = 0; // 0 = never checked or overdue
     let lastCheckedMs = 0;
     if (prev) {
-      priorityBucket = prev.state === 'healthy' ? 2 : 1; // 1 = pruned/degraded, 2 = healthy
       const parsedMs = Date.parse(prev.lastCheckedAt);
       lastCheckedMs = Number.isFinite(parsedMs) ? parsedMs : 0;
+      const isOverdue = nowMs - lastCheckedMs >= MAX_PROBE_CHECK_AGE_MS;
+      priorityBucket = isOverdue ? 0 : prev.state === 'healthy' ? 2 : 1; // 1 = pruned/degraded, 2 = healthy
     }
     return { target, index, priorityBucket, lastCheckedMs };
   });
@@ -728,17 +747,30 @@ export async function executeZeroSignupE2EProbe(
 
   const startedAt = Date.now();
   try {
+    const requiresTools = target.model.id === 'scaledown/toolcall:free';
     const response = await invoker.invoke({
       provider: target.route.provider,
       upstreamModelId: target.route.upstreamModelId,
-      messages: [{ role: 'user', content: 'Reply with the single word ok.' }],
+      messages: [
+        {
+          role: 'user',
+          content: requiresTools
+            ? 'Call wireseal_probe_ping with {"ok": true}.'
+            : 'Reply with the single word ok.',
+        },
+      ],
+      ...(requiresTools
+        ? { tools: MINIMAL_TOOLCALL_PROBE_TOOLS, toolChoice: 'auto' as const }
+        : {}),
       maxTokens: 16,
       temperature: 0,
       timeoutMs,
       apiKey: defaultSecret,
     });
 
-    if (response.text.trim().length === 0) {
+    const hasContentOrTool =
+      response.text.trim().length > 0 || (requiresTools && response.toolCalls.length > 0);
+    if (!hasContentOrTool) {
       return {
         modelId: target.model.id,
         routeKey: target.routeKey,
@@ -862,6 +894,7 @@ export async function runZeroSignupHealthSweep(
       previousSnapshot,
       maxProbes: options.maxProbes ?? DEFAULT_ACTIVE_PROBE_CAP,
       maxAiHordeProbes: MAX_AIHORDE_PROBES_PER_TICK,
+      nowMs,
     });
 
     for (let i = 0; i < batch.length; i += ACTIVE_PROBE_CONCURRENCY) {
@@ -907,11 +940,16 @@ export async function runZeroSignupHealthSweep(
 
   let kvWrites = 0;
   if (kv && (probesExecuted > 0 || reconciled.changed)) {
-    await kv.put(KV_MODELS_HEALTH_KEY, JSON.stringify(reconciled.snapshot), {
-      expirationTtl: KV_MODELS_HEALTH_TTL_SECONDS,
-      metadata: { updatedAt: nowIso },
-    });
-    kvWrites = 1;
+    try {
+      await kv.put(KV_MODELS_HEALTH_KEY, JSON.stringify(reconciled.snapshot), {
+        expirationTtl: KV_MODELS_HEALTH_TTL_SECONDS,
+        metadata: { updatedAt: nowIso },
+      });
+      kvWrites = 1;
+    } catch {
+      // Non-fatal so scheduled D1 compaction never stalls on optional KV write failures
+      kvWrites = 0;
+    }
   }
 
   return {

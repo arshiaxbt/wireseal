@@ -91,7 +91,9 @@ function largestPowerOfTwoLessThan(n: number): number {
 }
 
 function isPowerOfTwo(n: number): boolean {
-  return n > 0 && (n & (n - 1)) === 0;
+  if (!Number.isSafeInteger(n) || n <= 0) return false;
+  const v = BigInt(n);
+  return (v & (v - 1n)) === 0n;
 }
 
 function log2PowerOfTwo(n: number): number {
@@ -144,20 +146,22 @@ async function reconstructTileHashes(
   const path =
     width === TILE_WIDTH ? tilePathFor(level, tileIndex) : tilePathFor(level, tileIndex, width);
   const hit = cache.get(path);
-  if (hit) return [...hit];
+  if (hit && hit.length === width) return [...hit];
 
   const raw = await store.getTile(path);
   if (raw) {
     const parsed = parseTileBytes(raw);
-    cache.set(path, parsed);
-    return [...parsed];
+    if (parsed.length === width) {
+      cache.set(path, parsed);
+      return [...parsed];
+    }
   }
 
   // Also check if a wider or full tile at the same (level, tileIndex) is already cached/stored
   if (width < TILE_WIDTH) {
     const fullPath = tilePathFor(level, tileIndex);
     const fullCached = cache.get(fullPath);
-    if (fullCached && fullCached.length >= width) {
+    if (fullCached && fullCached.length === TILE_WIDTH) {
       const sliced = fullCached.slice(0, width);
       cache.set(path, sliced);
       return [...sliced];
@@ -165,8 +169,8 @@ async function reconstructTileHashes(
     const fullRaw = await store.getTile(fullPath);
     if (fullRaw) {
       const fullParsed = parseTileBytes(fullRaw);
-      cache.set(fullPath, fullParsed);
-      if (fullParsed.length >= width) {
+      if (fullParsed.length === TILE_WIDTH) {
+        cache.set(fullPath, fullParsed);
         const sliced = fullParsed.slice(0, width);
         cache.set(path, sliced);
         return [...sliced];
@@ -367,6 +371,11 @@ async function stageC2spTilesForAppend(
         tileIndex,
         offsetInTile,
       );
+      if (existingHashes.length !== offsetInTile) {
+        throw new Error(
+          `Tile width mismatch before staging at level=${currentLevel}, tileIndex=${tileIndex}: expected ${offsetInTile}, got ${existingHashes.length}`,
+        );
+      }
     }
 
     existingHashes.push(hashToInsert);
@@ -410,6 +419,7 @@ export async function publishGenesisCheckpoint(options: {
     },
     options.signingKeys.privateKey,
     options.signingKeys.keyId,
+    options.signingKeys.publicJwk,
   );
   const storedCheckpoint: StoredCheckpoint = {
     origin: signedCheckpoint.origin,
@@ -564,6 +574,7 @@ export async function appendReceiptsBatchToMerkleLog(
     },
     options.signingKeys.privateKey,
     options.signingKeys.keyId,
+    options.signingKeys.publicJwk,
   );
 
   const storedCheckpoint: StoredCheckpoint = {
@@ -635,6 +646,11 @@ async function updateC2spTilesForAppend(
         tileIndex,
         offsetInTile,
       );
+      if (existingHashes.length !== offsetInTile) {
+        throw new Error(
+          `Tile width mismatch before append at level=${currentLevel}, tileIndex=${tileIndex}: expected ${offsetInTile}, got ${existingHashes.length}`,
+        );
+      }
     }
 
     existingHashes.push(hashToInsert);
@@ -694,7 +710,12 @@ export async function mirrorCheckpointToGitHub(params: {
   const getRes = await fetchFn(`${apiUrl}?ref=${encodeURIComponent(branch)}`, {
     method: 'GET',
     headers,
+    redirect: 'manual',
   });
+  if (getRes.status >= 300 && getRes.status < 400) {
+    await getRes.body?.cancel().catch(() => {});
+    return false;
+  }
   if (getRes.ok) {
     const existing = (await getRes.json()) as { sha?: unknown };
     if (typeof existing.sha === 'string') {
@@ -720,7 +741,12 @@ export async function mirrorCheckpointToGitHub(params: {
       'content-type': 'application/json',
     },
     body: JSON.stringify(putBody),
+    redirect: 'manual',
   });
+  if (putRes.status >= 300 && putRes.status < 400) {
+    await putRes.body?.cancel().catch(() => {});
+    return false;
+  }
 
   return putRes.ok;
 }
@@ -752,6 +778,10 @@ export async function appendReceiptToMerkleLog(
     options.store.getCheckpoint(origin),
   ]);
   const checkpointTreeSize = existingCheckpoint?.treeSize ?? 0;
+
+  // Persist the signed receipt with null Merkle coordinates BEFORE appending its leaf
+  // so a failed putReceipt() can never permanently leave an unsigned-only orphan log entry.
+  await options.store.putReceipt(options.receipt, options.ttlSeconds);
   const tileCache = new Map<string, Uint8Array<ArrayBuffer>[]>();
   const recoveredSiblings: Array<{ readonly receiptId: string; readonly merkleIndex: number }> = [];
   let recoveredTargetIndex: number | null = null;
@@ -812,6 +842,7 @@ export async function appendReceiptToMerkleLog(
     },
     options.signingKeys.privateKey,
     options.signingKeys.keyId,
+    options.signingKeys.publicJwk,
   );
 
   const storedCheckpoint: StoredCheckpoint = {
@@ -828,16 +859,18 @@ export async function appendReceiptToMerkleLog(
     merkleIndex: targetMerkleIndex,
     merkleRoot: rootHashBase64,
   };
-  await options.store.putReceipt(updatedReceipt, options.ttlSeconds);
-  if (recoveredSiblings.length > 0) {
-    await options.store.markReceiptsMerklized(
-      recoveredSiblings.map((item) => ({
-        receiptId: item.receiptId,
-        merkleIndex: item.merkleIndex,
-        merkleRoot: rootHashBase64,
-      })),
-    );
-  }
+  await options.store.markReceiptsMerklized([
+    {
+      receiptId: options.receipt.receiptId,
+      merkleIndex: targetMerkleIndex,
+      merkleRoot: rootHashBase64,
+    },
+    ...recoveredSiblings.map((item) => ({
+      receiptId: item.receiptId,
+      merkleIndex: item.merkleIndex,
+      merkleRoot: rootHashBase64,
+    })),
+  ]);
 
   const proofHashes = await buildInclusionProofFromTiles(
     options.store,

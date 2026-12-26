@@ -86,6 +86,8 @@ export const ModelStatusRecordSchema = z
     quantization: QuantizationSummarySchema.nullable(),
     latestReceiptId: z.string().min(1).nullable(),
     latestReceiptAt: z.string().datetime({ offset: true }).nullable(),
+    challengeReceiptId: z.string().min(1).nullable().optional(),
+    challengeReceiptAt: z.string().datetime({ offset: true }).nullable().optional(),
     activeProvider: z.enum(UPSTREAM_PROVIDER_IDS),
     hourly24h: z.array(HourlyMetricBucketSchema).max(24).readonly().optional(),
   })

@@ -1046,15 +1046,18 @@ export async function runBatchCompaction(
   const candidateChallengeIds: string[] = [];
   for (const model of ALL_MODELS) {
     const existing = existingRecords[model.id];
-    if (
-      existing &&
-      existing.verificationState === 'challenge-verified' &&
-      existing.latestReceiptId &&
-      existing.latestReceiptAt
-    ) {
-      const challengeMs = Date.parse(existing.latestReceiptAt);
+    const chalId =
+      existing?.challengeReceiptId !== undefined
+        ? existing.challengeReceiptId
+        : existing?.latestReceiptId;
+    const chalAt =
+      existing?.challengeReceiptAt !== undefined
+        ? existing.challengeReceiptAt
+        : existing?.latestReceiptAt;
+    if (existing && existing.verificationState === 'challenge-verified' && chalId && chalAt) {
+      const challengeMs = Date.parse(chalAt);
       if (Number.isFinite(challengeMs) && challengeMs >= challengeCutoffMs) {
-        candidateChallengeIds.push(existing.latestReceiptId);
+        candidateChallengeIds.push(chalId);
       }
     }
   }
@@ -1080,15 +1083,23 @@ export async function runBatchCompaction(
       readonly trustScore: TrustScoreBreakdown | null;
     } | null = null;
 
+    const existingChalId =
+      existing?.challengeReceiptId !== undefined
+        ? existing.challengeReceiptId
+        : existing?.latestReceiptId;
+    const existingChalAt =
+      existing?.challengeReceiptAt !== undefined
+        ? existing.challengeReceiptAt
+        : existing?.latestReceiptAt;
     if (
       existing &&
       existing.verificationState === 'challenge-verified' &&
-      existing.latestReceiptId &&
-      existing.latestReceiptAt
+      existingChalId &&
+      existingChalAt
     ) {
-      const challengeMs = Date.parse(existing.latestReceiptAt);
+      const challengeMs = Date.parse(existingChalAt);
       if (Number.isFinite(challengeMs) && challengeMs >= challengeCutoffMs) {
-        const persistedChallenge = challengeReceiptsById.get(existing.latestReceiptId);
+        const persistedChallenge = challengeReceiptsById.get(existingChalId);
         if (persistedChallenge) {
           validChallengeRecord = {
             receiptId: persistedChallenge.receiptId,
@@ -1200,6 +1211,12 @@ export async function runBatchCompaction(
       quantization,
       latestReceiptId,
       latestReceiptAt,
+      ...(validChallengeRecord
+        ? {
+            challengeReceiptId: validChallengeRecord.receiptId,
+            challengeReceiptAt: validChallengeRecord.receiptAt,
+          }
+        : {}),
       activeProvider,
       hourly24h,
     });
@@ -1226,12 +1243,9 @@ export async function runBatchCompaction(
         .catch(() => false),
     ];
 
-    const nextQuarantineJson = quarantineResult.ok
-      ? quarantineResult.skipped
-        ? null
-        : JSON.stringify(quarantineResult.incidents)
-      : existingQuarantineJson === null
-        ? '[]'
+    const nextQuarantineJson =
+      quarantineResult.ok && !quarantineResult.skipped
+        ? JSON.stringify(quarantineResult.incidents)
         : null;
 
     if (nextQuarantineJson !== null && existingQuarantineJson !== nextQuarantineJson) {

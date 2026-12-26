@@ -370,12 +370,26 @@ export async function executeLiveProof(
       (jsDivergence === null ||
         profile.maxJsDivergence === null ||
         jsDivergence <= profile.maxJsDivergence));
+  const toolChallengeMatched = (() => {
+    if (!shouldAttachToolChallenge) return true;
+    if (toolCallSafety !== 'schema-valid' || response.toolCalls.length !== 1) {
+      return false;
+    }
+    const call = response.toolCalls[0]!;
+    if (call.function.name !== LIVE_TOOL_CALL_CHALLENGE.expectedToolName) {
+      return false;
+    }
+    try {
+      const args = JSON.parse(call.function.arguments) as { nonce?: unknown; verified?: unknown };
+      return args.nonce === parsed.nonce && args.verified === true;
+    } catch {
+      return false;
+    }
+  })();
+
   const trackBPassed =
     probeTrack !== 'track-b-behavioral' ||
-    (shouldAttachToolChallenge
-      ? toolCallSafety === 'schema-valid' ||
-        (toolCallSafety === 'no-tools' && response.text.trim().length > 0)
-      : response.text.trim().length > 0);
+    (shouldAttachToolChallenge ? toolChallengeMatched : response.text.trim().length > 0);
 
   const passed = !silentSwapDetected && toolSafePassed && trackAPassed && trackBPassed;
 
@@ -425,21 +439,28 @@ export async function executeLiveProof(
     !parsed.skipGlobalStatusMutation
   ) {
     try {
-      const rawExistingKv = await options.env.GATEWAY_KV.get(KV_MODELS_STATUS_KEY, 'text').catch(
-        () => null,
-      );
+      // Read KV_MODELS_STATUS_KEY exactly once and abort optional KV update on read/parse failure
+      // so transient KV glitches never overwrite other models' status records.
+      const rawExistingKv = await options.env.GATEWAY_KV.get(KV_MODELS_STATUS_KEY, 'text');
       let existingRootUpdatedAt: string | null = null;
-      if (rawExistingKv) {
-        try {
-          const parsedRoot = JSON.parse(rawExistingKv) as Record<string, unknown>;
-          if (typeof parsedRoot.updatedAt === 'string' && parsedRoot.updatedAt.trim().length > 0) {
-            existingRootUpdatedAt = parsedRoot.updatedAt;
+      const existingMap: Record<string, ModelStatusRecord> = {};
+      if (rawExistingKv !== null) {
+        const parsedRoot = JSON.parse(rawExistingKv) as unknown;
+        if (!parsedRoot || typeof parsedRoot !== 'object' || Array.isArray(parsedRoot)) {
+          throw new Error('Malformed models:status:latest KV payload');
+        }
+        const rootObj = parsedRoot as Record<string, unknown>;
+        if (typeof rootObj.updatedAt === 'string' && rootObj.updatedAt.trim().length > 0) {
+          existingRootUpdatedAt = rootObj.updatedAt;
+        }
+        for (const [mId, value] of Object.entries(rootObj)) {
+          if (mId === 'updatedAt') continue;
+          const checked = ModelStatusRecordSchema.safeParse(value);
+          if (checked.success) {
+            existingMap[mId] = checked.data;
           }
-        } catch {
-          // Ignore malformed JSON
         }
       }
-      const existingMap = await loadModelStatusRecords(options.env.GATEWAY_KV);
       const prev = existingMap[model.id];
       const basePassive = prev?.passive ?? createEmptyPassiveModelMetrics();
       const observedCalls24h = basePassive.observedCalls24h + 1;
@@ -494,6 +515,8 @@ export async function executeLiveProof(
         quantization: prev?.quantization ?? null,
         latestReceiptId: merkle.updatedReceipt.receiptId,
         latestReceiptAt: checkedAt,
+        challengeReceiptId: merkle.updatedReceipt.receiptId,
+        challengeReceiptAt: checkedAt,
         activeProvider: route.provider,
       });
 

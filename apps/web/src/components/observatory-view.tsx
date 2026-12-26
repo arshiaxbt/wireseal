@@ -162,7 +162,7 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
     totalObservedCalls < MIN_GLOBAL_OBSERVATORY_SAMPLES;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+    <div className="mx-auto w-full min-w-0 max-w-6xl space-y-6 px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
@@ -190,7 +190,7 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
 
       {/* KPI Strip with Explicit Denominators, Coverage & Neutral Below-Threshold State */}
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 rtl:text-right">
-        <div dir="ltr" className="rounded-lg border border-border bg-surface/60 p-3">
+        <div dir="ltr" className="min-w-0 rounded-lg border border-border bg-surface/60 p-3">
           <div className="text-[11px] text-muted-foreground">Observed Calls (24h)</div>
           <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
             {totalObservedCalls.toLocaleString()}
@@ -199,7 +199,7 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
             {observedProviders}/{totalProviders} providers observed
           </div>
         </div>
-        <div dir="ltr" className="rounded-lg border border-border bg-surface/60 p-3">
+        <div dir="ltr" className="min-w-0 rounded-lg border border-border bg-surface/60 p-3">
           <div className="text-[11px] text-muted-foreground">Provider Coverage</div>
           <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
             {observedProviders}/{totalProviders}
@@ -209,7 +209,7 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
             {totalProviders} OAuth
           </div>
         </div>
-        <div dir="ltr" className="rounded-lg border border-border bg-surface/60 p-3">
+        <div dir="ltr" className="min-w-0 rounded-lg border border-border bg-surface/60 p-3">
           <div className="text-[11px] text-muted-foreground">Global Success (24h)</div>
           <div
             className={cn(
@@ -231,7 +231,7 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
                 : `${totalObservedCalls} samples`}
           </div>
         </div>
-        <div dir="ltr" className="rounded-lg border border-border bg-surface/60 p-3">
+        <div dir="ltr" className="min-w-0 rounded-lg border border-border bg-surface/60 p-3">
           <div className="text-[11px] text-muted-foreground">Global 429 Rate</div>
           <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
             {isBelowGlobalThreshold || summary?.global_429_rate_pct == null
@@ -496,18 +496,18 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
             <Zap className="size-3.5 text-verified" />
             <span>Fastest Observed Model Routes (24h)</span>
           </div>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {data.fastest_routes.slice(0, 9).map((r) => (
               <Link
                 key={`${r.modelId}::${r.provider}`}
                 href={getModelPageHref(r.modelId)}
-                className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface/50 px-3 py-2 text-xs hover:border-foreground/40"
+                className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border bg-surface/50 px-3 py-2 text-xs hover:border-foreground/40"
               >
-                <div className="min-w-0 text-start">
+                <div className="min-w-0 flex-1 text-start">
                   <div className="truncate font-mono text-[11px] font-medium text-foreground">
                     {r.modelId}
                   </div>
-                  <div className="text-[11px] text-muted-foreground">
+                  <div className="truncate text-[11px] text-muted-foreground">
                     {r.providerName} · {r.observedCalls24h} calls
                   </div>
                 </div>

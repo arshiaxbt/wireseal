@@ -197,10 +197,11 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
       expect(mockCreateNeonHttpDb).not.toHaveBeenCalled();
     });
 
-    it('queries Neon Postgres ONCE on KV miss and seeds even [] into GATEWAY_KV with 600s TTL', async () => {
+    it('queries Neon Postgres ONCE on KV miss via execute() and seeds even [] into GATEWAY_KV with 600s TTL', async () => {
       process.env.DATABASE_URL = 'postgres://user:pass@neon.example/wireseal';
       const kv = createMemoryKv();
-      const findMany = vi.fn(async () => []);
+      const execute = vi.fn(async () => []);
+      const findMany = vi.fn(() => ({ execute }));
       mockCreateNeonHttpDb.mockReturnValue({
         query: {
           modelQuarantineEvents: { findMany },
@@ -210,6 +211,7 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
       const first = await loadQuarantineIncidents({ GATEWAY_KV: kv }, 50);
       expect(first).toEqual([]);
       expect(findMany).toHaveBeenCalledTimes(1);
+      expect(execute).toHaveBeenCalledTimes(1);
       expect(kv.putCalls).toEqual([
         {
           key: KV_QUARANTINE_INCIDENTS_KEY,
@@ -222,14 +224,16 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
       const second = await loadQuarantineIncidents({ GATEWAY_KV: kv }, 50);
       expect(second).toEqual([]);
       expect(findMany).toHaveBeenCalledTimes(1);
+      expect(execute).toHaveBeenCalledTimes(1);
     });
 
-    it('enforces the 400ms timeout on slow Neon cold wakes and still seeds KV', async () => {
+    it('enforces the 400ms timeout on slow Neon cold wakes, executes once, and skips KV caching', async () => {
       process.env.DATABASE_URL = 'postgres://user:pass@neon.example/wireseal';
       const kv = createMemoryKv();
-      const findMany = vi.fn(
+      const execute = vi.fn(
         () => new Promise<never[]>(() => {}), // intentionally unresolved cold-wake hang
       );
+      const findMany = vi.fn(() => ({ execute }));
       mockCreateNeonHttpDb.mockReturnValue({
         query: {
           modelQuarantineEvents: { findMany },
@@ -241,9 +245,11 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
       const elapsedMs = Date.now() - startedAt;
 
       expect(incidents).toEqual([]);
+      expect(execute).toHaveBeenCalledTimes(1);
       expect(elapsedMs).toBeGreaterThanOrEqual(350);
       expect(elapsedMs).toBeLessThan(850);
-      expect(kv.store.get(KV_QUARANTINE_INCIDENTS_KEY)).toEqual({ value: '[]', ttl: 600 });
+      expect(kv.putCalls).toEqual([]);
+      expect(kv.store.get(KV_QUARANTINE_INCIDENTS_KEY)).toBeUndefined();
     });
 
     it('parses both bare arrays and { incidents: [] } payloads cleanly', () => {

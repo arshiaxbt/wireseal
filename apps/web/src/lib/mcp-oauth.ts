@@ -870,6 +870,15 @@ export async function registerDynamicMcpClient(
     clientId = `${MCP_SEALED_CLIENT_PREFIX}${bytesToBase64Url(
       utf8ToBytes(JSON.stringify(envelope)),
     )}`;
+    if (clientId.length > 4096) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'invalid_client_metadata',
+        error_description:
+          'Serialized client metadata exceeds the 4096-character limit. Provide fewer or shorter redirect_uris or host a CIMD metadata document.',
+      };
+    }
     const localRecord: StoredMcpClientRecord = {
       v: 1,
       clientId,

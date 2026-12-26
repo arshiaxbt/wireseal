@@ -103,6 +103,18 @@ function checkCredentialTestRateLimit(userId: string): {
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
+async function fetchNoRedirect(input: string, init: RequestInit): Promise<Response> {
+  const res = await fetch(input, {
+    ...init,
+    redirect: 'manual',
+  });
+  if (res.status >= 300 && res.status < 400) {
+    void res.body?.cancel().catch(() => {});
+    throw new Error('Upstream redirect blocked for credential safety.');
+  }
+  return res;
+}
+
 async function probeBearerModelsEndpoint(input: {
   readonly url: string;
   readonly apiKey: string;
@@ -120,7 +132,7 @@ async function probeBearerModelsEndpoint(input: {
     reqHeaders.Authorization = `Bearer ${input.apiKey}`;
   }
 
-  const res = await fetch(input.url, {
+  const res = await fetchNoRedirect(input.url, {
     method: 'GET',
     headers: reqHeaders,
     signal: input.signal,
@@ -163,7 +175,7 @@ async function probeProviderCredential(
 
   switch (provider) {
     case 'openrouter': {
-      const res = await fetch('https://openrouter.ai/api/v1/key', {
+      const res = await fetchNoRedirect('https://openrouter.ai/api/v1/key', {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -197,7 +209,7 @@ async function probeProviderCredential(
     }
 
     case 'nvidia-nim': {
-      const res = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+      const res = await fetchNoRedirect('https://integrate.api.nvidia.com/v1/chat/completions', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -228,7 +240,7 @@ async function probeProviderCredential(
 
     case 'google-ai-studio': {
       const url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1';
-      const res = await fetch(url, {
+      const res = await fetchNoRedirect(url, {
         method: 'GET',
         headers: { 'x-goog-api-key': apiKey },
         signal,
@@ -267,7 +279,7 @@ async function probeProviderCredential(
       let lastFailureStatus: number | null = null;
 
       for (const candidateModel of candidateModels) {
-        const res = await fetch('https://ai-gateway.kilo.ai/api/v1/chat/completions', {
+        const res = await fetchNoRedirect('https://ai-gateway.kilo.ai/api/v1/chat/completions', {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -332,7 +344,7 @@ async function probeProviderCredential(
         effectiveToken = parsedCf.apiToken;
       }
 
-      const res = await fetch(
+      const res = await fetchNoRedirect(
         `https://api.cloudflare.com/client/v4/accounts/${effectiveAccountId}/ai/models/search?per_page=1`,
         {
           method: 'GET',
@@ -368,7 +380,7 @@ async function probeProviderCredential(
     }
 
     case 'requesty': {
-      const res = await fetch('https://router.requesty.ai/v1/chat/completions', {
+      const res = await fetchNoRedirect('https://router.requesty.ai/v1/chat/completions', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -461,7 +473,7 @@ async function probeProviderCredential(
       });
 
     case 'amd-token-factory': {
-      const res = await fetch('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+      const res = await fetchNoRedirect('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -494,7 +506,7 @@ async function probeProviderCredential(
     }
 
     case 'modelscope': {
-      const res = await fetch('https://api-inference.modelscope.cn/v1/chat/completions', {
+      const res = await fetchNoRedirect('https://api-inference.modelscope.cn/v1/chat/completions', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -722,7 +734,7 @@ async function probeProviderCredential(
       });
 
     case 'elevenlabs': {
-      const res = await fetch('https://api.elevenlabs.io/v1/user', {
+      const res = await fetchNoRedirect('https://api.elevenlabs.io/v1/user', {
         method: 'GET',
         headers: { 'xi-api-key': apiKey },
         signal,
@@ -748,7 +760,7 @@ async function probeProviderCredential(
 
     case 'cartesia': {
       const normalizedCartesiaKey = apiKey.replace(/^Bearer\s+/i, '').trim();
-      const res = await fetch('https://api.cartesia.ai/voices?limit=1', {
+      const res = await fetchNoRedirect('https://api.cartesia.ai/voices?limit=1', {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${normalizedCartesiaKey}`,
@@ -776,7 +788,7 @@ async function probeProviderCredential(
     }
 
     case 'inworld': {
-      const res = await fetch('https://api.inworld.ai/tts/v1/voices', {
+      const res = await fetchNoRedirect('https://api.inworld.ai/tts/v1/voices', {
         method: 'GET',
         headers: { Authorization: `Basic ${apiKey}` },
         signal,
@@ -798,7 +810,7 @@ async function probeProviderCredential(
     }
 
     case 'fish-audio': {
-      const walletRes = await fetch('https://api.fish.audio/wallet/self/api-credit', {
+      const walletRes = await fetchNoRedirect('https://api.fish.audio/wallet/self/api-credit', {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -823,7 +835,7 @@ async function probeProviderCredential(
         return { valid: false, error: 'Invalid Fish Audio API key (HTTP 401/403).' };
       }
       if (walletRes.status === 404 || walletRes.status === 405) {
-        const ttsRes = await fetch('https://api.fish.audio/v1/tts', {
+        const ttsRes = await fetchNoRedirect('https://api.fish.audio/v1/tts', {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -874,7 +886,7 @@ async function probeProviderCredential(
       });
 
     case 'z-ai': {
-      const res = await fetch(`${PROVIDER_METADATA[provider].inferenceBaseUrl}/chat/completions`, {
+      const res = await fetchNoRedirect(`${PROVIDER_METADATA[provider].inferenceBaseUrl}/chat/completions`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -883,7 +895,6 @@ async function probeProviderCredential(
           max_tokens: 16,
         }),
         signal,
-        redirect: 'manual',
       });
       if (res.status === 200) return { valid: true, detail: 'Z AI key verified.' };
       if (res.status === 429) {
@@ -1098,13 +1109,17 @@ async function handlePost(request: Request) {
     const latencyMs = Math.max(1, Date.now() - startedAt);
     const timedOut =
       err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    const redirectBlocked =
+      err instanceof Error && err.message.includes('redirect blocked');
     return NextResponse.json(
       {
         valid: false,
         latencyMs,
         error: timedOut
           ? 'Upstream verification timed out after 5s. Try again.'
-          : 'Unable to reach upstream verification endpoint.',
+          : redirectBlocked
+            ? 'Upstream redirect blocked for credential safety.'
+            : 'Unable to reach upstream verification endpoint.',
       },
       { status: 200, headers: { 'Cache-Control': 'no-store' } },
     );

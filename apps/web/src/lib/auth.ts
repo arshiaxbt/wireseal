@@ -253,6 +253,7 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
     plugins: [
       magicLink({
         expiresIn: 60 * 10, // 10 minutes
+        storeToken: 'hashed',
         sendMagicLink: async ({ email, url }) => {
           if (isDisposableEmailDomain(email)) {
             throw new APIError('FORBIDDEN', {
@@ -261,6 +262,12 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
             });
           }
           if (!config.resendApiKey) {
+            if (await isProdOrStagingRuntime()) {
+              throw new APIError('SERVICE_UNAVAILABLE', {
+                message:
+                  'Email sign-in is temporarily unavailable. Please sign in with GitHub, Google, or X.',
+              });
+            }
             console.info(`[Wireseal Magic Link — Dev Preview] ${email} -> ${url}`);
             return;
           }

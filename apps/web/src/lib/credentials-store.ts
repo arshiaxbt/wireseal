@@ -72,7 +72,13 @@ export async function clearGatewayCredentialCooldown(
           'X-Wireseal-Internal-Secret': secret,
         },
         body: JSON.stringify({ userId, provider, keyLabel }),
+        redirect: 'manual',
         signal: AbortSignal.timeout(2_500),
+      })
+      .then((res) => {
+        if (res.status >= 300 && res.status < 400) {
+          void res.body?.cancel().catch(() => {});
+        }
       })
       .catch(() => undefined);
 
@@ -298,6 +304,7 @@ export async function refreshStoredOAuthEnvelope(options: {
   try {
     res = await fetchImpl(tokenUrl, {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         Accept: 'application/json',
@@ -306,6 +313,11 @@ export async function refreshStoredOAuthEnvelope(options: {
       signal: AbortSignal.timeout(OAUTH_REFRESH_TIMEOUT_MS),
     });
   } catch {
+    return null;
+  }
+
+  if (res.status >= 300 && res.status < 400) {
+    await res.body?.cancel().catch(() => {});
     return null;
   }
 
@@ -424,8 +436,17 @@ export async function discoverCloudflareAccountId(
         Authorization: `Bearer ${trimmedToken}`,
         Accept: 'application/json',
       },
+      redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
+    if (res.status >= 300 && res.status < 400) {
+      void res.body?.cancel().catch(() => {});
+      return {
+        ok: false,
+        status: 502,
+        error: 'Cloudflare API redirect blocked for token safety.',
+      };
+    }
     if (res.status === 401 || res.status === 403) {
       return {
         ok: false,
@@ -720,13 +741,20 @@ export async function getVaultMasterKey(isDemo: boolean): Promise<string | null>
  */
 export async function resolveCredentialActor(
   reqHeaders: Headers,
-  options?: { readonly requestUrl?: URL; readonly allowLocalhostOAuthFallback?: boolean },
+  options?: {
+    readonly requestUrl?: URL;
+    readonly allowLocalhostOAuthFallback?: boolean;
+    readonly disableCookieCache?: boolean;
+  },
 ): Promise<CredentialActor | null> {
   const effectiveRequestUrl = options?.requestUrl ?? inferRequestUrlFromHeaders(reqHeaders);
 
   try {
     const authInstance = await getAuth(effectiveRequestUrl);
-    const session = await authInstance.api.getSession({ headers: reqHeaders });
+    const session = await authInstance.api.getSession({
+      headers: reqHeaders,
+      ...(options?.disableCookieCache ? { query: { disableCookieCache: true } } : {}),
+    });
     if (session?.user?.id) {
       return { userId: session.user.id, isDemo: false };
     }

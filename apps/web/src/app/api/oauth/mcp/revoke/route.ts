@@ -110,23 +110,41 @@ export async function POST(request: Request) {
         getCloudflareEnv(),
         readRuntimeEnvVar('DATABASE_URL'),
       ]);
-      const tasks: Promise<unknown>[] = [];
-      if (cfEnv?.GATEWAY_KV && typeof cfEnv.GATEWAY_KV.delete === 'function') {
-        tasks.push(cfEnv.GATEWAY_KV.delete(`apikey:${keyHash}`).catch(() => {}));
-      }
-      if (databaseUrl) {
-        const db = createNeonHttpDb(databaseUrl);
-        tasks.push(
-          db
-            .update(apikey)
-            .set({ enabled: false, updatedAt: new Date() })
-            .where(eq(apikey.key, keyHash))
-            .catch(() => {}),
+      if (!databaseUrl) {
+        return NextResponse.json(
+          {
+            error: 'temporarily_unavailable',
+            error_description: 'Database unavailable for token revocation.',
+          },
+          { status: 503, headers: REVOKE_RESPONSE_HEADERS },
         );
       }
-      await Promise.allSettled(tasks);
+
+      // 1. Revoke durably in Postgres FIRST (`enabled = false, revokedAt = now()`).
+      // Unknown tokens simply match 0 rows and still return HTTP 200 per RFC 7009 §2.2.
+      const db = createNeonHttpDb(databaseUrl);
+      const now = new Date();
+      await db
+        .update(apikey)
+        .set({ enabled: false, revokedAt: now, updatedAt: now })
+        .where(eq(apikey.key, keyHash))
+        .returning({ id: apikey.id });
+
+      // 2. Purge BOTH KV key namespaces (`apikey:sha256:${hash}` used by Gateway + legacy `apikey:${hash}`).
+      if (cfEnv?.GATEWAY_KV && typeof cfEnv.GATEWAY_KV.delete === 'function') {
+        await Promise.all([
+          cfEnv.GATEWAY_KV.delete(`apikey:sha256:${keyHash}`),
+          cfEnv.GATEWAY_KV.delete(`apikey:${keyHash}`),
+        ]);
+      }
     } catch {
-      // RFC 7009 §2.2: fail safe without leaking internal state
+      return NextResponse.json(
+        {
+          error: 'temporarily_unavailable',
+          error_description: 'Unable to complete token revocation right now. Please retry.',
+        },
+        { status: 503, headers: REVOKE_RESPONSE_HEADERS },
+      );
     }
   }
 

@@ -21,6 +21,7 @@ import {
   type StoredCredentialSummary,
   type StoredCredentialType,
 } from '@/lib/credentials-store';
+import { checkCookieMutationCsrf } from '@/lib/csrf';
 import { isRetiredCredential, RETIRED_PROVIDER_IDS } from '@/lib/utils';
 
 export type { StoredCredentialSummary };
@@ -211,7 +212,13 @@ export async function POST(request: Request) {
 async function handlePost(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
@@ -360,7 +367,13 @@ export async function DELETE(request: Request) {
 async function handleDelete(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }

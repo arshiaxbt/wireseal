@@ -187,6 +187,7 @@ async function callVerifierInternalHttp(input: {
     const endpoint = `${baseUrl.replace(/\/+$/, '')}/internal/live-proof`;
     const res = await fetch(endpoint, {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         'Content-Type': 'application/json',
         'X-Wireseal-Internal-Secret': internalSecret,
@@ -201,6 +202,16 @@ async function callVerifierInternalHttp(input: {
       }),
       signal: AbortSignal.timeout(22_000),
     });
+
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      return {
+        ok: false,
+        status: 502,
+        code: 'verifier_redirect_blocked',
+        message: 'Verifier endpoint returned an unexpected redirect.',
+      };
+    }
 
     const json = (await res.json().catch(() => ({}))) as Partial<VerifierLiveProofRpcResponse> & {
       readonly error?: string;
@@ -288,12 +299,47 @@ export async function POST(request: Request) {
   let targetProvider: UpstreamProviderId | undefined = parsed.data.upstreamOverride;
 
   const headerProviderKey = request.headers.get(WIRESEAL_HEADERS.PROVIDER_KEY)?.trim() || '';
+  if (targetProvider && !allowedProviders.has(targetProvider)) {
+    return NextResponse.json(
+      {
+        error: `Provider "${targetProvider}" does not serve model "${resolved.resolvedModelId}".`,
+        code: 'unsupported_provider_for_model',
+        supportedProviders,
+      },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
   if (headerProviderKey) {
     providerApiKey = headerProviderKey;
-    if (!targetProvider) {
-      targetProvider =
-        inferProviderForKey(headerProviderKey, allowedProviders) ??
-        resolved.model.routes[0]?.provider;
+    const detected = detectProviderFromKeyPrefix(headerProviderKey);
+    if (targetProvider) {
+      if (detected && detected !== targetProvider) {
+        return NextResponse.json(
+          {
+            error: `Provided API key appears to belong to "${detected}", which does not match requested provider "${targetProvider}". Refusing to forward secret across providers.`,
+            code: 'provider_key_mismatch',
+            detectedProvider: detected,
+            supportedProviders,
+          },
+          { status: 400, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+    } else {
+      const matched = inferProviderForKey(headerProviderKey, allowedProviders);
+      if (!matched) {
+        return NextResponse.json(
+          {
+            error: detected
+              ? `Provided API key belongs to "${detected}", which does not serve "${resolved.resolvedModelId}". Refusing to forward secret to another provider.`
+              : `Could not safely identify the provider for X-Provider-Key. Specify an explicit supported upstreamOverride (${supportedProviders.join(', ')}) before sending your key.`,
+            code: detected ? 'provider_key_mismatch' : 'provider_override_required',
+            ...(detected ? { detectedProvider: detected } : {}),
+            supportedProviders,
+          },
+          { status: 400, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      targetProvider = matched;
     }
   } else if (actor) {
     const vaultCred = await decryptUserProviderCredentialForModel(

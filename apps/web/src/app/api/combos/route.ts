@@ -16,6 +16,7 @@ import {
 import { createNeonHttpDb, userRoutingPresets } from '@wireseal/db';
 import { and, desc, eq } from 'drizzle-orm';
 import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-store';
+import { checkCookieMutationCsrf } from '@/lib/csrf';
 import { getCloudflareEnv } from '@/lib/runtime-env';
 
 const VALID_MODEL_IDS = new Set<string>(ALL_MODELS.map((m) => m.id));
@@ -237,7 +238,13 @@ export async function POST(request: Request) {
 async function handlePost(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
@@ -361,7 +368,13 @@ export async function PUT(request: Request) {
 async function handlePut(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
@@ -480,7 +493,13 @@ export async function DELETE(request: Request) {
 async function handleDelete(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }

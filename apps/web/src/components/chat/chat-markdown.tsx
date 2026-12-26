@@ -44,13 +44,16 @@ function isTableSeparatorLine(line: string): boolean {
 }
 
 const OPENING_FENCE_RE = /^```([A-Za-z0-9_+#.-]*)(?:\s+[^`]*)?$/;
+const UNORDERED_LIST_ITEM_RE = /^[-*+]\s+(.+)$/;
+const ORDERED_LIST_ITEM_RE = /^\d+[.)]\s+(.+)$/;
 
 export function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
-  const lines = source.replace(/\r\n/g, '\n').split('\n');
+  const lines = source.replace(/\r\n?|\u2028|\u2029/g, '\n').split('\n');
   const blocks: MarkdownBlock[] = [];
   let i = 0;
 
   while (i < lines.length) {
+    const loopStartIdx = i;
     const line = lines[i] ?? '';
     const trimmed = line.trim();
 
@@ -126,32 +129,36 @@ export function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
       continue;
     }
 
-    // Unordered list
-    if (/^[-*+]\s+/.test(trimmed)) {
+    // Unordered list (same full-line matcher for detection and consumption)
+    if (UNORDERED_LIST_ITEM_RE.test(trimmed)) {
       const items: string[] = [];
       while (i < lines.length) {
         const itemLine = (lines[i] ?? '').trim();
-        const m = /^[-*+]\s+(.+)$/.exec(itemLine);
+        const m = UNORDERED_LIST_ITEM_RE.exec(itemLine);
         if (!m) break;
         items.push(m[1]!);
         i++;
       }
-      blocks.push({ type: 'ul', items });
-      continue;
+      if (items.length > 0) {
+        blocks.push({ type: 'ul', items });
+        continue;
+      }
     }
 
-    // Ordered list
-    if (/^\d+[.)]\s+/.test(trimmed)) {
+    // Ordered list (same full-line matcher for detection and consumption)
+    if (ORDERED_LIST_ITEM_RE.test(trimmed)) {
       const items: string[] = [];
       while (i < lines.length) {
         const itemLine = (lines[i] ?? '').trim();
-        const m = /^\d+[.)]\s+(.+)$/.exec(itemLine);
+        const m = ORDERED_LIST_ITEM_RE.exec(itemLine);
         if (!m) break;
         items.push(m[1]!);
         i++;
       }
-      blocks.push({ type: 'ol', items });
-      continue;
+      if (items.length > 0) {
+        blocks.push({ type: 'ol', items });
+        continue;
+      }
     }
 
     // Paragraph (collect contiguous plain lines)
@@ -165,8 +172,8 @@ export function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
         OPENING_FENCE_RE.test(nextTrim) ||
         /^#{1,4}\s+/.test(nextTrim) ||
         /^>/.test(nextTrim) ||
-        /^[-*+]\s+/.test(nextTrim) ||
-        /^\d+[.)]\s+/.test(nextTrim) ||
+        UNORDERED_LIST_ITEM_RE.test(nextTrim) ||
+        ORDERED_LIST_ITEM_RE.test(nextTrim) ||
         /^(?:-{3,}|\*{3,}|_{3,})$/.test(nextTrim)
       ) {
         break;
@@ -182,6 +189,9 @@ export function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
       i++;
     }
     blocks.push({ type: 'paragraph', text: paraLines.join('\n') });
+    if (i === loopStartIdx) {
+      i++;
+    }
   }
 
   return blocks;

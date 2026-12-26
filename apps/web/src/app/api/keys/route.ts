@@ -18,6 +18,7 @@ import {
   resolveCredentialActor,
   type MaskedApiKeyRecord,
 } from '@/lib/credentials-store';
+import { checkCookieMutationCsrf } from '@/lib/csrf';
 import {
   getCloudflareEnv,
   getGatewayServiceBinding,
@@ -283,11 +284,27 @@ async function executeGatewayPingCall(options: {
       stream: false,
     }),
     signal: AbortSignal.timeout(PING_GATEWAY_TIMEOUT_MS),
+    redirect: 'manual',
   };
   const res = options.gatewayService
     ? await options.gatewayService.fetch(targetUrl, init)
     : await fetch(targetUrl, init);
   const latencyMs = Math.max(1, Date.now() - startedAt);
+  if (res.status >= 300 && res.status < 400) {
+    void res.body?.cancel().catch(() => {});
+    return {
+      res: new Response(
+        JSON.stringify({
+          error: { message: 'Gateway redirect blocked for key safety.', code: 'redirect_blocked' },
+        }),
+        { status: 502, headers: { 'Content-Type': 'application/json' } },
+      ),
+      latencyMs,
+      rawJson: {
+        error: { message: 'Gateway redirect blocked for key safety.', code: 'redirect_blocked' },
+      },
+    };
+  }
   const rawJson = (await res.json().catch(() => ({}))) as {
     readonly error?: { readonly message?: string; readonly code?: string } | string;
   };
@@ -405,6 +422,11 @@ export async function POST(request: Request) {
 }
 
 async function handlePost(request: Request) {
+  const requestUrl = new URL(request.url);
+  const reqHeaders = await headers();
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
   let body: unknown;
   try {
     body = await request.json();
@@ -417,8 +439,6 @@ async function handlePost(request: Request) {
     return NextResponse.json({ error: 'Invalid API key request.' }, { status: 400 });
   }
 
-  const requestUrl = new URL(request.url);
-  const reqHeaders = await headers();
   const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
 
   if (parsed.data.action === 'demo_signout') {
@@ -432,7 +452,10 @@ async function handlePost(request: Request) {
     return response;
   }
 
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor) {
     return NextResponse.json(
       { error: 'Authentication required.' },
@@ -508,12 +531,15 @@ async function handlePost(request: Request) {
                 Accept: 'application/json',
                 'X-Wireseal-Internal-Secret': secret,
               },
+              redirect: 'manual',
               signal: AbortSignal.timeout(2_500),
             };
             const prefRes = gatewayService
               ? await gatewayService.fetch(prefUrl, prefInit)
               : await fetch(prefUrl, prefInit);
-            if (prefRes.ok) {
+            if (prefRes.status >= 300 && prefRes.status < 400) {
+              void prefRes.body?.cancel().catch(() => {});
+            } else if (prefRes.ok) {
               const prefJson = (await prefRes.json()) as {
                 disabledZeroSignupPools?: readonly string[];
               };
@@ -970,7 +996,13 @@ export async function PATCH(request: Request) {
 async function handlePatch(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor) {
     return NextResponse.json(
       { error: 'Authentication required.' },
@@ -1021,14 +1053,29 @@ async function handlePatch(request: Request) {
       const newHash = await sha256Hex(plaintextKey);
       const newStart = plaintextKey.slice(0, 15);
 
-      await db
+      const rotatedRows = await db
         .update(apikey)
         .set({
           key: newHash,
           start: newStart,
           updatedAt: now,
         })
-        .where(and(eq(apikey.id, existing.id), eq(apikey.userId, actor.userId)));
+        .where(
+          and(
+            eq(apikey.id, existing.id),
+            eq(apikey.userId, actor.userId),
+            eq(apikey.key, existing.key),
+            isNull(apikey.revokedAt),
+          ),
+        )
+        .returning({ id: apikey.id });
+
+      if (rotatedRows.length !== 1) {
+        return NextResponse.json(
+          { error: 'API key was modified or revoked concurrently. Reload and retry.' },
+          { status: 409, headers: { 'Cache-Control': 'private, no-store' } },
+        );
+      }
 
       await purgeKeyHashFromKv(existing.key);
 
@@ -1114,7 +1161,7 @@ async function handlePatch(request: Request) {
       }
     }
 
-    await db
+    const updatedRows = await db
       .update(apikey)
       .set({
         name: nextName,
@@ -1123,7 +1170,22 @@ async function handlePatch(request: Request) {
         metadata: serializeApiKeyMetadata(nextMetadata),
         updatedAt: now,
       })
-      .where(and(eq(apikey.id, existing.id), eq(apikey.userId, actor.userId)));
+      .where(
+        and(
+          eq(apikey.id, existing.id),
+          eq(apikey.userId, actor.userId),
+          eq(apikey.key, existing.key),
+          isNull(apikey.revokedAt),
+        ),
+      )
+      .returning({ id: apikey.id });
+
+    if (updatedRows.length !== 1) {
+      return NextResponse.json(
+        { error: 'API key was modified or revoked concurrently. Reload and retry.' },
+        { status: 409, headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
 
     await purgeKeyHashFromKv(existing.key);
 
@@ -1239,7 +1301,13 @@ export async function DELETE(request: Request) {
 async function handleDelete(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor) {
     return NextResponse.json(
       { error: 'Authentication required.' },
@@ -1267,21 +1335,22 @@ async function handleDelete(request: Request) {
       return NextResponse.json({ error: 'Database unavailable.' }, { status: 503 });
     }
     const db = createNeonHttpDb(databaseUrl);
-    const found = await db
-      .select({ id: apikey.id, keyHash: apikey.key })
-      .from(apikey)
-      .where(and(eq(apikey.id, parsed.data.id), eq(apikey.userId, actor.userId)))
-      .limit(1);
+    const revokedRows = await db
+      .update(apikey)
+      .set({ enabled: false, revokedAt: new Date(), updatedAt: new Date() })
+      .where(
+        and(
+          eq(apikey.id, parsed.data.id),
+          eq(apikey.userId, actor.userId),
+          isNull(apikey.revokedAt),
+        ),
+      )
+      .returning({ keyHash: apikey.key });
 
-    const record = found[0];
+    const record = revokedRows[0];
     if (!record) {
       return NextResponse.json({ error: 'API key not found.' }, { status: 404 });
     }
-
-    await db
-      .update(apikey)
-      .set({ enabled: false, revokedAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(apikey.id, parsed.data.id), eq(apikey.userId, actor.userId)));
 
     kvPurged = await purgeKeyHashFromKv(record.keyHash);
   } else {

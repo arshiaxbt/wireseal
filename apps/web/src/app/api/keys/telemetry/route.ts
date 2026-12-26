@@ -257,6 +257,7 @@ async function handleGet(request: Request) {
     const targetUrl = `${apiBase}/v1/account/telemetry?${qs.toString()}`;
     const init: RequestInit = {
       method: 'GET',
+      redirect: 'manual',
       headers: {
         Accept: 'application/json',
         'X-Wireseal-Internal-Secret': secret,
@@ -266,6 +267,11 @@ async function handleGet(request: Request) {
     const res = gatewayService
       ? await gatewayService.fetch(targetUrl, init)
       : await fetch(targetUrl, init);
+
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), { status: 200 });
+    }
 
     if (!res.ok) {
       return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), { status: 200 });

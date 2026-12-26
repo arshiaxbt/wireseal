@@ -144,7 +144,16 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
           body: JSON.stringify({ provider: 'groq', clearAll: true }),
         }),
       );
-      expect(r2.status).toBe(200);
+      expect(r2.status).toBe(400);
+
+      const r3 = await postClearCooldowns(
+        new Request('https://wireseal.dev/api/account/cooldowns/clear', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clearAll: true }),
+        }),
+      );
+      expect(r3.status).toBe(200);
       expect(sentBodies[1]).toEqual({
         userId: 'usr_cd_1',
         clearAll: true,
@@ -793,7 +802,9 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
         })),
         update: vi.fn(() => ({
           set: vi.fn(() => ({
-            where: vi.fn(async () => []),
+            where: vi.fn(() => ({
+              returning: vi.fn(async () => [{ id: 'key_zdr_1' }]),
+            })),
           })),
         })),
       });

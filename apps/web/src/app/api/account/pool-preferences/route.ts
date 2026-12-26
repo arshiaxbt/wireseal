@@ -9,6 +9,7 @@ import {
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
 import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-store';
+import { checkCookieMutationCsrf } from '@/lib/csrf';
 import { getCloudflareEnv, getGatewayServiceBinding } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl } from '@/lib/utils';
 
@@ -135,12 +136,15 @@ async function handleGet(request: Request) {
           Accept: 'application/json',
           'X-Wireseal-Internal-Secret': secret,
         },
+        redirect: 'manual',
         signal: AbortSignal.timeout(4_000),
       };
       const res = gatewayService
         ? await gatewayService.fetch(targetUrl, init)
         : await fetch(targetUrl, init);
-      if (res.ok) {
+      if (res.status >= 300 && res.status < 400) {
+        void res.body?.cancel().catch(() => {});
+      } else if (res.ok) {
         const json = (await res.json().catch(() => ({}))) as {
           disabledZeroSignupPools?: readonly string[];
         };
@@ -189,7 +193,13 @@ export async function PUT(request: Request) {
 async function handlePut(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
 
   if (!actor) {
     return NextResponse.json(
@@ -239,12 +249,15 @@ async function handlePut(request: Request) {
           userId: actor.userId,
           disabledZeroSignupPools: disabled,
         }),
+        redirect: 'manual',
         signal: AbortSignal.timeout(4_000),
       };
       const res = gatewayService
         ? await gatewayService.fetch(targetUrl, init)
         : await fetch(targetUrl, init);
-      if (res.ok) {
+      if (res.status >= 300 && res.status < 400) {
+        void res.body?.cancel().catch(() => {});
+      } else if (res.ok) {
         const json = (await res.json().catch(() => ({}))) as {
           disabledZeroSignupPools?: readonly string[];
         };

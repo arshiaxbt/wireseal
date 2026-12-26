@@ -382,7 +382,9 @@ describe('V7.6 Web Security Fixes (F-07, F-08, F-12, F-14, F-16), Perf & AI Chat
           set: (values: Record<string, unknown>) => {
             savedSets.push(values);
             return {
-              where: async () => undefined,
+              where: () => ({
+                returning: async () => [{ id: 'key_neon_f12' }],
+              }),
             };
           },
         }),

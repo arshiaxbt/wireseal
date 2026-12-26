@@ -66,27 +66,52 @@ export async function POST(request: Request) {
 
   const nowMs = Date.now();
   const prev = batchLastHit.get(actor.userId) ?? 0;
-  if (nowMs - prev < 30_000) {
+  if (nowMs - prev < BATCH_RATE_WINDOW_MS) {
+    const retryAfterSec = Math.max(1, Math.ceil((BATCH_RATE_WINDOW_MS - (nowMs - prev)) / 1000));
     return NextResponse.json(
-      { error: 'Please wait 30 seconds between batch TrustScore challenges.', code: 'rate_limited' },
-      { status: 429, headers: { 'Cache-Control': 'no-store', 'Retry-After': '30' } },
+      {
+        error: `Please wait ${retryAfterSec} seconds between batch TrustScore challenges.`,
+        code: 'rate_limited',
+      },
+      {
+        status: 429,
+        headers: { 'Cache-Control': 'no-store', 'Retry-After': String(retryAfterSec) },
+      },
     );
   }
 
-  let body: unknown = {};
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
-    body = {};
+    return NextResponse.json(
+      { error: 'Malformed JSON body.', code: 'invalid_json' },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
   }
   const parsed = BatchVerifySchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid batch verification payload.' }, { status: 400 });
   }
 
+  // Reserve cooldown slot atomically BEFORE async credential loading / upstream work
+  // so concurrent duplicate requests cannot bypass the 120s window.
+  batchLastHit.set(actor.userId, nowMs);
+  if (batchLastHit.size > 512) {
+    const oldest = batchLastHit.keys().next().value;
+    if (oldest) batchLastHit.delete(oldest);
+  }
+  const releaseCooldownSlot = () => {
+    if (batchLastHit.get(actor.userId) === nowMs) {
+      if (prev > 0) batchLastHit.set(actor.userId, prev);
+      else batchLastHit.delete(actor.userId);
+    }
+  };
+
   const creds = await listUserCredentials(actor);
   const connectedProviders = new Set(creds.map((c) => c.provider));
   if (connectedProviders.size === 0) {
+    releaseCooldownSlot();
     return NextResponse.json(
       {
         error: 'Connect at least one free provider in /keys before running pool verification.',
@@ -118,17 +143,11 @@ export async function POST(request: Request) {
   }
 
   if (targets.length === 0) {
+    releaseCooldownSlot();
     return NextResponse.json(
       { error: 'No eligible models match your connected providers.', code: 'no_eligible_models' },
       { status: 400, headers: { 'Cache-Control': 'no-store' } },
     );
-  }
-
-  // Record rate-limit hit ONLY after payload validation, credential lookup, and target selection succeed
-  batchLastHit.set(actor.userId, nowMs);
-  if (batchLastHit.size > 512) {
-    const oldest = batchLastHit.keys().next().value;
-    if (oldest) batchLastHit.delete(oldest);
   }
 
   const cfEnv = await getCloudflareEnv();
@@ -179,6 +198,7 @@ export async function POST(request: Request) {
       if (httpBase && internalSecret) {
         const res = await fetch(`${httpBase}/internal/live-proof`, {
           method: 'POST',
+          redirect: 'manual',
           headers: {
             'Content-Type': 'application/json',
             'X-Wireseal-Internal-Secret': internalSecret,
@@ -192,6 +212,16 @@ export async function POST(request: Request) {
           }),
           signal: AbortSignal.timeout(22_000),
         });
+        if (res.status >= 300 && res.status < 400) {
+          await res.body?.cancel().catch(() => {});
+          results.push({
+            modelId: model.id,
+            ok: false,
+            provider: cred.provider,
+            error: 'Verifier endpoint returned an unexpected redirect.',
+          });
+          continue;
+        }
         const data = (await res.json().catch(() => ({}))) as {
           passed?: boolean;
           receipt?: { receiptId?: string; upstreamProvider?: string; latencyMs?: number };

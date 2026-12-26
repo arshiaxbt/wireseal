@@ -61,6 +61,7 @@ declare global {
   var __wiresealDirectoryCache:
     | { readonly data: WiresealDirectoryPayload; readonly fetchedAt: number }
     | undefined;
+  var __wiresealDirectoryRetryAfterMs: number | undefined;
   var __wiresealDirectoryInFlight: Promise<WiresealDirectoryPayload> | undefined;
   var __wiresealJwksCache:
     | { readonly jwks: WiresealJwks; readonly fetchedAt: number; readonly ttlMs: number }
@@ -697,20 +698,22 @@ export function parseQuarantineIncidentsCache(rawJson: string | null): IncidentR
 async function fetchQuarantineIncidentsFromPostgres(
   limit: number,
   timeoutMs = QUARANTINE_PG_TIMEOUT_MS,
-): Promise<IncidentRecord[]> {
+): Promise<IncidentRecord[] | null> {
   try {
     const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
     if (!databaseUrl) {
-      return [];
+      return null;
     }
     const db = createNeonHttpDb(databaseUrl);
     const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const since24hMs = since24h.getTime();
-    const queryPromise = db.query.modelQuarantineEvents.findMany({
-      limit,
-      where: (table, { gte }) => gte(table.createdAt, since24h),
-      orderBy: (table, { desc }) => [desc(table.createdAt)],
-    });
+    const queryPromise = db.query.modelQuarantineEvents
+      .findMany({
+        limit,
+        where: (table, { gte }) => gte(table.createdAt, since24h),
+        orderBy: (table, { desc }) => [desc(table.createdAt)],
+      })
+      .execute();
     // Bound optional Neon cold-wake latency strictly (400ms) so `/` SSR TTFB never stalls
     let timerId: ReturnType<typeof setTimeout> | undefined;
     const rows = await Promise.race([
@@ -722,10 +725,8 @@ async function fetchQuarantineIncidentsFromPostgres(
       if (timerId !== undefined) clearTimeout(timerId);
     });
     if (!Array.isArray(rows)) {
-      if (!rows) {
-        void queryPromise.catch(() => undefined);
-      }
-      return [];
+      void queryPromise.catch(() => undefined);
+      return null;
     }
     const incidents: IncidentRecord[] = [];
     for (const row of rows) {
@@ -751,8 +752,8 @@ async function fetchQuarantineIncidentsFromPostgres(
     }
     return incidents;
   } catch {
-    // Non-fatal: D1 incidents still served cleanly
-    return [];
+    // Non-fatal: D1 incidents still served cleanly, but never poison KV with empty fallback
+    return null;
   }
 }
 
@@ -761,7 +762,7 @@ async function fetchQuarantineIncidentsFromPostgres(
  * - Reads `quarantine:incidents:v1` from `GATEWAY_KV` FIRST (<5ms). When cached (even `[]`),
  *   returns immediately and NEVER wakes Neon Postgres.
  * - On KV cache miss (`null`), queries Neon Postgres ONCE with a strict 400ms timeout and seeds
- *   the result (even `[]`) into `GATEWAY_KV` (`expirationTtl: 600`) for all isolates.
+ *   the result into `GATEWAY_KV` (`expirationTtl: 600`) ONLY when the DB query succeeded.
  */
 export async function loadQuarantineIncidents(
   cfEnv: WiresealCloudflareEnv | null,
@@ -776,6 +777,9 @@ export async function loadQuarantineIncidents(
     }
 
     const incidents = await fetchQuarantineIncidentsFromPostgres(limit, QUARANTINE_PG_TIMEOUT_MS);
+    if (incidents === null) {
+      return [];
+    }
     const kvWrite = kv
       .put(KV_QUARANTINE_INCIDENTS_KEY, JSON.stringify(incidents), {
         expirationTtl: KV_QUARANTINE_INCIDENTS_TTL_SECONDS,
@@ -791,7 +795,7 @@ export async function loadQuarantineIncidents(
     return incidents;
   }
 
-  return fetchQuarantineIncidentsFromPostgres(limit, QUARANTINE_PG_TIMEOUT_MS);
+  return (await fetchQuarantineIncidentsFromPostgres(limit, QUARANTINE_PG_TIMEOUT_MS)) ?? [];
 }
 
 const ACTIVE_PROVIDER_SET = new Set<string>(PROVIDER_LIST.map((p) => p.id));
@@ -1174,29 +1178,43 @@ function buildStaticDirectoryFallback(): WiresealDirectoryPayload {
   };
 }
 
+const DIRECTORY_RETRY_BACKOFF_MS = 5_000;
+
 function startDirectoryRefresh(): Promise<WiresealDirectoryPayload> {
   // Never await a cross-request global Promise across Cloudflare Worker IoContexts;
-  // cache only resolved directory snapshots so aborted requests never poison subsequent isolates.
+  // cache only resolved directory snapshots and preserve original `fetchedAt` on failure.
   return loadWiresealDirectoryFresh()
     .then((data) => {
+      const existing = globalThis.__wiresealDirectoryCache;
+      if (data.source === 'static-catalog' && existing) {
+        const now = Date.now();
+        globalThis.__wiresealDirectoryRetryAfterMs = now + DIRECTORY_RETRY_BACKOFF_MS;
+        if (now - existing.fetchedAt < DIRECTORY_STALE_TTL_MS) {
+          return existing.data;
+        }
+        return data;
+      }
       globalThis.__wiresealDirectoryCache = {
         data,
         fetchedAt: Date.now(),
       };
+      globalThis.__wiresealDirectoryRetryAfterMs = undefined;
       return data;
     })
     .catch(() => {
-      const fallback = globalThis.__wiresealDirectoryCache?.data ?? buildStaticDirectoryFallback();
-      globalThis.__wiresealDirectoryCache = {
-        data: fallback,
-        fetchedAt: Date.now(),
-      };
-      return fallback;
+      const now = Date.now();
+      globalThis.__wiresealDirectoryRetryAfterMs = now + DIRECTORY_RETRY_BACKOFF_MS;
+      const existing = globalThis.__wiresealDirectoryCache;
+      if (existing && now - existing.fetchedAt < DIRECTORY_STALE_TTL_MS) {
+        return existing.data;
+      }
+      return buildStaticDirectoryFallback();
     });
 }
 
 export function resetWiresealDirectoryCacheForTests(): void {
   globalThis.__wiresealDirectoryCache = undefined;
+  globalThis.__wiresealDirectoryRetryAfterMs = undefined;
   globalThis.__wiresealDirectoryInFlight = undefined;
   globalThis.__wiresealJwksCache = undefined;
   globalThis.__wiresealJwksInFlight = undefined;
@@ -1220,6 +1238,9 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
         return cached.data;
       }
       if (ageMs < DIRECTORY_STALE_TTL_MS) {
+        if ((globalThis.__wiresealDirectoryRetryAfterMs ?? 0) > now) {
+          return cached.data;
+        }
         const refreshPromise = startDirectoryRefresh().catch(() => cached.data);
         const ctx = await getCloudflareExecutionContext().catch(() => null);
         if (ctx) {
@@ -1233,7 +1254,7 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
 
     return await startDirectoryRefresh();
   } catch {
-    return globalThis.__wiresealDirectoryCache?.data ?? buildStaticDirectoryFallback();
+    return buildStaticDirectoryFallback();
   }
 }
 

@@ -669,7 +669,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       );
     });
 
-    it('omits previewUrl in production even if RESEND_API_KEY is unset', async () => {
+    it('returns 503, deletes pending verification row, and does not log URL in production when RESEND_API_KEY is unset', async () => {
       process.env.DATABASE_URL = 'postgres://test:test@localhost/wireseal';
       process.env.ENVIRONMENT = 'production';
       mockResolveCredentialActor.mockResolvedValue({ userId: 'usr_oauth_1', isDemo: false });
@@ -685,7 +685,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
         ],
       });
       mockCreateNeonHttpDb.mockReturnValue(store.db);
-      vi.spyOn(console, 'info').mockImplementation(() => {});
+      const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
 
       const res = await postLinkEmail(
         new Request('https://wireseal.dev/api/account/link-email', {
@@ -694,10 +694,12 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
           body: JSON.stringify({ email: 'prod.user@example.com' }),
         }),
       );
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(503);
       const body = (await res.json()) as Record<string, unknown>;
-      expect(body).toEqual({ ok: true, sent: true, email: 'prod.user@example.com' });
+      expect(body.error).toBe('email_service_unavailable');
       expect(body.previewUrl).toBeUndefined();
+      expect(store.verifications).toHaveLength(0);
+      expect(infoSpy).not.toHaveBeenCalled();
     });
 
     it('sends email via Resend when RESEND_API_KEY is configured and omits previewUrl', async () => {

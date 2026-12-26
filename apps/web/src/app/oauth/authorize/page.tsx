@@ -136,7 +136,10 @@ export default async function McpOAuthAuthorizePage({
   let initialUserEmail: string | null = null;
   try {
     const authInstance = await getAuth(requestUrl);
-    const session = await authInstance.api.getSession({ headers: reqHeaders });
+    const session = await authInstance.api.getSession({
+      headers: reqHeaders,
+      query: { disableCookieCache: true },
+    });
     if (session?.user?.email) {
       initialUserEmail = session.user.email;
     }
@@ -144,7 +147,10 @@ export default async function McpOAuthAuthorizePage({
     // Non-fatal: resolveCredentialActor handles session & local preview fallback cleanly
   }
 
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   let connectedProviderCount = 0;
   if (actor) {
     try {

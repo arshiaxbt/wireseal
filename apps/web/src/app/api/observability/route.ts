@@ -11,6 +11,7 @@ import {
   readRuntimeEnvVar,
   resolveCredentialActor,
 } from '@/lib/credentials-store';
+import { checkCookieMutationCsrf } from '@/lib/csrf';
 import { getCloudflareEnv } from '@/lib/runtime-env';
 import { assertSafeHttpsWebhookUrl as assertSafeHttpsWebhookUrlGuard } from '@/lib/ssrf-guard';
 
@@ -197,7 +198,13 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor || actor.isDemo) {
     return NextResponse.json({ error: 'Sign in to configure observability exports.' }, { status: 401 });
   }
@@ -488,7 +495,13 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor || actor.isDemo) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
@@ -538,7 +551,13 @@ export async function PATCH(request: Request) {
 export async function DELETE(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor || actor.isDemo) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }

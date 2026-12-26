@@ -8,6 +8,7 @@ import { bytesToBase64Url, sha256Hex } from '@wireseal/shared';
 import { eq } from 'drizzle-orm';
 import { resolveBaseUrl } from '@/lib/auth';
 import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-store';
+import { checkCookieMutationCsrf } from '@/lib/csrf';
 import { isDisposableEmailDomain } from '@/lib/email-guard';
 
 const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
@@ -132,7 +133,14 @@ export async function POST(request: Request) {
 async function handlePost(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const csrfErr = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfErr) {
+    return csrfErr;
+  }
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
 
   if (!actor) {
     return NextResponse.json(
@@ -260,13 +268,23 @@ async function handlePost(request: Request) {
   const previewUrl = `${baseUrl}/api/account/link-email/verify?token=${encodeURIComponent(rawToken)}`;
 
   if (!resendApiKey) {
+    if (isProdOrStaging) {
+      await db.delete(verification).where(eq(verification.id, verificationId)).catch(() => undefined);
+      return NextResponse.json(
+        {
+          error: 'email_service_unavailable',
+          message: 'Email verification is temporarily unavailable. Please try again later.',
+        },
+        { status: 503, headers: NO_STORE_HEADERS },
+      );
+    }
     console.info(`[Wireseal Link Email — Dev Preview] ${normalizedEmail} -> ${previewUrl}`);
     return NextResponse.json(
       {
         ok: true,
         sent: true,
         email: normalizedEmail,
-        ...(isNonProd ? { previewUrl } : {}),
+        previewUrl,
       },
       { status: 200, headers: NO_STORE_HEADERS },
     );

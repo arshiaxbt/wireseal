@@ -24,6 +24,7 @@ import {
   type QuantizationSummary,
   type ReceiptStore,
   type StoredCheckpoint,
+  type StoredReceiptRecord,
   type TrustScoreBreakdown,
   type UpstreamProviderId,
   type VerificationState,
@@ -52,7 +53,16 @@ export const KV_QUARANTINE_INCIDENTS_TTL_SECONDS = 21600;
 export const KV_MODELS_STATUS_TTL_SECONDS = 86400; // 24 hours (freshness enforced via root updatedAt)
 export const DEFAULT_COMPACT_BATCH_LIMIT = 500;
 export const DEFAULT_RECEIPT_RETENTION_DAYS = 7;
+const MAX_COMPACTION_LOG_ATTEMPTS = 3;
 const QUARANTINE_INCIDENTS_LIMIT = 50;
+
+function isConcurrentDuplicateLogEntryError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/Log entry already exists for receiptId/i.test(msg)) {
+    return true;
+  }
+  return /receipt_id/i.test(msg) && /(UNIQUE|SQLITE_CONSTRAINT)/i.test(msg);
+}
 
 const OPENROUTER_MODELS_API_URL = 'https://openrouter.ai/api/v1/models';
 const NVIDIA_NIM_MODELS_API_URL = 'https://integrate.api.nvidia.com/v1/models';
@@ -859,13 +869,13 @@ export async function runBatchCompaction(
       r2: options.env.RECEIPTS_R2,
     });
 
-  // 1. Pull up to 500 un-merklized receipts ordered oldest-first
-  const unmerklized = await store.listUnmerklizedReceipts(batchLimit);
-
-  // 2. Append canonical leaves to real C2SP tlog-tiles, sign Ed25519 checkpoint, & mark merklized
+  // 1–2. Pull up to 500 un-merklized receipts ordered oldest-first, append canonical leaves to
+  //      real C2SP tlog-tiles, sign Ed25519 checkpoint, & mark merklized. Retry bounded times if
+  //      a concurrent compaction/live-proof commits an overlapping `tlog_entries.receipt_id`.
+  let unmerklized: StoredReceiptRecord[] = [];
   let receiptsCompacted = 0;
-  let treeSize: number;
-  let checkpoint: StoredCheckpoint | null;
+  let treeSize = 0;
+  let checkpoint: StoredCheckpoint | null = null;
   let checkpointUpdated = false;
 
   const githubMirror =
@@ -879,48 +889,61 @@ export async function runBatchCompaction(
         }
       : undefined;
 
-  if (unmerklized.length > 0) {
-    const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
-    const batchResult = await appendReceiptsBatchToMerkleLog({
-      store,
-      receipts: unmerklized.map((item) => item.receipt),
-      signingKeys,
-      origin,
-      githubMirror,
-    });
-    receiptsCompacted = batchResult.appendedCount;
-    treeSize = batchResult.treeSize;
-    checkpoint = batchResult.checkpoint;
-    checkpointUpdated = batchResult.appendedCount > 0;
-  } else {
-    [treeSize, checkpoint] = await Promise.all([
-      store.getTreeSize(),
-      store.getCheckpoint(origin),
-    ]);
-    const prevCheckpointTreeSize = checkpoint?.treeSize ?? 0;
-    if (treeSize === 0 && checkpoint === null) {
-      const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
-      checkpoint = await publishGenesisCheckpoint({
-        store,
-        signingKeys,
-        origin,
-        nowIso: startedAt,
-      });
-      checkpointUpdated = true;
-    } else if (treeSize > prevCheckpointTreeSize) {
-      const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
-      const batchResult = await appendReceiptsBatchToMerkleLog({
-        store,
-        receipts: [],
-        signingKeys,
-        origin,
-        githubMirror,
-      });
-      receiptsCompacted = batchResult.appendedCount;
-      treeSize = batchResult.treeSize;
-      checkpoint = batchResult.checkpoint;
-      checkpointUpdated =
-        batchResult.appendedCount > 0 || (batchResult.checkpoint?.treeSize ?? 0) > prevCheckpointTreeSize;
+  for (let attempt = 0; attempt < MAX_COMPACTION_LOG_ATTEMPTS; attempt++) {
+    unmerklized = await store.listUnmerklizedReceipts(batchLimit);
+    try {
+      if (unmerklized.length > 0) {
+        const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
+        const batchResult = await appendReceiptsBatchToMerkleLog({
+          store,
+          receipts: unmerklized.map((item) => item.receipt),
+          signingKeys,
+          origin,
+          githubMirror,
+        });
+        receiptsCompacted = batchResult.appendedCount;
+        treeSize = batchResult.treeSize;
+        checkpoint = batchResult.checkpoint;
+        checkpointUpdated = batchResult.appendedCount > 0;
+      } else {
+        [treeSize, checkpoint] = await Promise.all([
+          store.getTreeSize(),
+          store.getCheckpoint(origin),
+        ]);
+        const prevCheckpointTreeSize = checkpoint?.treeSize ?? 0;
+        if (treeSize === 0 && checkpoint === null) {
+          const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
+          checkpoint = await publishGenesisCheckpoint({
+            store,
+            signingKeys,
+            origin,
+            nowIso: startedAt,
+          });
+          checkpointUpdated = true;
+        } else if (treeSize > prevCheckpointTreeSize) {
+          const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
+          const batchResult = await appendReceiptsBatchToMerkleLog({
+            store,
+            receipts: [],
+            signingKeys,
+            origin,
+            githubMirror,
+          });
+          receiptsCompacted = batchResult.appendedCount;
+          treeSize = batchResult.treeSize;
+          checkpoint = batchResult.checkpoint;
+          checkpointUpdated =
+            batchResult.appendedCount > 0 || (batchResult.checkpoint?.treeSize ?? 0) > prevCheckpointTreeSize;
+        }
+      }
+      break;
+    } catch (err) {
+      if (
+        !isConcurrentDuplicateLogEntryError(err) ||
+        attempt === MAX_COMPACTION_LOG_ATTEMPTS - 1
+      ) {
+        throw err;
+      }
     }
   }
 

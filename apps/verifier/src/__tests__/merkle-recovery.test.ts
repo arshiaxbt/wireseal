@@ -12,7 +12,7 @@ import {
   verifyInclusionProof,
   type WiresealReceipt,
 } from '@wireseal/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { runBatchCompaction } from '../cron/compactor.js';
 import {
   appendReceiptsBatchToMerkleLog,
@@ -294,5 +294,91 @@ describe('F-16 C2SP Merkle Crash Recovery & Recursive Level >= 1 Partial Tile Re
 
     const cnt = await d1.prepare('SELECT COUNT(*) AS cnt FROM tlog_entries').first<{ cnt: number }>();
     expect(cnt?.cnt).toBe(4);
+  });
+
+  it('retries runBatchCompaction cleanly on concurrent tlog_entries.receipt_id UNIQUE collision', async () => {
+    const { d1, store } = createTestD1ReceiptStore();
+    const keyFixture = await createTestEd25519Fixture('wireseal-w6-concurrent-compact');
+    const signingKeys = {
+      privateKey: keyFixture.privateKey,
+      publicKey: keyFixture.publicKey,
+      keyId: keyFixture.keyId,
+      publicJwk: keyFixture.publicJwk,
+      ephemeral: false,
+    };
+
+    const r0 = await makeSignedTestReceipt(keyFixture, 0);
+    await store.putReceipt(r0);
+
+    const origAppendBatch = store.appendLogEntriesBatch.bind(store);
+    let injected = false;
+    vi.spyOn(store, 'appendLogEntriesBatch').mockImplementationOnce(async (entries) => {
+      // Simulate another worker committing r0 into tlog_entries between listUnmerklizedReceipts
+      // and appendLogEntriesBatch, matching production Sentry WIRESEAL-6.
+      if (!injected) {
+        injected = true;
+        await origAppendBatch(entries);
+      }
+      throw new Error(
+        'D1_ERROR: UNIQUE constraint failed: tlog_entries.receipt_id: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)',
+      );
+    });
+
+    const kv = createInstrumentedKV();
+    const summary = await runBatchCompaction({
+      env: {
+        ENVIRONMENT: 'test',
+        TLOG_ORIGIN: DEFAULT_TLOG_ORIGIN,
+        GATEWAY_KV: kv,
+      },
+      store,
+      signingKeys,
+      nowMs: Date.parse('2026-12-26T13:01:02.000Z'),
+    });
+
+    expect(injected).toBe(true);
+    expect(summary.treeSize).toBe(1);
+    expect(summary.receiptsCompacted).toBe(1);
+    expect(summary.checkpointUpdated).toBe(true);
+    expect(await store.listUnmerklizedReceipts(10)).toHaveLength(0);
+    const cnt = await d1.prepare('SELECT COUNT(*) AS cnt FROM tlog_entries').first<{ cnt: number }>();
+    expect(cnt?.cnt).toBe(1);
+  });
+
+  it('rethrows persistent tlog_entries.receipt_id UNIQUE errors after bounded retries', async () => {
+    const { store } = createTestD1ReceiptStore();
+    const keyFixture = await createTestEd25519Fixture('wireseal-w6-persistent-dup');
+    const signingKeys = {
+      privateKey: keyFixture.privateKey,
+      publicKey: keyFixture.publicKey,
+      keyId: keyFixture.keyId,
+      publicJwk: keyFixture.publicJwk,
+      ephemeral: false,
+    };
+
+    const r0 = await makeSignedTestReceipt(keyFixture, 0);
+    await store.putReceipt(r0);
+
+    const spy = vi
+      .spyOn(store, 'appendLogEntriesBatch')
+      .mockRejectedValue(
+        new Error(
+          'D1_ERROR: UNIQUE constraint failed: tlog_entries.receipt_id: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)',
+        ),
+      );
+
+    await expect(
+      runBatchCompaction({
+        env: {
+          ENVIRONMENT: 'test',
+          TLOG_ORIGIN: DEFAULT_TLOG_ORIGIN,
+          GATEWAY_KV: createInstrumentedKV(),
+        },
+        store,
+        signingKeys,
+        nowMs: Date.parse('2026-12-26T13:01:02.000Z'),
+      }),
+    ).rejects.toThrow(/UNIQUE constraint failed: tlog_entries\.receipt_id/);
+    expect(spy).toHaveBeenCalledTimes(3);
   });
 });

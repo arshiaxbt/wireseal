@@ -975,7 +975,8 @@ export async function upsertEncryptedCredential(
             SELECT DISTINCT user_id FROM ${account} WHERE ${match} LIMIT 2
           ), existing_user_provider AS (
             SELECT id FROM ${account}
-            WHERE provider_id = ${provider} AND user_id = ${userId}
+            WHERE provider_id = 'kado' AND ${provider === 'kado'} AND user_id = ${userId}
+              AND ${accountLink.newLinkId !== null}
               AND NOT EXISTS (SELECT 1 FROM linked)
             ORDER BY updated_at DESC
             LIMIT 1
@@ -992,6 +993,8 @@ export async function upsertEncryptedCredential(
             UPDATE ${account}
             SET account_id = ${accountLink.accountId}, scope = ${accountLink.scope}, updated_at = statement_timestamp()
             WHERE id = (SELECT id FROM existing_user_provider)
+              AND ${provider === 'kado'}
+              AND ${accountLink.newLinkId !== null}
               AND user_id = ${userId}
               AND EXISTS (SELECT 1 FROM slot)
             RETURNING user_id

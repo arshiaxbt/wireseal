@@ -515,7 +515,15 @@ export function DirectoryProvider({
   }, [slimDirectory]);
 
   React.useEffect(() => {
-    const shouldAutoFetch = !slimDirectory || fetchNonce > 0;
+    const snapshotAgeMs = slimDirectory?.generatedAt
+      ? Date.now() - Date.parse(slimDirectory.generatedAt)
+      : Number.POSITIVE_INFINITY;
+    const shouldAutoFetch =
+      !slimDirectory ||
+      slimDirectory.source === 'static-catalog' ||
+      !Number.isFinite(snapshotAgeMs) ||
+      snapshotAgeMs > 60_000 ||
+      fetchNonce > 0;
     if (!shouldAutoFetch) return;
     if (typeof fetch !== 'function') return;
 

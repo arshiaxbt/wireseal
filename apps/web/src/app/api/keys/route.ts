@@ -134,7 +134,7 @@ const MAX_ALLOWED_MODELS_PER_KEY = 50;
 const MS_PER_DAY = 86_400_000;
 
 const CreateKeySchema = z.object({
-  action: z.enum(['create', 'ping', 'demo_signout']).default('create'),
+  action: z.enum(['create', 'auto_mint_first', 'ping', 'demo_signout']).default('create'),
   name: z.string().trim().min(1).max(64).default('Default Key'),
   keyId: z.string().optional(),
   zdrOnly: z.boolean().optional(),
@@ -339,56 +339,23 @@ async function handleGet(request: Request) {
       return NextResponse.json({ error: 'Database unavailable.' }, { status: 503 });
     }
     const db = createNeonHttpDb(databaseUrl);
-    const selectUserKeys = () =>
-      db
-        .select({
-          id: apikey.id,
-          name: apikey.name,
-          start: apikey.start,
-          prefix: apikey.prefix,
-          enabled: apikey.enabled,
-          expiresAt: apikey.expiresAt,
-          rateLimitMax: apikey.rateLimitMax,
-          metadata: apikey.metadata,
-          createdAt: apikey.createdAt,
-          lastRequest: apikey.lastRequest,
-          requestCount: apikey.requestCount,
-        })
-        .from(apikey)
-        .where(and(eq(apikey.userId, actor.userId), isNull(apikey.revokedAt)))
-        .orderBy(desc(apikey.createdAt));
-
-    let rows = await selectUserKeys();
-    let autoMintedPlaintextKey: string | null = null;
-
-    // Auto-mint a ready default key on first /keys load for social OAuth / magic-link signups
-    // who have 0 apikey rows ever created (never re-mints after a user revokes or pauses a key).
-    if (rows.length === 0 && reqHeaders.get('sec-fetch-site') !== 'cross-site') {
-      try {
-        const rawSecretBytes = new Uint8Array(new ArrayBuffer(32));
-        globalThis.crypto.getRandomValues(rawSecretBytes);
-        const plaintextKey = `wsl_live_${bytesToBase64Url(rawSecretBytes)}`;
-        const keyHash = await sha256Hex(plaintextKey);
-        const idBytes = new Uint8Array(new ArrayBuffer(10));
-        globalThis.crypto.getRandomValues(idBytes);
-        const minted = await mintFirstApiKeyIfNoKeysEverInNeon(db, {
-          id: `key_${bytesToBase64Url(idBytes)}`,
-          name: 'Default Key',
-          start: plaintextKey.slice(0, 15),
-          key: keyHash,
-          userId: actor.userId,
-          rateLimitMax: DEFAULT_USER_API_KEY_RPM,
-          metadata: null,
-          expiresAt: null,
-        });
-        if (minted) {
-          autoMintedPlaintextKey = plaintextKey;
-          rows = await selectUserKeys();
-        }
-      } catch {
-        // Non-fatal: keep GET /api/keys usable if optional auto-mint cannot execute
-      }
-    }
+    const rows = await db
+      .select({
+        id: apikey.id,
+        name: apikey.name,
+        start: apikey.start,
+        prefix: apikey.prefix,
+        enabled: apikey.enabled,
+        expiresAt: apikey.expiresAt,
+        rateLimitMax: apikey.rateLimitMax,
+        metadata: apikey.metadata,
+        createdAt: apikey.createdAt,
+        lastRequest: apikey.lastRequest,
+        requestCount: apikey.requestCount,
+      })
+      .from(apikey)
+      .where(and(eq(apikey.userId, actor.userId), isNull(apikey.revokedAt)))
+      .orderBy(desc(apikey.createdAt));
 
     const keys: MaskedApiKeyRecord[] = rows.map((row) => ({
       id: row.id,
@@ -412,11 +379,7 @@ async function handleGet(request: Request) {
     }));
 
     return NextResponse.json(
-      {
-        keys,
-        mode: 'neon',
-        ...(autoMintedPlaintextKey ? { autoMintedPlaintextKey } : {}),
-      },
+      { keys, mode: 'neon' },
       { headers: { 'Cache-Control': 'private, no-store' } },
     );
   }
@@ -498,6 +461,85 @@ async function handlePost(request: Request) {
     return NextResponse.json(
       { error: 'Authentication required.' },
       { status: 401, headers: await buildKeysUnauthorizedHeaders() },
+    );
+  }
+
+  // Freshly-authenticated, CSRF-protected first-key mint triggered explicitly by /keys console
+  // when a signed-in user has 0 apikey rows ever created (never re-mints after revocation).
+  if (parsed.data.action === 'auto_mint_first') {
+    if (actor.isDemo) {
+      return NextResponse.json(
+        { keys: getDemoKeysStore().get(actor.userId) ?? [], mode: 'demo' },
+        { status: 200, headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
+    if (!databaseUrl) {
+      return NextResponse.json({ error: 'Database unavailable.' }, { status: 503 });
+    }
+    const db = createNeonHttpDb(databaseUrl);
+    const rawSecretBytes = new Uint8Array(new ArrayBuffer(32));
+    globalThis.crypto.getRandomValues(rawSecretBytes);
+    const plaintextKey = `wsl_live_${bytesToBase64Url(rawSecretBytes)}`;
+    const keyHash = await sha256Hex(plaintextKey);
+    const idBytes = new Uint8Array(new ArrayBuffer(10));
+    globalThis.crypto.getRandomValues(idBytes);
+    const minted = await mintFirstApiKeyIfNoKeysEverInNeon(db, {
+      id: `key_${bytesToBase64Url(idBytes)}`,
+      name: 'Default Key',
+      start: plaintextKey.slice(0, 15),
+      key: keyHash,
+      userId: actor.userId,
+      rateLimitMax: DEFAULT_USER_API_KEY_RPM,
+      metadata: null,
+      expiresAt: null,
+    });
+    // Always re-query after winner OR loser outcome so concurrent tabs receive the current list.
+    const rows = await db
+      .select({
+        id: apikey.id,
+        name: apikey.name,
+        start: apikey.start,
+        prefix: apikey.prefix,
+        enabled: apikey.enabled,
+        expiresAt: apikey.expiresAt,
+        rateLimitMax: apikey.rateLimitMax,
+        metadata: apikey.metadata,
+        createdAt: apikey.createdAt,
+        lastRequest: apikey.lastRequest,
+        requestCount: apikey.requestCount,
+      })
+      .from(apikey)
+      .where(and(eq(apikey.userId, actor.userId), isNull(apikey.revokedAt)))
+      .orderBy(desc(apikey.createdAt));
+
+    const keys: MaskedApiKeyRecord[] = rows.map((row) => ({
+      id: row.id,
+      name: row.name ?? 'Wireseal Key',
+      start: row.start ?? 'wsl_live_',
+      prefix: row.prefix,
+      enabled: row.enabled,
+      createdAt: row.createdAt.toISOString(),
+      lastRequest: row.lastRequest ? row.lastRequest.toISOString() : null,
+      requestCount: row.requestCount,
+      expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+      rateLimitMax: row.rateLimitMax ?? DEFAULT_USER_API_KEY_RPM,
+      rateLimitRpd: getApiKeyRpdLimit(row.metadata),
+      rateLimitTpd: getApiKeyTpdLimit(row.metadata),
+      zdrOnly: isApiKeyZdrOnly(row.metadata),
+      scopePreset: getApiKeyScopePreset(row.metadata),
+      allowedModels: [...getApiKeyAllowedModels(row.metadata)],
+      redactSecrets: isApiKeyRedactEnabled(row.metadata),
+      compactContext: isApiKeyCompactEnabled(row.metadata),
+      cacheEnabled: isApiKeyCacheEnabled(row.metadata),
+    }));
+
+    return NextResponse.json(
+      {
+        keys,
+        mode: 'neon',
+        ...(minted ? { autoMintedPlaintextKey: plaintextKey } : {}),
+      },
+      { status: minted ? 201 : 200, headers: { 'Cache-Control': 'private, no-store' } },
     );
   }
 

@@ -105,7 +105,7 @@ for (const locale of SUPPORTED_LOCALES) {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await visit(page, locale, '/observatory');
     const tracker = page.getByRole('region', { name: observatory.integrityTitle });
-    const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+    const refresh = page.getByRole('button', { name: observatory.refresh, exact: true });
     await refresh.click();
     const model = tracker.getByText(modelId, { exact: true });
     await expect(model).toBeVisible();

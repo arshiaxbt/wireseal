@@ -15,15 +15,30 @@ import { ES_KEYS_UI } from '@/components/keys-console-locales/es';
 const WEB_ROOT = resolve(import.meta.dirname, '../../..');
 
 describe('V8.9 Web Graders A+, Persian RTL Polish & Anti-Slop', () => {
-  it('sets strict non-HTML CSP and tightened Permissions-Policy in next.config.ts and public/_headers', () => {
+  it('sets strict non-HTML CSP, functional HTML fallback CSP, and tightened Permissions-Policy across config and edge wrapper', () => {
     const nextConfig = readFileSync(resolve(WEB_ROOT, 'next.config.ts'), 'utf8');
+    expect(nextConfig).toContain('NON_HTML_CSP_HEADER');
     expect(nextConfig).toContain(
       "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
     );
-    expect(nextConfig).not.toContain('unsafe-inline');
+    expect(nextConfig).toContain('HTML_CSP_HEADER');
+    expect(nextConfig).toContain("source: '/api/:path*'");
     expect(nextConfig).toContain(
       'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
     );
+
+    const edgeWrapper = readFileSync(
+      resolve(WEB_ROOT, 'scripts/wrap-open-next-edge-cache.mjs'),
+      'utf8',
+    );
+    expect(edgeWrapper).not.toContain('"camera=(), microphone=(), geolocation=()"');
+    expect(
+      edgeWrapper.match(/camera=\(\), microphone=\(\), geolocation=\(\), payment=\(\), usb=\(\)/g)?.length,
+    ).toBe(4);
+
+    const mobileSpec = readFileSync(resolve(WEB_ROOT, 'e2e/mobile.spec.ts'), 'utf8');
+    expect(mobileSpec).toContain('observatory.refresh');
+    expect(mobileSpec).not.toContain("name: 'Refresh'");
 
     const headersFile = readFileSync(resolve(WEB_ROOT, 'public/_headers'), 'utf8');
     expect(headersFile).toContain(

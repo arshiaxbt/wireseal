@@ -715,7 +715,7 @@ function maybeFastHeadResponse(request, url, env) {
       "Vary": "Cookie, Authorization",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "strict-origin-when-cross-origin",
-      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
       "X-Wireseal-Edge-Cache": "HEAD-PRIVATE",
     });
     if (isHtml) {
@@ -746,7 +746,7 @@ function maybeFastHeadResponse(request, url, env) {
       "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Resource-Policy": "cross-origin",
       "X-Content-Type-Options": "nosniff",
-      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
       "X-Wireseal-Edge-Cache": "HEAD-FAST",
     };
     if (pathname === "/.well-known/search") {
@@ -788,7 +788,7 @@ function maybeFastHeadResponse(request, url, env) {
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "strict-origin-when-cross-origin",
       "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
-      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
       "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Resource-Policy": "same-site",
       "Content-Security-Policy": buildStrictHtmlCsp(generateCspNonce()),
@@ -928,7 +928,7 @@ export default {
             "X-Frame-Options": "DENY",
             "Referrer-Policy": "strict-origin-when-cross-origin",
             "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
-            "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
             "X-Wireseal-Edge-Cache": "STATIC-ASSET",
           });
           ensureHtmlAgentAndSecurityHeaders(staticHeaders, url.pathname);

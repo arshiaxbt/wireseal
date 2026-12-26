@@ -215,27 +215,39 @@ describe('API key quotas', () => {
     expect((await store.db.select().from(apikey).where(eq(apikey.id, current.id)))[0]?.enabled).toBe(false);
   });
 
-  it('auto-mints exactly one default key on first GET /api/keys and never re-mints after revocation', async () => {
-    const [r1, r2] = await Promise.all([
-      getKeys(new Request('https://wireseal.dev/api/keys')),
-      getKeys(new Request('https://wireseal.dev/api/keys')),
-    ]);
-    expect(r1.status).toBe(200);
-    expect(r2.status).toBe(200);
+  it('keeps GET /api/keys read-only and auto-mints once via POST auto_mint_first with loser re-query and no re-mint after revocation', async () => {
+    const readBefore = await getKeys(new Request('https://wireseal.dev/api/keys'));
+    expect(readBefore.status).toBe(200);
+    expect(await readBefore.json()).toEqual({ keys: [], mode: 'neon' });
+    expect(await store.db.select().from(apikey)).toHaveLength(0);
+
+    const postAutoMint = () =>
+      postKey(
+        new Request('https://wireseal.dev/api/keys', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'auto_mint_first' }),
+        }),
+      );
+    const [r1, r2] = await Promise.all([postAutoMint(), postAutoMint()]);
+    expect([r1.status, r2.status].sort()).toEqual([200, 201]);
     const b1 = (await r1.json()) as { keys: Array<{ id: string }>; autoMintedPlaintextKey?: string };
     const b2 = (await r2.json()) as { keys: Array<{ id: string }>; autoMintedPlaintextKey?: string };
     const mintedPayloads = [b1, b2].filter((b) => Boolean(b.autoMintedPlaintextKey));
+    const loserPayloads = [b1, b2].filter((b) => !b.autoMintedPlaintextKey);
     expect(mintedPayloads).toHaveLength(1);
     expect(mintedPayloads[0]!.autoMintedPlaintextKey).toMatch(/^wsl_live_/);
+    // Loser MUST still receive the winner's masked key row (no empty list overwrite!)
+    expect(loserPayloads[0]!.keys).toHaveLength(1);
     const rowsAfterMint = await store.db.select().from(apikey);
     expect(rowsAfterMint).toHaveLength(1);
 
-    // Revoke the auto-minted key -> subsequent GET /api/keys MUST NOT re-mint a surprise key
+    // Revoke the auto-minted key -> subsequent POST auto_mint_first MUST NOT re-mint
     await store.db
       .update(apikey)
       .set({ enabled: false, revokedAt: new Date(), updatedAt: new Date() })
       .where(eq(apikey.id, rowsAfterMint[0]!.id));
-    const r3 = await getKeys(new Request('https://wireseal.dev/api/keys'));
+    const r3 = await postAutoMint();
     expect(r3.status).toBe(200);
     const b3 = (await r3.json()) as { keys: Array<{ id: string }>; autoMintedPlaintextKey?: string };
     expect(b3.keys).toHaveLength(0);
@@ -559,7 +571,7 @@ describe('OAuth refresh compare-and-swap', () => {
     expect(JSON.parse(plaintext)).toMatchObject({ accessToken: 'winner', refreshToken: 'rotated-winner' });
   });
 
-  it('keeps Kado account linking idempotent per (user_id, provider_id) across rotated opaque account IDs', async () => {
+  it('keeps Kado account linking idempotent per (user_id, provider_id) only for authenticated link flows, preserving multi-links on OpenRouter and failing closed on stale logins', async () => {
     const first = await upsertEncryptedCredential({
       actor,
       provider: 'kado',
@@ -578,9 +590,43 @@ describe('OAuth refresh compare-and-swap', () => {
     });
     expect(first.ok).toBe(true);
     expect(second.ok).toBe(true);
-    const rows = await store.db.select().from(account);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ userId, providerId: 'kado', accountId: 'kado_opaque_2' });
+    const kadoRows = await store.db.select().from(account).where(eq(account.providerId, 'kado'));
+    expect(kadoRows).toHaveLength(1);
+    expect(kadoRows[0]).toMatchObject({ userId, providerId: 'kado', accountId: 'kado_opaque_2' });
+
+    // Stale login (newLinkId === null) MUST NOT overwrite the replaced Kado link
+    const staleLogin = await upsertEncryptedCredential({
+      actor,
+      provider: 'kado',
+      credentialType: 'oauth-kado',
+      secret: 'kado_token_stale_0000',
+      complianceGate: 'ad-funded-non-zdr',
+      accountLink: { newLinkId: null, accountId: 'kado_opaque_1', scope: 'llm:inference' },
+    });
+    expect(staleLogin.ok).toBe(false);
+    expect(staleLogin).toMatchObject({ status: 409 });
+
+    // Stable OpenRouter multi-link preserves both distinct accounts
+    const or1 = await upsertEncryptedCredential({
+      actor,
+      provider: 'openrouter',
+      credentialType: 'oauth-openrouter',
+      secret: 'or_token_1',
+      complianceGate: null,
+      accountLink: { newLinkId: 'acc_or_1', accountId: 'or_stable_1', scope: 'all' },
+    });
+    const or2 = await upsertEncryptedCredential({
+      actor,
+      provider: 'openrouter',
+      credentialType: 'oauth-openrouter',
+      secret: 'or_token_2',
+      complianceGate: null,
+      accountLink: { newLinkId: 'acc_or_2', accountId: 'or_stable_2', scope: 'all' },
+    });
+    expect(or1.ok).toBe(true);
+    expect(or2.ok).toBe(true);
+    const orRows = await store.db.select().from(account).where(eq(account.providerId, 'openrouter'));
+    expect(orRows).toHaveLength(2);
   });
 
   it('fails closed without purging the cache when the refresh write fails', async () => {

@@ -735,6 +735,7 @@ export function KeysConsole({
   const [envImportOpen, setEnvImportOpen] = React.useState<boolean | null>(null);
   const [baseUrlCopied, setBaseUrlCopied] = React.useState(false);
   const revealRequestedRef = React.useRef(false);
+  const autoMintAttemptedRef = React.useRef(false);
   const createKeyInputRef = React.useRef<HTMLInputElement | null>(null);
   const baseUrlTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -967,13 +968,43 @@ export function KeysConsole({
       if (keysRes.ok) {
         const data = (await keysRes.json()) as {
           keys: ApiKeyItem[];
-          autoMintedPlaintextKey?: string;
+          mode?: string;
         };
-        setKeys(data.keys);
-        if (data.autoMintedPlaintextKey) {
-          setRevealedKey(data.autoMintedPlaintextKey);
-          setLastMintedKey(data.autoMintedPlaintextKey);
-          setAutoMintedBanner(true);
+        if (
+          data.keys.length === 0 &&
+          data.mode === 'neon' &&
+          !autoMintAttemptedRef.current &&
+          autoKeyParam !== '1'
+        ) {
+          autoMintAttemptedRef.current = true;
+          try {
+            const mintRes = await fetch('/api/keys', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...authHeaders(),
+              },
+              body: JSON.stringify({ action: 'auto_mint_first' }),
+            });
+            if (mintRes.ok) {
+              const mintData = (await mintRes.json()) as {
+                keys?: ApiKeyItem[];
+                autoMintedPlaintextKey?: string;
+              };
+              setKeys(Array.isArray(mintData.keys) ? mintData.keys : data.keys);
+              if (mintData.autoMintedPlaintextKey) {
+                setRevealedKey(mintData.autoMintedPlaintextKey);
+                setLastMintedKey(mintData.autoMintedPlaintextKey);
+                setAutoMintedBanner(true);
+              }
+            } else {
+              setKeys(data.keys);
+            }
+          } catch {
+            setKeys(data.keys);
+          }
+        } else {
+          setKeys(data.keys);
         }
       }
       if (credsRes.ok) {

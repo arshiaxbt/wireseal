@@ -250,6 +250,36 @@ export default function PricingPage() {
           before production use.
         </p>
       </section>
+
+      <section
+        id="support"
+        className="space-y-2 border-t border-border pt-6 text-xs text-secondary-foreground"
+      >
+        <h2 className="text-sm font-semibold text-foreground">
+          Commercial License &amp; Hosting Support
+        </h2>
+        <p className="max-w-[68ch] leading-relaxed">
+          Need to embed the <code className="font-mono text-foreground">AGPL-3.0-only</code>{' '}
+          gateway inside closed-source software, or want a commercial SLA? Contact{' '}
+          <a
+            href="mailto:support@wireseal.dev"
+            className="text-foreground underline underline-offset-4"
+          >
+            support@wireseal.dev
+          </a>
+          .
+        </p>
+        <p className="max-w-[68ch] leading-relaxed">
+          Optional crypto support to help cover Cloudflare Workers &amp; Postgres hosting (ETH /
+          USDC on Ethereum, Base, or Arbitrum):{' '}
+          <code dir="ltr" className="font-mono text-foreground">
+            0xarshia.eth
+          </code>{' '}
+          <span dir="ltr" className="font-mono text-[11px] text-muted-foreground break-all">
+            (0xcd0b67a61e5e8f4616c19e421e929813b6d947df)
+          </span>
+        </p>
+      </section>
     </div>
   );
 }

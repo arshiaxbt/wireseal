@@ -2,6 +2,18 @@
 
 All notable changes to Wireseal are documented in this file.
 
+## [v7.8.0] - 2026-12-26
+
+### Added
+- **Self-Hosted Container Auth & Railway Dual-Stack Support:** Added optional constant-time `WIRESEAL_SELFHOST_API_KEY` (`>= 16` chars, strictly inactive when unset) for stateless single-container deployments alongside IPv6 dual-stack (`HOST=::`) and dynamic `${PORT:-8787}` Docker healthchecks (`ghcr.io/arshiaxbt/wireseal:latest`).
+- **Disposable Email & Magic-Link Abuse Protection:** Added curated disposable/burner email domain blocking, zero-KV per-domain 24h signup caps, per-IP sliding-window limits, `cf-connecting-ip` session IP recording in Better Auth, and clear GitHub OAuth fallback messaging when transactional email quota is reached.
+- **Open-Source Support & Landing Polish:** Added a minimalist `Star on GitHub` pill to the landing top bar, restored the `@Wireseal` X link in footers, and added `.github/FUNDING.yml` plus commercial `AGPL-3.0` licensing and optional hosting support details on `/pricing#support`.
+
+### Fixed & Optimized
+- **95% Cloudflare KV Write Reduction:** Added a global 15-minute cross-isolate write gate on observatory telemetry (`<= 96 puts/day` worldwide), raised gateway KV cache TTLs to 6 hours (`21,600s`), skipped KV writes for empty credentials/combos/observability arrays, and made verifier compaction KV cache writes non-fatal on quota errors.
+- **Cloudflare Workers Runtime Stability:** Fixed cross-request promise sharing in `wireseal-data.ts` and `skill-markdown.ts`, added `no_handle_cross_request_promise_resolution` for Next.js 16 on OpenNext, and added explicit per-worker `limits.cpu_ms` safety caps.
+- **Landing Fast-Scroll & Interactive UI Polish:** Fixed landing scroll animation catch-up on fast scroll, refined mobile/RTL chat drawers, and hardened Bing/IndexNow sitemap syncing and free-model scanner filtering.
+
 ## [v7.7.0] - 2026-12-25
 
 ### Added

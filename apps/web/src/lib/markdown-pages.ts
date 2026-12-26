@@ -414,6 +414,8 @@ ${guide.tldr}
 - **p50 / p95 TTFT:** Observed streaming time-to-first-token per provider and route.
 - **Token Throughput (tok/s):** Real observed streaming completion speeds.
 - **Success Rate & 429 Rate:** Live 24-hour reliability and rate-limit percentages powering automatic \`:never-stop\` failover.
+- The Model Integrity & Silent-Swap Tracker uses saved receipts from the last 24 hours. A verified provider has 100% matches and no detected swaps. Any swap or a route match rate below 99% flags the route. Rates for multi-provider models without provider-level evidence cover all routes.
+- Verify the live Merkle log with \`npx wireseal-verify log-verify --api https://api.wireseal.dev\`.
 - **Zero-Data-Retention (ZDR) Filter:** Compare strict ZDR pools vs 1-Click OAuth and BYOK tiers.`,
     };
   }

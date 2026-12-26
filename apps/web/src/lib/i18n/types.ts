@@ -436,6 +436,23 @@ export interface Messages {
     readonly filterProvider: string;
     readonly export: string;
     readonly downloadTemplate: string;
+    readonly integrityTitle: string;
+    readonly integritySource: string;
+    readonly verifiedProviders: string;
+    readonly swapAlerts: string;
+    readonly verifyLog: string;
+    readonly copyLogCommand: string;
+    readonly awaitingChecks: string;
+    readonly noSwaps: string;
+    readonly providerModel: string;
+    readonly modelOnly: string;
+    readonly swapOnTemplate: string;
+    readonly checks: string;
+    readonly match: string;
+    readonly swaps: string;
+    readonly verifyReceipt: string;
+    readonly showAll: string;
+    readonly showLess: string;
   };
   readonly verify: {
     readonly title: string;

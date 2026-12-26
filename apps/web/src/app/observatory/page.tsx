@@ -9,12 +9,13 @@ import {
   serializeJsonLd,
 } from '@/lib/seo-guides-data';
 import { getPublicApiBaseUrl } from '@/lib/utils';
+import { getObservatoryIntegrityRoutes } from '@/lib/wireseal-data';
 
 export const revalidate = 60;
 
 const OBSERVATORY_TITLE = 'Free AI Observatory — Live Speed, TTFT & Reliability';
 const OBSERVATORY_DESCRIPTION =
-  'Live 24-hour p50/p95 TTFT, token throughput, success rate, and 429 rate-limit telemetry across zero-card free AI providers feeding Wireseal dynamic routing.';
+  'Compare model identity match rates and silent swaps from saved receipts alongside live 24-hour TTFT, throughput, success rates and 429s across zero-card AI providers.';
 
 const BASE_OBSERVATORY_METADATA = buildSeoMetadata({
   title: OBSERVATORY_TITLE,
@@ -118,14 +119,17 @@ async function fetchInitialObservatory(): Promise<ObservatorySnapshot | null> {
 }
 
 export default async function ObservatoryPage() {
-  const initialData = await fetchInitialObservatory();
+  const [snapshot, integrity_routes] = await Promise.all([
+    fetchInitialObservatory(),
+    getObservatoryIntegrityRoutes().catch(() => []),
+  ]);
   return (
     <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: OBSERVATORY_JSON_LD }}
       />
-      <ObservatoryView initialData={initialData} />
+      <ObservatoryView initialData={snapshot && { ...snapshot, integrity_routes }} />
     </>
   );
 }

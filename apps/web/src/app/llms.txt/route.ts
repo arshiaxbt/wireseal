@@ -80,7 +80,7 @@ export async function GET() {
     `- [Connect Guide, SDKs & MCP](${appUrl}/connect): Drop-in configuration for @wireseal/sdk, Python wireseal, Claude Code, Cursor, Cline, OpenCode, and Streamable HTTP MCP.`,
     `- [Scoped Virtual Keys & Usage Analytics](${appUrl}/keys): Self-serve key minting (expiry, 1..120 RPM, allowlists, auto-modifiers), 24h/7d/30d analytics, and ${MAX_CREDENTIALS_PER_USER}-slot AES-256-GCM BYOK vault.`,
     `- [Ed25519 & C2SP Merkle Verifier](${appUrl}/verify): Offline browser WebCrypto receipt verifier, Merkle inclusion proof checker, and silent-swap drift telemetry.`,
-    `- [Live Telemetry Observatory](${appUrl}/observatory): Real-time free-AI speed, p50 TTFT, uptime, and 429 reliability leaderboard across zero-card providers.`,
+    `- [Live Telemetry Observatory](${appUrl}/observatory) compares speed, TTFT, uptime and 429 rates alongside model identity matches and silent swaps from saved receipts.`,
     `- [Live Model Status & Uptime](${appUrl}/status): Real-time availability, 24h uptime sparklines, p50 TTFT, and quantization status.`,
     '',
     '## Multimodal & Model-Family Hubs',

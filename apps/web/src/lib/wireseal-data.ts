@@ -34,6 +34,7 @@ import {
   type WiresealModel,
   type WiresealReceipt,
 } from '@wireseal/shared';
+import type { IntegrityRoute } from '@/components/observatory-integrity';
 import {
   getCloudflareEnv,
   getCloudflareExecutionContext,
@@ -670,6 +671,112 @@ async function fetchGatewayStatusFallback(): Promise<Record<string, ModelStatusR
   }
 }
 
+async function fetchGatewayIncidents(apiBase: string, limit: number): Promise<IncidentRecord[]> {
+  try {
+    const res = await fetch(`${apiBase}/v1/incidents?limit=${limit}`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(1500),
+      next: { revalidate: 30 },
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as { data?: IncidentRecord[] };
+    return Array.isArray(json.data) ? json.data : [];
+  } catch {
+    return [];
+  }
+}
+
+// Cache resolved rows only. A 24h receipt scan should not run on every dashboard refresh.
+const integrityCache = new WeakMap<
+  NonNullable<WiresealCloudflareEnv['RECEIPTS_D1']>,
+  { fetchedAt: number; routes: readonly IntegrityRoute[] }
+>();
+
+export async function getObservatoryIntegrityRoutes(): Promise<readonly IntegrityRoute[]> {
+  const now = Date.now();
+  const since = now - 86_400_000;
+  const db = (await getCloudflareEnv())?.RECEIPTS_D1;
+  if (db) {
+    const cached = integrityCache.get(db);
+    if (cached && now - cached.fetchedAt < DIRECTORY_FRESH_TTL_MS) return cached.routes;
+
+    // The column defaults to zero even for legacy receipts without an identity check.
+    // Only credit explicit matches. Prefer a swap receipt for each flagged route's proof.
+    const result = await db
+      .prepare(
+        `SELECT upstream_provider AS provider, model_served AS modelId,
+                COUNT(*) AS observedCalls24h, SUM(silent_swap_detected) AS silentSwapCount24h,
+                COALESCE(MAX(CASE WHEN silent_swap_detected = 1 THEN receipt_id END),
+                         MAX(receipt_id)) AS receiptId
+         FROM receipts
+         WHERE issued_at BETWEEN ?1 AND ?2 AND expires_at > ?2
+           AND json_extract(receipt_json, '$.quotaSource') <> 'sandbox'
+           AND (silent_swap_detected = 1 OR (
+             json_type(receipt_json, '$.silentSwapDetected') = 'false'
+             AND length(trim(json_extract(receipt_json, '$.upstreamModelRequested'))) > 0
+             AND length(trim(json_extract(receipt_json, '$.upstreamModelReturned'))) > 0
+           ))
+         GROUP BY upstream_provider, model_served`,
+      )
+      .bind(new Date(since).toISOString(), new Date(now).toISOString())
+      .all<Omit<IntegrityRoute, 'modelMatchPct'>>();
+    if (!result.success || !result.results) return [];
+    const routes = result.results.map((row) => ({
+      ...row,
+      modelMatchPct: ((row.observedCalls24h - row.silentSwapCount24h) * 100) / row.observedCalls24h,
+    }));
+    integrityCache.set(db, { fetchedAt: now, routes });
+    return routes;
+  }
+
+  // Outside Workers, /v1/status aggregates by model. Today's active provider is not
+  // necessarily the provider that served a multi-provider model's previous calls.
+  if ((await readRuntimeEnvVar('WIRESEAL_OFFLINE_DEMO')) === 'true') return [];
+  const [status, incidents] = await Promise.all([
+    fetchGatewayStatusFallback(),
+    fetchGatewayIncidents(getPublicApiBaseUrl(), 100),
+  ]);
+  const swaps = incidents.filter((incident) => {
+    const at = Date.parse(incident.createdAt);
+    return incident.type === 'silent-swap' && incident.receiptId && at >= since && at <= now;
+  });
+  const routes: IntegrityRoute[] = [];
+  for (const model of ALL_MODELS) {
+    const record = status?.[model.id];
+    if (!record?.passive.lastObservedAt) continue;
+    const { observedCalls24h, silentSwapCount24h, modelMatchPct, lastObservedAt } = record.passive;
+    const observed = Date.parse(lastObservedAt);
+    if (observedCalls24h <= 0 || observed < since || observed > now) continue;
+    // The incident feed is capped. Use it for evidence, never as an extra swap count.
+    const proofs =
+      silentSwapCount24h > 0
+        ? swaps.filter((s) => s.modelId === model.id && Date.parse(s.createdAt) <= observed)
+        : [];
+    const swapProviders = [...new Set(proofs.map((s) => s.provider))];
+    const allFromOneProvider =
+      swapProviders.length === 1 &&
+      silentSwapCount24h === observedCalls24h &&
+      new Set(proofs.map((s) => s.receiptId)).size === observedCalls24h;
+    const singleProvider =
+      model.routes.every((r) => r.provider === record.activeProvider) &&
+      swapProviders.every((id) => id === record.activeProvider);
+    routes.push({
+      modelId: model.id,
+      provider: allFromOneProvider
+        ? swapProviders[0]!
+        : singleProvider
+          ? record.activeProvider
+          : null,
+      observedCalls24h,
+      silentSwapCount24h,
+      modelMatchPct,
+      receiptId: proofs[0]?.receiptId ?? (silentSwapCount24h === 0 ? record.latestReceiptId : null),
+      swapProviders,
+    });
+  }
+  return routes;
+}
+
 export function parseQuarantineIncidentsCache(rawJson: string | null): IncidentRecord[] | null {
   if (rawJson === null) return null;
   try {
@@ -993,18 +1100,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
         })
           .then(async (res) => (res.ok ? ((await res.json()) as StoredCheckpoint) : null))
           .catch(() => null),
-        fetch(`${apiBase}/v1/incidents?limit=50`, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          signal: AbortSignal.timeout(1500),
-          next: { revalidate: 30 },
-        })
-          .then(async (res) => {
-            if (!res.ok) return [] as IncidentRecord[];
-            const json = (await res.json()) as { data?: IncidentRecord[] };
-            return Array.isArray(json.data) ? json.data : [];
-          })
-          .catch((): IncidentRecord[] => []),
+        fetchGatewayIncidents(apiBase, 50),
       ]);
 
       checkpoint = gwCheckpoint;

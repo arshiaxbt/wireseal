@@ -56,6 +56,15 @@ function sanitizeShortString(value: unknown, maxLen: number): string | undefined
   return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
 }
 
+function isExternalDomTranslationNoise(name: string, message: string): boolean {
+  if (name !== 'NotFoundError') return false;
+  return (
+    (message.includes('removeChild') && message.includes('not a child of this node')) ||
+    (message.includes('insertBefore') && message.includes('not a child of this node')) ||
+    message.includes('The object can not be found here')
+  );
+}
+
 export async function POST(request: Request) {
   const ip = extractClientIp(request);
   if (!checkRateLimit(ip, Date.now())) {
@@ -106,6 +115,15 @@ export async function POST(request: Request) {
     }
   }
 
+  const errorName = sanitizeShortString(payload.name, 128) ?? 'ClientError';
+  const errorMessage = sanitizeShortString(payload.message, 1_024) ?? 'Uncaught client error';
+  if (isExternalDomTranslationNoise(errorName, errorMessage)) {
+    return new NextResponse(null, {
+      status: 204,
+      headers: { 'Cache-Control': 'no-store' },
+    });
+  }
+
   const [dsn, environment, release] = await Promise.all([
     readRuntimeEnvVar('SENTRY_DSN'),
     readRuntimeEnvVar('ENVIRONMENT'),
@@ -114,8 +132,8 @@ export async function POST(request: Request) {
 
   if (dsn) {
     const errorObj = {
-      name: sanitizeShortString(payload.name, 128) ?? 'ClientError',
-      message: sanitizeShortString(payload.message, 1_024) ?? 'Uncaught client error',
+      name: errorName,
+      message: errorMessage,
       stack: sanitizeShortString(payload.stack, 4_096),
     };
     const route = sanitizeShortString(payload.route, 256);

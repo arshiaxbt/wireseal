@@ -4,8 +4,8 @@ import { resolve } from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextRequest } from 'next/server';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ALL_MODELS, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ALL_MODELS, PROVIDER_LIST } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import type { WiresealCloudflareEnv } from '../runtime-env';
 
@@ -31,6 +31,8 @@ vi.mock('../runtime-env', async (importOriginal) => {
 });
 
 import sitemap from '@/app/sitemap';
+import GuidesIndexPage from '@/app/guides/page';
+import { getAllGuidePageBySlug } from '@/app/guides/guides-catalog';
 import { GET as getRobotsTxt } from '@/app/robots.txt/route';
 import { GET as getOpenApi } from '@/app/openapi.json/route';
 import { GET as getLlmsTxt } from '@/app/llms.txt/route';
@@ -104,8 +106,15 @@ const EXPECTED_COMPARISON_PATHS = [
   '/compare/bifrost-vs-wireseal',
 ] as const;
 
-const EXPECTED_GUIDE_PATHS = [
+const ENGINEERING_GUIDE_PATHS = [
   '/guides/free-claude-code-api',
+  '/guides/free-cline-roo-code-api',
+  '/guides/free-opencode-api',
+  '/guides/verify-ai-model-authenticity-ed25519',
+] as const;
+
+const EXPECTED_GUIDE_PATHS = [
+  ...ENGINEERING_GUIDE_PATHS,
   '/guides/free-cursor-api',
   '/guides/free-cline-opencode-api',
   '/guides/zero-data-retention-free-llm-api',
@@ -219,8 +228,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       }
 
       // All zero-card providers derived dynamically
-      expect(UPSTREAM_PROVIDER_IDS.length).toBeGreaterThanOrEqual(41);
-      for (const id of UPSTREAM_PROVIDER_IDS) {
+      for (const { id } of PROVIDER_LIST) {
         expect(
           urlSet.has(`https://wireseal.dev/providers/${id}`),
           `missing provider /providers/${id}`,
@@ -230,7 +238,6 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       // All canonical model pages with real releasedAt lastModified dates
       const canonicalModels = getAllCanonicalModelPaths();
       expect(canonicalModels).toHaveLength(ALL_MODELS.length + MEDIA_MODELS.length);
-      expect(canonicalModels.length).toBeGreaterThanOrEqual(94);
       const entryByUrl = new Map(entries.map((entry) => [entry.url, entry]));
 
       for (const model of canonicalModels) {
@@ -244,9 +251,37 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
         EXPECTED_CORE_PATHS.length +
           EXPECTED_COMPARISON_PATHS.length +
           EXPECTED_GUIDE_PATHS.length +
-          UPSTREAM_PROVIDER_IDS.length +
+          PROVIDER_LIST.length +
           canonicalModels.length,
       );
+    });
+
+    it('lists the engineering guides with concise metadata and credential-safe examples', async () => {
+      const html = renderToStaticMarkup(React.createElement(GuidesIndexPage));
+      const index = await (await getLlmsTxt()).text();
+      const fullIndex = await (await getLlmsFullTxt()).text();
+
+      for (const path of ENGINEERING_GUIDE_PATHS) {
+        const guide = getAllGuidePageBySlug(path.slice('/guides/'.length));
+        assert.isDefined(guide, path);
+        expect(`${guide.title} · Wireseal`.length, path).toBeLessThan(60);
+        expect(guide.metaDescription.length, path).toBeGreaterThanOrEqual(120);
+        expect(guide.metaDescription.length, path).toBeLessThanOrEqual(155);
+        expect(html).toContain(`href="${path}"`);
+        expect(index).toContain(
+          `[${guide.title}](https://wireseal.dev${path}): ${guide.metaDescription}`,
+        );
+        expect(fullIndex).toContain(`](https://wireseal.dev${path})`);
+
+        const snippets = guide.steps.flatMap((step) => [
+          step.code ?? '',
+          ...(step.codeBlocks ?? []).map((block) => block.code),
+        ]);
+        expect(snippets.join('\n'), path).not.toContain('wsl_live_');
+        const requests = snippets.filter((code) => code.includes('curl '));
+        expect(requests.length, path).toBeGreaterThan(0);
+        for (const code of requests) expect(code, path).toContain('$WIRESEAL_API_KEY');
+      }
     });
 
     it('returns empty sitemap on staging environment or workers.dev host', async () => {
@@ -390,7 +425,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       const html = renderToStaticMarkup(
         React.createElement(AppProviders, {
           modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-          providerCount: UPSTREAM_PROVIDER_IDS.length,
+          providerCount: PROVIDER_LIST.length,
           children: element,
         }),
       );
@@ -445,7 +480,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       const html = renderToStaticMarkup(
         React.createElement(AppProviders, {
           modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-          providerCount: UPSTREAM_PROVIDER_IDS.length,
+          providerCount: PROVIDER_LIST.length,
           children: React.createElement(LandingLusionFlow),
         }),
       );

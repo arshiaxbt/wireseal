@@ -4,6 +4,7 @@ import {
   ModelHealthSnapshotV1Schema,
   RouteHealthEntrySchema,
   UPSTREAM_PROVIDER_IDS,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type ModelHealthEntry,
   type ModelHealthSnapshotV1,
   type ModelHealthState,
@@ -21,6 +22,14 @@ export const ROUTE_DEGRADED_FAILURE_THRESHOLD = 1;
 export const ROUTE_PRUNE_FAILURE_THRESHOLD = 2;
 export const ROUTE_RECOVERY_PASS_THRESHOLD = 3;
 export const PASSIVE_FAILURE_PRUNE_THRESHOLD = 3;
+/**
+ * Half-open auto-recovery windows for passive BYOK/OAuth telemetry.
+ * Because Verifier strictly enforces Zero-Operator-AI-Spend (zero active BYOK probing),
+ * passive route states MUST auto-decay so no BYOK/OAuth route can ever lock out permanently.
+ */
+export const PASSIVE_DEGRADED_DECAY_MS = 30 * 60 * 1000; // 30 minutes
+export const PASSIVE_PRUNED_DECAY_MS = 30 * 60 * 1000; // 30 minutes (for passive 404s)
+export const PASSIVE_STRUCTURAL_PRUNE_DECAY_MS = 2 * 60 * 60 * 1000; // 2 hours (for silent_swap / paid_flip / 410)
 
 const KNOWN_UPSTREAM_PROVIDERS = new Set<string>(UPSTREAM_PROVIDER_IDS);
 
@@ -35,6 +44,50 @@ const IMMEDIATE_PRUNE_ERROR_CODES = new Set<string>([
   'provider_offline',
   'silent_swap',
 ]);
+
+/**
+ * Only truly global, account-independent structural failures may globally prune a
+ * personal BYOK/OAuth route from passive Gateway telemetry.
+ * Per-user rate limits (429), personal account balances (402), and transient spikes (503/timeout)
+ * are isolated per-key via Durable Object cooldowns and MUST NEVER poison other users globally.
+ */
+const PASSIVE_BYOK_IMMEDIATE_PRUNE_CODES = new Set<string>([
+  'silent_swap',
+  'paid_flip',
+  'upstream_410',
+  'provider_offline',
+]);
+
+const PASSIVE_BYOK_THRESHOLD_PRUNE_CODES = new Set<string>(['upstream_404']);
+
+function extractProviderFromRouteKey(routeKey: string): UpstreamProviderId | null {
+  const idx = routeKey.indexOf(':');
+  if (idx <= 0) return null;
+  const raw = routeKey.slice(0, idx);
+  return KNOWN_UPSTREAM_PROVIDERS.has(raw) ? (raw as UpstreamProviderId) : null;
+}
+
+export function isPassiveByokPruneEligible(
+  errorCode: string | undefined,
+  consecutiveFailures: number,
+): boolean {
+  if (!errorCode) return false;
+  if (PASSIVE_BYOK_IMMEDIATE_PRUNE_CODES.has(errorCode)) return true;
+  if (
+    PASSIVE_BYOK_THRESHOLD_PRUNE_CODES.has(errorCode) &&
+    consecutiveFailures >= PASSIVE_FAILURE_PRUNE_THRESHOLD
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function getPassivePruneDecayMs(errorCode: string | undefined): number {
+  if (errorCode && PASSIVE_BYOK_IMMEDIATE_PRUNE_CODES.has(errorCode)) {
+    return PASSIVE_STRUCTURAL_PRUNE_DECAY_MS;
+  }
+  return PASSIVE_PRUNED_DECAY_MS;
+}
 
 export interface RouteProbeOutcome {
   readonly modelId: string;
@@ -307,19 +360,82 @@ export function reconcileModelHealthSnapshot(
 ): ReconcileHealthSnapshotResult {
   const models = options.models ?? ALL_MODELS;
   const previousModels = options.previous?.models ?? {};
+  const nowMs = Date.parse(options.nowIso);
 
-  // Clone mutable per-model route maps from previous snapshot
+  // Clone mutable per-model route maps from previous snapshot and auto-heal stale/account-scoped
+  // passive BYOK/OAuth entries so no BYOK/OAuth route can ever become permanently locked out.
   const routesByModel = new Map<string, Map<string, RouteHealthEntry>>();
+  let newlyPrunedRoutes = 0;
+  let changed = false;
+
   for (const [modelId, modelEntry] of Object.entries(previousModels)) {
     const rMap = new Map<string, RouteHealthEntry>();
     for (const [rk, rEntry] of Object.entries(modelEntry.routes)) {
+      if (rEntry.checkSource === 'passive-gateway' && rEntry.state !== 'healthy') {
+        const provider = extractProviderFromRouteKey(rk);
+        const isSharedZeroSignup = provider !== null && ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(provider);
+        const lastMs = Date.parse(rEntry.lastCheckedAt);
+        const ageMs =
+          Number.isFinite(nowMs) && Number.isFinite(lastMs) ? Math.max(0, nowMs - lastMs) : 0;
+
+        if (!isSharedZeroSignup) {
+          if (rEntry.state === 'pruned') {
+            if (!isPassiveByokPruneEligible(rEntry.lastErrorCode, rEntry.consecutiveFailures)) {
+              // Legacy/account-scoped 429/402/503 passive prune on BYOK/OAuth: self-heal immediately!
+              rMap.set(
+                rk,
+                RouteHealthEntrySchema.parse({
+                  routeKey: rEntry.routeKey,
+                  state: 'healthy',
+                  consecutivePasses: 1,
+                  consecutiveFailures: 0,
+                  lastCheckedAt: rEntry.lastCheckedAt,
+                  checkSource: 'passive-gateway',
+                }),
+              );
+              changed = true;
+              continue;
+            }
+            if (ageMs >= getPassivePruneDecayMs(rEntry.lastErrorCode)) {
+              // Half-open circuit breaker: allow trial traffic after structural prune decay window.
+              rMap.set(
+                rk,
+                RouteHealthEntrySchema.parse({
+                  routeKey: rEntry.routeKey,
+                  state: 'degraded',
+                  consecutivePasses: 0,
+                  consecutiveFailures: 1,
+                  lastCheckedAt: options.nowIso,
+                  ...(rEntry.lastErrorCode ? { lastErrorCode: rEntry.lastErrorCode } : {}),
+                  ...(rEntry.lastErrorMessage ? { lastErrorMessage: rEntry.lastErrorMessage } : {}),
+                  checkSource: 'passive-gateway',
+                }),
+              );
+              changed = true;
+              continue;
+            }
+          } else if (rEntry.state === 'degraded' && ageMs >= PASSIVE_DEGRADED_DECAY_MS) {
+            rMap.set(
+              rk,
+              RouteHealthEntrySchema.parse({
+                routeKey: rEntry.routeKey,
+                state: 'healthy',
+                consecutivePasses: 1,
+                consecutiveFailures: 0,
+                lastCheckedAt: rEntry.lastCheckedAt,
+                checkSource: 'passive-gateway',
+              }),
+            );
+            changed = true;
+            continue;
+          }
+        }
+      }
       rMap.set(rk, rEntry);
     }
     routesByModel.set(modelId, rMap);
   }
 
-  let newlyPrunedRoutes = 0;
-  let changed = false;
   const activelyProbedKeys = new Set<string>();
 
   // 1. Apply active E2E probe outcomes
@@ -350,63 +466,126 @@ export function reconcileModelHealthSnapshot(
       routesByModel.set(obs.modelId, rMap);
     }
     const prevRoute = rMap.get(obs.routeKey);
+    const obsMs = Date.parse(obs.lastObservedAt);
     if (prevRoute) {
       const prevMs = Date.parse(prevRoute.lastCheckedAt);
-      const obsMs = Date.parse(obs.lastObservedAt);
       if (Number.isFinite(prevMs) && Number.isFinite(obsMs) && obsMs <= prevMs) {
         continue;
       }
     }
 
+    const isSharedZeroSignup = ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(obs.provider);
+    const obsAgeMs =
+      Number.isFinite(nowMs) && Number.isFinite(obsMs) ? Math.max(0, nowMs - obsMs) : 0;
+
     const noRecentSuccessSinceFailures =
       obs.hasExplicitConsecutive ? obs.consecutiveFailures > 0 : obs.successes24h === 0;
-    const isImmediatePassiveError =
-      noRecentSuccessSinceFailures &&
-      (isImmediatePruneErrorCode(obs.lastErrorCode) ||
-        obs.balance402Count24h > 0 ||
-        obs.silentSwapCount24h > 0);
 
-    if (
-      noRecentSuccessSinceFailures &&
-      (obs.consecutiveFailures >= PASSIVE_FAILURE_PRUNE_THRESHOLD || isImmediatePassiveError)
-    ) {
-      const nextRoute = transitionRouteHealth(prevRoute, {
-        modelId: obs.modelId,
-        routeKey: obs.routeKey,
-        passed: false,
-        checkedAt: obs.lastObservedAt,
-        checkSource: 'passive-gateway',
-        errorCode: obs.lastErrorCode ?? 'passive_failure',
-        errorMessage: obs.lastErrorMessage,
-        immediatePrune: true,
-      });
-      const adjustedRoute: RouteHealthEntry =
-        nextRoute.consecutiveFailures < obs.consecutiveFailures
-          ? RouteHealthEntrySchema.parse({
-              ...nextRoute,
-              consecutiveFailures: obs.consecutiveFailures,
-            })
-          : nextRoute;
-      if (prevRoute?.state !== 'pruned' && adjustedRoute.state === 'pruned') {
-        newlyPrunedRoutes++;
+    if (noRecentSuccessSinceFailures && obs.consecutiveFailures > 0) {
+      if (!isSharedZeroSignup) {
+        // Personal BYOK / OAuth route: ONLY truly global structural errors may prune globally.
+        // Account-scoped/transient 429, 402, 503, 5xx, timeout are strictly capped at `degraded`
+        // (and expire after PASSIVE_DEGRADED_DECAY_MS) so one user never poisons other users!
+        const effectiveErrorCode =
+          obs.silentSwapCount24h > 0 ? 'silent_swap' : obs.lastErrorCode;
+        const canGloballyPruneByok = isPassiveByokPruneEligible(
+          effectiveErrorCode,
+          obs.consecutiveFailures,
+        );
+        if (canGloballyPruneByok) {
+          if (obsAgeMs >= getPassivePruneDecayMs(effectiveErrorCode)) {
+            continue;
+          }
+          const nextRoute = transitionRouteHealth(prevRoute, {
+            modelId: obs.modelId,
+            routeKey: obs.routeKey,
+            passed: false,
+            checkedAt: obs.lastObservedAt,
+            checkSource: 'passive-gateway',
+            errorCode: effectiveErrorCode ?? 'passive_failure',
+            errorMessage: obs.lastErrorMessage,
+            immediatePrune: true,
+          });
+          const adjustedRoute: RouteHealthEntry =
+            nextRoute.consecutiveFailures < obs.consecutiveFailures
+              ? RouteHealthEntrySchema.parse({
+                  ...nextRoute,
+                  consecutiveFailures: obs.consecutiveFailures,
+                })
+              : nextRoute;
+          if (prevRoute?.state !== 'pruned' && adjustedRoute.state === 'pruned') {
+            newlyPrunedRoutes++;
+          }
+          rMap.set(obs.routeKey, adjustedRoute);
+          changed = true;
+        } else {
+          // Account-scoped / transient BYOK failure -> cap at `degraded`, never `pruned`!
+          if (obsAgeMs >= PASSIVE_DEGRADED_DECAY_MS) {
+            continue;
+          }
+          const degradedEntry = RouteHealthEntrySchema.parse({
+            routeKey: obs.routeKey,
+            state: 'degraded',
+            consecutivePasses: 0,
+            consecutiveFailures: obs.consecutiveFailures,
+            lastCheckedAt: obs.lastObservedAt,
+            lastErrorCode: obs.lastErrorCode?.trim() || 'passive_failure',
+            ...(obs.lastErrorMessage?.trim()
+              ? { lastErrorMessage: obs.lastErrorMessage.trim().slice(0, 240) }
+              : {}),
+            checkSource: 'passive-gateway',
+          });
+          rMap.set(obs.routeKey, degradedEntry);
+          changed = true;
+        }
+        continue;
       }
-      rMap.set(obs.routeKey, adjustedRoute);
-      changed = true;
-    } else if (noRecentSuccessSinceFailures && obs.consecutiveFailures > 0) {
-      const nextRoute = transitionRouteHealth(prevRoute, {
-        modelId: obs.modelId,
-        routeKey: obs.routeKey,
-        passed: false,
-        checkedAt: obs.lastObservedAt,
-        checkSource: 'passive-gateway',
-        errorCode: obs.lastErrorCode ?? 'passive_failure',
-        errorMessage: obs.lastErrorMessage,
-      });
-      if (prevRoute?.state !== 'pruned' && nextRoute.state === 'pruned') {
-        newlyPrunedRoutes++;
+
+      // Shared zero-signup cloud pool: keep full passive pruning (actively re-probed every 15m).
+      const isImmediatePassiveError =
+        isImmediatePruneErrorCode(obs.lastErrorCode) ||
+        obs.balance402Count24h > 0 ||
+        obs.silentSwapCount24h > 0;
+
+      if (obs.consecutiveFailures >= PASSIVE_FAILURE_PRUNE_THRESHOLD || isImmediatePassiveError) {
+        const nextRoute = transitionRouteHealth(prevRoute, {
+          modelId: obs.modelId,
+          routeKey: obs.routeKey,
+          passed: false,
+          checkedAt: obs.lastObservedAt,
+          checkSource: 'passive-gateway',
+          errorCode: obs.lastErrorCode ?? 'passive_failure',
+          errorMessage: obs.lastErrorMessage,
+          immediatePrune: true,
+        });
+        const adjustedRoute: RouteHealthEntry =
+          nextRoute.consecutiveFailures < obs.consecutiveFailures
+            ? RouteHealthEntrySchema.parse({
+                ...nextRoute,
+                consecutiveFailures: obs.consecutiveFailures,
+              })
+            : nextRoute;
+        if (prevRoute?.state !== 'pruned' && adjustedRoute.state === 'pruned') {
+          newlyPrunedRoutes++;
+        }
+        rMap.set(obs.routeKey, adjustedRoute);
+        changed = true;
+      } else {
+        const nextRoute = transitionRouteHealth(prevRoute, {
+          modelId: obs.modelId,
+          routeKey: obs.routeKey,
+          passed: false,
+          checkedAt: obs.lastObservedAt,
+          checkSource: 'passive-gateway',
+          errorCode: obs.lastErrorCode ?? 'passive_failure',
+          errorMessage: obs.lastErrorMessage,
+        });
+        if (prevRoute?.state !== 'pruned' && nextRoute.state === 'pruned') {
+          newlyPrunedRoutes++;
+        }
+        rMap.set(obs.routeKey, nextRoute);
+        changed = true;
       }
-      rMap.set(obs.routeKey, nextRoute);
-      changed = true;
     } else if (
       obs.successes24h > 0 &&
       obs.consecutiveFailures === 0 &&

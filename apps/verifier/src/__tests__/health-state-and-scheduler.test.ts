@@ -346,8 +346,11 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
       }),
     );
 
-    // Seed passive Gateway failure telemetry: minimax/minimax-m3 failing on BOTH routes (0 successes, >= 3 failures),
-    // while z-ai/glm-5.3:free fails only on openrouter (runcrate/waterfall/llmtr remain untouched/healthy)!
+    // Seed passive Gateway failure telemetry:
+    // - minimax/minimax-m3 failing with GLOBAL structural errors (upstream_410 + silent_swap) on BOTH routes -> pruned!
+    // - z-ai/glm-5.3:free failing with paid_flip only on openrouter -> only openrouter pruned, 3 healthy routes remain!
+    // - deepseek/deepseek-v4.1-flash-1214 failing on orcarouter with account-scoped 429 -> capped at `degraded`, NEVER globally pruned!
+    // - google/gemini-helium failing on google-ai-studio with transient 503 -> capped at `degraded`, NEVER globally pruned!
     await kv.put(
       KV_OBSERVATORY_TELEMETRY_KEY,
       JSON.stringify({
@@ -359,9 +362,12 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
           'minimax/minimax-m3::modelscope': {
             calls24h: 4,
             successes24h: 0,
-            rateLimit429Count24h: 4,
+            rateLimit429Count24h: 0,
             balance402Count24h: 0,
             error5xxCount24h: 0,
+            consecutiveFailures: 4,
+            lastErrorCode: 'upstream_410',
+            lastErrorMessage: 'Model permanently retired upstream',
             lastObservedAt: new Date(baseMs - 60_000).toISOString(),
           },
           'minimax/minimax-m3::runcrate': {
@@ -369,15 +375,45 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
             successes24h: 0,
             rateLimit429Count24h: 0,
             balance402Count24h: 0,
-            error5xxCount24h: 3,
+            error5xxCount24h: 0,
+            silentSwapCount24h: 3,
+            consecutiveFailures: 3,
+            lastErrorCode: 'silent_swap',
+            lastErrorMessage: 'Silent upstream model swap detected',
             lastObservedAt: new Date(baseMs - 60_000).toISOString(),
           },
           'z-ai/glm-5.3:free::openrouter': {
             calls24h: 5,
             successes24h: 0,
-            rateLimit429Count24h: 5,
+            rateLimit429Count24h: 0,
             balance402Count24h: 0,
             error5xxCount24h: 0,
+            consecutiveFailures: 5,
+            lastErrorCode: 'paid_flip',
+            lastErrorMessage: 'Model flipped to paid-only tier',
+            lastObservedAt: new Date(baseMs - 60_000).toISOString(),
+          },
+          'deepseek/deepseek-v4.1-flash-1214::orcarouter': {
+            calls24h: 17,
+            successes24h: 0,
+            rateLimit429Count24h: 17,
+            balance402Count24h: 0,
+            error5xxCount24h: 0,
+            consecutiveFailures: 17,
+            lastErrorCode: 'upstream_429',
+            lastErrorMessage:
+              'Free models are not available to this account yet. Link an older GitHub account.',
+            lastObservedAt: new Date(baseMs - 60_000).toISOString(),
+          },
+          'google/gemini-helium::google-ai-studio': {
+            calls24h: 2,
+            successes24h: 0,
+            rateLimit429Count24h: 0,
+            balance402Count24h: 0,
+            error5xxCount24h: 2,
+            consecutiveFailures: 2,
+            lastErrorCode: 'upstream_503',
+            lastErrorMessage: 'This model is currently experiencing high demand.',
             lastObservedAt: new Date(baseMs - 60_000).toISOString(),
           },
         },
@@ -387,7 +423,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     const passiveObs = parsePassiveTelemetryObservations(
       await kv.get(KV_OBSERVATORY_TELEMETRY_KEY),
     );
-    expect(passiveObs).toHaveLength(3);
+    expect(passiveObs).toHaveLength(5);
 
     const env: VerifierEnv = {
       ENVIRONMENT: 'test',
@@ -445,12 +481,24 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     expect(health1!.models['minimax/minimax-m3']?.state).toBe('pruned');
     expect(health1!.models['minimax/minimax-m3']?.healthyRoutes).toBe(0);
 
-    // z-ai/glm-5.3:free had only openrouter pruned via passive telemetry -> 3 healthy routes remain!
+    // z-ai/glm-5.3:free had only openrouter pruned via passive paid_flip -> 3 healthy routes remain!
     expect(health1!.models['z-ai/glm-5.3:free']?.state).toBe('healthy');
     expect(health1!.models['z-ai/glm-5.3:free']?.healthyRoutes).toBe(3);
     expect(
       health1!.models['z-ai/glm-5.3:free']?.routes['openrouter:z-ai/glm-5.3:free']?.state,
     ).toBe('pruned');
+
+    // Account-scoped 429 on OrcaRouter and transient 503 on Google AI Studio MUST NEVER globally prune!
+    expect(
+      health1!.models['deepseek/deepseek-v4.1-flash-1214']?.routes[
+        'orcarouter:deepseek/deepseek-v4.1-flash-1214-free'
+      ]?.state,
+    ).toBe('degraded');
+    expect(health1!.models['google/gemini-helium']?.state).toBe('degraded');
+    expect(health1!.models['google/gemini-helium']?.healthyRoutes).toBe(1);
+    expect(
+      health1!.models['google/gemini-helium']?.routes['google-ai-studio:gemini-helium']?.state,
+    ).toBe('degraded');
 
     // models:status:latest reflects pruned minimax/minimax-m3 as offline while keeping z-ai/glm-5.3:free live!
     const statusMap1 = JSON.parse((await kv.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
@@ -545,7 +593,10 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     expect(smallBatch).toHaveLength(8);
     expect(smallBatch.filter((t) => t.route.provider === 'aihorde').length).toBeLessThanOrEqual(1);
 
-    // M2 Gateway telemetry contract: explicit consecutiveFailures >= 3 (or silent_swap) prunes even when earlier 24h successes > 0
+    // M2 Gateway telemetry contract:
+    // 1) Global structural errors (`upstream_404` >= 3, `silent_swap`, `paid_flip`, `upstream_410`) prune BYOK/OAuth routes even when earlier 24h successes > 0
+    // 2) Account-scoped 429/402/503 on personal BYOK/OAuth routes stay strictly `degraded` (never poisoning other users),
+    //    while shared zero-signup pools (`blockrun`) DO immediately prune on 402/503!
     const laterObsTime = new Date(baseMs + 120 * 60_000).toISOString();
     await kv.put(
       KV_OBSERVATORY_TELEMETRY_KEY,
@@ -558,13 +609,13 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
           'minimax/minimax-m3::modelscope': {
             calls24h: 13,
             successes24h: 10,
-            rateLimit429Count24h: 3,
+            rateLimit429Count24h: 0,
             balance402Count24h: 0,
             error5xxCount24h: 0,
             silentSwapCount24h: 0,
             consecutiveFailures: 3,
-            lastErrorCode: 'upstream_429',
-            lastErrorMessage: 'ModelScope rate limit exhausted',
+            lastErrorCode: 'upstream_404',
+            lastErrorMessage: 'ModelScope model endpoint not found',
             lastObservedAt: laterObsTime,
           },
         },
@@ -579,12 +630,12 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     const healthAfterM2Contract = parseModelsHealthSnapshot(await kv.get(KV_MODELS_HEALTH_KEY));
     const msRoute = healthAfterM2Contract!.models['minimax/minimax-m3']?.routes['modelscope:MiniMax/MiniMax-M3'];
     expect(msRoute?.state).toBe('pruned');
-    expect(msRoute?.lastErrorCode).toBe('upstream_429');
-    expect(msRoute?.lastErrorMessage).toBe('ModelScope rate limit exhausted');
+    expect(msRoute?.lastErrorCode).toBe('upstream_404');
+    expect(msRoute?.lastErrorMessage).toBe('ModelScope model endpoint not found');
 
-    // Regression: real Gateway 402 error codes (`upstream_402_balance_exhausted`, `upstream_payment_required`, `upstream_200_error_402`)
-    // immediately prune on 1st passive failure (consecutiveFailures: 1, even when earlier 24h successes > 0),
-    // while routes with historical balance402Count24h > 0 but consecutiveFailures === 0 are NOT falsely pruned.
+    // Regression: passive personal BYOK/OAuth 402s stay strictly `degraded` (account-scoped — never poison other users),
+    // while shared zero-signup pools (`blockrun`) DO immediately prune on 402, AND routes with historical
+    // balance402Count24h > 0 but consecutiveFailures === 0 stay untouched/healthy.
     const t402 = new Date(baseMs + 135 * 60_000).toISOString();
     await kv.put(
       KV_OBSERVATORY_TELEMETRY_KEY,
@@ -627,7 +678,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
             silentSwapCount24h: 0,
             consecutiveFailures: 1,
             lastErrorCode: 'upstream_payment_required',
-            lastErrorMessage: 'Payment required on media/chat route',
+            lastErrorMessage: 'Payment required on user account',
             lastObservedAt: t402,
           },
           'z-ai/glm-5.3:free::runcrate': {
@@ -640,6 +691,18 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
             consecutiveFailures: 0,
             lastObservedAt: t402,
           },
+          'nvidia/nemotron-3.5-lightning:free::blockrun': {
+            calls24h: 3,
+            successes24h: 2,
+            rateLimit429Count24h: 0,
+            balance402Count24h: 1,
+            error5xxCount24h: 0,
+            silentSwapCount24h: 0,
+            consecutiveFailures: 1,
+            lastErrorCode: 'upstream_402_balance_exhausted',
+            lastErrorMessage: 'Shared zero-signup pool requires payment',
+            lastObservedAt: t402,
+          },
         },
       }),
     );
@@ -649,12 +712,77 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
       fetchFn: mockFetch,
       nowMs: baseMs + 135 * 60_000,
       aiHordePollDelayMs: 0,
+      targetsOverride: [],
     });
     const health402 = parseModelsHealthSnapshot(await kv.get(KV_MODELS_HEALTH_KEY));
-    expect(health402!.models['z-ai/glm-5.3:free']?.routes['waterfall:glm-5.3-free']?.state).toBe('pruned');
-    expect(health402!.models['z-ai/glm-5.3:free']?.routes['llmtr:evren/glm-5.3-fp8']?.state).toBe('pruned');
-    expect(health402!.models['qwen/qwen3.7-flash:free']?.state).toBe('pruned');
-    expect(health402!.models['qwen/qwen3.7-flash:free']?.routes['bazaarlink:qwen/qwen3.7-flash:free']?.state).toBe('pruned');
+    expect(health402!.models['z-ai/glm-5.3:free']?.routes['waterfall:glm-5.3-free']?.state).toBe('degraded');
+    expect(health402!.models['z-ai/glm-5.3:free']?.routes['llmtr:evren/glm-5.3-fp8']?.state).toBe('degraded');
+    expect(health402!.models['qwen/qwen3.7-flash:free']?.state).toBe('degraded');
+    expect(health402!.models['qwen/qwen3.7-flash:free']?.routes['bazaarlink:qwen/qwen3.7-flash:free']?.state).toBe('degraded');
     expect(health402!.models['z-ai/glm-5.3:free']?.routes['runcrate:zai-org/GLM-5.3']?.state).not.toBe('pruned');
+    expect(
+      health402!.models['nvidia/nemotron-3.5-lightning:free']?.routes['blockrun:nvidia/nemotron-3.5-lightning']?.state,
+    ).toBe('pruned');
+
+    // Half-open auto-recovery regression:
+    // After 35 minutes without fresh errors, degraded BYOK routes auto-recover to `healthy`,
+    // and previously pruned passive `upstream_404` routes half-open recover to `degraded`!
+    await runZeroSignupHealthSweep({
+      env,
+      fetchFn: mockFetch,
+      nowMs: baseMs + 170 * 60_000,
+      aiHordePollDelayMs: 0,
+      targetsOverride: [],
+    });
+    const healthDecayed = parseModelsHealthSnapshot(await kv.get(KV_MODELS_HEALTH_KEY));
+    expect(healthDecayed!.models['z-ai/glm-5.3:free']?.routes['waterfall:glm-5.3-free']?.state).toBe('healthy');
+    expect(healthDecayed!.models['qwen/qwen3.7-flash:free']?.routes['bazaarlink:qwen/qwen3.7-flash:free']?.state).toBe('healthy');
+    expect(healthDecayed!.models['minimax/minimax-m3']?.routes['modelscope:MiniMax/MiniMax-M3']?.state).toBe('degraded');
+    expect(healthDecayed!.models['google/gemini-helium']?.routes['google-ai-studio:gemini-helium']?.state).toBe('healthy');
+
+    // Self-heal legacy poisoned KV snapshot: an existing passive BYOK `upstream_429` prune
+    // is immediately healed back to `healthy` on the very next reconcile tick!
+    const poisonedSnapshot = parseModelsHealthSnapshot(await kv.get(KV_MODELS_HEALTH_KEY))!;
+    const poisonedWithOrca = {
+      ...poisonedSnapshot,
+      models: {
+        ...poisonedSnapshot.models,
+        'deepseek/deepseek-v4.1-flash-1214': {
+          modelId: 'deepseek/deepseek-v4.1-flash-1214',
+          state: 'healthy',
+          healthyRoutes: 8,
+          totalRoutes: 9,
+          consecutivePasses: 1,
+          consecutiveFailures: 0,
+          lastCheckedAt: t402,
+          routes: {
+            'orcarouter:deepseek/deepseek-v4.1-flash-1214-free': {
+              routeKey: 'orcarouter:deepseek/deepseek-v4.1-flash-1214-free',
+              state: 'pruned',
+              consecutivePasses: 0,
+              consecutiveFailures: 17,
+              lastCheckedAt: t402,
+              lastErrorCode: 'upstream_429',
+              lastErrorMessage: 'Free models are not available to this account yet.',
+              checkSource: 'passive-gateway',
+            },
+          },
+        },
+      },
+    };
+    await kv.put(KV_MODELS_HEALTH_KEY, JSON.stringify(poisonedWithOrca));
+    await runZeroSignupHealthSweep({
+      env,
+      fetchFn: mockFetch,
+      nowMs: baseMs + 175 * 60_000,
+      aiHordePollDelayMs: 0,
+      targetsOverride: [],
+    });
+    const healed = parseModelsHealthSnapshot(await kv.get(KV_MODELS_HEALTH_KEY));
+    expect(
+      healed!.models['deepseek/deepseek-v4.1-flash-1214']?.routes[
+        'orcarouter:deepseek/deepseek-v4.1-flash-1214-free'
+      ]?.state,
+    ).toBe('healthy');
   });
 });

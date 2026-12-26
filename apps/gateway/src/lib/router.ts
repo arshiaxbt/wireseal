@@ -148,14 +148,16 @@ function buildCredentialRequiredError(options: {
 }): RouteResolutionError {
   const required = [...new Set(options.requiredProviders)];
   const connected = [...new Set(options.connectedProviders)];
-  const supportsOAuth = required.some((p) => PROVIDER_METADATA[p].oauthSupported);
+  const unconnectedRequired = required.filter((p) => !connected.includes(p));
+  const displayRequired = unconnectedRequired.length > 0 ? unconnectedRequired : required;
+  const supportsOAuth = displayRequired.some((p) => PROVIDER_METADATA[p].oauthSupported);
   const hasOpenRouter = required.includes('openrouter');
   const openRouterConnected = connected.includes('openrouter');
-  const nonOpenRouter = required.filter((p) => p !== 'openrouter');
+  const nonOpenRouter = displayRequired.filter((p) => p !== 'openrouter');
   const providerListText =
-    required.length > 0
-      ? required.slice(0, 5).map(formatProviderCredentialLabel).join(', ') +
-        (required.length > 5 ? `, +${required.length - 5} more` : '')
+    displayRequired.length > 0
+      ? displayRequired.slice(0, 5).map(formatProviderCredentialLabel).join(', ') +
+        (displayRequired.length > 5 ? `, +${displayRequired.length - 5} more` : '')
       : 'a supported free provider';
   const nonOpenRouterText =
     nonOpenRouter.length > 0
@@ -1197,6 +1199,7 @@ function expandCandidatesForModel(options: {
   readonly skippedQuarantined: boolean;
   readonly skippedZdr: boolean;
   readonly skippedOffline: boolean;
+  readonly skippedOfflineConnectedProviders: readonly UpstreamProviderId[];
   readonly skippedPruned: boolean;
   readonly prunedReason?: string;
   readonly skippedCooldown: boolean;
@@ -1231,6 +1234,7 @@ function expandCandidatesForModel(options: {
   let skippedQuarantined = false;
   let skippedZdr = false;
   let skippedOffline = false;
+  const skippedOfflineConnectedProviders: UpstreamProviderId[] = [];
   let skippedPruned = false;
   let prunedReason: string | undefined = healthEntry?.prunedReason;
   let skippedCooldown = false;
@@ -1250,6 +1254,13 @@ function expandCandidatesForModel(options: {
       skippedQuarantined: false,
       skippedZdr: false,
       skippedOffline: true,
+      skippedOfflineConnectedProviders: model.routes
+        .map((r) => r.provider)
+        .filter(
+          (p, idx, arr) =>
+            arr.indexOf(p) === idx &&
+            (userCreds.get(p) ?? []).some((cred) => cred.quotaSource !== 'zero-signup-cloud'),
+        ),
       skippedPruned: true,
       ...(prunedReason ? { prunedReason } : {}),
       skippedCooldown: false,
@@ -1267,6 +1278,13 @@ function expandCandidatesForModel(options: {
       skippedQuarantined: false,
       skippedZdr: false,
       skippedOffline: true,
+      skippedOfflineConnectedProviders: model.routes
+        .map((r) => r.provider)
+        .filter(
+          (p, idx, arr) =>
+            arr.indexOf(p) === idx &&
+            (userCreds.get(p) ?? []).some((cred) => cred.quotaSource !== 'zero-signup-cloud'),
+        ),
       skippedPruned: false,
       skippedCooldown: false,
       skippedProviderFilter: false,
@@ -1363,10 +1381,23 @@ function expandCandidatesForModel(options: {
       continue;
     }
 
+    const hasConnectedCredForRoute = (userCreds.get(route.provider) ?? []).some(
+      (cred) => cred.quotaSource !== 'zero-signup-cloud',
+    );
+    const recordOfflineConnected = () => {
+      if (
+        hasConnectedCredForRoute &&
+        !skippedOfflineConnectedProviders.includes(route.provider)
+      ) {
+        skippedOfflineConnectedProviders.push(route.provider);
+      }
+    };
+
     const routeHealth = healthEntry?.routes[`${route.provider}:${route.upstreamModelId}`];
     if (routeHealth?.state === 'pruned') {
       skippedOffline = true;
       skippedPruned = true;
+      recordOfflineConnected();
       if (!prunedReason && routeHealth.lastErrorMessage) {
         prunedReason = routeHealth.lastErrorMessage;
       }
@@ -1376,11 +1407,13 @@ function expandCandidatesForModel(options: {
     const activeOutage = providerOutages?.get(route.provider);
     if (activeOutage && activeOutage.expiresAtMs > nowMs) {
       skippedOffline = true;
+      recordOfflineConnected();
       continue;
     }
 
     if (cachedCatalog && !isRouteLiveAvailable(route, cachedCatalog, providerOutages, nowMs)) {
       skippedOffline = true;
+      recordOfflineConnected();
       continue;
     }
 
@@ -1434,6 +1467,7 @@ function expandCandidatesForModel(options: {
     skippedQuarantined,
     skippedZdr,
     skippedOffline,
+    skippedOfflineConnectedProviders,
     skippedPruned,
     ...(prunedReason ? { prunedReason } : {}),
     skippedCooldown,
@@ -2717,12 +2751,22 @@ export async function planRouteExecution(options: {
       primaryHealth !== undefined &&
       (primaryHealth.state === 'pruned' ||
         (primaryHealth.totalRoutes > 0 && primaryHealth.healthyRoutes === 0));
-    if (primary.skippedOffline && (!primary.missingCredential || modelFullyPruned)) {
+    const hasConnectedOfflineRoute = primary.skippedOfflineConnectedProviders.length > 0;
+    if (
+      primary.skippedOffline &&
+      (!primary.missingCredential || modelFullyPruned || hasConnectedOfflineRoute)
+    ) {
       const reasonSuffix = primary.prunedReason ? ` (${primary.prunedReason})` : '';
+      const scopeSuffix =
+        hasConnectedOfflineRoute && !modelFullyPruned
+          ? ` on your connected provider(s) (${primary.skippedOfflineConnectedProviders
+              .map((p) => PROVIDER_METADATA[p]?.name ?? p)
+              .join(', ')})`
+          : ' at upstream providers';
       throw new RouteResolutionError({
         status: 503,
         code: 'model_offline',
-        message: `Model "${targetModel.id}" is currently offline at upstream providers${reasonSuffix}.`,
+        message: `Model "${targetModel.id}" is currently offline${scopeSuffix}${reasonSuffix}.`,
         retryAfterSeconds: 60,
         wireseal: {
           code: 'model_offline',

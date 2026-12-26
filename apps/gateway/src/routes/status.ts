@@ -24,6 +24,7 @@ import {
 import {
   authenticateRequest,
   hasInferenceScope,
+  invalidateEncryptedCredsIsolateCache,
   loadUserPoolPreferences,
   saveUserPoolPreferences,
   verifyInternalSecretHeader,
@@ -889,6 +890,10 @@ export const statusRoute = new Hono<AppEnv>()
       }
       targetUserId = auth.principal.userId;
     }
+
+    // Immediately evict this isolate's RAM credential cache so freshly connected OAuth/BYOK keys
+    // become routable on the very next request without waiting for isolate TTL expiry.
+    invalidateEncryptedCredsIsolateCache(targetUserId);
 
     const result = await clearProviderCooldown(c.env, {
       userId: targetUserId,

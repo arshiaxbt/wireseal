@@ -1054,4 +1054,183 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
     expect(cooldown429Res.headers.get('ratelimit-limit')).toBe('25');
     expect(cooldown429Res.headers.get('ratelimit-remaining')).toBe('0');
   });
+
+  it('reports 503 model_offline (never misleading 401) when a user personal connected provider is pruned, and evicts isolate credential RAM cache on /v1/account/cooldowns/clear', async () => {
+    const signing = await createTestSigningEnv();
+    const kv = new MockKVNamespace();
+    const userId = 'user_orca_regression';
+    const rawKey = ['wsl_live', 'orca_regression_1234567890'].join('_');
+    const masterKey = Buffer.alloc(32, 0x4b).toString('base64');
+    await seedApiKeyInKv(kv, rawKey, { userId, id: 'key_orca_reg' });
+
+    const encOrca = await encryptSecret(
+      ['sk', 'orca', 'fixture-token'].join('-'),
+      masterKey,
+      `${userId}:orcarouter`,
+    );
+    const encOr = await encryptSecret(
+      ['sk', 'or', 'v1', 'fixture-token'].join('-'),
+      masterKey,
+      `${userId}:openrouter`,
+    );
+
+    // 1. Seed initial KV with ONLY openrouter (warming isolate RAM cache)
+    kv.seed(`${KV_ENCRYPTED_CREDS_PREFIX}${userId}`, {
+      version: 1,
+      rows: [
+        {
+          provider: 'openrouter',
+          keyLabel: 'primary',
+          credentialType: 'oauth-openrouter',
+          ciphertext: encOr.ciphertext,
+          iv: encOr.iv,
+          authTag: encOr.authTag,
+          expiresAt: null,
+          createdAtMs: Date.now() - 10_000,
+        },
+      ],
+    });
+
+    const app = createGatewayApp({
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            id: 'cmpl_orca_ok',
+            model: 'deepseek/deepseek-v4.1-flash-1214-free',
+            choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+    });
+
+    const env = createBaseTestEnv({
+      WIRESEAL_ED25519_PRIVATE_KEY: signing.privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: signing.keyId,
+      GATEWAY_KV: kv,
+      WIRESEAL_BYOK_MASTER_KEY: masterKey,
+      INTERNAL_VERIFIER_SECRET: 'internal-secret-orca-test',
+    });
+
+    // Warm isolate cache before OrcaRouter is connected -> 401 user_credential_required
+    const beforeConnectRes = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'deepseek/deepseek-v4.1-flash-1214',
+          messages: [{ role: 'user', content: 'hi' }],
+        }),
+      },
+      env,
+    );
+    expect(beforeConnectRes.status).toBe(401);
+
+    // 2. Simulate user connecting OrcaRouter in /keys: KV now has openrouter + orcarouter,
+    //    and web calls POST /v1/account/cooldowns/clear -> must evict isolate RAM cache immediately!
+    kv.seed(`${KV_ENCRYPTED_CREDS_PREFIX}${userId}`, {
+      version: 1,
+      rows: [
+        {
+          provider: 'openrouter',
+          keyLabel: 'primary',
+          credentialType: 'oauth-openrouter',
+          ciphertext: encOr.ciphertext,
+          iv: encOr.iv,
+          authTag: encOr.authTag,
+          expiresAt: null,
+          createdAtMs: Date.now() - 10_000,
+        },
+        {
+          provider: 'orcarouter',
+          keyLabel: 'primary',
+          credentialType: 'oauth-orcarouter',
+          ciphertext: encOrca.ciphertext,
+          iv: encOrca.iv,
+          authTag: encOrca.authTag,
+          expiresAt: null,
+          createdAtMs: Date.now(),
+        },
+      ],
+    });
+    const clearRes = await app.request(
+      'http://api.wireseal.dev/v1/account/cooldowns/clear',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Wireseal-Internal-Secret': 'internal-secret-orca-test',
+        },
+        body: JSON.stringify({ userId, provider: 'orcarouter', keyLabel: 'primary' }),
+      },
+      env,
+    );
+    expect(clearRes.status).toBe(200);
+
+    // Next request MUST immediately see OrcaRouter and succeed with 200 (zero stale isolate wait!)
+    const afterConnectRes = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'deepseek/deepseek-v4.1-flash-1214',
+          messages: [{ role: 'user', content: 'hi' }],
+        }),
+      },
+      env,
+    );
+    expect(afterConnectRes.status).toBe(200);
+
+    // 3. If the user's personally connected OrcaRouter route IS structurally pruned in models:health:v1,
+    //    router MUST return 503 model_offline (naming OrcaRouter Free), NEVER lying with 401 asking them to connect OrcaRouter!
+    const prunedHealth: ModelHealthSnapshotV1 = {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      probesExecuted: 1,
+      models: {
+        'deepseek/deepseek-v4.1-flash-1214': {
+          modelId: 'deepseek/deepseek-v4.1-flash-1214',
+          state: 'healthy',
+          healthyRoutes: 8,
+          totalRoutes: 9,
+          consecutivePasses: 1,
+          consecutiveFailures: 0,
+          lastCheckedAt: new Date().toISOString(),
+          routes: {
+            'orcarouter:deepseek/deepseek-v4.1-flash-1214-free': {
+              routeKey: 'orcarouter:deepseek/deepseek-v4.1-flash-1214-free',
+              state: 'pruned',
+              consecutivePasses: 0,
+              consecutiveFailures: 3,
+              lastCheckedAt: new Date().toISOString(),
+              lastErrorCode: 'upstream_410',
+              lastErrorMessage: 'Upstream route permanently removed',
+              checkSource: 'passive-gateway',
+            },
+          },
+        },
+      },
+    };
+    kv.seed(KV_MODELS_HEALTH_KEY, prunedHealth);
+    resetCatalogSyncCacheForTests();
+
+    const offlineRes = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'deepseek/deepseek-v4.1-flash-1214',
+          messages: [{ role: 'user', content: 'hi' }],
+        }),
+      },
+      env,
+    );
+    expect(offlineRes.status).toBe(503);
+    const offlineJson = (await offlineRes.json()) as { error: { code: string; message: string } };
+    expect(offlineJson.error.code).toBe('model_offline');
+    expect(offlineJson.error.message).toContain('OrcaRouter');
+  });
 });

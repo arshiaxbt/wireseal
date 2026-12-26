@@ -59,22 +59,30 @@ jobs:
         run: |
           node scripts/scan-free-models.mjs --json-out /tmp/scan.json --md-out /tmp/scan.md
 
-      - name: Create or update internal tracking issue when diffs or alerts exist
+      - name: Publish daily scan summary and create/update tracking issue ONLY for actionable alerts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          HAS_DIFF=$(node -e 'const d=JSON.parse(require("fs").readFileSync("/tmp/scan.json","utf8")); const total=(d.totals.paidFlips||0)+(d.totals.retired||0)+(d.totals.newModels||0)+(d.totals.unreachable||0)+(Array.isArray(d.zdrMismatches)?d.zdrMismatches.length:0); console.log(total > 0 ? "true" : "false");')
-          if [ "${HAS_DIFF}" != "true" ]; then
-            echo "Catalog is 100% up to date — no internal issue update needed."
+          if [ -f /tmp/scan.md ]; then
+            cat /tmp/scan.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          HAS_ALERT=$(node -e 'const d=JSON.parse(require("fs").readFileSync("/tmp/scan.json","utf8")); const alerts=(d.totals.paidFlips||0)+(d.totals.retired||0)+(Array.isArray(d.zdrMismatches)?d.zdrMismatches.length:0)+(Array.isArray(d.schemaIssues)?d.schemaIssues.length:0); console.log(alerts > 0 ? "true" : "false");')
+          TITLE="[Model Scanner] Free Catalog Diff"
+          EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // empty')
+
+          if [ "${HAS_ALERT}" != "true" ]; then
+            echo "Zero actionable alerts (paidFlips/retired/ZDR/schema=0) — candidate list written to workflow summary only."
+            if [ -n "${EXISTING}" ]; then
+              gh issue close "${EXISTING}" --repo "${{ github.repository }}" --comment "Auto-closed: zero actionable catalog alerts (paid-flips, retired routes, ZDR mismatches, or schema issues)."
+            fi
             exit 0
           fi
 
-          TITLE="[Model Scanner] Free Catalog Diff"
-          EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // empty')
           if [ -n "${EXISTING}" ]; then
             gh issue edit "${EXISTING}" --repo "${{ github.repository }}" --body-file /tmp/scan.md
-            echo "Updated internal tracking issue #${EXISTING}"
+            echo "Updated internal alert tracking issue #${EXISTING}"
           else
             gh issue create --repo "${{ github.repository }}" --title "${TITLE}" --body-file /tmp/scan.md
-            echo "Created new internal tracking issue"
+            echo "Created new internal alert tracking issue"
           fi

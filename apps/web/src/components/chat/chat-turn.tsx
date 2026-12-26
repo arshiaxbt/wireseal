@@ -13,6 +13,10 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
+import type {
+  WiresealExhaustedProviderInfo,
+  WiresealExhaustedProviderKind,
+} from '@wireseal/shared/header-constants';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import {
   getAttachment,
@@ -126,6 +130,74 @@ export interface ChatTurnProps {
   readonly onInspectReceipt: (modelId: string, receiptId: string) => Promise<void>;
   readonly onRegenerate?: () => void;
   readonly onRetryWithNeverStop?: () => void;
+}
+
+export function classifyExhaustedProviderKind(item: {
+  readonly kind?: WiresealExhaustedProviderKind;
+  readonly status?: number;
+  readonly reason: string;
+  readonly retryAfterSeconds: number;
+}): WiresealExhaustedProviderKind {
+  if (item.kind) return item.kind;
+  const reason = item.reason ?? '';
+  if (item.status === 402 || /\b402\b|balance_exhausted|quota_exhausted/i.test(reason)) {
+    return 'quota_exhausted';
+  }
+  if (
+    item.status === 408 ||
+    item.status === 504 ||
+    /\b(timeout|timed\s*out|ttfb)\b/i.test(reason)
+  ) {
+    return 'timeout';
+  }
+  if (
+    (typeof item.status === 'number' && item.status >= 500) ||
+    item.retryAfterSeconds <= 0
+  ) {
+    return 'upstream_error';
+  }
+  return 'rate_limited';
+}
+
+export function isCooldownExhaustedEntry(item: {
+  readonly kind?: WiresealExhaustedProviderKind;
+  readonly status?: number;
+  readonly reason: string;
+  readonly retryAfterSeconds: number;
+}): boolean {
+  const kind = classifyExhaustedProviderKind(item);
+  return (
+    (kind === 'rate_limited' || kind === 'quota_exhausted') &&
+    item.retryAfterSeconds > 0
+  );
+}
+
+export function formatExhaustedProviderBadge(item: WiresealExhaustedProviderInfo): {
+  readonly kind: WiresealExhaustedProviderKind;
+  readonly label: string;
+} {
+  const prov = formatProviderShort(item.provider);
+  const kind = classifyExhaustedProviderKind(item);
+  const retrySec = Math.max(0, Math.ceil(item.retryAfterSeconds));
+
+  if (kind === 'timeout') {
+    return { kind, label: `${prov} timeout` };
+  }
+  if (kind === 'upstream_error') {
+    const suffix = typeof item.status === 'number' && item.status >= 400 ? ` (${item.status})` : '';
+    return { kind, label: `${prov} unavailable${suffix}` };
+  }
+  if (kind === 'quota_exhausted') {
+    return {
+      kind,
+      label:
+        retrySec > 0 ? `${prov} 402 cooldown · resets in ${retrySec}s` : `${prov} 402 exhausted`,
+    };
+  }
+  return {
+    kind,
+    label: retrySec > 0 ? `${prov} 429 cooldown · resets in ${retrySec}s` : `${prov} 429 rate limit`,
+  };
 }
 
 function formatLimitTypeLabel(limitType: string | undefined, code: string | undefined): string | null {
@@ -409,6 +481,8 @@ export const ChatTurn = React.memo(function ChatTurn({
           required.length > 0 &&
           !required.includes('openrouter') &&
           connected.includes('openrouter');
+        const unconnectedRequired = required.filter((p) => !connected.includes(p));
+        const displayRequired = unconnectedRequired.length > 0 ? unconnectedRequired : required;
 
         return (
           <div
@@ -417,25 +491,35 @@ export const ChatTurn = React.memo(function ChatTurn({
           >
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
             <div className="min-w-0 flex-1 space-y-1.5">
-              {(exhausted.length > 0 || limitLabel || required.length > 0) && (
+              {(exhausted.length > 0 || limitLabel || displayRequired.length > 0) && (
                 <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
-                  {exhausted.map((item) => (
-                    <span
-                      key={item.provider}
-                      dir="ltr"
-                      className="rounded border border-failed/35 bg-failed/10 px-1.5 py-0.5 font-semibold text-failed"
-                    >
-                      {formatProviderShort(item.provider)} {item.reason.includes('402') ? '402' : '429'} cooldown · resets in {Math.max(1, item.retryAfterSeconds)}s
-                    </span>
-                  ))}
+                  {exhausted.map((item) => {
+                    const badge = formatExhaustedProviderBadge(item);
+                    const isTimeoutOrUpstream =
+                      badge.kind === 'timeout' || badge.kind === 'upstream_error';
+                    return (
+                      <span
+                        key={item.provider}
+                        dir="ltr"
+                        className={cn(
+                          'rounded border px-1.5 py-0.5 font-semibold',
+                          isTimeoutOrUpstream
+                            ? 'border-degraded/45 bg-degraded/10 text-degraded'
+                            : 'border-failed/35 bg-failed/10 text-failed',
+                        )}
+                      >
+                        {badge.label}
+                      </span>
+                    );
+                  })}
                   {exhausted.length === 0 && limitLabel && (
                     <span className="rounded border border-failed/35 bg-failed/10 px-1.5 py-0.5 font-semibold text-failed">
                       {limitLabel}
                     </span>
                   )}
-                  {required.length > 0 && (
+                  {displayRequired.length > 0 && (
                     <span className="rounded border border-degraded/45 bg-degraded/10 px-1.5 py-0.5 font-semibold text-degraded">
-                      Requires {required.slice(0, 3).map((p) => formatProviderShort(p)).join(' / ')}
+                      Requires {displayRequired.slice(0, 3).map((p) => formatProviderShort(p)).join(' / ')}
                       {openRouterUnsupported ? ' — OpenRouter not supported' : ''}
                     </span>
                   )}

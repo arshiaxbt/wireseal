@@ -62,6 +62,12 @@ import { POST as postKeys } from '@/app/api/keys/route';
 import { parseChatSseLine, streamWiresealChat } from '../chat-stream';
 import { AppProviders } from '@/components/app-providers';
 import { AppShellFrame } from '@/components/app-shell-frame';
+import {
+  ChatTurn,
+  classifyExhaustedProviderKind,
+  formatExhaustedProviderBadge,
+  isCooldownExhaustedEntry,
+} from '@/components/chat/chat-turn';
 
 function createMemoryKv(): CloudflareKvBinding & { readonly store: Map<string, string> } {
   const store = new Map<string, string>();
@@ -326,6 +332,78 @@ describe('Milestone 4: Health Pruning, Default-On Zero-Signup Pools, Error Conte
     expect(res.errorContext?.code).toBe('user_credential_required');
     expect(res.errorContext?.requiredProviders).toEqual(['modelscope', 'runcrate']);
     expect(res.errorContext?.connectedProviders).toEqual(['openrouter']);
+  });
+
+  it('renders timeout/upstream_error badges honestly without fake 429 cooldowns and suppresses cooldown overlays', () => {
+    const timeoutEntry = {
+      provider: 'google-ai-studio' as const,
+      reason: 'Google Gemini TTFB timeout after 15000ms',
+      retryAfterSeconds: 0,
+      cooldownUntilMs: 0,
+      status: 504,
+      kind: 'timeout' as const,
+    };
+    const upstreamErrEntry = {
+      provider: 'nvidia-nim' as const,
+      reason: 'Upstream 503 service unavailable',
+      retryAfterSeconds: 0,
+      cooldownUntilMs: 0,
+      status: 503,
+      kind: 'upstream_error' as const,
+    };
+    const real429Entry = {
+      provider: 'bazaarlink' as const,
+      reason: 'Rate limited',
+      retryAfterSeconds: 120,
+      cooldownUntilMs: 1_900_000_000_000,
+      status: 429,
+      kind: 'rate_limited' as const,
+    };
+
+    expect(classifyExhaustedProviderKind(timeoutEntry)).toBe('timeout');
+    expect(formatExhaustedProviderBadge(timeoutEntry).label).toBe('Google AI timeout');
+    expect(isCooldownExhaustedEntry(timeoutEntry)).toBe(false);
+
+    expect(classifyExhaustedProviderKind(upstreamErrEntry)).toBe('upstream_error');
+    expect(formatExhaustedProviderBadge(upstreamErrEntry).label).toBe('NVIDIA NIM unavailable (503)');
+    expect(isCooldownExhaustedEntry(upstreamErrEntry)).toBe(false);
+
+    expect(isCooldownExhaustedEntry(real429Entry)).toBe(true);
+    expect(formatExhaustedProviderBadge(real429Entry).label).toBe(
+      'BazaarLink 429 cooldown · resets in 120s',
+    );
+
+    const html = renderToStaticMarkup(
+      React.createElement(AppProviders, {
+        modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
+        providerCount: UPSTREAM_PROVIDER_IDS.length,
+        children: React.createElement(ChatTurn, {
+          message: {
+            id: 'msg_timeout',
+            threadId: 'thr_1',
+            role: 'assistant',
+            content: '',
+            createdAt: 1_800_000_000_000,
+            error: 'Google Gemini TTFB timeout after 15000ms',
+            errorContext: {
+              code: 'model_offline',
+              limitType: 'model_offline',
+              exhaustedProviders: [timeoutEntry],
+              requiredProviders: ['nvidia-nim', 'blockrun'],
+              connectedProviders: ['blockrun'],
+            },
+          },
+          onInspectReceipt: async () => {},
+        }),
+      }),
+    );
+
+    expect(html).toContain('Google AI timeout');
+    expect(html).not.toContain('429 cooldown');
+    expect(html).not.toContain('resets in 30s');
+    // Required badge excludes already-connected providers (blockrun)
+    expect(html).toContain('Requires NVIDIA NIM');
+    expect(html).not.toContain('Requires NVIDIA NIM / BlockRun');
   });
 
   it('keeps Docs in footer next to Privacy · Terms · Security and keeps Observatory hidden from main nav', () => {

@@ -156,6 +156,9 @@ function hydrateSlimDirectory(slim: SlimWiresealDirectoryPayload): WiresealDirec
       ...(state?.healthState !== undefined ? { healthState: state.healthState } : {}),
       ...(state?.prunedReason !== undefined ? { prunedReason: state.prunedReason } : {}),
       ...(state?.healthyRoutes !== undefined ? { healthyRoutes: state.healthyRoutes } : {}),
+      ...(state?.offlineRouteKeys && state.offlineRouteKeys.length > 0
+        ? { offlineRouteKeys: state.offlineRouteKeys }
+        : {}),
       trustScore: state?.trustScore ?? null,
       passive: state?.passive ?? EMPTY_PASSIVE_METRICS,
       hourly24h: state?.hourly24h ?? [],

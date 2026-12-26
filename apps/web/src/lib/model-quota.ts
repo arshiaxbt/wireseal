@@ -555,6 +555,44 @@ export interface GenericModelRouteLike {
   readonly upstreamModelId: string;
   readonly privacyPolicy: PrivacyPolicy;
   readonly priority: number;
+  readonly liveAvailable?: boolean;
+  readonly healthState?: 'healthy' | 'degraded' | 'pruned';
+}
+
+export function isQuotaRouteLive(
+  route: GenericModelRouteLike,
+  offlineSet: ReadonlySet<string>,
+): boolean {
+  return (
+    !offlineSet.has(route.provider) &&
+    route.liveAvailable !== false &&
+    route.healthState !== 'pruned'
+  );
+}
+
+/**
+ * Overlays per-route `liveAvailable: false` / `healthState: 'pruned'` onto a model copy
+ * without mutating the shared static catalog or losing model fields.
+ */
+export function withModelRouteHealth<T extends QuotaRoutableModel>(entry: {
+  readonly model: T;
+  readonly offlineRouteKeys?: readonly string[];
+}): T {
+  const offlineRouteKeys = entry.offlineRouteKeys;
+  if (!offlineRouteKeys || offlineRouteKeys.length === 0) {
+    return entry.model;
+  }
+  const offlineKeySet = new Set(offlineRouteKeys);
+  const routes = entry.model.routes.map((route) => {
+    const key = `${route.provider}:${route.upstreamModelId}`;
+    if (!offlineKeySet.has(key)) return route;
+    return {
+      ...route,
+      liveAvailable: false,
+      healthState: 'pruned' as const,
+    };
+  });
+  return { ...entry.model, routes } as T;
 }
 
 export interface QuotaRoutableModel {
@@ -581,7 +619,7 @@ function aggregateRoutesForModel(
   const offlineSet = new Set<string>(snapshot.offlineProviders);
 
   const nonOfflineRoutes = [...rawRoutes]
-    .filter((r) => !offlineSet.has(r.provider))
+    .filter((r) => isQuotaRouteLive(r, offlineSet))
     .sort((a, b) => a.priority - b.priority);
   const allOffline = rawRoutes.length > 0 && nonOfflineRoutes.length === 0;
 
@@ -916,9 +954,9 @@ export function computeVirtualRouterQuotaStatus(
 
   for (const m of candidates) {
     const seenInModel = new Set<UpstreamProviderId>();
-    for (const r of m.routes) {
+    for (const r of m.routes as readonly GenericModelRouteLike[]) {
       hasAnyRawRoute = true;
-      if (offlineSet.has(r.provider)) continue;
+      if (!isQuotaRouteLive(r, offlineSet)) continue;
       hasAnyNonOfflineRoute = true;
       if (zdrOnly && r.privacyPolicy !== 'zdr') continue;
       if (!seenInModel.has(r.provider)) {

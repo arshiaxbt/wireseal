@@ -64,6 +64,7 @@ import {
   computeModelQuotaStatus,
   formatCompactCount,
   isQuotaStatusUsable,
+  withModelRouteHealth,
   type AccountQuotaSnapshot,
   type ModelQuotaStatus,
   type RouteQuotaDetail,
@@ -116,7 +117,10 @@ interface LiveCheckState {
 }
 
 export interface ModelsAccountAccessState<
-  TModelEntry extends { readonly model: WiresealModel } = EnrichedModelEntry,
+  TModelEntry extends {
+    readonly model: WiresealModel;
+    readonly offlineRouteKeys?: readonly string[];
+  } = EnrichedModelEntry,
 > {
   readonly llmQuotaById: ReadonlyMap<string, ModelQuotaStatus>;
   readonly mediaQuotaById: ReadonlyMap<string, ModelQuotaStatus>;
@@ -128,7 +132,10 @@ export interface ModelsAccountAccessState<
 }
 
 export function computeModelsAccountAccess<
-  TModelEntry extends { readonly model: WiresealModel } = EnrichedModelEntry,
+  TModelEntry extends {
+    readonly model: WiresealModel;
+    readonly offlineRouteKeys?: readonly string[];
+  } = EnrichedModelEntry,
 >(params: {
   readonly allModels: readonly TModelEntry[];
   readonly liveMediaModels: readonly WiresealMediaModel[];
@@ -155,7 +162,8 @@ export function computeModelsAccountAccess<
   const isSignedInVaultReady = quotaHydrated && quotaSnapshot.signedIn;
 
   for (const entry of allModels) {
-    const status = computeModelQuotaStatus(entry.model, quotaSnapshot, {
+    const routableModel = withModelRouteHealth(entry);
+    const status = computeModelQuotaStatus(routableModel, quotaSnapshot, {
       zdrOnly,
       nowMs: quotaNowMs,
     });
@@ -166,7 +174,7 @@ export function computeModelsAccountAccess<
 
     if (isSignedInVaultReady) {
       const vaultStatus = zdrOnly
-        ? computeModelQuotaStatus(entry.model, quotaSnapshot, {
+        ? computeModelQuotaStatus(routableModel, quotaSnapshot, {
             zdrOnly: false,
             nowMs: quotaNowMs,
           })
@@ -925,7 +933,7 @@ export function BeamSplitModels() {
       .filter((entry) => {
         const zdrStatus =
           llmQuotaById.get(entry.model.id) ??
-          computeModelQuotaStatus(entry.model, quotaSnapshot, {
+          computeModelQuotaStatus(withModelRouteHealth(entry), quotaSnapshot, {
             zdrOnly,
             nowMs: quotaNowMs,
           });
@@ -1044,7 +1052,10 @@ export function BeamSplitModels() {
 
         const llmQuota =
           llmQuotaById.get(entry.model.id) ??
-          computeModelQuotaStatus(entry.model, quotaSnapshot, { zdrOnly, nowMs: quotaNowMs });
+          computeModelQuotaStatus(withModelRouteHealth(entry), quotaSnapshot, {
+            zdrOnly,
+            nowMs: quotaNowMs,
+          });
         if (readyNowOnly && !readyNowModelIdSet.has(entry.model.id)) {
           return false;
         }
@@ -1546,7 +1557,7 @@ export function BeamSplitModels() {
     const isOpen = expandedId === model.id;
     const modelQuota =
       llmQuotaById.get(model.id) ??
-      computeModelQuotaStatus(model, quotaSnapshot, {
+      computeModelQuotaStatus(withModelRouteHealth(entry), quotaSnapshot, {
         zdrOnly,
         nowMs: quotaNowMs,
       });

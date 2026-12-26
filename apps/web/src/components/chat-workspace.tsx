@@ -68,6 +68,7 @@ import {
   computeModelQuotaStatus,
   computeVirtualRouterQuotaStatus,
   isQuotaStatusUsable,
+  withModelRouteHealth,
   type AccountQuotaSnapshot,
   type ModelQuotaStatus,
   type QuotaState,
@@ -85,7 +86,11 @@ import {
   type PendingImageAttachment,
 } from './chat/chat-composer';
 import { ChatThreadRail } from './chat/chat-thread-rail';
-import { ChatTurn, fetchReceiptWithRetry } from './chat/chat-turn';
+import {
+  ChatTurn,
+  fetchReceiptWithRetry,
+  isCooldownExhaustedEntry,
+} from './chat/chat-turn';
 
 const SESSION_KEY_STORAGE = 'wireseal_chat_session_key';
 const DEFAULT_CHAT_MODEL = 'wireseal/never-stop';
@@ -131,7 +136,10 @@ export function resolveComboCandidateModels(
 }
 
 export function computeChatPickerQuotaMaps(params: {
-  readonly liveModels: readonly { readonly model: WiresealModel }[];
+  readonly liveModels: readonly {
+    readonly model: WiresealModel;
+    readonly offlineRouteKeys?: readonly string[];
+  }[];
   readonly virtualRouters: readonly VirtualRouterOption[];
   readonly userCombos: readonly UserRoutingPreset[];
   readonly quotaSnapshot: AccountQuotaSnapshot;
@@ -139,12 +147,13 @@ export function computeChatPickerQuotaMaps(params: {
   readonly nowMs: number;
 }): ChatPickerQuotaMaps {
   const { liveModels, virtualRouters, userCombos, quotaSnapshot, zdrOnly, nowMs } = params;
-  const liveWiresealModels = liveModels.map((e) => e.model);
+  const liveWiresealModels = liveModels.map(withModelRouteHealth);
 
   const modelMap = new Map<string, ModelQuotaStatus>();
   let usableModelsCount = 0;
-  for (const entry of liveModels) {
-    const st = computeModelQuotaStatus(entry.model, quotaSnapshot, {
+  for (let i = 0; i < liveModels.length; i++) {
+    const entry = liveModels[i]!;
+    const st = computeModelQuotaStatus(liveWiresealModels[i]!, quotaSnapshot, {
       zdrOnly,
       nowMs,
     });
@@ -616,10 +625,12 @@ export function ChatWorkspace() {
     (errCtx?: WiresealErrorContext) => {
       const exhausted = errCtx?.exhaustedProviders;
       if (!exhausted || exhausted.length === 0) return;
+      const realCooldowns = exhausted.filter(isCooldownExhaustedEntry);
+      if (realCooldowns.length === 0) return;
       const nowMs = Date.now();
       setProviderCooldowns((prev) => {
         const next = prev.filter((entry) => entry.cooldownUntilMs > nowMs);
-        for (const item of exhausted) {
+        for (const item of realCooldowns) {
           const until =
             item.cooldownUntilMs > nowMs
               ? item.cooldownUntilMs
@@ -826,7 +837,7 @@ export function ChatWorkspace() {
   }, []);
 
   const liveWiresealModels = React.useMemo(
-    () => liveModels.map((e) => e.model),
+    () => liveModels.map(withModelRouteHealth),
     [liveModels],
   );
 
@@ -941,7 +952,7 @@ export function ChatWorkspace() {
     const found = directory.models.find((m) => m.model.id === selectedModelId);
     if (!found) return 'ready';
 
-    return computeModelQuotaStatus(found.model, effectiveQuotaSnapshot, {
+    return computeModelQuotaStatus(withModelRouteHealth(found), effectiveQuotaSnapshot, {
       zdrOnly: modifiers.zdr,
       nowMs: quotaNowMs,
     }).state;
@@ -961,7 +972,7 @@ export function ChatWorkspace() {
     }
     const found = directory.models.find((m) => m.model.id === selectedModelId);
     if (!found) return null;
-    const mStatus = computeModelQuotaStatus(found.model, effectiveQuotaSnapshot, {
+    const mStatus = computeModelQuotaStatus(withModelRouteHealth(found), effectiveQuotaSnapshot, {
       zdrOnly: modifiers.zdr,
       nowMs: quotaNowMs,
     });
@@ -1995,7 +2006,7 @@ export function ChatWorkspace() {
                           const rowQuota =
                             pickerQuotaMaps.modelMap.get(entry.model.id) ??
                             computeModelQuotaStatus(
-                              entry.model,
+                              withModelRouteHealth(entry),
                               effectiveQuotaSnapshot,
                               { zdrOnly: modifiers.zdr, nowMs: quotaNowMs },
                             );

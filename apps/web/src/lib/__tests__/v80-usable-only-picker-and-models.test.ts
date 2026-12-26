@@ -886,5 +886,63 @@ describe('V8.0 Usable-Only /chat Model Picker Default, /models Ready Now Filter 
         /React\.useEffect\(\(\)\s*=>\s*\{\s*if\s*\(!sessionPending\)\s*\{\s*syncAccountQuotaSessionUser\(session\?\.user\?\.id\s*\?\?\s*null\);/,
       );
     });
+
+    it('excludes pruned / live_available:false zero-signup routes (e.g. blockrun, aihorde) from Usable in /chat and /models', () => {
+      const inkling = ALL_MODELS.find((m) => m.id === 'thinkingmachines/inkling-2-small')!;
+      expect(inkling).toBeDefined();
+      const blockrunRoute = inkling.routes.find((r) => r.provider === 'blockrun')!;
+      expect(blockrunRoute).toBeDefined();
+      const blockrunKey = `${blockrunRoute.provider}:${blockrunRoute.upstreamModelId}`;
+
+      const signedOutSnap = createEmptyAccountQuotaSnapshot(nowMs);
+      const virtualRouters: VirtualRouterOption[] = [
+        { id: 'wireseal/never-stop', name: 'wireseal/never-stop', desc: 'Auto failover' },
+      ];
+
+      // Without offlineRouteKeys, blockrun Free Cloud route would mark it usable
+      const beforePrune = computeChatPickerQuotaMaps({
+        liveModels: [{ model: inkling }],
+        virtualRouters,
+        userCombos: [],
+        quotaSnapshot: signedOutSnap,
+        zdrOnly: false,
+        nowMs,
+      });
+      expect(beforePrune.modelMap.get(inkling.id)?.state).toBe('ready');
+
+      // With blockrun route marked offline/pruned, NVIDIA NIM is unconnected -> MUST become needs-setup & excluded from Usable
+      const afterPrune = computeChatPickerQuotaMaps({
+        liveModels: [{ model: inkling, offlineRouteKeys: [blockrunKey] }],
+        virtualRouters,
+        userCombos: [],
+        quotaSnapshot: signedOutSnap,
+        zdrOnly: false,
+        nowMs,
+      });
+      expect(afterPrune.modelMap.get(inkling.id)?.state).toBe('needs-setup');
+      expect(afterPrune.modelMap.get(inkling.id)?.missingProviders).toEqual(['nvidia-nim']);
+      expect(afterPrune.usableConcreteCount).toBe(0);
+
+      const pickerAfterPrune = filterChatPickerByScope({
+        pickerScope: 'usable',
+        modelSearch: '',
+        virtualRouters,
+        userCombos: [],
+        liveModels: [{ model: inkling, offlineRouteKeys: [blockrunKey] }],
+        pickerQuotaMaps: afterPrune,
+      });
+      expect(pickerAfterPrune.filteredPicker.models).toHaveLength(0);
+
+      // /models computeModelsAccountAccess also excludes the pruned-free-cloud model from Ready Now
+      const modelsAccess = computeModelsAccountAccess({
+        allModels: [{ model: inkling, offlineRouteKeys: [blockrunKey] }],
+        liveMediaModels: [],
+        quotaSnapshot: signedOutSnap,
+        quotaHydrated: true,
+        zdrOnly: false,
+        quotaNowMs: nowMs,
+      });
+      expect(modelsAccess.readyNowModelIdSet.has(inkling.id)).toBe(false);
+    });
   });
 });

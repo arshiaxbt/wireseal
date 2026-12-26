@@ -82,6 +82,7 @@ export interface EnrichedModelEntry {
   readonly healthState?: ModelHealthState;
   readonly prunedReason?: string | null;
   readonly healthyRoutes?: number;
+  readonly offlineRouteKeys?: readonly string[];
   readonly trustScore: TrustScoreBreakdown | null;
   readonly passive: PassiveModelMetrics;
   readonly hourly24h: readonly HourlyMetricBucket[];
@@ -100,6 +101,7 @@ export interface SlimModelDynamicState {
   readonly healthState?: ModelHealthState;
   readonly prunedReason?: string | null;
   readonly healthyRoutes?: number;
+  readonly offlineRouteKeys?: readonly string[];
   readonly trustScore: TrustScoreBreakdown | null;
   readonly passive: PassiveModelMetrics;
   readonly hourly24h: readonly HourlyMetricBucket[];
@@ -146,6 +148,9 @@ export function toSlimDirectoryPayload(
       ...(entry.healthState !== undefined ? { healthState: entry.healthState } : {}),
       ...(entry.prunedReason !== undefined ? { prunedReason: entry.prunedReason } : {}),
       ...(entry.healthyRoutes !== undefined ? { healthyRoutes: entry.healthyRoutes } : {}),
+      ...(entry.offlineRouteKeys && entry.offlineRouteKeys.length > 0
+        ? { offlineRouteKeys: entry.offlineRouteKeys }
+        : {}),
       trustScore: entry.trustScore,
       passive: entry.passive,
       hourly24h: entry.hourly24h,
@@ -494,6 +499,7 @@ function evaluateRealtimeModelHealth(
   readonly healthState: ModelHealthState;
   readonly prunedReason: string | null;
   readonly healthyRoutes: number;
+  readonly offlineRouteKeys: readonly string[];
   readonly trustScore: TrustScoreBreakdown | null;
   readonly quantization: QuantizationSummary | null;
 } {
@@ -504,6 +510,9 @@ function evaluateRealtimeModelHealth(
     route,
     verdict: classifyRouteRealtime(model.id, route, catalog, offlineProviderSet, healthEntry),
   }));
+  const offlineRouteKeys = classified
+    .filter((item) => item.verdict === 'offline')
+    .map((item) => `${item.route.provider}:${item.route.upstreamModelId}`);
 
   const healthyCount =
     healthEntry !== undefined
@@ -533,6 +542,7 @@ function evaluateRealtimeModelHealth(
         healthEntry?.prunedReason ??
         'All upstream routes for this model are currently pruned or offline.',
       healthyRoutes: 0,
+      offlineRouteKeys,
       trustScore: null,
       quantization: rec?.quantization ?? catalogQuantization,
     };
@@ -551,6 +561,7 @@ function evaluateRealtimeModelHealth(
           healthState: effectiveHealthState,
           prunedReason: effectivePrunedReason,
           healthyRoutes: healthyCount,
+          offlineRouteKeys,
           trustScore: null,
           quantization: rec.quantization ?? catalogQuantization,
         };
@@ -562,6 +573,7 @@ function evaluateRealtimeModelHealth(
         healthState: 'pruned',
         prunedReason: effectivePrunedReason ?? 'Upstream route unavailable',
         healthyRoutes: 0,
+        offlineRouteKeys,
         trustScore: null,
         quantization: rec.quantization ?? catalogQuantization,
       };
@@ -576,6 +588,7 @@ function evaluateRealtimeModelHealth(
         healthState: effectiveHealthState,
         prunedReason: effectivePrunedReason,
         healthyRoutes: healthyCount,
+        offlineRouteKeys,
         trustScore: null,
         quantization: rec.quantization ?? catalogQuantization,
       };
@@ -588,6 +601,7 @@ function evaluateRealtimeModelHealth(
       healthState: effectiveHealthState,
       prunedReason: effectivePrunedReason,
       healthyRoutes: healthyCount,
+      offlineRouteKeys,
       trustScore: rec.verificationState === 'challenge-verified' ? rec.trustScore : null,
       quantization: rec.quantization ?? catalogQuantization,
     };
@@ -606,6 +620,7 @@ function evaluateRealtimeModelHealth(
     healthState: effectiveHealthState,
     prunedReason: effectivePrunedReason,
     healthyRoutes: healthyCount,
+    offlineRouteKeys,
     trustScore: null,
     quantization: catalogQuantization,
   };
@@ -1058,6 +1073,9 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
         healthState: realtime.healthState,
         prunedReason: realtime.prunedReason,
         healthyRoutes: realtime.healthyRoutes,
+        ...(realtime.offlineRouteKeys.length > 0
+          ? { offlineRouteKeys: realtime.offlineRouteKeys }
+          : {}),
         trustScore: realtime.trustScore,
         passive: rec.passive,
         hourly24h,
@@ -1081,6 +1099,9 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
       healthState: realtime.healthState,
       prunedReason: realtime.prunedReason,
       healthyRoutes: realtime.healthyRoutes,
+      ...(realtime.offlineRouteKeys.length > 0
+        ? { offlineRouteKeys: realtime.offlineRouteKeys }
+        : {}),
       trustScore: null,
       passive: createEmptyPassiveModelMetrics(),
       hourly24h: fallbackHourly,

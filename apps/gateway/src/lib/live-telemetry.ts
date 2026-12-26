@@ -239,36 +239,55 @@ function applyObservationToBucket(bucket: ProviderRollingTelemetry, obs: Pending
   bucket.lastObservedAt = obs.observedAtIso;
 }
 
+function computeProviderSpeedScore(
+  provKey: string,
+  bucket: ProviderRollingTelemetry,
+): LiveProviderSpeedScore | null {
+  if (bucket.calls24h < 3) return null;
+  const provider = provKey as UpstreamProviderId;
+  const successRate = bucket.calls24h > 0 ? bucket.successes24h / bucket.calls24h : 0;
+  const rateLimit429Rate = bucket.calls24h > 0 ? bucket.rateLimit429Count24h / bucket.calls24h : 0;
+  const sortedTtft = bucket.ttftSamplesMs
+    .filter((n) => Number.isFinite(n) && n >= 0)
+    .sort((a, b) => a - b);
+  const p50TtftMs = computePercentileSorted(sortedTtft, 50);
+  const p95TtftMs = computePercentileSorted(sortedTtft, 95);
+  const p50TokPerSec = computePercentile(bucket.tokPerSecSamples, 50);
+
+  // Lower compositeRankMs = better route for :fast and latency sort.
+  // Penalizes 429s and failures heavily so flaky-fast providers don't outrank reliable ones.
+  const baseMs = p50TtftMs ?? (bucket.calls24h > 0 ? bucket.totalLatencyMs / bucket.calls24h : 2500);
+  const throughputBonusMs = p50TokPerSec ? Math.min(350, p50TokPerSec * 2) : 0;
+  const reliabilityPenaltyMs = (1 - successRate) * 4000 + rateLimit429Rate * 3000;
+  const compositeRankMs = Math.max(10, Math.round(baseMs - throughputBonusMs + reliabilityPenaltyMs));
+
+  return {
+    provider,
+    observedCalls: bucket.calls24h,
+    successRate,
+    rateLimit429Rate,
+    p50TtftMs,
+    p95TtftMs,
+    p50TokPerSec,
+    compositeRankMs,
+  };
+}
+
+function computePercentileSorted(sorted: readonly number[], pct: number): number | null {
+  if (sorted.length === 0) return null;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((pct / 100) * sorted.length) - 1));
+  return Math.round(sorted[idx]! * 10) / 10;
+}
+
 function buildSpeedMapFromPayload(
   payload: LiveTelemetryStorePayload,
 ): ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> {
   const map = new Map<UpstreamProviderId, LiveProviderSpeedScore>();
   for (const [provKey, bucket] of Object.entries(payload.providers)) {
-    if (bucket.calls24h < 3) continue;
-    const provider = provKey as UpstreamProviderId;
-    const successRate = bucket.calls24h > 0 ? bucket.successes24h / bucket.calls24h : 0;
-    const rateLimit429Rate = bucket.calls24h > 0 ? bucket.rateLimit429Count24h / bucket.calls24h : 0;
-    const p50TtftMs = computePercentile(bucket.ttftSamplesMs, 50);
-    const p95TtftMs = computePercentile(bucket.ttftSamplesMs, 95);
-    const p50TokPerSec = computePercentile(bucket.tokPerSecSamples, 50);
-
-    // Lower compositeRankMs = better route for :fast and latency sort.
-    // Penalizes 429s and failures heavily so flaky-fast providers don't outrank reliable ones.
-    const baseMs = p50TtftMs ?? (bucket.calls24h > 0 ? bucket.totalLatencyMs / bucket.calls24h : 2500);
-    const throughputBonusMs = p50TokPerSec ? Math.min(350, p50TokPerSec * 2) : 0;
-    const reliabilityPenaltyMs = (1 - successRate) * 4000 + rateLimit429Rate * 3000;
-    const compositeRankMs = Math.max(10, Math.round(baseMs - throughputBonusMs + reliabilityPenaltyMs));
-
-    map.set(provider, {
-      provider,
-      observedCalls: bucket.calls24h,
-      successRate,
-      rateLimit429Rate,
-      p50TtftMs,
-      p95TtftMs,
-      p50TokPerSec,
-      compositeRankMs,
-    });
+    const score = computeProviderSpeedScore(provKey, bucket);
+    if (score) {
+      map.set(score.provider, score);
+    }
   }
   return map;
 }
@@ -469,7 +488,19 @@ export function recordLiveProviderObservation(
     applyObservationToBucket(mpBucket, obs);
     cachedSnapshot.payload.modelProviders[mpKey] = mpBucket;
   }
-  cachedSpeedMap = { map: buildSpeedMapFromPayload(cachedSnapshot.payload), loadedAtMs: nowMs };
+  // Recompute only the changed provider's speed score instead of rebuilding the entire map on every call.
+  const nextSpeedScore = computeProviderSpeedScore(obs.provider, provBucket);
+  if (cachedSpeedMap) {
+    const nextMap = new Map(cachedSpeedMap.map);
+    if (nextSpeedScore) {
+      nextMap.set(nextSpeedScore.provider, nextSpeedScore);
+    } else {
+      nextMap.delete(obs.provider as UpstreamProviderId);
+    }
+    cachedSpeedMap = { map: nextMap, loadedAtMs: nowMs };
+  } else {
+    cachedSpeedMap = { map: buildSpeedMapFromPayload(cachedSnapshot.payload), loadedAtMs: nowMs };
+  }
 
   if (!env.GATEWAY_KV) {
     return Promise.resolve();

@@ -18,11 +18,12 @@ import type { AnalyticsEngineDatasetLike, GatewayBindings } from '../env.js';
 import type { EdgeCacheHeaderStatus } from './edge-cache.js';
 import { recordLiveProviderObservation } from './live-telemetry.js';
 import {
-  broadcastObservabilityEvent,
+  broadcastObservabilityEvents,
   type ObservabilityEventType,
 } from './observability-broadcast.js';
 import type { QuotaRateLimitInfo } from './quota-do.js';
 import { getSigningKeyMaterial } from './signing.js';
+import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
 import type { StructuredOutputHeaderStatus } from './structured-output.js';
 import { extractCachedReadTokens, type CompatFallback } from './upstreams/types.js';
 
@@ -210,7 +211,7 @@ export function createReceiptHashingStream(options: {
   const encoder = new TextEncoder();
   const protocol = options.streamProtocol ?? 'openai';
 
-  let buffer = '';
+  const frameSplitter = new IncrementalSseFrameSplitter();
   let ttftMs: number | null = null;
   let promptTokens: number | null = null;
   let completionTokens: number | null = null;
@@ -425,10 +426,9 @@ export function createReceiptHashingStream(options: {
           if (cancelled) return;
           if (done) {
             finished = true;
-            buffer += decoder.decode();
-            if (buffer.length > 0 && !cancelled) {
-              await emitFrame(buffer, '', controller);
-              buffer = '';
+            const tail = frameSplitter.flush() + decoder.decode();
+            if (tail.length > 0 && !cancelled) {
+              await emitFrame(tail, '', controller);
             }
             if (!cancelled && !trailerEmitted && options.signFinalReceipt) {
               const trailer = await buildTrailerAndSign();
@@ -454,17 +454,11 @@ export function createReceiptHashingStream(options: {
             if (ttftMs === null) {
               ttftMs = Math.max(0, options.now() - options.startedAtMs);
             }
-            buffer += decoder.decode(value, { stream: true });
-
+            const frames = frameSplitter.push(decoder.decode(value, { stream: true }));
             let emittedAny = false;
-            for (;;) {
+            for (const { frame, delimiter } of frames) {
               if (cancelled) return;
-              const match = /\r?\n\r?\n/.exec(buffer);
-              if (!match || match.index === undefined) break;
-              const frame = buffer.slice(0, match.index);
-              const delim = match[0];
-              buffer = buffer.slice(match.index + delim.length);
-              await emitFrame(frame, delim, controller);
+              await emitFrame(frame, delimiter, controller);
               emittedAny = true;
             }
             if (emittedAny) {
@@ -692,6 +686,7 @@ export function emitGatewayTelemetryAndObservability(options: {
   readonly cacheStatus?: string;
   readonly silentSwapDetected?: boolean;
   readonly toolCallBlocked?: boolean;
+  readonly skipLiveObservation?: boolean;
 }): Promise<void> {
   writeUsageAnalyticsPoint(options.env.USAGE_AE, {
     userId: options.userId,
@@ -708,17 +703,20 @@ export function emitGatewayTelemetryAndObservability(options: {
     latencyMs: options.latencyMs,
   });
 
-  const tasks: Promise<unknown>[] = [
-    recordLiveProviderObservation(options.env, {
-      provider: options.upstreamProvider,
-      modelId: options.modelServed,
-      status: options.status,
-      ttftMs: options.ttftMs,
-      latencyMs: options.latencyMs,
-      completionTokens: options.completionTokens,
-      nowMs: options.nowMs,
-    }),
-  ];
+  const tasks: Promise<unknown>[] = [];
+  if (!options.skipLiveObservation) {
+    tasks.push(
+      recordLiveProviderObservation(options.env, {
+        provider: options.upstreamProvider,
+        modelId: options.modelServed,
+        status: options.status,
+        ttftMs: options.ttftMs,
+        latencyMs: options.latencyMs,
+        completionTokens: options.completionTokens,
+        nowMs: options.nowMs,
+      }),
+    );
+  }
 
   const timestampIso = new Date(options.nowMs).toISOString();
   const baseEvent = {
@@ -762,20 +760,18 @@ export function emitGatewayTelemetryAndObservability(options: {
     });
   }
 
-  for (const ev of eventsToEmit) {
-    tasks.push(
-      broadcastObservabilityEvent({
-        env: options.env,
-        fetchImpl: options.fetchImpl,
-        nowMs: options.nowMs,
-        event: {
-          ...baseEvent,
-          eventType: ev.type,
-          ...(ev.detail ? { detail: ev.detail } : {}),
-        },
-      }),
-    );
-  }
+  tasks.push(
+    broadcastObservabilityEvents({
+      env: options.env,
+      fetchImpl: options.fetchImpl,
+      nowMs: options.nowMs,
+      events: eventsToEmit.map((ev) => ({
+        ...baseEvent,
+        eventType: ev.type,
+        ...(ev.detail ? { detail: ev.detail } : {}),
+      })),
+    }),
+  );
 
   return Promise.allSettled(tasks).then(() => undefined);
 }

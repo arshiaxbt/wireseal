@@ -533,27 +533,33 @@ async function decryptWithAadFallback(
 }
 
 /**
- * Dispatches zero-PII traces or smart alerts to all enabled user observability targets.
+ * Dispatches one or more zero-PII traces/smart alerts to all enabled user observability targets,
+ * loading enabled configs and decrypting each matching destination AT MOST ONCE per batch.
  * Designed strictly for `ctx.waitUntil()` — swallows all errors so inference is never affected.
  */
-export async function broadcastObservabilityEvent(options: {
+export async function broadcastObservabilityEvents(options: {
   readonly env: GatewayBindings;
   readonly fetchImpl: typeof globalThis.fetch;
-  readonly event: ObservabilityBroadcastEvent;
+  readonly events: readonly ObservabilityBroadcastEvent[];
   readonly nowMs?: number;
 }): Promise<void> {
   try {
-    const { env, fetchImpl, event } = options;
+    const { env, fetchImpl, events } = options;
+    if (events.length === 0) return;
     const masterKey = env.WIRESEAL_BYOK_MASTER_KEY?.trim();
     if (!masterKey) return;
 
-    const configs = await loadUserObservabilityConfigs(env, event.userId, options.nowMs ?? Date.now());
+    const userId = events[0]!.userId;
+    const configs = await loadUserObservabilityConfigs(env, userId, options.nowMs ?? Date.now());
     if (configs.length === 0) return;
 
-    const matching = configs.filter((cfg) => cfg.enabled && cfg.events.includes(event.eventType));
+    const neededEventTypes = new Set(events.map((e) => e.eventType));
+    const matching = configs.filter(
+      (cfg) => cfg.enabled && cfg.events.some((t) => neededEventTypes.has(t)),
+    );
     if (matching.length === 0) return;
 
-    const pseudonymousUserId = `wsl_${(await sha256Hex(event.userId)).slice(0, 16)}`;
+    const pseudonymousUserId = `wsl_${(await sha256Hex(userId)).slice(0, 16)}`;
 
     await Promise.allSettled(
       matching.map(async (cfg) => {
@@ -564,7 +570,7 @@ export async function broadcastObservabilityEvent(options: {
             authTag: cfg.endpointAuthTag,
           },
           masterKey,
-          `${event.userId}:obs:${cfg.id}:endpoint`,
+          `${userId}:obs:${cfg.id}:endpoint`,
         );
         assertSafeOutboundWebhookUrl(endpointUrl, cfg.targetType);
 
@@ -577,34 +583,56 @@ export async function broadcastObservabilityEvent(options: {
               authTag: cfg.secretAuthTag,
             },
             masterKey,
-            `${event.userId}:obs:${cfg.id}:secret`,
+            `${userId}:obs:${cfg.id}:secret`,
           );
         }
 
-        const payload = buildTargetPayload(
-          cfg.targetType,
-          endpointUrl,
-          secret,
-          event,
-          pseudonymousUserId,
-        );
-        const headers = { ...payload.headers };
-        if (cfg.targetType === 'webhook' && secret) {
-          const sig = await computeHmacSha256Hex(secret, payload.body);
-          headers['X-Wireseal-Webhook-Signature'] = `sha256=${sig}`;
-        }
+        const applicableEvents = events.filter((e) => cfg.events.includes(e.eventType));
+        await Promise.allSettled(
+          applicableEvents.map(async (event) => {
+            const payload = buildTargetPayload(
+              cfg.targetType,
+              endpointUrl,
+              secret,
+              event,
+              pseudonymousUserId,
+            );
+            const headers = { ...payload.headers };
+            if (cfg.targetType === 'webhook' && secret) {
+              const sig = await computeHmacSha256Hex(secret, payload.body);
+              headers['X-Wireseal-Webhook-Signature'] = `sha256=${sig}`;
+            }
 
-        const broadcastRes = await fetchImpl(payload.url, {
-          method: 'POST',
-          headers,
-          body: payload.body,
-          redirect: 'manual',
-          signal: AbortSignal.timeout(BROADCAST_TIMEOUT_MS),
-        });
-        await broadcastRes.body?.cancel().catch(() => {});
+            const broadcastRes = await fetchImpl(payload.url, {
+              method: 'POST',
+              headers,
+              body: payload.body,
+              redirect: 'manual',
+              signal: AbortSignal.timeout(BROADCAST_TIMEOUT_MS),
+            });
+            await broadcastRes.body?.cancel().catch(() => {});
+          }),
+        );
       }),
     );
   } catch {
     // Strictly non-fatal inside ctx.waitUntil()
   }
+}
+
+/**
+ * Dispatches a single zero-PII trace or smart alert to all enabled user observability targets.
+ */
+export async function broadcastObservabilityEvent(options: {
+  readonly env: GatewayBindings;
+  readonly fetchImpl: typeof globalThis.fetch;
+  readonly event: ObservabilityBroadcastEvent;
+  readonly nowMs?: number;
+}): Promise<void> {
+  return broadcastObservabilityEvents({
+    env: options.env,
+    fetchImpl: options.fetchImpl,
+    events: [options.event],
+    nowMs: options.nowMs,
+  });
 }

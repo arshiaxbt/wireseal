@@ -134,7 +134,10 @@ const INVALID_API_KEY_ISOLATE_MAX_ENTRIES = 512;
 export const KV_ENCRYPTED_CREDS_PREFIX = 'creds:v1:';
 export const ENCRYPTED_CREDS_KV_TTL_SECONDS = 21_600;
 export const ENCRYPTED_CREDS_ISOLATE_TTL_MS = 15_000;
+export const EMPTY_ENCRYPTED_CREDS_ISOLATE_TTL_MS = 120_000;
 const ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES = 256;
+const API_KEY_KV_WRITE_LOCK_TTL_MS = 60_000;
+const API_KEY_KV_WRITE_FAILURE_BACKOFF_MS = 10_000;
 
 export const API_KEY_USAGE_FLUSH_INTERVAL_MS = 60 * 1000;
 export const API_KEY_USAGE_FLUSH_BATCH_THRESHOLD = 10;
@@ -192,6 +195,8 @@ interface PendingApiKeyUsageEntry {
 
 const apiKeyIsolateCache = new Map<string, IsolateApiKeyEntry>();
 const invalidApiKeyIsolateCache = new Map<string, number>();
+const apiKeyKvWriteScheduledAt = new Map<string, number>();
+let failedApiKeyKvWriteCount = 0;
 const encryptedCredsIsolateCache = new Map<string, IsolateEncryptedCredsEntry>();
 const pendingApiKeyUsage = new Map<string, PendingApiKeyUsageEntry>();
 const lastFlushedApiKeyUsageAt = new Map<string, number>();
@@ -214,10 +219,20 @@ export function invalidateApiKeyIsolateCache(keyHash?: string): void {
   if (keyHash) {
     apiKeyIsolateCache.delete(keyHash);
     invalidApiKeyIsolateCache.delete(keyHash);
+    apiKeyKvWriteScheduledAt.delete(keyHash);
   } else {
     apiKeyIsolateCache.clear();
     invalidApiKeyIsolateCache.clear();
+    apiKeyKvWriteScheduledAt.clear();
   }
+}
+
+export function getFailedApiKeyKvWriteCountForTests(): number {
+  return failedApiKeyKvWriteCount;
+}
+
+export function resetFailedApiKeyKvWriteCountForTests(): void {
+  failedApiKeyKvWriteCount = 0;
 }
 
 export function getInvalidApiKeyIsolateCacheSizeForTests(): number {
@@ -607,6 +622,8 @@ export async function incrementApiKeyUsageAsync(options: {
   readonly onApiKeyUsed?: ApiKeyUsedHook;
 }): Promise<void> {
   if (!options.apiKeyId) return;
+  // Synthetic KV-only ping tokens have no row in Postgres `apikey`; skip guaranteed zero-row UPDATEs.
+  if (options.apiKeyId.startsWith('ping_')) return;
 
   if (options.onApiKeyUsed) {
     try {
@@ -926,6 +943,19 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
         record = await env.GATEWAY_KV.get<CachedApiKeyRecord>(kvKey, 'json');
       }
 
+      // Recheck isolate cache after async KV lookup so concurrent cold misses adopt the winner immediately.
+      if (!record) {
+        const refreshedHit = apiKeyIsolateCache.get(keyHash);
+        if (
+          refreshedHit &&
+          nowMs >= refreshedHit.cachedAtMs &&
+          nowMs - refreshedHit.cachedAtMs < API_KEY_ISOLATE_TTL_MS &&
+          isApiKeyRecordActive(refreshedHit.record, nowMs)
+        ) {
+          record = refreshedHit.record;
+        }
+      }
+
       if (!record) {
         const pgResult = await lookupApiKeyInPostgres(env, keyHash);
         if (pgResult.status === 'error') {
@@ -946,14 +976,43 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
           );
         } else if (pgResult.status === 'found') {
           record = pgResult.record;
-          // Populate read-mostly KV cache ONLY on cold miss (never write on cache hits!)
+          // Populate read-mostly KV cache ONLY on cold miss, reserving one per-key write slot synchronously
+          // so concurrent cold misses never breach Workers KV's 1 write/sec per-key limit.
           if (isApiKeyRecordActive(record, nowMs) && env.GATEWAY_KV) {
-            safeWaitUntil(
-              c,
-              env.GATEWAY_KV.put(kvKey, JSON.stringify(record), {
-                expirationTtl: API_KEY_KV_CACHE_TTL_SECONDS,
-              }),
-            );
+            const lastWriteMs = apiKeyKvWriteScheduledAt.get(keyHash);
+            const canScheduleWrite =
+              lastWriteMs === undefined ||
+              nowMs < lastWriteMs ||
+              nowMs - lastWriteMs >= API_KEY_KV_WRITE_LOCK_TTL_MS;
+            if (canScheduleWrite) {
+              setBoundedMapEntry(
+                apiKeyKvWriteScheduledAt,
+                keyHash,
+                nowMs,
+                API_KEY_ISOLATE_MAX_ENTRIES,
+              );
+              const kvPut = Promise.resolve()
+                .then(() =>
+                  env.GATEWAY_KV!.put(kvKey, JSON.stringify(record), {
+                    expirationTtl: API_KEY_KV_CACHE_TTL_SECONDS,
+                  }),
+                )
+                .catch((err) => {
+                  failedApiKeyKvWriteCount++;
+                  // Keep the slot reserved briefly after failure to avoid hammering KV's 1 write/sec limit.
+                  setBoundedMapEntry(
+                    apiKeyKvWriteScheduledAt,
+                    keyHash,
+                    nowMs - (API_KEY_KV_WRITE_LOCK_TTL_MS - API_KEY_KV_WRITE_FAILURE_BACKOFF_MS),
+                    API_KEY_ISOLATE_MAX_ENTRIES,
+                  );
+                  console.error(
+                    '[wireseal-gateway] apikey KV cache write failed:',
+                    err instanceof Error ? err.message : String(err),
+                  );
+                });
+              safeWaitUntil(c, kvPut);
+            }
           }
         }
       }
@@ -1782,10 +1841,14 @@ export async function resolveAllUserProviderCredentials(options: {
     let encryptedRows: readonly EncryptedCredentialCacheRow[] | null = null;
 
     const isolateEntry = encryptedCredsIsolateCache.get(principal.userId);
+    const isolateTtlMs =
+      isolateEntry && isolateEntry.rows.length === 0
+        ? EMPTY_ENCRYPTED_CREDS_ISOLATE_TTL_MS
+        : ENCRYPTED_CREDS_ISOLATE_TTL_MS;
     if (
       isolateEntry &&
       nowMs >= isolateEntry.cachedAtMs &&
-      nowMs - isolateEntry.cachedAtMs < ENCRYPTED_CREDS_ISOLATE_TTL_MS
+      nowMs - isolateEntry.cachedAtMs < isolateTtlMs
     ) {
       encryptedRows = isolateEntry.rows;
     } else {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ToolCallSafety, UpstreamProviderId, WiresealErrorContext } from '@wireseal/shared';
 import { normalizeToolArguments } from './json-compat.js';
+import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
 import { validateAgainstJsonSchema } from './structured-output.js';
 import type { OpenAiChatCompletion } from './upstreams/types.js';
 
@@ -530,7 +531,7 @@ export function createSafeEgressOpenAiSseStream(options: {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
 
-  let buffer = '';
+  const frameSplitter = new IncrementalSseFrameSplitter();
   let upstreamModelReturned: string | null = null;
   let midStreamErrorStatus: number | undefined;
   let midStreamErrorCode: string | undefined;
@@ -1069,10 +1070,9 @@ export function createSafeEgressOpenAiSseStream(options: {
           if (cancelled) return;
           if (done) {
             finished = true;
-            buffer += decoder.decode();
-            if (!blocked && !cancelled && !sawDone && buffer.trim().length > 0) {
-              processSseFrame(buffer.replace(/\r?\n+$/, ''), controller);
-              buffer = '';
+            const tail = frameSplitter.flush() + decoder.decode();
+            if (!blocked && !cancelled && !sawDone && tail.trim().length > 0) {
+              processSseFrame(tail.replace(/\r?\n+$/, ''), controller);
             }
             if (!blocked && !cancelled && !sawDone) {
               validateAllAccumulatorsAtEnd(controller);
@@ -1093,7 +1093,7 @@ export function createSafeEgressOpenAiSseStream(options: {
 
           if (blocked || cancelled || sawDone) {
             finished = true;
-            buffer = '';
+            frameSplitter.clear();
             await reader.cancel().catch(() => {});
             await finalizeReport();
             const activeReader = reader;
@@ -1109,19 +1109,15 @@ export function createSafeEgressOpenAiSseStream(options: {
             return;
           }
 
-          buffer += decoder.decode(value, { stream: true });
+          const frames = frameSplitter.push(decoder.decode(value, { stream: true }));
           const enqueuedBefore = enqueuedCount;
-          for (;;) {
+          for (const { frame } of frames) {
             if (cancelled) return;
-            const match = /\r?\n\r?\n/.exec(buffer);
-            if (!match || match.index === undefined) break;
-            const frame = buffer.slice(0, match.index);
-            buffer = buffer.slice(match.index + match[0].length);
             if (frame.length === 0) continue;
             const ok = processSseFrame(frame, controller);
             if (!ok) {
               finished = true;
-              buffer = '';
+              frameSplitter.clear();
               await reader.cancel().catch(() => {});
               await finalizeReport();
               const activeReader = reader;

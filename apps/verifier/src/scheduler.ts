@@ -124,11 +124,19 @@ export async function runScheduledTask(
     };
   }
 
+  const parsedProbeBatchSize = options.env.PROBE_BATCH_SIZE
+    ? Number.parseInt(options.env.PROBE_BATCH_SIZE, 10)
+    : Number.NaN;
+  const probeBatchSize =
+    Number.isFinite(parsedProbeBatchSize) && parsedProbeBatchSize > 0
+      ? parsedProbeBatchSize
+      : DEFAULT_PROBE_BATCH_SIZE;
+
   const healthSweep = await runZeroSignupHealthSweep({
     env: options.env,
     invoker: options.invoker,
     fetchFn: options.fetchFn,
-    maxProbes: options.maxActiveProbes,
+    maxProbes: options.maxActiveProbes ?? probeBatchSize,
     timeoutMs: options.probeTimeoutMs,
     nowMs,
     aiHordePollDelayMs: options.aiHordePollDelayMs,
@@ -143,6 +151,11 @@ export async function runScheduledTask(
     retentionDays: options.retentionDays ?? DEFAULT_RECEIPT_RETENTION_DAYS,
     nowMs,
     challengeReceiptIds: options.challengeReceiptIds,
+    preloadedHealthSnapshot: healthSweep.snapshot,
+    ...(healthSweep.catalog ? { preloadedCatalog: healthSweep.catalog } : {}),
+    ...(healthSweep.outageProviders
+      ? { preloadedOutageProviders: healthSweep.outageProviders }
+      : {}),
   });
 
   return {

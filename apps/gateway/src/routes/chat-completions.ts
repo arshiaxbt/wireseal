@@ -1685,7 +1685,9 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
 
       const egress = await safeEgress.reportPromise;
 
+      let recordedFailureTelemetry = false;
       if (egress.silentSwapDetected) {
+        recordedFailureTelemetry = true;
         await (
           recordLiveTelemetryFailure(c.env, {
             provider: routed.candidate.route.provider,
@@ -1703,6 +1705,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           egress.midStreamErrorStatus === 429 ||
           egress.midStreamErrorStatus >= 500)
       ) {
+        recordedFailureTelemetry = true;
         await (
           recordLiveTelemetryFailure(c.env, {
             provider: routed.candidate.route.provider,
@@ -1857,6 +1860,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         redactedCount: redactSession?.redactedCount ?? 0,
         silentSwapDetected: egress.silentSwapDetected,
         toolCallBlocked: egress.toolCallSafety === 'blocked-undeclared',
+        ...(recordedFailureTelemetry ? { skipLiveObservation: true } : {}),
       });
     })
     .catch(async () => {

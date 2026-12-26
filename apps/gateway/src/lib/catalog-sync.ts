@@ -102,6 +102,7 @@ export const KV_MOONDREAM_SYNC_KEY = 'moondream:free:live-ids:v1';
 export const CATALOG_SYNC_TTL_MS = 10 * 60 * 1000; // 10 minutes logical freshness
 export const CATALOG_SYNC_KV_TTL_SECONDS = 86_400; // 24 hours KV TTL for true SWR
 export const CATALOG_SYNC_MAX_STALE_MS = CATALOG_SYNC_KV_TTL_SECONDS * 1000;
+const CATALOG_REFRESH_FAILURE_BACKOFF_MS = 60_000;
 export const CATALOG_SYNC_TIMEOUT_MS = 1400;
 const PROVIDER_FETCH_CONCURRENCY = 9;
 const ENDPOINTS_FETCH_TIMEOUT_MS = 1400;
@@ -265,6 +266,7 @@ interface MemoryProviderOutagesEntry {
 
 let memoryConsolidatedEntry: MemoryConsolidatedEntry | null = null;
 let inFlightMultiRefresh: Promise<MultiProviderCatalogSyncResult> | null = null;
+let lastFailedMultiRefreshAtMs = 0;
 let memoryProviderOutagesEntry: MemoryProviderOutagesEntry | null = null;
 let memoryModelHealthEntry: { readonly fetchedAtMs: number; readonly snapshot: ModelHealthSnapshotV1 } | null = null;
 const memorySingleProviderCaches = new Map<
@@ -275,6 +277,7 @@ const memorySingleProviderCaches = new Map<
 export function resetCatalogSyncCacheForTests(): void {
   memoryConsolidatedEntry = null;
   inFlightMultiRefresh = null;
+  lastFailedMultiRefreshAtMs = 0;
   memoryProviderOutagesEntry = null;
   memoryModelHealthEntry = null;
   memorySingleProviderCaches.clear();
@@ -1117,7 +1120,34 @@ async function runDeduplicatedLiveMultiRefresh(
     return inFlightMultiRefresh;
   }
 
+  // Short backoff after a completely failed refresh so outages don't hammer 27 providers on every request.
+  if (
+    lastFailedMultiRefreshAtMs > 0 &&
+    nowMs >= lastFailedMultiRefreshAtMs &&
+    nowMs - lastFailedMultiRefreshAtMs < CATALOG_REFRESH_FAILURE_BACKOFF_MS &&
+    memoryConsolidatedEntry
+  ) {
+    return memoryConsolidatedEntry.memoryResult;
+  }
+
   const refreshPromise = (async (): Promise<MultiProviderCatalogSyncResult> => {
+    // Recheck shared KV before starting the 27-provider loop so stale isolates adopt a fresh snapshot immediately.
+    if (options.env.GATEWAY_KV) {
+      try {
+        const freshKv = await options.env.GATEWAY_KV.get<ConsolidatedCatalogCacheV2>(
+          KV_CATALOG_LIVE_KEY,
+          'json',
+        );
+        if (isUsableConsolidatedCache(freshKv, nowMs) && isFreshConsolidatedCache(freshKv, nowMs)) {
+          memoryConsolidatedEntry = buildMemoryConsolidatedEntry(freshKv);
+          lastFailedMultiRefreshAtMs = 0;
+          return memoryConsolidatedEntry.kvResult;
+        }
+      } catch {
+        // Non-fatal KV read error — proceed to live refresh
+      }
+    }
+
     // Bounded concurrency batches (<= 5 in flight) to stay safely under Cloudflare Worker limits
     const fetchedEntries: Array<{
       readonly provider: SyncedCatalogProviderId;
@@ -1184,6 +1214,7 @@ async function runDeduplicatedLiveMultiRefresh(
     const entry = buildMemoryConsolidatedEntry(record);
 
     if (anyLive) {
+      lastFailedMultiRefreshAtMs = 0;
       memoryConsolidatedEntry = entry;
 
       // Single consolidated KV write (24h KV TTL + 10m logical SWR freshness!)
@@ -1201,6 +1232,8 @@ async function runDeduplicatedLiveMultiRefresh(
           await kvWrite;
         }
       }
+    } else {
+      lastFailedMultiRefreshAtMs = nowMs;
     }
 
     // Instant self-healing: clear any active maintenance outage for providers now returning live IDs

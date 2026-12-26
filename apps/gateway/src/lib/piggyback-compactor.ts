@@ -29,6 +29,11 @@ export function maybeTriggerPiggybackCompaction(
   c: Context<AppEnv>,
   snapshot: Pick<UnifiedModelStatusSnapshot, 'updatedAtMs'> | null | undefined,
 ): boolean {
+  // Production runs the scheduled 15-minute verifier cron trigger; avoid duplicating compaction from public reads.
+  if ((c.env.ENVIRONMENT ?? '').trim().toLowerCase() === 'production') {
+    return false;
+  }
+
   const verifier = c.env.VERIFIER;
   const secret = c.env.INTERNAL_VERIFIER_SECRET?.trim();
   if (!verifier || typeof verifier.fetch !== 'function' || !secret) {

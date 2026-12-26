@@ -156,7 +156,7 @@ export interface ReleaseAndRecordCallInput {
 
 export interface ReleaseAndRecordCallResult {
   readonly release: ReleaseQuotaResult;
-  readonly telemetry: UserDailyTelemetry;
+  readonly telemetry?: UserDailyTelemetry;
 }
 
 export interface SetCooldownInput {
@@ -1144,6 +1144,28 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     } else {
       this.dirtyKeyDays.set(key, { userId, apiKeyId, day, requestsDelta, tokensDelta });
     }
+  }
+
+  private flushDirtyKeyDay(userId: string, apiKeyId: string, day: string): number {
+    const key = `${userId}:${apiKeyId}:${day}`;
+    const delta = this.dirtyKeyDays.get(key);
+    if (!delta) return 0;
+    this.dirtyKeyDays.delete(key);
+    if (delta.requestsDelta === 0 && delta.tokensDelta === 0) return 0;
+    this.ensureSchema();
+    this.sql.exec(
+      `INSERT INTO quota_key_day (user_id, api_key_id, day_bucket, requests, tokens)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, api_key_id, day_bucket) DO UPDATE SET
+         requests = requests + excluded.requests,
+         tokens = tokens + excluded.tokens`,
+      delta.userId,
+      delta.apiKeyId,
+      delta.day,
+      delta.requestsDelta,
+      delta.tokensDelta,
+    );
+    return 1;
   }
 
   private flushDirtyKeyDays(): number {
@@ -2268,7 +2290,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
       // Synchronously flush quota_key_day ONLY when explicit per-key RPD/TPD budgets apply
       if (usePerKeyDailyBudget && input.apiKeyId) {
-        this.flushDirtyKeyDays();
+        this.flushDirtyKeyDay(input.userId, input.apiKeyId, day);
       }
     } finally {
       if (this.hasDirtyState()) {
@@ -2350,7 +2372,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
               );
               keyDayState.tokens += actualTokens;
               this.addDirtyKeyDay(effectiveUserId, input.apiKeyId, dayBucket, 0, actualTokens);
-              this.flushDirtyKeyDays();
+              this.flushDirtyKeyDay(effectiveUserId, input.apiKeyId, dayBucket);
             }
           }
           if (normalizedRateLimit) {
@@ -2420,7 +2442,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       }
 
       if (actualTokens > 0 && keyIdForRelease && lease.enforcePerKeyDailyBudget) {
-        this.flushDirtyKeyDays();
+        this.flushDirtyKeyDay(lease.userId, keyIdForRelease, lease.dayBucket);
       }
     } finally {
       if ((actualTokens > 0 || normalizedRateLimit !== null) && this.hasDirtyState()) {
@@ -2466,7 +2488,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       actualTokens: input.actualTokens,
       nowMs: input.nowMs,
     });
-    const telemetry = await this.recordCompletedCall({
+    this.recordCompletedCallInternal({
       userId: input.userId,
       modelId: input.modelId,
       provider: input.provider,
@@ -2486,7 +2508,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       receiptId: input.receiptId,
       upstreamRateLimit: input.upstreamRateLimit,
     });
-    return { release, telemetry };
+    return { release };
   }
 
   async setCooldown(input: SetCooldownInput): Promise<CooldownRecord> {
@@ -2680,7 +2702,9 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     return active;
   }
 
-  async recordCompletedCall(input: RecordCompletedCallInput): Promise<UserDailyTelemetry> {
+  private recordCompletedCallInternal(
+    input: RecordCompletedCallInput,
+  ): { readonly day: string; readonly nowMs: number } {
     this.ensureSchema();
     const nowMs = input.nowMs ?? Date.now();
     if (nowMs > this.latestEventTimestampMs) {
@@ -2767,6 +2791,11 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     }
     this.scheduleFlushAlarmIfNeeded(wasClean);
 
+    return { day, nowMs };
+  }
+
+  async recordCompletedCall(input: RecordCompletedCallInput): Promise<UserDailyTelemetry> {
+    const { day, nowMs } = this.recordCompletedCallInternal(input);
     return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
   }
 
@@ -3937,7 +3966,7 @@ export class FallbackInMemoryQuotaLimiter {
       actualTokens: input.actualTokens,
       nowMs: input.nowMs,
     });
-    const telemetry = this.recordCompletedCall({
+    this.recordCompletedCall({
       userId: input.userId,
       modelId: input.modelId,
       provider: input.provider,
@@ -3957,7 +3986,7 @@ export class FallbackInMemoryQuotaLimiter {
       receiptId: input.receiptId,
       upstreamRateLimit: input.upstreamRateLimit,
     });
-    return { release, telemetry };
+    return { release };
   }
 
   setCooldown(input: SetCooldownInput): CooldownRecord {

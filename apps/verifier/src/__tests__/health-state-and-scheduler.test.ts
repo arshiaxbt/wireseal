@@ -466,6 +466,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
       store,
       fetchFn: mockFetch,
       nowMs: baseMs,
+      maxActiveProbes: DEFAULT_ACTIVE_PROBE_CAP,
       aiHordePollDelayMs: 0,
     });
 
@@ -519,6 +520,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
       store,
       fetchFn: mockFetch,
       nowMs: baseMs + 15 * 60_000,
+      maxActiveProbes: DEFAULT_ACTIVE_PROBE_CAP,
       aiHordePollDelayMs: 0,
     });
     const tick3 = await runScheduledTask({
@@ -527,6 +529,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
       store,
       fetchFn: mockFetch,
       nowMs: baseMs + 30 * 60_000,
+      maxActiveProbes: DEFAULT_ACTIVE_PROBE_CAP,
       aiHordePollDelayMs: 0,
     });
     const tick4 = await runScheduledTask({
@@ -535,6 +538,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
       store,
       fetchFn: mockFetch,
       nowMs: baseMs + 45 * 60_000,
+      maxActiveProbes: DEFAULT_ACTIVE_PROBE_CAP,
       aiHordePollDelayMs: 0,
     });
 

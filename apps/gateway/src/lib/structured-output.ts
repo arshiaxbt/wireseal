@@ -128,14 +128,32 @@ function matchesSchemaType(value: unknown, expectedType: string): boolean {
 }
 
 const MAX_SCHEMA_VALIDATION_DEPTH = 32;
+const DEFAULT_MAX_VALIDATION_ERRORS = 12;
+const MAX_DIAGNOSTIC_VALUE_CHARS = 160;
+
+function formatDiagnosticJson(value: unknown): string {
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized === undefined) return 'undefined';
+    return serialized.length > MAX_DIAGNOSTIC_VALUE_CHARS
+      ? `${serialized.slice(0, MAX_DIAGNOSTIC_VALUE_CHARS)}...`
+      : serialized;
+  } catch {
+    return '[unserializable]';
+  }
+}
 
 function validateNode(
   value: unknown,
   schema: Record<string, unknown>,
   path: string,
   errors: string[],
+  maxErrors: number,
   depth = 0,
 ): void {
+  if (errors.length >= maxErrors) {
+    return;
+  }
   if (depth > MAX_SCHEMA_VALIDATION_DEPTH) {
     errors.push(`${path}: maximum JSON schema nesting depth (${MAX_SCHEMA_VALIDATION_DEPTH}) exceeded`);
     return;
@@ -148,14 +166,18 @@ function validateNode(
   if (Array.isArray(schema.enum)) {
     const matched = schema.enum.some((allowed) => deepEqualJson(value, allowed));
     if (!matched) {
-      errors.push(`${path}: value ${JSON.stringify(value)} is not in enum ${JSON.stringify(schema.enum)}`);
+      errors.push(
+        `${path}: value ${formatDiagnosticJson(value)} is not in enum ${formatDiagnosticJson(schema.enum)}`,
+      );
+      if (errors.length >= maxErrors) return;
     }
   }
 
   // `const` check
   if (Object.prototype.hasOwnProperty.call(schema, 'const')) {
     if (!deepEqualJson(value, schema.const)) {
-      errors.push(`${path}: expected const ${JSON.stringify(schema.const)}`);
+      errors.push(`${path}: expected const ${formatDiagnosticJson(schema.const)}`);
+      if (errors.length >= maxErrors) return;
     }
   }
 
@@ -183,6 +205,7 @@ function validateNode(
 
     if (Array.isArray(schema.required)) {
       for (const reqKey of schema.required) {
+        if (errors.length >= maxErrors) return;
         if (typeof reqKey === 'string' && !Object.prototype.hasOwnProperty.call(obj, reqKey)) {
           errors.push(`${path}: missing required property "${reqKey}"`);
         }
@@ -191,6 +214,7 @@ function validateNode(
 
     if (props) {
       for (const [key, propSchema] of Object.entries(props)) {
+        if (errors.length >= maxErrors) return;
         if (
           Object.prototype.hasOwnProperty.call(obj, key) &&
           propSchema &&
@@ -202,6 +226,7 @@ function validateNode(
             propSchema as Record<string, unknown>,
             `${path}.${key}`,
             errors,
+            maxErrors,
             depth + 1,
           );
         }
@@ -210,6 +235,7 @@ function validateNode(
 
     if (schema.additionalProperties === false && props) {
       for (const key of Object.keys(obj)) {
+        if (errors.length >= maxErrors) return;
         if (!Object.prototype.hasOwnProperty.call(props, key)) {
           errors.push(`${path}: additional property "${key}" is not allowed`);
         }
@@ -221,8 +247,9 @@ function validateNode(
     ) {
       const addSchema = schema.additionalProperties as Record<string, unknown>;
       for (const key of Object.keys(obj)) {
+        if (errors.length >= maxErrors) return;
         if (!props || !Object.prototype.hasOwnProperty.call(props, key)) {
-          validateNode(obj[key], addSchema, `${path}.${key}`, errors, depth + 1);
+          validateNode(obj[key], addSchema, `${path}.${key}`, errors, maxErrors, depth + 1);
         }
       }
     }
@@ -232,7 +259,8 @@ function validateNode(
   if (Array.isArray(value) && schema.items && typeof schema.items === 'object' && !Array.isArray(schema.items)) {
     const itemSchema = schema.items as Record<string, unknown>;
     for (let i = 0; i < value.length; i++) {
-      validateNode(value[i], itemSchema, `${path}[${i}]`, errors, depth + 1);
+      if (errors.length >= maxErrors) return;
+      validateNode(value[i], itemSchema, `${path}[${i}]`, errors, maxErrors, depth + 1);
     }
   }
 }
@@ -244,9 +272,11 @@ function validateNode(
 export function validateAgainstJsonSchema(
   value: unknown,
   schema: Record<string, unknown>,
+  options?: { readonly maxErrors?: number },
 ): { readonly valid: boolean; readonly errors: readonly string[] } {
+  const maxErrors = Math.max(1, Math.floor(options?.maxErrors ?? DEFAULT_MAX_VALIDATION_ERRORS));
   const errors: string[] = [];
-  validateNode(value, schema, '$', errors);
+  validateNode(value, schema, '$', errors, maxErrors);
   return { valid: errors.length === 0, errors };
 }
 
@@ -376,7 +406,9 @@ export async function enforceStructuredOutput(options: {
   let validationErrors: readonly string[] = [];
 
   if (parsedInitial.ok) {
-    const check = validateAgainstJsonSchema(parsedInitial.value, spec.schema);
+    const check = validateAgainstJsonSchema(parsedInitial.value, spec.schema, {
+      maxErrors: DEFAULT_MAX_VALIDATION_ERRORS,
+    });
     if (check.valid) {
       if (isNativeProvider && !parsedInitial.modified) {
         return buildResult(options.completion, 'native');
@@ -489,7 +521,9 @@ export async function enforceStructuredOutput(options: {
       const repairedRaw = repairedFirstChoice?.message.content ?? '';
       const repairedParsed = cleanAndParseJson(repairedRaw);
       if (repairedParsed.ok) {
-        const repairedCheck = validateAgainstJsonSchema(repairedParsed.value, spec.schema);
+        const repairedCheck = validateAgainstJsonSchema(repairedParsed.value, spec.schema, {
+          maxErrors: 1,
+        });
         if (repairedCheck.valid) {
           return buildResult(
             replaceCompletionContent(

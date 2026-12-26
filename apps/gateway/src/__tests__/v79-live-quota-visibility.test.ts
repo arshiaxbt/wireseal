@@ -274,7 +274,7 @@ describe('Wireseal V7.9 — Live Per-Model Quota Visibility (Gateway Backend)', 
 
       // ZERO hot-path SQLite writes before alarm()!
       expect(writeQueries).toHaveLength(0);
-      expect(rel.telemetry.upstreamRateLimits).toEqual([orSnapshot]);
+      expect(rel.telemetry).toBeUndefined();
 
       // Live RAM read before alarm includes both snapshots sorted by provider
       const liveBeforeFlush = await coordinator.getDailyTelemetry({

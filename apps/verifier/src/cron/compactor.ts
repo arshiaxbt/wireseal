@@ -143,6 +143,10 @@ export interface RunBatchCompactionOptions {
   readonly challengeReceiptIds?: ReadonlySet<string>;
   /** Optional loader override for quarantine incidents (defaults to Neon Postgres when bound, else `[]`). */
   readonly quarantineIncidentsLoader?: (limit: number) => Promise<readonly IncidentRecord[]>;
+  /** Optional preloaded sweep outputs to avoid redundant KV GETs/parses during scheduled cron runs. */
+  readonly preloadedHealthSnapshot?: ModelHealthSnapshotV1 | null;
+  readonly preloadedCatalog?: ParsedCatalogLiveV2;
+  readonly preloadedOutageProviders?: ReadonlySet<UpstreamProviderId>;
 }
 
 interface ParsedProviderCatalogEntry {
@@ -981,18 +985,24 @@ export async function runBatchCompaction(
         })),
     store.listIncidents(50),
     loadModelStatusSnapshotWithMeta(options.env.GATEWAY_KV),
-    options.env.GATEWAY_KV
-      ? options.env.GATEWAY_KV.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null)
-      : Promise.resolve(null),
-    options.env.GATEWAY_KV
-      ? options.env.GATEWAY_KV.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null)
-      : Promise.resolve(null),
+    options.preloadedCatalog !== undefined
+      ? Promise.resolve(null)
+      : options.env.GATEWAY_KV
+        ? options.env.GATEWAY_KV.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null)
+        : Promise.resolve(null),
+    options.preloadedOutageProviders !== undefined
+      ? Promise.resolve(null)
+      : options.env.GATEWAY_KV
+        ? options.env.GATEWAY_KV.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null)
+        : Promise.resolve(null),
     options.env.GATEWAY_KV
       ? options.env.GATEWAY_KV.get(KV_QUARANTINE_INCIDENTS_KEY, 'text').catch(() => null)
       : Promise.resolve(null),
-    options.env.GATEWAY_KV
-      ? options.env.GATEWAY_KV.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null)
-      : Promise.resolve(null),
+    options.preloadedHealthSnapshot !== undefined
+      ? Promise.resolve(null)
+      : options.env.GATEWAY_KV
+        ? options.env.GATEWAY_KV.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null)
+        : Promise.resolve(null),
   ]);
   const existingRecords = existingStatusMeta.records;
 
@@ -1030,7 +1040,7 @@ export async function runBatchCompaction(
   // 5. Build honest Record<string, ModelStatusRecord> across all curated models.
   //    Read `catalog:live:v2` when fresh before re-fetching external `/models` endpoints so we
   //    respect Cloudflare Workers Free's 50-subrequest limit and preserve filtered counts.
-  let catalog = parseCatalogLiveV2(rawCatalogJson);
+  let catalog = options.preloadedCatalog ?? parseCatalogLiveV2(rawCatalogJson);
   const catalogIsFresh = isCatalogLiveV2Fresh(catalog, nowMs);
   if (!catalogIsFresh) {
     const fallbackFetch: FetchLike | undefined =
@@ -1044,10 +1054,13 @@ export async function runBatchCompaction(
   }
 
   const healthSnapshot: ModelHealthSnapshotV1 | null =
-    parseModelsHealthSnapshot(rawHealthSnapshotJson);
+    options.preloadedHealthSnapshot !== undefined
+      ? options.preloadedHealthSnapshot
+      : parseModelsHealthSnapshot(rawHealthSnapshotJson);
 
   // Merge active unexpired passive maintenance outages (`provider:outage:v1`) into catalog providers
-  const activeOutageProviders = parseActiveProviderOutagesV1(rawProviderOutagesJson, nowMs);
+  const activeOutageProviders =
+    options.preloadedOutageProviders ?? parseActiveProviderOutagesV1(rawProviderOutagesJson, nowMs);
   if (activeOutageProviders.size > 0) {
     const mergedProviders = new Map(catalog.providers);
     for (const outageProvider of activeOutageProviders) {

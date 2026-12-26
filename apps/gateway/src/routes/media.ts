@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { Buffer } from 'node:buffer';
 import {
   detectProviderFromKeyPrefix,
   generateReceiptId,
@@ -38,7 +39,7 @@ import {
   writeEdgeResponseCache,
 } from '../lib/edge-cache.js';
 import {
-  acquireQuotaLease,
+  acquireQuotaWithCooldowns,
   BALANCE_EXHAUSTED_COOLDOWN_REASON,
   BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
   buildRateLimitHeadersFromInfo,
@@ -47,6 +48,7 @@ import {
   releaseQuotaAndRecordCall,
   releaseQuotaLease,
   setProviderCooldown,
+  type CooldownRecord,
 } from '../lib/quota-do.js';
 import { recordLiveTelemetryFailure } from '../lib/live-telemetry.js';
 import { assertSafeMediaInputUrl } from '../lib/upstreams/google-gemini.js';
@@ -303,22 +305,18 @@ class MediaUpstreamError extends Error {
 }
 
 async function sha256BytesHex(bytes: Uint8Array): Promise<string> {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
+  const input: Uint8Array<ArrayBuffer> =
+    bytes.buffer instanceof ArrayBuffer
+      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      : new Uint8Array(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', input);
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
 }
 
 function uint8ToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
-    binary += String.fromCharCode(...chunk);
-  }
-  return btoa(binary);
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
 }
 
 function base64ToUint8(b64: string): Uint8Array {
@@ -614,6 +612,7 @@ async function buildMediaCandidates(options: {
   readonly userId: string;
   readonly zdrOnly: boolean;
   readonly allowFallback: boolean;
+  readonly preloadedCooldowns?: readonly CooldownRecord[];
 }): Promise<
   | {
       readonly ok: true;
@@ -703,6 +702,20 @@ async function buildMediaCandidates(options: {
   }
 
   const credsByProvider = new Map<UpstreamProviderId, ResolvedProviderCredential[]>();
+  const requiredProviders = [
+    ...new Set(
+      targetModels.flatMap((m) =>
+        m.routes
+          .filter((r) => !zdrOnly || r.privacyPolicy === 'zdr')
+          .map((r) => r.provider),
+      ),
+    ),
+  ];
+  const candidateProviderAllowlist = new Set<UpstreamProviderId>(
+    explicitProviderRaw && !resolved.alias
+      ? requiredProviders.filter((p) => p === explicitProviderRaw)
+      : requiredProviders,
+  );
 
   if (explicitKey) {
     const inferred = inferExplicitMediaProvider({
@@ -725,6 +738,9 @@ async function buildMediaCandidates(options: {
       env: c.env,
       nowMs,
       fetchImpl: runtime.fetchImpl,
+      ...(candidateProviderAllowlist.size > 0
+        ? { candidateProviders: candidateProviderAllowlist }
+        : {}),
       onBackgroundWrite: (p) => safeWaitUntil(c, p),
       runtimeResolver: runtime.resolveProviderCredential,
       runtimeListResolver: runtime.resolveUserCredentials,
@@ -734,10 +750,13 @@ async function buildMediaCandidates(options: {
     }
   }
 
-  const cooldowns = await getActiveProviderCooldowns(c.env, {
-    userId: options.userId,
-    nowMs,
-  }).catch(() => []);
+  const cooldowns =
+    options.preloadedCooldowns !== undefined
+      ? options.preloadedCooldowns
+      : await getActiveProviderCooldowns(c.env, {
+          userId: options.userId,
+          nowMs,
+        }).catch(() => []);
   const cooledSet = new Set(cooldowns.map((cd) => `${cd.provider}:${cd.keyLabel}`));
 
   const healthy: MediaCandidate[] = [];
@@ -768,15 +787,6 @@ async function buildMediaCandidates(options: {
   }
 
   const candidates = [...healthy, ...cooled];
-  const requiredProviders = [
-    ...new Set(
-      targetModels.flatMap((m) =>
-        m.routes
-          .filter((r) => !zdrOnly || r.privacyPolicy === 'zdr')
-          .map((r) => r.provider),
-      ),
-    ),
-  ];
   const connectedProviders = Array.from(credsByProvider.entries())
     .filter(([, list]) => list.length > 0)
     .map(([provider]) => provider);
@@ -915,24 +925,25 @@ async function runMediaPipeline(options: {
     }
   }
 
-  // Enforce per-key RPM / Playground caps via QuotaCoordinatorDO across ALL 9 media & decision endpoints
-  const mediaQuota = await acquireQuotaLease(c.env, {
-    userId: principal.userId,
-    ...(principal.apiKeyId ? { apiKeyId: principal.apiKeyId } : {}),
-    modelId: preResolved?.model.id ?? parsedSlug.baseModelId,
-    estimatedTokens: 0,
-    ttlMs: DEFAULT_LEASE_TTL_MS,
-    quotaSource:
-      principal.isPlayground && !principal.statelessProviderKey
-        ? 'sandbox'
-        : (principal.statelessProviderAuth ?? 'byok'),
-    nowMs: runtime.now(),
-    limits: {
-      ...(principal.rateLimitRpm !== undefined ? { rpm: principal.rateLimitRpm } : {}),
-      ...(principal.rateLimitRpd !== undefined ? { rpd: principal.rateLimitRpd } : {}),
-      ...(principal.rateLimitTpd !== undefined ? { tpd: principal.rateLimitTpd } : {}),
-    },
-  });
+  // Enforce per-key RPM / Playground caps + load active cooldowns in ONE QuotaCoordinatorDO RPC
+  const { lease: mediaQuota, activeCooldowns: preloadedMediaCooldowns } =
+    await acquireQuotaWithCooldowns(c.env, {
+      userId: principal.userId,
+      ...(principal.apiKeyId ? { apiKeyId: principal.apiKeyId } : {}),
+      modelId: preResolved?.model.id ?? parsedSlug.baseModelId,
+      estimatedTokens: 0,
+      ttlMs: DEFAULT_LEASE_TTL_MS,
+      quotaSource:
+        principal.isPlayground && !principal.statelessProviderKey
+          ? 'sandbox'
+          : (principal.statelessProviderAuth ?? 'byok'),
+      nowMs: runtime.now(),
+      limits: {
+        ...(principal.rateLimitRpm !== undefined ? { rpm: principal.rateLimitRpm } : {}),
+        ...(principal.rateLimitRpd !== undefined ? { rpd: principal.rateLimitRpd } : {}),
+        ...(principal.rateLimitTpd !== undefined ? { tpd: principal.rateLimitTpd } : {}),
+      },
+    });
   if (!mediaQuota.allowed) {
     const retryAfter = Math.max(1, Math.ceil(mediaQuota.retryAfterSeconds));
     const mediaQuotaCtx: WiresealErrorContext = {
@@ -1164,6 +1175,7 @@ async function runMediaPipeline(options: {
     userId: principal.userId,
     zdrOnly,
     allowFallback,
+    preloadedCooldowns: preloadedMediaCooldowns,
   });
   if (!plan.ok) {
     releaseMediaLeaseOnAbort();
@@ -1187,12 +1199,17 @@ async function runMediaPipeline(options: {
 
   const attemptedProviders: string[] = [];
   const exhaustedProviders: WiresealExhaustedProviderInfo[] = [];
+  const exhausted402Credentials = new Set<string>();
   let failoverCount = 0;
   let lastFailoverReason: string | undefined;
   let lastError: MediaUpstreamError | null = null;
 
   for (let i = 0; i < plan.candidates.length; i++) {
     const candidate = plan.candidates[i]!;
+    const credKey = `${candidate.route.provider}:${candidate.keyLabel}`;
+    if (exhausted402Credentials.has(credKey)) {
+      continue;
+    }
     attemptedProviders.push(candidate.route.provider);
 
     try {
@@ -1439,6 +1456,9 @@ async function runMediaPipeline(options: {
 
       if (mediaErr.status === 402 || mediaErr.status === 429) {
         const is402 = mediaErr.status === 402;
+        if (is402) {
+          exhausted402Credentials.add(`${candidate.route.provider}:${candidate.keyLabel}`);
+        }
         const durationSeconds = is402
           ? BALANCE_EXHAUSTED_COOLDOWN_SECONDS
           : Math.max(15, Math.min(300, mediaErr.retryAfterSeconds ?? 60));
@@ -1472,7 +1492,10 @@ async function runMediaPipeline(options: {
         }
       }
 
-      if (i < plan.candidates.length - 1 && isFailoverStatus(mediaErr.status)) {
+      const hasRemainingCandidate = plan.candidates
+        .slice(i + 1)
+        .some((next) => !exhausted402Credentials.has(`${next.route.provider}:${next.keyLabel}`));
+      if (hasRemainingCandidate && isFailoverStatus(mediaErr.status)) {
         failoverCount++;
         continue;
       }
@@ -2210,6 +2233,14 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
   const language = typeof formData.get('language') === 'string' ? String(formData.get('language')) : undefined;
   const runtime = c.get('runtime');
 
+  let cachedAudioBase64: string | null = null;
+  const getAudioBase64 = (): string => {
+    if (cachedAudioBase64 === null) {
+      cachedAudioBase64 = uint8ToBase64(fileBytes);
+    }
+    return cachedAudioBase64;
+  };
+
   return runMediaPipeline({
     c,
     principal: auth.principal,
@@ -2243,7 +2274,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
                   {
                     inlineData: {
                       mimeType: audioMimeType,
-                      data: uint8ToBase64(fileBytes),
+                      data: getAudioBase64(),
                     },
                   },
                   { text: promptHint },
@@ -2417,7 +2448,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
                 'Content-Type': 'application/json',
               },
               body: JSON.stringify({
-                audio: uint8ToBase64(fileBytes),
+                audio: getAudioBase64(),
                 ...(language ? { language } : {}),
               }),
               signal: c.req.raw.signal,

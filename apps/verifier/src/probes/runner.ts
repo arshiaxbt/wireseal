@@ -869,6 +869,8 @@ export interface ZeroSignupHealthSweepSummary {
   readonly newlyPrunedModels: number;
   readonly aiHordePollsUsed: number;
   readonly kvWrites: number;
+  readonly catalog?: ReturnType<typeof parseCatalogLiveV2>;
+  readonly outageProviders?: ReadonlySet<UpstreamProviderId>;
 }
 
 /**
@@ -894,9 +896,10 @@ export async function runZeroSignupHealthSweep(
 
   const previousSnapshot = parseModelsHealthSnapshot(rawHealthJson);
   const parsedCatalog = parseCatalogLiveV2(rawCatalogJson);
-  const offlineProviders = new Set<UpstreamProviderId>(
+  const rawOutageProviders = new Set<UpstreamProviderId>(
     parseActiveProviderOutagesV1(rawOutagesJson, nowMs),
   );
+  const offlineProviders = new Set<UpstreamProviderId>(rawOutageProviders);
   for (const [provider, entry] of parsedCatalog.providers.entries()) {
     if (entry.liveChecked && entry.ids.size === 0) {
       offlineProviders.add(provider);
@@ -987,5 +990,7 @@ export async function runZeroSignupHealthSweep(
     newlyPrunedModels: reconciled.newlyPrunedModels,
     aiHordePollsUsed,
     kvWrites,
+    catalog: parsedCatalog,
+    outageProviders: rawOutageProviders,
   };
 }

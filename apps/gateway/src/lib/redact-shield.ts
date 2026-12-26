@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { bytesToHex, WIRESEAL_HEADERS, type ModelSlugModifiers } from '@wireseal/shared';
 import type { AuthenticatedPrincipal } from './auth.js';
+import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
 import type {
   NormalizedChatRequest,
   NormalizedContentPart,
@@ -831,7 +832,7 @@ export function createUnmaskingOpenAiSseStream(
     return state;
   }
 
-  let lineBuffer = '';
+  const frameSplitter = new IncrementalSseFrameSplitter();
   let lastMeta: { id: string; created: number; model: string } = {
     id: 'chatcmpl_unmask',
     created: Math.floor(Date.now() / 1000),
@@ -1060,22 +1061,17 @@ export function createUnmaskingOpenAiSseStream(
 
   const transform = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      lineBuffer += decoder.decode(chunk, { stream: true });
-      for (;;) {
-        const match = /\r?\n\r?\n/.exec(lineBuffer);
-        if (!match || match.index === undefined) break;
-        const frame = lineBuffer.slice(0, match.index);
-        lineBuffer = lineBuffer.slice(match.index + match[0].length);
+      const frames = frameSplitter.push(decoder.decode(chunk, { stream: true }));
+      for (const { frame } of frames) {
         if (frame.trim().length > 0) {
           processFrame(frame, controller);
         }
       }
     },
     flush(controller) {
-      lineBuffer += decoder.decode();
-      if (lineBuffer.trim().length > 0) {
-        processFrame(lineBuffer, controller);
-        lineBuffer = '';
+      const remaining = frameSplitter.flush() + decoder.decode();
+      if (remaining.trim().length > 0) {
+        processFrame(remaining, controller);
       }
       flushPendingDeltas(controller);
     },

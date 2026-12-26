@@ -590,7 +590,7 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
         });
         expect(rel.release.released).toBe(true);
         expect(rel.release.userDayTokens).toBe((i + 1) * 150);
-        expect(rel.telemetry.requestsToday).toBe(i + 1);
+        expect(rel.telemetry).toBeUndefined();
       }
 
       // CRITICAL: ZERO SQLite DML writes (INSERT/UPDATE/DELETE) during all 50 hot-path cycles!

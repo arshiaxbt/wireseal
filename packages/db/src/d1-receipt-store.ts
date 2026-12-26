@@ -22,6 +22,7 @@ import {
   type TileBatchEntry,
   type WiresealReceipt,
 } from '@wireseal/shared';
+import { isCheckpointRetry } from './checkpoint.js';
 
 /**
  * Canonical idempotent Cloudflare D1 (SQLite) schema for receipts and C2SP tlog-tiles.
@@ -722,7 +723,7 @@ export class D1ReceiptStore implements ReceiptStore {
   }
 
   async putCheckpoint(checkpoint: StoredCheckpoint): Promise<void> {
-    await this.db
+    const written = await this.db
       .prepare(
         `INSERT INTO tlog_checkpoints (origin, tree_size, root_hash_base64, note, updated_at)
          VALUES (?, ?, ?, ?, ?)
@@ -731,7 +732,8 @@ export class D1ReceiptStore implements ReceiptStore {
            root_hash_base64 = excluded.root_hash_base64,
            note = excluded.note,
            updated_at = excluded.updated_at
-         WHERE excluded.tree_size >= tlog_checkpoints.tree_size`,
+         WHERE excluded.tree_size > tlog_checkpoints.tree_size
+         RETURNING tree_size`,
       )
       .bind(
         checkpoint.origin,
@@ -740,7 +742,12 @@ export class D1ReceiptStore implements ReceiptStore {
         checkpoint.note,
         checkpoint.updatedAt,
       )
-      .run();
+      .first<TreeSizeRow>();
+
+    // The guarded upsert leaves the original signed note intact on retries.
+    if (!written && !isCheckpointRetry(await this.getCheckpoint(checkpoint.origin), checkpoint)) {
+      throw new Error('Failed to persist checkpoint to D1');
+    }
   }
 
   async getCheckpoint(origin?: string): Promise<StoredCheckpoint | null> {
@@ -824,11 +831,15 @@ export class D1ReceiptStore implements ReceiptStore {
     const insertSql = `INSERT INTO tlog_entries (merkle_index, receipt_id, leaf_hash_hex, payload_json, created_at)
                        VALUES (?, ?, ?, ?, ?)`;
 
-    // Retry up to 3 times ONLY on concurrent `merkle_index` PRIMARY KEY collision (never swallow duplicate `receipt_id`)
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const baseTreeSize = await this.getTreeSize();
-      const planned: StoredLogEntry[] = entries.map((entry, idx) => ({
-        merkleIndex: baseTreeSize + idx,
+    // Each batch (or individual run without batch support) commits independently.
+    const chunkSize = this.db.batch ? D1_BATCH_CHUNK_SIZE : 1;
+    const committed: StoredLogEntry[] = [];
+    let nextIndex = await this.getTreeSize();
+    let collisions = 0;
+    while (committed.length < entries.length) {
+      const chunk = entries.slice(committed.length, committed.length + chunkSize);
+      const planned: StoredLogEntry[] = chunk.map((entry, idx) => ({
+        merkleIndex: nextIndex + idx,
         receiptId: entry.receiptId,
         leafHashHex: entry.leafHashHex,
         payloadJson: entry.payloadJson,
@@ -848,28 +859,29 @@ export class D1ReceiptStore implements ReceiptStore {
       );
 
       try {
-        if (typeof this.db.batch === 'function') {
-          for (let i = 0; i < statements.length; i += D1_BATCH_CHUNK_SIZE) {
-            await this.db.batch(statements.slice(i, i + D1_BATCH_CHUNK_SIZE));
-          }
+        if (this.db.batch) {
+          await this.db.batch(statements);
         } else {
-          for (const stmt of statements) {
-            await stmt.run();
-          }
+          await statements[0]!.run();
         }
-        return planned;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const isReceiptDup = msg.includes('receipt_id');
         const isIndexCollision =
           !isReceiptDup && (msg.includes('merkle_index') || msg.includes('PRIMARY KEY'));
-        if (!isIndexCollision || attempt === 2) {
+        if (!isIndexCollision || collisions === 2) {
           throw err;
         }
+        collisions++;
+        nextIndex = await this.getTreeSize();
+        continue;
       }
+      committed.push(...planned);
+      nextIndex += planned.length;
+      collisions = 0;
     }
 
-    throw new Error('Failed to append Merkle log entry batch to D1 after retries');
+    return committed;
   }
 
   async getLogEntry(merkleIndex: number): Promise<StoredLogEntry | null> {

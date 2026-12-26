@@ -1962,7 +1962,7 @@ export async function planRouteExecution(options: {
           message: `API key scope does not permit any model in chain "${inlineChain.raw}".`,
         });
       }
-      if (effectiveZdrOnly && anySkippedZdr) {
+      if (effectiveZdrOnly && (anySkippedZdr || !anyConnectedRouteFound)) {
         throw new RouteResolutionError({
           status: 422,
           code: 'zdr_route_unavailable',
@@ -2167,7 +2167,7 @@ export async function planRouteExecution(options: {
           message: `API key scope does not permit any model in combo "${preset.slug}".`,
         });
       }
-      if (comboZdrOnly && anySkippedZdr) {
+      if (comboZdrOnly && (anySkippedZdr || !anyConnectedRouteFound)) {
         throw new RouteResolutionError({
           status: 422,
           code: 'zdr_route_unavailable',
@@ -2396,7 +2396,7 @@ export async function planRouteExecution(options: {
     }
 
     if (allCandidates.length === 0) {
-      if (effectiveZdrOnly && anySkippedZdr) {
+      if (effectiveZdrOnly && (anySkippedZdr || !anyConnectedRouteFound)) {
         throw new RouteResolutionError({
           status: 422,
           code: 'zdr_route_unavailable',
@@ -2746,7 +2746,8 @@ export async function planRouteExecution(options: {
       }
     }
 
-    if (effectiveZdrOnly && (primary.skippedZdr || !hasAnyZdrRoute)) {
+    // An all-ZDR model skips no routes for privacy, even with an empty vault.
+    if (effectiveZdrOnly && (primary.skippedZdr || !pinnedRequiredProviders.some(p => userCreds.has(p)))) {
       throw new RouteResolutionError({
         status: 422,
         code: 'zdr_route_unavailable',

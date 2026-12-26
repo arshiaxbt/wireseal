@@ -28,7 +28,7 @@ describe('Property-based fuzzing for crypto, SSRF, and routing parsers (fast-che
           expect(Array.isArray(chain.modelIds)).toBe(true);
         }
       }),
-      { numRuns: 250 },
+      { seed: 0x5eed, numRuns: 250 },
     );
   });
 
@@ -45,7 +45,7 @@ describe('Property-based fuzzing for crypto, SSRF, and routing parsers (fast-che
           expect(isBlockedSsrfHostname(`192.168.${c}.${d}`)).toBe(true);
         },
       ),
-      { numRuns: 200 },
+      { seed: 0x5eed, numRuns: 200 },
     );
   });
 
@@ -65,7 +65,7 @@ describe('Property-based fuzzing for crypto, SSRF, and routing parsers (fast-che
           await expect(decryptSecret(envelope, key, `${aad}:tampered`)).rejects.toThrow();
         },
       ),
-      { numRuns: 40 },
+      { seed: 0x5eed, numRuns: 40 },
     );
   });
 
@@ -101,7 +101,7 @@ describe('Property-based fuzzing for crypto, SSRF, and routing parsers (fast-che
           expect(JSON.parse(out1)).toEqual(payload);
         },
       ),
-      { numRuns: 100 },
+      { seed: 0x5eed, numRuns: 100 },
     );
   });
 });

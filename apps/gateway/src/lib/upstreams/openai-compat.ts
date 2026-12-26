@@ -814,19 +814,20 @@ export async function peekFirstSseEvent(options: {
         return;
       }
       try {
-        const { done, value } = await reader.read();
-        if (done) {
-          closed = true;
-          try {
+        // A pull that neither enqueues nor closes can leave a pending read
+        // unresolved. Skip empty transport chunks within this same pull.
+        while (!closed) {
+          const { done, value } = await reader.read();
+          if (closed) return;
+          if (done) {
+            closed = true;
             reader.releaseLock();
-          } catch {
-            // ignore
+            controller.close();
+            return;
           }
-          controller.close();
-          return;
-        }
-        if (value && value.byteLength > 0) {
+          if (!value.byteLength) continue;
           controller.enqueue(value);
+          return;
         }
       } catch (err) {
         closed = true;

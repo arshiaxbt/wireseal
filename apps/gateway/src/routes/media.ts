@@ -742,15 +742,11 @@ async function buildMediaCandidates(options: {
 
   const healthy: MediaCandidate[] = [];
   const cooled: MediaCandidate[] = [];
-  let skippedZdr = false;
 
   for (const model of targetModels) {
     const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
     for (const route of sortedRoutes) {
-      if (zdrOnly && route.privacyPolicy !== 'zdr') {
-        skippedZdr = true;
-        continue;
-      }
+      if (zdrOnly && route.privacyPolicy !== 'zdr') continue;
       if (explicitProviderRaw && route.provider !== explicitProviderRaw && !resolved.alias) continue;
       const creds = credsByProvider.get(route.provider);
       if (!creds || creds.length === 0) continue;
@@ -786,7 +782,7 @@ async function buildMediaCandidates(options: {
     .map(([provider]) => provider);
 
   if (candidates.length === 0) {
-    if (zdrOnly && skippedZdr) {
+    if (zdrOnly) {
       return {
         ok: false,
         status: 422,

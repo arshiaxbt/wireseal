@@ -65,7 +65,7 @@ export function parseRedactMode(headers: Headers): RedactMode {
 
 interface SecretDetectionRule {
   readonly regex: RegExp;
-  readonly mode: 'whole' | 'bearer-token' | 'url-trim';
+  readonly mode: 'whole' | 'value' | 'url-trim';
 }
 
 /**
@@ -75,17 +75,27 @@ interface SecretDetectionRule {
  * atomically as a single secret rather than partially matched as an email address.
  */
 const SECRET_RULES: readonly SecretDetectionRule[] = [
-  // 1. DB / broker connection URLs with credentials or host info (exclude `\` so JSON-escaped quotes are never swallowed)
+  // DB / broker URLs and HTTP URLs with userinfo. Stop before JSON escapes.
   {
     regex: /(?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^\s"'`<>\\]+/gi,
     mode: 'url-trim',
   },
-  // 3. JWT tokens (header.payload.signature)
   {
-    regex: /eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+    regex: /https?:\/\/(?=[^\s"'\x60<>\\/?#@]+@)[^\s"'\x60<>\\]+/gi,
+    mode: 'url-trim',
+  },
+  // Capture entire values before matching provider-specific substrings inside them.
+  {
+    regex: /([?&](?:access_token|api[_-]?key|token|client_secret|password)=)[^\s"'\x60<>\\&#]+/gi,
+    mode: 'value',
+  },
+  { regex: /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{20,}/gi, mode: 'value' },
+  // Start only once per token, including on long runs of repeated JWT prefixes.
+  {
+    regex: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
     mode: 'whole',
   },
-  // 4. Provider & platform API keys
+  // Provider & platform API keys
   { regex: /(?<![A-Za-z0-9_-])wsl_live_[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])github_pat_[A-Za-z0-9_]{20,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])ghp_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
@@ -95,11 +105,24 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
   { regex: /(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])AKIA[0-9A-Z]{16}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
-  // 5. Bearer <long-token> values
-  { regex: /\b(Bearer\s+)([A-Za-z0-9._~+/=-]{20,})(?![A-Za-z0-9._~+/=-])/gi, mode: 'bearer-token' },
-  // 6. Email addresses
-  { regex: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, mode: 'whole' },
+  // A word boundary would retry the entire remaining local part after every dot.
+  { regex: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, mode: 'whole' },
 ];
+
+// Match across invisible formatting marks, but replace the original span so
+// reversible mode keeps the exact input and unrelated Unicode text unchanged.
+const INVISIBLE_MARK = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/;
+
+function visibleText(input: string, stripMarks: boolean) {
+  if (!stripMarks || !INVISIBLE_MARK.test(input)) return { text: input };
+  const offsets = new Uint32Array(input.length);
+  let length = 0;
+  for (let i = 0; i < input.length; i++) {
+    if (INVISIBLE_MARK.test(input[i]!)) continue;
+    offsets[length++] = i;
+  }
+  return { text: input.replace(new RegExp(INVISIBLE_MARK, 'g'), ''), offsets };
+}
 
 class SecretScrubberState {
   readonly nonce: string = generateRedactNonceHex();
@@ -121,120 +144,66 @@ class SecretScrubberState {
     return placeholder;
   }
 
-  /**
-   * Linear O(N) PEM private key block scanner (immune to quadratic ReDoS backtracking on
-   * multi-megabyte payloads containing repeated `-----BEGIN ... PRIVATE KEY-----` markers).
-   */
   private scrubPemBlocks(input: string): string {
-    const beginMarker = '-----BEGIN ';
-    const keySuffixes = ['PRIVATE KEY BLOCK-----', 'PRIVATE KEY-----'] as const;
-    const endMarker = '-----END ';
-    if (!input.includes(beginMarker) || !input.includes(endMarker)) {
-      return input;
-    }
+    if (!input.includes('-----BEGIN ') || !input.includes('-----END ')) return input;
 
-    const missingFooters = new Set<string>();
+    // Bound the label scan and index footers once. Only search forward for a
+    // footer known to exist, then skip the entire matched block.
+    const lastFooter = new Map<string, number>();
+    for (const end of input.matchAll(/-----END ([^-\n]{0,64}PRIVATE KEY(?: BLOCK)?-----)/g)) {
+      lastFooter.set(end[1]!, end.index);
+    }
+    const header = /-----BEGIN ([^-\n]{0,64}PRIVATE KEY(?: BLOCK)?-----)/g;
     let out = '';
     let cursor = 0;
-    while (cursor < input.length) {
-      const startIdx = input.indexOf(beginMarker, cursor);
-      if (startIdx === -1) {
-        out += input.slice(cursor);
-        break;
-      }
-
-      const headerSearchFrom = startIdx + beginMarker.length;
-      const lineEndIdx = input.indexOf('\n', headerSearchFrom);
-      const headerWindowEnd =
-        lineEndIdx === -1
-          ? Math.min(input.length, headerSearchFrom + 96)
-          : Math.min(lineEndIdx, headerSearchFrom + 96);
-      const headerSlice = input.slice(headerSearchFrom, headerWindowEnd);
-
-      let matchedSuffix: string | null = null;
-      let relEndIdx = -1;
-      for (const suffix of keySuffixes) {
-        const idx = headerSlice.indexOf(suffix);
-        if (idx !== -1 && (relEndIdx === -1 || idx < relEndIdx)) {
-          relEndIdx = idx;
-          matchedSuffix = suffix;
-        }
-      }
-
-      if (!matchedSuffix || relEndIdx === -1) {
-        out += input.slice(cursor, headerSearchFrom);
-        cursor = headerSearchFrom;
-        continue;
-      }
-
-      const headerMid = headerSlice.slice(0, relEndIdx);
-      if (headerMid.includes('-') || headerMid.length > 64) {
-        out += input.slice(cursor, headerSearchFrom);
-        cursor = headerSearchFrom;
-        continue;
-      }
-
-      const bodyStart = headerSearchFrom + relEndIdx + matchedSuffix.length;
-      const expectedFooter = `${endMarker}${headerMid}${matchedSuffix}`;
-      if (missingFooters.has(expectedFooter)) {
-        out += input.slice(cursor, bodyStart);
-        cursor = bodyStart;
-        continue;
-      }
-
-      const footerStartIdx = input.indexOf(expectedFooter, bodyStart);
-      if (footerStartIdx === -1) {
-        missingFooters.add(expectedFooter);
-        out += input.slice(cursor, bodyStart);
-        cursor = bodyStart;
-        continue;
-      }
-
-      const blockEnd = footerStartIdx + expectedFooter.length;
-      const fullBlock = input.slice(startIdx, blockEnd);
-      out += input.slice(cursor, startIdx);
-      out += this.register(fullBlock);
-      cursor = blockEnd;
+    for (let match = header.exec(input); match; match = header.exec(input)) {
+      const label = match[1]!;
+      if ((lastFooter.get(label) ?? -1) < header.lastIndex) continue;
+      const footer = '-----END ' + label;
+      const end = input.indexOf(footer, header.lastIndex) + footer.length;
+      out += input.slice(cursor, match.index) + this.register(input.slice(match.index, end));
+      cursor = header.lastIndex = end;
     }
-    return out;
+    return out + input.slice(cursor);
   }
 
   scrubString(input: string): string {
     if (!input) return input;
-    const sessionPlaceholderRe = new RegExp(`^__WSL_SECRET_${this.nonce}_\\d+__$`);
-    const isExactPlaceholder = (candidate: string): boolean =>
-      sessionPlaceholderRe.test(candidate);
     // Neutralize any accidental collision with this session's CSPRNG nonce in raw untrusted input
     const safeInput = input.includes(`${PLACEHOLDER_PREFIX}${this.nonce}_`)
       ? input.split(`${PLACEHOLDER_PREFIX}${this.nonce}_`).join('__WSL_REDACTED_LITERAL_')
       : input;
-    let current = this.scrubPemBlocks(safeInput);
+    const current = this.scrubPemBlocks(safeInput);
+    // Marks can also separate a key from an ordinary word. Check the original
+    // boundaries after handling tokens that contain marks.
+    const normalized = INVISIBLE_MARK.test(current) ? this.scrubCredentials(current, true) : current;
+    return this.scrubCredentials(normalized, false);
+  }
+
+  private scrubCredentials(current: string, stripMarks: boolean): string {
+    let view = visibleText(current, stripMarks);
     for (const rule of SECRET_RULES) {
-      rule.regex.lastIndex = 0;
-      if (rule.mode === 'bearer-token') {
-        current = current.replace(rule.regex, (fullMatch, prefix: string, token: string) => {
-          if (!token || isExactPlaceholder(token)) {
-            return fullMatch;
-          }
-          return `${prefix}${this.register(token)}`;
-        });
-      } else if (rule.mode === 'url-trim') {
-        current = current.replace(rule.regex, (match) => {
-          if (isExactPlaceholder(match)) return match;
-          let trimmed = match;
-          let trailing = '';
-          while (trimmed.length > 0 && /[.,;)]$/.test(trimmed)) {
-            trailing = trimmed.slice(-1) + trailing;
-            trimmed = trimmed.slice(0, -1);
-          }
-          if (!trimmed || isExactPlaceholder(trimmed)) return match;
-          return `${this.register(trimmed)}${trailing}`;
-        });
-      } else {
-        current = current.replace(rule.regex, (match) => {
-          if (isExactPlaceholder(match)) return match;
-          return this.register(match);
-        });
+      let out = '';
+      let cursor = 0;
+      for (const match of view.text.matchAll(rule.regex)) {
+        const start = match.index + (rule.mode === 'value' ? match[1]!.length : 0);
+        let end = match.index + match[0].length;
+        if (rule.mode === 'url-trim') {
+          while (end > start && '.,;)'.includes(view.text[end - 1]!)) end--;
+        }
+        const rawStart = view.offsets ? view.offsets[start]! : start;
+        const rawEnd = view.offsets ? view.offsets[end - 1]! + 1 : end;
+        const secret = current.slice(rawStart, rawEnd);
+        if (this.placeholderToSecret.has(secret)) continue;
+        // A later rule can span an earlier match, e.g. a key in an email's
+        // local part. Store the original value so restoration stays single-pass.
+        const original = unmaskPlainText(secret, this.placeholderToSecret, this.nonce);
+        out += current.slice(cursor, rawStart) + this.register(original);
+        cursor = rawEnd;
+      }
+      if (cursor > 0) {
+        current = out + current.slice(cursor);
+        view = visibleText(current, stripMarks);
       }
     }
     return current;
@@ -247,7 +216,7 @@ function scrubContentParts(
 ): readonly NormalizedContentPart[] {
   return parts.map((part) => {
     if (part.type === 'text') {
-      const nextText = state.scrubString(part.text);
+      const nextText = scrubSerializedJsonOrString(part.text, state, true);
       return nextText === part.text ? part : { ...part, text: nextText };
     }
     return part;
@@ -293,11 +262,9 @@ function scrubAllJsonStringLeaves(value: unknown, state: SecretScrubberState): u
     return value.map((item) => scrubAllJsonStringLeaves(item, state));
   }
   if (value !== null && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = scrubAllJsonStringLeaves(v, state);
-    }
-    return out;
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, scrubAllJsonStringLeaves(v, state)]),
+    );
   }
   return value;
 }
@@ -313,7 +280,9 @@ function scrubSerializedJsonOrString(
     try {
       const parsed = JSON.parse(raw) as unknown;
       if (!requireObjectOrArray || (parsed !== null && typeof parsed === 'object')) {
-        return JSON.stringify(scrubAllJsonStringLeaves(parsed, state));
+        const before = state.replacementCount;
+        const scrubbed = scrubAllJsonStringLeaves(parsed, state);
+        return state.replacementCount === before ? raw : JSON.stringify(scrubbed);
       }
     } catch {
       // Fall back to direct string scrubbing when invalid JSON
@@ -325,10 +294,7 @@ function scrubSerializedJsonOrString(
 function scrubMessage(msg: NormalizedMessage, state: SecretScrubberState): NormalizedMessage {
   let content = msg.content;
   if (typeof msg.content === 'string') {
-    content =
-      msg.role === 'tool'
-        ? scrubSerializedJsonOrString(msg.content, state, true)
-        : state.scrubString(msg.content);
+    content = scrubSerializedJsonOrString(msg.content, state, true);
   } else if (Array.isArray(msg.content)) {
     content = scrubContentParts(msg.content, state);
   }
@@ -423,7 +389,7 @@ export function redactTextInMemory(
   readonly session: RedactionSession;
 } {
   const state = new SecretScrubberState();
-  const redactedText = state.scrubString(text);
+  const redactedText = scrubSerializedJsonOrString(text, state, true);
   return {
     redactedText,
     session: {
@@ -442,7 +408,7 @@ export function redactTextInMemory(
  * Replaces `__WSL_SECRET_<nonce>_<N>__` placeholders in a plain string back to original secrets,
  * strictly scoped to `expectedNonce` (or the session nonce inferred from `placeholderToSecret`).
  */
-export function unmaskText(
+function unmaskPlainText(
   text: string,
   placeholderToSecret: ReadonlyMap<string, string>,
   expectedNonce?: string,
@@ -464,17 +430,15 @@ function unmaskJsonValueRecursive(
   expectedNonce?: string,
 ): unknown {
   if (typeof value === 'string') {
-    return unmaskText(value, placeholderToSecret, expectedNonce);
+    return unmaskPlainText(value, placeholderToSecret, expectedNonce);
   }
   if (Array.isArray(value)) {
     return value.map((item) => unmaskJsonValueRecursive(item, placeholderToSecret, expectedNonce));
   }
   if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = unmaskJsonValueRecursive(v, placeholderToSecret, expectedNonce);
-    }
-    return out;
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, unmaskJsonValueRecursive(v, placeholderToSecret, expectedNonce)]),
+    );
   }
   return value;
 }
@@ -522,13 +486,11 @@ function scrubJsonValueRecursive(
     return value.map((item) => scrubJsonValueRecursive(item, state, skipKeys));
   }
   if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = shouldSkipJsonField(k, v, skipKeys)
-        ? v
-        : scrubJsonValueRecursive(v, state, skipKeys);
-    }
-    return out;
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [
+        k, shouldSkipJsonField(k, v, skipKeys) ? v : scrubJsonValueRecursive(v, state, skipKeys),
+      ]),
+    );
   }
   return value;
 }
@@ -587,11 +549,12 @@ function unmaskToolArgumentsString(
     const parsed = JSON.parse(rawArgs) as unknown;
     return JSON.stringify(unmaskJsonValueRecursive(parsed, placeholderToSecret, expectedNonce));
   } catch {
-    return unmaskText(rawArgs, placeholderToSecret, expectedNonce);
+    return unmaskPlainText(rawArgs, placeholderToSecret, expectedNonce);
   }
 }
 
-function unmaskContentPreservingJson(
+/** Restore standalone JSON by value so multiline secrets remain properly escaped. */
+export function unmaskText(
   rawContent: string,
   placeholderToSecret: ReadonlyMap<string, string>,
   expectedNonce?: string,
@@ -608,7 +571,7 @@ function unmaskContentPreservingJson(
       // Fall back to plain text unmasking when content is not standalone JSON
     }
   }
-  return unmaskText(rawContent, placeholderToSecret, expectedNonce);
+  return unmaskPlainText(rawContent, placeholderToSecret, expectedNonce);
 }
 
 /**
@@ -636,7 +599,7 @@ export function unmaskOpenAiCompletion(
       const msg = choice.message;
       const nextContent =
         typeof msg.content === 'string'
-          ? unmaskContentPreservingJson(msg.content, map, nonce)
+          ? unmaskText(msg.content, map, nonce)
           : msg.content;
       const nextReasoningContent =
         typeof msg.reasoning_content === 'string'

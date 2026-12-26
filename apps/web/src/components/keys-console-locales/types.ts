@@ -184,6 +184,11 @@ export interface KeysUiStrings {
   readonly unlockedFootnoteRemainingSuffix: string;
   readonly unlockedFootnoteComplete: string;
   readonly unlockedLoadingLabel: string;
+  readonly advisorTitle: string;
+  readonly advisorProviderSingular: string;
+  readonly advisorProviderPlural: string;
+  readonly advisorRequestsPerDay: string;
+  readonly advisorQuotaHint: string;
   readonly quickPasteHint: string;
   readonly vaultModeShort: string;
   readonly statelessModeShort: string;

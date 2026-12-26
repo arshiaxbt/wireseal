@@ -102,6 +102,7 @@ import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn, formatRelativeTime, isRetiredCredential } from '@/lib/utils';
 import { formatProviderName, formatProviderShort } from '@/lib/catalog-utils';
+import { computeSmartPoolAdvice, type SmartPoolAdvice } from '@/lib/smart-pool-advisor';
 
 type KeyScopePreset = 'all' | 'zdr' | 'fast' | 'flagship' | 'custom';
 type KeyExpiryDays = 1 | 7 | 30 | 90 | null;
@@ -773,9 +774,11 @@ export function KeysConsole({
   const [expandedProviderId, setExpandedProviderId] = React.useState<UpstreamProviderId | null>(
     () => (isByokProviderId(focusedProviderParam) ? focusedProviderParam : null),
   );
+  const pendingConnectionRef = React.useRef<UpstreamProviderId | null>(null);
   const [oauthBackupOpen, setOauthBackupOpen] = React.useState<Record<string, boolean>>({});
   const [hordePersonalKeyOpen, setHordePersonalKeyOpen] = React.useState(false);
   const [credentials, setCredentials] = React.useState<StoredCredentialItem[]>([]);
+  const [poolReady, setPoolReady] = React.useState(false);
   const [disabledZeroSignupPools, setDisabledZeroSignupPools] = React.useState<
     UpstreamProviderId[]
   >([]);
@@ -878,53 +881,33 @@ export function KeysConsole({
 
   const activeConnectedProviderCount = activeConnectedProviderIds.length;
 
-  const offlineProviderSet = React.useMemo(
-    () => new Set<UpstreamProviderId>(directory.offlineProviders ?? []),
-    [directory.offlineProviders],
-  );
-
-  const liveLlmEntries = React.useMemo(
+  const oauthProviderIds = React.useMemo(
     () =>
-      directory.models.filter(
-        (e) => e.liveAvailable !== false && e.healthState !== 'pruned',
+      new Set(
+        visibleOAuthCards
+          .filter((card) => oauthAvailability[card.availabilityKey])
+          .map((card) => card.providerId),
       ),
-    [directory.models],
+    [visibleOAuthCards, oauthAvailability],
   );
 
-  const liveMediaModels = React.useMemo(
+  const poolAdvice = React.useMemo(
     () =>
-      MEDIA_MODELS.filter((m) =>
-        m.routes.some((route) => !offlineProviderSet.has(route.provider)),
-      ),
-    [offlineProviderSet],
+      poolReady
+        ? computeSmartPoolAdvice(activeConnectedProviderIds, {
+            models: directory.models,
+            offlineProviders: directory.offlineProviders,
+            oauthProviders: oauthProviderIds,
+          })
+        : null,
+    [
+      poolReady,
+      activeConnectedProviderIds,
+      directory.models,
+      directory.offlineProviders,
+      oauthProviderIds,
+    ],
   );
-
-  const liveCatalogTotal = liveLlmEntries.length + liveMediaModels.length;
-
-  const unlockedTotal = React.useMemo(() => {
-    if (activeConnectedProviderIds.length === 0) return 0;
-    const activeSet = new Set<UpstreamProviderId>(activeConnectedProviderIds);
-    const seenIds = new Set<string>();
-    for (const entry of liveLlmEntries) {
-      if (
-        entry.model.routes.some(
-          (route) => activeSet.has(route.provider) && !offlineProviderSet.has(route.provider),
-        )
-      ) {
-        seenIds.add(entry.model.id);
-      }
-    }
-    for (const m of liveMediaModels) {
-      if (
-        m.routes.some(
-          (route) => activeSet.has(route.provider) && !offlineProviderSet.has(route.provider),
-        )
-      ) {
-        seenIds.add(m.id);
-      }
-    }
-    return seenIds.size;
-  }, [activeConnectedProviderIds, liveLlmEntries, liveMediaModels, offlineProviderSet]);
 
   const connectedByokCount = React.useMemo(() => {
     let count = 0;
@@ -1010,6 +993,7 @@ export function KeysConsole({
           setDisabledZeroSignupPools([...prefsData.disabledZeroSignupPools]);
         }
       }
+      setPoolReady(credsRes.ok && Boolean(prefsRes?.ok));
       if (telemetryRes?.ok) {
         const data = (await telemetryRes.json()) as AccountTelemetryPayload;
         setTelemetry(data);
@@ -1030,6 +1014,37 @@ export function KeysConsole({
     void loadConsoleData();
   }, [loadConsoleData]);
 
+  const openByokRow = React.useCallback((id: UpstreamProviderId) => {
+    const group = getGroupForByokProvider(id);
+    if (!group) return;
+    setByokFilter('all');
+    setOpenGroups((prev) => ({ ...prev, [group]: true }));
+    setExpandedProviderId(id);
+  }, []);
+
+  function handleAdvisorConnect(id: UpstreamProviderId) {
+    pendingConnectionRef.current = id;
+    setFocusedProviderDismissed(true);
+    if (!oauthProviderIds.has(id)) openByokRow(id);
+    setConsoleTab('sources');
+  }
+
+  // The sources panel mounts only after the previous tab's exit animation finishes.
+  const focusPendingConnection = React.useCallback(
+    (panel: HTMLDivElement | null) => {
+      const id = pendingConnectionRef.current;
+      if (!panel || !id) return;
+      pendingConnectionRef.current = null;
+      const control = panel.querySelector<HTMLElement>(`[data-provider-connect="${id}"]`);
+      control?.focus({ preventScroll: true });
+      control?.closest('[data-provider-row]')?.scrollIntoView({
+        behavior: reduceMotion ? 'auto' : 'smooth',
+        block: 'center',
+      });
+    },
+    [reduceMotion],
+  );
+
   React.useEffect(() => {
     if (tabParam === 'usage') {
       setConsoleTab('usage');
@@ -1037,18 +1052,11 @@ export function KeysConsole({
       setConsoleTab('combos');
     } else if (focusedProviderParam || tabParam === 'sources') {
       setConsoleTab('sources');
-      if (isByokProviderId(focusedProviderParam)) {
-        setByokFilter('all');
-        const targetGroup = getGroupForByokProvider(focusedProviderParam);
-        if (targetGroup) {
-          setOpenGroups((prev) => ({ ...prev, [targetGroup]: true }));
-        }
-        setExpandedProviderId(focusedProviderParam);
-      }
+      if (isByokProviderId(focusedProviderParam)) openByokRow(focusedProviderParam);
     } else if (tabParam === 'keys') {
       setConsoleTab('keys');
     }
-  }, [comboParam, focusedProviderParam, tabParam]);
+  }, [comboParam, focusedProviderParam, tabParam, openByokRow]);
 
   React.useEffect(() => {
     if (
@@ -1880,6 +1888,7 @@ export function KeysConsole({
     resetAccountQuotas();
     setKeys([]);
     setHasLoadedKeys(false);
+    setPoolReady(false);
     setCreateBarOpen(false);
     setCredentials([]);
     setTelemetry(null);
@@ -3607,7 +3616,7 @@ export function KeysConsole({
                   {/* Compact 1-Row Live Gateway Check Hairline Footer Strip */}
                   <section
                     aria-label={t.keys.liveGatewayTest}
-                    className="flex flex-wrap items-center justify-between gap-4 pt-1"
+                    className="flex flex-wrap items-center justify-between gap-2 pt-1 sm:gap-4"
                   >
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
                       <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
@@ -3625,9 +3634,11 @@ export function KeysConsole({
                         <span>{t.keys.liveGatewayTest}</span>
                       </span>
 
-                      <span aria-hidden="true" className="text-border-strong">
-                        ·
-                      </span>
+                      {(pingState.error || pingState.connected) && (
+                        <span aria-hidden="true" className="hidden text-border-strong sm:inline">
+                          ·
+                        </span>
+                      )}
 
                       {pingState.error ? (
                         <span className="text-failed">{pingState.error}</span>
@@ -3677,11 +3688,7 @@ export function KeysConsole({
                             </button>
                           )}
                         </div>
-                      ) : activeConnectedProviderCount > 0 ? (
-                        <span className="text-muted-foreground">
-                          {formatMessage(ui.gatewayReady, { count: activeConnectedProviderCount })}
-                        </span>
-                      ) : (
+                      ) : activeConnectedProviderCount === 0 ? (
                         <button
                           type="button"
                           onClick={() => setConsoleTab('sources')}
@@ -3690,7 +3697,7 @@ export function KeysConsole({
                           <span>{ui.connectSourceFirst}</span>
                           <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
                         </button>
-                      )}
+                      ) : null}
                     </div>
 
                     <button
@@ -3708,26 +3715,23 @@ export function KeysConsole({
                     </button>
                   </section>
 
-                  {/* Quiet Unlocked Models Link Row */}
-                  <div className="flex items-center justify-between border-t border-border/70 pt-3 text-xs">
+                  {poolAdvice ? (
+                    <SmartPoolAdvisor
+                      advice={poolAdvice}
+                      ui={ui}
+                      locale={locale}
+                      onConnect={handleAdvisorConnect}
+                    />
+                  ) : (
                     <Link
                       href="/models?tab=my-access"
                       prefetch={false}
-                      className="inline-flex items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground hover:underline underline-offset-4"
+                      className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
                     >
-                      <span>
-                        {!hasLoadedKeys
-                          ? ui.unlockedLoadingLabel
-                          : locale === 'en'
-                            ? `${unlockedTotal} ${unlockedTotal === 1 ? ui.modelSingular : ui.modelPlural} ready`
-                            : formatMessage(ui.unlockedReadyTitle, {
-                                count: unlockedTotal,
-                                total: liveCatalogTotal,
-                              })}
-                      </span>
-                      <ArrowRight className="size-3 shrink-0 rtl:rotate-180" aria-hidden="true" />
+                      {hasLoadedKeys ? ui.unlockedOpenCatalogLink : ui.unlockedLoadingLabel}
+                      <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
                     </Link>
-                  </div>
+                  )}
 
                   {/* Sign-In & Recovery: Full Card Only When Missing Recovery, Else Collapsed 1-Line <details> */}
                   {identities &&
@@ -3919,7 +3923,7 @@ export function KeysConsole({
 
               {/* TAB 2: FREE SOURCES */}
               {consoleTab === 'sources' && (
-                <div className="space-y-8">
+                <div ref={focusPendingConnection} className="space-y-8">
                   {focusedProviderMeta && (
                     <section
                       data-focused-provider-handoff={focusedProviderMeta.id}
@@ -4031,12 +4035,7 @@ export function KeysConsole({
                           <button
                             type="button"
                             onClick={() => {
-                              if (isByokProviderId(focusedProviderMeta.id)) {
-                                setByokFilter('all');
-                                const grp = getGroupForByokProvider(focusedProviderMeta.id);
-                                if (grp) setOpenGroups((prev) => ({ ...prev, [grp]: true }));
-                                setExpandedProviderId(focusedProviderMeta.id);
-                              }
+                              openByokRow(focusedProviderMeta.id);
                               document
                                 .querySelector<HTMLElement>(
                                   `[data-provider-row="${CSS.escape(focusedProviderMeta.id)}"]`,
@@ -4635,6 +4634,7 @@ export function KeysConsole({
                               <div className="flex flex-wrap items-center gap-3">
                                 <a
                                   href={card.startPath}
+                                  data-provider-connect={providerId}
                                   className={cn(
                                     'inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold instrument-press',
                                     isConnected
@@ -4873,6 +4873,7 @@ export function KeysConsole({
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                               <button
                                 type="button"
+                                data-provider-connect={pool.providerId}
                                 disabled={togglingPool}
                                 onClick={() =>
                                   void handleToggleZeroSignupPool(pool.providerId, isDisabled)
@@ -5455,6 +5456,96 @@ export function KeysConsole({
   );
 }
 
+function SmartPoolAdvisor({
+  advice,
+  ui,
+  locale,
+  onConnect,
+}: {
+  readonly advice: SmartPoolAdvice;
+  readonly ui: KeysUiStrings;
+  readonly locale: Locale;
+  readonly onConnect: (id: UpstreamProviderId) => void;
+}) {
+  const { connectedProviders, unlockedModels, dailyRequests, recommendations } = advice;
+  const { format } = React.useMemo(() => new Intl.NumberFormat(locale), [locale]);
+  const modelUnit = (count: number) => (count === 1 ? ui.modelSingular : ui.modelPlural);
+
+  return (
+    <section
+      aria-label={ui.advisorTitle}
+      className="@container min-w-0 rounded-xl border border-border text-xs tabular-nums"
+    >
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+        <div className="flex w-full items-center justify-between gap-3 @2xl:w-auto">
+          <h2 className="text-sm font-semibold text-foreground">{ui.advisorTitle}</h2>
+          <span className="text-[11px] text-muted-foreground">{ui.noCardTag}</span>
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground @2xl:text-xs">
+          <span>
+            <bdi dir="ltr">{format(connectedProviders)}</bdi>{' '}
+            {connectedProviders === 1 ? ui.advisorProviderSingular : ui.advisorProviderPlural}
+          </span>
+          <Link
+            href="/models?tab=my-access"
+            prefetch={false}
+            title={ui.unlockedOpenCatalogLink}
+            className="inline-flex items-center gap-1 text-secondary-foreground underline-offset-4 hover:text-foreground hover:underline"
+          >
+            <bdi dir="ltr">{format(unlockedModels)}</bdi>
+            <span className="@2xl:hidden">{modelUnit(unlockedModels)}</span>
+            <span className="hidden @2xl:inline">
+              {unlockedModels === 1 ? ui.modelSingular : ui.heroModelsUnlocked}
+            </span>
+            <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
+          </Link>
+          <span title={ui.advisorQuotaHint}>
+            <bdi dir="ltr">≈{format(dailyRequests)}</bdi> {ui.advisorRequestsPerDay}
+          </span>
+        </div>
+      </header>
+      {recommendations.length > 0 && (
+        <ol className="grid divide-y divide-border border-t border-border @[56rem]:auto-cols-fr @[56rem]:grid-flow-col @[56rem]:divide-x @[56rem]:divide-y-0">
+          {recommendations.map(({ provider, newModels, dailyRequests: gain }) => (
+            <li key={provider.id} className="min-w-0">
+              <button
+                type="button"
+                onClick={() => onConnect(provider.id)}
+                className="group flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-start transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-verified"
+              >
+                <span className="flex min-w-0 flex-col gap-1">
+                  <span className="flex items-center gap-2 text-[13px] font-medium text-foreground">
+                    <ProviderMark providerId={provider.id} size={16} className="shrink-0" />
+                    <bdi dir="ltr">{provider.shortName}</bdi>
+                  </span>
+                  <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted-foreground">
+                    <span>
+                      <bdi dir="ltr" className="font-medium text-verified">
+                        +{format(newModels)}
+                      </bdi>{' '}
+                      {modelUnit(newModels)}
+                    </span>
+                    <span>
+                      <bdi dir="ltr" className="font-medium text-verified">
+                        +{format(gain)}
+                      </bdi>{' '}
+                      {ui.advisorRequestsPerDay}
+                    </span>
+                  </span>
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-1 font-medium text-secondary-foreground group-hover:text-foreground">
+                  {ui.connectVerb}
+                  <ArrowRight className="size-3.5 rtl:rotate-180" aria-hidden="true" />
+                </span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
 interface ProviderLedgerRowProps {
   readonly providerMeta: ProviderMetadata;
   readonly displayName: string;
@@ -5791,6 +5882,7 @@ function ProviderLedgerRow({
                   <input
                     type="password"
                     dir="ltr"
+                    data-provider-connect={providerMeta.id}
                     value={inputValue}
                     onChange={(e) => onInputChange(e.target.value)}
                     placeholder={

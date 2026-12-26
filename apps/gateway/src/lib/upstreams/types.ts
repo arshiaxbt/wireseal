@@ -152,10 +152,13 @@ export interface OpenAiChatCompletion {
   readonly usage?: OpenAiUsage;
 }
 
+export type CompatFallback = 'json_schema' | 'tool_arguments';
+
 export type UpstreamInvocationResult =
   | {
       readonly stream: false;
       readonly completion: OpenAiChatCompletion;
+      readonly compatFallbacks?: readonly CompatFallback[];
       readonly upstreamRequestId: string | null;
       readonly upstreamOrigin: string;
       readonly upstreamModelRequested: string;
@@ -167,6 +170,7 @@ export type UpstreamInvocationResult =
   | {
       readonly stream: true;
       readonly body: ReadableStream<Uint8Array>;
+      readonly compatFallbacks?: readonly CompatFallback[];
       readonly upstreamRequestId: string | null;
       readonly upstreamOrigin: string;
       readonly upstreamModelRequested: string;
@@ -177,6 +181,7 @@ export type UpstreamInvocationResult =
     };
 
 export class UpstreamHttpError extends Error {
+  compatFallbacks?: readonly CompatFallback[];
   readonly status: number;
   readonly provider: UpstreamProviderId;
   readonly retryAfterSeconds: number | null;
@@ -187,6 +192,7 @@ export class UpstreamHttpError extends Error {
 
   constructor(options: {
     status: number;
+    compatFallbacks?: readonly CompatFallback[];
     message: string;
     provider: UpstreamProviderId;
     retryAfterSeconds?: number | null;
@@ -197,6 +203,7 @@ export class UpstreamHttpError extends Error {
   }) {
     super(options.message);
     this.name = 'UpstreamHttpError';
+    this.compatFallbacks = options.compatFallbacks;
     this.status = options.status;
     this.provider = options.provider;
     this.retryAfterSeconds = options.retryAfterSeconds ?? null;

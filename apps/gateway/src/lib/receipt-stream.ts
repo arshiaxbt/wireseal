@@ -24,7 +24,7 @@ import {
 import type { QuotaRateLimitInfo } from './quota-do.js';
 import { getSigningKeyMaterial } from './signing.js';
 import type { StructuredOutputHeaderStatus } from './structured-output.js';
-import { extractCachedReadTokens } from './upstreams/types.js';
+import { extractCachedReadTokens, type CompatFallback } from './upstreams/types.js';
 
 export const HEADER_WIRESEAL_FAILOVER_COUNT = WIRESEAL_HEADERS.FAILOVER_COUNT;
 export const HEADER_WIRESEAL_FAILOVER_REASON = WIRESEAL_HEADERS.FAILOVER_REASON;
@@ -33,6 +33,11 @@ export const HEADER_WIRESEAL_ZDR_ENFORCED = WIRESEAL_HEADERS.ZDR_ENFORCED;
 export const HEADER_WIRESEAL_TOOL_SAFETY = WIRESEAL_HEADERS.TOOL_SAFETY;
 export const HEADER_WIRESEAL_SILENT_SWAP = WIRESEAL_HEADERS.SILENT_SWAP;
 export const HEADER_WIRESEAL_MAPPED_FROM = WIRESEAL_HEADERS.MAPPED_FROM;
+export const HEADER_WIRESEAL_COMPAT_FALLBACK = 'X-Wireseal-Compat-Fallback';
+
+export function buildCompatFallbackHeaders(fallbacks?: readonly CompatFallback[]): Record<string, string> {
+  return fallbacks?.length ? { [HEADER_WIRESEAL_COMPAT_FALLBACK]: fallbacks.join(', ') } : {};
+}
 
 export interface ReceiptHeaderInput {
   readonly receiptId: string;
@@ -63,6 +68,7 @@ export interface ReceiptHeaderInput {
   readonly webSearchSources?: number;
   readonly webSearchCitations?: string;
   readonly structuredOutput?: StructuredOutputHeaderStatus;
+  readonly compatFallbacks?: readonly CompatFallback[];
   readonly receiptPersisted?: boolean;
   readonly rateLimit?: QuotaRateLimitInfo | null;
   /** Emitted ONLY on stream === false. Must be omitted on stream === true. */
@@ -85,6 +91,7 @@ export function buildWiresealHeaders(input: ReceiptHeaderInput): Record<string, 
         : input.upstreamProvider,
     [HEADER_WIRESEAL_ZDR_ENFORCED]: input.zdrEnforced ? 'true' : 'false',
     [HEADER_WIRESEAL_TOOL_SAFETY]: input.toolCallSafety ?? 'no-tools',
+    ...buildCompatFallbackHeaders(input.compatFallbacks),
   };
   if (input.silentSwapDetected !== undefined) {
     headers[HEADER_WIRESEAL_SILENT_SWAP] = input.silentSwapDetected ? 'true' : 'false';

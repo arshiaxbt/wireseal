@@ -16,6 +16,7 @@ import {
 import { hasAuthHeader, verifySelfHostApiKey } from './lib/auth.js';
 import { DEFAULT_WEB_ORIGIN, getRequestOrigin, resolveWebOriginForOAuth } from './lib/origin.js';
 import { QuotaCoordinatorDO } from './lib/quota-do.js';
+import { HEADER_WIRESEAL_COMPAT_FALLBACK } from './lib/receipt-stream.js';
 import { chatCompletionsRoute } from './routes/chat-completions.js';
 import { docsMcpRoute } from './routes/docs-mcp.js';
 import { healthRoute } from './routes/health.js';
@@ -44,6 +45,7 @@ export interface CreateGatewayAppOptions {
 const EXPOSED_CORS_HEADERS = [
   ...new Set([
     ...Object.values(WIRESEAL_HEADERS),
+    HEADER_WIRESEAL_COMPAT_FALLBACK,
     'X-Wireseal-Sandbox',
     'Idempotency-Key',
     'Retry-After',

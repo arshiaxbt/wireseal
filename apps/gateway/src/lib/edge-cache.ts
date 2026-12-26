@@ -9,7 +9,7 @@ import {
 } from '@wireseal/shared';
 import { getEdgeCache } from '../env.js';
 import type { AuthenticatedPrincipal } from './auth.js';
-import type { OpenAiChatCompletion, OpenAiUsage } from './upstreams/types.js';
+import type { CompatFallback, OpenAiChatCompletion, OpenAiUsage } from './upstreams/types.js';
 
 export const DEFAULT_EDGE_CACHE_TTL_SECONDS = 300;
 export const MIN_EDGE_CACHE_TTL_SECONDS = 30;
@@ -34,6 +34,7 @@ export interface CachedEdgeResponseEntry {
   readonly proofTier: ProofTier;
   readonly quotaSource: QuotaSource;
   readonly toolCallSafety?: ToolCallSafety;
+  readonly compatFallbacks?: readonly CompatFallback[];
   readonly promptTokens: number | null;
   readonly completionTokens: number | null;
   readonly cachedAtMs: number;

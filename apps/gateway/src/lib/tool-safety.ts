@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ToolCallSafety, UpstreamProviderId, WiresealErrorContext } from '@wireseal/shared';
+import { normalizeToolArguments } from './json-compat.js';
 import { validateAgainstJsonSchema } from './structured-output.js';
 import type { OpenAiChatCompletion } from './upstreams/types.js';
 
@@ -123,6 +124,49 @@ function validateParsedToolArguments(
     return validateAgainstJsonSchema(parsed, schema).valid;
   }
   return true;
+}
+
+function normalizeFunctionArguments<T extends { readonly arguments?: string } | null | undefined>(
+  fn: T,
+): T {
+  if (typeof fn?.arguments !== 'string') return fn;
+  const args = normalizeToolArguments(fn.arguments);
+  return args === fn.arguments ? fn : { ...fn, arguments: args };
+}
+
+/**
+ * Normalize complete calls before unmasking, schema inspection, protocol translation and
+ * signing. Keep every choice and tool name intact for the undeclared-tool firewall.
+ */
+export function normalizeCompletionToolArguments(
+  choices: OpenAiChatCompletion['choices'],
+): OpenAiChatCompletion['choices'] {
+  let changed = false;
+  const normalized = choices.map((choice) => {
+    const message = choice?.message;
+    if (!message) return choice;
+    const legacy = normalizeFunctionArguments(message.function_call);
+    let callsChanged = false;
+    const calls = Array.isArray(message.tool_calls)
+      ? message.tool_calls.map((call) => {
+          const fn = normalizeFunctionArguments(call?.function);
+          if (fn === call?.function) return call;
+          callsChanged = true;
+          return { ...call, function: fn };
+        })
+      : undefined;
+    if (!callsChanged && legacy === message.function_call) return choice;
+    changed = true;
+    return {
+      ...choice,
+      message: {
+        ...message,
+        ...(callsChanged ? { tool_calls: calls } : {}),
+        ...(legacy ? { function_call: legacy } : {}),
+      },
+    };
+  });
+  return changed ? normalized : choices;
 }
 
 function normalizeModelBaseSlug(raw: string): string {
@@ -398,6 +442,64 @@ interface OpenAiSsePayload {
       readonly function_call?: SseDeltaLegacyFunctionCall | null;
     };
   }>;
+}
+
+/**
+ * Some proxies deliver an entire SSE response in the first read. Only consider that
+ * already-buffered case, with one JSON data line per event and a terminal [DONE].
+ * Never guess where a live call ends or try to repair an isolated argument delta.
+ */
+export function normalizeBufferedToolArguments(sse: string): string | null {
+  if (!sse.includes('arguments') || !/\r?\n\r?\ndata: *\[DONE\]\r?\n\r?\n$/.test(sse)) {
+    return null;
+  }
+  const frames = sse.split(/(\r?\n\r?\n)/);
+  type Fragment = { frame: number; payload: OpenAiSsePayload; fn: { arguments?: string } };
+  const calls = new Map<string, Fragment[]>();
+  const changedFrames = new Map<number, OpenAiSsePayload>();
+  try {
+    // Keep the original frame separators and leave comments and unrelated events intact.
+    for (let i = 0; i < frames.length - 3; i += 2) {
+      const frame = frames[i]!;
+      if (!frame || /^:[^\r\n]*$/.test(frame)) continue;
+      if (!/^data: *\{[^\r\n]*\}$/.test(frame)) return null;
+      const payload = JSON.parse(frame.slice(5)) as OpenAiSsePayload;
+      if (payload.error || !Array.isArray(payload.choices)) return null;
+      const collect = (key: string, fn?: SseDeltaLegacyFunctionCall | null) => {
+        if (typeof fn?.arguments !== 'string' || !fn.arguments) return;
+        const parts = calls.get(key) ?? [];
+        parts.push({ frame: i, payload, fn });
+        calls.set(key, parts);
+      };
+      for (const [pos, choice] of payload.choices.entries()) {
+        const index = typeof choice.index === 'number' ? choice.index : pos;
+        for (const tc of choice.delta?.tool_calls ?? []) {
+          collect(`${index}:tc:${tc.index ?? 0}`, tc.function);
+        }
+        collect(`${index}:fc`, choice.delta?.function_call);
+      }
+    }
+
+    for (const parts of calls.values()) {
+      const raw = parts.map(({ fn }) => fn.arguments).join('');
+      const repaired = normalizeToolArguments(raw);
+      if (repaired === raw) continue;
+      // Keep the first non-empty position (the firewall's name check) and never
+      // release a complete object before its last fragment. Leave names untouched.
+      for (const [index, part] of parts.entries()) {
+        const start = index === 0 ? 0 : 1;
+        const end = index === parts.length - 1 ? repaired.length : 1;
+        part.fn.arguments = repaired.slice(start, end);
+        changedFrames.set(part.frame, part.payload);
+      }
+    }
+    if (!changedFrames.size) return null;
+    for (const [i, payload] of changedFrames) frames[i] = `data: ${JSON.stringify(payload)}`;
+    return frames.join('');
+  } catch {
+    // Ambiguous or malformed frames must still reach the original fail-closed parser.
+    return null;
+  }
 }
 
 const MAX_PENDING_TOOL_HEADER_FRAMES = 128;

@@ -40,6 +40,7 @@ import {
 } from '../lib/quota-do.js';
 import { toProviderRateLimitSnapshot } from '../lib/rate-limit-headers.js';
 import {
+  buildCompatFallbackHeaders,
   buildWiresealHeaders,
   createReceiptHashingStream,
   createSignedWiresealReceipt,
@@ -1552,6 +1553,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         zdrEnforced: false,
         toolCallSafety: cachedToolSafety,
         cacheStatus: 'HIT',
+        compatFallbacks: cachedHit.compatFallbacks,
         rateLimit: hitQuota.rateLimit,
         ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
         ...(compactionStats
@@ -1764,7 +1766,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         err.code,
         err.message,
         err.retryAfterSeconds,
-        rlHeaders,
+        { ...rlHeaders, ...buildCompatFallbackHeaders(err.compatFallbacks) },
         err.wireseal ? { wireseal: err.wireseal } : undefined,
       );
     }
@@ -1796,6 +1798,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   if (!routed.upstream.stream) {
     let structuredOutputStatus: StructuredOutputHeaderStatus | null = null;
     let processedCompletion = routed.upstream.completion;
+    let compatFallbacks = routed.upstream.compatFallbacks;
     let finalUpstreamModelReturned = routed.upstream.upstreamModelReturned;
     let finalUpstreamRequestId = routed.upstream.upstreamRequestId;
     let finalSilentSwapDetected = routed.upstream.silentSwapDetected;
@@ -1804,6 +1807,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     if (preferNativeJsonSchema) {
       const enforced = await enforceStructuredOutput({
         completion: processedCompletion,
+        compatFallbacks,
         responseFormat: normalizedRequest.response_format,
         provider: routed.candidate.route.provider,
         request: normalizedRequest,
@@ -1824,6 +1828,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           : {}),
       });
       processedCompletion = enforced.completion;
+      compatFallbacks = enforced.compatFallbacks;
       structuredOutputStatus = enforced.status;
       finalUpstreamModelReturned = enforced.upstreamModelReturned;
       finalUpstreamRequestId = enforced.upstreamRequestId;
@@ -1964,6 +1969,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           }
         : {}),
       ...(structuredOutputStatus ? { structuredOutput: structuredOutputStatus } : {}),
+      compatFallbacks,
       receiptPersisted: Boolean((shouldPersist || isIncident) && receiptStore),
       signature: signedReceipt.signature,
     });
@@ -1981,6 +1987,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
             proofTier: routed.candidate.proofTier,
             quotaSource: routed.candidate.quotaSource,
             toolCallSafety: toolInspection.status,
+            compatFallbacks,
             promptTokens,
             completionTokens,
           },
@@ -2195,6 +2202,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     attemptedProviders: routed.attemptedProviders,
     zdrEnforced: plan.zdrOnly,
     toolCallSafety: 'streaming',
+    compatFallbacks: upstreamStream.compatFallbacks,
     rateLimit: lease.rateLimit,
     ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
     ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),

@@ -115,7 +115,7 @@ describe('Provider Compatibility, V4.0 $0.00 Adapters, Router Failover & Safe-Eg
     for (const spec of newProviders) {
       let seenUrl = '';
       let seenAuth = '';
-      let sentBody: Record<string, unknown> = {};
+      const attempts: Record<string, unknown>[] = [];
       const res = await invokeOpenAiCompat({
         provider: spec.provider,
         upstreamModelId: spec.model,
@@ -151,7 +151,8 @@ describe('Provider Compatibility, V4.0 $0.00 Adapters, Router Failover & Safe-Eg
         fetchImpl: async (input, init) => {
           seenUrl = String(input);
           seenAuth = new Headers(init?.headers).get('authorization') ?? '';
-          sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          attempts.push(JSON.parse(String(init?.body)));
+          if (attempts.length === 1) return new Response('Unsupported json_schema', { status: 400 });
           return makeOkCompletion(spec.model, `ok from ${spec.provider}`);
         },
         nowMs,
@@ -160,11 +161,17 @@ describe('Provider Compatibility, V4.0 $0.00 Adapters, Router Failover & Safe-Eg
       expect(res.stream).toBe(false);
       expect(seenUrl, spec.provider).toBe(spec.expectedUrl);
       expect(seenAuth, spec.provider).toBe(`Bearer ${spec.apiKey}`);
+      expect(attempts, spec.provider).toHaveLength(2);
+      const sentBody = attempts[1]!;
       expect(sentBody.max_tokens, spec.provider).toBe(16_384);
       expect(sentBody.reasoning_effort, spec.provider).toBeUndefined();
       expect(sentBody.seed, spec.provider).toBeUndefined();
       expect(sentBody.user, spec.provider).toBeUndefined();
       expect(sentBody.response_format, spec.provider).toEqual({ type: 'json_object' });
+      expect(attempts[0]!.response_format, spec.provider).toEqual({
+        type: 'json_schema',
+        json_schema: { name: 'out', schema: { type: 'object' } },
+      });
       const msgs = sentBody.messages as Array<Record<string, unknown>>;
       expect(msgs[0]?.role, spec.provider).toBe('system');
       expect(msgs[2]?.content, spec.provider).toBe('');
@@ -429,7 +436,7 @@ describe('Provider Compatibility, V4.0 $0.00 Adapters, Router Failover & Safe-Eg
     ];
 
     for (const cfg of providers) {
-      let sent: Record<string, unknown> = {};
+      const attempts: Record<string, unknown>[] = [];
       await invokeOpenAiCompat({
         provider: cfg.provider,
         upstreamModelId: cfg.model,
@@ -492,7 +499,10 @@ describe('Provider Compatibility, V4.0 $0.00 Adapters, Router Failover & Safe-Eg
           ],
         },
         fetchImpl: async (_url, init) => {
-          sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          attempts.push(JSON.parse(String(init?.body)));
+          if (cfg.expectJsonSchemaDowngraded && attempts.length === 1) {
+            return new Response('json_schema is not supported', { status: 422 });
+          }
           return new Response(
             createSseStream([
               `data: {"id":"cmpl_1","model":"${cfg.model}","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n`,
@@ -504,6 +514,7 @@ describe('Provider Compatibility, V4.0 $0.00 Adapters, Router Failover & Safe-Eg
         nowMs,
       });
 
+      const sent = attempts[0]!;
       const msgs = sent.messages as Array<Record<string, unknown>>;
       const tools = sent.tools as Array<{ function: Record<string, unknown> }>;
 
@@ -554,10 +565,15 @@ describe('Provider Compatibility, V4.0 $0.00 Adapters, Router Failover & Safe-Eg
         expect(sent.seed, `${cfg.provider} seed`).toBeUndefined();
         expect(sent.user, `${cfg.provider} user`).toBeUndefined();
       }
-      // 11. response_format json_schema downgrade
+      // 11. Only downgrade after an explicit rejection on this route.
+      expect(attempts, cfg.provider).toHaveLength(cfg.expectJsonSchemaDowngraded ? 2 : 1);
       if (cfg.expectJsonSchemaDowngraded) {
-        expect(sent.response_format, `${cfg.provider} response_format`).toEqual({ type: 'json_object' });
+        expect(attempts[1]!.response_format, cfg.provider).toEqual({ type: 'json_object' });
       }
+      expect(sent.response_format, `${cfg.provider} response_format`).toEqual({
+        type: 'json_schema',
+        json_schema: { name: 'out', schema: { type: 'object' } },
+      });
     }
 
     // Extra check: Cloudflare omitted max_tokens defaults to 4096, tool_choice omitted when tools absent,

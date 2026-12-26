@@ -254,6 +254,11 @@ export const en: Messages = {
     modelsSuffix: 'models',
     resetLabel: 'Reset:',
   },
+  observatory: {
+    filterProvider: 'Filter providers',
+    export: 'Export',
+    downloadTemplate: 'Download visible providers’ 24h telemetry as {format}',
+  },
   verify: {
     title: 'Verify',
     subtitleTemplate:

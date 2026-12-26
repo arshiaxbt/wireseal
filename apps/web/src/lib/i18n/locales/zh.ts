@@ -249,6 +249,11 @@ export const zh: Messages = {
     modelsSuffix: '个模型',
     resetLabel: '重置：',
   },
+  observatory: {
+    filterProvider: '筛选提供商',
+    export: '导出',
+    downloadTemplate: '以 {format} 格式下载当前显示的提供商过去 24 小时的遥测数据',
+  },
   verify: {
     title: '真实性验证',
     subtitleTemplate: '核验签名回执与实时模型真实性。',

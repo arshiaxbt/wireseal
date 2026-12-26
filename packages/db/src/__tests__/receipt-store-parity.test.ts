@@ -109,6 +109,8 @@ function createSqliteBackedD1(): D1DatabaseLike & Required<Pick<D1DatabaseLike, 
 
 function createInMemoryR2(): R2BucketLike {
   const objects = new Map<string, Uint8Array>();
+  const etags = new Map<string, string>();
+  let version = 0;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 
@@ -119,6 +121,7 @@ function createInMemoryR2(): R2BucketLike {
       const copy = new Uint8Array(data);
       return {
         key,
+        etag: etags.get(key)!,
         async text() {
           return decoder.decode(copy);
         },
@@ -127,7 +130,12 @@ function createInMemoryR2(): R2BucketLike {
         },
       };
     },
-    async put(key: string, value: string | ArrayBuffer | ArrayBufferView): Promise<void> {
+    async put(key, value, options) {
+      const condition = options?.onlyIf;
+      if (condition?.etagDoesNotMatch === '*' && objects.has(key)) return null;
+      if (condition?.etagMatches && etags.get(key) !== condition.etagMatches) return null;
+      const etag = String(++version);
+      etags.set(key, etag);
       if (typeof value === 'string') {
         objects.set(key, encoder.encode(value));
       } else if (value instanceof ArrayBuffer) {
@@ -138,11 +146,14 @@ function createInMemoryR2(): R2BucketLike {
           new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)),
         );
       }
+      return { etag };
     },
     async delete(keys: string | string[]): Promise<void> {
       const list = Array.isArray(keys) ? keys : [keys];
+      if (list.length > 1000) throw new Error('R2 bulk delete limit exceeded');
       for (const key of list) {
         objects.delete(key);
+        etags.delete(key);
       }
     },
     async list(options: R2ListOptionsLike = {}): Promise<R2ListResultLike> {
@@ -821,6 +832,163 @@ describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
       expect(loaded?.privacyPolicy).toBe('upstream-logs-no-train');
       expect(await verifyReceipt(loaded!, publicKey)).toBe(true);
     }
+  });
+});
+
+describe('Persistent receipt store reliability', () => {
+  const checkpoint = {
+    origin: 'wireseal.dev/tlog/v1',
+    treeSize: 10,
+    rootHashBase64: 'root-A',
+    note: 'signed note',
+    updatedAt: '2026-12-20T22:00:00.000Z',
+  };
+
+  it.each([
+    ['D1', () => new D1ReceiptStore(createSqliteBackedD1())],
+    ['R2', () => new R2ReceiptStore(createInMemoryR2())],
+  ] as const)(
+    '%s rejects checkpoint rollbacks and conflicting roots, allowing retries and growth',
+    async (_, create) => {
+      const store = create();
+      await store.putCheckpoint(checkpoint);
+      await expect(store.putCheckpoint({ ...checkpoint, treeSize: 9 })).rejects.toThrow(
+        /rollback/i,
+      );
+      await expect(
+        store.putCheckpoint({ ...checkpoint, rootHashBase64: 'root-B' }),
+      ).rejects.toThrow(/conflict/i);
+      await store.putCheckpoint({ ...checkpoint, note: 'retry' });
+      expect(await store.getCheckpoint(checkpoint.origin)).toEqual(checkpoint);
+      expect(await store.getCheckpoint()).toEqual(checkpoint);
+
+      const next = { ...checkpoint, treeSize: 11, rootHashBase64: 'root-B' };
+      await store.putCheckpoint(next);
+      expect(await store.getCheckpoint(checkpoint.origin)).toEqual(next);
+      expect(await store.getCheckpoint()).toEqual(next);
+    },
+  );
+
+  it.each([false, true])(
+    'R2 allows only one concurrent root (existing checkpoint = %s)',
+    async (existing) => {
+      const bucket = createInMemoryR2();
+      const store = new R2ReceiptStore(bucket);
+      if (existing) await store.putCheckpoint({ ...checkpoint, treeSize: 9 });
+      const results = await Promise.allSettled([
+        store.putCheckpoint(checkpoint),
+        new R2ReceiptStore(bucket).putCheckpoint({ ...checkpoint, rootHashBase64: 'root-B' }),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(await store.getCheckpoint()).toEqual(await store.getCheckpoint(checkpoint.origin));
+    },
+  );
+
+  it('R2 retries a failed latest write without replacing the accepted checkpoint', async () => {
+    const bucket = createInMemoryR2();
+    const store = new R2ReceiptStore(bucket);
+    const put = bucket.put.bind(bucket);
+    vi.spyOn(bucket, 'put').mockImplementationOnce(put).mockRejectedValueOnce(new Error('offline'));
+    await expect(store.putCheckpoint(checkpoint)).rejects.toThrow('offline');
+    expect(await store.getCheckpoint(checkpoint.origin)).toEqual(checkpoint);
+    expect(await store.getCheckpoint()).toBeNull();
+    await store.putCheckpoint({ ...checkpoint, note: 'retry' });
+    expect(await store.getCheckpoint()).toEqual(checkpoint);
+  });
+
+  it('R2 rejects a delayed latest write after another publisher advances the checkpoint', async () => {
+    const bucket = createInMemoryR2();
+    const store = new R2ReceiptStore(bucket);
+    await store.putCheckpoint({ ...checkpoint, treeSize: 9 });
+    const next = { ...checkpoint, treeSize: 11, rootHashBase64: 'root-B' };
+    const put = bucket.put.bind(bucket);
+    vi.spyOn(bucket, 'put')
+      .mockImplementationOnce(put)
+      .mockImplementationOnce(async (...args) => {
+        await new R2ReceiptStore(bucket).putCheckpoint(next);
+        return put(...args);
+      });
+
+    await expect(store.putCheckpoint(checkpoint)).rejects.toThrow(/rollback/i);
+    expect(await store.getCheckpoint()).toEqual(next);
+    expect(await store.getCheckpoint(checkpoint.origin)).toEqual(next);
+  });
+
+  it('D1 preserves committed indices when another writer takes the first index of chunk two', async () => {
+    const db = createSqliteBackedD1();
+    const store = new D1ReceiptStore(db);
+    const entries = Array.from({ length: 205 }, (_, i) => ({
+      receiptId: `rcpt_batch_${i}`,
+      leafHashHex: 'a'.repeat(64),
+      payloadJson: '{}',
+    }));
+    const batch = db.batch.bind(db);
+    const spy = vi
+      .spyOn(db, 'batch')
+      .mockImplementationOnce(batch)
+      .mockImplementationOnce(async (statements) => {
+        await store.appendLogEntry({ ...entries[0]!, receiptId: 'other' });
+        return batch(statements);
+      });
+
+    const result = await store.appendLogEntriesBatch(entries);
+    expect(spy.mock.calls.map(([chunk]) => chunk.length)).toEqual([100, 100, 100, 5]);
+    expect(result.map((entry) => entry.receiptId)).toEqual(entries.map((entry) => entry.receiptId));
+    expect(result.map((entry) => entry.merkleIndex)).toEqual(
+      entries.map((_, i) => (i < 100 ? i : i + 1)),
+    );
+    expect(await store.getLogEntry(100)).toMatchObject({ receiptId: 'other' });
+    expect(await store.getTreeSize()).toBe(206);
+  });
+
+  it('D1 preserves committed rows when the binding only supports single statements', async () => {
+    const db = createSqliteBackedD1();
+    const store = new D1ReceiptStore({ prepare: db.prepare });
+    const entry = { receiptId: 'first', leafHashHex: 'a'.repeat(64), payloadJson: '{}' };
+    // Take index 1 immediately after the first commit, independent of promise scheduling.
+    await db
+      .prepare(
+        `CREATE TRIGGER interleave AFTER INSERT ON tlog_entries
+      WHEN NEW.merkle_index = 0 BEGIN
+        INSERT INTO tlog_entries VALUES (1, 'other', NEW.leaf_hash_hex, '{}', NEW.created_at);
+      END`,
+      )
+      .run();
+    const result = await store.appendLogEntriesBatch([entry, { ...entry, receiptId: 'last' }]);
+    expect(await store.getLogEntry(1)).toMatchObject({ receiptId: 'other' });
+    expect(result.map((row) => row.merkleIndex)).toEqual([0, 2]);
+  });
+
+  const expired = JSON.stringify({ receipt: {}, expiresAt: '2000-01-01T00:00:00.000Z' });
+  it.each(['deleteExpiredReceipts', 'pruneExpiredReceipts'] as const)(
+    'R2 %s only deletes expired keys in bounded batches',
+    async (method) => {
+      const bucket = createInMemoryR2();
+      const store = new R2ReceiptStore(bucket);
+      for (let i = 0; i < 2001; i++) await bucket.put(`receipts/${i}.json`, expired);
+      await bucket.put(
+        'receipts/live.json',
+        JSON.stringify({ receipt: {}, expiresAt: '2999-01-01T00:00:00.000Z' }),
+      );
+      const spy = vi.spyOn(bucket, 'delete');
+      const now = new Date().toISOString();
+      expect(await store[method](now)).toBe(2001);
+      expect(await store[method](now)).toBe(0);
+      expect(spy.mock.calls.map(([keys]) => keys.length)).toEqual([1000, 1000, 1]);
+      expect((await bucket.list()).objects).toEqual([{ key: 'receipts/live.json' }]);
+    },
+  );
+
+  it('R2 surfaces a failed delete batch and only retries remaining keys', async () => {
+    const bucket = createInMemoryR2();
+    const store = new R2ReceiptStore(bucket);
+    for (let i = 0; i < 1001; i++) await bucket.put(`receipts/${i}.json`, expired);
+    const remove = bucket.delete.bind(bucket);
+    vi.spyOn(bucket, 'delete')
+      .mockImplementationOnce(remove)
+      .mockRejectedValueOnce(new Error('offline'));
+    await expect(store.deleteExpiredReceipts()).rejects.toThrow('offline');
+    expect(await store.deleteExpiredReceipts()).toBe(1);
   });
 });
 

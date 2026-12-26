@@ -20,6 +20,7 @@ import {
   type TileBatchEntry,
   type WiresealReceipt,
 } from '@wireseal/shared';
+import { isCheckpointRetry } from './checkpoint.js';
 
 /**
  * Minimal structural subset of Cloudflare Workers R2Bucket bindings.
@@ -27,6 +28,7 @@ import {
  */
 export interface R2ObjectBodyLike {
   readonly key: string;
+  readonly etag?: string;
   text(): Promise<string>;
   arrayBuffer(): Promise<ArrayBuffer>;
 }
@@ -42,6 +44,10 @@ export interface R2ListResultLike {
 }
 
 export interface R2PutOptionsLike {
+  readonly onlyIf?: {
+    readonly etagMatches?: string;
+    readonly etagDoesNotMatch?: string;
+  };
   readonly httpMetadata?: {
     readonly contentType?: string;
     readonly cacheControl?: string;
@@ -83,6 +89,7 @@ const SAFE_SHARD_ID_REGEX = /^[A-Za-z0-9_-]{1,64}$/;
 const SAFE_SHARD_KEY_REGEX = /^shards\/[A-Za-z0-9_./-]+\.ndjson$/;
 const TREE_STATE_KEY = 'meta/tree-state.json';
 const LATEST_CHECKPOINT_KEY = 'checkpoints/_latest.json';
+const R2_DELETE_BATCH_SIZE = 1000;
 
 export const MAX_R2_SHARD_BATCH_SIZE = 1000;
 
@@ -270,10 +277,17 @@ export class R2ReceiptStore implements ReceiptStore {
     const expiredKeys = entries
       .filter((entry) => entry.envelope.expiresAt <= nowIso)
       .map((entry) => entry.key);
-    if (expiredKeys.length > 0) {
-      await this.bucket.delete(expiredKeys);
+    return this.deleteReceiptKeys(expiredKeys);
+  }
+
+  private async deleteReceiptKeys(keys: readonly string[]): Promise<number> {
+    let deleted = 0;
+    while (deleted < keys.length) {
+      const batch = keys.slice(deleted, deleted + R2_DELETE_BATCH_SIZE);
+      await this.bucket.delete(batch);
+      deleted += batch.length;
     }
-    return expiredKeys.length;
+    return deleted;
   }
 
   async listUnmerklizedReceipts(limit: number): Promise<StoredReceiptRecord[]> {
@@ -391,10 +405,7 @@ export class R2ReceiptStore implements ReceiptStore {
       }
     }
 
-    if (expiredKeys.length > 0) {
-      await this.bucket.delete(expiredKeys);
-    }
-    return expiredKeys.length;
+    return this.deleteReceiptKeys(expiredKeys);
   }
 
   async getPassiveMetrics24h(sinceIso: string): Promise<Record<string, PassiveModelMetrics>> {
@@ -478,24 +489,55 @@ export class R2ReceiptStore implements ReceiptStore {
   }
 
   async putCheckpoint(checkpoint: StoredCheckpoint): Promise<void> {
-    const serialized = JSON.stringify(checkpoint);
-    const options: R2PutOptionsLike = {
+    const key = checkpointKey(checkpoint.origin);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const [origin, latest] = await Promise.all([
+        this.readCheckpoint(key),
+        this.readCheckpoint(LATEST_CHECKPOINT_KEY),
+      ]);
+      const originRetry = isCheckpointRetry(origin.checkpoint, checkpoint);
+      const latestRetry = isCheckpointRetry(latest.checkpoint, checkpoint);
+
+      // Publish the origin first. A retry can repair a missed latest write using
+      // the original signed note. A lost ETag race requires checking both again.
+      const accepted = originRetry ? origin.checkpoint! : checkpoint;
+      if (!originRetry && !(await this.writeCheckpoint(key, accepted, origin.etag))) continue;
+      if (
+        latestRetry ||
+        (await this.writeCheckpoint(LATEST_CHECKPOINT_KEY, accepted, latest.etag))
+      ) {
+        return;
+      }
+    }
+    throw new Error('Concurrent R2 checkpoint updates exhausted retries');
+  }
+
+  private async writeCheckpoint(
+    key: string,
+    checkpoint: StoredCheckpoint,
+    etag?: string,
+  ): Promise<boolean> {
+    const result = await this.bucket.put(key, JSON.stringify(checkpoint), {
+      onlyIf: etag ? { etagMatches: etag } : { etagDoesNotMatch: '*' },
       httpMetadata: {
         contentType: 'application/json; charset=utf-8',
         cacheControl: 'public, max-age=30',
       },
+    });
+    return result !== null;
+  }
+
+  private async readCheckpoint(key: string) {
+    const obj = await this.bucket.get(key);
+    return {
+      checkpoint: obj ? (JSON.parse(await obj.text()) as StoredCheckpoint) : null,
+      etag: obj?.etag,
     };
-    await Promise.all([
-      this.bucket.put(checkpointKey(checkpoint.origin), serialized, options),
-      this.bucket.put(LATEST_CHECKPOINT_KEY, serialized, options),
-    ]);
   }
 
   async getCheckpoint(origin?: string): Promise<StoredCheckpoint | null> {
     const key = origin ? checkpointKey(origin) : LATEST_CHECKPOINT_KEY;
-    const obj = await this.bucket.get(key);
-    if (!obj) return null;
-    return JSON.parse(await obj.text()) as StoredCheckpoint;
+    return (await this.readCheckpoint(key)).checkpoint;
   }
 
   private async readTreeState(): Promise<TreeStateEnvelope> {

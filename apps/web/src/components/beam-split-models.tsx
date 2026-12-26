@@ -3877,7 +3877,7 @@ export function BeamSplitModels() {
                     transition: { duration: 0.15, ease: EASE_OUT },
                   }
             }
-            className="fixed bottom-16 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-border-strong bg-surface-solid/95 px-3 py-2 shadow-2xl backdrop-blur-xl md:bottom-6"
+            className="fixed bottom-16 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-1 rounded-full border border-border-strong bg-surface-solid/95 px-2 py-2 shadow-2xl backdrop-blur-xl sm:gap-2 sm:px-3 md:bottom-6"
           >
             <div className="hidden items-center gap-1.5 sm:flex">
               {pinnedEntries.slice(0, 3).map((entry) => (
@@ -3908,7 +3908,7 @@ export function BeamSplitModels() {
               type="button"
               data-chain-launch="true"
               onClick={() => openChainBuilder(pinnedIds)}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-verified/55 bg-verified/12 px-3.5 text-xs font-semibold text-verified hover:bg-verified/20 instrument-press"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-verified/55 bg-verified/12 px-2 text-xs font-semibold text-verified hover:bg-verified/20 sm:px-3.5 instrument-press"
             >
               <GitBranch className="size-3.5" aria-hidden="true" />
               <span>{t.home.autoSwitchChain}</span>
@@ -3918,9 +3918,9 @@ export function BeamSplitModels() {
               type="button"
               data-compare-launch="true"
               onClick={() => setCompareOpen(true)}
-              className="cta-glint inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+              className="cta-glint inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:opacity-90 sm:px-4 instrument-press"
             >
-              <Columns2 className="size-3.5" aria-hidden="true" />
+              <Columns2 className="size-3.5 shrink-0" aria-hidden="true" />
               <span>
                 {formatMessage(t.home.compareSelected, {
                   count: Math.min(pinnedEntries.length, MAX_COMPARE_COLUMNS),

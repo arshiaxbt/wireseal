@@ -396,12 +396,12 @@ export function CompareDrawerContent({
                                       ? entry.model.bestFor
                                       : categories[entry.model.category]}
                                   </div>
-                                  <h3 dir="ltr" className="mt-0.5 truncate text-sm font-semibold text-foreground">
+                                  <h3 dir="ltr" className="mt-0.5 truncate text-sm font-semibold text-foreground rtl:text-right">
                                     {entry.model.name}
                                   </h3>
                                   <div
                                     dir="ltr"
-                                    className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground"
+                                    className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground rtl:text-right"
                                   >
                                     {entry.model.id}
                                   </div>

@@ -336,7 +336,7 @@ export function ProofDrawer() {
                 <h2
                   id="proof-drawer-title"
                   dir="ltr"
-                  className="truncate text-base font-semibold tracking-tight"
+                  className="truncate text-base font-semibold tracking-tight rtl:text-right"
                 >
                   {entry.model.name}
                 </h2>
@@ -978,7 +978,7 @@ function ReceiptRow({
           dir={mono ? 'ltr' : undefined}
           className={cn(
             'text-foreground',
-            mono ? 'truncate font-mono text-[11px] tabular-nums' : 'break-words',
+            mono ? 'truncate font-mono text-[11px] tabular-nums' : 'wrap-anywhere',
           )}
         >
           {value}

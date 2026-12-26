@@ -281,9 +281,13 @@ export async function runModelProbe(
       totalLatencyMs += logprobOutcome.totalLatencyMs;
       representativeResponse = logprobOutcome.lastResponse;
       if (representativeResponse) {
-        silentFallbackDetected =
-          silentFallbackDetected ||
-          detectSilentModelFallback(route.upstreamModelId, representativeResponse.modelServed);
+        const servedModel = representativeResponse.modelServed?.trim() || null;
+        if (!servedModel) {
+          failureReasons.push('missing_model_identity: upstream omitted model identity');
+        } else {
+          silentFallbackDetected =
+            silentFallbackDetected || detectSilentModelFallback(route.upstreamModelId, servedModel);
+        }
       }
       if (!logprobOutcome.passed && logprobOutcome.failureReason) {
         failureReasons.push(logprobOutcome.failureReason);
@@ -298,9 +302,14 @@ export async function runModelProbe(
         });
         totalLatencyMs += needle.latencyMs;
         needleRecallScore = needle.score;
-        silentFallbackDetected =
-          silentFallbackDetected ||
-          detectSilentModelFallback(route.upstreamModelId, needle.response.modelServed);
+        const needleServedModel = needle.response.modelServed?.trim() || null;
+        if (!needleServedModel) {
+          failureReasons.push('missing_model_identity: upstream omitted model identity in needle probe');
+        } else {
+          silentFallbackDetected =
+            silentFallbackDetected ||
+            detectSilentModelFallback(route.upstreamModelId, needleServedModel);
+        }
         if (!needle.passed) {
           failureReasons.push('Track A long-context needle recall failed (silent context truncation)');
         }
@@ -318,9 +327,13 @@ export async function runModelProbe(
       representativeResponse = behavioralOutcome.lastResponse;
       needleRecallScore = behavioralOutcome.needleRecallScore;
       if (representativeResponse) {
-        silentFallbackDetected =
-          silentFallbackDetected ||
-          detectSilentModelFallback(route.upstreamModelId, representativeResponse.modelServed);
+        const servedModel = representativeResponse.modelServed?.trim() || null;
+        if (!servedModel) {
+          failureReasons.push('missing_model_identity: upstream omitted model identity');
+        } else {
+          silentFallbackDetected =
+            silentFallbackDetected || detectSilentModelFallback(route.upstreamModelId, servedModel);
+        }
       }
       if (!behavioralOutcome.passed && behavioralOutcome.failureReason) {
         failureReasons.push(behavioralOutcome.failureReason);
@@ -388,7 +401,7 @@ export async function runModelProbe(
   ]);
 
   const upstreamOrigin = new URL(PROVIDER_METADATA[route.provider].inferenceBaseUrl).origin;
-  const upstreamModelReturned = representativeResponse?.modelServed?.trim() || route.upstreamModelId;
+  const upstreamModelReturned = representativeResponse?.modelServed?.trim() || null;
   const toolCallSafety: ToolCallSafety = toolOutcome
     ? toolOutcome.brokenParserDetected
       ? 'malformed-json'
@@ -404,9 +417,8 @@ export async function runModelProbe(
       issuedAt: checkedAt,
       keyId: signingKeys.keyId,
       modelRequested: model.id,
-      modelServed: silentFallbackDetected
-        ? upstreamModelReturned
-        : model.id,
+      modelServed:
+        silentFallbackDetected && upstreamModelReturned ? upstreamModelReturned : model.id,
       upstreamProvider: route.provider,
       upstreamRequestId: representativeResponse?.upstreamRequestId ?? null,
       proofTier: 'T1-Audited',
@@ -423,7 +435,7 @@ export async function runModelProbe(
       latencyMs: totalLatencyMs,
       upstreamOrigin,
       upstreamModelRequested: route.upstreamModelId,
-      upstreamModelReturned,
+      ...(upstreamModelReturned ? { upstreamModelReturned } : {}),
       silentSwapDetected: silentFallbackDetected,
       toolCallSafety,
       zdrEnforced: route.privacyPolicy === 'zdr',
@@ -783,7 +795,21 @@ export async function executeZeroSignupE2EProbe(
       };
     }
 
-    if (detectSilentModelFallback(target.route.upstreamModelId, response.modelServed)) {
+    const servedModel = response.modelServed?.trim() || null;
+    if (!servedModel) {
+      return {
+        modelId: target.model.id,
+        routeKey: target.routeKey,
+        passed: false,
+        checkedAt,
+        checkSource: 'synthetic-zero-signup',
+        errorCode: 'missing_model_identity',
+        errorMessage: 'Upstream returned HTTP 200 without a model identity field',
+        latencyMs: response.latencyMs,
+      };
+    }
+
+    if (detectSilentModelFallback(target.route.upstreamModelId, servedModel)) {
       return {
         modelId: target.model.id,
         routeKey: target.routeKey,
@@ -791,7 +817,7 @@ export async function executeZeroSignupE2EProbe(
         checkedAt,
         checkSource: 'synthetic-zero-signup',
         errorCode: 'silent_swap',
-        errorMessage: `Silent upstream model swap: requested "${target.route.upstreamModelId}", served "${response.modelServed}"`,
+        errorMessage: `Silent upstream model swap: requested "${target.route.upstreamModelId}", served "${servedModel}"`,
         latencyMs: response.latencyMs,
         immediatePrune: true,
       };

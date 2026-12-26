@@ -789,6 +789,29 @@ export class InMemoryReceiptStore implements ReceiptStore {
     const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 0;
     if (safeLimit === 0) return [];
 
+    // Reconcile any receipts already committed into log entries covered by a published checkpoint
+    // before an interrupted compaction could call `markReceiptsMerklized`.
+    let maxCheckpoint: StoredCheckpoint | null = null;
+    for (const cp of this.checkpoints.values()) {
+      if (!maxCheckpoint || cp.treeSize > maxCheckpoint.treeSize) {
+        maxCheckpoint = cp;
+      }
+    }
+    if (maxCheckpoint && maxCheckpoint.treeSize > 0) {
+      for (const entry of this.logEntries) {
+        if (entry.merkleIndex >= maxCheckpoint.treeSize) break;
+        const record = this.receipts.get(entry.receiptId);
+        if (!record || record.merkleIndex !== null) continue;
+        record.merkleIndex = entry.merkleIndex;
+        record.merkleRoot = record.merkleRoot ?? maxCheckpoint.rootHashBase64;
+        record.receipt = {
+          ...record.receipt,
+          merkleIndex: entry.merkleIndex,
+          merkleRoot: record.merkleRoot,
+        };
+      }
+    }
+
     const nowMs = Date.now();
     const pending: InMemoryReceiptRecord[] = [];
     for (const record of this.receipts.values()) {

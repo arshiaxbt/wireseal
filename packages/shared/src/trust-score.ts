@@ -155,8 +155,8 @@ const TIER_CEILINGS: Record<ProofTier, number> = {
 };
 
 const CIRCUIT_BREAKER_CAP = 49;
-const FRESHNESS_FULL_POINTS_MINUTES = 15;
-const STALENESS_CIRCUIT_BREAKER_MINUTES = 60;
+export const FRESHNESS_FULL_POINTS_MINUTES = 15;
+export const STALENESS_CIRCUIT_BREAKER_MINUTES = 60;
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -235,6 +235,81 @@ export function computeTrustScore(input: TrustScoreInput): TrustScoreBreakdown {
     cappedByCircuitBreaker,
     capReason,
     status,
+  };
+}
+
+/**
+ * Applies honest freshness decay (>15m removes the 5 freshness points) and the
+ * stale circuit-breaker cap (>60m caps total at <=49) directly to an existing
+ * TrustScoreBreakdown, preserving its exact origin/fidelity/integrity components
+ * rather than reconstructing inputs from aggregate scores.
+ */
+export function applyChallengeScoreStaleness(
+  existingScore: TrustScoreBreakdown,
+  stalenessMinutes: number,
+  options?: {
+    readonly previousEvaluatedAgeMinutes?: number;
+    readonly merkleLogConsistent?: boolean;
+  },
+): TrustScoreBreakdown {
+  if (existingScore.cappedByCircuitBreaker) {
+    return existingScore;
+  }
+
+  const validStaleness =
+    Number.isFinite(stalenessMinutes) && stalenessMinutes >= 0
+      ? stalenessMinutes
+      : Number.POSITIVE_INFINITY;
+
+  if (validStaleness <= FRESHNESS_FULL_POINTS_MINUTES) {
+    return existingScore;
+  }
+
+  const freshnessPoints = 0;
+  let merklePoints: number;
+  if (options?.merkleLogConsistent !== undefined) {
+    merklePoints = options.merkleLogConsistent ? 5 : 0;
+  } else if (existingScore.transparencyScore >= 10) {
+    merklePoints = 5;
+  } else if (existingScore.transparencyScore <= 0) {
+    merklePoints = 0;
+  } else {
+    // existingScore.transparencyScore === 5: if it was evaluated while >15m old, the 5 points
+    // can only be Merkle consistency; otherwise (<=15m or unknown) it was freshness without Merkle.
+    merklePoints =
+      options?.previousEvaluatedAgeMinutes !== undefined &&
+      options.previousEvaluatedAgeMinutes > FRESHNESS_FULL_POINTS_MINUTES
+        ? 5
+        : 0;
+  }
+
+  const transparencyScore = freshnessPoints + merklePoints;
+  const rawTotal = Math.min(
+    existingScore.tierCeiling,
+    existingScore.originScore +
+      existingScore.fidelityScore +
+      existingScore.integrityScore +
+      transparencyScore,
+  );
+
+  if (validStaleness > STALENESS_CIRCUIT_BREAKER_MINUTES) {
+    return {
+      ...existingScore,
+      transparencyScore,
+      total: Math.min(rawTotal, CIRCUIT_BREAKER_CAP),
+      cappedByCircuitBreaker: true,
+      capReason: 'stale-over-60m',
+      status: 'stale',
+    };
+  }
+
+  return {
+    ...existingScore,
+    transparencyScore,
+    total: rawTotal,
+    cappedByCircuitBreaker: false,
+    capReason: 'none',
+    status: rawTotal >= 65 ? 'verified' : 'degraded',
   };
 }
 

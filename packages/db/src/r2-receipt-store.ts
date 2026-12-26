@@ -282,13 +282,15 @@ export class R2ReceiptStore implements ReceiptStore {
 
     const nowIso = new Date().toISOString();
     const entries = await this.listAllReceiptEnvelopes();
-    const pending: StoredReceiptRecord[] = [];
+    const pendingCandidates: StoredReceiptRecord[] = [];
+    const pendingIds = new Set<string>();
 
     for (const { envelope } of entries) {
       if (envelope.expiresAt <= nowIso) continue;
       const parsed = WiresealReceiptSchema.parse(envelope.receipt);
       if (parsed.merkleIndex !== undefined && parsed.merkleIndex !== null) continue;
-      pending.push({
+      pendingIds.add(parsed.receiptId);
+      pendingCandidates.push({
         receiptId: parsed.receiptId,
         receipt: parsed,
         merkleIndex: null,
@@ -298,6 +300,38 @@ export class R2ReceiptStore implements ReceiptStore {
         expiresAt: envelope.expiresAt,
       });
     }
+
+    // Reconcile any pending receipts already committed into log entries covered by the published
+    // checkpoint so a post-checkpoint crash before `markReceiptsMerklized` never wedges R2.
+    const reconciledIds = new Set<string>();
+    if (pendingIds.size > 0) {
+      const checkpoint = await this.getCheckpoint();
+      if (checkpoint && checkpoint.treeSize > 0) {
+        const state = await this.readTreeState();
+        const coveredLimit = Math.min(checkpoint.treeSize, state.receiptIds.length);
+        const updates: MerkleReceiptUpdate[] = [];
+        for (let idx = 0; idx < coveredLimit; idx++) {
+          const id = state.receiptIds[idx]!;
+          if (!pendingIds.has(id)) continue;
+          const entry = await this.getLogEntry(idx);
+          if (!entry || entry.receiptId !== id) continue;
+          updates.push({
+            receiptId: id,
+            merkleIndex: entry.merkleIndex,
+            merkleRoot: checkpoint.rootHashBase64,
+          });
+          reconciledIds.add(id);
+        }
+        if (updates.length > 0) {
+          await this.markReceiptsMerklized(updates);
+        }
+      }
+    }
+
+    const pending =
+      reconciledIds.size > 0
+        ? pendingCandidates.filter((item) => !reconciledIds.has(item.receiptId))
+        : pendingCandidates;
 
     pending.sort((a, b) => {
       const issuedDiff = Date.parse(a.issuedAt) - Date.parse(b.issuedAt);

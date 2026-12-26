@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   ALL_MODELS,
+  applyChallengeScoreStaleness,
   buildTileBytes,
+  computeTrustScore,
   getModelById,
   hashLeaf,
   ModelStatusRecordSchema,
@@ -18,6 +20,7 @@ import {
 } from '../cron/compactor.js';
 import { resolveSigningKeyMaterial } from '../lib/crypto-keys.js';
 import { executeLiveProof } from '../lib/live-proof.js';
+import { createUpstreamInvoker } from '../lib/upstream-client.js';
 import {
   appendReceiptToMerkleLog,
   KV_MODELS_STATUS_KEY,
@@ -631,5 +634,243 @@ describe('Codex Audit #2 hardening regressions (verifier)', () => {
     });
     expect(capturedToolsCount).toBe(1);
     expect(toolOutcome.passed).toBe(true);
+  });
+
+  it('#18: preserves absent upstream model identity as null, fails probes with missing_model_identity, and omits upstreamModelReturned from receipts', async () => {
+    const { store } = createTestD1ReceiptStore();
+    const keyFixture = await createTestEd25519Fixture('wireseal-missing-model');
+    const env: VerifierEnv = {
+      ENVIRONMENT: 'test',
+      RECEIPT_STORE_DRIVER: 'd1',
+      WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
+      WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
+    };
+
+    // Upstream client must NOT substitute requested model when response omits model / modelVersion
+    const openaiClient = createUpstreamInvoker(
+      env,
+      async () =>
+        new Response(
+          JSON.stringify({
+            id: 'chatcmpl_nomodel',
+            choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      { openrouter: 'test-key-placeholder' },
+    );
+    const oaRes = await openaiClient.invoke({
+      provider: 'openrouter',
+      upstreamModelId: 'google/gemma-4-31b-it:free',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 16,
+    });
+    expect(oaRes.modelServed).toBeNull();
+
+    const geminiClient = createUpstreamInvoker(
+      env,
+      async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      { 'google-ai-studio': 'test-gemini-placeholder' },
+    );
+    const gemRes = await geminiClient.invoke({
+      provider: 'google-ai-studio',
+      upstreamModelId: 'gemini-3.5-flash-lite',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 16,
+    });
+    expect(gemRes.modelServed).toBeNull();
+
+    // Zero-signup E2E probe fails with missing_model_identity when modelServed is null
+    const zsModel = ALL_MODELS.find((m) =>
+      m.routes.some((r) => r.provider === 'kilo-gateway' && ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider)),
+    ) ?? ALL_MODELS.find((m) => m.routes.some((r) => ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider)))!;
+    const zsRoute = zsModel.routes.find((r) => ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider))!;
+    const probeOutcome = await executeZeroSignupE2EProbe({
+      env,
+      target: { model: zsModel, route: zsRoute, routeKey: makeRouteKey(zsRoute.provider, zsRoute.upstreamModelId) },
+      invoker: {
+        async invoke() {
+          return makeMockResponse({ text: 'ok', modelServed: null });
+        },
+      },
+    });
+    expect(probeOutcome.passed).toBe(false);
+    expect(probeOutcome.errorCode).toBe('missing_model_identity');
+
+    // Live proof fails and omits upstreamModelReturned from signed receipt when modelServed is null
+    const liveRes = await executeLiveProof({
+      env,
+      request: {
+        modelId: 'thinkingmachines/inkling-2-small',
+        nonce: 'missing-model-nonce-1234',
+        providerApiKey: 'test-key-placeholder',
+      },
+      store,
+      invoker: {
+        async invoke(req) {
+          return makeMockResponse({
+            text: 'ok',
+            modelServed: null,
+            toolCalls: [
+              {
+                id: 'c_missing',
+                type: 'function',
+                function: {
+                  name: 'wireseal_attest_echo',
+                  arguments: JSON.stringify({ nonce: req.nonce, verified: true }),
+                },
+              },
+            ],
+          });
+        },
+      },
+    });
+    expect(liveRes.passed).toBe(false);
+    expect(liveRes.telemetry.upstreamModelReturned).toBeNull();
+    expect('upstreamModelReturned' in liveRes.receipt).toBe(false);
+  });
+
+  it('#20: decays challenge freshness points after 15 minutes while preserving exact fidelity and integrity components', async () => {
+    // 10 integrity (tool=5 + needle=0 + fallback=5) + 35 fidelity + 20 origin + 10 transparency = 75
+    const fresh = computeTrustScore({
+      proofTier: 'T1-Audited',
+      passRate7d: 1,
+      toolCallF1: 0.5,
+      needleRecallScore: 0,
+      zeroSilentFallbackClean: true,
+      stalenessMinutes: 5,
+      merkleLogConsistent: true,
+      latestProbeFailed: false,
+    });
+    expect(fresh.integrityScore).toBe(10);
+    expect(fresh.transparencyScore).toBe(10);
+    expect(fresh.total).toBe(75);
+
+    // At 30m: loses 5 freshness points ONLY -> 70 (does NOT reconstruct integrity as 15!)
+    const at30m = applyChallengeScoreStaleness(fresh, 30, { previousEvaluatedAgeMinutes: 5 });
+    expect(at30m.integrityScore).toBe(10);
+    expect(at30m.fidelityScore).toBe(35);
+    expect(at30m.transparencyScore).toBe(5);
+    expect(at30m.total).toBe(70);
+    expect(at30m.cappedByCircuitBreaker).toBe(false);
+
+    // At 61m: still preserves exact integrityScore=10 and applies 49 cap
+    const at61m = applyChallengeScoreStaleness(at30m, 61, { previousEvaluatedAgeMinutes: 30 });
+    expect(at61m.integrityScore).toBe(10);
+    expect(at61m.transparencyScore).toBe(5);
+    expect(at61m.total).toBe(49);
+    expect(at61m.cappedByCircuitBreaker).toBe(true);
+    expect(at61m.capReason).toBe('stale-over-60m');
+
+    // End-to-end compactor test: 30m-old challenge receipt drops from 85 -> 80
+    const { store } = createTestD1ReceiptStore();
+    const kv = createInstrumentedKV();
+    const keyFixture = await createTestEd25519Fixture('wireseal-fresh-decay');
+    const nowMs = Date.parse('2026-12-26T14:30:00.000Z');
+    const chalAt = new Date(nowMs - 30 * 60 * 1000).toISOString();
+    const evalAt = new Date(nowMs - 25 * 60 * 1000).toISOString();
+    const model = getModelById('google/gemma-4-31b-it:free')!;
+
+    const challengeReceipt = await signReceipt(
+      {
+        version: '1',
+        receiptId: 'rcpt_challenge_30m_0000001',
+        issuedAt: chalAt,
+        keyId: keyFixture.keyId,
+        modelRequested: model.id,
+        modelServed: model.id,
+        upstreamProvider: model.routes[0]!.provider,
+        upstreamRequestId: 'req_chal_30m',
+        proofTier: 'T1-Audited',
+        quotaSource: 'byok',
+        stream: false,
+        requestSha256: 'e'.repeat(64),
+        responseSha256: 'f'.repeat(64),
+        promptTokens: 5,
+        completionTokens: 5,
+        ttftMs: 50,
+        latencyMs: 100,
+        upstreamOrigin: 'https://openrouter.ai',
+        upstreamModelRequested: model.routes[0]!.upstreamModelId,
+        upstreamModelReturned: model.routes[0]!.upstreamModelId,
+        silentSwapDetected: false,
+        toolCallSafety: 'schema-valid',
+        zdrEnforced: false,
+        privacyPolicy: 'zdr',
+        failoverCount: 0,
+        attemptedProviders: [model.routes[0]!.provider],
+      },
+      keyFixture.privateKey,
+    );
+    await store.putReceipt(challengeReceipt, 7 * 24 * 60 * 60);
+
+    const record85 = ModelStatusRecordSchema.parse({
+      modelId: model.id,
+      liveAvailable: true,
+      verificationState: 'challenge-verified',
+      trustScore: computeTrustScore({
+        proofTier: 'T1-Audited',
+        passRate7d: 1,
+        toolCallF1: 1,
+        needleRecallScore: 1,
+        zeroSilentFallbackClean: true,
+        stalenessMinutes: 5,
+        merkleLogConsistent: true,
+        latestProbeFailed: false,
+      }),
+      passive: {
+        observedCalls24h: 1,
+        successCount24h: 1,
+        rateLimit429Count24h: 0,
+        p50TtftMs: 50,
+        p50TokPerSec: 50,
+        modelMatchPct: 100,
+        toolSafetyPct: 100,
+        silentSwapCount24h: 0,
+        toolBlockCount24h: 0,
+        lastObservedAt: chalAt,
+      },
+      quantization: null,
+      latestReceiptId: challengeReceipt.receiptId,
+      latestReceiptAt: chalAt,
+      challengeReceiptId: challengeReceipt.receiptId,
+      challengeReceiptAt: chalAt,
+      activeProvider: model.routes[0]!.provider,
+    });
+    expect(record85.trustScore?.total).toBe(85);
+    await kv.put(
+      KV_MODELS_STATUS_KEY,
+      JSON.stringify({ updatedAt: evalAt, [model.id]: record85 }),
+    );
+    await kv.put(
+      KV_MODELS_HEALTH_KEY,
+      JSON.stringify({ version: 1, updatedAt: evalAt, probesExecuted: 0, models: {} }),
+    );
+
+    await runBatchCompaction({
+      env: {
+        ENVIRONMENT: 'test',
+        RECEIPT_STORE_DRIVER: 'd1',
+        GATEWAY_KV: kv,
+        WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
+        WIRESEAL_ED25519_PRIVATE_KEY: keyFixture.privateKeyPkcs8Base64,
+      },
+      store,
+      nowMs,
+      fetchFn: async () => new Response('{}', { status: 404 }),
+      quarantineIncidentsLoader: async () => [],
+    });
+
+    const updatedRoot = JSON.parse((await kv.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
+    const updatedModel = ModelStatusRecordSchema.parse(updatedRoot[model.id]);
+    expect(updatedModel.verificationState).toBe('challenge-verified');
+    expect(updatedModel.trustScore?.transparencyScore).toBe(5);
+    expect(updatedModel.trustScore?.total).toBe(80);
   });
 });

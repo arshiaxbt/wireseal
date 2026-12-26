@@ -203,7 +203,10 @@ export function makeMockResponse(
   const text = overrides.text ?? 'ok';
   return {
     text,
-    modelServed: overrides.modelServed ?? 'prime-intellect/intellect-4:free',
+    modelServed:
+      overrides.modelServed === undefined
+        ? 'prime-intellect/intellect-4:free'
+        : overrides.modelServed,
     finishReason: overrides.finishReason ?? 'stop',
     upstreamRequestId: overrides.upstreamRequestId ?? 'req_mock_123',
     toolCalls: overrides.toolCalls ?? [],

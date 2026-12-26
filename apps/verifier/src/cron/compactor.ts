@@ -2,6 +2,7 @@
 import { closeWiresealDb, createHyperdriveDb, createNeonHttpDb, createReceiptStore } from '@wireseal/db';
 import {
   ALL_MODELS,
+  applyChallengeScoreStaleness,
   computeTrustScore,
   createEmptyPassiveModelMetrics,
   extractLiveBlockRunFreeIds,
@@ -671,34 +672,45 @@ function resolveModelCatalogState(
  * Loads existing V3.0 `ModelStatusRecord` entries from `models:status:latest` defensively.
  * Legacy V2 `ModelStatusSnapshot` entries that do not match `ModelStatusRecordSchema` are skipped.
  */
-export async function loadModelStatusRecords(
+export async function loadModelStatusSnapshotWithMeta(
   kv: KVNamespaceLike | undefined,
-): Promise<Record<string, ModelStatusRecord>> {
-  if (!kv) return {};
+): Promise<{ readonly records: Record<string, ModelStatusRecord>; readonly updatedAtMs?: number }> {
+  if (!kv) return { records: {} };
   let raw: string | null = null;
   try {
     raw = await kv.get(KV_MODELS_STATUS_KEY, 'text');
   } catch {
-    return {};
+    return { records: {} };
   }
-  if (!raw) return {};
+  if (!raw) return { records: {} };
 
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return {};
+      return { records: {} };
     }
-    const result: Record<string, ModelStatusRecord> = {};
-    for (const [modelId, value] of Object.entries(parsed as Record<string, unknown>)) {
+    const rootObj = parsed as Record<string, unknown>;
+    const updatedAtMs =
+      typeof rootObj.updatedAt === 'string' && Number.isFinite(Date.parse(rootObj.updatedAt))
+        ? Date.parse(rootObj.updatedAt)
+        : undefined;
+    const records: Record<string, ModelStatusRecord> = {};
+    for (const [modelId, value] of Object.entries(rootObj)) {
       const checked = ModelStatusRecordSchema.safeParse(value);
       if (checked.success) {
-        result[modelId] = checked.data;
+        records[modelId] = checked.data;
       }
     }
-    return result;
+    return updatedAtMs !== undefined ? { records, updatedAtMs } : { records };
   } catch {
-    return {};
+    return { records: {} };
   }
+}
+
+export async function loadModelStatusRecords(
+  kv: KVNamespaceLike | undefined,
+): Promise<Record<string, ModelStatusRecord>> {
+  return (await loadModelStatusSnapshotWithMeta(kv)).records;
 }
 
 interface LatestReceiptSummary {
@@ -751,26 +763,20 @@ function applyHonestStalenessToChallengeScore(
   existingScore: TrustScoreBreakdown,
   latestReceiptAtIso: string,
   nowMs: number,
+  previousEvaluatedAtMs?: number,
 ): TrustScoreBreakdown {
   const receiptMs = Date.parse(latestReceiptAtIso);
   if (!Number.isFinite(receiptMs)) {
     return existingScore;
   }
   const stalenessMinutes = Math.max(0, (nowMs - receiptMs) / 60_000);
-  if (stalenessMinutes <= STALENESS_CAP_MINUTES || existingScore.cappedByCircuitBreaker) {
-    return existingScore;
-  }
+  const previousEvaluatedAgeMinutes =
+    previousEvaluatedAtMs !== undefined && Number.isFinite(previousEvaluatedAtMs)
+      ? Math.max(0, (previousEvaluatedAtMs - receiptMs) / 60_000)
+      : undefined;
 
-  return computeTrustScore({
-    proofTier: existingScore.proofTier,
-    passRate7d: existingScore.fidelityScore / 35,
-    toolCallF1: Math.min(1, existingScore.integrityScore / 10),
-    needleRecallScore: existingScore.integrityScore >= 15 ? 1 : 0,
-    zeroSilentFallbackClean: existingScore.integrityScore >= 5,
-    stalenessMinutes,
-    merkleLogConsistent: existingScore.transparencyScore >= 5,
-    latestProbeFailed: false,
-    quarantined: false,
+  return applyChallengeScoreStaleness(existingScore, stalenessMinutes, {
+    ...(previousEvaluatedAgeMinutes !== undefined ? { previousEvaluatedAgeMinutes } : {}),
   });
 }
 
@@ -929,7 +935,7 @@ export async function runBatchCompaction(
   const [
     windowSummary,
     incidents,
-    existingRecords,
+    existingStatusMeta,
     rawCatalogJson,
     rawProviderOutagesJson,
     existingQuarantineJson,
@@ -951,7 +957,7 @@ export async function runBatchCompaction(
           latestByModel: Object.fromEntries(latestMap.entries()),
         })),
     store.listIncidents(50),
-    loadModelStatusRecords(options.env.GATEWAY_KV),
+    loadModelStatusSnapshotWithMeta(options.env.GATEWAY_KV),
     options.env.GATEWAY_KV
       ? options.env.GATEWAY_KV.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null)
       : Promise.resolve(null),
@@ -965,6 +971,7 @@ export async function runBatchCompaction(
       ? options.env.GATEWAY_KV.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null)
       : Promise.resolve(null),
   ]);
+  const existingRecords = existingStatusMeta.records;
 
   // Neon Free scale-to-zero guard: ONLY wake Neon Postgres when `quarantine:incidents:v1` is
   // absent/expired (every 6h, or immediately after a real quarantine insert invalidates KV)
@@ -1109,6 +1116,7 @@ export async function runBatchCompaction(
                   existing.trustScore,
                   persistedChallenge.issuedAt,
                   nowMs,
+                  existingStatusMeta.updatedAtMs,
                 )
               : null,
           };

@@ -148,7 +148,7 @@ export interface UpstreamCompletionRequest {
 
 export interface UpstreamCompletionResponse {
   readonly text: string;
-  readonly modelServed: string;
+  readonly modelServed: string | null;
   readonly finishReason: string | null;
   readonly upstreamRequestId: string | null;
   readonly toolCalls: readonly UpstreamToolCall[];
@@ -335,7 +335,7 @@ export interface LiveProofTelemetry {
   readonly upstreamOrigin: string;
   readonly upstreamModelId: string;
   readonly upstreamModelRequested: string;
-  readonly upstreamModelReturned: string;
+  readonly upstreamModelReturned: string | null;
   readonly probeTrack: ProbeTrack;
   readonly verificationTrack: VerificationTrackTag;
   readonly calibrationSource: FingerprintCalibrationSource;

@@ -284,11 +284,12 @@ export async function executeLiveProof(
   }
 
   const upstreamModelRequested = route.upstreamModelId;
-  const upstreamModelReturned = response.modelServed?.trim() || upstreamModelRequested;
-  const silentSwapDetected = detectSilentModelFallback(
-    upstreamModelRequested,
-    upstreamModelReturned,
-  );
+  const upstreamModelReturned = response.modelServed?.trim() || null;
+  const missingModelIdentity = upstreamModelReturned === null;
+  const silentSwapDetected =
+    upstreamModelReturned !== null
+      ? detectSilentModelFallback(upstreamModelRequested, upstreamModelReturned)
+      : false;
   const toolCallSafety = evaluateToolCallSafety(response.toolCalls, declaredTools, schemaByName);
 
   // Bind the nonce directly into receipt.requestSha256 so replay with a different nonce fails verification
@@ -312,7 +313,7 @@ export async function executeLiveProof(
       issuedAt: checkedAt,
       keyId: signingKeys.keyId,
       modelRequested: resolved.requestedId,
-      modelServed: silentSwapDetected ? upstreamModelReturned : model.id,
+      modelServed: silentSwapDetected && upstreamModelReturned ? upstreamModelReturned : model.id,
       upstreamProvider: route.provider,
       upstreamRequestId: response.upstreamRequestId,
       proofTier: 'T1-Audited',
@@ -328,7 +329,7 @@ export async function executeLiveProof(
       // Full V3.0 signed attestation fields
       upstreamOrigin,
       upstreamModelRequested,
-      upstreamModelReturned,
+      ...(upstreamModelReturned ? { upstreamModelReturned } : {}),
       silentSwapDetected,
       toolCallSafety,
       zdrEnforced,
@@ -391,7 +392,8 @@ export async function executeLiveProof(
     probeTrack !== 'track-b-behavioral' ||
     (shouldAttachToolChallenge ? toolChallengeMatched : response.text.trim().length > 0);
 
-  const passed = !silentSwapDetected && toolSafePassed && trackAPassed && trackBPassed;
+  const passed =
+    !missingModelIdentity && !silentSwapDetected && toolSafePassed && trackAPassed && trackBPassed;
 
   const behavioralScore =
     probeTrack === 'track-b-behavioral'

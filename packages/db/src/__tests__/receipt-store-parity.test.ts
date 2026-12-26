@@ -315,6 +315,39 @@ describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
     expect(await verifyReceipt(loaded1!, r1.publicKey)).toBe(true);
   });
 
+  it('#15: reconciles post-checkpoint receipts missing markReceiptsMerklized before returning pending batches', async () => {
+    const store = create();
+    const r1 = await makeSignedReceipt();
+    const r2 = await makeSignedReceipt();
+    await store.putReceipt(r1.receipt, 7 * 24 * 60 * 60);
+    await store.putReceipt(r2.receipt, 7 * 24 * 60 * 60);
+
+    const leafHex = await sha256Hex('entry-1');
+    const rootB64 = Buffer.alloc(32, 7).toString('base64');
+    await store.appendLogEntry({
+      receiptId: r1.receipt.receiptId,
+      leafHashHex: leafHex,
+      payloadJson: '{"mock":1}',
+      createdAt: r1.receipt.issuedAt,
+    });
+    await store.putCheckpoint({
+      origin: 'wireseal.dev/transparency/v1',
+      treeSize: 1,
+      rootHashBase64: rootB64,
+      note: 'checkpoint-note',
+      updatedAt: new Date().toISOString(),
+    });
+
+    // Simulate crash before markReceiptsMerklized: r1 is in checkpointed log entry 0,
+    // while r1.receipt still has null Merkle coordinates.
+    const pending = await store.listUnmerklizedReceipts(10);
+    expect(pending.map((x) => x.receiptId)).toEqual([r2.receipt.receiptId]);
+
+    const reconciled = await store.getReceipt(r1.receipt.receiptId);
+    expect(reconciled?.merkleIndex).toBe(0);
+    expect(reconciled?.merkleRoot).toBe(rootB64);
+  });
+
   it('prunes expired or merklized old receipts while preserving unlogged unexpired receipts', async () => {
     const store = create();
     const now = Date.now();

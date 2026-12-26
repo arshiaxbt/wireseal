@@ -355,7 +355,9 @@ async function invokeGoogleAiStudio(
     return {
       text: textParts.join(''),
       modelServed:
-        typeof parsed.modelVersion === 'string' ? parsed.modelVersion : request.upstreamModelId,
+        typeof parsed.modelVersion === 'string' && parsed.modelVersion.trim().length > 0
+          ? parsed.modelVersion.trim()
+          : null,
       finishReason: normalizedFinish,
       upstreamRequestId:
         response.headers.get('x-request-id') ?? response.headers.get('x-goog-request-id'),
@@ -537,7 +539,10 @@ async function invokeOpenAiCompatible(
 
     return {
       text,
-      modelServed: typeof parsed.model === 'string' ? parsed.model : request.upstreamModelId,
+      modelServed:
+        typeof parsed.model === 'string' && parsed.model.trim().length > 0
+          ? parsed.model.trim()
+          : null,
       finishReason,
       upstreamRequestId,
       toolCalls,

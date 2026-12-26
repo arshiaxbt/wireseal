@@ -914,131 +914,121 @@ export const GUIDE_PAGES: readonly GuidePageData[] = [
   {
     slug: 'free-claude-code-api',
     shortTitle: 'Free Claude Code API',
-    categoryBadge: 'Anthropic /v1/messages',
-    title: 'Free Claude Code API — /v1/messages Gateway',
+    categoryBadge: 'Anthropic Messages',
+    title: 'Free Claude Code API via /v1/messages',
     metaDescription:
-      "Run Claude Code free via Wireseal's Anthropic /v1/messages gateway: ANTHROPIC_BASE_URL setup, zero-card providers, :redact & Ed25519.",
-    headline: 'How to Run Claude Code Free (Anthropic /v1/messages Gateway)',
+      'Run Claude Code on zero-card free tiers via Wireseal. Test /v1/messages, configure ANTHROPIC_BASE_URL and enforce :redact and :zdr on private code.',
+    headline: 'Run Claude Code on free tiers with :redact and :zdr',
     targetKeywords: [
       'free Claude Code API',
-      'Anthropic /v1/messages free gateway',
-      'ANTHROPIC_BASE_URL free models',
-      'Claude Code zero credit card',
+      'Claude Code ANTHROPIC_BASE_URL',
+      'Anthropic Messages gateway',
+      'Claude Code zero data retention',
     ],
-    tldr: `You can run Claude Code at $0.00 recurring cost with zero credit card by pointing ANTHROPIC_BASE_URL to Wireseal’s native Anthropic Messages gateway (${SEO_API_URL}/v1/messages). Wireseal translates Claude Code tool calls, streaming blocks, and system prompts across ${LIVE_STATS.providerCount} zero-card providers (${LIVE_STATS.totalModels} verified models) at 0% BYOK markup, while protecting your repo with RAM-only :redact secret scrubbing, Anti-StealC tool-call validation, fail-closed :zdr (HTTP 422), and Ed25519 receipts compacted every 15 min into a C2SP Merkle log.`,
+    tldr: `Set ANTHROPIC_BASE_URL to ${SEO_API_URL} and ANTHROPIC_AUTH_TOKEN to your Wireseal key. Claude Code sends Anthropic Messages requests to the gateway. The wireseal/auto-code:redact:zdr alias selects an eligible coding model from your connected free tiers. Anthropic’s paid Claude models require separate access.`,
     quickSpecs: [
       {
-        label: 'Anthropic Base URL',
+        label: 'ANTHROPIC_BASE_URL',
         value: SEO_API_URL,
-        detail: 'Serves POST /v1/messages natively',
+        detail: 'Claude Code appends /v1/messages',
         mono: true,
       },
       {
-        label: '1-Command CLI Setup',
-        value: 'wireseal init --client claude-code',
-        detail: 'Writes settings.json & verifies',
+        label: 'Gateway credential',
+        value: 'ANTHROPIC_AUTH_TOKEN',
+        detail: 'Sent as a bearer token',
         mono: true,
       },
       {
-        label: 'Recommended Model',
-        value: 'wireseal/never-stop:redact:compact',
-        detail: '8-model cross-provider failover',
+        label: 'Coding model',
+        value: 'wireseal/auto-code:redact:zdr',
+        detail: 'Mask recognized secrets and restrict routing',
         mono: true,
       },
       {
-        label: 'Cost & Privacy',
-        value: '$0.00 · 0% Markup',
-        detail: 'Anti-StealC + fail-closed :zdr (422)',
+        label: 'No eligible ZDR route',
+        value: 'HTTP 422',
+        detail: 'Connect a ZDR provider before retrying',
       },
     ],
     steps: [
       {
         stepNumber: 1,
-        title: 'Create a $0.00 Wireseal key and connect 2–4 free pools',
+        title: 'Connect a zero-card provider and scope the key',
         description:
-          'Open /keys and click 1-Click OAuth on OpenRouter Free, Kilo Gateway, Cloudflare Workers AI, or Kado (zero credit card), or paste free recurring BYOK keys from Groq, Google AI Studio, NVIDIA NIM, or Munito EU ZDR. Wireseal encrypts keys with AES-256-GCM and mints a single wsl_live_... gateway key.',
+          'In /keys, connect a recurring free tier with a Zero Data Retention (ZDR) route, such as Munito for DeepSeek V4.1 Flash. Create a dedicated Scoped Virtual Key with ZDR-Only and automatic redaction enabled. This covers background calls that choose a different model. Load the key into WIRESEAL_API_KEY through your secret manager.',
       },
       {
         stepNumber: 2,
-        title: 'Auto-configure Claude Code in one command (recommended)',
+        title: 'Test the Messages endpoint without sending repository files',
         description:
-          'Run the zero-dependency Wireseal CLI to configure Claude Code automatically. Inside git repositories, wireseal init enables Never-Stop failover and recommends ZDR routing so private source code never hits training tiers.',
-        codeTitle: 'Terminal — Automatic Claude Code setup',
-        code: `npx --package=wireseal-verify wireseal init --client claude-code`,
+          'Use a non-streaming request so you can inspect the response headers. On success, check for a message with a content array, X-Wireseal-Zdr-Enforced set to true and the actual route in X-Wireseal-Model-Served. A redaction count of zero is expected for this prompt.',
+        codeTitle: 'Shell — POST /v1/messages',
+        code: `curl -iS ${SEO_API_URL}/v1/messages \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "anthropic-version: 2023-06-01" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "wireseal/auto-code:redact:zdr",
+    "max_tokens": 128,
+    "stream": false,
+    "messages": [{"role":"user","content":"What does git diff --stat show?"}]
+  }'`,
       },
       {
         stepNumber: 3,
-        title: 'Or export ANTHROPIC_BASE_URL and ANTHROPIC_API_KEY manually',
+        title: 'Launch Claude Code with a session-specific gateway',
         description:
-          'Wireseal’s /v1/messages endpoint accepts both x-api-key (ANTHROPIC_API_KEY) and Authorization: Bearer (ANTHROPIC_AUTH_TOKEN). Point ANTHROPIC_BASE_URL to https://api.wireseal.dev (without a trailing /v1, because Claude Code appends /v1/messages automatically).',
-        codeTitle: 'Shell — Manual Claude Code environment setup',
-        code: `export ANTHROPIC_BASE_URL="https://api.wireseal.dev"
-export ANTHROPIC_API_KEY="wsl_live_YOUR_KEY"
-# Claude Code also supports ANTHROPIC_AUTH_TOKEN:
-export ANTHROPIC_AUTH_TOKEN="wsl_live_YOUR_KEY"
-
-# Launch with Never-Stop failover, secret scrubbing, and context compaction
-claude --model "deepseek/deepseek-v4.1-flash-1214:never-stop:redact:compact"`,
+          'From a disposable checkout, run this subshell. It isolates the gateway settings from subsequent sessions and avoids sending a separate Anthropic API key. Start with a read-only request and check any tool permissions before approving them.',
+        codeTitle: 'Shell — Claude Code',
+        code: `(
+  unset ANTHROPIC_API_KEY
+  export ANTHROPIC_BASE_URL="${SEO_API_URL}"
+  export ANTHROPIC_AUTH_TOKEN="$WIRESEAL_API_KEY"
+  claude --model "wireseal/auto-code:redact:zdr"
+)`,
       },
       {
         stepNumber: 4,
-        title: 'Inspect headers and verify Ed25519 receipts offline',
+        title: 'Check the first tool round trip',
         description:
-          'Every /v1/messages response includes X-Wireseal-Receipt-Id, X-Wireseal-Model-Served, X-Wireseal-Redacted-Count, and X-Wireseal-Signature. Confirm cryptographic authenticity and 15-minute C2SP Merkle inclusion offline anytime.',
-        codeTitle: 'Terminal — Verify Claude Code response receipts',
-        code: `npx wireseal-verify receipt <RECEIPT_ID>
-npx wireseal-verify log-verify`,
+          'Ask Claude Code to read README.md and quote its first heading. Check that the file read actually ran and compare the result with the file. The curl test exercises text generation only. Tool use and streaming depend on the selected upstream model and client version.',
       },
     ],
     recommendedModelIds: [
       'deepseek/deepseek-v4.1-flash-1214',
       'z-ai/glm-5.3:free',
-      'openai/gpt-6.2-sol',
-      'moonshotai/kimi-k3.1-pro',
-      'deepseek/deepseek-v4.1-flash-1017',
-      'nvidia/nemotron-3-ultra-550b-a55b:free',
+      'qwen/qwen3.8-27b',
     ],
     safetyTips: [
       {
         modifier: ':redact',
-        title: 'Protect .env files & API keys during repo scans',
+        title: 'Exclude secrets from the workspace',
         detail:
-          'Claude Code frequently reads config and environment files. :redact scrubs API keys, JWTs, PEM blocks, and database URLs into __WSL_SECRET_n__ placeholders in RAM before upstream egress and unmasks them cleanly in streaming SSE replies.',
-      },
-      {
-        modifier: ':never-stop',
-        title: 'Survive 429 rate limits mid-refactor',
-        detail:
-          'Appending :never-stop (or using wireseal/never-stop) automatically cascades across distinct upstream providers on HTTP 402/429 so long agentic coding loops keep running.',
+          'Wireseal masks recognized patterns such as JWTs in memory before forwarding the prompt. X-Wireseal-Redacted-Count reports matches. Unrecognized credentials and ordinary source text can still reach the provider.',
       },
       {
         modifier: ':zdr',
-        title: 'Fail-closed privacy on proprietary codebases',
+        title: 'Keep retention policy separate from masking',
         detail:
-          'Add :zdr (or toggle ZDR-Only on your Scoped Virtual Key) to restrict routing strictly to verified ZDR providers; Wireseal returns HTTP 422 instead of leaking code to a logging or training free tier.',
-      },
-      {
-        modifier: ':compact',
-        title: 'Trim noisy test logs & stack traces',
-        detail:
-          ':compact collapses duplicate stack-trace frames, excessive blank lines, and oversized stale tool outputs before counting against upstream TPM/TPD limits while preserving code indentation.',
+          'A ZDR route still processes the prompt. If routing fails closed with HTTP 422, check the key’s provider restrictions and connect an eligible route. Non-ZDR pools require explicit opt-in and remain excluded under :zdr.',
       },
     ],
     faqs: [
       {
-        question: 'Does Claude Code work with Wireseal without an Anthropic subscription?',
+        question: 'Does a free Claude Code API setup include Claude models?',
         answer:
-          'Yes. Setting ANTHROPIC_BASE_URL=https://api.wireseal.dev and ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN) to your wsl_live_ key routes Claude Code’s /v1/messages calls across Wireseal’s zero-card free providers with full tool-calling translation and 0% BYOK markup.',
+          'No. The gateway translates the Anthropic Messages protocol for other models. Under Zero-Operator-AI-Spend, your connected providers supply the quota. Wireseal adds 0% BYOK markup and cannot extend an exhausted free allowance.',
       },
       {
-        question: 'Why does ANTHROPIC_BASE_URL omit /v1?',
+        question: 'Why does curl work while Claude Code returns 404?',
         answer:
-          'Anthropic SDKs and Claude Code automatically append /v1/messages to ANTHROPIC_BASE_URL. Setting https://api.wireseal.dev ensures requests hit https://api.wireseal.dev/v1/messages instead of an invalid /v1/v1/messages path.',
+          'Check the requested path. A base URL ending in /v1 can produce /v1/v1/messages. Use the bare API origin for Claude Code and the full /v1/messages path for curl.',
       },
       {
-        question: 'How does Wireseal keep Claude Code tool calls safe on free models?',
+        question: 'Can I use ANTHROPIC_API_KEY instead?',
         answer:
-          'Wireseal runs an Anti-StealC tool-call firewall that validates every upstream tool call against the exact tool definitions declared by Claude Code, blocking undeclared or injected invocations and signing the served model into an Ed25519 receipt.',
+          'Yes. Unset ANTHROPIC_AUTH_TOKEN and supply the Wireseal key through ANTHROPIC_API_KEY to use x-api-key authentication. Check for conflicting credentials in Claude Code settings if the gateway returns 401.',
       },
     ],
   },
@@ -1391,7 +1381,7 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
           'Append :zdr to any model slug, pass header X-Wireseal-Zdr-Only: true, or toggle "ZDR-Only" on a Scoped Virtual Key in /keys. If a requested model has zero connected ZDR routes (or if you accidentally combine :zdr with :online web search), Wireseal fails closed with HTTP 422 and never sends a single byte upstream.',
         codeTitle: 'cURL — Fail-closed :zdr + RAM-only :redact request',
         code: `curl -i https://api.wireseal.dev/v1/chat/completions \\
-  -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "X-Wireseal-Persist-Receipt: true" \\
   -H "Content-Type: application/json" \\
   -d '{

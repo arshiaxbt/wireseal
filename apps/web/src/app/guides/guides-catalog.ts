@@ -33,8 +33,8 @@ const EXISTING_GUIDE_MATRIX: Readonly<
   'free-claude-code-api': {
     group: 'setup',
     matrixEndpoint: `${SEO_API_URL}/v1/messages`,
-    matrixSlug: 'wireseal/never-stop:redact:compact',
-    matrixAdvantage: 'Anti-StealC tool firewall + 1-command wireseal init',
+    matrixSlug: 'wireseal/auto-code:redact:zdr',
+    matrixAdvantage: 'Test Messages routing and enforce ZDR on agent calls',
   },
   'free-cursor-api': {
     group: 'setup',
@@ -57,6 +57,451 @@ const EXISTING_GUIDE_MATRIX: Readonly<
 };
 
 const EXTENDED_GUIDE_PAGES: readonly GuideEntry[] = [
+  {
+    slug: 'free-cline-roo-code-api',
+    group: 'error-rescue',
+    shortTitle: 'Cline & Roo Code 429s',
+    categoryBadge: 'VS Code',
+    title: 'Fix Cline and Roo Code 429s with Free API Pools',
+    metaDescription:
+      'Reduce HTTP 429 interruptions in Cline and Roo Code with wireseal/auto-code, multi-key pooling and a curl check for upstream and gateway limits.',
+    headline: 'Reduce 429 errors in Cline and Roo Code with multi-key pooling',
+    targetKeywords: [
+      'Cline 429 rate limit',
+      'Roo Code free API',
+      'Cline OpenAI Compatible base URL',
+      'wireseal/auto-code multi-key pooling',
+    ],
+    tldr:
+      'Point the OpenAI Compatible profile at Wireseal and choose wireseal/auto-code. The gateway can retry a rate-limited request on another eligible credential or model before streaming starts. A gateway quota rejection requires backing off even when upstream quota remains.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/auto-code',
+    matrixAdvantage: 'Pool provider credentials and diagnose 429s by error code',
+    quickSpecs: [
+      {
+        label: 'API provider',
+        value: 'OpenAI Compatible',
+        detail: 'Cline or an existing Roo Code installation',
+      },
+      {
+        label: 'Base URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'The extension adds /chat/completions',
+        mono: true,
+      },
+      {
+        label: 'Model ID',
+        value: 'wireseal/auto-code',
+        detail: 'Routes by task complexity and availability',
+        mono: true,
+      },
+      {
+        label: 'Retry timing',
+        value: 'Retry-After',
+        detail: 'Check the response before resuming the task',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Connect credentials with independent quotas',
+        description:
+          'In /keys, add your own free provider credentials under distinct labels. For example, connect Cloudflare Workers AI and a Groq key. Wireseal tracks cooldowns by provider and key label. Keys issued under the same upstream account may share a rate limit. Respect the provider’s usage rules when adding keys.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Configure the active profile in each extension',
+        description:
+          'Create a scoped Wireseal key in /keys. In Cline settings, choose OpenAI Compatible and check both Plan and Act if they use separate configurations. For an existing Roo Code installation, edit the API configuration assigned to the active mode. Enter the actual Wireseal key in the API Key field. Keep upstream keys in the vault.',
+        codeTitle: 'Extension settings',
+        code: `API Provider: OpenAI Compatible
+Base URL: ${SEO_API_URL}/v1
+Model ID: wireseal/auto-code`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Reproduce one turn outside the editor',
+        description:
+          'Load the same scoped key into WIRESEAL_API_KEY. Run this once and inspect the HTTP status, headers and JSON body. On success, compare X-Wireseal-Attempted-Providers with X-Wireseal-Upstream-Provider. A positive X-Wireseal-Failover-Count records a switch to another candidate. The provider list shows each provider once, even when multiple keys were tried.',
+        codeTitle: 'Shell — inspect the gateway response',
+        code: `curl -iS ${SEO_API_URL}/v1/chat/completions \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "wireseal/auto-code",
+    "messages": [{"role":"user","content":"Write a test for an empty array."}],
+    "max_tokens": 256,
+    "stream": false
+  }'`,
+      },
+      {
+        stepNumber: 4,
+        title: 'Use error.code to decide when to resume',
+        description:
+          'For upstream_rate_limited or provider_cooldown_exhausted, inspect the provider cooldowns in /keys and honor Retry-After. For user_rpm_exceeded, pause parallel tasks and space out requests. If a daily budget is exhausted, wait for its reset. Before resuming a partial turn, inspect the working tree and terminal history to avoid repeating writes.',
+      },
+    ],
+    recommendedModelIds: [
+      'z-ai/glm-5.3:free',
+      'deepseek/deepseek-v4.1-flash-1214',
+      'qwen/qwen3.8-27b',
+    ],
+    safetyTips: [
+      {
+        modifier: ':compact',
+        title: 'Reduce tokens per request',
+        detail:
+          'For token limits, try wireseal/auto-code:compact and send only the failing test output. Shorter prompts still consume a request, so this cannot fix a requests-per-minute limit.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Constrain every retry on private code',
+        detail:
+          'Use wireseal/auto-code:zdr:redact or a ZDR-Only key for private projects. Non-ZDR pools require opt-in. If there is no eligible ZDR route, expect HTTP 422 and check provider access.',
+      },
+    ],
+    faqs: [
+      {
+        question: 'Does multi-key pooling guarantee that 429s stop?',
+        answer:
+          'No. Zero-Operator-AI-Spend means Wireseal uses your connected allowances with 0% BYOK markup. Minting extra Wireseal keys creates no upstream capacity. Independent provider quotas help when a single pool is full.',
+      },
+      {
+        question: 'Can the model change during a task?',
+        answer:
+          'Yes. The alias can choose a different model on the next request or during failover. Check X-Wireseal-Model-Served. A stream that already delivered tokens cannot be spliced into a new model’s reply.',
+      },
+      {
+        question: 'What if curl succeeds but the agent still fails?',
+        answer:
+          'Check the active profile, then try a short read-only task. Agent requests include tool schemas and history that the probe omits. Roo Code requires native tool calling and its extension has been retired. Use Cline for a new installation.',
+      },
+    ],
+  },
+  {
+    slug: 'free-opencode-api',
+    group: 'setup',
+    shortTitle: 'Free OpenCode API',
+    categoryBadge: 'Terminal Coding',
+    title: 'Free OpenCode API Setup and Automatic Failover',
+    metaDescription:
+      'Configure OpenCode with Wireseal, filter /v1/models by connected coding routes and test automatic failover without putting API keys in opencode.json.',
+    headline: 'Set up OpenCode with a filtered model list and automatic failover',
+    targetKeywords: [
+      'free OpenCode API',
+      'OpenCode custom provider opencode.json',
+      'OpenCode /v1/models filter',
+      'OpenCode automatic failover',
+    ],
+    tldr:
+      'Use your OpenCode key to query /v1/models?connected_only=true&category=coding&zdr=true. Register wireseal/auto-code:zdr as a custom OpenAI-compatible model. Wireseal can select another eligible route on an upstream 429 while OpenCode keeps the same model setting.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/auto-code:zdr',
+    matrixAdvantage: 'Discover accessible coding routes before configuring OpenCode',
+    quickSpecs: [
+      {
+        label: 'Project configuration',
+        value: 'opencode.json',
+        detail: 'Merge the provider into your existing file',
+        mono: true,
+      },
+      {
+        label: 'Credential',
+        value: 'WIRESEAL_API_KEY',
+        detail: 'Export in the shell that launches OpenCode',
+        mono: true,
+      },
+      {
+        label: 'Provider base URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'OpenAI-compatible chat completions',
+        mono: true,
+      },
+      {
+        label: 'Catalog size',
+        value: `${GUIDE_CATALOG_STATS.llmCount} language models`,
+        detail: 'Your key and filters narrow the catalog',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Check the catalog with the key OpenCode will use',
+        description:
+          'In /keys, connect independent zero-card ZDR routes and create a scoped key. Export it as WIRESEAL_API_KEY. Run opencode --version to choose the config below. The query requires authentication and filters for accessible coding routes with ZDR support. Look for catalog_filter set to usable_only and wireseal/auto-code in the IDs.',
+        codeTitle: 'Shell — filtered discovery with curl and jq',
+        code: `curl -fsS '${SEO_API_URL}/v1/models?connected_only=true&category=coding&zdr=true' \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" |
+  jq '{catalog_filter, ids: [.data[].id]}'`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Register the alias in the project’s opencode.json',
+        description:
+          'Choose one configuration for your installed major version. In v2, ws/coder is a local name and modelID is the value sent to Wireseal. In v1, OpenCode removes the first provider segment (ws/) and sends the remaining ID. The :zdr suffix applies the retention policy to inference. Discovery filters alone have no effect on later requests.',
+        codeBlocks: [
+          {
+            title: 'OpenCode v2 — opencode.json',
+            code: `{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "ws/coder",
+  "providers": {
+    "ws": {
+      "name": "Wireseal",
+      "env": ["WIRESEAL_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "${SEO_API_URL}/v1" },
+      "models": {
+        "coder": {
+          "name": "Wireseal Auto Code",
+          "modelID": "wireseal/auto-code:zdr",
+          "capabilities": { "tools": true }
+        }
+      }
+    }
+  }
+}`,
+          },
+          {
+            title: 'OpenCode v1 — opencode.json',
+            code: `{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "ws/wireseal/auto-code:zdr",
+  "provider": {
+    "ws": {
+      "name": "Wireseal",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "${SEO_API_URL}/v1",
+        "apiKey": "{env:WIRESEAL_API_KEY}"
+      },
+      "models": {
+        "wireseal/auto-code:zdr": { "name": "Wireseal Auto Code" }
+      }
+    }
+  }
+}`,
+          },
+        ],
+      },
+      {
+        stepNumber: 3,
+        title: 'Start a fresh session in the project directory',
+        description:
+          'Run the command from the directory containing opencode.json. If OpenCode reports an unknown model, check that the provider ID and model key match the selected config. For HTTP 401, check that the launching process inherited WIRESEAL_API_KEY.',
+        codeTitle: 'Shell — test the default model',
+        code: `opencode run "Explain git status --short without running any commands."`,
+      },
+      {
+        stepNumber: 4,
+        title: 'Inspect the route when a provider hits its limit',
+        description:
+          'The alias automatically tries eligible alternatives on an upstream 429. Use the same key and alias to inspect a separate request. X-Wireseal-Model-Served identifies the selected model. A positive X-Wireseal-Failover-Count records a switch on that request. A healthy first route needs no switch. Avoid generating traffic just to force a 429.',
+        codeTitle: 'Shell — show headers for a single completion',
+        code: `curl -sS -D - -o /dev/null ${SEO_API_URL}/v1/chat/completions \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"wireseal/auto-code:zdr","messages":[{"role":"user","content":"Explain git diff."}]}'`,
+      },
+    ],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'qwen/qwen3.8-27b',
+      'z-ai/glm-5.3:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Check the key’s scope if discovery is empty',
+        detail:
+          'Remove category=coding to check for other accessible ZDR models. A missing route can reflect provider health or a restricted key. Non-ZDR pools require opt-in and cannot satisfy :zdr. With no eligible ZDR route, inference fails closed with HTTP 422.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Mask credentials in terminal output',
+        detail:
+          'Enable redaction on the scoped key to cover agent overrides, or append :redact to the gateway model ID. In v1, update both the model key and the top-level model reference.',
+      },
+    ],
+    faqs: [
+      {
+        question: 'Does OpenCode import every ID returned by /v1/models?',
+        answer:
+          'These custom provider configurations declare the selectable models explicitly. To pin one, copy a canonical ID from the filtered list, append :zdr and replace the gateway alias. Pinning limits failover to routes for that model unless you opt into cross-model fallback.',
+      },
+      {
+        question: 'Why does a public catalog query show more models?',
+        answer:
+          'An unauthenticated request lists the public catalog. Personal keys default to usable_only. For comparison, replace connected_only=true with include_unconnected=true to see other matching models. Listing a model grants no credentials or quota.',
+      },
+      {
+        question: 'What happens when all connected free tiers run out?',
+        answer:
+          'Under Zero-Operator-AI-Spend, Wireseal has no operator-funded reserve. Check Retry-After on a 429 and wait for quota to reset or connect another eligible free tier. Wireseal adds 0% BYOK markup.',
+      },
+    ],
+  },
+  {
+    slug: 'verify-ai-model-authenticity-ed25519',
+    group: 'setup',
+    shortTitle: 'Audit AI Model Receipts',
+    categoryBadge: 'Model Verification',
+    title: 'Verify AI Model Routing with Ed25519 Receipts',
+    metaDescription:
+      'Audit free AI endpoints for silent model swaps. Check signed request and response hashes, Ed25519 receipts and RFC 6962 inclusion with wireseal-verify.',
+    headline: 'Audit AI model authenticity with Ed25519 receipts and RFC 6962 proofs',
+    targetKeywords: [
+      'verify AI model authenticity',
+      'detect silent model swaps',
+      'Ed25519 AI inference receipts',
+      'wireseal-verify RFC 6962 Merkle inclusion',
+    ],
+    tldr:
+      'Pin a model, request receipt persistence and save the exact HTTP bodies. Use wireseal-verify to authenticate Wireseal’s routing claim, then compare the signed hashes and model IDs with your evidence. RFC 6962 inclusion puts the receipt in a signed log. Neither check identifies the weights an upstream GPU loaded.',
+    matrixEndpoint: `${SEO_API_URL}/v1/chat/completions`,
+    matrixSlug: 'deepseek/deepseek-v4.1-flash-1214',
+    matrixAdvantage: 'Check the signed model, body hashes and log inclusion',
+    quickSpecs: [
+      {
+        label: 'Persist for lookup',
+        value: 'X-Wireseal-Persist-Receipt: true',
+        detail: 'Request storage before inference',
+        mono: true,
+      },
+      {
+        label: 'Signed claim',
+        value: 'Ed25519',
+        detail: 'Verify against the published signing key',
+      },
+      {
+        label: 'Payload comparison',
+        value: 'SHA-256',
+        detail: 'Hash the original bytes before reformatting',
+      },
+      {
+        label: 'Transparency log',
+        value: 'RFC 6962',
+        detail: 'Merkle proofs against signed C2SP checkpoints',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Pin a model and capture a non-streaming response',
+        description:
+          'Use a fresh private directory and a key with access to DeepSeek V4.1 Flash through a ZDR route such as Munito. Export WIRESEAL_API_KEY. Run these steps in the same shell with Node.js 20+, curl, jq and sha256sum. The persistence header requests later lookup and log inclusion. Check that X-Wireseal-Receipt-Persisted is true before continuing.',
+        codeTitle: 'Shell — save the exact request, headers and response',
+        code: `umask 077
+MODEL=deepseek/deepseek-v4.1-flash-1214
+jq -n --arg model "$MODEL" '{
+  model: $model, stream: false,
+  messages: [{role:"user", content:"Explain a unit test in one sentence."}]
+}' > request.json
+
+curl -fsS -D headers.txt -o response.json ${SEO_API_URL}/v1/chat/completions \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -H "X-Wireseal-Zdr-Only: true" \\
+  -H "X-Wireseal-Persist-Receipt: true" \\
+  --data-binary @request.json &&
+grep -i '^x-wireseal-' headers.txt`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Verify the receipt and bind it to both saved bodies',
+        description:
+          'The CLI fetches /v1/receipts/{id} and /.well-known/wireseal-jwks.json, selects the public key by keyId and verifies the Ed25519 signature locally. Compare the signature with X-Wireseal-Signature and check both SHA-256 digests. Stop if the command fails or prints false. Reformatting JSON or adding a newline changes the digest.',
+        codeTitle: 'Shell — verify the signed bytes',
+        code: `header_value() {
+  awk -v key="$1:" 'tolower($1) == key {print $2}' headers.txt | tr -d '\\r'
+}
+RECEIPT_ID=$(header_value x-wireseal-receipt-id)
+npx wireseal-verify receipt "$RECEIPT_ID" --json > audit.json &&
+jq -e --arg sig "$(header_value x-wireseal-signature)" \\
+  --arg req "$(sha256sum request.json | cut -d' ' -f1)" \\
+  --arg res "$(sha256sum response.json | cut -d' ' -f1)" '
+  .ok and .signatureValid and
+  .receipt.signature == $sig and
+  .receipt.requestSha256 == $req and
+  .receipt.responseSha256 == $res
+' audit.json`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Check the model separately from the signature',
+        description:
+          'A signed receipt can report a mismatch. For this pinned request, require the exact canonical ID and inspect upstreamModelRequested and upstreamModelReturned for provider-specific names. Missing upstream evidence leaves that comparison unresolved. Preserve the files and upstreamRequestId if the check fails.',
+        codeTitle: 'Shell — enforce the pinned model policy',
+        code: `jq '.receipt | {modelRequested, modelServed, upstreamProvider,
+  upstreamModelRequested, upstreamModelReturned, upstreamRequestId,
+  silentSwapDetected, failoverCount}' audit.json
+
+jq -e --arg expected "$MODEL" '
+  .silentFallbackDetected == false and
+  .receipt.modelRequested == $expected and
+  .receipt.modelServed == $expected and
+  .receipt.silentSwapDetected == false and
+  .receipt.zdrEnforced == true
+' audit.json`,
+      },
+      {
+        stepNumber: 4,
+        title: 'Require Merkle inclusion after compaction',
+        description:
+          'A new receipt can pass signature verification while merkle.checked is false. Retry the lookup after the next 15-minute compaction cycle. The CLI reconstructs the receipt leaf and checks its path to the root in a signed C2SP checkpoint. A missing proof leaves inclusion unconfirmed. A failed proof needs investigation.',
+        codeTitle: 'Shell — check this receipt against the signed root',
+        code: `npx wireseal-verify receipt "$RECEIPT_ID" --json > inclusion.json &&
+jq -e --slurpfile original audit.json '
+  .ok and .receipt.signature == $original[0].receipt.signature and
+  .merkle.checked and .merkle.checkpointValid and .merkle.inclusionValid
+' inclusion.json`,
+      },
+      {
+        stepNumber: 5,
+        title: 'Keep a checkpoint to detect history changes',
+        description:
+          'The first log-verify run pins a checkpoint. Repeat the command with the same state file on later audits. At equal tree size the root must match. When the tree grows, an RFC 6962 consistency proof checks that the old tree is a prefix of the new one. Preserve the previous state if verification fails.',
+        codeTitle: 'Shell — retain this file between runs',
+        code: `npx wireseal-verify log-verify --state-file "$HOME/.wireseal/audit-checkpoint.json"`,
+      },
+    ],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'qwen/qwen3.8-27b',
+    ],
+    safetyTips: [
+      {
+        modifier: ':never-stop',
+        title: 'Distinguish intentional failover from a silent swap',
+        detail:
+          'Aliases and explicit cross-model failover allow the served model to differ. For those requests, compare the signed route with your allowed models and providers. The strict equality test above is for a pinned request.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Limit disclosure during the audit',
+        detail:
+          'X-Wireseal-Zdr-Only enforces the same policy as :zdr. Non-ZDR pools require opt-in. Receipt lookup exposes signed metadata and hashes to anyone with the ID. Keep the saved bodies private and use synthetic prompts.',
+      },
+    ],
+    faqs: [
+      {
+        question: 'Does a valid receipt prove which model weights ran?',
+        answer:
+          'No. The signature authenticates Wireseal’s report under the signing key you trust. A provider could mislabel a model consistently. The log makes the recorded claim auditable, but independent execution attestation would require additional evidence.',
+      },
+      {
+        question: 'Why does receipt lookup return 404?',
+        answer:
+          'Storage is asynchronous. Retry after a short delay, then check the receipt ID and persistence header. A signed response alone does not guarantee storage. An expired or unpersisted receipt cannot be retrieved by ID.',
+      },
+      {
+        question: 'Can I verify a response from an unrelated free API?',
+        answer:
+          'The CLI needs a Wireseal receipt. Route a new test through Wireseal using your own free provider allowance. Zero-Operator-AI-Spend means the request consumes your provider quota. A later probe cannot certify a past direct call.',
+      },
+    ],
+  },
   {
     slug: 'free-aider-api',
     group: 'setup',
@@ -1276,7 +1721,7 @@ console.log(res.choices[0]?.message.content);`,
           'Run curl -i to inspect X-Wireseal-Failover-Count, X-Wireseal-Attempted-Providers, RateLimit-*, and Retry-After headers. Visit /observatory for live 429 rates or click Clear Cooldowns in /keys (or run wireseal cooldowns clear) after a pool resets at 00:00 UTC.',
         codeTitle: 'cURL -i — Inspect 429 & failover response headers',
         code: `curl -i https://api.wireseal.dev/v1/chat/completions \\
-  -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "wireseal/never-stop",
@@ -1421,7 +1866,7 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
           'Use curl -i to verify X-Wireseal-Failover-Count, Retry-After, and RateLimit-* headers when rollover occurs, watch live daily pool reset countdowns in /keys, and check real-time 429 rates across all providers on /observatory.',
         codeTitle: 'cURL -i — Verify rollover & rate-limit headers',
         code: `curl -i https://api.wireseal.dev/v1/chat/completions \\
-  -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "deepseek/deepseek-v4.1-flash-1214:never-stop",

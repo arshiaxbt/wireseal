@@ -68,7 +68,7 @@ const EXTENDED_COMPARE_PAGES: readonly CompareEntry[] = [
     slug: 'cloudflare-ai-gateway-vs-wireseal',
     competitor: 'Cloudflare AI Gateway',
     competitorCategory: 'Cloudflare Edge Proxy & Observability Layer',
-    title: 'Wireseal vs Cloudflare AI Gateway — Verified Free Routing',
+    title: 'Wireseal vs Cloudflare AI Gateway',
     metaDescription:
       'Compare Wireseal vs Cloudflare AI Gateway across zero-card free pool stacking, 1-Click OAuth, Ed25519 Merkle receipts, :redact secret scrubbing & ZDR.',
     headline: 'Wireseal vs Cloudflare AI Gateway',
@@ -337,7 +337,7 @@ console.log(text, providerMetadata?.wireseal);`,
     competitorCategory: 'Open-Source LLM Observability & Proxy Platform',
     title: 'Wireseal vs Helicone — Zero-Logging Free AI Gateway',
     metaDescription:
-      'Compare Wireseal vs Helicone: zero-prompt-logging privacy, curated zero-card free pools, Ed25519 Merkle receipts vs full LLM observability & prompt tracing.',
+      'Compare Wireseal vs Helicone: zero-prompt-logging privacy, zero-card free pools & Ed25519 receipts vs full LLM observability & tracing.',
     headline: 'Wireseal vs Helicone',
     targetKeywords: [
       'Helicone alternative',
@@ -591,7 +591,7 @@ Model ID:      wireseal/never-stop:compact:redact
     competitorCategory: 'Self-Hosted Go Multi-Channel Token Distribution Proxy',
     title: 'Wireseal vs One API (New API) — Zero-Ops Edge Gateway',
     metaDescription:
-      'Compare Wireseal vs One API / New API: serverless Cloudflare Workers ($0/mo) vs Go/MySQL VPS, curated zero-card free pools, Ed25519 receipts & fail-closed ZDR.',
+      'Compare Wireseal vs One API / New API: serverless Workers ($0/mo) vs Go/MySQL VPS, zero-card free pools, Ed25519 receipts & fail-closed ZDR.',
     headline: 'Wireseal vs One API / New API',
     targetKeywords: [
       'One API alternative',

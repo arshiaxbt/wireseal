@@ -7,7 +7,7 @@ import { OG_IMAGE_URL } from '@/lib/seo-constants';
 
 const DEV_TITLE = 'Wireseal API Docs — OpenAI, Anthropic & MCP';
 const DEV_DESCRIPTION =
-  'Wireseal API docs: OpenAI, Anthropic (/v1/messages), Responses, zero-spend sandbox, and MCP gateway across free zero-card providers with OpenAPI 3.1 and SDKs.';
+  'Wireseal API docs: OpenAI, Anthropic (/v1/messages), Responses, sandbox & MCP gateway over free zero-card providers with OpenAPI 3.1 & SDKs.';
 
 const DEV_TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 const DEV_PROVIDER_COUNT = PROVIDER_LIST.length;

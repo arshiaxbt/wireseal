@@ -25,8 +25,22 @@ const HTML_CSP_HEADER = [
   "object-src 'none'",
 ].join('; ');
 
+const BUILD_DATE_ISO = (() => {
+  const override = process.env.NEXT_PUBLIC_BUILD_DATE?.trim();
+  if (override && /^\d{4}-\d{2}-\d{2}$/.test(override)) {
+    return override;
+  }
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
+    .toISOString()
+    .slice(0, 10);
+})();
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  env: {
+    NEXT_PUBLIC_BUILD_DATE: BUILD_DATE_ISO,
+  },
   transpilePackages: ['@wireseal/shared', '@wireseal/db'],
   poweredByHeader: false,
   experimental: {

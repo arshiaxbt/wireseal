@@ -5,7 +5,7 @@ import { OG_IMAGE_URL } from '@/lib/seo-constants';
 
 const SANDBOX_TITLE = 'Wireseal Sandbox — Zero-Spend Test Environment';
 const SANDBOX_DESCRIPTION =
-  'Test OpenAI, Anthropic (/v1/messages), Responses, SSE streaming, :redact scrubbing, and Ed25519 receipts deterministically at sandbox.wireseal.dev with zero credentials.';
+  'Test OpenAI, Anthropic (/v1/messages), Responses, SSE streaming, :redact & Ed25519 receipts at sandbox.wireseal.dev with zero credentials.';
 
 const BREADCRUMB_JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',

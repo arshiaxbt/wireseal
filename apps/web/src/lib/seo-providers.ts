@@ -18,9 +18,10 @@ import {
 } from '@wireseal/shared/media-models';
 import type { BrandKey } from '@/components/brand-icon';
 import type { ProviderLiveStatus } from '@/lib/live-availability';
+import { BUILD_UPDATED_ISO, BUILD_UPDATED_LABEL } from '@/lib/seo-constants';
 
-export const SEO_LAST_UPDATED_LABEL = 'December 24, 2026';
-export const SEO_LAST_UPDATED_ISO = '2026-12-24';
+export const SEO_LAST_UPDATED_LABEL = BUILD_UPDATED_LABEL;
+export const SEO_LAST_UPDATED_ISO = BUILD_UPDATED_ISO;
 
 export type ProviderGroup =
   | 'oauth'
@@ -507,10 +508,12 @@ export function buildProviderMetaDescription(
     `Use ${provider.name} free (${provider.badgeLabel}, $0.00 recurring, no card) across ${totalModels} ${modelWord} via Wireseal with 0% BYOK markup, failover & Ed25519 receipts.`,
     `Use ${provider.name} free ($0.00 recurring, no credit card) across ${totalModels} ${modelWord} via Wireseal with 0% BYOK markup, failover & Ed25519 receipts.`,
     `Use ${provider.shortName} free (${provider.badgeLabel}, $0.00 recurring, no card) across ${totalModels} ${modelWord} on Wireseal with 0% BYOK markup & Ed25519 receipts.`,
+    `Use ${provider.shortName} free ($0.00 recurring, no card) across ${totalModels} ${modelWord} on Wireseal with 0% BYOK markup & Ed25519 receipts.`,
+    `Use ${provider.shortName} free ($0.00, no card) for ${totalModels} ${modelWord} on Wireseal: 0% BYOK & Ed25519 receipts.`,
   ];
 
-  const fit = candidates.find((c) => c.length <= 158);
-  return fit ?? trimToMaxChars(candidates[candidates.length - 1]!, 158);
+  const fit = candidates.find((c) => c.length <= 155);
+  return fit ?? trimToMaxChars(candidates[candidates.length - 1]!, 155);
 }
 
 export function buildProviderCodeSnippets(

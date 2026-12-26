@@ -67,7 +67,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     family: 'deepseek-api',
     shortTitle: 'Free DeepSeek API',
     familyLabel: 'DeepSeek V4',
-    title: 'Free DeepSeek API — V4.1 Flash & V4 Pro Zero-Card Pools',
+    title: 'Free DeepSeek API — V4.1 Flash & V4 Pro',
     metaDescription:
       'Call DeepSeek V4.1 Flash (1M ctx, 249 tok/s) & DeepSeek V4 Pro free across ZDR zero-card pools (Munito EU, TokenRouter, Vaaya, Kado, DL.new) at 0% markup.',
     headline: 'Free DeepSeek API — Multi-Pool ZDR & 1M-Context Routes',
@@ -100,7 +100,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     family: 'qwen-api',
     shortTitle: 'Free Qwen API',
     familyLabel: 'Alibaba Qwen',
-    title: 'Free Qwen API — Qwen4, Qwen3.8 & Qwen3.5 Zero-Card Routes',
+    title: 'Free Qwen API — Qwen4 & Qwen3.8 Zero-Card',
     metaDescription:
       'Run Qwen4 35B-A3B (1M ctx), Qwen3.8 27B (450 tok/s ZDR on Groq & Cloudflare), Qwen3.5 397B & Qwen3 Embeddings free with zero card and Ed25519 receipts.',
     headline: 'Free Qwen API — Fast ZDR & 1M-Context Zero-Card Pools',
@@ -136,7 +136,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     familyLabel: 'Google Gemini',
     title: 'Free Gemini API — 1M Context, TTS, STT & Decisions',
     metaDescription:
-      'Route Google Gemini Helium, Gemini 4 Hydrogen, Gemini 3.8 Flash, Gemini TTS/STT, Embeddings & Decision models through Wireseal with :never-stop & Ed25519 receipts.',
+      'Route Gemini Helium, 4 Hydrogen, 3.8 Flash, TTS/STT, Embeddings & Decision models via Wireseal with :never-stop failover & Ed25519 receipts.',
     headline: 'Free Gemini API — OpenAI & Anthropic Compatible Zero-Card Access',
     keywords: [
       'free Gemini API',

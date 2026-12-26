@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
+import { BUILD_UPDATED_ISO_FULL } from '@/lib/seo-constants';
 
 export const dynamic = 'force-dynamic';
 
-const SCHEMA_LAST_MODIFIED = '2026-12-25T00:00:00.000Z';
+const SCHEMA_LAST_MODIFIED = BUILD_UPDATED_ISO_FULL;
 
 function escapeXml(value: string): string {
   return value

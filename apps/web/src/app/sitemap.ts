@@ -4,6 +4,7 @@ import { headers } from 'next/headers';
 import { UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
 import { getAllCanonicalModelPaths } from '@/lib/model-slugs';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
+import { BUILD_UPDATED_DATE } from '@/lib/seo-constants';
 import { ALL_COMPARE_PAGES } from './compare/compare-catalog';
 import { ALL_GUIDE_PAGES } from './guides/guides-catalog';
 import { MULTIMODAL_HUB_LIST } from './free/modality-hub';
@@ -12,7 +13,7 @@ import { MODEL_FAMILY_HUBS } from './free/family-catalog';
 export const dynamic = 'force-dynamic';
 
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
-const SITE_LAST_UPDATED = new Date('2026-12-24T00:00:00Z');
+const SITE_LAST_UPDATED = BUILD_UPDATED_DATE;
 
 const CORE_ROUTES: ReadonlyArray<{
   readonly path: string;

@@ -1933,7 +1933,7 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
     categoryBadge: 'Gateway Comparison',
     title: 'Free OpenRouter Alternatives — Zero-Card Gateways',
     metaDescription:
-      'Compare factual free OpenRouter alternatives with no credit card: Wireseal (0% BYOK, Ed25519 receipts), direct free tiers, Kilo Gateway, and self-hosted LiteLLM.',
+      'Compare free zero-card OpenRouter alternatives: Wireseal (0% BYOK, Ed25519 receipts), direct free tiers, Kilo Gateway & self-hosted LiteLLM.',
     headline: 'Best Free OpenRouter Alternatives (Zero-Card Gateways & Direct Tiers)',
     targetKeywords: [
       'free OpenRouter alternatives',

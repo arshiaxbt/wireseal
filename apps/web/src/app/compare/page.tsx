@@ -12,7 +12,7 @@ import { ALL_COMPARE_PAGES } from './compare-catalog';
 
 const COMPARE_INDEX_TITLE = 'AI Gateway Comparisons — OpenRouter, LiteLLM & More';
 const COMPARE_INDEX_DESCRIPTION =
-  'Compare Wireseal against 10 AI gateways — OpenRouter, LiteLLM, Cloudflare AI Gateway, Vercel AI Gateway, Helicone, Kilo, Requesty, Portkey, One API & Bifrost.';
+  'Compare Wireseal vs 10 AI gateways: OpenRouter, LiteLLM, Cloudflare, Vercel AI Gateway, Helicone, Kilo, Requesty, Portkey, One API & Bifrost.';
 
 export const metadata: Metadata = buildSeoMetadata({
   title: COMPARE_INDEX_TITLE,

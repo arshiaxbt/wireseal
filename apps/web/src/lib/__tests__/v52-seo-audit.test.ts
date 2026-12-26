@@ -5,7 +5,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextRequest } from 'next/server';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ALL_MODELS, PROVIDER_LIST } from '@wireseal/shared/models';
+import { ALL_MODELS, PROVIDER_LIST, PROVIDER_METADATA } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import type { WiresealCloudflareEnv } from '../runtime-env';
 
@@ -32,7 +32,11 @@ vi.mock('../runtime-env', async (importOriginal) => {
 
 import sitemap from '@/app/sitemap';
 import GuidesIndexPage from '@/app/guides/page';
-import { getAllGuidePageBySlug } from '@/app/guides/guides-catalog';
+import { ALL_COMPARE_PAGES } from '@/app/compare/compare-catalog';
+import { ALL_GUIDE_PAGES, getAllGuidePageBySlug } from '@/app/guides/guides-catalog';
+import { MODEL_FAMILY_HUBS } from '@/app/free/family-catalog';
+import { MULTIMODAL_HUB_LIST } from '@/app/free/modality-hub';
+import { buildProviderMetaDescription, getProviderModels } from '@/lib/seo-providers';
 import { GET as getRobotsTxt } from '@/app/robots.txt/route';
 import { GET as getOpenApi } from '@/app/openapi.json/route';
 import { GET as getLlmsTxt } from '@/app/llms.txt/route';
@@ -59,7 +63,7 @@ import {
   resolveModelFromSlugSegments,
 } from '../model-slugs';
 
-const EXPECTED_SITE_LAST_UPDATED_ISO = '2026-12-24T00:00:00.000Z';
+const MIN_SITE_LAST_UPDATED_ISO = '2026-12-26T00:00:00.000Z';
 
 const EXPECTED_CORE_PATHS = [
   '/',
@@ -184,16 +188,66 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       expect(first).toEqual(second);
 
       const byUrl = new Map(first.map((entry) => [entry.url, entry]));
-      expect(byUrl.get('https://wireseal.dev')?.lastModified).toBeInstanceOf(Date);
-      expect((byUrl.get('https://wireseal.dev')?.lastModified as Date).toISOString()).toBe(
-        EXPECTED_SITE_LAST_UPDATED_ISO,
-      );
+      const rootLastMod = byUrl.get('https://wireseal.dev')?.lastModified as Date;
+      expect(rootLastMod).toBeInstanceOf(Date);
+      const rootIso = rootLastMod.toISOString();
+      expect(rootIso).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
+      expect(rootIso >= MIN_SITE_LAST_UPDATED_ISO, `stale sitemap lastmod ${rootIso}`).toBe(true);
       expect((byUrl.get('https://wireseal.dev/free-ai-api')?.lastModified as Date).toISOString()).toBe(
-        EXPECTED_SITE_LAST_UPDATED_ISO,
+        rootIso,
       );
       expect((byUrl.get('https://wireseal.dev/providers/openrouter')?.lastModified as Date).toISOString()).toBe(
-        EXPECTED_SITE_LAST_UPDATED_ISO,
+        rootIso,
       );
+    });
+
+    it('keeps catalog SEO titles <= 70 chars (with brand) and meta descriptions <= 155 chars', () => {
+      const catalogEntries: ReadonlyArray<{
+        readonly path: string;
+        readonly title: string;
+        readonly description: string;
+      }> = [
+        ...MODEL_FAMILY_HUBS.map((hub) => ({
+          path: `/free/${hub.family}`,
+          title: `${hub.title} · Wireseal`,
+          description: hub.metaDescription,
+        })),
+        ...MULTIMODAL_HUB_LIST.map((hub) => ({
+          path: `/${hub.slug}`,
+          title: `${hub.title} · Wireseal`,
+          description: hub.metaDescription,
+        })),
+        ...ALL_COMPARE_PAGES.map((page) => ({
+          path: `/compare/${page.slug}`,
+          title: `${page.title} · Wireseal`,
+          description: page.metaDescription,
+        })),
+        ...ALL_GUIDE_PAGES.map((guide) => ({
+          path: `/guides/${guide.slug}`,
+          title: `${guide.title} · Wireseal`,
+          description: guide.metaDescription,
+        })),
+        ...PROVIDER_LIST.map(({ id }) => {
+          const provider = PROVIDER_METADATA[id];
+          const models = getProviderModels(id);
+          const baseName = provider.name.replace(/\s+Free$/i, '');
+          const rawTitle = `${baseName} Free API & Limits`;
+          const shortTitle = rawTitle.length <= 53 ? rawTitle : `${baseName} Free API`;
+          return {
+            path: `/providers/${id}`,
+            title: `${shortTitle} · Wireseal`,
+            description: buildProviderMetaDescription(provider, models.total),
+          };
+        }),
+      ];
+
+      for (const entry of catalogEntries) {
+        expect(entry.title.length, `title too long (${entry.title.length}) on ${entry.path}`).toBeLessThanOrEqual(70);
+        expect(
+          entry.description.length,
+          `description too long (${entry.description.length}) on ${entry.path}`,
+        ).toBeLessThanOrEqual(155);
+      }
     });
 
     it('excludes non-HTML and auth-interactive paths while including all core, comparison, guide, provider, and model pages', async () => {

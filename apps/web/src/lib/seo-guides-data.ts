@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
-import { OG_IMAGE_URL } from '@/lib/seo-constants';
+import { BUILD_UPDATED_ISO, BUILD_UPDATED_LABEL, OG_IMAGE_URL } from '@/lib/seo-constants';
 import {
   ALL_MODELS,
   getModelById,
@@ -19,9 +19,9 @@ import {
 
 export const SEO_APP_URL = 'https://wireseal.dev';
 export const SEO_API_URL = 'https://api.wireseal.dev';
-export const SEO_UPDATED_ISO = '2026-12-25';
+export const SEO_UPDATED_ISO = BUILD_UPDATED_ISO;
 export const SEO_PUBLISHED_ISO = '2026-12-21';
-export const SEO_UPDATED_LABEL = 'December 25, 2026';
+export const SEO_UPDATED_LABEL = BUILD_UPDATED_LABEL;
 
 export interface SeoFaqItem {
   readonly question: string;

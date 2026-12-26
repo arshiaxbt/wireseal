@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { ToolCallSafety, UpstreamProviderId, WiresealErrorContext } from '@wireseal/shared';
+import {
+  areModelDateTagsCompatible,
+  normalizeModelVersionSeparators,
+  parseModelRevision,
+  type ToolCallSafety,
+  type UpstreamProviderId,
+  type WiresealErrorContext,
+} from '@wireseal/shared';
 import { normalizeToolArguments } from './json-compat.js';
 import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
 import { validateAgainstJsonSchema } from './structured-output.js';
@@ -186,27 +193,10 @@ function normalizeModelBaseSlug(raw: string): string {
   return s;
 }
 
-/**
- * Strips ONLY harmless date/checkpoint/quantization/instruct revision tags without ever
- * erasing model family or tier downgrades (e.g. `-mini`, `-nano`, `-8b`, `-flash`, `-lite` are preserved!).
- */
-function stripHarmlessRevisionSuffix(slug: string): string {
-  let current = slug;
-  for (let i = 0; i < 3; i++) {
-    const next = current.replace(
-      /(?:[-_](?:20\d{2}-?\d{2}-?\d{2}|[0-9]{4}|00[1-9]|latest|instruct|it|fp8|bf16|fp16|preview|free))$/,
-      '',
-    );
-    if (next === current) break;
-    current = next;
-  }
-  return current;
-}
-
 const CLUSTER_ROUTING_PREFIX_REGEX = /^(?:[a-z]\d{1,3}|fw|cf|or|nv)-/;
 const PARAM_SIZE_TOKEN_REGEX = /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b)$/;
 const HARMLESS_EXTRA_TAG_REGEX =
-  /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b|instruct|it|fp8|bf16|fp16|latest|preview|20\d{2}-?\d{2}-?\d{2}|[0-9]{4}|00[1-9])$/;
+  /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b|instruct|it|fp8|bf16|fp16|latest|preview|20\d{2}-?\d{2}-?\d{2}|(?:2\d|3\d)(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|00[1-9])$/;
 
 /**
  * Matches benign token reorderings + explicit architecture size suffixes on multi-token slugs
@@ -243,8 +233,10 @@ function matchesBenignTokenOrderAndSize(reqSlug: string, servedSlug: string): bo
 /**
  * Detects genuine upstream silent model substitution ("bait-and-switch") while avoiding
  * false positives on benign vendor prefixes (`openai/`, `models/`), routing suffixes (`:free`),
- * short GPU/host cluster prefixes (`B10-GLM-5.3` -> `glm-5.3`, `FW-Nemotron-Lightning-3.5-30B-A3B`),
- * capitalization (`GLM-5.3` vs `glm-5.3`), or date-stamped snapshots of the exact same model.
+ * dot/hyphen version separators (`v4.1` vs `v4-1`), short GPU/host cluster prefixes
+ * (`B10-GLM-5.3` -> `glm-5.3`, `FW-Nemotron-Lightning-3.5-30B-A3B`), capitalization,
+ * or equivalent date-stamped snapshots (`1214` vs `261214` vs `2026-12-14`), while still
+ * catching conflicting dates (`1214` vs `1017`) and cross-model substitutions.
  */
 export function detectSilentModelSwap(
   requestedUpstreamModelId: string,
@@ -257,13 +249,14 @@ export function detectSilentModelSwap(
 
   const retSlug = normalizeModelBaseSlug(returnedRawModel);
   if (!retSlug) return false;
-  const retStripped = stripHarmlessRevisionSuffix(retSlug);
-  const retClusterRemainder = CLUSTER_ROUTING_PREFIX_REGEX.test(retSlug)
-    ? retSlug.replace(CLUSTER_ROUTING_PREFIX_REGEX, '')
+  const retNorm = normalizeModelVersionSeparators(retSlug);
+  const retParsed = parseModelRevision(retSlug);
+  const retClusterRemainder = CLUSTER_ROUTING_PREFIX_REGEX.test(retNorm)
+    ? retNorm.replace(CLUSTER_ROUTING_PREFIX_REGEX, '')
     : null;
-  const retClusterStripped =
+  const retClusterParsed =
     retClusterRemainder && retClusterRemainder.length > 0
-      ? stripHarmlessRevisionSuffix(retClusterRemainder)
+      ? parseModelRevision(retClusterRemainder)
       : null;
 
   const candidates = [requestedUpstreamModelId];
@@ -274,24 +267,24 @@ export function detectSilentModelSwap(
   for (const candidate of candidates) {
     const reqSlug = normalizeModelBaseSlug(candidate);
     if (!reqSlug) continue;
-    if (retSlug === reqSlug) return false;
+    const reqNorm = normalizeModelVersionSeparators(reqSlug);
+    if (retNorm === reqNorm) return false;
 
-    const reqStripped = stripHarmlessRevisionSuffix(reqSlug);
-    if (retStripped === reqStripped) return false;
-    if (matchesBenignTokenOrderAndSize(reqStripped, retStripped)) return false;
+    const reqParsed = parseModelRevision(reqSlug);
+    if (areModelDateTagsCompatible(reqParsed.date, retParsed.date)) {
+      if (retParsed.base === reqParsed.base) return false;
+      if (matchesBenignTokenOrderAndSize(reqParsed.base, retParsed.base)) return false;
+    }
 
     // Strip benign GPU/host cluster routing prefixes (e.g., `B10-GLM-5.3` -> `glm-5.3`,
     // `FW-Nemotron-Lightning-3.5-30B-A3B` -> `nemotron-lightning-3.5-30b-a3b`) ONLY when
     // the stripped remainder matches the requested slug; never strips model family names.
-    if (
-      retClusterRemainder !== null &&
-      retClusterRemainder.length > 0 &&
-      (retClusterRemainder === reqSlug ||
-        retClusterStripped === reqStripped ||
-        (retClusterStripped !== null &&
-          matchesBenignTokenOrderAndSize(reqStripped, retClusterStripped)))
-    ) {
-      return false;
+    if (retClusterRemainder && retClusterParsed) {
+      if (retClusterRemainder === reqNorm) return false;
+      if (areModelDateTagsCompatible(reqParsed.date, retClusterParsed.date)) {
+        if (retClusterParsed.base === reqParsed.base) return false;
+        if (matchesBenignTokenOrderAndSize(reqParsed.base, retClusterParsed.base)) return false;
+      }
     }
   }
 

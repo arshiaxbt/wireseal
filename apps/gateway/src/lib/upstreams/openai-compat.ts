@@ -14,6 +14,12 @@ import {
 import { assertSafeMediaInputUrl } from './google-gemini.js';
 import { buildJsonSchemaFallback, type ChatPayload } from './json-schema-fallback.js';
 import {
+  buildUnsupportedParamFallback,
+  deriveUnsupportedParamsFromAllowlist,
+  stripProactiveUnsupportedParams,
+  type OptionalStrippableParam,
+} from './unsupported-param-fallback.js';
+import {
   ClientAbortedError,
   DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS,
   ERROR_BODY_READ_TIMEOUT_MS,
@@ -104,6 +110,46 @@ const REASONING_EFFORT_CAPABLE_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'kilo-gateway',
   'requesty',
 ]);
+
+/**
+ * Per-model optional parameters (`reasoning_effort`, `stop`, `response_format`) omitted by
+ * live `kilo-gateway` `GET /api/v1/models` `supported_parameters` allowlists. Stripping them
+ * proactively avoids wasted HTTP 400 roundtrips while preserving every supported field
+ * (and letting reactive `buildUnsupportedParamFallback` handle rarer `seed`/`user` rejections).
+ */
+const KILO_GATEWAY_MODEL_UNSUPPORTED_PARAMS: Readonly<
+  Record<string, ReadonlySet<OptionalStrippableParam>>
+> = {
+  'nvidia/nemotron-3.5-lightning:free': new Set(['reasoning_effort', 'stop', 'response_format']),
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free': new Set([
+    'reasoning_effort',
+    'stop',
+    'response_format',
+  ]),
+  'nvidia/nemotron-3.5-super-vl:free': new Set(['reasoning_effort', 'stop']),
+  'nvidia/nemotron-3-ultra-550b-a55b:free': new Set(['stop', 'response_format']),
+  'reflection/beam-contributor': new Set(['reasoning_effort']),
+  'prime-intellect/intellect-4:free': new Set(['stop']),
+  'recursive/flint-v1.1:free': new Set(['reasoning_effort']),
+  'upstage/solar-mini-4-5-free': new Set(['reasoning_effort', 'stop', 'response_format']),
+  'scaledown/toolcall:free': new Set(['reasoning_effort', 'stop', 'response_format']),
+  'liquid/lfm-3-1.7b:free': new Set(['reasoning_effort']),
+  'stealth/glyph-cluster': new Set(['reasoning_effort', 'response_format']),
+};
+
+function resolveProactiveUnsupportedParams(
+  provider: OpenAiCompatProviderId,
+  upstreamModelId: string,
+  supportedParameters?: readonly string[],
+): ReadonlySet<string> | null {
+  if (Array.isArray(supportedParameters) && supportedParameters.length > 0) {
+    return deriveUnsupportedParamsFromAllowlist(supportedParameters);
+  }
+  if (provider === 'kilo-gateway') {
+    return KILO_GATEWAY_MODEL_UNSUPPORTED_PARAMS[upstreamModelId.trim().toLowerCase()] ?? null;
+  }
+  return null;
+}
 
 /** Strict providers that reject OpenAI structured-outputs `tools[].function.strict`. */
 const STRICT_TOOL_REJECTING_PROVIDERS = new Set<OpenAiCompatProviderId>([
@@ -838,6 +884,8 @@ export interface InvokeOpenAiCompatOptions {
   readonly userId?: string;
   /** Strictly controls whether `logprobs`/`top_logprobs` may be forwarded upstream. */
   readonly supportsLogprobs?: boolean;
+  /** Optional live upstream `supported_parameters` allowlist used to proactively strip unsupported optional fields. */
+  readonly supportedParameters?: readonly string[];
   /** Canonical model maximum output tokens ceiling used for safe `max_tokens` clamping. */
   readonly maxOutputTokens?: number;
   readonly baseUrlOverride?: string;
@@ -1360,13 +1408,21 @@ async function invokeCandidate(
     }
   };
 
-  const payload = buildPayload(
+  const rawPayload = buildPayload(
     options.request,
     options.upstreamModelId,
     options.supportsLogprobs === true,
     options.provider,
     options.maxOutputTokens,
   );
+  const proactiveUnsupported = resolveProactiveUnsupportedParams(
+    options.provider,
+    options.upstreamModelId,
+    options.supportedParameters,
+  );
+  const payload = proactiveUnsupported
+    ? stripProactiveUnsupportedParams(rawPayload, proactiveUnsupported, compatFallbacks)
+    : rawPayload;
 
   // Kado requires an opaque `safety_identifier` for workspace `kado_live_*` keys.
   // Preserve explicit caller `safety_identifier` when supplied; otherwise derive a deterministic
@@ -1422,23 +1478,55 @@ async function invokeCandidate(
     return { requestStartedAtMs, response, rateLimitObservedAtMs, rateLimitHints, error };
   };
 
-  // Only a real HTTP rejection can trigger a single retry, never a 200 error envelope,
-  // an SSE event, or a provider capability list. Keep the retry local to this candidate.
-  let attempt = await post(payload);
-  if (
+  // Only a real HTTP rejection can trigger bounded retries, never a 200 error envelope
+  // or an SSE event. Keep retries local to this candidate.
+  let currentPayload = payload;
+  let usedJsonSchemaFallback = false;
+  let unsupportedParamRetries = 0;
+  const MAX_UNSUPPORTED_PARAM_RETRIES = 2;
+  const strippedParams = new Set<OptionalStrippableParam>();
+  let attempt = await post(currentPayload);
+  while (
     attempt.error &&
     (attempt.response.status === 400 || attempt.response.status === 422) &&
     !isBalanceExhaustedErrorText(attempt.error.errorDetail)
   ) {
-    const fallback = buildJsonSchemaFallback(
-      payload,
-      attempt.error.message,
-      attempt.error.parsed,
-    );
-    if (fallback) {
-      compatFallbacks.push('json_schema');
-      attempt = await post(fallback);
+    if (!usedJsonSchemaFallback) {
+      const schemaFallback = buildJsonSchemaFallback(
+        currentPayload,
+        attempt.error.message,
+        attempt.error.parsed,
+      );
+      if (schemaFallback) {
+        usedJsonSchemaFallback = true;
+        strippedParams.add('response_format');
+        if (!compatFallbacks.includes('json_schema')) {
+          compatFallbacks.push('json_schema');
+        }
+        currentPayload = schemaFallback;
+        attempt = await post(currentPayload);
+        continue;
+      }
     }
+    if (unsupportedParamRetries < MAX_UNSUPPORTED_PARAM_RETRIES) {
+      const paramFallback = buildUnsupportedParamFallback(
+        currentPayload,
+        attempt.error.message,
+        attempt.error.parsed,
+        strippedParams,
+      );
+      if (paramFallback) {
+        unsupportedParamRetries++;
+        for (const p of paramFallback.strippedParams) strippedParams.add(p);
+        if (!compatFallbacks.includes('unsupported_param')) {
+          compatFallbacks.push('unsupported_param');
+        }
+        currentPayload = paramFallback.payload;
+        attempt = await post(currentPayload);
+        continue;
+      }
+    }
+    break;
   }
   const { requestStartedAtMs, response, rateLimitObservedAtMs, rateLimitHints, error } = attempt;
   if (error) {

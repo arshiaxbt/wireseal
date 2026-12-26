@@ -3487,6 +3487,9 @@ export const mcpRoute = new Hono<AppEnv>()
         })),
       },
       200,
+      {
+        'Cache-Control': 'public, max-age=300',
+      },
     );
   })
   .delete('/mcp', () => {

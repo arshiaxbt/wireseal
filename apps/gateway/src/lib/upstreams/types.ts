@@ -152,7 +152,7 @@ export interface OpenAiChatCompletion {
   readonly usage?: OpenAiUsage;
 }
 
-export type CompatFallback = 'json_schema' | 'tool_arguments';
+export type CompatFallback = 'json_schema' | 'tool_arguments' | 'unsupported_param';
 
 export type UpstreamInvocationResult =
   | {

@@ -385,6 +385,26 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         'Cache-Control': 'public, max-age=3600',
       }),
     )
+    .get('/openapi.json', (c) => {
+      const portal = resolveWebOriginForOAuth(getRequestOrigin(c), c.env);
+      return new Response(null, {
+        status: 308,
+        headers: {
+          Location: `${portal}/openapi.json`,
+          'Cache-Control': 'public, max-age=3600',
+        },
+      });
+    })
+    .on('HEAD', '/openapi.json', (c) => {
+      const portal = resolveWebOriginForOAuth(getRequestOrigin(c), c.env);
+      return new Response(null, {
+        status: 308,
+        headers: {
+          Location: `${portal}/openapi.json`,
+          'Cache-Control': 'public, max-age=3600',
+        },
+      });
+    })
     .get('/.well-known/security.txt', (c) => {
       const origin = getRequestOrigin(c);
       return new Response(buildSecurityTxtBody(origin), {
@@ -431,7 +451,11 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
           },
         },
         404,
-        { 'X-Robots-Tag': 'noindex, nofollow', ...GATEWAY_SECURITY_HEADERS },
+        {
+          'Cache-Control': 'no-store',
+          'X-Robots-Tag': 'noindex, nofollow',
+          ...GATEWAY_SECURITY_HEADERS,
+        },
       );
     }
     return c.json(
@@ -443,7 +467,11 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         },
       },
       404,
-      { 'X-Robots-Tag': 'noindex, nofollow', ...GATEWAY_SECURITY_HEADERS },
+      {
+        'Cache-Control': 'no-store',
+        'X-Robots-Tag': 'noindex, nofollow',
+        ...GATEWAY_SECURITY_HEADERS,
+      },
     );
   });
 
@@ -465,7 +493,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
           {
             service: 'wireseal-gateway',
             environment: c.env?.ENVIRONMENT ?? 'dev',
-            release: '5.0.0',
+            release: GATEWAY_VERSION,
             route: c.req.path,
             tags: {
               path: c.req.path,
@@ -486,7 +514,11 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
           },
         },
         500,
-        { 'X-Robots-Tag': 'noindex, nofollow', ...GATEWAY_SECURITY_HEADERS },
+        {
+          'Cache-Control': 'no-store',
+          'X-Robots-Tag': 'noindex, nofollow',
+          ...GATEWAY_SECURITY_HEADERS,
+        },
       );
     }
     return c.json(
@@ -498,7 +530,11 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         },
       },
       500,
-      { 'X-Robots-Tag': 'noindex, nofollow', ...GATEWAY_SECURITY_HEADERS },
+      {
+        'Cache-Control': 'no-store',
+        'X-Robots-Tag': 'noindex, nofollow',
+        ...GATEWAY_SECURITY_HEADERS,
+      },
     );
   });
 

@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Schema } from '@cfworker/json-schema';
-import { normalizeTokenDistribution, type ProbeTrack } from '@wireseal/shared';
+import {
+  areModelDateTagsCompatible,
+  normalizeModelVersionSeparators,
+  normalizeTokenDistribution,
+  parseModelRevision,
+  type ProbeTrack,
+} from '@wireseal/shared';
 import type {
   FingerprintCalibrationSource,
   TopLogprobCandidate,
@@ -485,7 +491,7 @@ const PARAM_SIZE_TOKEN_REGEX = /\b\d+b\b/g;
 const CLUSTER_ROUTING_PREFIX_REGEX = /^(?:[a-z]\d{1,3}|fw|cf|or|nv)-/;
 const SINGLE_PARAM_SIZE_TOKEN_REGEX = /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b)$/;
 const HARMLESS_EXTRA_TAG_REGEX =
-  /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b|instruct|it|fp8|bf16|fp16|latest|preview|20\d{2}-?\d{2}-?\d{2}|[0-9]{4}|00[1-9])$/;
+  /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b|instruct|it|fp8|bf16|fp16|latest|preview|20\d{2}-?\d{2}-?\d{2}|(?:2\d|3\d)(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|00[1-9])$/;
 
 function extractParamSizeTokens(slug: string): string[] {
   return slug.match(PARAM_SIZE_TOKEN_REGEX) ?? [];
@@ -551,9 +557,10 @@ function matchesWithOptionalHarmlessSuffix(reqBase: string, servedBase: string):
 /**
  * Normalizes upstream model identifiers across providers so legitimate prefix/tag
  * formatting differences (e.g. `@cf/openai/gpt-oss-120b` vs `openai/gpt-oss-120b:free`,
- * or GPU cluster routing prefixes like `B10-GLM-5.3` -> `glm-5.3`)
- * are not false-flagged as silent fallback, while genuine model substitution or
- * truncated family prefixes (e.g. `nemotron-3` for `nemotron-3-ultra-550b-a55b`) ARE caught.
+ * dot/hyphen version separators `v4.1` vs `v4-1`, equivalent `MMDD`/`YYMMDD` dates
+ * `1214` vs `261214`, or GPU cluster routing prefixes like `B10-GLM-5.3` -> `glm-5.3`)
+ * are not false-flagged as silent fallback, while genuine model substitution, conflicting
+ * date snapshots (`1214` vs `1017`), or truncated family prefixes ARE caught.
  */
 export function detectSilentModelFallback(
   requestedUpstreamModelId: string,
@@ -580,9 +587,20 @@ export function detectSilentModelFallback(
   }
 
   // Allow provider namespace prefix differences on exact basename (e.g. `meta-llama/llama-4-scout` vs `meta/llama-4-scout`)
-  const reqBase = reqNorm.split('/').pop() ?? reqNorm;
-  const servedBase = servedNorm.split('/').pop() ?? servedNorm;
+  const reqRawBase = reqNorm.split('/').pop() ?? reqNorm;
+  const servedRawBase = servedNorm.split('/').pop() ?? servedNorm;
+  const reqBase = normalizeModelVersionSeparators(reqRawBase);
+  const servedBase = normalizeModelVersionSeparators(servedRawBase);
   if (matchesWithOptionalHarmlessSuffix(reqBase, servedBase)) {
+    return false;
+  }
+
+  const reqParsed = parseModelRevision(reqRawBase);
+  const servedParsed = parseModelRevision(servedRawBase);
+  if (
+    areModelDateTagsCompatible(reqParsed.date, servedParsed.date) &&
+    matchesWithOptionalHarmlessSuffix(reqParsed.base, servedParsed.base)
+  ) {
     return false;
   }
 
@@ -590,11 +608,17 @@ export function detectSilentModelFallback(
   // ONLY when stripping that prefix matches the exact requested model slug (never strips family names).
   if (CLUSTER_ROUTING_PREFIX_REGEX.test(servedBase)) {
     const servedWithoutCluster = servedBase.replace(CLUSTER_ROUTING_PREFIX_REGEX, '');
-    if (
-      servedWithoutCluster.length > 0 &&
-      matchesWithOptionalHarmlessSuffix(reqBase, servedWithoutCluster)
-    ) {
-      return false;
+    if (servedWithoutCluster.length > 0) {
+      if (matchesWithOptionalHarmlessSuffix(reqBase, servedWithoutCluster)) {
+        return false;
+      }
+      const servedClusterParsed = parseModelRevision(servedWithoutCluster);
+      if (
+        areModelDateTagsCompatible(reqParsed.date, servedClusterParsed.date) &&
+        matchesWithOptionalHarmlessSuffix(reqParsed.base, servedClusterParsed.base)
+      ) {
+        return false;
+      }
     }
   }
 

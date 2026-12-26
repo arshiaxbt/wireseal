@@ -43,6 +43,6 @@
     "@types/node": "^22.15.0",
     "typescript": "^5.8.0",
     "vitest": "^4.1.12",
-    "wrangler": "^4.16.1"
+    "wrangler": "^4.176.2"
   }
 }

@@ -110,7 +110,7 @@ import {
   TRENDING_MODEL_ORDER,
   VALID_TAB_PARAMS,
 } from '@/components/beam-split-models/catalog-helpers';
-import { GET_KEY_MODAL_COPY } from '@/components/get-key-modal-locales';
+import { getServerMessages } from '@/lib/i18n/server';
 import {
   getLocaleDirection,
   isRtlLocale,
@@ -1020,9 +1020,9 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
 
       const titles = new Set<string>();
       for (const loc of ['en', 'es', 'zh', 'fa'] as const) {
-        const copy = GET_KEY_MODAL_COPY[loc];
+        const { getKeyModal: copy, common } = getServerMessages(loc);
         expect(copy.zdrUnavailableTitle.length).toBeGreaterThan(5);
-        expect(copy.zdrStrongLabel.length).toBeGreaterThan(3);
+        expect(common.zdrOnly.length).toBeGreaterThan(3);
         titles.add(copy.createKeyBtn);
       }
       expect(titles.size).toBe(4);

@@ -4,6 +4,7 @@
 import * as React from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { useWireseal } from './app-providers';
+import { useI18n } from '@/lib/i18n/context';
 import { cn } from '@/lib/utils';
 
 declare global {
@@ -33,6 +34,7 @@ export interface TurnstileWidgetProps {
 }
 
 export function TurnstileWidget({ onToken, resetNonce = 0, className }: TurnstileWidgetProps) {
+  const { t } = useI18n();
   const { theme, turnstileSiteKey } = useWireseal();
   const siteKey = (turnstileSiteKey || process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
@@ -133,7 +135,7 @@ export function TurnstileWidget({ onToken, resetNonce = 0, className }: Turnstil
       {verified && (
         <span className="inline-flex items-center gap-1 text-[11px] text-verified">
           <ShieldCheck className="size-3.5" />
-          <span>Verified</span>
+          <span>{t.common.verified}</span>
         </span>
       )}
     </div>

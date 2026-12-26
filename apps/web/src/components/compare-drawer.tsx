@@ -21,9 +21,10 @@ import { WiresealLogo } from './wireseal-logo';
 import { Badge } from './ui/badge';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
+import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
-import { cn, formatContextLength, formatModalitiesLabel, formatModelMaker, formatPrivacyPolicyBadge } from '@/lib/utils';
+import { cn, formatContextLength, formatModalitiesLabel, formatModelMaker } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
 
 export interface CompareDrawerProps {
@@ -37,7 +38,16 @@ export interface CompareDrawerProps {
 
 const MAX_PINNED = 3;
 
-export function CompareDrawer({
+export function CompareDrawer(props: CompareDrawerProps) {
+  const [mounted, setMounted] = React.useState(false);
+  React.useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  return mounted ? createPortal(<CompareDrawerContent {...props} />, document.body) : null;
+}
+
+export function CompareDrawerContent({
   open,
   pinnedEntries,
   onClose,
@@ -55,17 +65,25 @@ export function CompareDrawer({
     proofTargetOpen,
     calculatorOpen,
   } = useWireseal();
-  const { isRtl } = useI18n();
+  const { t, dir, isRtl, locale } = useI18n();
+  const copy = t.compareDrawer;
+  const categories = {
+    reasoning: t.home.categoryReasoning,
+    coding: t.home.categoryCoding,
+    vision: t.home.categoryVision,
+    fast: t.home.categoryFast,
+  };
+  const privacyHints = {
+    zdr: copy.zdrHint,
+    'upstream-logs-no-train': copy.logsHint,
+    'upstream-trains': copy.trainsHint,
+  };
+  const slots = MAX_PINNED - pinnedEntries.length;
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
-  const [mounted, setMounted] = React.useState(false);
   const [linkCopied, setLinkCopied] = React.useState(false);
 
-  useDialogFocusTrap(drawerRef, open && mounted);
-
-  React.useEffect(() => {
-    setMounted(true);
-  }, []);
+  useDialogFocusTrap(drawerRef, open);
 
   React.useEffect(() => {
     if (!open) return;
@@ -124,15 +142,14 @@ export function CompareDrawer({
     }
   }
 
-  if (!mounted) return null;
-
-  return createPortal(
+  return (
     <AnimatePresence>
       {open && (
         <div
           key="compare-drawer-dialog"
           className="fixed inset-0 z-50 flex justify-end"
           role="dialog"
+          dir={dir}
           aria-modal="true"
           aria-labelledby="compare-drawer-title"
         >
@@ -177,15 +194,15 @@ export function CompareDrawer({
           >
             {/* Header */}
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4 sm:items-center">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 basis-64">
                 <h2 id="compare-drawer-title" className="text-sm font-semibold tracking-tight">
-                  Side-by-Side Model Compare ({pinnedEntries.length}/{MAX_PINNED})
+                  {copy.title} <bdi dir="ltr">({pinnedEntries.length}/{MAX_PINNED})</bdi>
                 </h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Compare speed, quality, context, free routes, and verification status.
+                  {copy.description}
                 </p>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {pinnedEntries.length > 0 && (
                   <>
                     <button
@@ -201,14 +218,13 @@ export function CompareDrawer({
                       {linkCopied ? (
                         <>
                           <Check className="size-3 shrink-0" />
-                          <span>Copied</span>
+                          <span>{t.common.copied}</span>
                         </>
                       ) : (
                         <>
                           <Link2 className="size-3 shrink-0" />
-                          <span>
-                            Copy <span className="hidden sm:inline">Compare </span>Link
-                          </span>
+                          <span className="sm:hidden">{copy.copyLink}</span>
+                          <span className="hidden sm:inline">{copy.copyCompareLink}</span>
                         </>
                       )}
                     </button>
@@ -218,14 +234,14 @@ export function CompareDrawer({
                       className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-border px-2.5 text-[11px] font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
                     >
                       <Trash2 className="size-3 shrink-0" />
-                      Clear
+                      {copy.clear}
                     </button>
                   </>
                 )}
                 <button
                   type="button"
                   onClick={onClose}
-                  aria-label="Close compare drawer"
+                  aria-label={copy.close}
                   className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border text-muted-foreground hover:border-border-strong hover:bg-surface-hover hover:text-foreground instrument-press"
                 >
                   <X className="size-4" />
@@ -275,12 +291,10 @@ export function CompareDrawer({
                     className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-border bg-surface px-6 py-10 text-center"
                   >
                     <p className="text-sm font-medium text-foreground">
-                      Pin up to 3 models to compare side by side.
+                      {formatMessage(copy.empty, { max: MAX_PINNED })}
                     </p>
                     <p className="max-w-sm text-xs text-muted-foreground">
-                      Click any dot on the Pareto chart above, click{' '}
-                      <span className="font-mono text-foreground">+</span> on any row, or add a
-                      frontier flagship below.
+                      {copy.instructions}
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
                       {quickAddCandidates.map((cand) => (
@@ -291,7 +305,7 @@ export function CompareDrawer({
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border-strong bg-inset px-3 py-1.5 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
                         >
                           <Plus className="size-3 text-verified" />
-                          {cand.model.name}
+                          <bdi dir="ltr">{cand.model.name}</bdi>
                         </button>
                       ))}
                     </div>
@@ -377,9 +391,12 @@ export function CompareDrawer({
                                 </div>
                                 <div className="min-w-0">
                                   <div className="truncate text-[11px] text-muted-foreground">
-                                    {formatModelMaker(entry.model)} · {entry.model.bestFor}
+                                    <bdi dir="ltr">{formatModelMaker(entry.model)}</bdi> ·{' '}
+                                    {locale === 'en'
+                                      ? entry.model.bestFor
+                                      : categories[entry.model.category]}
                                   </div>
-                                  <h3 className="mt-0.5 truncate text-sm font-semibold text-foreground">
+                                  <h3 dir="ltr" className="mt-0.5 truncate text-sm font-semibold text-foreground">
                                     {entry.model.name}
                                   </h3>
                                   <div
@@ -393,7 +410,7 @@ export function CompareDrawer({
                               <button
                                 type="button"
                                 onClick={() => onRemovePin(entry.model.id)}
-                                aria-label={`Remove ${entry.model.name} from compare`}
+                                aria-label={formatMessage(copy.remove, { model: entry.model.name })}
                                 className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-hover hover:text-foreground"
                               >
                                 <X className="size-3.5" />
@@ -403,36 +420,40 @@ export function CompareDrawer({
                             {/* Context & Speed Key Metrics */}
                             <div className="grid grid-cols-2 gap-2">
                               <div className="rounded-xl border border-border bg-inset p-2.5">
-                                <div className="text-[10px] text-muted-foreground">Context</div>
+                                <div className="text-[10px] text-muted-foreground">{t.home.context}</div>
                                 <div
                                   className={cn(
                                     'mt-0.5 font-mono text-sm font-semibold tabular-nums',
                                     isTopContext ? 'text-verified' : 'text-foreground',
                                   )}
                                 >
-                                  {formatContextLength(entry.model.contextLength)}
+                                  <bdi dir="ltr">{formatContextLength(entry.model.contextLength)}</bdi>
                                 </div>
                                 <div className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                                  Out {formatContextLength(entry.model.maxOutputTokens)}
+                                  {copy.output}{' '}
+                                  <bdi dir="ltr">{formatContextLength(entry.model.maxOutputTokens)}</bdi>
                                 </div>
                               </div>
 
                               <div className="rounded-xl border border-border bg-inset p-2.5">
-                                <div className="text-[10px] text-muted-foreground">Speed</div>
+                                <div className="text-[10px] text-muted-foreground">{t.home.speed}</div>
                                 <div
                                   className={cn(
                                     'mt-0.5 font-mono text-sm font-semibold tabular-nums',
                                     isTopSpeed ? 'text-verified' : 'text-foreground',
                                   )}
                                 >
-                                  {entry.passive.p50TokPerSec !== null
-                                    ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
-                                    : `${entry.model.typicalTokPerSec} t/s`}
+                                  <bdi dir="ltr">
+                                    {Math.round(entry.passive.p50TokPerSec ?? entry.model.typicalTokPerSec)}
+                                  </bdi>{' '}
+                                  {t.common.tokensPerSecond}
                                 </div>
                                 <div className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                                  {entry.passive.p50TtftMs !== null
-                                    ? `${Math.round(entry.passive.p50TtftMs)}ms p50 TTFT`
-                                    : 'TTFT awaiting calls'}
+                                  {entry.passive.p50TtftMs !== null ? (
+                                    <bdi dir="ltr">{Math.round(entry.passive.p50TtftMs)}ms p50 TTFT</bdi>
+                                  ) : (
+                                    copy.awaitingCalls
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -440,14 +461,14 @@ export function CompareDrawer({
                             {/* Modalities */}
                             <div className="space-y-1">
                               <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                                Modalities
+                                {copy.modalities}
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge variant="neutral">
-                                  {formatModalitiesLabel(entry.model)}
+                                <Badge variant="neutral" className="whitespace-normal">
+                                  {formatModalitiesLabel(entry.model, copy)}
                                 </Badge>
                                 {entry.model.supportsTools && (
-                                  <Badge variant="outline">Tool Calls</Badge>
+                                  <Badge variant="outline">{copy.toolCalls}</Badge>
                                 )}
                               </div>
                             </div>
@@ -455,7 +476,7 @@ export function CompareDrawer({
                             {/* Free Access Providers */}
                             <div className="space-y-1.5">
                               <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                                Free Access Providers
+                                {copy.providers}
                               </div>
                               <div className="flex flex-wrap gap-1">
                                 {(() => {
@@ -468,14 +489,11 @@ export function CompareDrawer({
                                   if (liveRoutes.length === 0) {
                                     return (
                                       <Badge variant="failed" className="font-mono text-[10px]">
-                                        No live routes
+                                        {copy.noRoutes}
                                       </Badge>
                                     );
                                   }
                                   return liveRoutes.map((route) => {
-                                    const privacyInfo = formatPrivacyPolicyBadge(
-                                      route.privacyPolicy,
-                                    );
                                     return (
                                       <Badge
                                         key={`${entry.model.id}-${route.provider}`}
@@ -486,10 +504,10 @@ export function CompareDrawer({
                                               ? 'neutral'
                                               : 'degraded'
                                         }
-                                        title={privacyInfo.detail}
+                                        title={privacyHints[route.privacyPolicy]}
                                         className="font-mono text-[10px]"
                                       >
-                                        {formatProviderShort(route.provider)}
+                                        <bdi dir="ltr">{formatProviderShort(route.provider)}</bdi>
                                       </Badge>
                                     );
                                   });
@@ -515,12 +533,12 @@ export function CompareDrawer({
                                   >
                                     <ShieldCheck className="size-3" />
                                     {!entry.liveAvailable || entry.healthState === 'pruned'
-                                      ? 'Upstream Offline'
+                                      ? t.home.upstreamOffline
                                       : entry.verificationState === 'challenge-verified'
-                                        ? 'Challenge-Verified'
+                                        ? t.status.challengeVerified
                                         : entry.verificationState === 'traffic-observed'
-                                          ? 'Traffic-Observed'
-                                          : 'Catalog Live'}
+                                          ? t.status.trafficObserved
+                                          : t.status.catalogLive}
                                   </div>
                                 </div>
                               </div>
@@ -532,8 +550,8 @@ export function CompareDrawer({
                                 }}
                                 className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
                               >
-                                Proof
-                                <ArrowUpRight className="size-3" />
+                                {copy.proof}
+                                <ArrowUpRight className="size-3 rtl:-scale-x-100" />
                               </button>
                             </div>
                           </div>
@@ -548,7 +566,7 @@ export function CompareDrawer({
                                 className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                               >
                                 <KeyRound className="size-3.5" />
-                                Get API Key
+                                {t.home.getApiKey}
                               </button>
                             </motion.div>
                           );
@@ -560,8 +578,7 @@ export function CompareDrawer({
                     {pinnedEntries.length < MAX_PINNED && quickAddCandidates.length > 0 && (
                       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-inset px-3.5 py-2.5 text-xs">
                         <span className="text-[11px] text-muted-foreground">
-                          Add to compare ({MAX_PINNED - pinnedEntries.length} slot
-                          {MAX_PINNED - pinnedEntries.length === 1 ? '' : 's'} left):
+                          {slots === 1 ? copy.oneSlot : formatMessage(copy.slots, { count: slots })}
                         </span>
                         {quickAddCandidates.slice(0, 3).map((cand) => (
                           <button
@@ -571,7 +588,7 @@ export function CompareDrawer({
                             className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-medium text-foreground hover:border-border-strong instrument-press"
                           >
                             <Plus className="size-3 text-verified" />
-                            {cand.model.name}
+                            <bdi dir="ltr">{cand.model.name}</bdi>
                           </button>
                         ))}
                       </div>
@@ -583,8 +600,7 @@ export function CompareDrawer({
           </motion.aside>
         </div>
       )}
-    </AnimatePresence>,
-    document.body,
+    </AnimatePresence>
   );
 }
 
@@ -608,6 +624,8 @@ function ParetoScatterPlot({
   readonly dark: boolean;
   readonly onTogglePin: (modelId: string) => void;
 }) {
+  const { t, dir } = useI18n();
+  const copy = t.compareDrawer;
   const [hoveredId, setHoveredId] = React.useState<string | null>(null);
   const [isMobileChart, setIsMobileChart] = React.useState(false);
 
@@ -727,26 +745,29 @@ function ParetoScatterPlot({
   return (
     <section className="rounded-2xl border border-border bg-inset p-3.5">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-foreground">
-            Speed vs. Quality
+            {copy.chartTitle}
           </span>
           <span className="font-mono text-[10px] text-muted-foreground">
-            {liveModels.length} live models · Click dot to pin
+            {liveModels.length === 1
+              ? copy.oneLiveModel
+              : formatMessage(copy.liveModels, { count: liveModels.length })}
           </span>
         </div>
 
         <div className="min-h-[16px] font-mono text-[10.5px] text-muted-foreground tabular-nums">
           {hoveredPoint ? (
             <span className="text-foreground">
-              {hoveredPoint.entry.model.name} · Score {hoveredPoint.intelligence} ·{' '}
-              {hoveredPoint.speed} tok/s ·{' '}
-              {hoveredPoint.isPinned ? 'Pinned ✓' : 'Click to pin'}
+              <bdi dir="ltr">{hoveredPoint.entry.model.name}</bdi> · {copy.score}{' '}
+              <bdi dir="ltr">{hoveredPoint.intelligence}</bdi> ·{' '}
+              <bdi dir="ltr">{hoveredPoint.speed}</bdi> {t.common.tokensPerSecond} ·{' '}
+              {hoveredPoint.isPinned ? t.home.pinned : copy.pin}
             </span>
           ) : (
             <span>
-              <span className="inline-block size-2 rounded-full bg-verified align-middle" /> Pinned
-              ({pinnedEntries.length}/{MAX_PINNED})
+              <span className="inline-block size-2 rounded-full bg-verified align-middle" />{' '}
+              {t.home.pinned} <bdi dir="ltr">({pinnedEntries.length}/{MAX_PINNED})</bdi>
             </span>
           )}
         </div>
@@ -756,7 +777,8 @@ function ParetoScatterPlot({
         viewBox={`0 0 ${width} ${height}`}
         className="h-auto w-full select-none"
         role="group"
-        aria-label={`Speed versus quality scatter plot of ${liveModels.length} live Wireseal free models`}
+        direction="ltr"
+        aria-label={formatMessage(copy.chartAria, { count: liveModels.length })}
       >
         {/* Subtle horizontal & vertical grid lines */}
         {yTicks.map((tick) => (
@@ -800,7 +822,7 @@ function ParetoScatterPlot({
               fontSize={axisFontSize}
               fontFamily="ui-monospace, monospace"
             >
-              {tick.value} t/s
+              {tick.value}
             </text>
           </g>
         ))}
@@ -809,11 +831,12 @@ function ParetoScatterPlot({
         <text
           x={width / 2}
           y={height - 4}
+          direction={dir}
           textAnchor="middle"
           fill={labelFill}
           fontSize={axisFontSize}
         >
-          Speed (tok/s)
+          {t.home.speed} ({t.common.tokensPerSecond})
         </text>
         <text
           x={13}
@@ -823,7 +846,7 @@ function ParetoScatterPlot({
           fontSize={axisFontSize}
           transform={`rotate(-90 13 ${padT + plotH / 2})`}
         >
-          Score
+          {copy.score}
         </text>
 
         {/* Subtle Speed vs. Quality Curve */}
@@ -848,11 +871,11 @@ function ParetoScatterPlot({
               role="button"
               tabIndex={0}
               aria-pressed={pt.isPinned}
-              aria-label={
-                pt.isPinned
-                  ? `${pt.entry.model.name}: ${pt.speed} tok/s, score ${pt.intelligence}. Pinned, press Enter to unpin`
-                  : `${pt.entry.model.name}: ${pt.speed} tok/s, score ${pt.intelligence}. Press Enter to pin`
-              }
+              aria-label={formatMessage(pt.isPinned ? copy.unpinAria : copy.pinAria, {
+                model: pt.entry.model.name,
+                speed: pt.speed,
+                score: pt.intelligence,
+              })}
               className="cursor-pointer"
               onMouseEnter={() => setHoveredId(pt.entry.model.id)}
               onMouseLeave={() => setHoveredId(null)}

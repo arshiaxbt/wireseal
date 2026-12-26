@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useSession } from '@/lib/auth-client';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
+import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
@@ -25,14 +26,9 @@ import { useWireseal } from './app-providers';
 import { CopyButton } from './copy-button';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { TurnstileWidget } from './turnstile-widget';
-import { GET_KEY_MODAL_COPY } from './get-key-modal-locales';
 import { EASE_OUT } from '@/lib/motion';
 import { formatContextLength } from '@/lib/utils';
-import {
-  formatModelUnlockHint,
-  formatProviderName,
-  formatProviderShort,
-} from '@/lib/catalog-utils';
+import { formatModelUnlockHint, formatProviderShort } from '@/lib/catalog-utils';
 import {
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
@@ -80,8 +76,8 @@ function GetKeyModalDialog({
   readonly reduceMotion: boolean | null;
 }) {
   const { data: session } = useSession();
-  const { locale } = useI18n();
-  const copy = GET_KEY_MODAL_COPY[locale] ?? GET_KEY_MODAL_COPY.en;
+  const { t, dir } = useI18n();
+  const copy = t.getKeyModal;
   const {
     apiBaseUrl,
     turnstileSiteKey,
@@ -104,7 +100,7 @@ function GetKeyModalDialog({
   const [creating, setCreating] = React.useState(false);
   const [mintIntent, setMintIntent] = React.useState(false);
   const [mintedKey, setMintedKey] = React.useState<string | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<Extract<keyof typeof copy, `err${string}`> | null>(null);
   const [turnstileToken, setTurnstileToken] = React.useState('');
   const [turnstileNonce, setTurnstileNonce] = React.useState(0);
 
@@ -196,7 +192,7 @@ function GetKeyModalDialog({
         ?.provider ?? unlockHint.primaryProvider,
     [liveRoutes, liveZdrRoutes, unlockHint.primaryProvider, zdrOnly],
   );
-  const primaryProviderName = formatProviderName(effectivePrimaryProvider);
+  const primaryProviderName = formatProviderShort(effectivePrimaryProvider);
   const providerSetupHref = `/keys?provider=${encodeURIComponent(effectivePrimaryProvider)}&model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`;
   const hasLiveZdrRoute = liveZdrRoutes.length > 0;
   const zdrBlockedOnModel = zdrOnly && !hasLiveZdrRoute;
@@ -266,7 +262,7 @@ function GetKeyModalDialog({
         list.push({
           provider: key,
           shortName: meta.shortName,
-          label: copy.continueOAuthCta(meta.shortName),
+          label: formatMessage(copy.continueOAuthCta, { provider: meta.shortName }),
           startPath: `${meta.pathPrefix}?model=${encoded}${zdrSuffix}`,
         });
       }
@@ -287,7 +283,7 @@ function GetKeyModalDialog({
     if (zdrBlockedOnModel) return;
     const keyValue = mintedKey ?? lastMintedKey ?? 'wsl_live_YOUR_API_KEY';
     const envLines = [
-      '# Wireseal Gateway Configuration (OpenAI + Anthropic Dual Protocol)',
+      `# ${copy.envComment}`,
       `OPENAI_BASE_URL=${baseUrl}`,
       `OPENAI_API_KEY=${keyValue}`,
       `ANTHROPIC_BASE_URL=${apiBaseUrl}`,
@@ -320,14 +316,18 @@ function GetKeyModalDialog({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'create',
-          name: `${model.name.slice(0, 28)} Key`,
+          name: formatMessage(copy.keyName, { model: model.name.slice(0, 28) }),
           zdrOnly,
           ...(turnstileToken ? { turnstileToken } : {}),
         }),
       });
       if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        setError(data.error ?? copy.errCreateKey);
+        const data = (await res.json().catch(() => null)) as { code?: string } | null;
+        if (data?.code === 'max_active_keys_reached') setError('errKeyLimit');
+        else if (res.status === 429) setError('errRateLimit');
+        else if (res.status === 401) setError('errAuth');
+        else if (res.status === 403) setError('errChallenge');
+        else setError('errCreateKey');
         return;
       }
       const created = (await res.json()) as {
@@ -344,7 +344,7 @@ function GetKeyModalDialog({
         ...prev,
       ]);
     } catch {
-      setError(copy.errNetworkMint);
+      setError('errNetworkMint');
     } finally {
       setCreating(false);
       setTurnstileNonce((n) => n + 1);
@@ -355,6 +355,7 @@ function GetKeyModalDialog({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4"
       role="dialog"
+      dir={dir}
       aria-modal="true"
       aria-labelledby="get-key-modal-title"
     >
@@ -412,11 +413,9 @@ function GetKeyModalDialog({
               >
                 {model.name}
               </h2>
-              <p
-                dir="ltr"
-                className="truncate font-mono text-[11px] text-muted-foreground tabular-nums sm:text-xs"
-              >
-                {ctxLabel} · {model.typicalTokPerSec} t/s · {copy.freeLabel}
+              <p className="truncate font-mono text-[11px] text-muted-foreground tabular-nums sm:text-xs">
+                <bdi dir="ltr">{ctxLabel}</bdi> · <bdi dir="ltr">{model.typicalTokPerSec}</bdi>{' '}
+                {t.common.tokensPerSecond} · {copy.freeLabel}
               </p>
             </div>
           </div>
@@ -462,9 +461,10 @@ function GetKeyModalDialog({
                 >
                   <Zap className="size-3 shrink-0 text-verified" />
                   <span>
-                    {connectedModelRoutes.length > 0
-                      ? copy.linkFailoverCta(unlinkedServingOAuth[0].shortName)
-                      : copy.connectOAuthCta(unlinkedServingOAuth[0].shortName)}
+                    {formatMessage(
+                      connectedModelRoutes.length > 0 ? copy.linkFailoverCta : copy.connectOAuthCta,
+                      { provider: unlinkedServingOAuth[0].shortName },
+                    )}
                   </span>
                 </a>
               ) : (
@@ -530,8 +530,8 @@ function GetKeyModalDialog({
                     <CopyButton
                       value={mintedKey}
                       variant="primary"
-                      label={copy.copyLabel}
-                      copiedLabel={copy.copiedLabel}
+                      label={t.common.copy}
+                      copiedLabel={t.common.copied}
                       className="shrink-0"
                     />
                   </div>
@@ -598,13 +598,12 @@ function GetKeyModalDialog({
                 className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
               >
                 <KeyRound className="size-3.5 shrink-0" />
-                <span className="break-words">{copy.addFreeProviderKeyCta(primaryProviderName)}</span>
+                <span className="break-words">
+                  {formatMessage(copy.addFreeProviderKeyCta, { provider: primaryProviderName })}
+                </span>
               </Link>
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span>
-                  {copy.usesFreeByokBeforeProvider} {primaryProviderName}{' '}
-                  {copy.usesFreeByokAfterProvider}
-                </span>
+                <span>{formatMessage(copy.byokHint, { provider: primaryProviderName })}</span>
                 <Link
                   href={keysHref}
                   onClick={onClose}
@@ -648,7 +647,7 @@ function GetKeyModalDialog({
             </div>
           )}
 
-          {error && <p className="text-[11px] text-failed">{error}</p>}
+          {error && <p className="text-[11px] text-failed">{copy[error]}</p>}
         </div>
 
         {/* BLOCK 3: Base URL + Model ID Copy Rows + Quiet ZDR-Only Toggle & Open /connect → */}
@@ -661,8 +660,8 @@ function GetKeyModalDialog({
                 </span>
                 <CopyButton
                   value={baseUrl}
-                  label={copy.copyLabel}
-                  copiedLabel={copy.copiedLabel}
+                  label={t.common.copy}
+                  copiedLabel={t.common.copied}
                   className="shrink-0"
                 />
               </div>
@@ -685,13 +684,13 @@ function GetKeyModalDialog({
                     className="inline-flex shrink-0 cursor-not-allowed items-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground opacity-45"
                   >
                     <Copy className="size-3.5" aria-hidden="true" />
-                    <span>{copy.copyLabel}</span>
+                    <span>{t.common.copy}</span>
                   </button>
                 ) : (
                   <CopyButton
                     value={effectiveModelId}
-                    label={copy.copyLabel}
-                    copiedLabel={copy.copiedLabel}
+                    label={t.common.copy}
+                    copiedLabel={t.common.copied}
                     className="shrink-0"
                   />
                 )}
@@ -731,20 +730,21 @@ function GetKeyModalDialog({
                       : 'size-3 shrink-0 text-muted-foreground'
                 }
               />
-              <span className="font-medium text-foreground">{copy.zdrStrongLabel}</span>
+              <span className="font-medium text-foreground">{t.common.zdrOnly}</span>
             </label>
 
             <div className="flex items-center gap-3">
               <button
                 type="button"
                 data-modal-download-env="true"
+                aria-label={copy.downloadEnv}
                 disabled={zdrBlockedOnModel}
                 aria-disabled={zdrBlockedOnModel || undefined}
                 onClick={handleDownloadEnv}
                 className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
               >
                 <Download className="size-3" aria-hidden="true" />
-                <span>{copy.downloadEnvBtn}</span>
+                <span dir="ltr">.env</span>
               </button>
               <Link
                 href={connectHref}

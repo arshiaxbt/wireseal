@@ -382,7 +382,11 @@ function canonicalReceiptPayload(payload: WiresealReceiptPayload): string {
 
 export type BrowserVerifyResult =
   | { readonly ok: true; readonly durationMs: number; readonly kid: string }
-  | { readonly ok: false; readonly reason: string };
+  | {
+      readonly ok: false;
+      readonly code: 'invalidReceipt' | 'missingJwk' | 'silentSwap' | 'mismatch' | 'invalidSignature';
+      readonly reason: string;
+    };
 
 export type BrowserMerkleVerifyResult =
   | {
@@ -402,6 +406,7 @@ export type BrowserMerkleVerifyResult =
     }
   | {
       readonly status: 'failed';
+      readonly code: 'checkpointUnavailable' | 'missingJwk' | 'checkpointFailed' | 'merkleFailed';
       readonly leafHashB64: string;
       readonly reason: string;
     };
@@ -558,12 +563,14 @@ export async function verifyReceiptInBrowser(
     if (!receiptToVerify || typeof receiptToVerify !== 'object' || Array.isArray(receiptToVerify)) {
       return {
         ok: false,
+        code: 'invalidReceipt',
         reason: 'Receipt payload failed schema validation.',
       };
     }
     if (typeof receiptToVerify.signature !== 'string' || receiptToVerify.signature.length === 0) {
       return {
         ok: false,
+        code: 'invalidReceipt',
         reason: 'Receipt payload failed schema validation (missing Ed25519 signature).',
       };
     }
@@ -573,6 +580,7 @@ export async function verifyReceiptInBrowser(
     if (!isValidReceiptCorePayload(corePayload)) {
       return {
         ok: false,
+        code: 'invalidReceipt',
         reason: 'Receipt payload failed schema validation.',
       };
     }
@@ -583,12 +591,14 @@ export async function verifyReceiptInBrowser(
     } catch {
       return {
         ok: false,
+        code: 'invalidReceipt',
         reason: 'Receipt payload failed schema validation (invalid base64url signature).',
       };
     }
     if (signatureBytes.byteLength !== 64) {
       return {
         ok: false,
+        code: 'invalidReceipt',
         reason: 'Receipt payload failed schema validation (signature must be 64 bytes).',
       };
     }
@@ -603,6 +613,7 @@ export async function verifyReceiptInBrowser(
     if (candidates.length === 0) {
       return {
         ok: false,
+        code: 'missingJwk',
         reason: `No public Ed25519 JWK found for kid "${receiptToVerify.keyId}".`,
       };
     }
@@ -628,12 +639,14 @@ export async function verifyReceiptInBrowser(
     if (verifiedJwk && receiptToVerify.silentSwapDetected) {
       return {
         ok: false,
+        code: 'silentSwap',
         reason: `Signed incident receipt: upstream silent swap detected (requested ${receiptToVerify.upstreamModelRequested ?? receiptToVerify.modelRequested}, returned ${receiptToVerify.upstreamModelReturned ?? receiptToVerify.modelServed}).`,
       };
     }
     if (!modelCheck.ok) {
       return {
         ok: false,
+        code: 'mismatch',
         reason:
           modelCheck.reason ??
           `Model mismatch: requested ${receiptToVerify.modelRequested}, served ${receiptToVerify.modelServed}.`,
@@ -641,11 +654,13 @@ export async function verifyReceiptInBrowser(
     }
     return {
       ok: false,
+      code: 'invalidSignature',
       reason: 'Ed25519 signature verification failed (payload or key mismatch).',
     };
   } catch (err) {
     return {
       ok: false,
+      code: 'invalidSignature',
       reason: err instanceof Error ? err.message : 'Browser Ed25519 verification failed.',
     };
   }
@@ -693,6 +708,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
       return {
         status: 'failed',
         leafHashB64,
+        code: 'checkpointUnavailable',
         reason: `Transparency checkpoint unavailable (HTTP ${checkpointRes.status}).`,
       };
     }
@@ -708,6 +724,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
       return {
         status: 'failed',
         leafHashB64,
+        code: 'missingJwk',
         reason: 'No public Ed25519 JWK available to verify C2SP checkpoint signature.',
       };
     }
@@ -739,6 +756,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
       return {
         status: 'failed',
         leafHashB64,
+        code: 'checkpointFailed',
         reason: 'Signed C2SP checkpoint Ed25519 signature verification failed.',
       };
     }
@@ -747,6 +765,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
       return {
         status: 'failed',
         leafHashB64,
+        code: 'merkleFailed',
         reason: `Receipt merkleIndex #${merkleIndex} exceeds published checkpoint tree size (${verifiedCp.treeSize}).`,
       };
     }
@@ -779,6 +798,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
       return {
         status: 'failed',
         leafHashB64,
+        code: 'merkleFailed',
         reason: `RFC 6962 tile inclusion proof failed for leaf #${merkleIndex} against root hash.`,
       };
     }
@@ -798,6 +818,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
     return {
       status: 'failed',
       leafHashB64,
+      code: 'merkleFailed',
       reason:
         err instanceof Error
           ? err.message

@@ -335,6 +335,18 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       const offlineGpt = fullJson.models.find((m) => m.id === 'openai/gpt-6.2-sol');
       expect(offlineGpt?.liveAvailable).toBe(false);
       expect(fullJson.optionalByokModelIds).toContain('openai/gpt-6.2-sol');
+
+      // Detail pages query one ID, but still need the complete provider outage list
+      // even for media IDs that have no matching LLM in the directory.
+      for (const id of ['openai/gpt-6.2-sol', MEDIA_MODELS[0]!.id]) {
+        const detail = await getModels(
+          new Request(`https://wireseal.dev/api/models?include_offline=true&q=${encodeURIComponent(id)}`),
+        );
+        const filtered = (await detail.json()) as typeof fullJson;
+        expect(filtered.offlineProviders).toEqual(fullJson.offlineProviders);
+        expect(filtered.models.find((m) => m.id === id)).toEqual(fullJson.models.find((m) => m.id === id));
+        expect(filtered.models.length).toBeLessThan(fullJson.models.length);
+      }
     });
   });
 

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 
-import * as React from 'react';
-
 interface ModelContextToolAnnotations {
   readonly readOnlyHint?: boolean;
   readonly destructiveHint?: boolean;
@@ -661,10 +659,4 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
       }
     }
   };
-}
-
-export function WebMcpBridge({ apiBaseUrl }: { readonly apiBaseUrl: string }) {
-  React.useEffect(() => mountWebMcpTools(apiBaseUrl), [apiBaseUrl]);
-
-  return null;
 }

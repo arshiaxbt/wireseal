@@ -158,7 +158,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       const { buildWrapperSource } = (await import(
         pathToFileURL(resolve(WEB_ROOT, 'scripts/wrap-open-next-edge-cache.mjs')).href
       )) as {
-        buildWrapperSource: (cacheVersion: string) => string;
+        buildWrapperSource: (cacheVersion: string, prerendered: string[]) => string;
       };
 
       const tempDir = mkdtempSync(join(tmpdir(), 'wireseal-edge-wrap-'));
@@ -184,7 +184,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
         `,
         'utf8',
       );
-      writeFileSync(join(tempDir, 'worker.js'), buildWrapperSource('v82-test'), 'utf8');
+      writeFileSync(join(tempDir, 'worker.js'), buildWrapperSource('v82-test', ['/pricing']), 'utf8');
 
       const cacheStore = new Map<string, Response>();
       (globalThis as Record<string, unknown>).__v82InnerCalls = innerFetchCalls;
@@ -260,6 +260,30 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
           ctx,
         );
         expect(stagingGet.headers.get('x-robots-tag')).toContain('noindex');
+
+        // A staged page skips both the response cache and SSR. A missing asset must
+        // still fall back to the versioned cache, isolated by locale, ignoring tracking.
+        const assetFetch = vi.fn(async () => new Response('<html>static</html>'));
+        const env = { ASSETS: { fetch: assetFetch } };
+        const localized = (query: string) =>
+          new Request(`https://wireseal.dev/pricing${query}`, { headers: { cookie: 'wireseal-lang=fa' } });
+        const beforeStatic = innerFetchCalls.length;
+        const asset = await workerMod.default.fetch(localized('?utm_source=test'), env, ctx);
+        expect(asset.headers.get('x-wireseal-edge-cache')).toBe('STATIC-ASSET');
+        expect(await asset.text()).toContain('static');
+        expect(innerFetchCalls).toHaveLength(beforeStatic);
+        expect(cacheStore.size).toBe(0);
+
+        assetFetch.mockResolvedValue(new Response(null, { status: 404 }));
+        const fallback = await workerMod.default.fetch(localized('?ref=test'), env, ctx);
+        expect(fallback.headers.get('x-wireseal-edge-cache')).toBe('MISS');
+        await Promise.all(pendingWaits.splice(0));
+        const cached = await workerMod.default.fetch(localized('?utm_campaign=test'), env, ctx);
+        expect(cached.headers.get('x-wireseal-edge-cache')).toBe('HIT');
+        expect(innerFetchCalls).toHaveLength(beforeStatic + 1);
+        expect([...cacheStore.keys()]).toEqual([
+          'https://wireseal.dev/pricing?__ws_fmt=html&__ws_lang=fa&__ws_v=v82-test',
+        ]);
 
         // 3. Public allowlist includes /pricing, /free/*, /free-*-api, /compare/*, /guides/*
         const publicAllowlistedRoutes = [
@@ -479,6 +503,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
         React.createElement(ModelLiveAvailability, {
           modelId: 'openai/gpt-6-mini',
           kind: 'llm',
+          routes: [],
           initialCheckedAt: '2026-12-25T12:34:56.000Z',
           initialAvailability: {
             modelId: 'openai/gpt-6-mini',

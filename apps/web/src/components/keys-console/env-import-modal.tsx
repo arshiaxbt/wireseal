@@ -8,7 +8,7 @@ import {
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
   type UpstreamProviderId,
-} from '@wireseal/shared';
+} from '@wireseal/shared/models';
 import { formatMessage } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { EN_KEYS_UI } from '../keys-console-locales/en';

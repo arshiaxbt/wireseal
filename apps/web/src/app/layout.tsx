@@ -11,7 +11,7 @@ import { AppProviders } from '@/components/app-providers';
 import { AppShell } from '@/components/app-shell';
 import { ClarityTracker } from '@/components/clarity-tracker';
 import { LazyOverlays } from '@/components/lazy-overlays';
-import { WebMcpBridge } from '@/components/webmcp-bridge';
+import { WebMcpBridge } from '@/components/webmcp-loader';
 
 const geistSans = Geist({
   variable: '--font-geist',

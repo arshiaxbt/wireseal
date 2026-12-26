@@ -38,6 +38,8 @@ verification = client.verify_receipt(res.meta.receipt_id)
 print(verification.valid, verification.cryptography_installed)
 ```
 
+`res.meta.compat_fallback` contains the trimmed `X-Wireseal-Compat-Fallback` header, such as `json_schema, tool_arguments`. It is `None` when the header is absent or blank. Sync and async responses, streams and `WiresealError` expose the same field on `meta`.
+
 ## Async Quickstart
 
 ```python

@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: Apache-2.0
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { signCheckpoint } from '@wireseal/shared/crypto/merkle';
+import { exportPublicJwk, generateEd25519KeyPair, type WiresealJwks } from '@wireseal/shared/crypto/receipt';
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { runCli, runDoctor, type DoctorResult, type FetchLike } from '../index.js';
+
+const origin = 'https://api.wireseal.dev';
+const jwksPath = '/.well-known/wireseal-jwks.json';
+const checkpointPath = '/v1/transparency/checkpoint';
+let jwks: WiresealJwks;
+let note: string;
+
+beforeAll(async () => {
+  const active = await generateEd25519KeyPair();
+  const previous = await generateEd25519KeyPair();
+  jwks = {
+    keys: [
+      await exportPublicJwk(previous.publicKey, 'previous'),
+      await exportPublicJwk(active.publicKey, 'untrusted-key-id'),
+    ],
+  };
+  const checkpoint = await signCheckpoint(
+    { origin: 'wireseal.dev/tlog/v1', treeSize: 12, rootHash: new Uint8Array(32) },
+    active.privateKey,
+    'wireseal.dev+ed25519',
+  );
+  note = checkpoint.note;
+});
+
+function healthy(input: Parameters<FetchLike>[0]) {
+  const url = String(input);
+  if (url.endsWith('/health')) return Response.json({ ok: true });
+  if (url.endsWith(jwksPath)) return Response.json(jwks);
+  if (url.endsWith(checkpointPath)) return new Response(note);
+  throw new Error('Unexpected request');
+}
+
+function setup(fetch: FetchLike = async (input) => healthy(input)) {
+  const homeDir = mkdtempSync(join(tmpdir(), 'wireseal-doctor-'));
+  onTestFinished(() => rmSync(homeDir, { recursive: true, force: true }));
+  const cwd = join(homeDir, 'project');
+  mkdirSync(cwd);
+  const env: Record<string, string> = { NO_COLOR: '1' };
+  const fetchFn = vi.fn<FetchLike>(fetch);
+  const options = { cwd, homeDir, env, fetchFn };
+  const invoke = async (...argv: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCli(argv, {
+      ...options,
+      stdout: (line) => out.push(line),
+      stderr: (line) => err.push(line),
+    });
+    expect(err).toEqual([]);
+    return { code, stdout: out.join('\n') };
+  };
+  return { ...options, invoke };
+}
+
+function write(path: string, text: string) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
+describe('wireseal doctor', () => {
+  it('advertises public checks in help without making requests', async () => {
+    const { invoke, fetchFn } = setup();
+    for (const args of [[], ['--help'], ['doctor', '-h']]) {
+      const { code, stdout } = await invoke(...args);
+      expect(code).toBe(0);
+      expect(stdout).toContain('wireseal doctor [--api <url>] [--json]');
+      expect(stdout).not.toMatch(/wireseal doctor .*--api-key/);
+    }
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('verifies a rotated signing key and uses only the three public endpoints', async () => {
+    const { invoke, env, fetchFn } = setup();
+    env.WIRESEAL_API_KEY = 'short-key';
+    const { code, stdout } = await invoke('doctor', '--json');
+    expect(code).toBe(0);
+    expect(stdout).not.toMatch(/short-key|untrusted-key-id|\x1b/);
+    const report: DoctorResult = JSON.parse(stdout);
+    expect(report).toMatchObject({
+      ok: true, apiBaseUrl: origin, hasApiKey: true, apiKeySource: 'env', treeSize: 12,
+    });
+    expect(report.checks.map((check) => check.status)).toEqual(['pass', 'pass', 'pass', 'pass']);
+    expect(fetchFn.mock.calls.map(([url]) => url)).toEqual([
+      `${origin}/health`, `${origin}${jwksPath}`, `${origin}${checkpointPath}`,
+    ]);
+    for (const [, init] of fetchFn.mock.calls) {
+      expect(init).toMatchObject({ method: 'GET', redirect: 'manual', credentials: 'omit' });
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      expect(new Headers(init?.headers).has('Authorization')).toBe(false);
+    }
+  });
+
+  it('honors --api over the environment, strips /v1/ and accepts JSON checkpoint notes', async () => {
+    const { invoke, env, fetchFn } = setup(async (input) =>
+      String(input).endsWith(checkpointPath) ? Response.json({ note }) : healthy(input),
+    );
+    env.WIRESEAL_API_URL = 'https://ignored.test';
+    env.WIRESEAL_API_KEY = '  ';
+    const { code, stdout } = await invoke('doctor', '--api', 'http://localhost:8080/v1/');
+    expect(code).toBe(0);
+    expect(stdout).toContain('[WARN] WIRESEAL_API_KEY');
+    expect(stdout).toContain('[PASS] Gateway Health');
+    expect(stdout).toContain('[PASS] Ed25519 JWKS');
+    expect(stdout).toContain('[PASS] C2SP Merkle Checkpoint');
+    expect(fetchFn.mock.calls.map(([url]) => url)).toEqual([
+      'http://localhost:8080/health', `http://localhost:8080${jwksPath}`, `http://localhost:8080${checkpointPath}`,
+    ]);
+  });
+
+  it('reports the local setup without showing even key prefixes, config values or paths', async () => {
+    const { cwd, homeDir, env, invoke } = setup();
+    env.WIRESEAL_API_KEY = 'env-secret-that-must-never-be-shown';
+    write(join(cwd, 'opencode.json'), JSON.stringify({
+      provider: { wireseal: { options: { apiKey: 'opencode-secret' } } },
+    }));
+    write(join(homeDir, '.claude/settings.json'), JSON.stringify({
+      env: { ANTHROPIC_BASE_URL: origin, ANTHROPIC_AUTH_TOKEN: 'claude-secret' },
+    }));
+    write(join(homeDir, '.cline/settings.json'), JSON.stringify({
+      openAiBaseUrl: `${origin}/v1`, openAiApiKey: 'cline-secret',
+    }));
+    write(join(cwd, '.clinerules'), 'rules-secret');
+    const { code, stdout } = await invoke('doctor');
+    expect(code).toBe(0);
+    expect(stdout).toContain('[PASS] WIRESEAL_API_KEY  Set (****)');
+    for (const client of ['OpenCode', 'Claude Code', 'Cline']) {
+      expect(stdout).toContain(`[PASS] ${client}`);
+    }
+    const json = await invoke('doctor', '--json', '--key', 'flag-secret');
+    expect(JSON.parse(json.stdout).checks).toHaveLength(8);
+    expect(stdout + json.stdout).not.toContain('secret');
+    expect(stdout + json.stdout).not.toContain(homeDir);
+  });
+
+  it('warns for absent keys, malformed or unrelated config and symlinks without failing', async () => {
+    const options = setup();
+    write(join(options.homeDir, '.config/opencode/opencode.json'), '{ "key": "parse-secret", }');
+    write(join(options.cwd, '.claude/settings.json'), '{"env":{"ANTHROPIC_AUTH_TOKEN":"other-secret"}}');
+    symlinkSync(join(options.cwd, '.claude/settings.json'), join(options.cwd, '.clinerules'));
+    const result = await runDoctor(options);
+    expect(result).toMatchObject({ ok: true, hasApiKey: false, apiKeySource: 'none' });
+    expect(result.checks.filter((c) => c.status === 'warn').map((c) => c.name)).toEqual([
+      'WIRESEAL_API_KEY', 'OpenCode (user opencode.json)',
+      'Claude Code (./.claude/settings.json)', 'Cline (./.clinerules)',
+    ]);
+    expect(JSON.stringify(result)).not.toContain('secret');
+  });
+
+  it('uses the selected endpoint for client checks and never echoes a private URL path', async () => {
+    const { env, cwd, homeDir, invoke, fetchFn } = setup();
+    env.WIRESEAL_API_URL = 'https://gateway.test/private-prefix/v1';
+    env.XDG_CONFIG_HOME = join(homeDir, 'custom-config');
+    write(join(env.XDG_CONFIG_HOME, 'opencode/opencode.json'), JSON.stringify({
+      provider: { wireseal: { options: { baseURL: origin } } },
+    }));
+    write(join(cwd, '.claude/settings.local.json'), JSON.stringify({
+      env: { ANTHROPIC_BASE_URL: 'https://gateway.test/private-prefix/' },
+    }));
+    write(join(homeDir, '.cline/data/settings/cline_mcp_settings.json'), JSON.stringify({
+      mcpServers: { wireseal: { env: { WIRESEAL_API_KEY: 'private-key' } } },
+    }));
+    const { code, stdout } = await invoke('doctor');
+    expect(code).toBe(0);
+    expect(stdout).not.toContain('private-');
+    expect(stdout).toContain('[WARN] OpenCode');
+    expect(stdout).toContain('[PASS] Claude Code');
+    expect(stdout).toContain('[PASS] Cline MCP');
+    expect(fetchFn.mock.calls.map(([url]) => url)).toEqual(
+      ['/health', jwksPath, checkpointPath].map((path) => `https://gateway.test/private-prefix${path}`),
+    );
+  });
+
+  it.each(['/health', jwksPath, checkpointPath])('rejects redirects from %s without following or echoing them', async (path) => {
+    const { invoke, fetchFn } = setup(async (input) => String(input).endsWith(path)
+      ? Response.redirect('https://redirect.test/?token=redirect-secret', 302)
+      : healthy(input));
+    const { code, stdout } = await invoke('doctor', '--json');
+    expect(code).toBe(1);
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+    expect(stdout).not.toContain('redirect-secret');
+    expect(JSON.parse(stdout)).toMatchObject({
+      ok: false,
+      checks: expect.arrayContaining([expect.objectContaining({ status: 'fail', detail: 'HTTP 302 redirect refused' })]),
+    });
+  });
+
+  it('keeps network errors, server payloads and malformed signing keys out of the report', async () => {
+    const { invoke } = setup(async (input) => {
+      if (String(input).endsWith('/health')) throw new Error('connection-secret');
+      if (String(input).endsWith(jwksPath)) return Response.json({ keys: [{ crv: 'jwks-secret' }] });
+      return new Response('body-secret', { status: 503 });
+    });
+    const { code, stdout } = await invoke('doctor');
+    expect(code).toBe(1);
+    expect(stdout).toContain('[FAIL] Gateway Health');
+    expect(stdout).toContain('[FAIL] Ed25519 JWKS');
+    expect(stdout).toContain('[FAIL] C2SP Merkle Checkpoint  HTTP 503');
+    expect(stdout).not.toContain('secret');
+  });
+
+  it('fails on a bad signature without blaming JWKS', async () => {
+    const options = setup(async (input) => String(input).endsWith(checkpointPath)
+      ? new Response(note.replace('\n12\n', '\n13\n'))
+      : healthy(input));
+    const result = await runDoctor(options);
+    expect(result.ok).toBe(false);
+    expect(result.treeSize).toBeNull();
+    expect(result.checks.filter((c) => c.status === 'fail')).toEqual([
+      { name: 'C2SP Merkle Checkpoint', status: 'fail', detail: 'Invalid checkpoint signature' },
+    ]);
+  });
+
+  it('still checks checkpoint reachability when JWKS has no keys', async () => {
+    const options = setup(async (input) =>
+      String(input).endsWith(jwksPath) ? Response.json({ keys: [] }) : healthy(input),
+    );
+    const result = await runDoctor(options);
+    expect(result.ok).toBe(false);
+    expect(result.treeSize).toBeNull();
+    expect(result.checks).toContainEqual(expect.objectContaining({ name: 'Ed25519 JWKS', status: 'fail' }));
+    expect(result.checks).toContainEqual(expect.objectContaining({
+      name: 'C2SP Merkle Checkpoint', status: 'warn', detail: expect.stringContaining('unable to verify'),
+    }));
+    expect(options.fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it('warns when a new gateway has not yet published a checkpoint', async () => {
+    const { invoke } = setup(async (input) => String(input).endsWith(checkpointPath)
+      ? Response.json({ error: { code: 'checkpoint_not_found' } }, { status: 404 })
+      : healthy(input));
+    const { code, stdout } = await invoke('doctor');
+    expect(code).toBe(0);
+    expect(stdout).toContain('[WARN] C2SP Merkle Checkpoint');
+  });
+
+  it('bounds concurrent requests and stalled response bodies, then clears the deadlines', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const options = setup(async (input) => String(input).endsWith('/health')
+      ? new Promise<Response>(() => {})
+      : new Response(new ReadableStream()));
+    const pending = runDoctor(options);
+    expect(options.fetchFn).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const result = await pending;
+    expect(result.ok).toBe(false);
+    expect(result.checks.filter((c) => c.detail.includes('Timed out'))).toHaveLength(3);
+    for (const [, init] of options.fetchFn.mock.calls) expect(init?.signal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['', 'invalid-secret', 'file:///secret', 'https://user:secret@api.test', 'https://api.test/?key=secret'])(
+    'rejects invalid or credential-bearing --api values without leaking them (%s)',
+    async (url) => {
+      const { invoke, fetchFn } = setup();
+      const { code, stdout } = await invoke('doctor', '--json', '--api', url);
+      expect(code).toBe(1);
+      expect(JSON.parse(stdout).ok).toBe(false);
+      expect(stdout).not.toContain('secret');
+      expect(fetchFn).not.toHaveBeenCalled();
+    },
+  );
+});

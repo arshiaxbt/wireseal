@@ -30,7 +30,7 @@ const flags: Record<string, string[]> = {
   ],
   combos: common,
   cooldowns: [...common, '--provider', '--key-label'],
-  doctor: common,
+  doctor: [...endpoint, '--json'],
   mcp: authenticated,
   receipt: [...endpoint, '--json'],
   'log-verify': [...endpoint, '--json', '--state-file'],

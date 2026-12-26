@@ -173,12 +173,17 @@ class TestInjectedTransport(unittest.IsolatedAsyncioTestCase):
         for delay, expected in (("2.5", 2.5), ("-1", None), ("inf", None), ("NaN", None), ("junk", None)):
             reply = SimpleNamespace(
                 status_code=429, text=json.dumps({"error": ERROR}),
-                headers={"retry-after": delay, "x-wireseal-receipt-id": "rcpt_httpx"},
+                headers={
+                    "retry-after": delay,
+                    "x-wireseal-receipt-id": "rcpt_httpx",
+                    "x-wireseal-compat-fallback": "json_schema",
+                },
             )
             client = AsyncWireseal(httpx_client=Mock(request=AsyncMock(return_value=reply)))
             with self.subTest(delay=delay), self.assertRaises(WiresealError) as caught:
                 await client.models()
             self.assertEqual(caught.exception.meta.receipt_id, "rcpt_httpx")
+            self.assertEqual(caught.exception.meta.compat_fallback, "json_schema")
             self.assertEqual(caught.exception.retry_after, expected)
             self.assertEqual(caught.exception.exhausted_providers[0].kind, "timeout")
 

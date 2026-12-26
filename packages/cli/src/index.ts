@@ -8,6 +8,7 @@ import {
   formatLogVerifyResult as _formatLogVerifyResult,
   formatReceiptResult as _formatReceiptResult,
   getBooleanFlag,
+  getStringFlag,
   HEADER_WIRESEAL_WEB_CITATIONS as _HEADER_WIRESEAL_WEB_CITATIONS,
   parseArgs,
   parseWebCitationsHeader as _parseWebCitationsHeader,
@@ -17,7 +18,6 @@ import {
   runCombos as _runCombos,
   runCooldownsClear as _runCooldownsClear,
   runDiffAudit as _runDiffAudit,
-  runDoctor as _runDoctor,
   runInit as _runInit,
   runLogin as _runLogin,
   runLogVerification as _runLogVerification,
@@ -30,6 +30,7 @@ import {
   streamChatTurn as _streamChatTurn,
 } from 'wireseal-verify';
 import { completionUsage, generateCompletion } from './completion.js';
+import { formatDoctorResult, runDoctor } from './doctor.js';
 import type {
   ChatCommandOptions,
   ChatReplOptions,
@@ -43,8 +44,6 @@ import type {
   CooldownsClearResult,
   DiffCommandOptions,
   DiffResult,
-  DoctorCommandOptions,
-  DoctorResult,
   InitCommandOptions,
   InitResult,
   LoginCommandOptions,
@@ -122,12 +121,33 @@ export type {
 export const CLI_VERSION: string = _CLI_VERSION;
 export const DEFAULT_STATE_FILE: string = _DEFAULT_STATE_FILE;
 export const HEADER_WIRESEAL_WEB_CITATIONS: string = _HEADER_WIRESEAL_WEB_CITATIONS;
+export { runDoctor };
+
+const doctorUsage = 'wireseal doctor [--api <url>] [--json]';
 
 export async function runCli(argv: readonly string[], io?: CliIo): Promise<number> {
   const { command, flags, positionals } = parseArgs(argv);
   if (getBooleanFlag(flags, 'version')) return _runCli(argv, io);
 
   const stdout = io?.stdout ?? console.log;
+  if (command === 'doctor') {
+    if (getBooleanFlag(flags, 'help')) {
+      stdout(`Usage: ${doctorUsage}`);
+      return 0;
+    }
+    const api = flags.gateway ?? flags['base-url'] ?? flags.api;
+    const result = await runDoctor({
+      apiBaseUrl: typeof api === 'boolean' ? '' : api,
+      apiKey: getStringFlag(flags, 'key') ?? getStringFlag(flags, 'api-key'),
+      cwd: io?.cwd,
+      homeDir: io?.homeDir,
+      env: io?.env,
+      fetchFn: io?.fetchFn,
+    });
+    stdout(getBooleanFlag(flags, 'json') ? JSON.stringify(result, null, 2) : formatDoctorResult(result));
+    return result.ok ? 0 : 1;
+  }
+
   if (command === 'completion') {
     if (getBooleanFlag(flags, 'help')) {
       stdout(`Usage: ${completionUsage}`);
@@ -145,11 +165,16 @@ export async function runCli(argv: readonly string[], io?: CliIo): Promise<numbe
     return 0;
   }
 
-  const code = await _runCli(argv, io);
   if (!command || getBooleanFlag(flags, 'help')) {
+    const code = await _runCli(argv, {
+      ...io,
+      stdout: (text) => stdout(text.replace(/^  wireseal doctor .*$/m, `  ${doctorUsage}`)),
+      stderr: io?.stderr ?? console.error,
+    });
     stdout(`\nShell completion:\n  ${completionUsage}`);
+    return code;
   }
-  return code;
+  return _runCli(argv, io);
 }
 
 export const runInit: (options?: InitCommandOptions) => Promise<InitResult> = _runInit;
@@ -175,7 +200,6 @@ export const runCombos: (options?: CombosCommandOptions) => Promise<CombosResult
 export const runCooldownsClear: (
   options?: CooldownsClearOptions,
 ) => Promise<CooldownsClearResult> = _runCooldownsClear;
-export const runDoctor: (options?: DoctorCommandOptions) => Promise<DoctorResult> = _runDoctor;
 export const runMcpBridge: (options?: McpBridgeOptions) => Promise<McpBridgeResult> = _runMcpBridge;
 export const runReceiptVerification: (
   options: ReceiptCommandOptions,

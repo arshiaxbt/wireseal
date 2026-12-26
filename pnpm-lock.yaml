@@ -361,6 +361,9 @@ importers:
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.8
+      '@wireseal/shared':
+        specifier: workspace:*
+        version: link:../shared
       esbuild:
         specifier: '>=0.25.0'
         version: 0.28.2

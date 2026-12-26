@@ -60,6 +60,7 @@
   "dependencies": {},
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "@wireseal/shared": "workspace:*",
     "esbuild": "^0.28.2",
     "typescript": "^5.8.0",
     "vitest": "^4.1.12",

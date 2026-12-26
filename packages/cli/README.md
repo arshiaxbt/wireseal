@@ -25,6 +25,25 @@ npx @wireseal/cli doctor
 npx @wireseal/cli mcp
 ```
 
+## Diagnose your setup
+
+Run `wireseal doctor [--api <url>] [--json]` to check the gateway and your local setup without changing any files.
+
+```sh
+wireseal doctor
+wireseal doctor --api http://localhost:8080 --json
+```
+
+By default, doctor uses `https://api.wireseal.dev`. Pass `--api` to override `WIRESEAL_API_URL` or `WIRESEAL_API_BASE`. A trailing `/v1` is optional.
+
+Doctor checks `/health`, loads Ed25519 signing keys from `/.well-known/wireseal-jwks.json` and verifies the signed Merkle checkpoint at `/v1/transparency/checkpoint`. The requests run in parallel with a five-second timeout each. They carry no API key and do not follow redirects.
+
+The local check reports whether `WIRESEAL_API_KEY` is set and masks the entire value. Doctor looks for OpenCode, Claude Code and Cline settings in your project and home directory, including `opencode.json`, `~/.claude/settings.json` and `.clinerules`. It skips absent files and never prints config values.
+
+Each check reports `PASS`, `WARN` or `FAIL`. Missing environment keys, unreadable client settings and a gateway awaiting its first checkpoint are warnings. A failed request, invalid JWKS or invalid checkpoint signature produces a failure. The exit code is `1` if any check fails and `0` otherwise.
+
+Use `--json` for one JSON object on stdout. Read `ok` for the overall result and `checks` for each check's `name`, lowercase `status` and `detail`.
+
 ## Shell completion
 
 With `wireseal` on your PATH, run the line for your shell to enable Tab completion in the current session.

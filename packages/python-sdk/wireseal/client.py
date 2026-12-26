@@ -59,6 +59,7 @@ WIRESEAL_HEADERS: dict[str, str] = {
     "WEB_SOURCES": "X-Wireseal-Web-Sources",
     "WEB_CITATIONS": "X-Wireseal-Web-Citations",
     "STRUCTURED_OUTPUT": "X-Wireseal-Structured-Output",
+    "COMPAT_FALLBACK": "X-Wireseal-Compat-Fallback",
     "RECEIPT_PERSISTED": "X-Wireseal-Receipt-Persisted",
     "PROVIDER_ORDER": "X-Wireseal-Provider-Order",
     "PROVIDER_IGNORE": "X-Wireseal-Provider-Ignore",
@@ -121,6 +122,7 @@ class WiresealMeta:
     receipt_persisted: bool | None = None
     mapped_from: str | None = None
     redact_mode: str | None = None
+    compat_fallback: str | None = None
 
 
 @dataclass
@@ -532,6 +534,7 @@ def parse_wireseal_headers(
         web_source_urls=web_source_urls,
         web_citations=web_citations,
         structured_output=_get_header(hmap, WIRESEAL_HEADERS["STRUCTURED_OUTPUT"]),
+        compat_fallback=_get_header(hmap, WIRESEAL_HEADERS["COMPAT_FALLBACK"]),
         requested_model=_get_header(hmap, WIRESEAL_HEADERS["MODEL_REQUESTED"]),
         upstream_request_id=upstream_request_id,
         proof_tier=_get_header(hmap, WIRESEAL_HEADERS["PROOF_TIER"]),

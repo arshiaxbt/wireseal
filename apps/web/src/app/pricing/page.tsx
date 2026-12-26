@@ -3,6 +3,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import {
   ALL_MODELS,
+  MAX_ACTIVE_KEYS_PER_USER,
+  MAX_KEYS_MINTED_PER_HOUR,
   MAX_COMBO_STEPS,
   MAX_CREDENTIALS_PER_USER,
   MAX_USER_ROUTING_PRESETS,
@@ -125,7 +127,7 @@ export default function PricingPage() {
           <ul className="space-y-1.5 text-xs text-secondary-foreground">
             <li>• <strong className="text-foreground">0% BYOK markup</strong> ($0.00 fee)</li>
             <li>• <strong className="text-foreground">{TOTAL_MODELS}</strong> models ({ALL_MODELS.length} LLMs, {MEDIA_MODELS.length - DECISION_MODELS.length} Media, {DECISION_MODELS.length} Decision) across <strong className="text-foreground">{PROVIDER_COUNT}</strong> providers</li>
-            <li>• <strong className="text-foreground">25</strong> scoped keys (1–120 RPM) · <strong className="text-foreground">{MAX_USER_ROUTING_PRESETS}</strong> custom combos ({MAX_COMBO_STEPS} steps)</li>
+            <li>• <strong className="text-foreground">{MAX_ACTIVE_KEYS_PER_USER}</strong> active scoped keys ({MAX_KEYS_MINTED_PER_HOUR} new keys per hour, 1–120 RPM) · <strong className="text-foreground">{MAX_USER_ROUTING_PRESETS}</strong> custom combos ({MAX_COMBO_STEPS} steps)</li>
             <li>• Ed25519 receipts, C2SP Merkle log, <code className="font-mono">:zdr</code>, <code className="font-mono">:redact</code>, <code className="font-mono">:online</code>, <code className="font-mono">:cache</code></li>
           </ul>
         </article>

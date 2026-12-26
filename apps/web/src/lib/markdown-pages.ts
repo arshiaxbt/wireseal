@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ACCOUNT_HELP, CATALOG_SUMMARY, EXHAUSTION_HELP, ROUTING_HELP } from '@wireseal/shared/discovery';
 import {
   ALL_MODELS,
   MAX_CREDENTIALS_PER_USER,
@@ -132,6 +133,9 @@ function renderDevelopersMarkdown(): string {
   return `# Wireseal API & Developer Portal (v5.1.0)
 
 > Unified OpenAI, Anthropic, Responses, Decision, Multimodal, and Streamable HTTP MCP gateway serving recurring zero-card free models with 0% BYOK markup.
+
+${CATALOG_SUMMARY} ${ACCOUNT_HELP}
+${ROUTING_HELP} ${EXHAUSTION_HELP}
 
 ## Base URLs & Authentication
 - **OpenAI-Compatible Base URL:** \`${API_URL}/v1\` (\`Authorization: Bearer wsl_live_...\`)
@@ -545,9 +549,9 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
 > Mint free Scoped Virtual Keys (\`wsl_live_...\`) with custom expiry (\`1..365\` days), \`1..120\` RPM limits, model allowlists, auto-modifiers, 24h/7d/30d Usage Analytics, 1-Click OAuth, zero-signup cloud pools, and up to ${MAX_CREDENTIALS_PER_USER} AES-256-GCM BYOK slots — as of Dec 2026, $0.00 with 0% BYOK markup (advance notice provided before any fee policy change).
 
 ## How to Get Started in 60 Seconds
-1. **Sign In** at ${APP_URL}/keys with GitHub, Email Magic Link, or 1-Click OpenRouter OAuth (no credit card required).
+1. **Sign In** at ${APP_URL}/keys. ${ACCOUNT_HELP}
 2. **Connect Free Pools** via:
-   - **Zero-Signup Remote Cloud Pools:** AI Horde and BlockRun (enable in 1 click, non-ZDR).
+   - **Zero-Signup Remote Cloud Pools:** AI Horde, BlockRun and Kilo Gateway.
    - **1-Click OAuth PKCE:** OpenRouter Free, Kilo Gateway (CIMD), BazaarLink, OrcaRouter, Cloudflare Workers AI, and Kado.
    - **Encrypted BYOK Vault (0% Markup):** Paste free-tier keys from Google AI Studio, Groq, NVIDIA NIM, Cohere Trial, Requesty, Munito, and other zero-card providers (AES-256-GCM encrypted with per-user AAD).
    - **Stateless Header Mode:** Skip vault storage completely by sending \`X-Provider-Key\` per request.
@@ -567,6 +571,8 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
 > As of Dec 2026, Wireseal is $0.00/month with 0% BYOK markup and zero credit card required; advance notice provided before any fee policy change.
 
 - **Canonical URL:** ${APP_URL}/pricing
+- ${ACCOUNT_HELP}
+- [Setup and troubleshooting](${APP_URL}/guides) includes ${ALL_GUIDE_PAGES.length} guides. ${ROUTING_HELP} ${EXHAUSTION_HELP}
 - **Machine-Readable Pricing (Markdown):** ${APP_URL}/pricing.md
 - **Model Catalog:** ${totalModels} verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision models) across ${PROVIDER_LIST.length} recurring zero-card providers.
 - **Included at $0.00 (Dec 2026 Policy):** OpenAI Chat/Responses, Anthropic \`/v1/messages\`, Calibrated Decisions (\`/v1/decisions\`), Streamable HTTP MCP (\`/mcp\`), Ed25519 receipts + 15-minute C2SP Merkle compaction, Scoped Virtual Keys, and all 8 modifiers (\`:zdr\`, \`:redact\`, \`:compact\`, \`:cache\`, \`:online\`, \`:never-stop\`, \`:fast\`, \`:fallback\`).

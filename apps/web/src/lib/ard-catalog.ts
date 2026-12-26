@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {
+  CATALOG_SUMMARY, ACCOUNT_HELP, ROUTING_HELP, EXHAUSTION_HELP,
+  DOCS_MCP_DESCRIPTION, GATEWAY_MCP_DESCRIPTION, GATEWAY_VERSION,
+} from '@wireseal/shared/discovery';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
@@ -28,6 +32,17 @@ export async function resolvePublicPortalUrls(): Promise<PublicPortalUrls> {
   };
 }
 
+export function mcpAuthorizationCode(appUrl: string) {
+  return {
+    authorizationUrl: `${appUrl}/oauth/authorize`,
+    tokenUrl: `${appUrl}/api/oauth/mcp/token`,
+    scopes: {
+      'mcp:read': 'Read MCP resources, models, receipt and pool information.',
+      'mcp:inference': 'Invoke MCP inference tools using connected provider pools.',
+    },
+  };
+}
+
 export interface ArdTrustManifestRecord {
   readonly contributor: string;
   readonly trustSchema: {
@@ -53,6 +68,7 @@ export interface ArdTrustManifestRecord {
 
 export interface ArdCatalogEntry {
   readonly identifier: string;
+  readonly version?: string;
   readonly displayName: string;
   readonly type: string;
   readonly url: string;
@@ -120,11 +136,11 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
   return [
     {
       identifier: 'urn:air:wireseal.dev:gateway:mcp',
+      version: GATEWAY_VERSION,
       displayName: 'Wireseal Verified Free AI Gateway (MCP)',
       type: 'application/mcp-server-card+json',
       url: `${appUrl}/.well-known/mcp/server-card.json`,
-      description:
-        'Streamable HTTP Model Context Protocol server exposing zero-card free LLM inference, calibrated decisions, OCR, embeddings, image generation, and Ed25519 receipt verification.',
+      description: GATEWAY_MCP_DESCRIPTION,
       tags: ['mcp', 'free-ai', 'inference', 'ed25519', 'zdr', 'byok'],
       capabilities: [
         'chat-completions',
@@ -150,11 +166,11 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
     },
     {
       identifier: 'urn:air:wireseal.dev:docs:mcp',
+      version: GATEWAY_VERSION,
       displayName: 'Wireseal Documentation & Catalog MCP Server',
       type: 'application/mcp-server-card+json',
       url: `${apiBase}/docs/mcp/server-card`,
-      description:
-        'Zero-auth read-only MCP server for searching Wireseal setup guides, zero-card provider quotas, composable modifiers, and live verified model metadata.',
+      description: DOCS_MCP_DESCRIPTION,
       tags: ['mcp', 'documentation', 'catalog', 'guides', 'zero-auth'],
       capabilities: ['search-documentation', 'inspect-models', 'inspect-providers'],
       representativeQueries: [
@@ -170,11 +186,11 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
     },
     {
       identifier: 'urn:air:wireseal.dev:api:api',
+      version: GATEWAY_VERSION,
       displayName: 'Wireseal OpenAPI 3.1 Gateway Specification',
       type: 'application/openapi+json',
       url: `${appUrl}/openapi.json`,
-      description:
-        'OpenAPI 3.1 specification covering OpenAI Chat Completions, Responses, Anthropic Messages (/v1/messages), Calibrated Decisions (/v1/decisions), Multimodal endpoints, and C2SP Merkle transparency verification.',
+      description: `OpenAPI 3.1 for OpenAI Chat Completions, Responses, Anthropic Messages, Calibrated Decisions, media, and C2SP verification. ${CATALOG_SUMMARY} ${ACCOUNT_HELP} ${ROUTING_HELP} ${EXHAUSTION_HELP}`,
       tags: ['openapi', 'openai-compatible', 'anthropic-compatible', 'rest-api', 'merkle'],
       capabilities: [
         'openai-chat-completions',
@@ -185,7 +201,7 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
         'transparency-log-verification',
       ],
       representativeQueries: [
-        'Generate an OpenAI-compatible request to https://api.wireseal.dev/v1/chat/completions',
+        `Generate an OpenAI-compatible request to ${apiBase}/v1/chat/completions`,
         'Check public live model status via GET /v1/models',
       ],
       auth: {
@@ -197,11 +213,12 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
     },
     {
       identifier: 'urn:air:wireseal.dev:agent:agent',
+      version: GATEWAY_VERSION,
       displayName: 'Wireseal A2A v1.0 Agent Card',
       type: 'application/a2a-agent-card+json',
       url: `${appUrl}/.well-known/agent-card.json`,
       description:
-        'Agent-to-Agent (A2A v1.0) capability card declaring Wireseal HTTP+JSON and Streamable HTTP MCP bindings, skills, and authentication schemes.',
+        'Capability card for the Wireseal REST and Streamable HTTP MCP interfaces, skills and authentication schemes.',
       tags: ['a2a', 'agent-card', 'multi-agent', 'free-ai', 'ed25519'],
       capabilities: [
         'wireseal_list_models',
@@ -210,7 +227,7 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
         'wireseal_site_search',
       ],
       representativeQueries: [
-        'Discover Wireseal agent interfaces and supported A2A protocol bindings',
+        'Discover Wireseal REST and MCP interfaces',
         'Delegate free ZDR inference and verify the returned Ed25519 receipt',
       ],
       auth: {
@@ -246,7 +263,7 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
       type: 'application/json',
       url: `${appUrl}/.well-known/agent-skills/index.json`,
       description:
-        'SHA-256-digested Agent Skills discovery manifest for installing the official wireseal-gateway setup, routing modifier, and cryptographic verification skill.',
+        'SHA-256-digested Agent Skills discovery manifest for installing wireseal-gateway, wireseal-mcp and wireseal-verify.',
       tags: ['agent-skills', 'skill-md', 'claude-code', 'cursor', 'codex'],
       capabilities: ['gateway-configuration', 'modifier-composition', 'offline-receipt-verification'],
       representativeQueries: [
@@ -282,7 +299,7 @@ export function buildAiCatalogManifest(urls: PublicPortalUrls) {
     ...ard,
     schema_version: '1.0',
     name: 'Wireseal',
-    version: '5.1.0',
+    version: GATEWAY_VERSION,
     description:
       'Open-source OpenAI, Anthropic, Responses, Decisions, and Streamable HTTP MCP gateway unifying recurring zero-card $0.00 AI providers with Ed25519 receipts, C2SP Merkle logs, and 0% BYOK markup.',
     homepage: appUrl,

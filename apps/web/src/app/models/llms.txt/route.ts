@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ACCOUNT_HELP, CATALOG_SUMMARY, EXHAUSTION_HELP, ROUTING_HELP } from '@wireseal/shared/discovery';
 import { ALL_MODELS, SEMANTIC_ALIASES } from '@wireseal/shared/models';
 import { MEDIA_MODELS, MEDIA_SEMANTIC_ALIASES } from '@wireseal/shared/media-models';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
@@ -21,6 +22,9 @@ export async function GET() {
     '# Wireseal — Verified Free AI Models (llms.txt)',
     '',
     '> Live catalog of verified zero-card $0.00 recurring LLMs, Calibrated Decision models, and Multimodal models routed by Wireseal with Ed25519 receipts.',
+    '',
+    `- ${CATALOG_SUMMARY} ${ACCOUNT_HELP}`,
+    `- ${ROUTING_HELP} ${EXHAUSTION_HELP}`,
     '',
     '## Discovery & Live JSON',
     `- [Interactive Model Directory](${appUrl}/models): Filter by ZDR, 1-Click OAuth, context window, and modality.`,

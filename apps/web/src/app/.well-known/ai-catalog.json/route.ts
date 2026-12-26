@@ -5,6 +5,7 @@ import { buildAiCatalogManifest, resolvePublicPortalUrls } from '@/lib/ard-catal
 export const dynamic = 'force-dynamic';
 
 const AI_CATALOG_HEADERS = {
+  'Content-Type': 'application/ai-catalog+json',
   'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',

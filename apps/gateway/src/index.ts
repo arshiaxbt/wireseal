@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { WIRESEAL_HEADERS, type ReceiptStore } from '@wireseal/shared';
+import { GATEWAY_VERSION, WIRESEAL_HEADERS, type ReceiptStore } from '@wireseal/shared';
 import { captureSentryException } from '@wireseal/shared/telemetry/sentry';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -13,7 +13,7 @@ import {
   type UserCombosResolver,
   type UserCredentialsListResolver,
 } from './env.js';
-import { DEFAULT_WEB_ORIGIN, getRequestOrigin } from './lib/origin.js';
+import { DEFAULT_WEB_ORIGIN, getRequestOrigin, resolveWebOriginForOAuth } from './lib/origin.js';
 import { QuotaCoordinatorDO } from './lib/quota-do.js';
 import { chatCompletionsRoute } from './routes/chat-completions.js';
 import { docsMcpRoute } from './routes/docs-mcp.js';
@@ -298,14 +298,28 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
   } as const;
 
   const routes = app
-    .get('/', (c) =>
-      c.json(
+    .get('/', (c) => {
+      const portal = resolveWebOriginForOAuth(getRequestOrigin(c), c.env);
+      return c.json(
         {
           name: 'Wireseal AI Gateway',
           status: 'ok',
-          version: '5.1.0',
-          docs: 'https://wireseal.dev/developers',
-          openapi: 'https://wireseal.dev/openapi.json',
+          version: GATEWAY_VERSION,
+          docs: `${portal}/developers`,
+          openapi: `${portal}/openapi.json`,
+          discovery: {
+            ard: `${portal}/.well-known/ard.json`,
+            api_catalog: `${portal}/.well-known/api-catalog`,
+            agent_card: `${portal}/.well-known/agent-card.json`,
+            mcp: '/.well-known/mcp/server-card.json',
+            docs_mcp: '/docs/mcp/server-card',
+            auth: `${portal}/auth.md`,
+            llms: `${portal}/llms.txt`,
+            llms_full: `${portal}/llms-full.txt`,
+            pricing: `${portal}/pricing.md`,
+            skill: `${portal}/SKILL.md`,
+            skills: `${portal}/.well-known/agent-skills/index.json`,
+          },
           endpoints: {
             health: '/health',
             models: '/v1/models',
@@ -329,9 +343,10 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         200,
         {
           'Cache-Control': 'public, max-age=300',
+          Link: `<${portal}/.well-known/api-catalog>; rel="api-catalog", <${portal}/openapi.json>; rel="service-desc"`,
         },
-      ),
-    )
+      );
+    })
     .on('HEAD', '/', (c) => {
       c.header('Content-Type', 'application/json; charset=utf-8');
       c.header('Cache-Control', 'public, max-age=300');

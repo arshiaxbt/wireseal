@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ACCOUNT_HELP, CATALOG_SUMMARY, EXHAUSTION_HELP, ROUTING_HELP } from '@wireseal/shared/discovery';
 import { NextResponse } from 'next/server';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 
@@ -32,12 +33,17 @@ export async function GET() {
           {
             href: `${apiBase}/v1`,
             type: 'application/json',
-            title: 'Wireseal OpenAI, Anthropic, Responses & Calibrated Decisions Gateway API',
+            title: `Wireseal OpenAI, Anthropic, Responses & Calibrated Decisions API. ${CATALOG_SUMMARY}`,
           },
           {
             href: `${apiBase}/mcp`,
-            type: 'application/mcp-server-card+json',
+            type: 'application/json',
             title: 'Wireseal Streamable HTTP MCP Server',
+          },
+          {
+            href: `${apiBase}/docs/mcp`,
+            type: 'application/json',
+            title: 'Wireseal Documentation MCP Server',
           },
         ],
         'service-desc': [
@@ -75,7 +81,7 @@ export async function GET() {
           {
             href: `${appUrl}/guides`,
             type: 'text/html',
-            title: 'Wireseal Developer Setup & Error-Rescue Guides',
+            title: `Wireseal setup and troubleshooting guides. ${ROUTING_HELP} ${EXHAUSTION_HELP}`,
           },
           {
             href: `${appUrl}/developers`,
@@ -94,7 +100,12 @@ export async function GET() {
           {
             href: `${appUrl}/auth.md`,
             type: 'text/markdown',
-            title: 'Wireseal Agent Authentication Specification (auth.md)',
+            title: `Wireseal agent authentication. ${ACCOUNT_HELP}`,
+          },
+          {
+            href: `${appUrl}/pricing.md`,
+            type: 'text/markdown',
+            title: 'Pricing and limits',
           },
         ],
       },
@@ -121,6 +132,13 @@ export async function GET() {
             title: 'Wireseal Live Service Status',
           },
         ],
+      },
+      {
+        anchor: `${apiBase}/docs/mcp`,
+        'service-desc': [
+          { href: `${apiBase}/docs/mcp/server-card`, type: 'application/mcp-server-card+json' },
+        ],
+        'service-doc': [{ href: `${appUrl}/guides`, type: 'text/html' }],
       },
     ],
   };

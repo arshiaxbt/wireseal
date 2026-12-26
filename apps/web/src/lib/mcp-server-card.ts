@@ -1,18 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {
+  DOCS_MCP_DESCRIPTION, GATEWAY_MCP_DESCRIPTION, GATEWAY_VERSION, MCP_PROTOCOL, MCP_DISCOVERY_META,
+} from '@wireseal/shared/discovery';
 import type { PublicPortalUrls } from '@/lib/ard-catalog';
 
 export function buildMcpServerCard(urls: PublicPortalUrls) {
   const { appUrl, apiBase } = urls;
 
   return {
+    _meta: MCP_DISCOVERY_META,
     $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
     name: 'dev.wireseal/gateway',
     title: 'Wireseal Verified Free AI Gateway',
-    version: '5.1.0',
-    description:
-      'Open-source OpenAI, Anthropic, Responses, Calibrated Decisions, and Streamable HTTP MCP gateway across recurring zero-card free AI providers with 0% BYOK markup and Ed25519 cryptographic receipts.',
+    version: GATEWAY_VERSION,
+    protocolVersion: MCP_PROTOCOL,
+    serverInfo: {
+      name: 'dev.wireseal/gateway',
+      title: 'Wireseal Verified Free AI Gateway',
+      version: GATEWAY_VERSION,
+    },
+    description: GATEWAY_MCP_DESCRIPTION,
     websiteUrl: appUrl,
-    documentationUrl: `${appUrl}/developers`,
+    documentationUrl: `${appUrl}/guides`,
     repository: {
       url: 'https://github.com/arshiaxbt/wireseal',
       source: 'github',
@@ -37,27 +46,29 @@ export function buildMcpServerCard(urls: PublicPortalUrls) {
       {
         type: 'streamable-http',
         url: `${apiBase}/mcp`,
-        supportedProtocolVersions: ['2025-11-25', '2025-06-18', '2025-03-26'],
+        supportedProtocolVersions: [MCP_PROTOCOL],
       },
       {
         type: 'streamable-http',
         url: `${apiBase}/docs/mcp`,
-        supportedProtocolVersions: ['2025-11-25', '2025-06-18', '2025-03-26'],
+        supportedProtocolVersions: [MCP_PROTOCOL],
       },
     ],
     authentication: {
       required: false,
-      schemes: ['oauth2', 'bearer'],
+      schemes: ['bearer', 'oauth2'],
       authorizationServer: `${appUrl}/.well-known/oauth-authorization-server`,
       oauthProtectedResource: `${apiBase}/.well-known/oauth-protected-resource`,
+      optionalForDiscovery: true,
+      protectedResourceMetadata: `${apiBase}/.well-known/oauth-protected-resource`,
+      authorizationServerMetadata: `${appUrl}/.well-known/oauth-authorization-server`,
       instructionsUrl: `${appUrl}/auth.md`,
     },
     servers: [
       {
         name: 'dev.wireseal/gateway',
         title: 'Wireseal Verified Free AI Gateway (Product MCP)',
-        description:
-          'Streamable HTTP MCP server for verified zero-card free LLM completions, calibrated decisions, OCR, embeddings, image generation, and Ed25519 receipt verification.',
+        description: GATEWAY_MCP_DESCRIPTION,
         url: `${apiBase}/mcp`,
         transport: {
           type: 'streamable-http',
@@ -70,7 +81,7 @@ export function buildMcpServerCard(urls: PublicPortalUrls) {
         ],
         authentication: {
           required: false,
-          schemes: ['oauth2', 'bearer'],
+          schemes: ['bearer', 'oauth2'],
           authorizationServer: `${appUrl}/.well-known/oauth-authorization-server`,
           oauthProtectedResource: `${apiBase}/.well-known/oauth-protected-resource`,
         },
@@ -78,8 +89,7 @@ export function buildMcpServerCard(urls: PublicPortalUrls) {
       {
         name: 'dev.wireseal/docs',
         title: 'Wireseal Documentation & Catalog MCP Server',
-        description:
-          'Zero-auth read-only Streamable HTTP MCP server for querying Wireseal setup guides, zero-card provider quotas, and live verified model metadata.',
+        description: DOCS_MCP_DESCRIPTION,
         url: `${apiBase}/docs/mcp`,
         transport: {
           type: 'streamable-http',
@@ -110,16 +120,14 @@ export function buildWellKnownMcpManifest(urls: PublicPortalUrls) {
         type: 'streamable-http',
         url: `${apiBase}/mcp`,
         title: 'Wireseal Verified Free AI Gateway (Product MCP)',
-        description:
-          'Verified zero-card free AI inference, calibrated decisions, multimodal tools, and Ed25519 receipts.',
+        description: GATEWAY_MCP_DESCRIPTION,
         card: `${appUrl}/.well-known/mcp/server-card.json`,
       },
       'wireseal-docs': {
         type: 'streamable-http',
         url: `${apiBase}/docs/mcp`,
         title: 'Wireseal Documentation & Catalog MCP Server',
-        description:
-          'Zero-auth read-only search across Wireseal setup guides, zero-card providers, and verified models.',
+        description: DOCS_MCP_DESCRIPTION,
         card: `${apiBase}/docs/mcp/server-card`,
       },
     },

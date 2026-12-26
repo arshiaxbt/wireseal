@@ -114,6 +114,8 @@ export type ComplianceGateId = ComplianceGate;
 
 /** Maximum encrypted BYOK / OAuth credential slots stored per user account across all providers. */
 export const MAX_CREDENTIALS_PER_USER = 100;
+export const MAX_ACTIVE_KEYS_PER_USER = 10;
+export const MAX_KEYS_MINTED_PER_HOUR = 5;
 
 export type ModelCategory = 'reasoning' | 'coding' | 'vision' | 'fast';
 

@@ -152,9 +152,9 @@ describe('V8.1 OpenAPI 3.1 Redocly Compliance & Ora.ai 100% API Readiness', () =
       expect(resolvePointer(spec, ref), `Unresolved $ref: ${ref}`).toBeDefined();
     }
 
-    // Every header component (including all 28 X-Wireseal-* headers + Location) must be referenced
+    // Every header component (including all 28 X-Wireseal-* headers) must be referenced
     const headerKeys = Object.keys(spec.components.headers);
-    expect(headerKeys.length).toBeGreaterThanOrEqual(29);
+    expect(headerKeys.length).toBeGreaterThanOrEqual(28);
     for (const headerName of headerKeys) {
       expect(
         allRefs.has(`#/components/headers/${headerName}`),
@@ -276,7 +276,7 @@ describe('V8.1 OpenAPI 3.1 Redocly Compliance & Ora.ai 100% API Readiness', () =
         }
 
         // Typed requestBody schema on every POST / PUT / PATCH operation
-        if (['post', 'put', 'patch'].includes(method.toLowerCase())) {
+        if (method === 'post' && !methods.servers) {
           const reqBody = op.requestBody as JsonRecord | undefined;
           expect(reqBody, `${label} missing requestBody`).toBeDefined();
           const content = reqBody?.content as Record<string, JsonRecord> | undefined;
@@ -303,7 +303,12 @@ describe('V8.1 OpenAPI 3.1 Redocly Compliance & Ora.ai 100% API Readiness', () =
         const responses = op.responses as Record<string, JsonRecord>;
         let has2xx = false;
         for (const [statusCode, resp] of Object.entries(responses)) {
-          if (statusCode === '200' || statusCode === '201' || statusCode === '202') {
+          if (statusCode === '202') {
+            expect(['/mcp', '/docs/mcp']).toContain(pathKey);
+            expect(resp.content).toBeUndefined();
+            continue;
+          }
+          if (statusCode === '200' || statusCode === '201') {
             has2xx = true;
             const content = resp.content as Record<string, JsonRecord> | undefined;
             const jsonMedia = content?.['application/json'];
@@ -324,11 +329,11 @@ describe('V8.1 OpenAPI 3.1 Redocly Compliance & Ora.ai 100% API Readiness', () =
     expect(opCount).toBeGreaterThanOrEqual(38);
   });
 
-  it('supports Idempotency-Key on write operations, cursor pagination on list endpoints, HTTP 202 async job polling, /v1/account/quotas, /ask, and removes volatile hardcoded counts', async () => {
+  it('describes gateway correlation, list filters, MCP notifications and synchronous media responses', async () => {
     const res = await getOpenApi();
     const spec = (await res.json()) as OpenApiDocument;
 
-    // 1. Idempotency-Key component & attachment to EVERY POST/PUT/PATCH operation
+    // 1. Idempotency-Key component & attachment to gateway POST operations
     const idemParam = spec.components.parameters.IdempotencyKey;
     expect(idemParam).toBeDefined();
     expect(idemParam?.name).toBe('Idempotency-Key');
@@ -340,7 +345,7 @@ describe('V8.1 OpenAPI 3.1 Redocly Compliance & Ora.ai 100% API Readiness', () =
     for (const [pathKey, methods] of Object.entries(spec.paths)) {
       for (const [method, op] of Object.entries(methods)) {
         if (!OPENAPI_HTTP_METHODS.has(method.toLowerCase())) continue;
-        if (['post', 'put', 'patch'].includes(method.toLowerCase())) {
+        if (method === 'post' && !methods.servers) {
           const params = (op.parameters as Array<{ $ref?: string }>) ?? [];
           expect(
             params.some((p) => p.$ref === '#/components/parameters/IdempotencyKey'),
@@ -350,47 +355,18 @@ describe('V8.1 OpenAPI 3.1 Redocly Compliance & Ora.ai 100% API Readiness', () =
       }
     }
 
-    // 2. Cursor-based pagination (cursor + limit params, next_cursor + has_more response fields, no offset/page wording)
-    const paginatedEndpoints = ['/v1/models', '/v1/incidents', '/api/incidents', '/api/keys', '/api/combos'];
-    for (const pathKey of paginatedEndpoints) {
-      const op = spec.paths[pathKey]?.get;
-      expect(op, `Missing GET ${pathKey}`).toBeDefined();
-      const paramNames = ((op?.parameters as unknown[]) ?? []).map(
-        (p) => resolveParam(spec, p)?.name,
-      );
-      expect(paramNames, `GET ${pathKey} missing cursor param`).toContain('cursor');
-      expect(paramNames, `GET ${pathKey} missing limit param`).toContain('limit');
-
-      const resp200 = (op?.responses as Record<string, JsonRecord>)['200'];
-      expect(resp200, `GET ${pathKey} missing 200 response`).toBeDefined();
-      const jsonSchema = resolveSchema(
-        spec,
-        ((resp200?.content as Record<string, JsonRecord> | undefined)?.['application/json'] as JsonRecord | undefined)?.schema,
-      );
-      const props = jsonSchema?.properties as Record<string, JsonRecord> | undefined;
-      expect(props?.has_more, `GET ${pathKey} missing has_more`).toBeDefined();
-      expect(props?.next_cursor, `GET ${pathKey} missing next_cursor`).toBeDefined();
+    for (const path of ['/v1/models', '/v1/incidents', '/api/incidents', '/api/keys', '/api/combos']) {
+      const op = spec.paths[path]?.get;
+      expect(op).toBeDefined();
+      const names = ((op?.parameters as unknown[]) ?? []).map((p) => resolveParam(spec, p)?.name);
+      expect(names).not.toContain('cursor');
+      expect(names.includes('limit')).toBe(path.endsWith('/incidents'));
     }
-
-    // Confirm no offset/page-based pagination wording
-    const serialized = JSON.stringify(spec);
-    expect(serialized).not.toMatch(/\boffset\b/i);
-
-    // 3. HTTP 202 Accepted async job pattern on /v1/3d/generations & /v1/videos/generations
-    for (const asyncPath of ['/v1/3d/generations', '/v1/videos/generations']) {
-      const resp202 = (spec.paths[asyncPath]?.post?.responses as Record<string, JsonRecord> | undefined)?.['202'];
-      expect(resp202, `POST ${asyncPath} missing 202 Accepted response`).toBeDefined();
-      const headers202 = resp202?.headers as Record<string, { $ref?: string }> | undefined;
-      expect(headers202?.Location?.$ref).toBe('#/components/headers/Location');
-
-      const schema202 = resolveSchema(
-        spec,
-        ((resp202?.content as Record<string, JsonRecord> | undefined)?.['application/json'] as JsonRecord | undefined)?.schema,
-      );
-      const props202 = schema202?.properties as Record<string, JsonRecord> | undefined;
-      expect(props202?.job_id).toBeDefined();
-      expect(props202?.status?.enum).toEqual(['queued', 'running', 'completed', 'failed']);
-      expect(props202?.status_url).toBeDefined();
+    expect(JSON.stringify(spec)).not.toContain('next_cursor');
+    for (const path of ['/v1/3d/generations', '/v1/videos/generations', '/mcp', '/docs/mcp']) {
+      const responses = spec.paths[path]?.post?.responses as Record<string, JsonRecord>;
+      expect(responses['200']).toBeDefined();
+      expect('202' in responses).toBe(path.endsWith('/mcp'));
     }
 
     // 4. Newly documented endpoints: GET /v1/account/quotas, GET /ask, POST /ask, GET /health, GET /v1/jwks

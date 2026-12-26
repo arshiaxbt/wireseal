@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ACCOUNT_HELP, CATALOG_SUMMARY, EXHAUSTION_HELP, ROUTING_HELP } from '@wireseal/shared/discovery';
 import { NextResponse } from 'next/server';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 
@@ -26,10 +27,13 @@ function buildAuthMarkdown(appUrl: string, apiBase: string): string {
 
 Wireseal is a Zero-Operator-AI-Spend open-source AI gateway (\`${apiBase}\`) unifying recurring \`$0.00\` zero-card free providers with 0% BYOK markup and Ed25519 cryptographic receipts. Public catalog, verification, and documentation endpoints require zero authentication, while inference endpoints use either OAuth 2.1 + S256 PKCE or scoped \`wsl_live_\` virtual keys.
 
+${CATALOG_SUMMARY} [Browse the guides](${appUrl}/guides). ${ACCOUNT_HELP}
+Manage keys at [Keys](${appUrl}/keys). A full account returns HTTP 400 \`max_active_keys_reached\`. The rolling hourly mint limit returns HTTP 429 \`api_key_rate_limit_exceeded\` with \`Retry-After\`.
+
 ## Discover
 
 1. **Zero-Auth Public Endpoints (No Token Needed):**
-   - \`GET ${apiBase}/v1/models?include_media=true\` — Live verified LLM, decision, and multimodal catalog
+   - \`GET ${apiBase}/v1/models?include_media=true\` — Live LLM, decision, and multimodal catalog. ${ROUTING_HELP}
    - \`GET https://sandbox.wireseal.dev\` & \`POST https://sandbox.wireseal.dev/v1/chat/completions\` (docs at \`${appUrl}/sandbox\`, also mirrored at \`${apiBase}/v1/sandbox\`) — Zero-spend deterministic sandbox environment (no API key required, optional \`Bearer wsl_test_sandbox\`, real Ed25519 receipts, isolated from production quotas)
    - \`GET ${apiBase}/v1/status\` — Real-time route health, TTFT, and quantization status
    - \`GET ${apiBase}/.well-known/wireseal-jwks.json\` — Public Ed25519 receipt verification keys
@@ -88,7 +92,7 @@ ${appUrl}/oauth/authorize
   &state=<RANDOM_STATE>
 \`\`\`
 
-During the claim ceremony at \`${appUrl}/oauth/authorize\`, the user signs in (no credit card required — GitHub, Google, X, or 1-Click provider OAuth; Email Magic Link is also supported at \`${appUrl}/keys\`), optionally enforces fail-closed Zero Data Retention (\`zdrOnly\`), and approves issuance of a single-use 5-minute authorization \`code\`. Authenticated session identity status can also be inspected via \`GET ${appUrl}/api/account/identities\`.
+During the claim ceremony at \`${appUrl}/oauth/authorize\`, the user signs in (no credit card required — GitHub, Google, X, or Email Magic Link at \`${appUrl}/keys\`), optionally enforces fail-closed Zero Data Retention (\`zdrOnly\`), and approves issuance of a single-use 5-minute authorization \`code\`. Authenticated session identity status can also be inspected via \`GET ${appUrl}/api/account/identities\`.
 
 ## Exchange
 
@@ -105,9 +109,11 @@ curl -X POST ${appUrl}/api/oauth/mcp/token \\
   -d "resource=${apiBase}/mcp"
 \`\`\`
 
-Returns JSON containing \`access_token\` (a scoped \`wsl_live_...\` virtual key), \`token_type: "Bearer"\`, \`expires_in\`, and granted \`scope\` (\`mcp:read mcp:inference\`).
+Returns JSON containing \`access_token\` (a scoped \`wsl_live_...\` virtual key), \`token_type: "Bearer"\`, and granted \`scope\` (\`mcp:read mcp:inference\`).
 
 ## Use the access_token
+
+A token with only \`mcp:read\` cannot run inference. Request \`mcp:inference\` for the following examples. Portal key management requires a signed-in session.
 
 - **OpenAI Chat Completions / Responses / Calibrated Decisions:**
   \`\`\`bash
@@ -128,6 +134,8 @@ Returns JSON containing \`access_token\` (a scoped \`wsl_live_...\` virtual key)
   Send \`Authorization: Bearer wsl_live_YOUR_TOKEN\` on JSON-RPC 2.0 \`POST ${apiBase}/mcp\` calls.
 
 ## Errors
+
+${EXHAUSTION_HELP}
 
 | HTTP Status | OAuth / API Error Code | Meaning & Agent Recovery Action |
 | :--- | :--- | :--- |

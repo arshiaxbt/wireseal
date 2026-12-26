@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { GATEWAY_VERSION, MCP_PROTOCOL, MCP_DISCOVERY_META, DOCS_MCP_DESCRIPTION, ACCOUNT_HELP, ROUTING_HELP, EXHAUSTION_HELP, GUIDE_SLUGS, MODEL_ROUTE_SCHEMA } from '@wireseal/shared/discovery';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env.js';
@@ -13,10 +14,10 @@ import {
   type McpServerCardOriginOptions,
 } from '../lib/origin.js';
 
-export const DOCS_MCP_PROTOCOL_VERSION = '2025-03-26';
+export const DOCS_MCP_PROTOCOL_VERSION = MCP_PROTOCOL;
 export const DOCS_MCP_SERVER_NAME = 'dev.wireseal/docs';
 export const DOCS_MCP_SERVER_TITLE = 'Wireseal Documentation MCP';
-export const DOCS_MCP_SERVER_VERSION = '5.1.0';
+export const DOCS_MCP_SERVER_VERSION = GATEWAY_VERSION;
 
 export const DOCS_MCP_SERVER_ICONS = [
   {
@@ -135,6 +136,8 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       '',
       'Wireseal (`https://api.wireseal.dev`) is an AGPL-3.0-only open-source AI gateway that unifies recurring zero-card free-tier AI providers behind OpenAI (`/v1/chat/completions`, `/v1/responses`), Anthropic (`/v1/messages`), Calibrated Decisions (`/v1/decisions`), Multimodal (`/v1/embeddings`, `/v1/ocr`, `/v1/images/generations`), and Streamable HTTP MCP (`/mcp`) interfaces.',
       '',
+      ...GUIDE_SLUGS.map((slug) => `- https://wireseal.dev/guides/${slug}`),
+      '',
       '## Core Guarantees',
       '- **Zero-Operator-AI-Spend & 0% BYOK Markup**: Requests execute strictly with your connected free-tier provider credentials or verified zero-signup community pools.',
       '- **Ed25519 Cryptographic Receipts**: Every completion emits signed headers (`X-Wireseal-Receipt-Id`, `X-Wireseal-Signature`, `X-Wireseal-Key-Id`, `X-Wireseal-Model-Served`) verifiable offline against `/.well-known/wireseal-jwks.json`.',
@@ -170,6 +173,7 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       '',
       '## 1. Personal Wireseal API Keys (`wsl_live_...`)',
       '- Pass `Authorization: Bearer wsl_live_...` (OpenAI, Responses, Decisions, MCP) or `x-api-key: wsl_live_...` (Anthropic `/v1/messages`).',
+      ACCOUNT_HELP,
       '- Keys support optional per-key model allowlists, ZDR-only enforcement, and RPM/RPD/TPD rate limits.',
       '',
       '## 2. OAuth 2.1 + RFC 9728 Discovery (MCP Clients)',
@@ -210,6 +214,7 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       '# Live Model Catalog & Routing Aliases',
       '',
       '## Usable-Only Default for Authenticated Callers',
+      ROUTING_HELP,
       '- Unauthenticated `GET /v1/models` returns the full live-available catalog across healthy providers.',
       '- Authenticated `GET /v1/models` and `wireseal_list_live_models` default to **usable-only** models ready immediately with your connected provider keys and active Free Cloud pools.',
       '- Pass `?include_unconnected=true` (REST) or `include_unconnected: true` (MCP) to inspect the entire live catalog.',
@@ -454,6 +459,7 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       '- When an upstream provider returns `429`, Wireseal tracks per-key cooldowns in the Durable Object coordinator and automatically routes subsequent requests to healthy sibling providers.',
       '- Inspect your live daily request/token usage, cooldowns, and provider-reported rate limits at `GET /v1/account/quotas` or via `wireseal_check_pool_health`.',
       '',
+      EXHAUSTION_HELP,
       '## Idempotency-Key Header',
       '- Send `Idempotency-Key: <up to 128 printable ASCII chars>` on `POST` routes; Wireseal validates and echoes the sanitized `Idempotency-Key` response header for client retry correlation.',
     ].join('\n'),
@@ -532,6 +538,8 @@ const ENDPOINT_DOCS: Readonly<Record<DocumentedEndpointPath, EndpointDocRecord>>
       properties: {
         category: { type: 'string', enum: ['reasoning', 'coding', 'vision', 'fast'] },
         zdr_only: { type: 'boolean' },
+        include_media: { type: 'boolean' },
+        include_offline: { type: 'boolean' },
         include_unconnected: { type: 'boolean' },
         connected_only: { type: 'boolean' },
       },
@@ -549,7 +557,9 @@ const ENDPOINT_DOCS: Readonly<Record<DocumentedEndpointPath, EndpointDocRecord>>
               object: { type: 'string' },
               owned_by: { type: 'string' },
               category: { type: 'string' },
-              zdr: { type: 'boolean' },
+              x_zdr: { type: 'boolean' },
+              live_available: { type: 'boolean' },
+              routes: { type: 'array', items: MODEL_ROUTE_SCHEMA },
               context_length: { type: 'integer' },
             },
           },
@@ -1171,11 +1181,11 @@ export function buildDocsMcpServerCard(options?: McpServerCardOriginOptions) {
   const origin = options?.origin ?? DEFAULT_GATEWAY_ORIGIN;
   const webOrigin = options?.webOrigin ?? DEFAULT_WEB_ORIGIN;
   return {
+    _meta: MCP_DISCOVERY_META,
     $schema: MCP_SERVER_CARD_SCHEMA_URL,
     name: DOCS_MCP_SERVER_NAME,
     title: DOCS_MCP_SERVER_TITLE,
-    description:
-      'Zero-auth read-only Model Context Protocol server for searching Wireseal API documentation, model routing modifiers, sandbox guides, authentication flows, cryptographic receipt verification, and exact REST/MCP endpoint schemas.',
+    description: DOCS_MCP_DESCRIPTION,
     version: DOCS_MCP_SERVER_VERSION,
     protocolVersion: DOCS_MCP_PROTOCOL_VERSION,
     websiteUrl: webOrigin,
@@ -1194,6 +1204,7 @@ export function buildDocsMcpServerCard(options?: McpServerCardOriginOptions) {
     remotes: [
       {
         type: 'streamable-http',
+        supportedProtocolVersions: [MCP_PROTOCOL],
         url: `${origin}/docs/mcp`,
       },
     ],

@@ -26,6 +26,7 @@ vi.mock('../runtime-env', async (importOriginal) => {
   };
 });
 
+import { GET as getAgentCard } from '@/app/.well-known/agent-card.json/route';
 import { GET as getArdJson } from '@/app/.well-known/ard.json/route';
 import { GET as getAiCatalog } from '@/app/.well-known/ai-catalog.json/route';
 import { GET as getApiCatalog } from '@/app/.well-known/api-catalog/route';
@@ -264,6 +265,7 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
       'https://wireseal.dev/.well-known/api-catalog',
       'https://api.wireseal.dev/v1',
       'https://api.wireseal.dev/mcp',
+      'https://api.wireseal.dev/docs/mcp',
     ]);
     expect(apiCat.linkset[0]?.item).toEqual([
       expect.objectContaining({
@@ -272,7 +274,11 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
       }),
       expect.objectContaining({
         href: 'https://api.wireseal.dev/mcp',
-        type: 'application/mcp-server-card+json',
+        type: 'application/json',
+      }),
+      expect.objectContaining({
+        href: 'https://api.wireseal.dev/docs/mcp',
+        type: 'application/json',
       }),
     ]);
     expect(apiCat.linkset[1]?.['service-desc'][0]).toMatchObject({
@@ -311,10 +317,9 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
       true,
     );
 
-    const agentCardRaw = readFileSync(
-      resolve(WEB_ROOT, 'public/.well-known/agent-card.json'),
-      'utf8',
-    );
+    const agentCardRes = await getAgentCard();
+    expect(agentCardRes.headers.get('access-control-allow-origin')).toBe('*');
+    const agentCardRaw = await agentCardRes.text();
     expect(agentCardRaw).not.toMatch(/\b94\s+verified/i);
     expect(agentCardRaw).not.toMatch(/\b41\s+truly/i);
     const agentCard = JSON.parse(agentCardRaw) as {
@@ -323,12 +328,12 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
     expect(agentCard.supportedInterfaces).toEqual([
       {
         url: 'https://api.wireseal.dev/mcp',
-        protocolBinding: 'HTTP+JSON',
+        protocolBinding: 'https://wireseal.dev/.well-known/mcp/server-card.json',
         protocolVersion: '1.0',
       },
       {
         url: 'https://api.wireseal.dev/v1',
-        protocolBinding: 'HTTP+JSON',
+        protocolBinding: 'https://wireseal.dev/openapi.json',
         protocolVersion: '1.0',
       },
     ]);
@@ -792,7 +797,7 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
     expect(pluginJson.$schema).toContain('agent-plugins.org');
     expect(pluginJson.name).toBe('wireseal');
     expect(pluginJson.mcpServers.wireseal?.url).toBe('https://api.wireseal.dev/mcp');
-    expect(pluginJson.skills).toContain('.agents/skills/wireseal-gateway/SKILL.md');
+    expect(pluginJson.skills).toContain('skills/wireseal-gateway/SKILL.md');
 
     // Zero redirect: 'error' anywhere in apps/web source/scripts
     const webSourceFiles = [

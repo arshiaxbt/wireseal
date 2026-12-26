@@ -90,14 +90,18 @@ describe('V5.3 Agent Readiness, GEO & Technical SEO Upgrades', () => {
     const httpMethods = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
     const seenOpIds = new Set<string>();
     let totalOps = 0;
-    for (const methods of Object.values(spec.paths)) {
+    for (const [path, methods] of Object.entries(spec.paths)) {
       for (const [method, op] of Object.entries(methods)) {
         if (!httpMethods.has(method.toLowerCase())) continue;
         totalOps++;
         expect(op.operationId).toBeTruthy();
         expect(seenOpIds.has(op.operationId!)).toBe(false);
         seenOpIds.add(op.operationId!);
-        for (const resp of Object.values(op.responses)) {
+        for (const [status, resp] of Object.entries(op.responses)) {
+          if (status === '202' && ['/mcp', '/docs/mcp'].includes(path)) {
+            expect(resp.content).toBeUndefined();
+            continue;
+          }
           expect(resp.content).toBeDefined();
         }
         expect(op.responses['400']).toBeDefined();

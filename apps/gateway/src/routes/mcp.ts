@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { GATEWAY_VERSION, MCP_PROTOCOL, MCP_DISCOVERY_META, MODEL_ROUTE_SCHEMA, GATEWAY_MCP_DESCRIPTION } from '@wireseal/shared/discovery';
 import {
   ALL_MODELS,
   buildInclusionProofFromTiles,
@@ -122,11 +123,11 @@ import { buildDocsMcpServerCard } from './docs-mcp.js';
 
 export { resolveWebOriginForOAuth };
 
-export const MCP_PROTOCOL_VERSION = '2025-03-26';
+export const MCP_PROTOCOL_VERSION = MCP_PROTOCOL;
 export const MCP_SERVER_NAME = 'wireseal-gateway';
 export const MCP_SERVER_CARD_NAME = 'dev.wireseal/gateway';
 export const MCP_SERVER_TITLE = 'Wireseal Verified Free AI Gateway';
-export const MCP_SERVER_VERSION = '5.1.0';
+export const MCP_SERVER_VERSION = GATEWAY_VERSION;
 
 export const MCP_SERVER_ICONS = [
   {
@@ -435,6 +436,8 @@ export const MCP_TOOL_DEFINITIONS = [
               name: { type: 'string' },
               category: { type: 'string' },
               liveAvailable: { type: 'boolean' },
+              live_available: { type: 'boolean' },
+              routes: { type: 'array', items: MODEL_ROUTE_SCHEMA },
               zdr: { type: 'boolean' },
               contextLength: { type: 'integer' },
               supportsTools: { type: 'boolean' },
@@ -1174,11 +1177,11 @@ export function buildGatewayMcpServerCard(options?: McpServerCardOriginOptions) 
   const origin = options?.origin ?? DEFAULT_GATEWAY_ORIGIN;
   const webOrigin = options?.webOrigin ?? DEFAULT_WEB_ORIGIN;
   return {
+    _meta: MCP_DISCOVERY_META,
     $schema: MCP_SERVER_CARD_SCHEMA_URL,
     name: MCP_SERVER_CARD_NAME,
     title: MCP_SERVER_TITLE,
-    description:
-      'Verified zero-cost AI gateway with Ed25519 cryptographic receipts, C2SP Merkle transparency proofs, Zero-Data-Retention routing, and multi-provider failover across OpenAI, Anthropic, Responses, Decisions, and MCP protocols.',
+    description: GATEWAY_MCP_DESCRIPTION,
     version: MCP_SERVER_VERSION,
     protocolVersion: MCP_PROTOCOL_VERSION,
     websiteUrl: webOrigin,
@@ -1197,6 +1200,7 @@ export function buildGatewayMcpServerCard(options?: McpServerCardOriginOptions) 
     remotes: [
       {
         type: 'streamable-http',
+        supportedProtocolVersions: [MCP_PROTOCOL],
         url: `${origin}/mcp`,
       },
     ],
@@ -1649,6 +1653,11 @@ async function handleListLiveModelsTool(
         name: model.name,
         category: model.category,
         liveAvailable,
+        live_available: liveAvailable,
+        routes: model.routes.map((route) => ({
+          provider: route.provider,
+          live_available: isRouteHealthyAndLive(route, healthSnapshot?.models[model.id]),
+        })),
         zdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
         contextLength: model.contextLength,
         supportsTools: model.supportsTools,

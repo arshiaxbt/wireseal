@@ -189,27 +189,27 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
       </header>
 
       {/* KPI Strip with Explicit Denominators, Coverage & Neutral Below-Threshold State */}
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-lg border border-border bg-surface/60 p-3">
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 rtl:text-right">
+        <div dir="ltr" className="rounded-lg border border-border bg-surface/60 p-3">
           <div className="text-[11px] text-muted-foreground">Observed Calls (24h)</div>
           <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
             {totalObservedCalls.toLocaleString()}
           </div>
-          <div dir="ltr" className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
             {observedProviders}/{totalProviders} providers observed
           </div>
         </div>
-        <div className="rounded-lg border border-border bg-surface/60 p-3">
+        <div dir="ltr" className="rounded-lg border border-border bg-surface/60 p-3">
           <div className="text-[11px] text-muted-foreground">Provider Coverage</div>
-          <div dir="ltr" className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
+          <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
             {observedProviders}/{totalProviders}
           </div>
-          <div dir="ltr" className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
             {summary?.zdr_providers ?? 0}/{totalProviders} ZDR · {summary?.oauth_providers ?? 0}/
             {totalProviders} OAuth
           </div>
         </div>
-        <div className="rounded-lg border border-border bg-surface/60 p-3">
+        <div dir="ltr" className="rounded-lg border border-border bg-surface/60 p-3">
           <div className="text-[11px] text-muted-foreground">Global Success (24h)</div>
           <div
             className={cn(
@@ -231,7 +231,7 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
                 : `${totalObservedCalls} samples`}
           </div>
         </div>
-        <div className="rounded-lg border border-border bg-surface/60 p-3">
+        <div dir="ltr" className="rounded-lg border border-border bg-surface/60 p-3">
           <div className="text-[11px] text-muted-foreground">Global 429 Rate</div>
           <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
             {isBelowGlobalThreshold || summary?.global_429_rate_pct == null

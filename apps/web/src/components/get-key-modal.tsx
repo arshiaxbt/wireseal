@@ -409,7 +409,7 @@ function GetKeyModalDialog({
               <h2
                 id="get-key-modal-title"
                 dir="ltr"
-                className="truncate text-sm font-semibold"
+                className="truncate text-sm font-semibold rtl:text-right"
               >
                 {model.name}
               </h2>

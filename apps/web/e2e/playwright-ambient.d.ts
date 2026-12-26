@@ -6,6 +6,8 @@
 declare module '@playwright/test' {
   export interface Locator {
     first(): Locator;
+    click(): Promise<void>;
+    evaluate<R>(fn: (element: HTMLElement) => R): Promise<R>;
     count(): Promise<number>;
     textContent(): Promise<string | null>;
     getAttribute(name: string): Promise<string | null>;
@@ -39,6 +41,8 @@ declare module '@playwright/test' {
     ): Promise<APIResponse | null>;
     title(): Promise<string>;
     locator(selector: string): Locator;
+    getByRole(role: string, options: { name: string | RegExp; exact?: boolean }): Locator;
+    on(event: 'console', listener: (message: { type(): string; text(): string }) => void): void;
     on(event: 'pageerror', listener: (error: Error) => void): void;
     evaluate<R>(fn: () => R | Promise<R>): Promise<R>;
     waitForFunction<R>(
@@ -64,6 +68,12 @@ declare module '@playwright/test' {
   export function expect<T>(actual: T, message?: string): ExpectMatchers<T>;
 
   export interface TestFn {
+    use(options: {
+      viewport: { width: number; height: number };
+      isMobile: boolean;
+      hasTouch: boolean;
+      reducedMotion: 'reduce';
+    }): void;
     (title: string, fn: (args: { page: Page; context: BrowserContext }) => Promise<void> | void): void;
     describe(title: string, fn: () => void): void;
   }

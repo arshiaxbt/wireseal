@@ -1310,11 +1310,15 @@ export class MerkleAuditPublisher {
     if (!this.dirty || !this.env.GATEWAY_KV) {
       return 0;
     }
-    await Promise.all([
-      this.env.GATEWAY_KV.put(KV_MODELS_STATUS_KEY, JSON.stringify(this.statuses)),
-      this.env.GATEWAY_KV.put(KV_VERIFIER_STATE_KEY, JSON.stringify(this.state)),
+    const results = await Promise.all([
+      this.env.GATEWAY_KV.put(KV_MODELS_STATUS_KEY, JSON.stringify(this.statuses))
+        .then(() => true)
+        .catch(() => false),
+      this.env.GATEWAY_KV.put(KV_VERIFIER_STATE_KEY, JSON.stringify(this.state))
+        .then(() => true)
+        .catch(() => false),
     ]);
     this.dirty = false;
-    return 2;
+    return results.filter(Boolean).length;
   }
 }

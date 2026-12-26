@@ -1217,13 +1217,14 @@ export async function runBatchCompaction(
       updatedAt: startedAt,
       ...records,
     };
-    const kvPuts: Promise<void>[] = [
+    const kvPuts: Promise<boolean>[] = [
       options.env.GATEWAY_KV.put(KV_MODELS_STATUS_KEY, JSON.stringify(payload), {
         expirationTtl: KV_MODELS_STATUS_TTL_SECONDS,
         metadata: { updatedAt: startedAt },
-      }),
+      })
+        .then(() => true)
+        .catch(() => false),
     ];
-    kvWrites = 1;
 
     const nextQuarantineJson = quarantineResult.ok
       ? quarantineResult.skipped
@@ -1238,12 +1239,14 @@ export async function runBatchCompaction(
         options.env.GATEWAY_KV.put(KV_QUARANTINE_INCIDENTS_KEY, nextQuarantineJson, {
           expirationTtl: KV_QUARANTINE_INCIDENTS_TTL_SECONDS,
           metadata: { updatedAt: startedAt },
-        }),
+        })
+          .then(() => true)
+          .catch(() => false),
       );
-      kvWrites += 1;
     }
 
-    await Promise.all(kvPuts);
+    const kvResults = await Promise.all(kvPuts);
+    kvWrites = kvResults.filter(Boolean).length;
   }
 
   return {

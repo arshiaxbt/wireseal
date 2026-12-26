@@ -64,8 +64,6 @@ import {
   resetAccountQuotas,
   syncAccountQuotaSessionUser,
 } from '@/hooks/use-account-quotas';
-import { EnvImportModal } from './keys-console/env-import-modal';
-import { KeyEditModal } from './keys-console/key-edit-modal';
 import { ObservabilityPanel } from './keys-console/observability-panel';
 import {
   CoArenaDataLicensingNotice,
@@ -73,6 +71,16 @@ import {
   ProviderMark,
 } from './keys-console/provider-badges';
 import { EN_KEYS_UI } from './keys-console-locales/en';
+
+const EnvImportModal = dynamic(
+  () => import('./keys-console/env-import-modal').then((m) => m.EnvImportModal),
+  { ssr: false },
+);
+
+const KeyEditModal = dynamic(
+  () => import('./keys-console/key-edit-modal').then((m) => m.KeyEditModal),
+  { ssr: false },
+);
 
 const ComboBuilder = dynamic(
   () => import('./combo-builder').then((m) => ({ default: m.ComboBuilder })),
@@ -722,7 +730,8 @@ export function KeysConsole({
   const [autoMintedModel, setAutoMintedModel] = React.useState<string | null>(null);
   const [revokingId, setRevokingId] = React.useState<string | null>(null);
   const [editingKey, setEditingKey] = React.useState<ApiKeyItem | null>(null);
-  const [envImportOpen, setEnvImportOpen] = React.useState(false);
+  // Wait for the first open, then keep the modal mounted to preserve its draft on close.
+  const [envImportOpen, setEnvImportOpen] = React.useState<boolean | null>(null);
   const [baseUrlCopied, setBaseUrlCopied] = React.useState(false);
   const revealRequestedRef = React.useRef(false);
   const createKeyInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -2771,6 +2780,7 @@ export function KeysConsole({
                           <div className="flex justify-end text-[11px] text-muted-foreground">
                             <Link
                               href={connectGuideHref}
+                              prefetch={false}
                               className="inline-flex items-center gap-1 font-medium text-foreground hover:underline underline-offset-4"
                             >
                               <span>{ui.openConnectGuide}</span>
@@ -3342,6 +3352,7 @@ export function KeysConsole({
                       </h2>
                       <Link
                         href={connectGuideHref}
+                        prefetch={false}
                         className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
                       >
                         <span>{t.keys.setupGuide}</span>
@@ -3701,6 +3712,7 @@ export function KeysConsole({
                   <div className="flex items-center justify-between border-t border-border/70 pt-3 text-xs">
                     <Link
                       href="/models?tab=my-access"
+                      prefetch={false}
                       className="inline-flex items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground hover:underline underline-offset-4"
                     >
                       <span>
@@ -5391,54 +5403,54 @@ export function KeysConsole({
         </div>
       )}
 
-      <EnvImportModal
-        open={envImportOpen}
-        onClose={() => setEnvImportOpen(false)}
-        authHeaders={authHeaders}
-        ui={ui}
-        onImported={async () => {
-          await loadConsoleData();
-          await loadBalances();
-          invalidateAccountQuotas({ includeBalances: true });
-        }}
-      />
+      {envImportOpen !== null && (
+        <EnvImportModal
+          open={envImportOpen}
+          onClose={() => setEnvImportOpen(false)}
+          authHeaders={authHeaders}
+          ui={ui}
+          onImported={async () => {
+            await loadConsoleData();
+            await loadBalances();
+            invalidateAccountQuotas({ includeBalances: true });
+          }}
+        />
+      )}
 
-      <KeyEditModal
-        apiKeyRecord={
-          editingKey
-            ? {
-                id: editingKey.id,
-                name: editingKey.name,
-                start: editingKey.start,
-                prefix: editingKey.prefix,
-                enabled: editingKey.enabled ?? true,
-                createdAt: editingKey.createdAt,
-                lastRequest: editingKey.lastRequest,
-                requestCount: editingKey.requestCount,
-                expiresAt: editingKey.expiresAt ?? null,
-                rateLimitMax: editingKey.rateLimitMax ?? 120,
-                rateLimitRpd: editingKey.rateLimitRpd ?? null,
-                rateLimitTpd: editingKey.rateLimitTpd ?? null,
-                zdrOnly: editingKey.zdrOnly,
-                scopePreset: editingKey.scopePreset ?? 'all',
-                allowedModels: editingKey.allowedModels ?? [],
-                redactSecrets: Boolean(editingKey.redactSecrets),
-                compactContext: Boolean(editingKey.compactContext),
-                cacheEnabled: Boolean(editingKey.cacheEnabled),
-              }
-            : null
-        }
-        onClose={() => setEditingKey(null)}
-        authHeaders={authHeaders}
-        ui={ui}
-        onUpdated={async (newPlaintextKey) => {
-          if (newPlaintextKey) {
-            setRevealedKey(newPlaintextKey);
-            setLastMintedKey(newPlaintextKey);
-          }
-          await loadConsoleData();
-        }}
-      />
+      {editingKey && (
+        <KeyEditModal
+          apiKeyRecord={{
+            id: editingKey.id,
+            name: editingKey.name,
+            start: editingKey.start,
+            prefix: editingKey.prefix,
+            enabled: editingKey.enabled ?? true,
+            createdAt: editingKey.createdAt,
+            lastRequest: editingKey.lastRequest,
+            requestCount: editingKey.requestCount,
+            expiresAt: editingKey.expiresAt ?? null,
+            rateLimitMax: editingKey.rateLimitMax ?? 120,
+            rateLimitRpd: editingKey.rateLimitRpd ?? null,
+            rateLimitTpd: editingKey.rateLimitTpd ?? null,
+            zdrOnly: editingKey.zdrOnly,
+            scopePreset: editingKey.scopePreset ?? 'all',
+            allowedModels: editingKey.allowedModels ?? [],
+            redactSecrets: Boolean(editingKey.redactSecrets),
+            compactContext: Boolean(editingKey.compactContext),
+            cacheEnabled: Boolean(editingKey.cacheEnabled),
+          }}
+          onClose={() => setEditingKey(null)}
+          authHeaders={authHeaders}
+          ui={ui}
+          onUpdated={async (newPlaintextKey) => {
+            if (newPlaintextKey) {
+              setRevealedKey(newPlaintextKey);
+              setLastMintedKey(newPlaintextKey);
+            }
+            await loadConsoleData();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -672,6 +672,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
           <Link
             href="/models"
+            prefetch={false}
             className="transition-colors duration-150 hover:text-foreground"
           >
             Models
@@ -686,6 +687,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
 
         <Link
           href="/models"
+          prefetch={false}
           className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors duration-150 hover:text-foreground"
         >
           <ArrowLeft className="size-3.5" aria-hidden="true" />
@@ -767,6 +769,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
             </Link>
             <Link
               href={`/connect?model=${encodedModelId}`}
+              prefetch={false}
               className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-transparent px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >
               <Terminal className="size-3.5 text-muted-foreground" aria-hidden="true" />
@@ -774,6 +777,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
             </Link>
             <Link
               href="/verify"
+              prefetch={false}
               className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-transparent px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >
               <CheckCircle2 className="size-3.5 text-verified" aria-hidden="true" />
@@ -786,6 +790,12 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
       {/* Live Availability Panel (Client-fetched with UTC timestamp, Retry & error fallback) */}
       <ModelLiveAvailability
         modelId={model.id}
+        routes={model.routes.map(({ provider, upstreamModelId, priority, privacyPolicy }) => ({
+          provider,
+          upstreamModelId,
+          priority,
+          privacyPolicy,
+        }))}
         kind={resolved.kind}
         initialAvailability={snapshot.hasSnapshot ? liveAvailability : null}
       />
@@ -1138,6 +1148,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
           </div>
           <Link
             href="/models"
+            prefetch={false}
             className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
             <span>Browse full directory</span>

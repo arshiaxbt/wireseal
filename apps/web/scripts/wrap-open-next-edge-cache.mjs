@@ -7,8 +7,8 @@
  * 1. Zero-SSR (`0.05ms` CPU) canonical `HEAD` handler for all known valid public routes
  *    (built directly from `@wireseal/shared` so 100% synced with `sitemap.ts` — eliminates
  *    `503 exceededResources` and `500` during multi-hundred-URL link-checker bursts on cold PoPs).
- * 2. Hardened `caches.default` 5-minute edge cache + in-isolate request coalescing for
- *    anonymous public `GET` requests (never caches auth/locale/RSC/API requests).
+ * 2. Hardened `caches.default` versioned edge cache for anonymous public `GET` requests,
+ *    partitioned by format and locale (never caches auth/RSC/API requests).
  * 3. Adds `defer=""` to Next.js's legacy `<script src="..." noModule="">` tag in `<head>`
  *    so static parsers never flag it as a render-blocking script.
  * 4. Appends RFC 8288 Agent Discovery `Link` headers (preserving Next.js font preload `Link`
@@ -907,18 +907,6 @@ export default {
           : isMdTwinPath || prefersMarkdown(acceptHeader) || wantsBotMarkdown(safeRequest, url.pathname)
             ? "md"
             : "html";
-    const lang = extractValidatedLangCookie(safeRequest.headers.get("cookie") || "");
-    const cleanRequestUrl = stripTrackingParams(url);
-    const originFetchRequest =
-      cleanRequestUrl.toString() !== url.toString()
-        ? sanitizeInboundRequest(request, url, cleanRequestUrl.toString())
-        : safeRequest;
-    const keyUrl = new URL(cleanRequestUrl.toString());
-    keyUrl.searchParams.set("__ws_fmt", fmt);
-    if (lang !== "en") {
-      keyUrl.searchParams.set("__ws_lang", lang);
-    }
-    keyUrl.searchParams.set("__ws_v", CACHE_VERSION);
     // 2.5 Zero-SSR static asset HTML fast path for pre-rendered canonical public pages (~0.15ms CPU!)
     if (
       fmt === "html" &&
@@ -956,6 +944,16 @@ export default {
       }
     }
 
+    // Static HTML never uses a cache key. Normalize only for caches.default and
+    // defer rebuilding the origin request until a miss actually needs it.
+    const lang = extractValidatedLangCookie(safeRequest.headers.get("cookie") || "");
+    const cleanRequestUrl = url.search ? stripTrackingParams(url) : url;
+    const keyUrl = new URL(cleanRequestUrl.href);
+    keyUrl.searchParams.set("__ws_fmt", fmt);
+    if (lang !== "en") {
+      keyUrl.searchParams.set("__ws_lang", lang);
+    }
+    keyUrl.searchParams.set("__ws_v", CACHE_VERSION);
     const cacheKey = new Request(keyUrl.toString(), { method: "GET" });
     const cache = caches.default;
 
@@ -976,6 +974,10 @@ export default {
     }
 
     // Never share in-flight I/O Promises across requests (Cloudflare workerd forbids cross-request IoContext sharing)
+    const originFetchRequest =
+      cleanRequestUrl.href !== url.href
+        ? sanitizeInboundRequest(request, url, cleanRequestUrl.href)
+        : safeRequest;
     const resp = await innerWorker.fetch(originFetchRequest, env, ctx);
     const rawBuf = await resp.arrayBuffer();
     const headers = new Headers(resp.headers);

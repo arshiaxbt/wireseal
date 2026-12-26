@@ -4,15 +4,15 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { AlertTriangle, CheckCircle2, RefreshCw, XCircle } from 'lucide-react';
-import { getModelById, type UpstreamProviderId } from '@wireseal/shared/models';
-import { getMediaModelById } from '@wireseal/shared/media-models';
+import type { UpstreamProviderId } from '@wireseal/shared/models';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import {
   evaluateLlmModelAvailability,
   evaluateMediaModelAvailability,
   formatCheckedUtcTimestamp,
+  type EvaluableRoute,
   type LiveModelAvailability,
-} from '@/lib/live-availability';
+} from '@/lib/model-availability';
 import { cn } from '@/lib/utils';
 
 interface ApiModelsLivePayload {
@@ -23,6 +23,7 @@ interface ApiModelsLivePayload {
 
 export interface ModelLiveAvailabilityProps {
   readonly modelId: string;
+  readonly routes: readonly EvaluableRoute[];
   readonly kind: 'llm' | 'media';
   readonly initialAvailability?: LiveModelAvailability | null;
   readonly initialCheckedAt?: string | null;
@@ -46,6 +47,7 @@ function getStatusLabel(availability: LiveModelAvailability): string {
 
 export function ModelLiveAvailability({
   modelId,
+  routes,
   kind,
   initialAvailability = null,
   initialCheckedAt = null,
@@ -66,7 +68,8 @@ export function ModelLiveAvailability({
     const timeout = setTimeout(() => controller.abort(), 6_000);
 
     try {
-      const res = await fetch('/api/models?include_offline=true', {
+      // The filtered feed retains offline providers (also used for media models).
+      const res = await fetch(`/api/models?include_offline=true&q=${encodeURIComponent(modelId)}`, {
         method: 'GET',
         headers: { Accept: 'application/json' },
         cache: 'no-store',
@@ -83,35 +86,14 @@ export function ModelLiveAvailability({
       const payload = (await res.json()) as ApiModelsLivePayload;
       const offlineProviders = payload.offlineProviders ?? [];
 
+      const model = { id: modelId, routes };
       if (kind === 'llm') {
-        const llm = getModelById(modelId);
         const entry = payload.models?.find(
           (item) => item.model?.id === modelId || item.id === modelId || item.modelId === modelId,
         );
-        if (llm) {
-          setAvailability(
-            evaluateLlmModelAvailability(llm, {
-              entry: entry ?? null,
-              offlineProviders,
-            }),
-          );
-        } else if (entry?.model) {
-          setAvailability(
-            evaluateLlmModelAvailability(entry.model, {
-              entry,
-              offlineProviders,
-            }),
-          );
-        }
+        setAvailability(evaluateLlmModelAvailability(model, { entry, offlineProviders }));
       } else {
-        const media = getMediaModelById(modelId);
-        if (media) {
-          setAvailability(
-            evaluateMediaModelAvailability(media, {
-              offlineProviders,
-            }),
-          );
-        }
+        setAvailability(evaluateMediaModelAvailability(model, { offlineProviders }));
       }
 
       setCheckedAtLabel(formatCheckedUtcTimestamp(Date.now()));
@@ -123,7 +105,7 @@ export function ModelLiveAvailability({
       clearTimeout(timeout);
       setLoading(false);
     }
-  }, [kind, modelId]);
+  }, [kind, modelId, routes]);
 
   React.useEffect(() => {
     void checkLive();
@@ -203,7 +185,7 @@ export function ModelLiveAvailability({
           <p className="text-[11px] leading-relaxed text-secondary-foreground">
             {availability.prunedReason ??
               'All configured upstream routes for this model are currently offline or pruned.'}{' '}
-            <Link href="/models" className="font-medium text-foreground underline underline-offset-2">
+            <Link href="/models" prefetch={false} className="font-medium text-foreground underline underline-offset-2">
               Browse live alternatives
             </Link>
           </p>

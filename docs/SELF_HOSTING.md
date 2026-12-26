@@ -6,23 +6,35 @@ Self-host the Wireseal AI Gateway in **one command with Docker / Node / Bun**, o
 
 ## Option 1 — 1-Command Docker (Recommended for VPS / Local Teams)
 
-Runs the full OpenAI (`/v1/chat/completions`), Responses (`/v1/responses`), Anthropic (`/v1/messages`), Decisions (`/v1/decisions`), Multimodal, Observatory (`/v1/observatory`), JWKS, and Streamable HTTP MCP (`/mcp`) gateway in a minimal non-root Node 22 Alpine container (`~1.3 MB` standalone bundle, zero `node_modules` at runtime):
+The Node 22 Alpine image runs as the non-root `node` user. Choose one of the following options. Keep the generated gateway key in a secret manager and reuse it across restarts.
 
 ```bash
-# Fastest: run the prebuilt multi-arch image from GHCR (amd64 + arm64)
-docker run -d --name wireseal -p 8787:8787 ghcr.io/arshiaxbt/wireseal:latest
+export WIRESEAL_SELFHOST_API_KEY="$(openssl rand -hex 32)"
 
-# Or build and run locally with Docker Compose
+# Option A — prebuilt GHCR image (amd64 or arm64)
+docker run -d --name wireseal -p 127.0.0.1:8787:8787 \
+  -e WIRESEAL_SELFHOST_API_KEY ghcr.io/arshiaxbt/wireseal:latest
+
+# Option B — build from a checkout with the same exported key
 git clone https://github.com/arshiaxbt/wireseal.git
 cd wireseal
-docker compose up -d
+docker compose up -d --build
 
-# Verify immediately
-curl http://localhost:8787/health
-curl http://localhost:8787/.well-known/wireseal-jwks.json
+# Once the server starts
+curl -fsS http://127.0.0.1:8787/health
+curl -fsS http://127.0.0.1:8787/ready
+curl -fsS -H "x-api-key: $WIRESEAL_SELFHOST_API_KEY" http://127.0.0.1:8787/v1/jwks
 ```
 
-With no database configured, the gateway immediately works in **stateless BYOK mode** (`X-Provider-Key` header) with ephemeral Ed25519 receipt signing.
+### Access and networking
+
+- Set `WIRESEAL_SELFHOST_API_KEY` for a single-user gateway without KV or Postgres. A nonempty value must contain at least 16 characters after trimming. Send it as `Authorization: Bearer <key>` or `x-api-key: <key>` on every `/v1/*` request and on `/api/models`. This includes the model list and receipts. Other routes, including `/.well-known/wireseal-jwks.json` and both probes, are outside this gate.
+- If the key is empty or unset, normal gateway auth applies. Public discovery routes remain public and inference still requires authentication. For stateless BYOK inference, also send your own upstream credential in `X-Provider-Key`.
+- Compose publishes on `127.0.0.1:8787` by default. Change the host port with `WIRESEAL_PORT`. Set `WIRESEAL_BIND_ADDRESS` only if you intend to publish on another interface. Use a TLS reverse proxy for remote access.
+- The image binds `HOST=::` for IPv6 and IPv4. On Railway, keep this bind for Private Networking. Match the service domain target port to the injected `PORT` (normally **8080**). Local Docker defaults to **8787**. When overriding `PORT` with `docker run`, update the container side of `-p` too.
+- Use `/health` for liveness and `/ready` for readiness. Readiness returns 503 when the signer is unavailable or shutdown is underway. It makes no upstream requests. On SIGTERM or SIGINT the Node server stops listening and allows up to eight seconds for active requests and background work to finish.
+
+By default, the gateway signs with an ephemeral Ed25519 key and stores receipts in memory. Restarting loses both.
 
 ### Pinning a Persistent Ed25519 Signing Key + Postgres Vault
 
@@ -36,7 +48,7 @@ node -e 'const { generateKeyPairSync } = require("node:crypto"); const { private
 openssl rand -base64 32
 ```
 
-Set `ENVIRONMENT=production`, `WIRESEAL_ED25519_PRIVATE_KEY`, `WIRESEAL_BYOK_MASTER_KEY`, and `DATABASE_URL` (Neon Postgres or local Postgres via `docker compose --profile postgres up -d`), then push the Drizzle schema:
+Set `WIRESEAL_ED25519_PRIVATE_KEY` to keep the signing identity across restarts. Standalone defaults to `ENVIRONMENT=production`. For a Postgres vault, set `WIRESEAL_BYOK_MASTER_KEY` and a Neon `DATABASE_URL`, then push the Drizzle schema. The gateway uses Neon HTTP for `DATABASE_URL`. The optional Compose `postgres` profile provides a local database for development, without wiring it to the gateway. Set `POSTGRES_PASSWORD` before initializing that profile.
 
 ```bash
 pnpm --filter @wireseal/db db:push
@@ -49,11 +61,12 @@ pnpm install --frozen-lockfile
 pnpm --filter @wireseal/shared build && pnpm --filter @wireseal/db build
 pnpm --filter @wireseal/gateway run build:standalone
 
-# Run with Node 22+
-PORT=8787 node apps/gateway/dist-standalone/server.mjs
+# Native defaults are HOST=0.0.0.0 and PORT=8787. Bind locally for development.
+export WIRESEAL_SELFHOST_API_KEY="$(openssl rand -hex 32)"
+HOST=127.0.0.1 PORT=8787 node apps/gateway/dist-standalone/server.mjs
 
 # Or run with Bun (uses native Bun.serve automatically)
-PORT=8787 bun run apps/gateway/dist-standalone/server.mjs
+HOST=127.0.0.1 PORT=8787 bun run apps/gateway/dist-standalone/server.mjs
 ```
 
 ---

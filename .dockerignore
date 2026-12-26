@@ -9,9 +9,11 @@ node_modules
 **/dist-standalone
 **/coverage
 **/test-results
-.env
-.env.*
-!.env.example
+**/.env
+**/.env.*
+**/.dev.vars
+**/.dev.vars.*
+**/.wrangler
 **/wrangler.*.local.jsonc
 **/*.local
 **/*.bundle

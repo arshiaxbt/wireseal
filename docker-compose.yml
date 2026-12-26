@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # 1-Command Self-Hosted Wireseal AI Gateway:
 #   docker compose up -d
-# Optional local Postgres (if not using Neon Serverless Postgres):
+# Optional local Postgres for development (set POSTGRES_PASSWORD first):
 #   docker compose --profile postgres up -d
 
 services:
@@ -12,10 +12,13 @@ services:
     image: wireseal-gateway:local
     container_name: wireseal-gateway
     restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     ports:
-      - "${WIRESEAL_PORT:-8787}:8787"
+      - "${WIRESEAL_BIND_ADDRESS:-127.0.0.1}:${WIRESEAL_PORT:-8787}:8787"
     environment:
-      HOST: 0.0.0.0
+      HOST: "::"
       PORT: 8787
       # Omit WIRESEAL_ED25519_PRIVATE_KEY for instant ephemeral Ed25519 signing,
       # or pass a base64 PKCS8 Ed25519 private key + ENVIRONMENT=production to pin receipts across restarts.
@@ -28,12 +31,6 @@ services:
       WIRESEAL_SELFHOST_API_KEY: "${WIRESEAL_SELFHOST_API_KEY:-}"
       DATABASE_URL: "${DATABASE_URL:-}"
       WEB_APP_URL: "${WEB_APP_URL:-http://localhost:3000}"
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 5s
 
   postgres:
     image: postgres:16-alpine
@@ -43,9 +40,9 @@ services:
     environment:
       POSTGRES_DB: wireseal
       POSTGRES_USER: wireseal
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-wireseal_local_dev}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - wireseal_pg_data:/var/lib/postgresql/data
     healthcheck:

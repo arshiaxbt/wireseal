@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { once } from 'node:events';
 import http from 'node:http';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import type { GatewayBindings } from './env.js';
 import { createGatewayApp } from './index.js';
+import { getSigningKeyMaterial } from './lib/signing.js';
 
+const SHUTDOWN_TIMEOUT_MS = 8_000;
 const MAX_REQUEST_BODY_BYTES = 12 * 1024 * 1024;
 
 export function buildStandaloneBindings(env: NodeJS.ProcessEnv): GatewayBindings {
-  const hasSigningKey = Boolean(env.WIRESEAL_ED25519_PRIVATE_KEY?.trim());
+  const selfHostKey = env.WIRESEAL_SELFHOST_API_KEY?.trim();
+  const signingKey = env.WIRESEAL_ED25519_PRIVATE_KEY?.trim();
   const rawEnvironment = env.ENVIRONMENT?.trim();
   // Default standalone posture strictly to 'production' (never 'dev'), using the dedicated
   // ALLOW_EPHEMERAL_SIGNING_KEY flag when self-hosting without a pre-generated Ed25519 keypair.
   const effectiveEnvironment = rawEnvironment || 'production';
   const allowEphemeral =
-    env.ALLOW_EPHEMERAL_SIGNING_KEY?.trim() || (hasSigningKey ? undefined : 'true');
+    env.ALLOW_EPHEMERAL_SIGNING_KEY?.trim() || (signingKey ? undefined : 'true');
 
   return {
     ENVIRONMENT: effectiveEnvironment,
@@ -25,9 +29,7 @@ export function buildStandaloneBindings(env: NodeJS.ProcessEnv): GatewayBindings
       : {}),
     WIRESEAL_ORIGIN: env.WIRESEAL_ORIGIN?.trim() || 'localhost/transparency/v1',
     ...(env.WEB_APP_URL ? { WEB_APP_URL: env.WEB_APP_URL } : {}),
-    ...(env.WIRESEAL_ED25519_PRIVATE_KEY
-      ? { WIRESEAL_ED25519_PRIVATE_KEY: env.WIRESEAL_ED25519_PRIVATE_KEY }
-      : {}),
+    ...(signingKey ? { WIRESEAL_ED25519_PRIVATE_KEY: signingKey } : {}),
     WIRESEAL_ED25519_KEY_ID: env.WIRESEAL_ED25519_KEY_ID?.trim() || 'wireseal-selfhost-v1',
     ...(env.WIRESEAL_ED25519_ADDITIONAL_PUBLIC_JWKS
       ? { WIRESEAL_ED25519_ADDITIONAL_PUBLIC_JWKS: env.WIRESEAL_ED25519_ADDITIONAL_PUBLIC_JWKS }
@@ -35,9 +37,7 @@ export function buildStandaloneBindings(env: NodeJS.ProcessEnv): GatewayBindings
     ...(env.WIRESEAL_BYOK_MASTER_KEY
       ? { WIRESEAL_BYOK_MASTER_KEY: env.WIRESEAL_BYOK_MASTER_KEY }
       : {}),
-    ...(env.WIRESEAL_SELFHOST_API_KEY
-      ? { WIRESEAL_SELFHOST_API_KEY: env.WIRESEAL_SELFHOST_API_KEY }
-      : {}),
+    ...(selfHostKey ? { WIRESEAL_SELFHOST_API_KEY: selfHostKey } : {}),
     ...(env.WIRESEAL_INTERNAL_SECRET
       ? { WIRESEAL_INTERNAL_SECRET: env.WIRESEAL_INTERNAL_SECRET }
       : {}),
@@ -59,17 +59,17 @@ export function buildStandaloneBindings(env: NodeJS.ProcessEnv): GatewayBindings
 }
 
 function createStandaloneExecutionContext() {
-  const pending: Promise<unknown>[] = [];
+  const pending = new Set<Promise<unknown>>();
   return {
     waitUntil(promise: Promise<unknown>) {
       const tracked = Promise.resolve(promise).catch((err) => {
         console.error('[wireseal-standalone] background task error:', err);
       });
-      pending.push(tracked);
-      void tracked.finally(() => {
-        const idx = pending.indexOf(tracked);
-        if (idx >= 0) pending.splice(idx, 1);
-      });
+      pending.add(tracked);
+      void tracked.finally(() => pending.delete(tracked));
+    },
+    async drain() {
+      while (pending.size) await Promise.all(pending);
     },
     passThroughOnException() {
       // No-op outside Cloudflare Workers
@@ -77,6 +77,8 @@ function createStandaloneExecutionContext() {
     props: {},
   };
 }
+
+class PayloadTooLargeError extends Error {}
 
 async function readNodeRequestBody(req: http.IncomingMessage): Promise<Uint8Array | undefined> {
   const method = (req.method ?? 'GET').toUpperCase();
@@ -88,7 +90,7 @@ async function readNodeRequestBody(req: http.IncomingMessage): Promise<Uint8Arra
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     totalBytes += buf.byteLength;
     if (totalBytes > MAX_REQUEST_BODY_BYTES) {
-      throw new Error('Request payload exceeds maximum 12 MiB standalone limit.');
+      throw new PayloadTooLargeError('Request payload exceeds maximum 12 MiB standalone limit.');
     }
     chunks.push(buf);
   }
@@ -114,47 +116,79 @@ export function startStandaloneServer(options?: {
   readonly env?: NodeJS.ProcessEnv;
 }) {
   const procEnv = options?.env ?? process.env;
-  const port = Number(options?.port ?? procEnv.PORT ?? 8787);
-  const host = options?.host ?? procEnv.HOST ?? '0.0.0.0';
+  const rawPort = procEnv.PORT?.trim() || '8787';
+  const port = options?.port ?? Number(rawPort);
+  // Only programmatic callers can request an ephemeral port.
+  const invalidEnvPort = options?.port === undefined && (!/^\d+$/.test(rawPort) || port === 0);
+  if (invalidEnvPort || !Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error('PORT must be an integer between 1 and 65535.');
+  }
+  const host = (options?.host ?? procEnv.HOST)?.trim() || '0.0.0.0';
+  const displayHost = host.includes(':') ? `[${host}]` : host;
   const bindings = buildStandaloneBindings(procEnv);
+  if (procEnv.WIRESEAL_SELFHOST_API_KEY && (bindings.WIRESEAL_SELFHOST_API_KEY?.length ?? 0) < 16) {
+    throw new Error('WIRESEAL_SELFHOST_API_KEY must be at least 16 characters.');
+  }
   const app = createGatewayApp();
   const execCtx = createStandaloneExecutionContext();
+  let closing: Promise<void> | undefined;
+
+  app.get('/ready', async (c) => {
+    const signingReady = await getSigningKeyMaterial(bindings).then(
+      () => true,
+      () => false,
+    );
+    const ok = signingReady && !closing;
+    return c.json({ ok }, ok ? 200 : 503, { 'Cache-Control': 'no-store' });
+  });
+
+  function logListening(runtime: string, boundPort: number) {
+    console.log(
+      `[wireseal-gateway] listening on http://${displayHost}:${boundPort} (runtime=${runtime}, env=${bindings.ENVIRONMENT}, receipts=${bindings.RECEIPT_STORE_DRIVER})`,
+    );
+    if (!bindings.WIRESEAL_ED25519_PRIVATE_KEY && bindings.ALLOW_EPHEMERAL_SIGNING_KEY === 'true') {
+      console.log(
+        '[wireseal-gateway] using ephemeral Ed25519 signing key; set WIRESEAL_ED25519_PRIVATE_KEY to pin a persistent keypair.',
+      );
+    }
+    return boundPort;
+  }
 
   const handleFetch = async (request: Request): Promise<Response> => {
     return app.fetch(request, bindings, execCtx as unknown as ExecutionContext);
   };
 
   // Native Bun runtime fast path (Bun.serve)
-  const bunRuntime = (globalThis as { Bun?: { serve?: (cfg: unknown) => { stop?: () => void } } }).Bun;
+  const bunRuntime = (globalThis as {
+    Bun?: { serve?: (cfg: unknown) => { port: number; stop: () => Promise<void> } };
+  }).Bun;
   if (bunRuntime && typeof bunRuntime.serve === 'function') {
     const server = bunRuntime.serve({
       hostname: host,
       port,
       fetch: handleFetch,
     });
-    console.log(
-      `[wireseal-gateway] listening on http://${host}:${port} (runtime=bun, env=${bindings.ENVIRONMENT}, receipts=${bindings.RECEIPT_STORE_DRIVER})`,
-    );
-    if (!bindings.WIRESEAL_ED25519_PRIVATE_KEY) {
-      console.log(
-        '[wireseal-gateway] using ephemeral Ed25519 signing key; set WIRESEAL_ED25519_PRIVATE_KEY to pin a persistent keypair.',
-      );
-    }
     return {
-      close: () => Promise.resolve(server.stop?.()),
+      ready: Promise.resolve(logListening('bun', server.port)),
+      close: () => (closing ??= Promise.resolve(server.stop()).then(execCtx.drain)),
     };
   }
 
   // Standard Node.js 20+ HTTP server with streaming SSE support
   const server = http.createServer(async (req, res) => {
     try {
-      const fallbackHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
+      const fallbackHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : displayHost;
       const originHost = req.headers.host || `${fallbackHost}:${port}`;
       const proto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
       const url = `${proto}://${originHost}${req.url ?? '/'}`;
+      const controller = new AbortController();
+      res.once('close', () => {
+        if (!res.writableFinished) controller.abort();
+      });
       const body = await readNodeRequestBody(req);
       const webReq = new Request(url, {
         method: req.method ?? 'GET',
+        signal: controller.signal,
         headers: toWebHeaders(req.headers),
         ...(body !== undefined ? { body: Buffer.from(body) } : {}),
       });
@@ -174,17 +208,20 @@ export function startStandaloneServer(options?: {
       nodeStream.on('error', () => {
         if (!res.writableEnded) res.end();
       });
-      nodeStream.pipe(res);
+      if (res.destroyed) nodeStream.destroy();
+      else {
+        res.once('close', () => nodeStream.destroy());
+        nodeStream.pipe(res);
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Internal server error';
-      const status = msg.includes('12 MiB') ? 413 : 500;
+      const status = err instanceof PayloadTooLargeError ? 413 : 500;
       if (!res.headersSent) {
         res.statusCode = status;
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.end(
           JSON.stringify({
             error: {
-              message: msg,
+              message: err instanceof PayloadTooLargeError ? err.message : 'Internal server error',
               type: status === 413 ? 'invalid_request_error' : 'server_error',
               code: status === 413 ? 'payload_too_large' : 'standalone_error',
             },
@@ -196,33 +233,58 @@ export function startStandaloneServer(options?: {
     }
   });
 
-  server.listen(port, host, () => {
-    console.log(
-      `[wireseal-gateway] listening on http://${host}:${port} (runtime=node, env=${bindings.ENVIRONMENT}, receipts=${bindings.RECEIPT_STORE_DRIVER})`,
-    );
-    if (!bindings.WIRESEAL_ED25519_PRIVATE_KEY) {
-      console.log(
-        '[wireseal-gateway] using ephemeral Ed25519 signing key; set WIRESEAL_ED25519_PRIVATE_KEY to pin a persistent keypair.',
-      );
-    }
+  server.listen({ port, host, ipv6Only: false });
+  const ready = once(server, 'listening').then(() => {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('No TCP listener');
+    return logListening('node', address.port);
   });
 
-  const shutdown = () => {
-    server.close(() => {
-      process.exit(0);
+  async function drain() {
+    // close() may be called before DNS resolution or after a failed bind.
+    try {
+      await ready;
+    } catch {
+      return;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const stopped = new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
     });
-  };
-  process.once('SIGTERM', shutdown);
-  process.once('SIGINT', shutdown);
+    try {
+      await Promise.race([
+        stopped.then(execCtx.drain),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            server.closeAllConnections();
+            reject(new Error('Standalone shutdown timed out.'));
+          }, SHUTDOWN_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
-  return {
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      }),
-  };
+  return { ready, close: () => (closing ??= drain()) };
 }
 
+// Only the CLI owns process signals. Embedded servers are closed by their caller.
 if (process.env.WIRESEAL_STANDALONE_AUTOSTART !== 'false' && !process.env.VITEST) {
-  startStandaloneServer();
+  const server = startStandaloneServer();
+  server.ready.catch((err: NodeJS.ErrnoException) => {
+    console.error('[wireseal-gateway] listen failed:', err.code);
+    process.exitCode = 1;
+  });
+  const shutdown = () => {
+    void server.close().then(
+      () => process.exit(0),
+      () => {
+        console.error('[wireseal-gateway] shutdown failed or timed out.');
+        process.exit(1);
+      },
+    );
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }

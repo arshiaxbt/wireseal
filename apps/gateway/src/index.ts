@@ -13,6 +13,7 @@ import {
   type UserCombosResolver,
   type UserCredentialsListResolver,
 } from './env.js';
+import { hasAuthHeader, verifySelfHostApiKey } from './lib/auth.js';
 import { DEFAULT_WEB_ORIGIN, getRequestOrigin } from './lib/origin.js';
 import { QuotaCoordinatorDO } from './lib/quota-do.js';
 import { chatCompletionsRoute } from './routes/chat-completions.js';
@@ -240,6 +241,30 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
       maxAge: 86400,
     }),
   );
+
+  // Apply the single-user key before sandbox rewrites and normally public routes.
+  app.use('*', async (c, next) => {
+    const path = c.req.path;
+    const protectedPath = path.startsWith('/v1/') || path === '/v1' || path === '/api/models';
+    if (!c.env?.WIRESEAL_SELFHOST_API_KEY || !protectedPath) return next();
+    if (!(await verifySelfHostApiKey(c))) {
+      return c.json(
+        {
+          ...(path.startsWith('/v1/messages') ? { type: 'error' } : {}),
+          error: {
+            type: 'authentication_error',
+            code: hasAuthHeader(c.req.raw.headers) ? 'invalid_api_key' : 'missing_api_key',
+            message: 'Provide the self-host API key via Authorization: Bearer or x-api-key.',
+          },
+        },
+        401,
+        { 'Cache-Control': 'no-store' },
+      );
+    }
+    await next();
+    // Public catalog and JWKS responses otherwise allow shared caching.
+    c.header('Cache-Control', 'private, no-store');
+  });
 
   app.use('*', async (c, next) => {
     c.set('runtime', runtimeDeps);

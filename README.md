@@ -173,12 +173,19 @@ Run automated Pull Request reviews with `:redact` secret scrubbing, optional fai
 
 ### 1-Click Self-Hosting (Docker · GHCR · Node · Bun · Cloudflare Free)
 
-Run the prebuilt multi-arch container image or build locally with Compose (`~1.3 MB` bundle, zero `node_modules` at runtime), or deploy directly to Cloudflare Workers Free (`$0/mo`):
+Run the non-root gateway on loopback. Generate a key once and keep it in your secret manager for subsequent starts.
 
 ```bash
-docker run -d -p 8787:8787 ghcr.io/arshiaxbt/wireseal:latest
-# or build locally: docker compose up -d
+export WIRESEAL_SELFHOST_API_KEY="$(openssl rand -hex 32)"
+docker run -d --name wireseal -p 127.0.0.1:8787:8787 \
+  -e WIRESEAL_SELFHOST_API_KEY ghcr.io/arshiaxbt/wireseal:latest
+# From a checkout, use docker compose up -d --build instead of docker run.
+
+curl -fsS http://127.0.0.1:8787/ready
+curl -fsS -H "Authorization: Bearer $WIRESEAL_SELFHOST_API_KEY" http://127.0.0.1:8787/v1/jwks
 ```
+
+With a key configured, send it as a Bearer token or `x-api-key` on `/v1/*`. A stateless upstream `X-Provider-Key` is separate. Use `/health` for liveness and `/ready` for signing readiness. On Railway, keep `HOST=::` for Private Networking and target the injected `PORT` (normally **8080**, local Docker **8787**).
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/arshiaxbt/wireseal/tree/main/apps/gateway) · [Full Docker, Bun & 3-Worker Cloudflare Guide](docs/SELF_HOSTING.md)
 

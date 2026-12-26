@@ -290,7 +290,7 @@ export function hasAuthHeader(headers: Headers): boolean {
   );
 }
 
-function extractRawCredentials(headers: Headers): {
+function extractRawCredentials(headers: Headers, allowPlayground = true): {
   readonly apiKey: string | null;
   readonly playgroundToken: string | null;
 } {
@@ -302,10 +302,10 @@ function extractRawCredentials(headers: Headers): {
     headers.get('cf-turnstile-response')?.trim() ||
     null;
 
-  if (bearer && bearer.startsWith('wsl_play_')) {
+  if (allowPlayground && bearer?.startsWith('wsl_play_')) {
     return { apiKey: null, playgroundToken: bearer.slice('wsl_play_'.length) };
   }
-  if (xApiKey && xApiKey.startsWith('wsl_play_')) {
+  if (allowPlayground && xApiKey?.startsWith('wsl_play_')) {
     return { apiKey: null, playgroundToken: xApiKey.slice('wsl_play_'.length) };
   }
 
@@ -823,6 +823,25 @@ export async function verifyInternalSecretHeader(
   return { present: true, configured: true, valid };
 }
 
+/** Share the constant-time check between the /v1 gate and route authentication. */
+export async function verifySelfHostApiKey(c: Context<AppEnv>): Promise<boolean> {
+  const expected = c.env.WIRESEAL_SELFHOST_API_KEY?.trim();
+  if (!expected || expected.length < 16) return false;
+  if (c.get('selfHostAuthenticated') === true) return true;
+  // A configured static key can itself start with the playground prefix.
+  const { apiKey } = extractRawCredentials(c.req.raw.headers, false);
+  if (!apiKey) return false;
+  const [providedDigest, expectedDigest] = await Promise.all([
+    crypto.subtle.digest('SHA-256', utf8ToBytes(apiKey)),
+    crypto.subtle.digest('SHA-256', utf8ToBytes(expected)),
+  ]);
+  if (!constantTimeEqual(new Uint8Array(providedDigest), new Uint8Array(expectedDigest))) {
+    return false;
+  }
+  c.set('selfHostAuthenticated', true);
+  return true;
+}
+
 /**
  * Zero-Postgres hot-path authentication middleware helper:
  * 1. Accepts `Authorization: Bearer wsl_live_...` AND `x-api-key` (Anthropic SDK standard).
@@ -848,37 +867,27 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
     ? (await verifyInternalSecretHeader(headers, env)).valid
     : false;
 
-  if (apiKey) {
-    // Optional self-hosted static API key (e.g. Docker / Railway 1-click deploys without Cloudflare KV/Postgres).
-    // Strictly inactive unless explicitly configured with >= 16 characters (never set on hosted api.wireseal.dev).
-    const selfHostApiKey = env.WIRESEAL_SELFHOST_API_KEY?.trim();
-    if (selfHostApiKey && selfHostApiKey.length >= 16) {
-      const [providedDigest, expectedDigest] = await Promise.all([
-        crypto.subtle.digest('SHA-256', utf8ToBytes(apiKey)),
-        crypto.subtle.digest('SHA-256', utf8ToBytes(selfHostApiKey)),
-      ]);
-      if (constantTimeEqual(new Uint8Array(providedDigest), new Uint8Array(expectedDigest))) {
-        const parsedRpm = Number.parseInt(env.USER_DEFAULT_RPM ?? '120', 10);
-        const effectiveRpm = Number.isFinite(parsedRpm) && parsedRpm > 0 ? parsedRpm : 120;
-        if (typeof c.set === 'function') {
-          c.set('rateLimitRpm', effectiveRpm);
-        }
-        return {
-          ok: true,
-          principal: {
-            userId: 'selfhost',
-            apiKeyId: 'selfhost-env',
-            isPlayground: false,
-            isLiveProof,
-            zdrOnly: headerZdrOnly,
-            rateLimitRpm: effectiveRpm,
-            ...(statelessProviderKey ? { statelessProviderKey, statelessProviderAuth } : {}),
-            ...(preferredProvider ? { preferredProvider } : {}),
-          },
-        };
-      }
+  if (env.WIRESEAL_SELFHOST_API_KEY && (await verifySelfHostApiKey(c))) {
+    const parsedRpm = Number.parseInt(env.USER_DEFAULT_RPM ?? '120', 10);
+    const effectiveRpm = Number.isFinite(parsedRpm) && parsedRpm > 0 ? parsedRpm : 120;
+    if (typeof c.set === 'function') {
+      c.set('rateLimitRpm', effectiveRpm);
     }
-
+    return {
+      ok: true,
+      principal: {
+        userId: 'selfhost',
+        apiKeyId: 'selfhost-env',
+        isPlayground: false,
+        isLiveProof,
+        zdrOnly: headerZdrOnly,
+        rateLimitRpm: effectiveRpm,
+        ...(statelessProviderKey ? { statelessProviderKey, statelessProviderAuth } : {}),
+        ...(preferredProvider ? { preferredProvider } : {}),
+      },
+    };
+  }
+  if (apiKey) {
     const keyHash = await sha256Hex(apiKey);
     const kvKey = `${KV_API_KEY_PREFIX}${keyHash}`;
 

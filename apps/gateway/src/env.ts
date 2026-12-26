@@ -223,6 +223,7 @@ export interface GatewayRuntimeDeps {
 export interface AppVariables {
   readonly runtime: GatewayRuntimeDeps;
   rateLimitRpm?: number;
+  selfHostAuthenticated?: boolean;
 }
 
 export type AppEnv = {

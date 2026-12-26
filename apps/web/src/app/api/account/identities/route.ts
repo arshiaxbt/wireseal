@@ -12,6 +12,8 @@ export interface AccountIdentitiesPayload {
   readonly isSyntheticEmail: boolean;
   readonly emailVerified: boolean;
   readonly githubLinked: boolean;
+  readonly googleLinked: boolean;
+  readonly twitterLinked: boolean;
   readonly oauthProviders: string[];
 }
 
@@ -72,6 +74,8 @@ export async function GET(request: Request) {
         isSyntheticEmail: false,
         emailVerified: true,
         githubLinked: false,
+        googleLinked: false,
+        twitterLinked: false,
         oauthProviders: [],
       };
       return withPrivateCacheHeaders(NextResponse.json(demoPayload, { status: 200 }));
@@ -107,10 +111,16 @@ export async function GET(request: Request) {
     const email = userRow?.email ?? null;
     const providerIds = accountRows.map((row) => row.providerId);
     const githubLinked = providerIds.includes('github');
+    const googleLinked = providerIds.includes('google');
+    const twitterLinked = providerIds.includes('twitter');
     const oauthProviders = Array.from(
       new Set(
         providerIds.filter(
-          (providerId) => providerId !== 'github' && providerId !== 'credential',
+          (providerId) =>
+            providerId !== 'github' &&
+            providerId !== 'google' &&
+            providerId !== 'twitter' &&
+            providerId !== 'credential',
         ),
       ),
     );
@@ -121,6 +131,8 @@ export async function GET(request: Request) {
       isSyntheticEmail: isSyntheticOAuthEmail(email),
       emailVerified: Boolean(userRow?.emailVerified),
       githubLinked,
+      googleLinked,
+      twitterLinked,
       oauthProviders,
     };
 

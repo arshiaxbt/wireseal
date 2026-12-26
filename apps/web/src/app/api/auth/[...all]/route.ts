@@ -84,7 +84,7 @@ async function handleAuthRequest(request: Request): Promise<Response> {
       // Fast-reject known disposable/burner email domains BEFORE external Turnstile subrequest
       if (emailFromBody && isDisposableEmailDomain(emailFromBody)) {
         const msg =
-          'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub.';
+          'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub, Google, or X.';
         return withPrivateCacheHeaders(
           NextResponse.json(
             { code: 'disposable_email_blocked', error: msg, message: msg },
@@ -113,7 +113,9 @@ async function handleAuthRequest(request: Request): Promise<Response> {
           databaseUrl,
         });
         if (!guard.ok) {
-          const msg = guard.error ?? 'Unable to send sign-in link right now. Please sign in with GitHub.';
+          const msg =
+            guard.error ??
+            'Unable to send sign-in link right now. Please sign in with GitHub, Google, or X.';
           return withPrivateCacheHeaders(
             NextResponse.json(
               { code: guard.code ?? 'magic_link_blocked', error: msg, message: msg },

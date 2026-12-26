@@ -179,6 +179,8 @@ export interface Messages {
     readonly orSignInEmailGithub: string;
     readonly emailMagicLink: string;
     readonly continueWithGithub: string;
+    readonly continueWithGoogle: string;
+    readonly continueWithTwitter: string;
     readonly hudFreePool: string;
     readonly hudTodayUtc: string;
     readonly hudDodged429: string;

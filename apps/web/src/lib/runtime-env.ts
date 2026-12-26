@@ -89,6 +89,12 @@ export interface WiresealCloudflareEnv {
   readonly RECEIPTS_D1?: D1DatabaseLike;
   readonly VERIFIER?: VerifierServiceBinding;
   readonly GATEWAY?: GatewayServiceBinding;
+  readonly GITHUB_CLIENT_ID?: string;
+  readonly GITHUB_CLIENT_SECRET?: string;
+  readonly GOOGLE_CLIENT_ID?: string;
+  readonly GOOGLE_CLIENT_SECRET?: string;
+  readonly TWITTER_CLIENT_ID?: string;
+  readonly TWITTER_CLIENT_SECRET?: string;
   readonly [key: string]: unknown;
 }
 

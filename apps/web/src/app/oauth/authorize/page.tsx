@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { getAuth, isLocalLoopbackHostname, resolveBaseUrl } from '@/lib/auth';
+import {
+  getAuth,
+  getSocialAuthAvailability,
+  isLocalLoopbackHostname,
+  resolveBaseUrl,
+} from '@/lib/auth';
 import {
   isLocalDemoAllowed,
   listUserCredentials,
-  readRuntimeEnvVar,
   resolveCredentialActor,
 } from '@/lib/credentials-store';
 import {
@@ -76,16 +80,17 @@ export default async function McpOAuthAuthorizePage({
 }: {
   readonly searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const [resolvedParams, reqHeaders, githubClientId, githubClientSecret] = await Promise.all([
+  const [resolvedParams, reqHeaders, socialAuth] = await Promise.all([
     searchParams,
     headers(),
-    readRuntimeEnvVar('GITHUB_CLIENT_ID'),
-    readRuntimeEnvVar('GITHUB_CLIENT_SECRET'),
+    getSocialAuthAvailability(),
   ]);
 
   const requestUrl = await buildCanonicalAuthorizeUrl(reqHeaders, '/oauth/authorize', resolvedParams);
   const currentAuthorizePath = `${requestUrl.pathname}${requestUrl.search}`;
-  const isGithubOAuthConfigured = Boolean(githubClientId && githubClientSecret);
+  const isGithubOAuthConfigured = socialAuth.github;
+  const isGoogleOAuthConfigured = socialAuth.google;
+  const isTwitterOAuthConfigured = socialAuth.twitter;
 
   const [{ mcpResource }, localDemoAllowed] = await Promise.all([
     resolveMcpOAuthOrigins(requestUrl),
@@ -121,6 +126,8 @@ export default async function McpOAuthAuthorizePage({
         initialIsDemo={false}
         connectedProviderCount={0}
         isGithubOAuthConfigured={isGithubOAuthConfigured}
+        isGoogleOAuthConfigured={isGoogleOAuthConfigured}
+        isTwitterOAuthConfigured={isTwitterOAuthConfigured}
         localDemoAllowed={localDemoAllowed}
       />
     );
@@ -188,6 +195,8 @@ export default async function McpOAuthAuthorizePage({
       initialIsDemo={Boolean(actor?.isDemo)}
       connectedProviderCount={connectedProviderCount}
       isGithubOAuthConfigured={isGithubOAuthConfigured}
+      isGoogleOAuthConfigured={isGoogleOAuthConfigured}
+      isTwitterOAuthConfigured={isTwitterOAuthConfigured}
       localDemoAllowed={localDemoAllowed}
     />
   );

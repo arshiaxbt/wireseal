@@ -26,6 +26,7 @@ import { cn } from '@/lib/utils';
 import { BrandIcon } from './brand-icon';
 import { ClientIcon, type ClientIconKey } from './client-icons';
 import { OpticalSilkCanvas } from './optical-silk-canvas';
+import { GoogleAuthIcon, XAuthIcon } from './social-auth-icons';
 import { WiresealLogo } from './wireseal-logo';
 
 export interface McpConsentValidatedPayload {
@@ -65,6 +66,8 @@ export interface McpOAuthConsentProps {
   readonly initialIsDemo: boolean;
   readonly connectedProviderCount: number;
   readonly isGithubOAuthConfigured: boolean;
+  readonly isGoogleOAuthConfigured?: boolean;
+  readonly isTwitterOAuthConfigured?: boolean;
   readonly localDemoAllowed: boolean;
 }
 
@@ -76,11 +79,17 @@ interface ConsentCopy {
   readonly signInTitle: string;
   readonly signInSubtitle: (client: string) => string;
   readonly continueWithGithub: string;
+  readonly continueWithGoogle: string;
+  readonly continueWithTwitter: string;
   readonly continueWithOpenRouter: string;
   readonly orManageKeys: string;
   readonly localPreviewBtn: string;
   readonly githubUnavailable: string;
   readonly githubFailed: string;
+  readonly googleUnavailable: string;
+  readonly googleFailed: string;
+  readonly twitterUnavailable: string;
+  readonly twitterFailed: string;
   readonly authorizeHeading: (client: string) => string;
   readonly authorizeSubline: string;
   readonly verifiedViaCimd: string;
@@ -120,12 +129,20 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
     signInSubtitle: (client) =>
       `Sign in to review and authorize ${client} to connect to your Wireseal MCP server.`,
     continueWithGithub: 'Continue with GitHub',
+    continueWithGoogle: 'Continue with Google',
+    continueWithTwitter: 'Continue with X',
     continueWithOpenRouter: 'Continue with OpenRouter',
     orManageKeys: 'Open API Keys & Vault (/keys)',
     localPreviewBtn: 'Continue in Local Preview',
     githubUnavailable:
       'GitHub OAuth is not configured on this instance. Use OpenRouter or /keys.',
     githubFailed: 'GitHub sign-in could not be started. Please retry.',
+    googleUnavailable:
+      'Google OAuth is not configured on this instance. Use OpenRouter or /keys.',
+    googleFailed: 'Google sign-in could not be started. Please retry.',
+    twitterUnavailable:
+      'X OAuth is not configured on this instance. Use OpenRouter or /keys.',
+    twitterFailed: 'X sign-in could not be started. Please retry.',
     authorizeHeading: (client) => `Authorize ${client}`,
     authorizeSubline: 'wants to connect to your Wireseal Verified Free AI MCP server.',
     verifiedViaCimd: 'Verified CIMD',
@@ -172,12 +189,20 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
     signInSubtitle: (client) =>
       `برای بررسی و صدور مجوز اتصال ${client} به سرور MCP وایرسیل وارد حساب خود شوید.`,
     continueWithGithub: 'ادامه با GitHub',
+    continueWithGoogle: 'ادامه با Google',
+    continueWithTwitter: 'ادامه با X',
     continueWithOpenRouter: 'ادامه با OpenRouter',
     orManageKeys: 'مدیریت کلیدها و خزانه (/keys)',
     localPreviewBtn: 'ادامه در پیش‌نمایش محلی',
     githubUnavailable:
       'ورود با GitHub روی این سرور پیکربندی نشده است. از OpenRouter یا /keys استفاده کنید.',
     githubFailed: 'شروع ورود با GitHub ناموفق بود. لطفاً دوباره تلاش کنید.',
+    googleUnavailable:
+      'ورود با Google روی این سرور پیکربندی نشده است. از OpenRouter یا /keys استفاده کنید.',
+    googleFailed: 'شروع ورود با Google ناموفق بود. لطفاً دوباره تلاش کنید.',
+    twitterUnavailable:
+      'ورود با X روی این سرور پیکربندی نشده است. از OpenRouter یا /keys استفاده کنید.',
+    twitterFailed: 'شروع ورود با X ناموفق بود. لطفاً دوباره تلاش کنید.',
     authorizeHeading: (client) => `صدور مجوز برای ${client}`,
     authorizeSubline: 'درخواست اتصال به سرور MCP مدل‌های رایگان تاییدشده وایرسیل را دارد.',
     verifiedViaCimd: 'تاییدشده با CIMD',
@@ -221,11 +246,17 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
     signInTitle: '登录 Wireseal',
     signInSubtitle: (client) => `请先登录以审核并授权 ${client} 连接到你的 Wireseal MCP 服务器。`,
     continueWithGithub: '使用 GitHub 继续',
+    continueWithGoogle: '使用 Google 继续',
+    continueWithTwitter: '使用 X 继续',
     continueWithOpenRouter: '使用 OpenRouter 继续',
     orManageKeys: '打开密钥与保险库 (/keys)',
     localPreviewBtn: '使用本地预览会话继续',
     githubUnavailable: '此实例未配置 GitHub OAuth，请使用 OpenRouter 或 /keys。',
     githubFailed: '无法启动 GitHub 登录，请重试。',
+    googleUnavailable: '此实例未配置 Google OAuth，请使用 OpenRouter 或 /keys。',
+    googleFailed: '无法启动 Google 登录，请重试。',
+    twitterUnavailable: '此实例未配置 X OAuth，请使用 OpenRouter 或 /keys。',
+    twitterFailed: '无法启动 X 登录，请重试。',
     authorizeHeading: (client) => `授权 ${client}`,
     authorizeSubline: '请求连接到你的 Wireseal 免费验证 AI MCP 服务器。',
     verifiedViaCimd: 'CIMD 已验证',
@@ -269,12 +300,20 @@ const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
     signInSubtitle: (client) =>
       `Inicia sesión para revisar y autorizar a ${client} a conectarse con tu servidor MCP de Wireseal.`,
     continueWithGithub: 'Continuar con GitHub',
+    continueWithGoogle: 'Continuar con Google',
+    continueWithTwitter: 'Continuar con X',
     continueWithOpenRouter: 'Continuar con OpenRouter',
     orManageKeys: 'Abrir Claves y Bóveda (/keys)',
     localPreviewBtn: 'Continuar en vista previa local',
     githubUnavailable:
       'GitHub OAuth no está configurado en esta instancia. Usa OpenRouter o /keys.',
     githubFailed: 'No se pudo iniciar sesión con GitHub. Inténtalo de nuevo.',
+    googleUnavailable:
+      'Google OAuth no está configurado en esta instancia. Usa OpenRouter o /keys.',
+    googleFailed: 'No se pudo iniciar sesión con Google. Inténtalo de nuevo.',
+    twitterUnavailable:
+      'X OAuth no está configurado en esta instancia. Usa OpenRouter o /keys.',
+    twitterFailed: 'No se pudo iniciar sesión con X. Inténtalo de nuevo.',
     authorizeHeading: (client) => `Autorizar a ${client}`,
     authorizeSubline: 'solicita conectarse a tu servidor MCP verificado de Wireseal.',
     verifiedViaCimd: 'CIMD verificado',
@@ -333,6 +372,8 @@ export function McpOAuthConsent({
   initialIsDemo,
   connectedProviderCount,
   isGithubOAuthConfigured,
+  isGoogleOAuthConfigured = false,
+  isTwitterOAuthConfigured = false,
   localDemoAllowed,
 }: McpOAuthConsentProps) {
   const { locale, setLocale } = useI18n();
@@ -342,7 +383,9 @@ export function McpOAuthConsent({
 
   const [demoSignedIn, setDemoSignedIn] = React.useState(initialIsDemo);
   const [zdrOnly, setZdrOnly] = React.useState(false);
-  const [authBusy, setAuthBusy] = React.useState(false);
+  const [authBusyProvider, setAuthBusyProvider] = React.useState<
+    'github' | 'google' | 'twitter' | null
+  >(null);
   const [authError, setAuthError] = React.useState<string | null>(null);
   const [submittingDecision, setSubmittingDecision] = React.useState<'approve' | 'deny' | null>(
     null,
@@ -362,21 +405,45 @@ export function McpOAuthConsent({
     [currentAuthorizePath],
   );
 
-  async function handleGithubSignIn() {
+  const anySocialOAuthConfigured =
+    isGithubOAuthConfigured || isGoogleOAuthConfigured || isTwitterOAuthConfigured;
+  const showPrimaryOnOpenRouter = !anySocialOAuthConfigured;
+  const authBusy = authBusyProvider !== null;
+
+  async function handleSocialSignIn(provider: 'github' | 'google' | 'twitter') {
     setAuthError(null);
-    if (!isGithubOAuthConfigured) {
-      setAuthError(copy.githubUnavailable);
+    const isConfigured =
+      provider === 'github'
+        ? isGithubOAuthConfigured
+        : provider === 'google'
+          ? isGoogleOAuthConfigured
+          : isTwitterOAuthConfigured;
+    const unavailableMsg =
+      provider === 'github'
+        ? copy.githubUnavailable
+        : provider === 'google'
+          ? copy.googleUnavailable
+          : copy.twitterUnavailable;
+    const failedMsg =
+      provider === 'github'
+        ? copy.githubFailed
+        : provider === 'google'
+          ? copy.googleFailed
+          : copy.twitterFailed;
+
+    if (!isConfigured) {
+      setAuthError(unavailableMsg);
       return;
     }
-    setAuthBusy(true);
+    setAuthBusyProvider(provider);
     try {
       await signIn.social({
-        provider: 'github',
+        provider,
         callbackURL: currentAuthorizePath,
       });
     } catch {
-      setAuthError(copy.githubFailed);
-      setAuthBusy(false);
+      setAuthError(failedMsg);
+      setAuthBusyProvider(null);
     }
   }
 
@@ -619,10 +686,10 @@ export function McpOAuthConsent({
                     <button
                       type="button"
                       disabled={authBusy}
-                      onClick={() => void handleGithubSignIn()}
+                      onClick={() => void handleSocialSignIn('github')}
                       className="cta-glint inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-92 disabled:opacity-50 instrument-press"
                     >
-                      {authBusy ? (
+                      {authBusyProvider === 'github' ? (
                         <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                       ) : (
                         <Github className="size-4 shrink-0" aria-hidden="true" />
@@ -631,20 +698,79 @@ export function McpOAuthConsent({
                     </button>
                   )}
 
+                  {(isGoogleOAuthConfigured || isTwitterOAuthConfigured) && (
+                    <div
+                      className={cn(
+                        'grid gap-2.5',
+                        isGoogleOAuthConfigured && isTwitterOAuthConfigured
+                          ? 'grid-cols-2'
+                          : 'grid-cols-1',
+                      )}
+                    >
+                      {isGoogleOAuthConfigured && (
+                        <button
+                          type="button"
+                          disabled={authBusy}
+                          aria-label={copy.continueWithGoogle}
+                          onClick={() => void handleSocialSignIn('google')}
+                          className={cn(
+                            'inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full px-4 text-xs transition-colors disabled:opacity-50 instrument-press',
+                            !isGithubOAuthConfigured && !isTwitterOAuthConfigured
+                              ? 'cta-glint bg-primary font-semibold text-primary-foreground hover:opacity-92'
+                              : 'border border-border-strong bg-transparent font-medium text-foreground hover:border-foreground/30 hover:bg-surface-hover',
+                          )}
+                        >
+                          {authBusyProvider === 'google' ? (
+                            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <GoogleAuthIcon className="size-4 shrink-0" />
+                          )}
+                          <span>
+                            {isTwitterOAuthConfigured ? 'Google' : copy.continueWithGoogle}
+                          </span>
+                        </button>
+                      )}
+
+                      {isTwitterOAuthConfigured && (
+                        <button
+                          type="button"
+                          disabled={authBusy}
+                          aria-label={copy.continueWithTwitter}
+                          onClick={() => void handleSocialSignIn('twitter')}
+                          className={cn(
+                            'inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full px-4 text-xs transition-colors disabled:opacity-50 instrument-press',
+                            !isGithubOAuthConfigured && !isGoogleOAuthConfigured
+                              ? 'cta-glint bg-primary font-semibold text-primary-foreground hover:opacity-92'
+                              : 'border border-border-strong bg-transparent font-medium text-foreground hover:border-foreground/30 hover:bg-surface-hover',
+                          )}
+                        >
+                          {authBusyProvider === 'twitter' ? (
+                            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <XAuthIcon className="size-3.5 shrink-0" />
+                          )}
+                          <span>
+                            {isGoogleOAuthConfigured ? 'X' : copy.continueWithTwitter}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   <a
                     href={`/api/oauth/openrouter/start?return_to=${encodedReturnTo}`}
                     className={cn(
                       'group flex h-10 w-full items-center justify-between gap-3 rounded-full px-4 text-xs font-medium transition-colors instrument-press',
-                      isGithubOAuthConfigured
-                        ? 'border border-border-strong bg-transparent text-foreground hover:border-foreground/30 hover:bg-surface-hover'
-                        : 'cta-glint bg-primary font-semibold text-primary-foreground hover:opacity-92',
+                      showPrimaryOnOpenRouter
+                        ? 'cta-glint bg-primary font-semibold text-primary-foreground hover:opacity-92'
+                        : 'border border-border-strong bg-transparent text-foreground hover:border-foreground/30 hover:bg-surface-hover',
                     )}
                   >
                     <span className="inline-flex items-center gap-2.5">
                       <BrandIcon
                         brandKey="openrouter"
                         size={15}
-                        className={isGithubOAuthConfigured ? 'text-verified' : undefined}
+                        className={showPrimaryOnOpenRouter ? undefined : 'text-verified'}
                       />
                       <span>{copy.continueWithOpenRouter}</span>
                     </span>

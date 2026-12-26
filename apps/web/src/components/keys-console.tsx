@@ -58,6 +58,7 @@ import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { CopyButton } from './copy-button';
 import { OpticalSilkCanvas } from './optical-silk-canvas';
 import { PoolResetHud } from './pool-reset-hud';
+import { GoogleAuthIcon, XAuthIcon } from './social-auth-icons';
 import {
   invalidateAccountQuotas,
   resetAccountQuotas,
@@ -166,6 +167,8 @@ interface AccountIdentities {
   readonly isSyntheticEmail: boolean;
   readonly emailVerified: boolean;
   readonly githubLinked: boolean;
+  readonly googleLinked: boolean;
+  readonly twitterLinked: boolean;
   readonly oauthProviders: readonly string[];
 }
 
@@ -190,6 +193,8 @@ interface GatewayPingState {
 export interface KeysConsoleProps {
   readonly isDatabaseConfigured: boolean;
   readonly isGithubOAuthConfigured: boolean;
+  readonly isGoogleOAuthConfigured?: boolean;
+  readonly isTwitterOAuthConfigured?: boolean;
   readonly isMagicLinkEmailConfigured: boolean;
   readonly localDemoAllowed?: boolean;
   readonly initialDemoSignedIn?: boolean;
@@ -607,6 +612,8 @@ function isByokProviderId(id: string | null): id is UpstreamProviderId {
 export function KeysConsole({
   isDatabaseConfigured,
   isGithubOAuthConfigured,
+  isGoogleOAuthConfigured = false,
+  isTwitterOAuthConfigured = false,
   isMagicLinkEmailConfigured,
   localDemoAllowed = false,
   initialDemoSignedIn = false,
@@ -680,6 +687,9 @@ export function KeysConsole({
   const [magicLinkSent, setMagicLinkSent] = React.useState(false);
   const [authError, setAuthError] = React.useState<string | null>(null);
   const [authBusy, setAuthBusy] = React.useState(false);
+  const [authBusyProvider, setAuthBusyProvider] = React.useState<
+    'github' | 'google' | 'twitter' | null
+  >(null);
   const [magicTurnstileToken, setMagicTurnstileToken] = React.useState('');
   const [magicTurnstileNonce, setMagicTurnstileNonce] = React.useState(0);
   const [mintTurnstileToken, setMintTurnstileToken] = React.useState('');
@@ -717,7 +727,9 @@ export function KeysConsole({
   // Unified Free-Pool Telemetry HUD & Account Identities
   const [telemetry, setTelemetry] = React.useState<AccountTelemetryPayload | null>(null);
   const [identities, setIdentities] = React.useState<AccountIdentities | null>(null);
-  const [linkGithubBusy, setLinkGithubBusy] = React.useState(false);
+  const [linkSocialBusy, setLinkSocialBusy] = React.useState<
+    'github' | 'google' | 'twitter' | null
+  >(null);
   const [linkEmailInput, setLinkEmailInput] = React.useState('');
   const [linkEmailBusy, setLinkEmailBusy] = React.useState(false);
   const [linkInlineFeedback, setLinkInlineFeedback] = React.useState<{
@@ -1109,20 +1121,45 @@ export function KeysConsole({
     });
   }
 
-  async function handleGithubSignIn() {
+  async function handleSocialSignIn(provider: 'github' | 'google' | 'twitter') {
     setAuthError(null);
-    if (!isGithubOAuthConfigured) {
-      setAuthError(
-        localDemoAllowed ? ui.errGithubNotConfiguredLocal : ui.errGithubNotConfigured,
-      );
+    const isConfigured =
+      provider === 'github'
+        ? isGithubOAuthConfigured
+        : provider === 'google'
+          ? isGoogleOAuthConfigured
+          : isTwitterOAuthConfigured;
+    const notConfiguredMsg =
+      provider === 'github'
+        ? localDemoAllowed
+          ? ui.errGithubNotConfiguredLocal
+          : ui.errGithubNotConfigured
+        : provider === 'google'
+          ? localDemoAllowed
+            ? ui.errGoogleNotConfiguredLocal
+            : ui.errGoogleNotConfigured
+          : localDemoAllowed
+            ? ui.errTwitterNotConfiguredLocal
+            : ui.errTwitterNotConfigured;
+    const failedMsg =
+      provider === 'github'
+        ? ui.errGithubFailed
+        : provider === 'google'
+          ? ui.errGoogleFailed
+          : ui.errTwitterFailed;
+
+    if (!isConfigured) {
+      setAuthError(notConfiguredMsg);
       return;
     }
     setAuthBusy(true);
+    setAuthBusyProvider(provider);
     try {
-      await signIn.social({ provider: 'github', callbackURL: '/keys' });
+      await signIn.social({ provider, callbackURL: '/keys' });
     } catch {
-      setAuthError(ui.errGithubFailed);
+      setAuthError(failedMsg);
       setAuthBusy(false);
+      setAuthBusyProvider(null);
     }
   }
 
@@ -1733,26 +1770,38 @@ export function KeysConsole({
     }
   }
 
-  async function handleLinkGithub() {
-    if (!isGithubOAuthConfigured || linkGithubBusy) return;
-    setLinkGithubBusy(true);
+  async function handleLinkSocial(provider: 'github' | 'google' | 'twitter') {
+    const isConfigured =
+      provider === 'github'
+        ? isGithubOAuthConfigured
+        : provider === 'google'
+          ? isGoogleOAuthConfigured
+          : isTwitterOAuthConfigured;
+    if (!isConfigured || linkSocialBusy) return;
+    const fallbackError =
+      provider === 'github'
+        ? ui.linkErrorGithub
+        : provider === 'google'
+          ? ui.linkErrorGoogle
+          : ui.linkErrorTwitter;
+    setLinkSocialBusy(provider);
     setLinkInlineFeedback(null);
     try {
       const res = await authClient.linkSocial({
-        provider: 'github',
-        callbackURL: '/keys?linked=github',
-        errorCallbackURL: '/keys?link_error=github',
+        provider,
+        callbackURL: `/keys?linked=${provider}`,
+        errorCallbackURL: `/keys?link_error=${provider}`,
       });
       if (res?.error) {
         setLinkInlineFeedback({
           status: 'error',
-          message: res.error.message ?? ui.linkErrorGithub,
+          message: res.error.message ?? fallbackError,
         });
-        setLinkGithubBusy(false);
+        setLinkSocialBusy(null);
       }
     } catch {
-      setLinkInlineFeedback({ status: 'error', message: ui.linkErrorGithub });
-      setLinkGithubBusy(false);
+      setLinkInlineFeedback({ status: 'error', message: fallbackError });
+      setLinkSocialBusy(null);
     }
   }
 
@@ -1865,6 +1914,12 @@ export function KeysConsole({
     if (linkedParam === 'github') {
       return { tone: 'ok' as const, text: ui.linkedGithubNotice };
     }
+    if (linkedParam === 'google') {
+      return { tone: 'ok' as const, text: ui.linkedGoogleNotice };
+    }
+    if (linkedParam === 'twitter') {
+      return { tone: 'ok' as const, text: ui.linkedTwitterNotice };
+    }
     if (linkedParam === 'email') {
       return { tone: 'ok' as const, text: ui.linkedEmailNotice };
     }
@@ -1878,6 +1933,12 @@ export function KeysConsole({
       if (linkErrorParam === 'github') {
         return { tone: 'error' as const, text: ui.linkErrorGithub };
       }
+      if (linkErrorParam === 'google') {
+        return { tone: 'error' as const, text: ui.linkErrorGoogle };
+      }
+      if (linkErrorParam === 'twitter') {
+        return { tone: 'error' as const, text: ui.linkErrorTwitter };
+      }
       return {
         tone: 'error' as const,
         text: formatMessage(ui.linkErrorGeneric, { code: linkErrorParam }),
@@ -1890,10 +1951,14 @@ export function KeysConsole({
     linkErrorParam,
     ui.linkedEmailNotice,
     ui.linkedGithubNotice,
+    ui.linkedGoogleNotice,
+    ui.linkedTwitterNotice,
     ui.linkErrorEmailInUse,
     ui.linkErrorExpired,
     ui.linkErrorGeneric,
     ui.linkErrorGithub,
+    ui.linkErrorGoogle,
+    ui.linkErrorTwitter,
   ]);
 
   const oauthErrorMessage = React.useMemo(() => {
@@ -2278,21 +2343,80 @@ export function KeysConsole({
             </div>
           </div>
 
-          {/* Right: Secondary Hairline Divider — GitHub & Email */}
+          {/* Right: Secondary Hairline Divider — Social OAuth & Email */}
           <div className="min-w-0 space-y-5 lg:col-span-5 lg:border-s lg:border-border lg:ps-10">
             <h2 className="text-xs font-medium text-muted-foreground">
               {t.keys.orSignInEmailGithub}
             </h2>
 
-            <button
-              type="button"
-              onClick={() => void handleGithubSignIn()}
-              disabled={authBusy}
-              className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-            >
-              <Github className="size-4 shrink-0" aria-hidden="true" />
-              <span>{t.keys.continueWithGithub}</span>
-            </button>
+            {(isGithubOAuthConfigured || isGoogleOAuthConfigured || isTwitterOAuthConfigured) && (
+              <div className="space-y-2.5">
+                {isGithubOAuthConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSocialSignIn('github')}
+                    disabled={authBusy}
+                    className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                  >
+                    {authBusyProvider === 'github' ? (
+                      <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Github className="size-4 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{t.keys.continueWithGithub}</span>
+                  </button>
+                )}
+
+                {(isGoogleOAuthConfigured || isTwitterOAuthConfigured) && (
+                  <div
+                    className={cn(
+                      'grid gap-2.5',
+                      isGoogleOAuthConfigured && isTwitterOAuthConfigured
+                        ? 'grid-cols-2'
+                        : 'grid-cols-1',
+                    )}
+                  >
+                    {isGoogleOAuthConfigured && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSocialSignIn('google')}
+                        disabled={authBusy}
+                        aria-label={t.keys.continueWithGoogle}
+                        className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                      >
+                        {authBusyProvider === 'google' ? (
+                          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <GoogleAuthIcon className="size-4 shrink-0" />
+                        )}
+                        <span>
+                          {isTwitterOAuthConfigured ? 'Google' : t.keys.continueWithGoogle}
+                        </span>
+                      </button>
+                    )}
+
+                    {isTwitterOAuthConfigured && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSocialSignIn('twitter')}
+                        disabled={authBusy}
+                        aria-label={t.keys.continueWithTwitter}
+                        className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                      >
+                        {authBusyProvider === 'twitter' ? (
+                          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <XAuthIcon className="size-3.5 shrink-0" />
+                        )}
+                        <span>
+                          {isGoogleOAuthConfigured ? 'X' : t.keys.continueWithTwitter}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
               <span className="h-px flex-1 bg-border" aria-hidden="true" />
@@ -3596,9 +3720,16 @@ export function KeysConsole({
                           identities.emailVerified &&
                           identities.email,
                       );
+                      const anySocialConfigured =
+                        isGithubOAuthConfigured ||
+                        isGoogleOAuthConfigured ||
+                        isTwitterOAuthConfigured;
+                      const hasAnySocialLinked =
+                        identities.githubLinked ||
+                        identities.googleLinked ||
+                        identities.twitterLinked;
                       const allRecoveryLinked =
-                        hasVerifiedEmail &&
-                        (identities.githubLinked || !isGithubOAuthConfigured);
+                        hasVerifiedEmail && (hasAnySocialLinked || !anySocialConfigured);
 
                       const recoveryContent = (
                         <div className="space-y-2">
@@ -3619,16 +3750,60 @@ export function KeysConsole({
                               ) : isGithubOAuthConfigured ? (
                                 <button
                                   type="button"
-                                  onClick={() => void handleLinkGithub()}
-                                  disabled={linkGithubBusy}
+                                  onClick={() => void handleLinkSocial('github')}
+                                  disabled={linkSocialBusy !== null}
                                   className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-50 instrument-press"
                                 >
-                                  {linkGithubBusy ? (
+                                  {linkSocialBusy === 'github' ? (
                                     <Loader2 className="size-3 animate-spin" aria-hidden="true" />
                                   ) : (
                                     <Github className="size-3 shrink-0" aria-hidden="true" />
                                   )}
                                   <span>{ui.linkGithubBtn}</span>
+                                </button>
+                              ) : null}
+
+                              {identities.googleLinked ? (
+                                <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 text-[11px] font-medium text-verified">
+                                  <GoogleAuthIcon className="size-3 shrink-0" />
+                                  <span>Google</span>
+                                  <Check className="size-3 shrink-0" aria-hidden="true" />
+                                </span>
+                              ) : isGoogleOAuthConfigured ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleLinkSocial('google')}
+                                  disabled={linkSocialBusy !== null}
+                                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                                >
+                                  {linkSocialBusy === 'google' ? (
+                                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <GoogleAuthIcon className="size-3 shrink-0" />
+                                  )}
+                                  <span>{ui.linkGoogleBtn}</span>
+                                </button>
+                              ) : null}
+
+                              {identities.twitterLinked ? (
+                                <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 text-[11px] font-medium text-verified">
+                                  <XAuthIcon className="size-2.5 shrink-0" />
+                                  <span>X</span>
+                                  <Check className="size-3 shrink-0" aria-hidden="true" />
+                                </span>
+                              ) : isTwitterOAuthConfigured ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleLinkSocial('twitter')}
+                                  disabled={linkSocialBusy !== null}
+                                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                                >
+                                  {linkSocialBusy === 'twitter' ? (
+                                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <XAuthIcon className="size-2.5 shrink-0" />
+                                  )}
+                                  <span>{ui.linkTwitterBtn}</span>
                                 </button>
                               ) : null}
                             </div>

@@ -65,6 +65,7 @@ function recordAndCheckRateLimit(
 const BLOCKED_LINK_EMAIL_DOMAINS = [
   'oauth.wireseal.dev',
   'oauth.wireseal.invalid',
+  'placeholder.invalid',
   'wireseal.local',
 ] as const;
 
@@ -308,7 +309,7 @@ async function handlePost(request: Request) {
         {
           error: isQuota ? 'email_quota_exceeded' : 'email_send_failed',
           message: isQuota
-            ? 'Email verification is temporarily at daily capacity. Please retry tomorrow or continue using GitHub sign-in.'
+            ? 'Email verification is temporarily at daily capacity. Please retry tomorrow or continue using GitHub, Google, or X sign-in.'
             : 'Could not send verification email. Please try again.',
         },
         { status: isQuota ? 429 : 502, headers: NO_STORE_HEADERS },

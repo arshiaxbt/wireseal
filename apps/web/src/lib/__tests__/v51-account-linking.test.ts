@@ -52,7 +52,7 @@ vi.mock('../credentials-store', async (importOriginal) => {
   };
 });
 
-import { getAuth, isSyntheticOAuthEmail } from '../auth';
+import { getAuth, getSocialAuthAvailability, isSyntheticOAuthEmail } from '../auth';
 import { authClient, linkSocial, signIn, signOut, useSession } from '../auth-client';
 import { GET as getIdentities } from '@/app/api/account/identities/route';
 import { POST as postLinkEmail } from '@/app/api/account/link-email/route';
@@ -275,7 +275,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
   });
 
   describe('1. Better Auth accountLinking config & auth-client exports', () => {
-    it('enables accountLinking with allowDifferentEmails, requireLocalEmailVerified, and trusted github provider', async () => {
+    it('enables accountLinking with allowDifferentEmails, requireLocalEmailVerified, and trusted github/google/twitter providers', async () => {
       const auth = await getAuth(new URL('http://localhost:3000'));
       const linking = auth.options.account?.accountLinking;
 
@@ -285,9 +285,75 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       expect(linking?.requireLocalEmailVerified).toBe(true);
       expect(Array.isArray(linking?.trustedProviders)).toBe(true);
       expect(linking?.trustedProviders).toContain('github');
+      expect(linking?.trustedProviders).toContain('google');
+      expect(linking?.trustedProviders).toContain('twitter');
 
       const authCtx = await auth.$context;
       expect(authCtx.trustedProviders).toContain('github');
+      expect(authCtx.trustedProviders).toContain('google');
+      expect(authCtx.trustedProviders).toContain('twitter');
+    });
+
+    it('wires Google & X (Twitter) social providers and availability only when id + secret pairs are set', async () => {
+      expect(await getSocialAuthAvailability()).toEqual({
+        github: false,
+        google: false,
+        twitter: false,
+      });
+
+      process.env.GOOGLE_CLIENT_ID = 'google-client-id-test';
+      expect((await getSocialAuthAvailability()).google).toBe(false);
+
+      process.env.GOOGLE_CLIENT_SECRET = 'google-client-secret-test';
+      process.env.TWITTER_CLIENT_ID = 'twitter-client-id-test';
+      process.env.TWITTER_CLIENT_SECRET = 'twitter-client-secret-test';
+
+      expect(await getSocialAuthAvailability()).toEqual({
+        github: false,
+        google: true,
+        twitter: true,
+      });
+
+      const auth = await getAuth(new URL('https://wireseal.dev'));
+      const socialProviders = auth.options.socialProviders as Record<
+        string,
+        { clientId?: string; clientSecret?: string }
+      >;
+      expect(socialProviders.github).toBeUndefined();
+      expect(socialProviders.google?.clientId).toBe('google-client-id-test');
+      expect(socialProviders.twitter?.clientId).toBe('twitter-client-id-test');
+
+      const googleRes = await auth.handler(
+        new Request('http://localhost:3000/api/auth/sign-in/social', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://wireseal.dev',
+          },
+          body: JSON.stringify({ provider: 'google', callbackURL: '/keys' }),
+        }),
+      );
+      expect(googleRes.status).toBe(200);
+      const googleJson = (await googleRes.json()) as { url?: string; redirect?: boolean };
+      expect(googleJson.redirect).toBe(true);
+      expect(googleJson.url).toContain('accounts.google.com');
+      expect(googleJson.url).toContain('google-client-id-test');
+
+      const twitterRes = await auth.handler(
+        new Request('http://localhost:3000/api/auth/sign-in/social', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://wireseal.dev',
+          },
+          body: JSON.stringify({ provider: 'twitter', callbackURL: '/keys' }),
+        }),
+      );
+      expect(twitterRes.status).toBe(200);
+      const twitterJson = (await twitterRes.json()) as { url?: string; redirect?: boolean };
+      expect(twitterJson.redirect).toBe(true);
+      expect(twitterJson.url).toMatch(/x\.com|twitter\.com/);
+      expect(twitterJson.url).toContain('twitter-client-id-test');
     });
 
     it('detects synthetic OAuth placeholder emails accurately', () => {
@@ -296,6 +362,8 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       expect(isSyntheticOAuthEmail('')).toBe(true);
       expect(isSyntheticOAuthEmail('or_user123@oauth.wireseal.dev')).toBe(true);
       expect(isSyntheticOAuthEmail('KILO_USER@OAUTH.WIRESEAL.INVALID')).toBe(true);
+      expect(isSyntheticOAuthEmail('1234567890@twitter.placeholder.invalid')).toBe(true);
+      expect(isSyntheticOAuthEmail('abc@placeholder.invalid')).toBe(true);
       expect(isSyntheticOAuthEmail('demo@wireseal.local')).toBe(false);
       expect(isSyntheticOAuthEmail('alice@example.com')).toBe(false);
     });
@@ -335,6 +403,8 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
         isSyntheticEmail: false,
         emailVerified: true,
         githubLinked: false,
+        googleLinked: false,
+        twitterLinked: false,
         oauthProviders: [],
       });
     });
@@ -369,11 +439,13 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
         isSyntheticEmail: true,
         emailVerified: false,
         githubLinked: false,
+        googleLinked: false,
+        twitterLinked: false,
         oauthProviders: ['openrouter', 'kilo-gateway'],
       });
     });
 
-    it('identifies real verified email with GitHub linked and excludes github/credential from oauthProviders', async () => {
+    it('identifies real verified email with GitHub, Google, and X linked and excludes social/credential from oauthProviders', async () => {
       process.env.DATABASE_URL = 'postgres://test:test@localhost/wireseal';
       mockResolveCredentialActor.mockResolvedValue({ userId: 'usr_real_1', isDemo: false });
       const store = createInMemoryNeonDb({
@@ -388,6 +460,8 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
         ],
         accounts: [
           { id: 'acc_gh', userId: 'usr_real_1', providerId: 'github', accountId: 'gh_42' },
+          { id: 'acc_gg', userId: 'usr_real_1', providerId: 'google', accountId: 'gg_42' },
+          { id: 'acc_tw', userId: 'usr_real_1', providerId: 'twitter', accountId: 'tw_42' },
           { id: 'acc_or', userId: 'usr_real_1', providerId: 'openrouter', accountId: 'or_42' },
           { id: 'acc_cr', userId: 'usr_real_1', providerId: 'credential', accountId: 'cr_42' },
         ],
@@ -404,6 +478,8 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
         isSyntheticEmail: false,
         emailVerified: true,
         githubLinked: true,
+        googleLinked: true,
+        twitterLinked: true,
         oauthProviders: ['openrouter'],
       });
     });
@@ -433,6 +509,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
         'a@b',
         'or_123@oauth.wireseal.dev',
         'kilo_123@oauth.wireseal.invalid',
+        '123456@twitter.placeholder.invalid',
         'demo@wireseal.local',
         'foo@sub.oauth.wireseal.dev',
       ];

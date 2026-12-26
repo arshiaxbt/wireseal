@@ -19,6 +19,40 @@ interface RuntimeAuthConfig {
   readonly resendFromEmail: string;
   readonly githubClientId: string | undefined;
   readonly githubClientSecret: string | undefined;
+  readonly googleClientId: string | undefined;
+  readonly googleClientSecret: string | undefined;
+  readonly twitterClientId: string | undefined;
+  readonly twitterClientSecret: string | undefined;
+}
+
+export interface SocialAuthAvailability {
+  readonly github: boolean;
+  readonly google: boolean;
+  readonly twitter: boolean;
+}
+
+export async function getSocialAuthAvailability(): Promise<SocialAuthAvailability> {
+  const [
+    githubClientId,
+    githubClientSecret,
+    googleClientId,
+    googleClientSecret,
+    twitterClientId,
+    twitterClientSecret,
+  ] = await Promise.all([
+    readRuntimeEnvVar('GITHUB_CLIENT_ID'),
+    readRuntimeEnvVar('GITHUB_CLIENT_SECRET'),
+    readRuntimeEnvVar('GOOGLE_CLIENT_ID'),
+    readRuntimeEnvVar('GOOGLE_CLIENT_SECRET'),
+    readRuntimeEnvVar('TWITTER_CLIENT_ID'),
+    readRuntimeEnvVar('TWITTER_CLIENT_SECRET'),
+  ]);
+
+  return {
+    github: Boolean(githubClientId && githubClientSecret),
+    google: Boolean(googleClientId && googleClientSecret),
+    twitter: Boolean(twitterClientId && twitterClientSecret),
+  };
 }
 
 const MAX_AUTH_CACHE_ENTRIES = 16;
@@ -137,7 +171,8 @@ export async function resolveBaseUrl(requestUrl?: URL): Promise<string> {
 
 /**
  * Returns `true` when an email is empty or belongs to a synthetic OAuth placeholder domain
- * (`@oauth.wireseal.dev` or `@oauth.wireseal.invalid`) created by 1-Click OAuth sign-in.
+ * (`@oauth.wireseal.dev`, `@oauth.wireseal.invalid`, or Better Auth `*.placeholder.invalid`
+ * such as X/Twitter fallback emails when `confirmed_email` is unavailable).
  */
 export function isSyntheticOAuthEmail(email: string | null | undefined): boolean {
   if (!email) return true;
@@ -145,12 +180,38 @@ export function isSyntheticOAuthEmail(email: string | null | undefined): boolean
   if (!normalized) return true;
   return (
     normalized.endsWith('@oauth.wireseal.dev') ||
-    normalized.endsWith('@oauth.wireseal.invalid')
+    normalized.endsWith('@oauth.wireseal.invalid') ||
+    normalized.endsWith('.placeholder.invalid') ||
+    normalized.endsWith('@placeholder.invalid')
   );
 }
 
 function buildAuthInstance(config: RuntimeAuthConfig) {
   const db = config.databaseUrl ? createNeonHttpDb(config.databaseUrl) : null;
+  const socialProviders: {
+    github?: { clientId: string; clientSecret: string };
+    google?: { clientId: string; clientSecret: string };
+    twitter?: { clientId: string; clientSecret: string };
+  } = {};
+
+  if (config.githubClientId && config.githubClientSecret) {
+    socialProviders.github = {
+      clientId: config.githubClientId,
+      clientSecret: config.githubClientSecret,
+    };
+  }
+  if (config.googleClientId && config.googleClientSecret) {
+    socialProviders.google = {
+      clientId: config.googleClientId,
+      clientSecret: config.googleClientSecret,
+    };
+  }
+  if (config.twitterClientId && config.twitterClientSecret) {
+    socialProviders.twitter = {
+      clientId: config.twitterClientId,
+      clientSecret: config.twitterClientSecret,
+    };
+  }
 
   return betterAuth({
     appName: 'Wireseal',
@@ -173,7 +234,7 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
     account: {
       accountLinking: {
         enabled: true,
-        trustedProviders: ['github'],
+        trustedProviders: ['github', 'google', 'twitter'],
         allowDifferentEmails: true,
         requireLocalEmailVerified: true,
       },
@@ -188,16 +249,7 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
         strategy: 'compact',
       },
     },
-    ...(config.githubClientId && config.githubClientSecret
-      ? {
-          socialProviders: {
-            github: {
-              clientId: config.githubClientId,
-              clientSecret: config.githubClientSecret,
-            },
-          },
-        }
-      : {}),
+    ...(Object.keys(socialProviders).length > 0 ? { socialProviders } : {}),
     plugins: [
       magicLink({
         expiresIn: 60 * 10, // 10 minutes
@@ -205,7 +257,7 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
           if (isDisposableEmailDomain(email)) {
             throw new APIError('FORBIDDEN', {
               message:
-                'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub.',
+                'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub, Google, or X.',
             });
           }
           if (!config.resendApiKey) {
@@ -242,12 +294,12 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
             if (isQuota) {
               throw new APIError('TOO_MANY_REQUESTS', {
                 message:
-                  'Email sign-in is temporarily at daily capacity. Please sign in instantly with GitHub instead.',
+                  'Email sign-in is temporarily at daily capacity. Please sign in instantly with GitHub, Google, or X instead.',
               });
             }
             throw new APIError('SERVICE_UNAVAILABLE', {
               message:
-                'Could not deliver the sign-in email right now. Please sign in with GitHub or retry shortly.',
+                'Could not deliver the sign-in email right now. Please sign in with GitHub, Google, or X or retry shortly.',
             });
           }
         },
@@ -270,6 +322,10 @@ export async function getAuth(requestUrl?: URL): Promise<WiresealAuth> {
     resendFromEmail,
     githubClientId,
     githubClientSecret,
+    googleClientId,
+    googleClientSecret,
+    twitterClientId,
+    twitterClientSecret,
     explicitAuthUrl,
     explicitAppUrl,
     isProdOrStaging,
@@ -280,6 +336,10 @@ export async function getAuth(requestUrl?: URL): Promise<WiresealAuth> {
     readRuntimeEnvVar('RESEND_FROM_EMAIL'),
     readRuntimeEnvVar('GITHUB_CLIENT_ID'),
     readRuntimeEnvVar('GITHUB_CLIENT_SECRET'),
+    readRuntimeEnvVar('GOOGLE_CLIENT_ID'),
+    readRuntimeEnvVar('GOOGLE_CLIENT_SECRET'),
+    readRuntimeEnvVar('TWITTER_CLIENT_ID'),
+    readRuntimeEnvVar('TWITTER_CLIENT_SECRET'),
     readRuntimeEnvVar('BETTER_AUTH_URL'),
     readRuntimeEnvVar('NEXT_PUBLIC_APP_URL'),
     isProdOrStagingRuntime(),
@@ -326,6 +386,10 @@ export async function getAuth(requestUrl?: URL): Promise<WiresealAuth> {
     trustedOrigins.join(','),
     githubClientId ?? '',
     githubClientSecret ?? '',
+    googleClientId ?? '',
+    googleClientSecret ?? '',
+    twitterClientId ?? '',
+    twitterClientSecret ?? '',
     resendApiKey ?? '',
     resolvedFromEmail,
   ].join('\0');
@@ -345,6 +409,10 @@ export async function getAuth(requestUrl?: URL): Promise<WiresealAuth> {
     resendFromEmail: resolvedFromEmail,
     githubClientId,
     githubClientSecret,
+    googleClientId,
+    googleClientSecret,
+    twitterClientId,
+    twitterClientSecret,
   });
 
   if (cache.size >= MAX_AUTH_CACHE_ENTRIES) {

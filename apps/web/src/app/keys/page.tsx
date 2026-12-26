@@ -3,6 +3,7 @@ import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { cookies, headers } from 'next/headers';
 import { MAX_CREDENTIALS_PER_USER } from '@wireseal/shared/models';
+import { getSocialAuthAvailability } from '@/lib/auth';
 import {
   DEMO_SESSION_COOKIE_NAME,
   isLocalDemoAllowed,
@@ -64,18 +65,19 @@ export const metadata: Metadata = {
 };
 
 export default async function KeysPage() {
-  const [databaseUrl, githubClientId, githubClientSecret, resendApiKey, cookieStore, reqHeaders] =
+  const [databaseUrl, socialAuth, resendApiKey, cookieStore, reqHeaders] =
     await Promise.all([
       readRuntimeEnvVar('DATABASE_URL'),
-      readRuntimeEnvVar('GITHUB_CLIENT_ID'),
-      readRuntimeEnvVar('GITHUB_CLIENT_SECRET'),
+      getSocialAuthAvailability(),
       readRuntimeEnvVar('RESEND_API_KEY'),
       cookies(),
       headers(),
     ]);
 
   const isDatabaseConfigured = Boolean(databaseUrl);
-  const isGithubOAuthConfigured = Boolean(githubClientId && githubClientSecret);
+  const isGithubOAuthConfigured = socialAuth.github;
+  const isGoogleOAuthConfigured = socialAuth.google;
+  const isTwitterOAuthConfigured = socialAuth.twitter;
   const isMagicLinkEmailConfigured = Boolean(resendApiKey);
   const localDemoAllowed = await isLocalDemoAllowed(reqHeaders);
   const initialDemoSignedIn =
@@ -110,6 +112,8 @@ export default async function KeysPage() {
             <KeysConsole
               isDatabaseConfigured={isDatabaseConfigured}
               isGithubOAuthConfigured={isGithubOAuthConfigured}
+              isGoogleOAuthConfigured={isGoogleOAuthConfigured}
+              isTwitterOAuthConfigured={isTwitterOAuthConfigured}
               isMagicLinkEmailConfigured={isMagicLinkEmailConfigured}
               localDemoAllowed={localDemoAllowed}
               initialDemoSignedIn={initialDemoSignedIn}

@@ -43,6 +43,8 @@ const FORBIDDEN_SUBSTRINGS = [
   'RESEND_API_KEY',
   'TURNSTILE_SECRET_KEY',
   'GITHUB_CLIENT_SECRET',
+  'GOOGLE_CLIENT_SECRET',
+  'TWITTER_CLIENT_SECRET',
   'postgresql://',
   'cfut_',
   'napi_',

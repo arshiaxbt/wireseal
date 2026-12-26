@@ -88,7 +88,7 @@ ${appUrl}/oauth/authorize
   &state=<RANDOM_STATE>
 \`\`\`
 
-During the claim ceremony at \`${appUrl}/oauth/authorize\`, the user signs in (no credit card required), optionally enforces fail-closed Zero Data Retention (\`zdrOnly\`), and approves issuance of a single-use 5-minute authorization \`code\`. Authenticated session identity status can also be inspected via \`GET ${appUrl}/api/account/identities\`.
+During the claim ceremony at \`${appUrl}/oauth/authorize\`, the user signs in (no credit card required — GitHub, Google, X, or 1-Click provider OAuth; Email Magic Link is also supported at \`${appUrl}/keys\`), optionally enforces fail-closed Zero Data Retention (\`zdrOnly\`), and approves issuance of a single-use 5-minute authorization \`code\`. Authenticated session identity status can also be inspected via \`GET ${appUrl}/api/account/identities\`.
 
 ## Exchange
 

@@ -2,6 +2,30 @@
 
 All notable changes to Wireseal are documented in this file.
 
+## [v7.10.0] - 2026-12-26
+
+### Added
+- **OIDC Package Releases with C2SP 4-Byte Key ID Verification Parity:** Published `wireseal-verify@4.2.0`, `@wireseal/cli@4.2.0`, `@wireseal/shared@3.6.0`, `@wireseal/sdk@2.2.0`, `@wireseal/ai-sdk-provider@1.2.0`, and PyPI `wireseal==2.2.0` (updating `server.json` & `/server.json` to `4.2.0` so npm/npx users get C2SP 4-byte Key ID verification parity).
+- **Gateway API Grader Polish & Local `stop` Enforcement:** Added `GET`/`HEAD /openapi.json` → `308` redirect to `https://wireseal.dev/openapi.json`, synced `/health` & Sentry release to `GATEWAY_VERSION` (`5.1.0`), added `Cache-Control: public, max-age=300` + `Vary: Accept` on `GET /mcp` and `GET /docs/mcp`, and added `Cache-Control: no-store` on `404`/`500` responses.
+- **Railway `5.1.0` Version Parity:** Synced the self-hosted Railway gateway to `5.1.0` and added automated Railway-vs-Cloudflare version drift detection to live health checks.
+
+### Fixed & Hardened
+- **`kilo-gateway` Unsupported-Parameter Stripping & Local `stop` Sequences:** Added live-verified per-model stripping for `reasoning_effort`, `stop`, and `response_format` across restricted Kilo models (`nvidia/nemotron-3.5-lightning:free`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`, etc.), bounded reactive HTTP `400`/`422` parameter stripping (ignoring invalid values & explanatory prose), local completion + SSE `stop` sequence enforcement, malformed `json_schema` `400` rejection, and `schemaRetrySpent` separation preserving proactive repair & `429` micro-queue.
+- **Shared Model-Identity Canonicalizer (`@wireseal/shared`):** Unified dot/hyphen version separator (`v4.1` ↔ `v4-1`) and `MMDD`/`YYMMDD` snapshot date (`1214` ↔ `261214`) normalization with ordered version tokenization (`glm-5.3` ≠ `glm-3.5`), canonical date enforcement across undated aliases, and strict verifier suffix allowlisting (`step-5-preview` ≠ `step-5.1` / `step-5-pro`).
+- **Astra-Max Cross-Review, SEO & Observability Fixes:** Closed all gateway/web Astra-Max cross-review findings (including HTML CSP scoping, fresh-auth key minting, OAuth ownership checks, SSR catalog hydration refresh, and masked key listings), refreshed Bing/IndexNow SEO metadata & dynamic build dates, and filtered harmless browser-translation noise in Sentry.
+
+## [v7.9.0] - 2026-12-26
+
+### Added
+- **Google & X OAuth 2.0 + New Zero-Card Providers:** Added Google & X OAuth 2.0 sign-in alongside GitHub, and integrated `LLM.kiwi` and `Z AI` (regional opt-in) into the catalog (`101` models across `45` providers).
+- **Pool Advisor & Model Integrity / Silent-Swap Tracker:** Added personalized pool-stack recommendations on `/keys` and public silent-swap / tool-safety integrity tracking on `/observatory` with CSV/JSON export.
+- **Tool-Call & `json_schema` Compatibility Shim:** Added rejection-driven `json_schema` → `json_object`/prompt downgrade with `X-Wireseal-Compat-Fallback`, malformed tool-argument JSON repair across buffered & SSE responses, and SSE `stop-sequences` enforcement.
+- **CLI Diagnostics & Shell Completions:** Added `wireseal doctor` and `wireseal completion` to `@wireseal/cli` and `wireseal-verify`.
+
+### Fixed & Optimized
+- **Codex Audits #1–#4 & Deterministic Fuzz Suites:** Completed 4 rounds of security, concurrency, database, and Workers cost/CPU/KV-write hardening backed by deterministic property/fuzz tests.
+- **Performance & Security Headers:** Cut landing bundle weight by **51.5%**, tightened `Permissions-Policy` and edge security headers to A+, and added cross-isolate KV write deduplication.
+
 ## [v7.8.0] - 2026-12-26
 
 ### Added

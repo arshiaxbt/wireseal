@@ -228,11 +228,22 @@ export class ClientAbortedError extends Error {
  * non-streaming completions) so oversized or malicious chunked upstream responses
  * fail fast without OOM-crashing Cloudflare Workers.
  */
+export const DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS = 30_000;
+export const ERROR_BODY_READ_TIMEOUT_MS = 10_000;
+
+export interface ReadBodyWithCapOptions {
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+}
+
 export async function readResponseTextWithCap(
   response: Response,
   maxBytes: number,
   provider: UpstreamProviderId,
+  options?: ReadBodyWithCapOptions,
 ): Promise<string> {
+  const timeoutMs = options?.timeoutMs;
+  const signal = options?.signal;
   const contentLengthRaw = response.headers.get('content-length');
   if (contentLengthRaw) {
     const declaredBytes = Number.parseInt(contentLengthRaw.trim(), 10);
@@ -248,18 +259,75 @@ export async function readResponseTextWithCap(
     }
   }
 
-  if (!response.body) {
-    const text = await response.text();
-    if (new TextEncoder().encode(text).byteLength > maxBytes) {
-      throw new UpstreamHttpError({
-        status: 502,
-        provider,
-        message: `Upstream ${provider} response body exceeds ${maxBytes} byte limit`,
-        retryAfterSeconds: 15,
-        code: 'upstream_response_too_large',
-      });
+  if (signal?.aborted) {
+    await response.body?.cancel().catch(() => {});
+    throw new ClientAbortedError();
+  }
+
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  let onClientAbort: (() => void) | undefined;
+  let rejectRace: ((reason?: unknown) => void) | undefined;
+
+  const hasDeadline = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0;
+  const deadlinePromise =
+    hasDeadline || signal
+      ? new Promise<never>((_resolve, reject) => {
+          rejectRace = reject;
+          if (hasDeadline) {
+            timeoutHandle = setTimeout(() => {
+              timedOut = true;
+              reject(
+                new UpstreamHttpError({
+                  status: 504,
+                  provider,
+                  message: `Upstream body read timeout (${provider}) after ${timeoutMs}ms`,
+                  retryAfterSeconds: 15,
+                  code: 'upstream_body_timeout',
+                }),
+              );
+            }, timeoutMs);
+          }
+          if (signal) {
+            onClientAbort = () => {
+              reject(new ClientAbortedError());
+            };
+            signal.addEventListener('abort', onClientAbort, { once: true });
+          }
+        })
+      : null;
+
+  const cleanupTimers = () => {
+    if (timeoutHandle !== undefined) {
+      clearTimeout(timeoutHandle);
+      timeoutHandle = undefined;
     }
-    return text;
+    if (signal && onClientAbort) {
+      signal.removeEventListener('abort', onClientAbort);
+      onClientAbort = undefined;
+    }
+    rejectRace = undefined;
+  };
+  void rejectRace;
+
+  if (!response.body) {
+    try {
+      const text = deadlinePromise
+        ? await Promise.race([response.text(), deadlinePromise])
+        : await response.text();
+      if (new TextEncoder().encode(text).byteLength > maxBytes) {
+        throw new UpstreamHttpError({
+          status: 502,
+          provider,
+          message: `Upstream ${provider} response body exceeds ${maxBytes} byte limit`,
+          retryAfterSeconds: 15,
+          code: 'upstream_response_too_large',
+        });
+      }
+      return text;
+    } finally {
+      cleanupTimers();
+    }
   }
 
   const reader = response.body.getReader();
@@ -269,7 +337,10 @@ export async function readResponseTextWithCap(
 
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const readResult = deadlinePromise
+        ? await Promise.race([reader.read(), deadlinePromise])
+        : await reader.read();
+      const { done, value } = readResult;
       if (done) {
         const tail = decoder.decode();
         if (tail) parts.push(tail);
@@ -290,7 +361,13 @@ export async function readResponseTextWithCap(
         parts.push(decoder.decode(value, { stream: true }));
       }
     }
+  } catch (err) {
+    if (timedOut || err instanceof ClientAbortedError || err instanceof UpstreamHttpError) {
+      await reader.cancel().catch(() => {});
+    }
+    throw err;
   } finally {
+    cleanupTimers();
     try {
       reader.releaseLock();
     } catch {
@@ -325,9 +402,19 @@ export function parseRetryAfterSeconds(headerValue: string | null): number | nul
   return null;
 }
 
+const SENSITIVE_UPSTREAM_IDENTIFIER_KEYS = new Set([
+  'account_id',
+  'accountid',
+  'org_id',
+  'organization_id',
+  'tenant_id',
+]);
+
 /**
  * Redacts raw upstream provider account / organization / tenant identifiers from
- * error payloads (e.g. NVIDIA NIM `Not found for account '<id>'` relayed via Kilo/OpenRouter).
+ * plain-text error messages (e.g. NVIDIA NIM `Not found for account '<id>'`).
+ * For structured JSON payloads, use `redactUpstreamAccountFieldsInJson()` first
+ * so numeric/null identifier fields remain valid JSON.
  */
 export function scrubUpstreamAccountIdentifiers(text: string): string {
   if (!text) return text;
@@ -337,6 +424,47 @@ export function scrubUpstreamAccountIdentifiers(text: string): string {
       /(\b(?:account_id|accountId|org_id|organization_id|tenant_id)\\?["']?\s*[:=]\s*\\?["']?)[^"',}\s\\]{4,128}/gi,
       '$1[REDACTED]',
     );
+}
+
+/**
+ * Structurally redacts upstream identifier fields inside already-parsed JSON payloads
+ * without corrupting JSON syntax (preserving `null` and quoting redacted string/number values).
+ * Also parses and re-serializes nested JSON strings (e.g. `error.metadata.raw`).
+ */
+export function redactUpstreamAccountFieldsInJson(value: unknown, depth = 0): unknown {
+  if (depth > 6 || value === null || value === undefined) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (
+      (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']'))
+    ) {
+      try {
+        const nested = JSON.parse(trimmed) as unknown;
+        return JSON.stringify(redactUpstreamAccountFieldsInJson(nested, depth + 1));
+      } catch {
+        // Fall back to plain-text scrubbing for non-JSON strings
+      }
+    }
+    return scrubUpstreamAccountIdentifiers(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactUpstreamAccountFieldsInJson(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_UPSTREAM_IDENTIFIER_KEYS.has(k.toLowerCase())) {
+        out[k] = v === null || v === undefined ? v : '[REDACTED]';
+      } else {
+        out[k] = redactUpstreamAccountFieldsInJson(v, depth + 1);
+      }
+    }
+    return out;
+  }
+  return value;
 }
 
 export function extractUpstreamRequestId(headers: Headers): string | null {

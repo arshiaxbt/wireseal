@@ -10,11 +10,14 @@ import { detectSilentModelSwap } from '../tool-safety.js';
 import { assertSafeMediaInputUrl } from './google-gemini.js';
 import {
   ClientAbortedError,
+  DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS,
+  ERROR_BODY_READ_TIMEOUT_MS,
   extractUpstreamRequestId,
   MAX_UPSTREAM_ERROR_BODY_BYTES,
   MAX_UPSTREAM_RESPONSE_BYTES,
   parseRetryAfterSeconds,
   readResponseTextWithCap,
+  redactUpstreamAccountFieldsInJson,
   scrubUpstreamAccountIdentifiers,
   UpstreamHttpError,
   type NormalizedChatRequest,
@@ -1408,18 +1411,21 @@ export async function invokeOpenAiCompat(
         failedResponse,
         MAX_UPSTREAM_ERROR_BODY_BYTES,
         options.provider,
+        { timeoutMs: ERROR_BODY_READ_TIMEOUT_MS, signal: options.signal },
       );
       if (text) {
-        const scrubbedText = scrubSecrets(text);
         try {
-          const parsed = JSON.parse(scrubbedText) as unknown;
-          errorDetail = extractUpstreamErrorDetail(parsed, scrubbedText.slice(0, 300));
+          const parsed = redactUpstreamAccountFieldsInJson(JSON.parse(text) as unknown);
+          errorDetail = extractUpstreamErrorDetail(parsed, scrubSecrets(text.slice(0, 300)));
         } catch {
-          errorDetail = scrubbedText.slice(0, 300);
+          errorDetail = scrubSecrets(text.slice(0, 300));
         }
       }
-    } catch {
-      // ignore body read error on failed upstream response
+    } catch (err) {
+      if (err instanceof ClientAbortedError) {
+        throw err;
+      }
+      // ignore body read error/timeout on failed upstream response so original HTTP status surfaces
     }
     return { errorDetail: scrubSecrets(errorDetail) };
   };
@@ -1468,11 +1474,12 @@ export async function invokeOpenAiCompat(
         response,
         MAX_UPSTREAM_ERROR_BODY_BYTES,
         options.provider,
+        { timeoutMs: ERROR_BODY_READ_TIMEOUT_MS, signal: options.signal },
       );
-      const scrubbed = scrubSecrets(text);
       let parsed: unknown = null;
       try {
-        parsed = JSON.parse(scrubbed);
+        // Parse raw JSON FIRST so structural identifier redaction never corrupts JSON syntax.
+        parsed = redactUpstreamAccountFieldsInJson(JSON.parse(text));
       } catch {
         // non-JSON body
       }
@@ -1483,6 +1490,7 @@ export async function invokeOpenAiCompat(
       if (http200Err) {
         throw http200Err;
       }
+      const scrubbed = scrubSecrets(text);
       throw new UpstreamHttpError({
         status: 502,
         message: `Upstream ${options.provider} returned unexpected JSON body for stream request: ${scrubbed.slice(0, 240)}`,
@@ -1527,10 +1535,14 @@ export async function invokeOpenAiCompat(
       response,
       MAX_UPSTREAM_RESPONSE_BYTES,
       options.provider,
+      {
+        timeoutMs: Math.max(DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS, ttfbTimeoutMs),
+        signal: options.signal,
+      },
     );
     rawJson = JSON.parse(rawText) as OpenAiChatCompletion;
   } catch (err) {
-    if (err instanceof UpstreamHttpError) {
+    if (err instanceof UpstreamHttpError || err instanceof ClientAbortedError) {
       throw err;
     }
     throw new UpstreamHttpError({
@@ -1544,10 +1556,15 @@ export async function invokeOpenAiCompat(
     });
   }
 
-  const http200Err = extractHttp200ErrorEnvelope(rawJson, options.provider, scrubSecrets, {
-    rateLimitHints,
-    observedAtMs: rateLimitObservedAtMs,
-  });
+  const http200Err = extractHttp200ErrorEnvelope(
+    redactUpstreamAccountFieldsInJson(rawJson),
+    options.provider,
+    scrubSecrets,
+    {
+      rateLimitHints,
+      observedAtMs: rateLimitObservedAtMs,
+    },
+  );
   if (http200Err) {
     throw http200Err;
   }

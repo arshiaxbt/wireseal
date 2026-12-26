@@ -2143,36 +2143,6 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     willPersistReceipt: Boolean(shouldPersist && receiptStore),
     signFinalReceipt: async (streamTelemetry) => {
       const egress = await safeEgress.reportPromise;
-
-      if (egress.silentSwapDetected) {
-        await (
-          recordLiveTelemetryFailure(c.env, {
-            provider: routed.candidate.route.provider,
-            modelId: routed.servedModelId,
-            status: 502,
-            silentSwap: true,
-            errorCode: 'silent_swap',
-            errorMessage: `Requested ${upstreamStream.upstreamModelRequested}, returned ${egress.upstreamModelReturned ?? 'unknown'}`,
-            nowMs: runtime.now(),
-          }) ?? Promise.resolve()
-        ).catch(() => {});
-      } else if (
-        egress.midStreamErrorStatus &&
-        (egress.midStreamErrorStatus === 402 ||
-          egress.midStreamErrorStatus === 429 ||
-          egress.midStreamErrorStatus >= 500)
-      ) {
-        await (
-          recordLiveTelemetryFailure(c.env, {
-            provider: routed.candidate.route.provider,
-            modelId: routed.servedModelId,
-            status: egress.midStreamErrorStatus,
-            errorCode: egress.midStreamErrorCode,
-            errorMessage: egress.midStreamErrorMessage,
-            nowMs: runtime.now(),
-          }) ?? Promise.resolve()
-        ).catch(() => {});
-      }
       return createSignedWiresealReceipt({
         env: c.env,
         receiptId,
@@ -2367,7 +2337,14 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           completionTokens: telemetry.completionTokens ?? 0,
           cachedTokens: telemetry.cachedTokens,
           cacheHit: false,
-          status: egress.toolCallSafety === 'blocked-undeclared' ? 502 : 200,
+          status:
+            egress.toolCallSafety === 'blocked-undeclared'
+              ? 502
+              : egress.midStreamErrorStatus !== undefined && egress.midStreamErrorStatus >= 400
+                ? egress.midStreamErrorStatus
+                : egress.silentSwapDetected
+                  ? 502
+                  : 200,
           latencyMs: telemetry.latencyMs,
           failoversDodged: routed.failoverCount,
           apiKeyId: auth.principal.apiKeyId,
@@ -2403,7 +2380,14 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         upstreamProvider: signedReceipt.upstreamProvider,
         quotaSource: signedReceipt.quotaSource,
         stream: true,
-        status: egress.toolCallSafety === 'blocked-undeclared' ? 502 : 200,
+        status:
+          egress.toolCallSafety === 'blocked-undeclared'
+            ? 502
+            : egress.midStreamErrorStatus !== undefined && egress.midStreamErrorStatus >= 400
+              ? egress.midStreamErrorStatus
+              : egress.silentSwapDetected
+                ? 502
+                : 200,
         promptTokens: telemetry.promptTokens ?? 0,
         completionTokens: telemetry.completionTokens ?? 0,
         ttftMs: telemetry.ttftMs ?? 0,

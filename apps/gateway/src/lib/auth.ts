@@ -451,7 +451,7 @@ async function executeApiKeyUsageUpdate(
   // drizzle-orm/postgres-js overwrites postgres.js's OID 1184 serializer with an identity
   // function, so raw db.$client calls with Date throw ERR_INVALID_ARG_TYPE in postgres.js Bind().
   const lastIso = new Date(entry.lastRequestMs).toISOString();
-  await sqlClient`UPDATE apikey SET request_count = request_count + ${entry.delta}, last_request = ${lastIso}::timestamptz, updated_at = ${lastIso}::timestamptz WHERE id = ${entry.apiKeyId} AND user_id = ${entry.userId}`;
+  await sqlClient`UPDATE apikey SET request_count = request_count + ${entry.delta}, last_request = GREATEST(COALESCE(last_request, ${lastIso}::timestamptz), ${lastIso}::timestamptz), updated_at = GREATEST(COALESCE(updated_at, ${lastIso}::timestamptz), ${lastIso}::timestamptz) WHERE id = ${entry.apiKeyId} AND user_id = ${entry.userId}`;
 }
 
 function logApiKeyUsageFlushError(

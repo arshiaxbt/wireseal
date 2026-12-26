@@ -105,7 +105,7 @@ import {
 
 export const KV_MODELS_STATUS_KEY = 'models:status:latest';
 export const MODEL_STATUS_ISOLATE_TTL_MS = 15_000;
-export const FAILOVER_UPSTREAM_STATUSES = new Set([402, 408, 429, 502, 503]);
+export const FAILOVER_UPSTREAM_STATUSES = new Set([402, 408, 429, 502, 503, 504]);
 const RETRYABLE_UPSTREAM_STATUSES = FAILOVER_UPSTREAM_STATUSES;
 /**
  * Provider-specific 4xx rejections that fail over cleanly to the next candidate route/model
@@ -299,7 +299,7 @@ function classifyFailoverReason(err: UpstreamHttpError): string {
   if (err.status === 422) {
     return 'upstream_422_provider_rejected';
   }
-  if (err.code === 'upstream_ttfb_timeout') {
+  if (err.code === 'upstream_ttfb_timeout' || err.code === 'upstream_body_timeout' || err.status === 504) {
     return 'upstream_timeout';
   }
   if (err.status >= 500) {
@@ -2920,6 +2920,7 @@ export async function executeRoutedInference(options: {
     readonly status: number;
     readonly retryAfterSeconds: number | null;
     readonly message: string;
+    readonly observedAtMs: number;
     readonly maintenanceReason?: string;
   }> = [];
 
@@ -3172,6 +3173,9 @@ export async function executeRoutedInference(options: {
         failedProviderKeys.add(providerKeyId);
       }
 
+      const errorObservedAtMs =
+        err.observedAtMs ?? err.rateLimitHints?.observedAtMs ?? getCurrentNowMs();
+
       attemptedErrors.push({
         provider: candidate.route.provider,
         keyLabel: candidate.keyLabel,
@@ -3179,6 +3183,7 @@ export async function executeRoutedInference(options: {
         status: err.status,
         retryAfterSeconds: err.retryAfterSeconds,
         message: err.message,
+        observedAtMs: errorObservedAtMs,
         ...(maintenanceReason ? { maintenanceReason } : {}),
       });
 
@@ -3194,11 +3199,11 @@ export async function executeRoutedInference(options: {
         const cooldownReason =
           err.status === 402
             ? BALANCE_EXHAUSTED_COOLDOWN_REASON
-            : err.code === 'upstream_ttfb_timeout'
+            : err.code === 'upstream_ttfb_timeout' ||
+                err.code === 'upstream_body_timeout' ||
+                err.status === 504
               ? 'upstream_timeout'
               : `upstream_${err.status}`;
-        const errorObservedAtMs =
-          err.observedAtMs ?? err.rateLimitHints?.observedAtMs ?? getCurrentNowMs();
         const upstreamRateLimit =
           err.status === 429
             ? toUpstream429RateLimitSnapshot(
@@ -3244,7 +3249,9 @@ export async function executeRoutedInference(options: {
       const isBalance = entry.status === 402;
       const isRateLimit = entry.status === 429;
       const isTimeout =
-        entry.status === 408 || /ttfb timeout|upstream_timeout/i.test(entry.message);
+        entry.status === 408 ||
+        entry.status === 504 ||
+        /ttfb timeout|body read timeout|upstream_timeout/i.test(entry.message);
       const kind = isBalance
         ? 'quota_exhausted'
         : isRateLimit
@@ -3257,13 +3264,13 @@ export async function executeRoutedInference(options: {
           provider: entry.provider,
           reason: entry.message.slice(0, 160),
           retryAfterSeconds: 0,
-          cooldownUntilMs: nowMs + queuedMs,
+          cooldownUntilMs: entry.observedAtMs,
           status: entry.status,
           kind,
         };
       }
-      // Align reported cooldown window with QuotaCoordinatorDO's exact clampCooldownSeconds()
-      // so UI cooldown badges never display raw multi-hour upstream Retry-After headers (e.g. 13939s).
+      // Align reported cooldown window & expiry anchor with QuotaCoordinatorDO's exact setCooldown()
+      // so UI cooldown badges never show raw multi-hour Retry-After headers or premature expiry.
       const cooldownReason = isBalance ? BALANCE_EXHAUSTED_COOLDOWN_REASON : 'upstream_429';
       const retryAfterSec = clampCooldownSeconds(
         entry.retryAfterSeconds !== null && Number.isFinite(entry.retryAfterSeconds)
@@ -3275,7 +3282,7 @@ export async function executeRoutedInference(options: {
         provider: entry.provider,
         reason: entry.message.slice(0, 160),
         retryAfterSeconds: retryAfterSec,
-        cooldownUntilMs: nowMs + queuedMs + retryAfterSec * 1000,
+        cooldownUntilMs: entry.observedAtMs + retryAfterSec * 1000,
         status: entry.status,
         kind,
       };

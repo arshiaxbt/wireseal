@@ -1028,14 +1028,16 @@ export function createSafeEgressOpenAiSseStream(options: {
         } catch {
           // ignore
         }
+        const errMsg =
+          err instanceof Error ? err.message : 'Upstream stream interrupted unexpectedly.';
+        if (!cancelled && options.errorContext) {
+          midStreamErrorStatus = 502;
+          midStreamErrorCode = 'upstream_stream_error';
+          midStreamErrorMessage = errMsg;
+        }
         await finalizeReport();
         if (!cancelled) {
           if (options.errorContext) {
-            const errMsg =
-              err instanceof Error ? err.message : 'Upstream stream interrupted unexpectedly.';
-            midStreamErrorStatus = 502;
-            midStreamErrorCode = 'upstream_stream_error';
-            midStreamErrorMessage = errMsg;
             const now = options.errorContext.nowMs ? options.errorContext.nowMs() : Date.now();
             const errPayload = {
               error: {

@@ -187,8 +187,10 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
       expect(typeof mockSqlState.calls[0]!.values[1]).toBe('string');
       expect(mockSqlState.calls[0]!.values[1]).toBe('2026-12-21T12:00:00.000Z');
       expect(mockSqlState.calls[0]!.values[2]).toBe('2026-12-21T12:00:00.000Z');
-      expect(mockSqlState.calls[0]!.values[3]).toBe('key_batch_1');
-      expect(mockSqlState.calls[0]!.values[4]).toBe('user_batch_1');
+      expect(mockSqlState.calls[0]!.values[3]).toBe('2026-12-21T12:00:00.000Z');
+      expect(mockSqlState.calls[0]!.values[4]).toBe('2026-12-21T12:00:00.000Z');
+      expect(mockSqlState.calls[0]!.values[5]).toBe('key_batch_1');
+      expect(mockSqlState.calls[0]!.values[6]).toBe('user_batch_1');
       expect(getPendingApiKeyUsageCountForTests('key_batch_1')).toBe(0);
 
       // Calls #2..#10 within 60s -> 0 additional Neon SQL UPDATEs, 9 buffered pending increments
@@ -220,8 +222,8 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
       expect(hookCalls).toBe(11);
       expect(mockSqlState.calls).toHaveLength(2);
       expect(mockSqlState.calls[1]!.values[0]).toBe(10);
-      expect(mockSqlState.calls[1]!.values[3]).toBe('key_batch_1');
-      expect(mockSqlState.calls[1]!.values[4]).toBe('user_batch_1');
+      expect(mockSqlState.calls[1]!.values[5]).toBe('key_batch_1');
+      expect(mockSqlState.calls[1]!.values[6]).toBe('user_batch_1');
       expect(getPendingApiKeyUsageCountForTests('key_batch_1')).toBe(0);
 
       // Time-window flush after 60 seconds (even with small delta < 10)
@@ -402,8 +404,8 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
       expect(mockSqlState.calls).toHaveLength(1);
       expect(mockSqlState.calls[0]!.query).toContain('UPDATE apikey SET request_count = request_count +');
       expect(mockSqlState.calls[0]!.values[0]).toBe(1);
-      expect(mockSqlState.calls[0]!.values[3]).toBe('key_v42_first_1');
-      expect(mockSqlState.calls[0]!.values[4]).toBe('user_v42_first_1');
+      expect(mockSqlState.calls[0]!.values[5]).toBe('key_v42_first_1');
+      expect(mockSqlState.calls[0]!.values[6]).toBe('user_v42_first_1');
       expect(getPendingApiKeyUsageCountForTests('key_v42_first_1')).toBe(0);
     });
   });

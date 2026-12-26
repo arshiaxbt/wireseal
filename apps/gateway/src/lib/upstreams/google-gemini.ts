@@ -5,11 +5,14 @@ import { detectSilentModelSwap } from '../tool-safety.js';
 import { peekFirstSseEvent } from './openai-compat.js';
 import {
   ClientAbortedError,
+  DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS,
+  ERROR_BODY_READ_TIMEOUT_MS,
   extractUpstreamRequestId,
   MAX_UPSTREAM_ERROR_BODY_BYTES,
   MAX_UPSTREAM_RESPONSE_BYTES,
   parseRetryAfterSeconds,
   readResponseTextWithCap,
+  redactUpstreamAccountFieldsInJson,
   scrubUpstreamAccountIdentifiers,
   SecurityPolicyError,
   UpstreamHttpError,
@@ -1884,17 +1887,24 @@ export async function invokeGoogleGemini(
         response,
         MAX_UPSTREAM_ERROR_BODY_BYTES,
         'google-ai-studio',
+        { timeoutMs: ERROR_BODY_READ_TIMEOUT_MS, signal: options.signal },
       );
       if (bodyText) {
-        const scrubbedBody = scrubSecretFromText(bodyText, options.apiKey);
-        errObj = unwrapGoogleErrorPayload(scrubbedBody);
-        if (errObj?.message) {
-          message = errObj.message;
+        // Parse raw JSON FIRST so numeric/null identifier fields keep valid JSON syntax.
+        const rawErrObj = unwrapGoogleErrorPayload(bodyText);
+        if (rawErrObj) {
+          errObj = redactUpstreamAccountFieldsInJson(rawErrObj) as GeminiErrorBody;
+          if (errObj?.message) {
+            message = errObj.message;
+          }
+          bodyRetryAfter = parseGoogleRetryDelaySeconds(rawErrObj.details);
         }
-        bodyRetryAfter = parseGoogleRetryDelaySeconds(errObj?.details);
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      if (err instanceof ClientAbortedError) {
+        throw err;
+      }
+      // ignore body read error/timeout on failed response so original HTTP status surfaces
     }
     message = scrubSecretFromText(message, options.apiKey);
 
@@ -1969,6 +1979,10 @@ export async function invokeGoogleGemini(
       response,
       MAX_UPSTREAM_RESPONSE_BYTES,
       'google-ai-studio',
+      {
+        timeoutMs: Math.max(DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS, ttfbTimeoutMs),
+        signal: options.signal,
+      },
     );
     const parsed = JSON.parse(rawText) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -1976,7 +1990,7 @@ export async function invokeGoogleGemini(
     }
     json = parsed as GeminiResponsePayload;
   } catch (err) {
-    if (err instanceof UpstreamHttpError) {
+    if (err instanceof UpstreamHttpError || err instanceof ClientAbortedError) {
       throw err;
     }
     throw new UpstreamHttpError({

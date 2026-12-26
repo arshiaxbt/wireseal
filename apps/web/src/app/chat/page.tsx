@@ -3,12 +3,42 @@ import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
+import { SEO_APP_URL, serializeJsonLd } from '@/lib/seo-guides-data';
 import { ChatWorkspace } from '@/components/chat-workspace';
 import { ServerDirectoryProvider } from '@/components/server-directory-provider';
 
 const CHAT_TITLE = 'AI Chat — Direct Ed25519-Verified Streaming';
 const CHAT_DESCRIPTION =
   'Stream free verified AI models in your browser across zero-card providers with local IndexedDB history, Vision, OCR, /imagine, and Ed25519 receipts.';
+
+const CHAT_JSON_LD = serializeJsonLd({
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'BreadcrumbList',
+      '@id': `${SEO_APP_URL}/chat#breadcrumb`,
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Wireseal', item: SEO_APP_URL },
+        { '@type': 'ListItem', position: 2, name: 'AI Chat', item: `${SEO_APP_URL}/chat` },
+      ],
+    },
+    {
+      '@type': 'WebApplication',
+      '@id': `${SEO_APP_URL}/chat#webapp`,
+      name: 'Wireseal Chat',
+      url: `${SEO_APP_URL}/chat`,
+      applicationCategory: 'DeveloperApplication',
+      operatingSystem: 'Any',
+      description: CHAT_DESCRIPTION,
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'USD',
+      },
+      isPartOf: { '@id': `${SEO_APP_URL}/#website` },
+    },
+  ],
+});
 
 export const metadata: Metadata = {
   title: CHAT_TITLE,
@@ -43,7 +73,12 @@ export const metadata: Metadata = {
 
 export default function ChatPage() {
   return (
-    <ServerDirectoryProvider>
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: CHAT_JSON_LD }}
+      />
+      <ServerDirectoryProvider>
       <Suspense
         fallback={
           <section className="mx-auto flex h-full w-full max-w-4xl flex-col justify-center gap-4 p-6">
@@ -69,5 +104,6 @@ export default function ChatPage() {
         <ChatWorkspace />
       </Suspense>
     </ServerDirectoryProvider>
+    </>
   );
 }

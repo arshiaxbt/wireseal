@@ -657,7 +657,12 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       );
       expect(observatorySrc).toContain('observedProviders}/{totalProviders}');
       expect(observatorySrc).toContain('MIN_GLOBAL_OBSERVATORY_SAMPLES');
-      expect(observatorySrc).toContain('Below threshold');
+      expect(observatorySrc).toContain('kpiBelowThresholdTemplate');
+      const enLocaleSrc = readFileSync(
+        resolve(WEB_ROOT, 'src/lib/i18n/locales/en.ts'),
+        'utf8',
+      );
+      expect(enLocaleSrc).toContain('Below threshold');
 
       const statusSrc = readFileSync(
         resolve(WEB_ROOT, 'src/components/status-registry.tsx'),

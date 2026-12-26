@@ -11,6 +11,9 @@ import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { BeamSplitModels } from '@/components/beam-split-models';
 import { ServerDirectoryProvider } from '@/components/server-directory-provider';
 import { getModelPageHref } from '@/lib/model-slugs';
+import { getWiresealDirectoryData, toSlimDirectoryPayload } from '@/lib/wireseal-data';
+
+export const revalidate = 60;
 
 const MODELS_TITLE = 'Verified Free AI Models — LLMs & Media';
 const MODELS_DESCRIPTION =
@@ -107,14 +110,15 @@ export const metadata: Metadata = {
   },
 };
 
-export default function ModelsPage() {
+export default async function ModelsPage() {
+  const initialSlimDirectory = toSlimDirectoryPayload(await getWiresealDirectoryData());
   return (
     <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: MODELS_JSON_LD }}
       />
-      <ServerDirectoryProvider>
+      <ServerDirectoryProvider slimDirectory={initialSlimDirectory}>
         <BeamSplitModels />
       </ServerDirectoryProvider>
 

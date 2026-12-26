@@ -13,9 +13,9 @@ import { getObservatoryIntegrityRoutes } from '@/lib/wireseal-data';
 
 export const revalidate = 60;
 
-const OBSERVATORY_TITLE = 'Free AI Observatory — Live Speed, TTFT & Reliability';
+const OBSERVATORY_TITLE = 'Free AI Observatory — Speed & Reliability';
 const OBSERVATORY_DESCRIPTION =
-  'Compare model identity match rates and silent swaps from saved receipts alongside live 24-hour TTFT, throughput, success rates and 429s across zero-card AI providers.';
+  'Live 24h p50/p95 TTFT, throughput, success rate, and 429 telemetry across zero-card free AI providers powering dynamic routing.';
 
 const BASE_OBSERVATORY_METADATA = buildSeoMetadata({
   title: OBSERVATORY_TITLE,
@@ -35,6 +35,7 @@ export const metadata: Metadata = {
   ...BASE_OBSERVATORY_METADATA,
   openGraph: {
     ...BASE_OBSERVATORY_METADATA.openGraph,
+    type: 'website',
     images: [
       {
         url: OG_IMAGE_URL,

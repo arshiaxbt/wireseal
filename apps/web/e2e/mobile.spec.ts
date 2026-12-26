@@ -146,7 +146,7 @@ for (const locale of SUPPORTED_LOCALES) {
 
 test('Persian Observatory keeps coverage values aligned with their labels', async ({ page }) => {
   await visit(page, 'fa', '/observatory');
-  const coverage = page.locator('main section :text-is("Provider Coverage") + div');
+  const coverage = page.locator(`main section :text-is("${fa.observatory.kpiProviderCoverage}") + div`);
   const alignment = await coverage.evaluate((value) => {
     const range = document.createRange();
     range.selectNodeContents(value);

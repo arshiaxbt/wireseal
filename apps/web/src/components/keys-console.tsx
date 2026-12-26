@@ -965,8 +965,16 @@ export function KeysConsole({
         fetch('/api/account/identities', { headers: authHeaders() }).catch(() => null),
       ]);
       if (keysRes.ok) {
-        const data = (await keysRes.json()) as { keys: ApiKeyItem[] };
+        const data = (await keysRes.json()) as {
+          keys: ApiKeyItem[];
+          autoMintedPlaintextKey?: string;
+        };
         setKeys(data.keys);
+        if (data.autoMintedPlaintextKey) {
+          setRevealedKey(data.autoMintedPlaintextKey);
+          setLastMintedKey(data.autoMintedPlaintextKey);
+          setAutoMintedBanner(true);
+        }
       }
       if (credsRes.ok) {
         const data = (await credsRes.json()) as {
@@ -2321,8 +2329,8 @@ export function KeysConsole({
                   </span>
                   <div className="min-w-0">
                     <div className="text-sm font-semibold">{t.keys.continueWithOpenRouter}</div>
-                    <p dir="ltr" className="mt-0.5 truncate font-mono text-[11.5px] opacity-80">
-                      {ZERO_REG_OAUTH_CARDS[0]!.subtitle}
+                    <p dir="auto" className="mt-0.5 truncate font-mono text-[11.5px] opacity-80">
+                      {ui.oauthOpenRouterSub}
                     </p>
                   </div>
                 </div>
@@ -2334,9 +2342,18 @@ export function KeysConsole({
                 {ZERO_REG_OAUTH_CARDS.slice(1).map((card) => {
                   const meta = PROVIDER_METADATA[card.providerId];
                   const dynamicSubtitle =
-                    card.providerId === 'kilo-gateway'
-                      ? `${modelCountsByProvider.get('kilo-gateway') ?? 0} ${ui.modelPlural} · ${ui.autoRefreshLabel}`
-                      : card.subtitle;
+                    card.providerId === 'kilo-gateway' ? (
+                      <>
+                        <bdi dir="ltr">{modelCountsByProvider.get('kilo-gateway') ?? 0}</bdi>{' '}
+                        {ui.modelPlural} · {ui.autoRefreshLabel}
+                      </>
+                    ) : card.providerId === 'bazaarlink' ? (
+                      ui.oauthBazaarLinkSub
+                    ) : card.providerId === 'orcarouter' ? (
+                      ui.oauthOrcaRouterSub
+                    ) : (
+                      card.subtitle
+                    );
                   return (
                     <a
                       key={card.providerId}
@@ -2356,7 +2373,7 @@ export function KeysConsole({
                         </span>
                         <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-verified rtl:rotate-180 rtl:group-hover:-translate-x-0.5" />
                       </div>
-                      <p dir="ltr" className="line-clamp-2 font-mono text-[10.5px] text-muted-foreground">
+                      <p dir="auto" className="line-clamp-2 font-mono text-[10.5px] text-muted-foreground">
                         {dynamicSubtitle}
                       </p>
                     </a>
@@ -5479,7 +5496,6 @@ function SmartPoolAdvisor({
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
         <div className="flex w-full items-center justify-between gap-3 @2xl:w-auto">
           <h2 className="text-sm font-semibold text-foreground">{ui.advisorTitle}</h2>
-          <span className="text-[11px] text-muted-foreground">{ui.noCardTag}</span>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground @2xl:text-xs">
           <span>

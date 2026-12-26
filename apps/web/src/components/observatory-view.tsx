@@ -170,9 +170,9 @@ function IntegrityTracker({ data }: { readonly data: ObservatorySnapshot | null 
         {providerName && model && (
           <tr>
             <td colSpan={4} className="min-w-0 px-3 pb-2 text-start">
-              <div className="flex min-w-0 items-center justify-between gap-2">
-                {model}
-                {swapOn && <span className="max-w-1/2 min-w-0 shrink-0">{proof}</span>}
+              <div className="flex min-w-0 items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">{model}</div>
+                {swapOn && <span className="max-w-[48%] min-w-0 shrink-0">{proof}</span>}
               </div>
             </td>
           </tr>
@@ -228,7 +228,7 @@ function IntegrityTracker({ data }: { readonly data: ObservatorySnapshot | null 
                 value={VERIFY_LOG_COMMAND}
                 label={labels.copyLogCommand}
                 copiedLabel={t.common.copied}
-                className="size-8"
+                className="size-9"
               />
             </dd>
           </div>
@@ -241,17 +241,17 @@ function IntegrityTracker({ data }: { readonly data: ObservatorySnapshot | null 
         {hasData && (
           <table className="w-full min-w-0 table-fixed border-t border-border text-end text-[11px] [overflow-wrap:anywhere]">
             <thead className="text-muted-foreground">
-              <tr className="[&>th]:py-2 [&>th]:font-medium">
+              <tr className="[&>th]:px-2 [&>th]:py-2 [&>th]:font-medium">
                 <th scope="col" className="ps-3 text-start">
                   {labels.providerModel}
                 </th>
-                <th scope="col" className="w-[17%] text-end sm:w-28">
+                <th scope="col" className="w-[18%] text-end sm:w-28">
                   {labels.checks}
                 </th>
-                <th scope="col" className="w-[23%] text-end sm:w-28">
+                <th scope="col" className="w-[22%] text-end sm:w-28">
                   {labels.match}
                 </th>
-                <th scope="col" className="w-[18%] pe-3 text-end sm:w-28">
+                <th scope="col" className="w-[22%] pe-3 text-end sm:w-28">
                   {labels.swaps}
                 </th>
               </tr>
@@ -291,7 +291,7 @@ type FilterMode = 'all' | 'oauth' | 'zdr' | 'observed';
 type SortKey = 'ttft' | 'success' | 'calls' | 'models' | 'rl429';
 
 export function ObservatoryView({ initialData }: { readonly initialData: ObservatorySnapshot | null }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [data, setData] = React.useState<ObservatorySnapshot | null>(initialData);
   const [loading, setLoading] = React.useState(!initialData);
   const [error, setError] = React.useState<string | null>(null);
@@ -387,12 +387,13 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
           <div className="flex items-center gap-2">
             <Activity className="size-4 text-verified" />
             <h1 className="text-xl font-semibold tracking-tight text-foreground">
-              Free AI Observatory
+              {t.observatory.title}
             </h1>
           </div>
           <p className="text-xs text-muted-foreground">
-            Live 24h speed, TTFT, uptime, and 429 rate across zero-card providers feeding dynamic{' '}
-            <code className="font-mono text-foreground">:fast</code> routing.
+            {t.observatory.subtitlePrefix}{' '}
+            <code dir="ltr" className="font-mono text-foreground">:fast</code>{' '}
+            {t.observatory.subtitleSuffix}
           </p>
         </div>
 
@@ -403,33 +404,45 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
           className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50"
         >
           <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-          <span>Refresh</span>
+          <span>{t.observatory.refresh}</span>
         </button>
       </header>
 
       {/* KPI Strip with Explicit Denominators, Coverage & Neutral Below-Threshold State */}
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 rtl:text-right">
-        <div dir="ltr" className="min-w-0 rounded-lg border border-border bg-surface/60 p-3">
-          <div className="text-[11px] text-muted-foreground">Observed Calls (24h)</div>
-          <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
-            {totalObservedCalls.toLocaleString()}
+        <div dir="ltr" className="min-w-0 rounded-lg border border-border bg-surface/60 p-3 rtl:text-right">
+          <div dir="auto" className="text-[11px] text-muted-foreground">
+            {t.observatory.kpiObservedCalls}
           </div>
-          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-            {observedProviders}/{totalProviders} providers observed
+          <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
+            {totalObservedCalls.toLocaleString(locale)}
+          </div>
+          <div dir="auto" className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+            {formatMessage(t.observatory.kpiProvidersObservedTemplate, {
+              observed: observedProviders.toLocaleString(locale),
+              total: totalProviders.toLocaleString(locale),
+            })}
           </div>
         </div>
-        <div dir="ltr" className="min-w-0 rounded-lg border border-border bg-surface/60 p-3">
-          <div className="text-[11px] text-muted-foreground">Provider Coverage</div>
+        <div dir="ltr" className="min-w-0 rounded-lg border border-border bg-surface/60 p-3 rtl:text-right">
+          <div dir="auto" className="text-[11px] text-muted-foreground">
+            {t.observatory.kpiProviderCoverage}
+          </div>
           <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
             {observedProviders}/{totalProviders}
           </div>
-          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-            {summary?.zdr_providers ?? 0}/{totalProviders} ZDR · {summary?.oauth_providers ?? 0}/
-            {totalProviders} OAuth
+          <div dir="auto" className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+            {formatMessage(t.observatory.kpiCoverageBreakdownTemplate, {
+              zdr: summary?.zdr_providers ?? 0,
+              oauth: summary?.oauth_providers ?? 0,
+              total: totalProviders,
+            })}
           </div>
         </div>
-        <div dir="ltr" className="min-w-0 rounded-lg border border-border bg-surface/60 p-3">
-          <div className="text-[11px] text-muted-foreground">Global Success (24h)</div>
+        <div dir="ltr" className="min-w-0 rounded-lg border border-border bg-surface/60 p-3 rtl:text-right">
+          <div dir="auto" className="text-[11px] text-muted-foreground">
+            {t.observatory.kpiGlobalSuccess}
+          </div>
           <div
             className={cn(
               'mt-1 font-mono text-lg font-semibold tabular-nums',
@@ -442,27 +455,40 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
               ? '—'
               : `${summary.global_success_rate_pct}%`}
           </div>
-          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+          <div dir="auto" className="mt-0.5 font-mono text-[10px] text-muted-foreground">
             {isBelowGlobalThreshold
-              ? `Below threshold (<${MIN_GLOBAL_OBSERVATORY_SAMPLES} samples)`
+              ? formatMessage(t.observatory.kpiBelowThresholdTemplate, {
+                  min: MIN_GLOBAL_OBSERVATORY_SAMPLES,
+                })
               : summary?.median_ttft_ms != null
-                ? `Median p50 TTFT: ${summary.median_ttft_ms}ms`
-                : `${totalObservedCalls} samples`}
+                ? formatMessage(t.observatory.kpiMedianTtftTemplate, {
+                    ms: summary.median_ttft_ms,
+                  })
+                : formatMessage(t.observatory.kpiSamplesTemplate, {
+                    count: totalObservedCalls.toLocaleString(locale),
+                  })}
           </div>
         </div>
-        <div dir="ltr" className="min-w-0 rounded-lg border border-border bg-surface/60 p-3">
-          <div className="text-[11px] text-muted-foreground">Global 429 Rate</div>
+        <div dir="ltr" className="min-w-0 rounded-lg border border-border bg-surface/60 p-3 rtl:text-right">
+          <div dir="auto" className="text-[11px] text-muted-foreground">
+            {t.observatory.kpiGlobal429}
+          </div>
           <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
             {isBelowGlobalThreshold || summary?.global_429_rate_pct == null
               ? '—'
               : `${summary.global_429_rate_pct}%`}
           </div>
-          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+          <div dir="auto" className="mt-0.5 font-mono text-[10px] text-muted-foreground">
             {isBelowGlobalThreshold
               ? data?.data_source === 'catalog-baseline'
-                ? 'Catalog baseline · awaiting traffic'
-                : `${totalObservedCalls}/${MIN_GLOBAL_OBSERVATORY_SAMPLES} min samples`
-              : `${totalObservedCalls.toLocaleString()} observed calls`}
+                ? t.observatory.kpiCatalogBaseline
+                : formatMessage(t.observatory.kpiMinSamplesTemplate, {
+                    count: totalObservedCalls.toLocaleString(locale),
+                    min: MIN_GLOBAL_OBSERVATORY_SAMPLES,
+                  })
+              : formatMessage(t.observatory.kpiObservedCallsSubTemplate, {
+                  count: totalObservedCalls.toLocaleString(locale),
+                })}
           </div>
         </div>
       </section>

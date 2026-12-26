@@ -159,6 +159,30 @@ export function mintFirstApiKeyInNeon(db: NeonHttpDb, key: NewKey): Promise<bool
   return insertKeyIfAllowed(db, key, 1);
 }
 
+/**
+ * Atomically mints a user's initial API key ONLY when zero apikey rows (active, paused,
+ * or revoked) have ever been created for that user. Prevents re-minting after revocation.
+ */
+export async function mintFirstApiKeyIfNoKeysEverInNeon(
+  db: NeonHttpDb,
+  key: NewKey,
+): Promise<boolean> {
+  const rows = await mutateForUser(db, key.userId, sql`
+    INSERT INTO ${apikey} (
+      id, name, start, prefix, key, user_id, enabled, rate_limit_enabled,
+      rate_limit_time_window, rate_limit_max, request_count, expires_at, metadata, created_at, updated_at
+    )
+    SELECT ${key.id}, ${key.name}, ${key.start}, 'wsl_live_', ${key.key}, ${key.userId},
+           true, true, 60000, ${key.rateLimitMax}, 0, ${key.expiresAt?.toISOString() ?? null},
+           ${key.metadata}, statement_timestamp(), statement_timestamp()
+    WHERE NOT EXISTS (
+      SELECT 1 FROM ${apikey} WHERE user_id = ${key.userId}
+    )
+    RETURNING id
+  `);
+  return rows.length === 1 && rows[0]?.id === key.id;
+}
+
 export async function mintApiKeyInNeon(db: NeonHttpDb, key: NewKey): Promise<ApiKeyMintQuotaResult> {
   if (await insertKeyIfAllowed(db, key, MAX_ACTIVE_KEYS_PER_USER)) return { ok: true };
 

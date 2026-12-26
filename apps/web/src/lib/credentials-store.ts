@@ -973,11 +973,27 @@ export async function upsertEncryptedCredential(
         db.execute<{ id: string | null; available: boolean }>(sql`
           WITH slot AS (${capacity}), linked AS (
             SELECT DISTINCT user_id FROM ${account} WHERE ${match} LIMIT 2
+          ), existing_user_provider AS (
+            SELECT id FROM ${account}
+            WHERE provider_id = ${provider} AND user_id = ${userId}
+              AND NOT EXISTS (SELECT 1 FROM linked)
+            ORDER BY updated_at DESC
+            LIMIT 1
           ), attached AS (
             INSERT INTO ${account} (id, account_id, provider_id, user_id, scope, created_at, updated_at)
             SELECT ${accountLink.newLinkId}, ${accountLink.accountId}, ${provider}, ${userId}, ${accountLink.scope},
                    statement_timestamp(), statement_timestamp()
-            FROM slot WHERE ${accountLink.newLinkId !== null} AND NOT EXISTS (SELECT 1 FROM linked)
+            FROM slot
+            WHERE ${accountLink.newLinkId !== null}
+              AND NOT EXISTS (SELECT 1 FROM linked)
+              AND NOT EXISTS (SELECT 1 FROM existing_user_provider)
+            RETURNING user_id
+          ), updated_user_provider AS (
+            UPDATE ${account}
+            SET account_id = ${accountLink.accountId}, scope = ${accountLink.scope}, updated_at = statement_timestamp()
+            WHERE id = (SELECT id FROM existing_user_provider)
+              AND user_id = ${userId}
+              AND EXISTS (SELECT 1 FROM slot)
             RETURNING user_id
           ), relinked AS (
             UPDATE ${account} SET scope = ${accountLink.scope}, updated_at = statement_timestamp()
@@ -986,6 +1002,7 @@ export async function upsertEncryptedCredential(
             RETURNING user_id
           ), permitted AS (
             SELECT 1 WHERE EXISTS (SELECT 1 FROM attached WHERE user_id = ${userId})
+                        OR EXISTS (SELECT 1 FROM updated_user_provider WHERE user_id = ${userId})
                         OR EXISTS (SELECT 1 FROM relinked WHERE user_id = ${userId})
           ), saved AS (${upsert})
           SELECT (SELECT id FROM saved) AS id, EXISTS (SELECT 1 FROM slot) AS available

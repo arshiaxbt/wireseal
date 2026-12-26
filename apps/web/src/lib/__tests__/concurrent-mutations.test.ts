@@ -8,7 +8,7 @@ import {
   ALL_MODELS, decryptSecret, MAX_CREDENTIALS_PER_USER, MAX_USER_ROUTING_PRESETS, sha256Hex,
 } from '@wireseal/shared';
 import { createTestNeon } from './neon-test-db';
-import { POST as postKey, PATCH as patchKey } from '@/app/api/keys/route';
+import { GET as getKeys, POST as postKey, PATCH as patchKey } from '@/app/api/keys/route';
 import { POST as postCombo } from '@/app/api/combos/route';
 import { POST as postObservation } from '@/app/api/observability/route';
 import { POST as postCredential } from '@/app/api/credentials/route';
@@ -213,6 +213,34 @@ describe('API key quotas', () => {
     });
     expect(result).toEqual({ ok: true, rows: [] });
     expect((await store.db.select().from(apikey).where(eq(apikey.id, current.id)))[0]?.enabled).toBe(false);
+  });
+
+  it('auto-mints exactly one default key on first GET /api/keys and never re-mints after revocation', async () => {
+    const [r1, r2] = await Promise.all([
+      getKeys(new Request('https://wireseal.dev/api/keys')),
+      getKeys(new Request('https://wireseal.dev/api/keys')),
+    ]);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    const b1 = (await r1.json()) as { keys: Array<{ id: string }>; autoMintedPlaintextKey?: string };
+    const b2 = (await r2.json()) as { keys: Array<{ id: string }>; autoMintedPlaintextKey?: string };
+    const mintedPayloads = [b1, b2].filter((b) => Boolean(b.autoMintedPlaintextKey));
+    expect(mintedPayloads).toHaveLength(1);
+    expect(mintedPayloads[0]!.autoMintedPlaintextKey).toMatch(/^wsl_live_/);
+    const rowsAfterMint = await store.db.select().from(apikey);
+    expect(rowsAfterMint).toHaveLength(1);
+
+    // Revoke the auto-minted key -> subsequent GET /api/keys MUST NOT re-mint a surprise key
+    await store.db
+      .update(apikey)
+      .set({ enabled: false, revokedAt: new Date(), updatedAt: new Date() })
+      .where(eq(apikey.id, rowsAfterMint[0]!.id));
+    const r3 = await getKeys(new Request('https://wireseal.dev/api/keys'));
+    expect(r3.status).toBe(200);
+    const b3 = (await r3.json()) as { keys: Array<{ id: string }>; autoMintedPlaintextKey?: string };
+    expect(b3.keys).toHaveLength(0);
+    expect(b3.autoMintedPlaintextKey).toBeUndefined();
+    expect(await store.db.select().from(apikey)).toHaveLength(1);
   });
 
   it('fails closed if the atomic batch fails without attempting a second write', async () => {
@@ -529,6 +557,30 @@ describe('OAuth refresh compare-and-swap', () => {
     const plaintext = await decryptSecret({ ...row!, algorithm: 'AES-256-GCM' }, masterKey,
       `${userId}:${provider}:secondary`);
     expect(JSON.parse(plaintext)).toMatchObject({ accessToken: 'winner', refreshToken: 'rotated-winner' });
+  });
+
+  it('keeps Kado account linking idempotent per (user_id, provider_id) across rotated opaque account IDs', async () => {
+    const first = await upsertEncryptedCredential({
+      actor,
+      provider: 'kado',
+      credentialType: 'oauth-kado',
+      secret: 'kado_token_first_1234',
+      complianceGate: 'ad-funded-non-zdr',
+      accountLink: { newLinkId: 'acc_kado_1', accountId: 'kado_opaque_1', scope: 'llm:inference' },
+    });
+    const second = await upsertEncryptedCredential({
+      actor,
+      provider: 'kado',
+      credentialType: 'oauth-kado',
+      secret: 'kado_token_second_5678',
+      complianceGate: 'ad-funded-non-zdr',
+      accountLink: { newLinkId: 'acc_kado_2', accountId: 'kado_opaque_2', scope: 'llm:inference' },
+    });
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    const rows = await store.db.select().from(account);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ userId, providerId: 'kado', accountId: 'kado_opaque_2' });
   });
 
   it('fails closed without purging the cache when the refresh write fails', async () => {

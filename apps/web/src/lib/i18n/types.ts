@@ -433,6 +433,22 @@ export interface Messages {
     readonly resetLabel: string;
   };
   readonly observatory: {
+    readonly title: string;
+    readonly subtitlePrefix: string;
+    readonly subtitleSuffix: string;
+    readonly refresh: string;
+    readonly kpiObservedCalls: string;
+    readonly kpiProvidersObservedTemplate: string;
+    readonly kpiProviderCoverage: string;
+    readonly kpiCoverageBreakdownTemplate: string;
+    readonly kpiGlobalSuccess: string;
+    readonly kpiBelowThresholdTemplate: string;
+    readonly kpiMedianTtftTemplate: string;
+    readonly kpiSamplesTemplate: string;
+    readonly kpiGlobal429: string;
+    readonly kpiCatalogBaseline: string;
+    readonly kpiMinSamplesTemplate: string;
+    readonly kpiObservedCallsSubTemplate: string;
     readonly filterProvider: string;
     readonly export: string;
     readonly downloadTemplate: string;

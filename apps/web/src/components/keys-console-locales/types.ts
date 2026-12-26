@@ -184,6 +184,9 @@ export interface KeysUiStrings {
   readonly unlockedFootnoteRemainingSuffix: string;
   readonly unlockedFootnoteComplete: string;
   readonly unlockedLoadingLabel: string;
+  readonly oauthOpenRouterSub: string;
+  readonly oauthBazaarLinkSub: string;
+  readonly oauthOrcaRouterSub: string;
   readonly advisorTitle: string;
   readonly advisorProviderSingular: string;
   readonly advisorProviderPlural: string;

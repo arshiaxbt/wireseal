@@ -219,7 +219,8 @@ html[lang="fa"] .lusion-root {
 }
 
 .lusion-icon-btn,
-.lusion-lang-btn {
+.lusion-lang-btn,
+.lusion-star-pill {
   height: 38px;
   border-radius: 999px;
   border: 1px solid var(--lusion-hairline);
@@ -238,6 +239,32 @@ html[lang="fa"] .lusion-root {
     color 180ms ease;
 }
 
+.lusion-star-pill {
+  gap: 7px;
+  padding: 0 13px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.lusion-star-pill-sep {
+  width: 1px;
+  height: 13px;
+  background: var(--lusion-hairline-strong);
+  opacity: 0.7;
+}
+
+.lusion-star-pill-star {
+  color: var(--lusion-ink-muted);
+  transition:
+    color 180ms ease,
+    fill 180ms ease,
+    transform 180ms var(--lusion-ease-out);
+}
+
 .lusion-icon-btn {
   width: 38px;
   padding: 0;
@@ -254,8 +281,9 @@ html[lang="fa"] .lusion-root {
 }
 
 .lusion-icon-btn:active,
-.lusion-lang-btn:active {
-  transform: scale(0.94);
+.lusion-lang-btn:active,
+.lusion-star-pill:active {
+  transform: scale(0.95);
 }
 
 .lusion-cta-pill {
@@ -352,9 +380,16 @@ html[lang="fa"] .lusion-root {
 
 @media (hover: hover) and (pointer: fine) {
   .lusion-icon-btn:hover,
-  .lusion-lang-btn:hover {
+  .lusion-lang-btn:hover,
+  .lusion-star-pill:hover {
     border-color: var(--lusion-hairline-strong);
     transform: translateY(-1px);
+  }
+
+  .lusion-star-pill:hover .lusion-star-pill-star {
+    color: #f59e0b;
+    fill: #f59e0b;
+    transform: scale(1.1);
   }
 
   .lusion-cta-pill:hover {
@@ -701,7 +736,14 @@ html[lang="fa"] .lusion-emerald-dot {
     height: 34px;
   }
 
-  .lusion-github-btn {
+  .lusion-star-pill {
+    height: 34px;
+    padding: 0 10px;
+    gap: 5px;
+  }
+
+  .lusion-star-pill-label,
+  .lusion-star-pill-sep {
     display: none;
   }
 
@@ -816,6 +858,12 @@ html[lang="fa"] .lusion-emerald-dot {
     height: 32px;
   }
 
+  .lusion-star-pill {
+    height: 32px;
+    padding: 0 8px;
+    gap: 4px;
+  }
+
   .lusion-lang-btn {
     min-width: 32px;
     height: 32px;
@@ -874,6 +922,8 @@ html[lang="fa"] .lusion-emerald-dot {
 
   .lusion-icon-btn,
   .lusion-lang-btn,
+  .lusion-star-pill,
+  .lusion-star-pill-star,
   .lusion-cta-pill,
   .lusion-cta-secondary,
   .lusion-cta-arrow,
@@ -885,6 +935,8 @@ html[lang="fa"] .lusion-emerald-dot {
   .lusion-cta-secondary:hover,
   .lusion-icon-btn:hover,
   .lusion-lang-btn:hover,
+  .lusion-star-pill:hover,
+  .lusion-star-pill:hover .lusion-star-pill-star,
   .lusion-cta-pill:hover .lusion-cta-arrow {
     transform: none;
   }

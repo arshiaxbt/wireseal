@@ -410,6 +410,11 @@ export const es: Messages = {
     modelsSuffix: 'modelos',
     resetLabel: 'Reinicio:',
   },
+  observatory: {
+    filterProvider: 'Filtrar proveedores',
+    export: 'Exportar',
+    downloadTemplate: 'Descargar la telemetría de las últimas 24 h de los proveedores visibles en {format}',
+  },
   verify: {
     title: 'Verificar',
     subtitleTemplate: 'Verifica recibos firmados e integridad de modelos.',

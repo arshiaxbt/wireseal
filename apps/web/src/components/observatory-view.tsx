@@ -13,8 +13,11 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react';
+import { formatMessage } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/context';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { cn } from '@/lib/utils';
+import { formatObservatoryExport } from './observatory-export';
 
 const MIN_GLOBAL_OBSERVATORY_SAMPLES = 10;
 const MIN_ROW_OBSERVATORY_SAMPLES = 5;
@@ -69,6 +72,7 @@ type FilterMode = 'all' | 'oauth' | 'zdr' | 'observed';
 type SortKey = 'ttft' | 'success' | 'calls' | 'models' | 'rl429';
 
 export function ObservatoryView({ initialData }: { readonly initialData: ObservatorySnapshot | null }) {
+  const { t } = useI18n();
   const [data, setData] = React.useState<ObservatorySnapshot | null>(initialData);
   const [loading, setLoading] = React.useState(!initialData);
   const [error, setError] = React.useState<string | null>(null);
@@ -133,6 +137,20 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
         }
       });
   }, [data, filter, sortBy, query]);
+
+  function downloadProviders(format: 'csv' | 'json') {
+    if (!data || !rows.length) return;
+    const content = formatObservatoryExport(data, rows, format);
+    const type = format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json';
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `wireseal-observatory-24h-${data.generated_at.replaceAll(':', '-')}.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
 
   const summary = data?.summary;
   const totalProviders = summary?.total_providers ?? data?.providers.length ?? 0;
@@ -257,13 +275,39 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
           ))}
         </div>
 
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Filter provider..."
-          className="h-8 w-48 rounded-md border border-border bg-surface px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
-        />
+        <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            aria-label={t.observatory.filterProvider}
+            placeholder={t.observatory.filterProvider}
+            className="h-8 min-w-32 flex-1 rounded-md border border-border bg-surface px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none sm:w-48 sm:flex-none"
+          />
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>{t.observatory.export}</span>
+            <div className="inline-flex rounded-md border border-border bg-surface">
+              {(['csv', 'json'] as const).map((format) => {
+                const label = formatMessage(t.observatory.downloadTemplate, {
+                  format: format.toUpperCase(),
+                });
+                return (
+                  <button
+                    key={format}
+                    type="button"
+                    title={label}
+                    aria-label={label}
+                    disabled={loading || rows.length === 0}
+                    onClick={() => downloadProviders(format)}
+                    className="h-7.5 cursor-pointer border-s border-border px-2.5 font-medium first:rounded-s-md first:border-0 last:rounded-e-md enabled:hover:bg-surface-hover enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {format.toUpperCase()}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Provider Leaderboard Table */}

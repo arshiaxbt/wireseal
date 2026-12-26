@@ -432,6 +432,11 @@ export interface Messages {
     readonly modelsSuffix: string;
     readonly resetLabel: string;
   };
+  readonly observatory: {
+    readonly filterProvider: string;
+    readonly export: string;
+    readonly downloadTemplate: string;
+  };
   readonly verify: {
     readonly title: string;
     readonly subtitleTemplate: string;

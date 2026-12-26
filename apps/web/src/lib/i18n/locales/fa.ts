@@ -410,6 +410,11 @@ export const fa: Messages = {
     modelsSuffix: 'مدل',
     resetLabel: 'ریست:',
   },
+  observatory: {
+    filterProvider: 'فیلتر ارائه‌دهندگان',
+    export: 'خروجی',
+    downloadTemplate: 'دانلود آمار ۲۴ ساعت گذشتهٔ ارائه‌دهندگان نمایش‌داده‌شده با فرمت {format}',
+  },
   verify: {
     title: 'راستی‌آزمایی',
     subtitleTemplate: 'بررسی امضای رسیدها و اصالت زنده مدل‌ها.',

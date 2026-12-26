@@ -184,21 +184,19 @@ Use this skill when connecting Claude Desktop, Claude Code, Cursor, Windsurf, VS
 - **Zero-Spend Sandbox:** \`https://api.wireseal.dev/v1/sandbox\` (no API key required; optional \`Bearer wsl_test_sandbox\`)
 `;
 
-const cachedDigestPromises = new Map<string, Promise<string>>();
+const cachedDigestValues = new Map<string, string>();
 
 async function computeMarkdownSha256(key: string, markdown: string): Promise<string> {
-  const existing = cachedDigestPromises.get(key);
+  const existing = cachedDigestValues.get(key);
   if (existing) return existing;
-  const p = (async () => {
-    const bytes = new TextEncoder().encode(markdown);
-    const hashBuffer = await crypto.subtle.digest('SHA-256', bytes);
-    const hex = Array.from(new Uint8Array(hashBuffer))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-    return `sha256:${hex}`;
-  })();
-  cachedDigestPromises.set(key, p);
-  return p;
+  const bytes = new TextEncoder().encode(markdown);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', bytes);
+  const hex = Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const digest = `sha256:${hex}`;
+  cachedDigestValues.set(key, digest);
+  return digest;
 }
 
 export async function buildAgentSkillsIndexResponse(): Promise<Response> {

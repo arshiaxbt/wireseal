@@ -304,27 +304,15 @@ export async function fetchPublicJwks(
     return cached.jwks;
   }
 
-  if (globalThis.__wiresealJwksInFlight) {
-    return globalThis.__wiresealJwksInFlight;
-  }
-
-  const inFlight = fetchPublicJwksUncached(cfEnvInput)
-    .then((jwks) => {
-      globalThis.__wiresealJwksCache = {
-        jwks,
-        fetchedAt: Date.now(),
-        ttlMs: jwks.keys.length > 0 ? JWKS_CACHE_TTL_MS : JWKS_EMPTY_CACHE_TTL_MS,
-      };
-      return jwks;
-    })
-    .finally(() => {
-      if (globalThis.__wiresealJwksInFlight === inFlight) {
-        globalThis.__wiresealJwksInFlight = undefined;
-      }
-    });
-
-  globalThis.__wiresealJwksInFlight = inFlight;
-  return inFlight;
+  // Never share pending cross-request Promises across Cloudflare Worker IoContexts
+  // (avoids handle_cross_request_promise_resolution errors when Request A ends before Request B awaits).
+  const jwks = await fetchPublicJwksUncached(cfEnvInput);
+  globalThis.__wiresealJwksCache = {
+    jwks,
+    fetchedAt: Date.now(),
+    ttlMs: jwks.keys.length > 0 ? JWKS_CACHE_TTL_MS : JWKS_EMPTY_CACHE_TTL_MS,
+  };
+  return jwks;
 }
 
 function parseModelsStatusSnapshot(rawJson: string | null): Record<string, ModelStatusRecord> | null {
@@ -1166,11 +1154,9 @@ function buildStaticDirectoryFallback(): WiresealDirectoryPayload {
 }
 
 function startDirectoryRefresh(): Promise<WiresealDirectoryPayload> {
-  if (globalThis.__wiresealDirectoryInFlight) {
-    return globalThis.__wiresealDirectoryInFlight;
-  }
-
-  const refreshPromise = loadWiresealDirectoryFresh()
+  // Never await a cross-request global Promise across Cloudflare Worker IoContexts;
+  // cache only resolved directory snapshots so aborted requests never poison subsequent isolates.
+  return loadWiresealDirectoryFresh()
     .then((data) => {
       globalThis.__wiresealDirectoryCache = {
         data,
@@ -1185,15 +1171,7 @@ function startDirectoryRefresh(): Promise<WiresealDirectoryPayload> {
         fetchedAt: Date.now(),
       };
       return fallback;
-    })
-    .finally(() => {
-      if (globalThis.__wiresealDirectoryInFlight === refreshPromise) {
-        globalThis.__wiresealDirectoryInFlight = undefined;
-      }
     });
-
-  globalThis.__wiresealDirectoryInFlight = refreshPromise;
-  return refreshPromise;
 }
 
 export function resetWiresealDirectoryCacheForTests(): void {

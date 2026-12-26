@@ -2,6 +2,8 @@
 import { NextResponse } from 'next/server';
 import { toNextJsHandler } from 'better-auth/next-js';
 import { getAuth } from '@/lib/auth';
+import { checkMagicLinkEmailGuard, isDisposableEmailDomain } from '@/lib/email-guard';
+import { readRuntimeEnvVar } from '@/lib/runtime-env';
 import { verifyTurnstileToken } from '@/lib/turnstile';
 
 const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
@@ -60,31 +62,65 @@ async function handleAuthRequest(request: Request): Promise<Response> {
       }
     }
 
-    // Enforce Cloudflare Turnstile on Magic Link POST requests when TURNSTILE_SECRET_KEY is configured
+    // Enforce disposable email blocking, Cloudflare Turnstile, and burst rate limits on Magic Link POST requests
     if (request.method === 'POST' && url.pathname.includes('magic-link')) {
       let token = request.headers.get('x-turnstile-token')?.trim() || undefined;
-      if (!token) {
-        try {
-          const cloned = request.clone();
-          const body = (await cloned.json().catch(() => null)) as
-            | { turnstileToken?: unknown }
-            | null;
-          if (body && typeof body.turnstileToken === 'string' && body.turnstileToken.trim()) {
-            token = body.turnstileToken.trim();
-          }
-        } catch {
-          // Ignore non-JSON bodies
+      let emailFromBody: string | undefined;
+      try {
+        const cloned = request.clone();
+        const body = (await cloned.json().catch(() => null)) as
+          | { turnstileToken?: unknown; email?: unknown }
+          | null;
+        if (!token && body && typeof body.turnstileToken === 'string' && body.turnstileToken.trim()) {
+          token = body.turnstileToken.trim();
         }
+        if (body && typeof body.email === 'string' && body.email.trim()) {
+          emailFromBody = body.email.trim().toLowerCase();
+        }
+      } catch {
+        // Ignore non-JSON bodies
       }
 
-      const verification = await verifyTurnstileToken(token, extractClientIp(request));
-      if (!verification.ok) {
+      // Fast-reject known disposable/burner email domains BEFORE external Turnstile subrequest
+      if (emailFromBody && isDisposableEmailDomain(emailFromBody)) {
+        const msg =
+          'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub.';
         return withPrivateCacheHeaders(
           NextResponse.json(
-            { error: verification.error ?? 'Human verification failed. Please retry.' },
+            { code: 'disposable_email_blocked', error: msg, message: msg },
             { status: 403 },
           ),
         );
+      }
+
+      const clientIp = extractClientIp(request);
+      const verification = await verifyTurnstileToken(token, clientIp);
+      if (!verification.ok) {
+        const msg = verification.error ?? 'Human verification failed. Please retry.';
+        return withPrivateCacheHeaders(
+          NextResponse.json(
+            { code: 'turnstile_failed', error: msg, message: msg },
+            { status: 403 },
+          ),
+        );
+      }
+
+      if (emailFromBody) {
+        const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
+        const guard = await checkMagicLinkEmailGuard({
+          email: emailFromBody,
+          clientIp,
+          databaseUrl,
+        });
+        if (!guard.ok) {
+          const msg = guard.error ?? 'Unable to send sign-in link right now. Please sign in with GitHub.';
+          return withPrivateCacheHeaders(
+            NextResponse.json(
+              { code: guard.code ?? 'magic_link_blocked', error: msg, message: msg },
+              { status: guard.status ?? 429 },
+            ),
+          );
+        }
       }
     }
 

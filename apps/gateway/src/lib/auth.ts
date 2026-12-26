@@ -125,15 +125,15 @@ export type AuthResult =
     };
 
 const KV_API_KEY_PREFIX = 'apikey:sha256:';
-export const API_KEY_KV_CACHE_TTL_SECONDS = 3600;
-export const API_KEY_ISOLATE_TTL_MS = 15_000;
+export const API_KEY_KV_CACHE_TTL_SECONDS = 21_600;
+export const API_KEY_ISOLATE_TTL_MS = 60_000;
 const API_KEY_ISOLATE_MAX_ENTRIES = 512;
 export const INVALID_API_KEY_ISOLATE_TTL_MS = 30_000;
 const INVALID_API_KEY_ISOLATE_MAX_ENTRIES = 512;
 
 export const KV_ENCRYPTED_CREDS_PREFIX = 'creds:v1:';
-export const ENCRYPTED_CREDS_KV_TTL_SECONDS = 3600;
-export const ENCRYPTED_CREDS_ISOLATE_TTL_MS = 30_000;
+export const ENCRYPTED_CREDS_KV_TTL_SECONDS = 21_600;
+export const ENCRYPTED_CREDS_ISOLATE_TTL_MS = 120_000;
 const ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES = 256;
 
 export const API_KEY_USAGE_FLUSH_INTERVAL_MS = 60 * 1000;
@@ -1800,7 +1800,8 @@ export async function resolveAllUserProviderCredentials(options: {
             ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES,
           );
 
-          if (env.GATEWAY_KV) {
+          // Skip KV writes for zero-BYOK accounts; isolate RAM caches [] for 2m so KV Free put budget is preserved.
+          if (env.GATEWAY_KV && encryptedRows.length > 0) {
             const envelope: EncryptedCredentialsKvEnvelope = {
               version: 1,
               rows: encryptedRows,

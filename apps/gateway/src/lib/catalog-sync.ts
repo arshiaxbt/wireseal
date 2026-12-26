@@ -67,7 +67,7 @@ export const MODEL_HEALTH_ISOLATE_TTL_MS = 30_000; // 30s isolate memory cache
 export const KV_PROVIDER_OUTAGES_KEY = 'provider:outage:v1';
 export const PROVIDER_OUTAGE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const PROVIDER_OUTAGE_MEMORY_TTL_MS = 30 * 1000; // 30s isolate memory cache
-const PROVIDER_OUTAGE_DEDUP_REMAINING_MS = 2 * 60 * 1000; // Skip redundant KV writes when >2m remains
+const PROVIDER_OUTAGE_DEDUP_REMAINING_MS = 8 * 60 * 1000; // Skip redundant KV writes when >8m remains
 const PROVIDER_OUTAGE_KV_TTL_SECONDS = Math.max(60, Math.ceil(PROVIDER_OUTAGE_TTL_MS / 1000));
 
 /** Legacy read-compatibility keys (never written in V3.0+). */

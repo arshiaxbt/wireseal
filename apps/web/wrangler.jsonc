@@ -3,7 +3,7 @@
   "name": "wireseal-web",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-01-15",
-  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public", "no_handle_cross_request_promise_resolution"],
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"

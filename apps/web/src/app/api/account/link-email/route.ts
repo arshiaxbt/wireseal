@@ -8,6 +8,7 @@ import { bytesToBase64Url, sha256Hex } from '@wireseal/shared';
 import { eq } from 'drizzle-orm';
 import { resolveBaseUrl } from '@/lib/auth';
 import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-store';
+import { isDisposableEmailDomain } from '@/lib/email-guard';
 
 const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
 
@@ -71,9 +72,14 @@ function isDisallowedLinkEmail(email: string): boolean {
   const atIndex = email.lastIndexOf('@');
   if (atIndex < 0) return true;
   const domain = email.slice(atIndex + 1).toLowerCase();
-  return BLOCKED_LINK_EMAIL_DOMAINS.some(
-    (blocked) => domain === blocked || domain.endsWith(`.${blocked}`),
-  );
+  if (
+    BLOCKED_LINK_EMAIL_DOMAINS.some(
+      (blocked) => domain === blocked || domain.endsWith(`.${blocked}`),
+    )
+  ) {
+    return true;
+  }
+  return isDisposableEmailDomain(email);
 }
 
 const LinkEmailSchema = z.object({
@@ -85,7 +91,8 @@ const LinkEmailSchema = z.object({
     .max(254, 'Email address is too long.')
     .email('Enter a valid email address.')
     .refine((value) => !isDisallowedLinkEmail(value), {
-      message: 'Synthetic or local placeholder email domains cannot be linked.',
+      message:
+        'Disposable, synthetic, or local placeholder email domains cannot be linked. Use a permanent email address.',
     }),
 });
 
@@ -292,12 +299,19 @@ async function handlePost(request: Request) {
 
     if (sendResult && typeof sendResult === 'object' && 'error' in sendResult && sendResult.error) {
       await db.delete(verification).where(eq(verification.id, verificationId)).catch(() => undefined);
+      const errObj = sendResult.error as { name?: string; message?: string; statusCode?: number };
+      const isQuota =
+        errObj.name === 'daily_quota_exceeded' ||
+        errObj.statusCode === 429 ||
+        /quota|rate.?limit/i.test(errObj.message ?? '');
       return NextResponse.json(
         {
-          error: 'email_send_failed',
-          message: 'Could not send verification email. Please try again.',
+          error: isQuota ? 'email_quota_exceeded' : 'email_send_failed',
+          message: isQuota
+            ? 'Email verification is temporarily at daily capacity. Please retry tomorrow or continue using GitHub sign-in.'
+            : 'Could not send verification email. Please try again.',
         },
-        { status: 502, headers: NO_STORE_HEADERS },
+        { status: isQuota ? 429 : 502, headers: NO_STORE_HEADERS },
       );
     }
   } catch {

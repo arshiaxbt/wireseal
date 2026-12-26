@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { betterAuth } from 'better-auth';
+import { APIError } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { magicLink } from 'better-auth/plugins/magic-link';
 import { createNeonHttpDb, schema } from '@wireseal/db';
 import { Resend } from 'resend';
 import { bytesToBase64Url } from '@wireseal/shared';
+import { isDisposableEmailDomain } from './email-guard';
 import { readRuntimeEnvVar } from './runtime-env';
 import { getPublicAppUrl } from './utils';
 
@@ -155,6 +157,11 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
     baseURL: config.baseURL,
     trustedOrigins: [...config.trustedOrigins],
     secret: config.secret,
+    advanced: {
+      ipAddress: {
+        ipAddressHeaders: ['cf-connecting-ip', 'x-forwarded-for'],
+      },
+    },
     ...(db
       ? {
           database: drizzleAdapter(db, {
@@ -195,12 +202,18 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
       magicLink({
         expiresIn: 60 * 10, // 10 minutes
         sendMagicLink: async ({ email, url }) => {
+          if (isDisposableEmailDomain(email)) {
+            throw new APIError('FORBIDDEN', {
+              message:
+                'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub.',
+            });
+          }
           if (!config.resendApiKey) {
             console.info(`[Wireseal Magic Link — Dev Preview] ${email} -> ${url}`);
             return;
           }
           const resend = new Resend(config.resendApiKey);
-          await resend.emails.send({
+          const sendResult = await resend.emails.send({
             from: config.resendFromEmail,
             to: email,
             subject: 'Sign in to Wireseal',
@@ -219,6 +232,24 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
               </div>
             `,
           });
+
+          if (sendResult && typeof sendResult === 'object' && 'error' in sendResult && sendResult.error) {
+            const errObj = sendResult.error as { name?: string; message?: string; statusCode?: number };
+            const isQuota =
+              errObj.name === 'daily_quota_exceeded' ||
+              errObj.statusCode === 429 ||
+              /quota|rate.?limit/i.test(errObj.message ?? '');
+            if (isQuota) {
+              throw new APIError('TOO_MANY_REQUESTS', {
+                message:
+                  'Email sign-in is temporarily at daily capacity. Please sign in instantly with GitHub instead.',
+              });
+            }
+            throw new APIError('SERVICE_UNAVAILABLE', {
+              message:
+                'Could not deliver the sign-in email right now. Please sign in with GitHub or retry shortly.',
+            });
+          }
         },
       }),
     ],

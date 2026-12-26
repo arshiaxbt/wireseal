@@ -824,13 +824,13 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
   });
 
   // =========================================================================
-  // Fix #4: Raised KV Cache TTLs (300s -> 3600s)
+  // Fix #4: Raised KV Cache TTLs (300s -> 3600s -> 21600s to stay well inside KV Free 1k puts/day)
   // =========================================================================
-  describe('Fix #4: KV Cache TTLs raised to 3600s', () => {
-    it('exports 3600s KV TTL constants for API keys, encrypted credentials, and user combos', () => {
-      expect(API_KEY_KV_CACHE_TTL_SECONDS).toBe(3600);
-      expect(ENCRYPTED_CREDS_KV_TTL_SECONDS).toBe(3600);
-      expect(USER_COMBOS_KV_TTL_SECONDS).toBe(3600);
+  describe('Fix #4: KV Cache TTLs raised to 21600s (6h)', () => {
+    it('exports 21600s KV TTL constants for API keys, encrypted credentials, and user combos', () => {
+      expect(API_KEY_KV_CACHE_TTL_SECONDS).toBe(21_600);
+      expect(ENCRYPTED_CREDS_KV_TTL_SECONDS).toBe(21_600);
+      expect(USER_COMBOS_KV_TTL_SECONDS).toBe(21_600);
     });
   });
 });

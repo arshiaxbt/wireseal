@@ -19,8 +19,12 @@ const OBSERVATORY_KV_TTL_SECONDS = 86_400;
  * keeping KV writes strictly inside Cloudflare Workers Free's 1,000 puts/day cap.
  */
 export const OBSERVATORY_FLUSH_INTERVAL_MS = 900_000;
-/** Short failure flush debounce (10s) after immediate cold-isolate flush so short-lived workers don't drop failure streaks. */
-export const OBSERVATORY_FAILURE_FLUSH_DEBOUNCE_MS = 10_000;
+/**
+ * Failure telemetry flush debounce matches the 15-minute observatory cadence so upstream 429/503
+ * bursts never exceed Cloudflare Workers KV Free's 1,000 puts/day cap. In-isolate RAM still
+ * updates immediately on every failure for instant routing awareness.
+ */
+export const OBSERVATORY_FAILURE_FLUSH_DEBOUNCE_MS = 900_000;
 const OBSERVATORY_MAX_PENDING_BUFFER = 500;
 const OBSERVATORY_MAX_MODEL_PROVIDER_KEYS = 250;
 const OBSERVATORY_READ_ISOLATE_TTL_MS = 30_000;
@@ -485,6 +489,8 @@ export function recordLiveProviderObservation(
         existing &&
         existing.version === 1 &&
         nowMs - (existing.windowStartMs ?? 0) <= 24 * 60 * 60 * 1000;
+      const lastGlobalWriteMs =
+        isFresh && typeof existing.updatedAt === 'string' ? Date.parse(existing.updatedAt) : NaN;
       const merged: LiveTelemetryStorePayload = isFresh
         ? cloneRollingPayload(existing, new Date(nowMs).toISOString())
         : {
@@ -497,9 +503,18 @@ export function recordLiveProviderObservation(
 
       applyPendingObservationsToPayload(merged, batch);
 
-      await env.GATEWAY_KV!.put(KV_OBSERVATORY_TELEMETRY_KEY, JSON.stringify(merged), {
-        expirationTtl: OBSERVATORY_KV_TTL_SECONDS,
-      });
+      // Global cross-isolate write gate: never exceed 1 KV put per effectiveFlushIntervalMs
+      // across ALL Cloudflare POP isolates combined (<= 96 puts/day worldwide).
+      const withinGlobalDebounce =
+        Number.isFinite(lastGlobalWriteMs) &&
+        nowMs >= lastGlobalWriteMs &&
+        nowMs - lastGlobalWriteMs < effectiveFlushIntervalMs;
+
+      if (!withinGlobalDebounce) {
+        await env.GATEWAY_KV!.put(KV_OBSERVATORY_TELEMETRY_KEY, JSON.stringify(merged), {
+          expirationTtl: OBSERVATORY_KV_TTL_SECONDS,
+        });
+      }
       cachedSnapshot = { payload: merged, loadedAtMs: nowMs };
       cachedSpeedMap = { map: buildSpeedMapFromPayload(merged), loadedAtMs: nowMs };
     } catch {

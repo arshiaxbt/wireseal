@@ -60,8 +60,8 @@ export interface ObservabilityBroadcastEvent {
 }
 
 export const KV_OBSERVABILITY_PREFIX = 'obs:v1:';
-const OBSERVABILITY_KV_TTL_SECONDS = 300;
-const OBSERVABILITY_ISOLATE_TTL_MS = 60_000;
+export const OBSERVABILITY_KV_TTL_SECONDS = 21_600;
+const OBSERVABILITY_ISOLATE_TTL_MS = 300_000;
 const BROADCAST_TIMEOUT_MS = 4_000;
 
 const isolateObsCache = new Map<
@@ -191,7 +191,8 @@ async function loadUserObservabilityConfigs(
       if (first !== undefined) isolateObsCache.delete(first);
     }
     isolateObsCache.set(userId, { configs, cachedAtMs: nowMs });
-    if (env.GATEWAY_KV) {
+    // Skip KV writes for empty observability arrays (99% of users); isolate RAM caches [] for 5m.
+    if (env.GATEWAY_KV && configs.length > 0) {
       await env.GATEWAY_KV
         .put(kvKey, JSON.stringify(configs), { expirationTtl: OBSERVABILITY_KV_TTL_SECONDS })
         .catch(() => {});

@@ -11,8 +11,8 @@ import {
 import type { GatewayBindings, UserCombosResolver } from '../env.js';
 
 export const KV_USER_COMBOS_PREFIX = 'combos:v1:';
-export const USER_COMBOS_KV_TTL_SECONDS = 3600;
-export const USER_COMBOS_ISOLATE_TTL_MS = 15_000;
+export const USER_COMBOS_KV_TTL_SECONDS = 21_600;
+export const USER_COMBOS_ISOLATE_TTL_MS = 120_000;
 const USER_COMBOS_ISOLATE_MAX_ENTRIES = 256;
 
 const VALID_PROVIDER_SET = new Set<string>(UPSTREAM_PROVIDER_IDS);
@@ -204,7 +204,8 @@ export async function loadUserRoutingPresets(options: {
 
     setBoundedEntry(trimmedUserId, { presets, cachedAtMs: nowMs });
 
-    if (env.GATEWAY_KV) {
+    // Skip KV writes for empty custom combo arrays to preserve Cloudflare KV Free daily put budget.
+    if (env.GATEWAY_KV && presets.length > 0) {
       const kvWrite = env.GATEWAY_KV
         .put(kvKey, JSON.stringify(presets), {
           expirationTtl: USER_COMBOS_KV_TTL_SECONDS,

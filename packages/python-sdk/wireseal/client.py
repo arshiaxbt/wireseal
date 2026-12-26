@@ -8,13 +8,15 @@ import json
 import math
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from email.utils import parsedate_to_datetime
+from typing import Any, Literal, TypedDict
 
 DEFAULT_BASE_URL = "https://api.wireseal.dev/v1"
 SDK_VERSION = "2.1.0"
@@ -153,6 +155,88 @@ class ReceiptVerificationResult:
     reason: str | None = None
 
 
+WiresealExhaustedProviderKind = Literal[
+    "rate_limited", "quota_exhausted", "timeout", "upstream_error"
+]
+
+
+@dataclass(frozen=True)
+class WiresealExhaustedProviderInfo:
+    provider: str
+    reason: str
+    retry_after_seconds: float
+    cooldown_until_ms: int
+    status: int | None = None
+    kind: WiresealExhaustedProviderKind | None = None
+
+
+@dataclass(frozen=True)
+class WiresealErrorContext:
+    code: str
+    limit_type: str | None = None
+    required_providers: tuple[str, ...] = ()
+    connected_providers: tuple[str, ...] = ()
+    exhausted_providers: tuple[WiresealExhaustedProviderInfo, ...] = ()
+    supports_oauth: bool | None = None
+    suggested_modifiers: tuple[str, ...] = ()
+
+
+def _error_record(body: Any) -> dict[str, Any]:
+    if not isinstance(body, dict):
+        return {}
+    if isinstance(body.get("error"), dict):
+        return body["error"]
+    response = body.get("response")
+    if isinstance(response, dict) and isinstance(response.get("error"), dict):
+        return response["error"]
+    return body
+
+
+def _exhausted_provider(item: Any) -> WiresealExhaustedProviderInfo | None:
+    if not isinstance(item, dict):
+        return None
+    provider, reason = item.get("provider"), item.get("reason")
+    retry, until = item.get("retryAfterSeconds"), item.get("cooldownUntilMs")
+    status, kind = item.get("status"), item.get("kind")
+    if (
+        not isinstance(provider, str) or not provider.strip() or not isinstance(reason, str)
+        or not isinstance(retry, (int, float)) or isinstance(retry, bool) or not 0 <= retry < math.inf
+        or type(until) is not int or not 0 <= until <= 2**53 - 1
+        or (status is not None and (type(status) is not int or not 100 <= status <= 599))
+        or kind not in (None, "rate_limited", "quota_exhausted", "timeout", "upstream_error")
+    ):
+        return None
+    return WiresealExhaustedProviderInfo(provider, reason, retry, until, status, kind)
+
+
+def parse_wireseal_error_context(body: Any) -> WiresealErrorContext | None:
+    """Read routing details from a caught error or decoded HTTP/SSE response."""
+    if isinstance(body, WiresealError):
+        return body.wireseal
+    if not isinstance(body, dict):
+        return None
+    ctx = _error_record(body).get("wireseal", body.get("wireseal"))
+    if not isinstance(ctx, dict) or not isinstance(ctx.get("code"), str) or not ctx["code"].strip():
+        return None
+
+    def strings(key: str) -> tuple[str, ...]:
+        items = ctx.get(key)
+        return tuple(v for v in items if isinstance(v, str)) if isinstance(items, list) else ()
+
+    entries = ctx.get("exhaustedProviders")
+    return WiresealErrorContext(
+        code=ctx["code"].strip(),
+        limit_type=ctx.get("limitType") if isinstance(ctx.get("limitType"), str) else None,
+        required_providers=strings("requiredProviders"),
+        connected_providers=strings("connectedProviders"),
+        exhausted_providers=tuple(
+            provider for item in entries if (provider := _exhausted_provider(item)) is not None
+        ) if isinstance(entries, list) else (),
+        supports_oauth=ctx.get("supportsOAuth") if isinstance(ctx.get("supportsOAuth"), bool) else None,
+        suggested_modifiers=strings("suggestedModifiers"),
+    )
+
+
 class WiresealError(Exception):
     """Structured error raised when the Wireseal AI Gateway returns a non-2xx HTTP status."""
 
@@ -174,24 +258,41 @@ class WiresealError(Exception):
         self.retry_after = retry_after
         self.meta = meta or WiresealMeta()
         self.body = body
+        self.wireseal = parse_wireseal_error_context(body)
+        self.exhausted_providers = self.wireseal.exhausted_providers if self.wireseal else ()
+        self.is_retryable = status_code in (408, 409, 429) or status_code >= 500
+
+
+class _MediaModifiers(TypedDict):
+    zdr: bool | None
+    fast: bool | None
+    fallback: bool | None
+    never_stop: bool | None
+    redact: bool | None
+    cache: bool | None
+
+
+class _ModelModifiers(_MediaModifiers):
+    compact: bool | None
+    online: bool | None
 
 
 def build_model_id(
     model: str,
     *,
-    zdr: bool = False,
-    fast: bool = False,
-    fallback: bool = False,
-    never_stop: bool = False,
-    redact: bool = False,
-    compact: bool = False,
-    online: bool = False,
-    cache: bool = False,
+    zdr: bool | None = None,
+    fast: bool | None = None,
+    fallback: bool | None = None,
+    never_stop: bool | None = None,
+    redact: bool | None = None,
+    compact: bool | None = None,
+    online: bool | None = None,
+    cache: bool | None = None,
 ) -> str:
     """Build a canonical Wireseal model slug with composable trailing modifiers.
 
     Always preserves upstream ``:free`` suffixes and deduplicates existing trailing
-    Wireseal modifiers without clobbering modifiers already encoded on ``model``.
+    Wireseal modifiers. Omit a flag to preserve it, or pass False to remove it.
     """
     trimmed = model.strip()
     if not trimmed:
@@ -220,8 +321,8 @@ def build_model_id(
         "cache": cache,
     }
     for key, enabled in requested_flags.items():
-        if enabled:
-            active[key] = True
+        if isinstance(enabled, bool):
+            active[key] = enabled
 
     out = base
     for key, suffix in _CANONICAL_MODIFIERS:
@@ -281,11 +382,11 @@ def _parse_web_search_active(val: str | None) -> bool:
 
 
 def _parse_optional_int(val: str | None) -> int | None:
-    if not val:
+    if not val or not val.isascii() or not val.isdecimal():
         return None
     try:
         parsed = int(val)
-        return parsed if parsed >= 0 else None
+        return parsed if parsed <= 2**53 - 1 else None
     except ValueError:
         return None
 
@@ -294,9 +395,8 @@ def _parse_optional_ratio(val: str | None) -> float | None:
     if not val:
         return None
     try:
-        if val.endswith("%"):
-            return float(val[:-1].strip()) / 100.0
-        return float(val)
+        ratio = float(val[:-1].strip()) / 100.0 if val.endswith("%") else float(val)
+        return ratio if math.isfinite(ratio) else None
     except ValueError:
         return None
 
@@ -474,14 +574,14 @@ def _clean_provider_routing(
 
 def build_wireseal_headers(
     *,
-    zdr: bool = False,
-    fast: bool = False,
-    fallback: bool = False,
-    never_stop: bool = False,
-    redact: bool = False,
-    compact: bool = False,
-    online: bool = False,
-    cache: bool = False,
+    zdr: bool | None = None,
+    fast: bool | None = None,
+    fallback: bool | None = None,
+    never_stop: bool | None = None,
+    redact: bool | None = None,
+    compact: bool | None = None,
+    online: bool | None = None,
+    cache: bool | None = None,
     provider_routing: Mapping[str, Any] | None = None,
     session_id: str | None = None,
     extra_headers: Mapping[str, str] | None = None,
@@ -544,6 +644,20 @@ def _is_meaningful_error_value(val: Any) -> bool:
     return bool(val)
 
 
+_STREAM_ERROR_STATUS = {
+    "permission_error": 403,
+    "security_policy_error": 403,
+    "upstream_forged_tool_call_blocked": 403,
+    "rate_limit_error": 429,
+    "rate_limit_exceeded": 429,
+    "upstream_429": 429,
+    "authentication_error": 401,
+    "invalid_api_key": 401,
+    "invalid_request_error": 400,
+    "zdr_route_unavailable": 422,
+}
+
+
 def _build_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> WiresealError | None:
     """Build :class:`WiresealError` when a payload carries a real mid-stream or bare JSON error."""
     raw_err: Any = None
@@ -581,36 +695,13 @@ def _build_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> WiresealE
         else None
     )
 
-    status_code = 502
+    status_code = _STREAM_ERROR_STATUS.get(error_type or "", _STREAM_ERROR_STATUS.get(code or "", 502))
     if err_obj is not None:
-        raw_status = err_obj.get("status")
-        raw_status_code = err_obj.get("status_code")
-        raw_code_num = err_obj.get("code")
-        if isinstance(raw_status, int) and not isinstance(raw_status, bool):
-            status_code = raw_status
-        elif isinstance(raw_status_code, int) and not isinstance(raw_status_code, bool):
-            status_code = raw_status_code
-        elif isinstance(raw_code_num, int) and not isinstance(raw_code_num, bool):
-            status_code = raw_code_num
-        elif error_type in ("security_policy_error", "permission_error") or code in (
-            "security_policy_error",
-            "permission_error",
-            "upstream_forged_tool_call_blocked",
-        ):
-            status_code = 403
-        elif error_type == "rate_limit_error" or code in (
-            "rate_limit_error",
-            "rate_limit_exceeded",
-            "upstream_429",
-        ):
-            status_code = 429
-        elif error_type == "authentication_error" or code in (
-            "authentication_error",
-            "invalid_api_key",
-        ):
-            status_code = 401
-        elif error_type == "invalid_request_error" or code == "invalid_request_error":
-            status_code = 400
+        for key in ("status", "status_code", "code"):
+            explicit = err_obj.get(key)
+            if type(explicit) is int and 400 <= explicit <= 599:
+                status_code = explicit
+                break
 
     return WiresealError(
         message,
@@ -803,15 +894,20 @@ class WiresealStream(Iterator[dict[str, Any]]):
 def _parse_retry_after(val: str | None) -> float | None:
     if not val:
         return None
+    val = val.strip()
+    if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", val):
+        delay = float(val)
+        return delay if math.isfinite(delay) else None
     try:
-        return float(val.strip())
-    except ValueError:
+        date = parsedate_to_datetime(val)
+        if date.tzinfo is None:
+            return None
+        return max(0, math.ceil(date.timestamp() - time.time()))
+    except (ValueError, TypeError, OverflowError, OSError):
         return None
 
 
 def _build_http_error(err: urllib.error.HTTPError) -> WiresealError:
-    meta = parse_wireseal_headers(err.headers)
-    retry_after = _parse_retry_after(err.headers.get("Retry-After") if err.headers else None)
     raw_bytes = b""
     try:
         raw_bytes = err.read() if hasattr(err, "read") else b""
@@ -820,8 +916,15 @@ def _build_http_error(err: urllib.error.HTTPError) -> WiresealError:
         if callable(close_fn):
             close_fn()
     raw_text = raw_bytes.decode("utf-8", errors="replace") if raw_bytes else ""
+    return _http_error_from_response(err.code, err.headers, raw_text)
+
+
+def _http_error_from_response(status: int, headers: Any, raw_text: str) -> WiresealError:
+    normalized = _normalize_headers_map(headers)
+    meta = parse_wireseal_headers(normalized)
+    retry_after = _parse_retry_after(normalized.get("retry-after"))
     body: Any = None
-    message = f"Wireseal API request failed with status {err.code}"
+    message = f"Wireseal API request failed with status {status}"
     code: str | None = None
     error_type: str | None = None
 
@@ -829,7 +932,9 @@ def _build_http_error(err: urllib.error.HTTPError) -> WiresealError:
         try:
             body = json.loads(raw_text)
             if isinstance(body, dict):
-                err_obj = body.get("error") if isinstance(body.get("error"), dict) else body
+                err_obj = _error_record(body)
+                if isinstance(err_obj.get("error"), str) and err_obj["error"].strip():
+                    message = err_obj["error"].strip()
                 if isinstance(err_obj.get("message"), str) and err_obj["message"].strip():
                     message = err_obj["message"].strip()
                 if isinstance(err_obj.get("code"), str) and err_obj["code"].strip():
@@ -842,7 +947,7 @@ def _build_http_error(err: urllib.error.HTTPError) -> WiresealError:
 
     return WiresealError(
         message,
-        status_code=int(err.code),
+        status_code=status,
         code=code,
         error_type=error_type,
         retry_after=retry_after,
@@ -1118,6 +1223,8 @@ class Wireseal:
         self.api_key = api_key.strip()
         self.base_url = _normalize_base_url(base_url)
         self.timeout = float(timeout)
+        if not math.isfinite(self.timeout) or self.timeout <= 0:
+            raise ValueError("timeout must be a positive finite number of seconds")
         self.session_id = session_id.strip() if session_id and session_id.strip() else None
         self.default_provider_routing = _clean_provider_routing(default_provider_routing)
         self.default_headers = dict(default_headers) if default_headers else {}
@@ -1173,6 +1280,10 @@ class Wireseal:
             return urllib.request.urlopen(req, timeout=self.timeout)
         except urllib.error.HTTPError as err:
             raise _build_http_error(err) from err
+        except urllib.error.URLError as err:
+            if isinstance(err.reason, TimeoutError):
+                raise TimeoutError(str(err.reason)) from err
+            raise
 
     def chat_completions(
         self,
@@ -1180,14 +1291,14 @@ class Wireseal:
         messages: list[dict[str, Any]],
         *,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        fast: bool = False,
-        fallback: bool = False,
-        never_stop: bool = False,
-        redact: bool = False,
-        compact: bool = False,
-        online: bool = False,
-        cache: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        compact: bool | None = None,
+        online: bool | None = None,
+        cache: bool | None = None,
         response_format: Mapping[str, Any] | None = None,
         tools: list[dict[str, Any]] | None = None,
         stream: bool = False,
@@ -1196,17 +1307,11 @@ class Wireseal:
         **kwargs: Any,
     ) -> WiresealResponse | WiresealStream:
         """Call ``POST /chat/completions`` (sync JSON or SSE streaming iterator)."""
-        effective_model = build_model_id(
-            model,
-            zdr=zdr,
-            fast=fast,
-            fallback=fallback,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
-            online=online,
-            cache=cache,
+        modifiers = _ModelModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, compact=compact, online=online, cache=cache,
         )
+        effective_model = build_model_id(model, **modifiers)
         effective_routing = self._merge_provider_routing(provider_routing)
 
         payload: dict[str, Any] = {
@@ -1223,14 +1328,7 @@ class Wireseal:
             payload["provider"] = effective_routing
 
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            fast=fast,
-            fallback=fallback,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
-            online=online,
-            cache=cache,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1261,14 +1359,14 @@ class Wireseal:
         input_data: str | list[dict[str, Any]],
         *,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        fast: bool = False,
-        fallback: bool = False,
-        never_stop: bool = False,
-        redact: bool = False,
-        compact: bool = False,
-        online: bool = False,
-        cache: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        compact: bool | None = None,
+        online: bool | None = None,
+        cache: bool | None = None,
         tools: list[dict[str, Any]] | None = None,
         stream: bool = False,
         session_id: str | None = None,
@@ -1276,17 +1374,11 @@ class Wireseal:
         **kwargs: Any,
     ) -> WiresealResponse | WiresealStream:
         """Call ``POST /responses`` (OpenAI Responses API)."""
-        effective_model = build_model_id(
-            model,
-            zdr=zdr,
-            fast=fast,
-            fallback=fallback,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
-            online=online,
-            cache=cache,
+        modifiers = _ModelModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, compact=compact, online=online, cache=cache,
         )
+        effective_model = build_model_id(model, **modifiers)
         effective_routing = self._merge_provider_routing(provider_routing)
 
         payload: dict[str, Any] = {
@@ -1301,14 +1393,7 @@ class Wireseal:
             payload["provider"] = effective_routing
 
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            fast=fast,
-            fallback=fallback,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
-            online=online,
-            cache=cache,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1340,22 +1425,24 @@ class Wireseal:
         questions: Mapping[str, Any],
         *,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        never_stop: bool = False,
-        redact: bool = False,
-        compact: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        compact: bool | None = None,
+        online: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
         """Call ``POST /decisions`` for structured calibrated decisions."""
-        effective_model = build_model_id(
-            model or "wireseal/decision",
-            zdr=zdr,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
+        modifiers = _ModelModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, compact=compact, online=online, cache=cache,
         )
+        effective_model = build_model_id(model or "wireseal/decision", **modifiers)
         effective_routing = self._merge_provider_routing(provider_routing)
 
         payload: dict[str, Any] = {
@@ -1368,10 +1455,7 @@ class Wireseal:
             payload["provider"] = effective_routing
 
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1398,20 +1482,22 @@ class Wireseal:
         *,
         dimensions: int | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        redact: bool = False,
-        cache: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
         """Call ``POST /embeddings``."""
-        effective_model = build_model_id(
-            model or "wireseal/embed",
-            zdr=zdr,
-            redact=redact,
-            cache=cache,
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
         )
+        effective_model = build_model_id(model or "wireseal/embed", **modifiers)
         effective_routing = self._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {
             "model": effective_model,
@@ -1424,9 +1510,7 @@ class Wireseal:
             payload["provider"] = effective_routing
 
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            redact=redact,
-            cache=cache,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1452,6 +1536,8 @@ class Wireseal:
         modality: str | None = None,
         tab: str | None = None,
         include_media: bool | None = None,
+        include_offline: bool | None = None,
+        connected_only: bool | None = None,
         extra_headers: Mapping[str, str] | None = None,
     ) -> WiresealResponse:
         """Call ``GET /models`` to list live Wireseal models and connected providers."""
@@ -1462,6 +1548,10 @@ class Wireseal:
             params["tab"] = tab
         if include_media is not None:
             params["include_media"] = "true" if include_media else "false"
+        if include_offline is not None:
+            params["include_offline"] = "true" if include_offline else "false"
+        if connected_only is not None:
+            params["connected_only"] = "true" if connected_only else "false"
         qs = urllib.parse.urlencode(params)
         path = f"/models?{qs}" if qs else "/models"
 
@@ -1546,14 +1636,14 @@ class Wireseal:
         system: str | list[dict[str, Any]] | None = None,
         tools: list[dict[str, Any]] | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        fast: bool = False,
-        fallback: bool = False,
-        never_stop: bool = False,
-        redact: bool = False,
-        compact: bool = False,
-        online: bool = False,
-        cache: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        compact: bool | None = None,
+        online: bool | None = None,
+        cache: bool | None = None,
         stream: bool = False,
         session_id: str | None = None,
         anthropic_version: str = "2023-06-01",
@@ -1561,17 +1651,11 @@ class Wireseal:
         **kwargs: Any,
     ) -> WiresealResponse | WiresealStream:
         """Call ``POST /messages`` (Anthropic Messages API, sync or SSE stream)."""
-        effective_model = build_model_id(
-            model,
-            zdr=zdr,
-            fast=fast,
-            fallback=fallback,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
-            online=online,
-            cache=cache,
+        modifiers = _ModelModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, compact=compact, online=online, cache=cache,
         )
+        effective_model = build_model_id(model, **modifiers)
         effective_routing = self._merge_provider_routing(provider_routing)
 
         payload: dict[str, Any] = {
@@ -1593,14 +1677,7 @@ class Wireseal:
             merged_extra.update(extra_headers)
 
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            fast=fast,
-            fallback=fallback,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
-            online=online,
-            cache=cache,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=merged_extra,
@@ -1631,13 +1708,22 @@ class Wireseal:
         size: str | None = None,
         n: int | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
         """Call ``POST /images/generations``."""
-        effective_model = build_model_id(model or "wireseal/image", zdr=zdr)
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
+        effective_model = build_model_id(model or "wireseal/image", **modifiers)
         effective_routing = self._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {"model": effective_model, "prompt": prompt, **kwargs}
         if size is not None:
@@ -1647,7 +1733,7 @@ class Wireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1670,13 +1756,22 @@ class Wireseal:
         response_format: str | None = None,
         speed: float | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealBinaryResponse:
         """Call ``POST /audio/speech`` returning raw audio bytes + Wireseal metadata."""
-        effective_model = build_model_id(model or "wireseal/tts", zdr=zdr)
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
+        effective_model = build_model_id(model or "wireseal/tts", **modifiers)
         effective_routing = self._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {"model": effective_model, "input": input_text, **kwargs}
         if voice is not None:
@@ -1688,7 +1783,7 @@ class Wireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1726,13 +1821,22 @@ class Wireseal:
         response_format: str | None = None,
         temperature: float | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
     ) -> WiresealResponse:
         """Call ``POST /audio/transcriptions`` using zero-dependency multipart upload."""
         file_bytes, inferred_name = _read_binary_file(file, filename or "audio.mp3")
-        effective_model = build_model_id(model or "wireseal/stt", zdr=zdr)
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
+        effective_model = build_model_id(model or "wireseal/stt", **modifiers)
         effective_routing = self._merge_provider_routing(provider_routing)
 
         fields: dict[str, str] = {"model": effective_model}
@@ -1754,7 +1858,7 @@ class Wireseal:
         )
 
         req_headers = build_wireseal_headers(
-            zdr=zdr,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1784,15 +1888,22 @@ class Wireseal:
         model: str = "wireseal/rerank",
         top_n: int | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        redact: bool = False,
-        cache: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
         """Call ``POST /rerank``."""
-        effective_model = build_model_id(model or "wireseal/rerank", zdr=zdr, redact=redact, cache=cache)
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
+        effective_model = build_model_id(model or "wireseal/rerank", **modifiers)
         effective_routing = self._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {
             "model": effective_model,
@@ -1805,9 +1916,7 @@ class Wireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            redact=redact,
-            cache=cache,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1828,15 +1937,22 @@ class Wireseal:
         model: str = "wireseal/ocr",
         prompt: str | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        redact: bool = False,
-        cache: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
         """Call ``POST /ocr``."""
-        effective_model = build_model_id(model or "wireseal/ocr", zdr=zdr, redact=redact, cache=cache)
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
+        effective_model = build_model_id(model or "wireseal/ocr", **modifiers)
         effective_routing = self._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {
             "model": effective_model,
@@ -1848,9 +1964,7 @@ class Wireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            redact=redact,
-            cache=cache,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1871,13 +1985,22 @@ class Wireseal:
         image: str | None = None,
         model: str = "wireseal/3d",
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
         """Call ``POST /3d/generations``."""
-        effective_model = build_model_id(model or "wireseal/3d", zdr=zdr)
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
+        effective_model = build_model_id(model or "wireseal/3d", **modifiers)
         effective_routing = self._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {"model": effective_model, **kwargs}
         if prompt is not None:
@@ -1887,7 +2010,7 @@ class Wireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1907,19 +2030,28 @@ class Wireseal:
         *,
         model: str = "nvidia/cosmos-3",
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
         """Call ``POST /videos/generations``."""
-        effective_model = build_model_id(model or "nvidia/cosmos-3", zdr=zdr)
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
+        effective_model = build_model_id(model or "nvidia/cosmos-3", **modifiers)
         effective_routing = self._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {"model": effective_model, "prompt": prompt, **kwargs}
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,

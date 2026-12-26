@@ -994,7 +994,7 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
                 self.calls: list[tuple[str, str]] = []
 
             async def request(
-                self, method: str, url: str, content: Any = None, headers: Any = None
+                self, method: str, url: str, content: Any = None, headers: Any = None, timeout: float = 60.0
             ) -> FakeHttpxResponse:
                 self.calls.append((method, url))
                 return FakeHttpxResponse()
@@ -1103,7 +1103,7 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
 
         class FakeHttpxAsyncClient:
             async def request(
-                self, method: str, url: str, content: Any = None, headers: Any = None
+                self, method: str, url: str, content: Any = None, headers: Any = None, timeout: float = 60.0
             ) -> FakeHttpxResponse:
                 captured_httpx["method"] = method
                 captured_httpx["url"] = url
@@ -1177,7 +1177,7 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
 
         class FakeHttpxAsyncClient:
             async def request(
-                self, method: str, url: str, content: Any = None, headers: Any = None
+                self, method: str, url: str, content: Any = None, headers: Any = None, timeout: float = 60.0
             ) -> FakeHttpxResponse:
                 return FakeHttpxResponse()
 
@@ -1279,7 +1279,7 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
 
         class FakeHttpxStreamClient:
             def build_request(
-                self, method: str, url: str, content: Any = None, headers: Any = None
+                self, method: str, url: str, content: Any = None, headers: Any = None, timeout: float = 60.0
             ) -> tuple[str, str]:
                 return (method, url)
 

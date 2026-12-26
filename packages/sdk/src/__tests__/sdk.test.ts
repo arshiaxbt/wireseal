@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   buildWiresealModelId,
   canonicalizeReceiptPayload,
@@ -14,6 +14,9 @@ import {
   WIRESEAL_SDK_HEADERS,
   type WiresealJwks,
   type WiresealReceipt,
+  parseWiresealErrorContext,
+  type WiresealExhaustedProviderInfo,
+  type WiresealModelRoute,
 } from '../index.js';
 import {
   createWireseal,
@@ -1141,4 +1144,126 @@ describe('Wireseal v2 full 17-endpoint coverage & offline Ed25519 verification',
       message: 'Bare 200 JSON error',
     });
   });
+});
+
+describe('gateway routing contract', () => {
+  const base = { provider: 'groq', reason: 'busy', retryAfterSeconds: 0, cooldownUntilMs: 42 };
+  const providers: WiresealExhaustedProviderInfo[] = [
+    { ...base, status: 429, kind: 'rate_limited' },
+    { ...base, status: 402, kind: 'quota_exhausted' },
+    { ...base, status: 504, kind: 'timeout' },
+    { ...base, status: 503, kind: 'upstream_error' },
+    base,
+  ];
+  const wireseal = {
+    code: 'provider_cooldown_exhausted',
+    limitType: 'cooldown',
+    exhaustedProviders: providers,
+    requiredProviders: ['groq'],
+    connectedProviders: [],
+    supportsOAuth: false,
+    suggestedModifiers: [':never-stop'],
+  };
+
+  it('distinguishes per-route health from catalog availability and preserves false filters', async () => {
+    const routes = [
+      { provider: 'groq', live_available: false },
+      { provider: 'other', live_available: true },
+    ];
+    const client = new Wireseal({
+      fetch: async (url) => {
+        expect(String(url)).toContain('/models?include_offline=true&connected_only=false');
+        return Response.json({
+          object: 'list',
+          data: [{ id: 'm', object: 'model', live_available: true, routes }],
+        });
+      },
+    });
+    const { data } = await client.models.list({ include_offline: true, connected_only: false });
+    const model = data.data[0]!;
+    expectTypeOf(model.routes).toEqualTypeOf<readonly WiresealModelRoute[] | undefined>();
+    expectTypeOf(model.routes?.[0]?.live_available).toEqualTypeOf<boolean | undefined>();
+    expect(model.live_available).toBe(true);
+    expect(model.routes?.map((route) => route.live_available)).toEqual([false, true]);
+  });
+
+  it('preserves both codes and all provider kinds on HTTP errors', async () => {
+    const body = { error: { code: 'upstream_429', message: 'busy', wireseal } };
+    const client = new Wireseal({
+      fetch: async () =>
+        Response.json(body, {
+          status: 429,
+          headers: { 'Retry-After': '-1' },
+        }),
+    });
+    const err: unknown = await client.models.list().catch((e) => e);
+    if (!WiresealError.isInstance(err)) throw new Error('Expected a WiresealError');
+    expect(err.body).toEqual(body);
+    expect(err.code).toBe('upstream_429');
+    expect(err.wireseal).toEqual(wireseal);
+    expect(parseWiresealErrorContext(err)).toEqual(wireseal);
+    expect(err.exhaustedProviders).toEqual(providers);
+    expectTypeOf(err.exhaustedProviders[0]!.kind).toEqualTypeOf<
+      'rate_limited' | 'quota_exhausted' | 'timeout' | 'upstream_error' | undefined
+    >();
+    expect(err.isRetryable).toBe(true);
+    expect(err.retryAfterSeconds).toBeNull();
+  });
+
+  it('exposes routing context for nested response.failed streams', async () => {
+    const event = {
+      type: 'response.failed',
+      response: { error: { code: 'upstream_429', wireseal } },
+    };
+    const client = new Wireseal({
+      fetch: async () => createSseResponse([`data: ${JSON.stringify(event)}\n\n`]),
+    });
+    const stream = await client.responses.create({ model: 'm', input: 'hi', stream: true });
+    await expect(stream.toArray()).rejects.toMatchObject({
+      status: 429,
+      wireseal,
+      exhaustedProviders: providers,
+    });
+  });
+
+  it('ignores malformed fields without losing valid provider entries', () => {
+    expect(parseWiresealErrorContext({ error: { wireseal: [] } })).toBeUndefined();
+    expect(
+      parseWiresealErrorContext({
+        wireseal: {
+          code: 'model_offline',
+          requiredProviders: [null, 'groq'],
+          supportsOAuth: 'false',
+          exhaustedProviders: [
+            null,
+            { ...base, status: '429' },
+            { ...base, kind: 'unknown' },
+            { ...base, retryAfterSeconds: -1 },
+            { ...base, cooldownUntilMs: Infinity },
+            base,
+          ],
+        },
+      }),
+    ).toEqual({ code: 'model_offline', requiredProviders: ['groq'], exhaustedProviders: [base] });
+  });
+
+  it('retains defaults on undefined and removes only explicitly disabled modifiers', () => {
+    const adapter = createWireseal({
+      apiKey: 'test',
+      defaultModifiers: { zdr: true, redact: true, cache: true },
+    });
+    expect(
+      adapter.model('m:free:CACHE:online', { zdr: undefined, neverStop: true, cache: false }),
+    ).toBe('m:free:zdr:never-stop:redact:online');
+  });
+});
+
+it('keeps ZDR routing failures non-retryable and preserves the original response', async () => {
+  const body = { error: { code: 'zdr_route_unavailable', message: 'No ZDR route' } };
+  const fetch = vi.fn(async () => Response.json(body, { status: 422 }));
+  const client = new Wireseal({ fetch });
+  await expect(
+    client.chat.completions.create({ model: 'm:zdr', messages: [] }),
+  ).rejects.toMatchObject({ status: 422, isRetryable: false, body, exhaustedProviders: [] });
+  expect(fetch).toHaveBeenCalledTimes(1);
 });

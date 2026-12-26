@@ -57,6 +57,14 @@ for await (const delta of result.textStream) {
 console.log('\nStream receipt:', (await result.providerMetadata)?.wireseal);
 ```
 
+## Routing and errors
+
+`await wireseal.models.list({ include_offline: true, connected_only: false })` returns the catalog. Check `data[i].routes?.[j]?.live_available` for the health of a specific route. Missing health means unknown.
+
+Set `defaultModifiers` on the provider, `modifiers` on the model, or `providerOptions.wireseal.modifiers` on a call. A call override takes precedence. The flags `zdr`, `neverStop`, `redact`, `online` and `cache` map to `:zdr`, `:never-stop`, `:redact`, `:online` and `:cache`. An explicit `false` removes the corresponding suffix.
+
+Use `WiresealProviderError.isInstance(err)` for HTTP failures and stream error parts. The error retains the AI SDK fields and exposes `code`, `type`, `retryAfterSeconds`, `wireseal` and `exhaustedProviders`. Each provider can report its own `status` and `kind` (`rate_limited`, `quota_exhausted`, `timeout` or `upstream_error`). Use `parseWiresealErrorContext(err)` to read routing details from an error or decoded body.
+
 ## License
 
 Apache-2.0 — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE).

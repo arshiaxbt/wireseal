@@ -769,3 +769,80 @@ describe('wireseal-verify receipt', () => {
     }
   });
 });
+
+describe('receipt verification rejects inconsistent evidence', () => {
+  it.each(['invalid encoding', 'truncated', 'corrupt'])(
+    'rejects a signature with %s',
+    async (mode) => {
+      const { jwks, receipt } = await makeSignedReceiptFixture();
+      const sig = receipt.signature;
+      const signature =
+        mode === 'invalid encoding'
+          ? '%%%'
+          : mode === 'truncated'
+            ? sig.slice(0, -4)
+            : (sig.startsWith('A') ? 'B' : 'A') + sig.slice(1);
+      const { out, io } = captureCli();
+      const exit = await runCli(['receipt', receipt.receiptId, '--json'], {
+        ...io,
+        fetchFn: async (url) =>
+          Response.json(String(url).endsWith('jwks.json') ? jwks : { ...receipt, signature }),
+      });
+      expect(exit).toBe(1);
+      expect(JSON.parse(out.join(''))).toMatchObject({
+        ok: false,
+        signatureValid: false,
+        errors: [expect.stringMatching(/signature/i)],
+      });
+    },
+  );
+
+  it.each([
+    ['tree size', { treeSize: 3 }, 0],
+    ['receipt index', {}, 1],
+    ['out-of-range proof index', { index: 2 }, null],
+    ['truncated path', { hashes: [] }, 0],
+    [
+      'extra sibling',
+      { hashes: [bytesToBase64(new Uint8Array(32)), bytesToBase64(new Uint8Array(32))] },
+      0,
+    ],
+    ['short hash', { hashes: ['AQID'] }, 0],
+    ['invalid encoding', { hashes: ['!bad!'] }, 0],
+  ] as const)(
+    'rejects an incorrect %s even with valid signatures',
+    async (_, patch, merkleIndex) => {
+      const { keyPair, kid, jwks, payload, receipt } = await makeSignedReceiptFixture();
+      const leaves = [await hashLeaf(canonicalReceiptPayload(payload)), await hashLeaf('other')];
+      const rootHash = await computeMerkleRoot(leaves);
+      const checkpoint = await signCheckpoint(
+        { origin: 'wireseal.dev/transparency/v1', treeSize: leaves.length, rootHash },
+        keyPair.privateKey,
+        kid,
+      );
+      const merkleProof = {
+        index: 0,
+        treeSize: leaves.length,
+        hashes: (await buildInclusionProof(leaves, 0)).map(bytesToBase64),
+        ...patch,
+      };
+      const { out, io } = captureCli();
+      const exit = await runCli(['receipt', receipt.receiptId, '--json'], {
+        ...io,
+        fetchFn: async (url) =>
+          Response.json(
+            String(url).endsWith('jwks.json')
+              ? jwks
+              : { receipt: { ...receipt, merkleIndex }, merkleProof, checkpoint: checkpoint.note },
+          ),
+      });
+      expect(exit).toBe(1);
+      expect(JSON.parse(out.join(''))).toMatchObject({
+        ok: false,
+        signatureValid: true,
+        merkle: { checked: true, inclusionValid: false, checkpointValid: true },
+        errors: expect.arrayContaining([expect.stringMatching(/Merkle/i)]),
+      });
+    },
+  );
+});

@@ -472,10 +472,11 @@ describe('wireseal init', () => {
   it('supports --no-never-stop, pinned --model (strict zero-swap default), and --model + --never-stop peer chain expansion', async () => {
     const { cwd, homeDir } = await makeTempSandbox({ withGit: false });
 
+    // A temp directory can itself be inside a Git worktree. Isolate routing from auto-ZDR.
     // 1. --no-never-stop falls back to wireseal/auto-code with WIRESEAL_NEVER_STOP=false
     const noNsCap = captureCli();
     const noNsCode = await runCli(
-      ['init', '--client', 'env', '--no-never-stop', '--dry-run', '--json'],
+      ['init', '--client', 'env', '--no-never-stop', '--no-zdr', '--dry-run', '--json'],
       { ...noNsCap.io, cwd, homeDir, env: { NO_COLOR: '1' } },
     );
     expect(noNsCode).toBe(0);
@@ -492,7 +493,7 @@ describe('wireseal init', () => {
     // 2. Pinned --model without --never-stop keeps strict pinned model (neverStop=false)
     const pinCap = captureCli();
     const pinCode = await runCli(
-      ['init', '--client', 'env', '--model', 'google/gemini-helium', '--dry-run', '--json'],
+      ['init', '--client', 'env', '--model', 'google/gemini-helium', '--no-zdr', '--dry-run', '--json'],
       { ...pinCap.io, cwd, homeDir, env: { NO_COLOR: '1' } },
     );
     expect(pinCode).toBe(0);

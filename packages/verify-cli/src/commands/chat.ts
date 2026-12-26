@@ -21,7 +21,7 @@ import {
   HEADER_WIRESEAL_ZDR_ONLY,
 } from '@wireseal/shared';
 import { createStyler, formatDivider } from '../lib/format.js';
-import { DEFAULT_API_BASE_URL, normalizeApiBaseUrl, type FetchLike } from '../lib/http.js';
+import { DEFAULT_API_BASE_URL, normalizeApiBaseUrl, parseCountHeader, type FetchLike } from '../lib/http.js';
 
 export const HEADER_WIRESEAL_WEB_CITATIONS = 'X-Wireseal-Web-Citations';
 const HEADER_WIRESEAL_RECEIPT_PERSISTED = 'X-Wireseal-Receipt-Persisted';
@@ -238,12 +238,6 @@ function parseOptionalBoolHeader(raw: string | null): boolean | null {
   return null;
 }
 
-function parseNonNegativeInt(raw: string | null): number {
-  if (!raw) return 0;
-  const parsed = Number.parseInt(raw.trim(), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-}
-
 function isAbortError(err: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted) return true;
   if (err && typeof err === 'object' && 'name' in err && (err as { name?: unknown }).name === 'AbortError') {
@@ -451,7 +445,7 @@ export async function runChat(options: ChatCommandOptions): Promise<ChatResult> 
   const signature = res.headers.get(HEADER_WIRESEAL_SIGNATURE);
   const modelServed = res.headers.get(HEADER_WIRESEAL_MODEL_SERVED);
   const upstreamProvider = res.headers.get(HEADER_WIRESEAL_UPSTREAM_PROVIDER);
-  const redactedCount = parseNonNegativeInt(res.headers.get(HEADER_WIRESEAL_REDACTED_COUNT));
+  const redactedCount = parseCountHeader(res.headers.get(HEADER_WIRESEAL_REDACTED_COUNT));
   const webSources = res.headers.get(HEADER_WIRESEAL_WEB_SOURCES);
   const webCitations = parseWebCitationsHeader(res.headers.get(HEADER_WIRESEAL_WEB_CITATIONS));
 
@@ -605,8 +599,8 @@ export async function streamChatTurn(
   const zdrEnforced = parseBoolHeader(res.headers.get(HEADER_WIRESEAL_ZDR_ENFORCED));
   const neverStopActive = parseBoolHeader(res.headers.get(HEADER_WIRESEAL_NEVER_STOP_ACTIVE));
   const cacheStatus = res.headers.get(HEADER_WIRESEAL_CACHE);
-  const failoverCount = parseNonNegativeInt(res.headers.get(HEADER_WIRESEAL_FAILOVER_COUNT));
-  const redactedCount = parseNonNegativeInt(res.headers.get(HEADER_WIRESEAL_REDACTED_COUNT));
+  const failoverCount = parseCountHeader(res.headers.get(HEADER_WIRESEAL_FAILOVER_COUNT));
+  const redactedCount = parseCountHeader(res.headers.get(HEADER_WIRESEAL_REDACTED_COUNT));
   const webSources = res.headers.get(HEADER_WIRESEAL_WEB_SOURCES);
   const webCitations = parseWebCitationsHeader(res.headers.get(HEADER_WIRESEAL_WEB_CITATIONS));
   let toolSafety = res.headers.get(HEADER_WIRESEAL_TOOL_SAFETY);

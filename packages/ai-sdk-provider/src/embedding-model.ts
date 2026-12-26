@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { WiresealProviderError, type WiresealLanguageModelConfig } from './language-model.js';
+import { throwResponseError, WiresealProviderError, type WiresealLanguageModelConfig } from './language-model.js';
 import {
   buildWiresealModelId,
   buildWiresealRequestHeaders,
@@ -249,37 +249,6 @@ export class WiresealEmbeddingModel implements EmbeddingModelV2<string> {
     this.supportsParallelCalls = settings.supportsParallelCalls ?? true;
   }
 
-  private async throwResponseError(
-    response: Response,
-    url: string,
-    requestBodyValues: unknown,
-  ): Promise<never> {
-    const rawText = await response.text().catch(() => '');
-    let message = `Wireseal API error (HTTP ${response.status})`;
-    let parsedData: unknown;
-    if (rawText) {
-      try {
-        const parsed = JSON.parse(rawText) as { error?: { message?: string }; message?: string };
-        parsedData = parsed;
-        const extracted = parsed?.error?.message ?? parsed?.message;
-        if (typeof extracted === 'string' && extracted.trim()) {
-          message = extracted.trim();
-        }
-      } catch {
-        message = rawText.slice(0, 300);
-      }
-    }
-    throw new WiresealProviderError({
-      message,
-      url,
-      requestBodyValues,
-      statusCode: response.status,
-      responseHeaders: headersToRecord(response.headers),
-      responseBody: rawText,
-      ...(parsedData !== undefined ? { data: parsedData } : {}),
-    });
-  }
-
   private buildRequestHeaders(
     effectiveModifiers: WiresealModelModifiers | undefined,
     effectiveRouting: WiresealProviderRouting | undefined,
@@ -383,7 +352,7 @@ export class WiresealEmbeddingModel implements EmbeddingModelV2<string> {
       });
 
       if (!response.ok) {
-        await this.throwResponseError(response, url, body);
+        await throwResponseError(response, url, body);
       }
 
       lastMeta = extractWiresealProviderMetadata(response.headers);

@@ -5,6 +5,14 @@ import type { WiresealEd25519PublicJwk, WiresealPublicJwks } from './public-type
 
 export const DEFAULT_API_BASE_URL = 'https://api.wireseal.dev';
 
+// A partial or duplicated count must never be treated as evidence of failover.
+export function parseCountHeader(raw: string | null): number {
+  const value = raw?.trim();
+  if (!value || !/^\d+$/.test(value)) return 0;
+  const count = Number(value);
+  return Number.isSafeInteger(count) ? count : 0;
+}
+
 export type FetchLike = (
   input: string | URL | Request,
   init?: RequestInit,

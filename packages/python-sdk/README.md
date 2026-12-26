@@ -56,6 +56,14 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+## Routing, errors and timeouts
+
+`build_model_id("m:free:cache", cache=False, zdr=True, never_stop=True)` produces `m:free:zdr:never-stop`. Omitting a modifier preserves an existing suffix. Passing `False` explicitly removes it, including `:zdr`. Use `client.models(include_offline=True, connected_only=False)` for the full catalog and inspect `live_available` on each route.
+
+Both clients accept a positive finite `timeout` in seconds (default 60). It applies to transport operations, including requests through an injected HTTPX client. A streaming response can last longer than this timeout if data continues to arrive.
+
+Catch `WiresealError` to read `status_code`, `code`, `retry_after` in seconds, receipt metadata in `meta`, and the routing context in `wireseal`. Each entry in `exhausted_providers` has a provider, reason, retry delay and cooldown expiry, with optional `status` and `kind`. Use `parse_wireseal_error_context` on a decoded HTTP or streaming error body to get the same context.
+
 ## License
 
 Apache-2.0 — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { WiresealProviderError, type WiresealLanguageModelConfig } from './language-model.js';
+import { throwResponseError, WiresealProviderError, type WiresealLanguageModelConfig } from './language-model.js';
 import {
   buildWiresealModelId,
   buildWiresealRequestHeaders,
@@ -269,37 +269,6 @@ export class WiresealImageModel implements ImageModelV2 {
         : DEFAULT_MAX_IMAGES_PER_CALL;
   }
 
-  private async throwResponseError(
-    response: Response,
-    url: string,
-    requestBodyValues: unknown,
-  ): Promise<never> {
-    const rawText = await response.text().catch(() => '');
-    let message = `Wireseal API error (HTTP ${response.status})`;
-    let parsedData: unknown;
-    if (rawText) {
-      try {
-        const parsed = JSON.parse(rawText) as { error?: { message?: string }; message?: string };
-        parsedData = parsed;
-        const extracted = parsed?.error?.message ?? parsed?.message;
-        if (typeof extracted === 'string' && extracted.trim()) {
-          message = extracted.trim();
-        }
-      } catch {
-        message = rawText.slice(0, 300);
-      }
-    }
-    throw new WiresealProviderError({
-      message,
-      url,
-      requestBodyValues,
-      statusCode: response.status,
-      responseHeaders: headersToRecord(response.headers),
-      responseBody: rawText,
-      ...(parsedData !== undefined ? { data: parsedData } : {}),
-    });
-  }
-
   private async fetchSafeImageBytes(
     initialUrl: string,
     abortSignal: AbortSignal | undefined,
@@ -395,7 +364,7 @@ export class WiresealImageModel implements ImageModelV2 {
       }
 
       if (!imgRes.ok) {
-        await this.throwResponseError(imgRes, currentUrl, null);
+        await throwResponseError(imgRes, currentUrl, null);
       }
       return new Uint8Array(await imgRes.arrayBuffer());
     }
@@ -492,7 +461,7 @@ export class WiresealImageModel implements ImageModelV2 {
     });
 
     if (!response.ok) {
-      await this.throwResponseError(response, url, body);
+      await throwResponseError(response, url, body);
     }
 
     const wiresealMeta = extractWiresealProviderMetadata(response.headers);

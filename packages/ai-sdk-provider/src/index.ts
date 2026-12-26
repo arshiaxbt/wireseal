@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+import { modelsPath, type ModelsListParams, type ModelsListResponse } from './gateway.js';
 import { WiresealEmbeddingModel } from './embedding-model.js';
 import { isSafeImageUrl, WiresealImageModel } from './image-model.js';
 import {
+  throwResponseError,
   WiresealLanguageModel,
   WiresealProviderError,
   type WiresealProviderErrorOptions,
@@ -23,6 +25,18 @@ import type {
   WiresealProvider,
   WiresealProviderOptions,
 } from './types.js';
+
+export {
+  parseWiresealErrorContext,
+  type ModelsListParams,
+  type ModelsListResponse,
+  type WiresealErrorContext,
+  type WiresealExhaustedProviderInfo,
+  type WiresealExhaustedProviderKind,
+  type WiresealModelEntry,
+  type WiresealModelRoute,
+} from './gateway.js';
+export { buildWiresealRequestHeaders, mergeModifiers as mergeWiresealModifiers } from './metadata.js';
 
 export class WiresealNoSuchModelError extends Error {
   readonly modelId: string;
@@ -92,6 +106,7 @@ export type {
   LanguageModelV2Usage,
   ProviderV2,
   SharedV2ProviderMetadata,
+  WiresealCallProviderOptions,
   WiresealEmbeddingModelSettings,
   WiresealImageModelSettings,
   WiresealImageProviderMetadata,
@@ -136,6 +151,19 @@ export function createWiresealProvider(
     fetchImpl,
   };
 
+  async function listModels(params?: ModelsListParams): Promise<ModelsListResponse> {
+    const url = baseURL + modelsPath(params);
+    const headers = new Headers({ Accept: 'application/json' });
+    const key = sharedConfig.getApiKey();
+    if (key) headers.set('Authorization', `Bearer ${key}`);
+    for (const source of [options.headers, params?.headers]) {
+      for (const [name, value] of Object.entries(source ?? {})) headers.set(name, value);
+    }
+    const response = await fetchImpl(url, { method: 'GET', headers, signal: params?.signal });
+    if (!response.ok) await throwResponseError(response, url, undefined);
+    return (await response.json()) as ModelsListResponse;
+  }
+
   const createLanguageModel = (
     modelId: string,
     settings: WiresealModelSettings = {},
@@ -167,6 +195,7 @@ export function createWiresealProvider(
     textEmbeddingModel: { value: createEmbeddingModel, enumerable: true },
     imageModel: { value: createImageModel, enumerable: true },
     chat: { value: createLanguageModel, enumerable: true },
+    models: { value: { list: listModels }, enumerable: true },
   });
 
   return provider;

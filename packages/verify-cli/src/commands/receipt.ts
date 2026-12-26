@@ -293,6 +293,14 @@ export async function runReceiptVerification(
           'Merkle inclusion proof requires a valid Ed25519-signed C2SP checkpoint (unsigned rootHash rejected)',
         );
       } else {
+        if (merkleProof.treeSize !== verifiedTreeSize) {
+          inclusionValid = false;
+          errors.push('Merkle proof treeSize does not match signed C2SP checkpoint size');
+        }
+        if (receipt.merkleIndex != null && receipt.merkleIndex !== merkleProof.index) {
+          inclusionValid = false;
+          errors.push('Merkle proof index does not match receipt merkleIndex');
+        }
         if (merkleProof.rootHash) {
           const proofRootBytes = decodeHash32(merkleProof.rootHash);
           if (!constantTimeEqual(proofRootBytes, verifiedRootBytes)) {

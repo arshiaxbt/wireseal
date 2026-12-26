@@ -24,11 +24,13 @@ from .client import (
     WiresealMeta,
     WiresealResponse,
     WiresealStream,
+    _MediaModifiers,
+    _ModelModifiers,
     _build_stream_error,
     _encode_multipart_form_data,
     _extract_chunk_model,
     _maybe_raise_stream_error,
-    _parse_retry_after,
+    _http_error_from_response,
     _read_binary_file,
     _resolve_origin,
     build_model_id,
@@ -41,38 +43,7 @@ _RECEIPT_TRAILER_PREFIX = ": wireseal-receipt "
 
 
 def _build_httpx_error(response: Any) -> WiresealError:
-    meta = parse_wireseal_headers(response.headers)
-    retry_after = _parse_retry_after(response.headers.get("Retry-After"))
-    raw_text = response.text if hasattr(response, "text") else ""
-    body: Any = None
-    message = f"Wireseal API request failed with status {response.status_code}"
-    code: str | None = None
-    error_type: str | None = None
-
-    if raw_text:
-        try:
-            body = json.loads(raw_text)
-            if isinstance(body, dict):
-                err_obj = body.get("error") if isinstance(body.get("error"), dict) else body
-                if isinstance(err_obj.get("message"), str) and err_obj["message"].strip():
-                    message = err_obj["message"].strip()
-                if isinstance(err_obj.get("code"), str) and err_obj["code"].strip():
-                    code = err_obj["code"].strip()
-                if isinstance(err_obj.get("type"), str) and err_obj["type"].strip():
-                    error_type = err_obj["type"].strip()
-        except ValueError:
-            body = raw_text
-            message = raw_text[:300]
-
-    return WiresealError(
-        message,
-        status_code=int(response.status_code),
-        code=code,
-        error_type=error_type,
-        retry_after=retry_after,
-        meta=meta,
-        body=body,
-    )
+    return _http_error_from_response(response.status_code, response.headers, response.text)
 
 
 class AsyncWiresealStream(AsyncIterator[dict[str, Any]]):
@@ -363,8 +334,10 @@ class AsyncWireseal:
             content_type=content_type or ("application/json" if payload is not None else None),
         )
         content = raw_body if raw_body is not None else (json.dumps(payload).encode("utf-8") if payload is not None else None)
-        response = await self._httpx_client.request(method, url, content=content, headers=req_headers)
-        if response.status_code >= 400:
+        response = await self._httpx_client.request(
+            method, url, content=content, headers=req_headers, timeout=self.timeout
+        )
+        if not 200 <= response.status_code < 300:
             raise _build_httpx_error(response)
         meta = parse_wireseal_headers(response.headers)
         ct = response.headers.get("Content-Type", "")
@@ -392,12 +365,15 @@ class AsyncWireseal:
             url,
             content=json.dumps(payload).encode("utf-8"),
             headers=req_headers,
+            timeout=self.timeout,
         )
         response = await self._httpx_client.send(req, stream=True)
-        if response.status_code >= 400:
-            await response.aread()
-            await response.aclose()
-            raise _build_httpx_error(response)
+        if not 200 <= response.status_code < 300:
+            try:
+                await response.aread()
+                raise _build_httpx_error(response)
+            finally:
+                await response.aclose()
         meta = parse_wireseal_headers(response.headers)
         return AsyncWiresealStream(httpx_response=response, meta=meta)
 
@@ -407,14 +383,14 @@ class AsyncWireseal:
         messages: list[dict[str, Any]],
         *,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        fast: bool = False,
-        fallback: bool = False,
-        never_stop: bool = False,
-        redact: bool = False,
-        compact: bool = False,
-        online: bool = False,
-        cache: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        compact: bool | None = None,
+        online: bool | None = None,
+        cache: bool | None = None,
         response_format: Mapping[str, Any] | None = None,
         tools: list[dict[str, Any]] | None = None,
         stream: bool = False,
@@ -422,20 +398,17 @@ class AsyncWireseal:
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse | AsyncWiresealStream:
+        modifiers = _ModelModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, compact=compact, online=online, cache=cache,
+        )
         if self._httpx_client is None:
             res = await asyncio.to_thread(
                 self._sync.chat_completions,
                 model,
                 messages,
                 provider_routing=provider_routing,
-                zdr=zdr,
-                fast=fast,
-                fallback=fallback,
-                never_stop=never_stop,
-                redact=redact,
-                compact=compact,
-                online=online,
-                cache=cache,
+                **modifiers,
                 response_format=response_format,
                 tools=tools,
                 stream=stream,
@@ -447,17 +420,7 @@ class AsyncWireseal:
                 return AsyncWiresealStream(sync_stream=res, meta=res.meta)
             return res
 
-        effective_model = build_model_id(
-            model,
-            zdr=zdr,
-            fast=fast,
-            fallback=fallback,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
-            online=online,
-            cache=cache,
-        )
+        effective_model = build_model_id(model, **modifiers)
         effective_routing = self._sync._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {
             "model": effective_model,
@@ -472,14 +435,7 @@ class AsyncWireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            fast=fast,
-            fallback=fallback,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
-            online=online,
-            cache=cache,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -497,20 +453,24 @@ class AsyncWireseal:
         system: str | list[dict[str, Any]] | None = None,
         tools: list[dict[str, Any]] | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        fast: bool = False,
-        fallback: bool = False,
-        never_stop: bool = False,
-        redact: bool = False,
-        compact: bool = False,
-        online: bool = False,
-        cache: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        compact: bool | None = None,
+        online: bool | None = None,
+        cache: bool | None = None,
         stream: bool = False,
         session_id: str | None = None,
         anthropic_version: str = "2023-06-01",
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse | AsyncWiresealStream:
+        modifiers = _ModelModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, compact=compact, online=online, cache=cache,
+        )
         if self._httpx_client is None:
             res = await asyncio.to_thread(
                 self._sync.messages,
@@ -520,14 +480,7 @@ class AsyncWireseal:
                 system=system,
                 tools=tools,
                 provider_routing=provider_routing,
-                zdr=zdr,
-                fast=fast,
-                fallback=fallback,
-                never_stop=never_stop,
-                redact=redact,
-                compact=compact,
-                online=online,
-                cache=cache,
+                **modifiers,
                 stream=stream,
                 session_id=session_id,
                 anthropic_version=anthropic_version,
@@ -538,17 +491,7 @@ class AsyncWireseal:
                 return AsyncWiresealStream(sync_stream=res, meta=res.meta)
             return res
 
-        effective_model = build_model_id(
-            model,
-            zdr=zdr,
-            fast=fast,
-            fallback=fallback,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
-            online=online,
-            cache=cache,
-        )
+        effective_model = build_model_id(model, **modifiers)
         effective_routing = self._sync._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {
             "model": effective_model,
@@ -567,14 +510,7 @@ class AsyncWireseal:
         if extra_headers:
             merged_extra.update(extra_headers)
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            fast=fast,
-            fallback=fallback,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
-            online=online,
-            cache=cache,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=merged_extra,
@@ -589,34 +525,31 @@ class AsyncWireseal:
         input_data: str | list[dict[str, Any]],
         *,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        fast: bool = False,
-        fallback: bool = False,
-        never_stop: bool = False,
-        redact: bool = False,
-        compact: bool = False,
-        online: bool = False,
-        cache: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        compact: bool | None = None,
+        online: bool | None = None,
+        cache: bool | None = None,
         tools: list[dict[str, Any]] | None = None,
         stream: bool = False,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse | AsyncWiresealStream:
+        modifiers = _ModelModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, compact=compact, online=online, cache=cache,
+        )
         if self._httpx_client is None:
             res = await asyncio.to_thread(
                 self._sync.responses,
                 model,
                 input_data,
                 provider_routing=provider_routing,
-                zdr=zdr,
-                fast=fast,
-                fallback=fallback,
-                never_stop=never_stop,
-                redact=redact,
-                compact=compact,
-                online=online,
-                cache=cache,
+                **modifiers,
                 tools=tools,
                 stream=stream,
                 session_id=session_id,
@@ -627,17 +560,7 @@ class AsyncWireseal:
                 return AsyncWiresealStream(sync_stream=res, meta=res.meta)
             return res
 
-        effective_model = build_model_id(
-            model,
-            zdr=zdr,
-            fast=fast,
-            fallback=fallback,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
-            online=online,
-            cache=cache,
-        )
+        effective_model = build_model_id(model, **modifiers)
         effective_routing = self._sync._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {
             "model": effective_model,
@@ -650,14 +573,7 @@ class AsyncWireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            fast=fast,
-            fallback=fallback,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
-            online=online,
-            cache=cache,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -673,14 +589,22 @@ class AsyncWireseal:
         questions: Mapping[str, Any],
         *,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        never_stop: bool = False,
-        redact: bool = False,
-        compact: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        compact: bool | None = None,
+        online: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
+        modifiers = _ModelModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, compact=compact, online=online, cache=cache,
+        )
         if self._httpx_client is None:
             return await asyncio.to_thread(
                 self._sync.decisions,
@@ -688,21 +612,12 @@ class AsyncWireseal:
                 input_text,
                 questions,
                 provider_routing=provider_routing,
-                zdr=zdr,
-                never_stop=never_stop,
-                redact=redact,
-                compact=compact,
+                **modifiers,
                 session_id=session_id,
                 extra_headers=extra_headers,
                 **kwargs,
             )
-        effective_model = build_model_id(
-            model or "wireseal/decision",
-            zdr=zdr,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
-        )
+        effective_model = build_model_id(model or "wireseal/decision", **modifiers)
         effective_routing = self._sync._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {
             "model": effective_model,
@@ -713,10 +628,7 @@ class AsyncWireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            never_stop=never_stop,
-            redact=redact,
-            compact=compact,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -730,13 +642,20 @@ class AsyncWireseal:
         *,
         dimensions: int | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        redact: bool = False,
-        cache: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
         if self._httpx_client is None:
             return await asyncio.to_thread(
                 self._sync.embeddings,
@@ -744,19 +663,12 @@ class AsyncWireseal:
                 input_data,
                 dimensions=dimensions,
                 provider_routing=provider_routing,
-                zdr=zdr,
-                redact=redact,
-                cache=cache,
+                **modifiers,
                 session_id=session_id,
                 extra_headers=extra_headers,
                 **kwargs,
             )
-        effective_model = build_model_id(
-            model or "wireseal/embed",
-            zdr=zdr,
-            redact=redact,
-            cache=cache,
-        )
+        effective_model = build_model_id(model or "wireseal/embed", **modifiers)
         effective_routing = self._sync._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {
             "model": effective_model,
@@ -768,9 +680,7 @@ class AsyncWireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            redact=redact,
-            cache=cache,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -785,11 +695,20 @@ class AsyncWireseal:
         size: str | None = None,
         n: int | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
         if self._httpx_client is None:
             return await asyncio.to_thread(
                 self._sync.images_generate,
@@ -798,12 +717,12 @@ class AsyncWireseal:
                 size=size,
                 n=n,
                 provider_routing=provider_routing,
-                zdr=zdr,
+                **modifiers,
                 session_id=session_id,
                 extra_headers=extra_headers,
                 **kwargs,
             )
-        effective_model = build_model_id(model or "wireseal/image", zdr=zdr)
+        effective_model = build_model_id(model or "wireseal/image", **modifiers)
         effective_routing = self._sync._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {"model": effective_model, "prompt": prompt, **kwargs}
         if size is not None:
@@ -813,7 +732,7 @@ class AsyncWireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -829,11 +748,20 @@ class AsyncWireseal:
         response_format: str | None = None,
         speed: float | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealBinaryResponse:
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
         if self._httpx_client is None:
             return await asyncio.to_thread(
                 self._sync.audio_speech,
@@ -843,12 +771,12 @@ class AsyncWireseal:
                 response_format=response_format,
                 speed=speed,
                 provider_routing=provider_routing,
-                zdr=zdr,
+                **modifiers,
                 session_id=session_id,
                 extra_headers=extra_headers,
                 **kwargs,
             )
-        effective_model = build_model_id(model or "wireseal/tts", zdr=zdr)
+        effective_model = build_model_id(model or "wireseal/tts", **modifiers)
         effective_routing = self._sync._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {"model": effective_model, "input": input_text, **kwargs}
         if voice is not None:
@@ -860,7 +788,7 @@ class AsyncWireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -875,8 +803,9 @@ class AsyncWireseal:
             f"{self.base_url}/audio/speech",
             content=json.dumps(payload).encode("utf-8"),
             headers=full_headers,
+            timeout=self.timeout,
         )
-        if response.status_code >= 400:
+        if not 200 <= response.status_code < 300:
             raise _build_httpx_error(response)
         meta = parse_wireseal_headers(response.headers)
         return WiresealBinaryResponse(
@@ -898,10 +827,19 @@ class AsyncWireseal:
         response_format: str | None = None,
         temperature: float | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
     ) -> WiresealResponse:
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
         if self._httpx_client is None:
             return await asyncio.to_thread(
                 self._sync.audio_transcriptions,
@@ -914,14 +852,14 @@ class AsyncWireseal:
                 response_format=response_format,
                 temperature=temperature,
                 provider_routing=provider_routing,
-                zdr=zdr,
+                **modifiers,
                 session_id=session_id,
                 extra_headers=extra_headers,
             )
         file_bytes, inferred_name = await asyncio.to_thread(
             _read_binary_file, file, filename or "audio.mp3"
         )
-        effective_model = build_model_id(model or "wireseal/stt", zdr=zdr)
+        effective_model = build_model_id(model or "wireseal/stt", **modifiers)
         effective_routing = self._sync._merge_provider_routing(provider_routing)
         fields: dict[str, str] = {"model": effective_model}
         if language is not None:
@@ -940,7 +878,7 @@ class AsyncWireseal:
             content_type=content_type,
         )
         req_headers = build_wireseal_headers(
-            zdr=zdr,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -961,13 +899,20 @@ class AsyncWireseal:
         model: str = "wireseal/rerank",
         top_n: int | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        redact: bool = False,
-        cache: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
         if self._httpx_client is None:
             return await asyncio.to_thread(
                 self._sync.rerank,
@@ -976,14 +921,12 @@ class AsyncWireseal:
                 model=model,
                 top_n=top_n,
                 provider_routing=provider_routing,
-                zdr=zdr,
-                redact=redact,
-                cache=cache,
+                **modifiers,
                 session_id=session_id,
                 extra_headers=extra_headers,
                 **kwargs,
             )
-        effective_model = build_model_id(model or "wireseal/rerank", zdr=zdr, redact=redact, cache=cache)
+        effective_model = build_model_id(model or "wireseal/rerank", **modifiers)
         effective_routing = self._sync._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {"model": effective_model, "query": query, "documents": documents, **kwargs}
         if top_n is not None:
@@ -991,9 +934,7 @@ class AsyncWireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            redact=redact,
-            cache=cache,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1007,13 +948,20 @@ class AsyncWireseal:
         model: str = "wireseal/ocr",
         prompt: str | None = None,
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
-        redact: bool = False,
-        cache: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
         if self._httpx_client is None:
             return await asyncio.to_thread(
                 self._sync.ocr,
@@ -1021,14 +969,12 @@ class AsyncWireseal:
                 model=model,
                 prompt=prompt,
                 provider_routing=provider_routing,
-                zdr=zdr,
-                redact=redact,
-                cache=cache,
+                **modifiers,
                 session_id=session_id,
                 extra_headers=extra_headers,
                 **kwargs,
             )
-        effective_model = build_model_id(model or "wireseal/ocr", zdr=zdr, redact=redact, cache=cache)
+        effective_model = build_model_id(model or "wireseal/ocr", **modifiers)
         effective_routing = self._sync._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {"model": effective_model, "image_url": image_url, **kwargs}
         if prompt is not None:
@@ -1036,9 +982,7 @@ class AsyncWireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
-            redact=redact,
-            cache=cache,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1052,11 +996,20 @@ class AsyncWireseal:
         image: str | None = None,
         model: str = "wireseal/3d",
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
         if self._httpx_client is None:
             return await asyncio.to_thread(
                 self._sync.generate_3d,
@@ -1064,12 +1017,12 @@ class AsyncWireseal:
                 image=image,
                 model=model,
                 provider_routing=provider_routing,
-                zdr=zdr,
+                **modifiers,
                 session_id=session_id,
                 extra_headers=extra_headers,
                 **kwargs,
             )
-        effective_model = build_model_id(model or "wireseal/3d", zdr=zdr)
+        effective_model = build_model_id(model or "wireseal/3d", **modifiers)
         effective_routing = self._sync._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {"model": effective_model, **kwargs}
         if prompt is not None:
@@ -1079,7 +1032,7 @@ class AsyncWireseal:
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1092,29 +1045,38 @@ class AsyncWireseal:
         *,
         model: str = "nvidia/cosmos-3",
         provider_routing: Mapping[str, Any] | None = None,
-        zdr: bool = False,
+        zdr: bool | None = None,
+        fast: bool | None = None,
+        fallback: bool | None = None,
+        never_stop: bool | None = None,
+        redact: bool | None = None,
+        cache: bool | None = None,
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> WiresealResponse:
+        modifiers = _MediaModifiers(
+            zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
+            redact=redact, cache=cache,
+        )
         if self._httpx_client is None:
             return await asyncio.to_thread(
                 self._sync.generate_video,
                 prompt,
                 model=model,
                 provider_routing=provider_routing,
-                zdr=zdr,
+                **modifiers,
                 session_id=session_id,
                 extra_headers=extra_headers,
                 **kwargs,
             )
-        effective_model = build_model_id(model or "nvidia/cosmos-3", zdr=zdr)
+        effective_model = build_model_id(model or "nvidia/cosmos-3", **modifiers)
         effective_routing = self._sync._merge_provider_routing(provider_routing)
         payload: dict[str, Any] = {"model": effective_model, "prompt": prompt, **kwargs}
         if effective_routing:
             payload["provider"] = effective_routing
         req_headers = build_wireseal_headers(
-            zdr=zdr,
+            **modifiers,
             provider_routing=effective_routing,
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
@@ -1127,6 +1089,8 @@ class AsyncWireseal:
         modality: str | None = None,
         tab: str | None = None,
         include_media: bool | None = None,
+        include_offline: bool | None = None,
+        connected_only: bool | None = None,
         extra_headers: Mapping[str, str] | None = None,
     ) -> WiresealResponse:
         if self._httpx_client is None:
@@ -1135,6 +1099,8 @@ class AsyncWireseal:
                 modality=modality,
                 tab=tab,
                 include_media=include_media,
+                include_offline=include_offline,
+                connected_only=connected_only,
                 extra_headers=extra_headers,
             )
         params: dict[str, str] = {}
@@ -1144,6 +1110,10 @@ class AsyncWireseal:
             params["tab"] = tab
         if include_media is not None:
             params["include_media"] = "true" if include_media else "false"
+        if include_offline is not None:
+            params["include_offline"] = "true" if include_offline else "false"
+        if connected_only is not None:
+            params["connected_only"] = "true" if connected_only else "false"
         qs = urllib.parse.urlencode(params)
         return await self._httpx_json("GET", f"/models?{qs}" if qs else "/models", headers=extra_headers)
 

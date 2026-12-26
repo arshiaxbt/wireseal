@@ -41,13 +41,13 @@ import {
   putAttachment,
   putMessage,
   putThread,
+  type ChatAttachment,
   type ChatMessage,
   type ChatMessageAttachmentRef,
   type ChatThread,
-  type ChatTurnReceiptMeta,
-  type WebCitation,
 } from '@/lib/chat-db';
 import {
+  CHAT_STREAM_INTERRUPTED,
   DEFAULT_CHAT_MODIFIERS,
   generateWiresealImage,
   isVirtualRouterModel,
@@ -830,6 +830,7 @@ export function ChatWorkspace() {
   React.useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      abortRef.current = null;
       if (attachmentRef.current?.previewUrl) {
         URL.revokeObjectURL(attachmentRef.current.previewUrl);
       }
@@ -1052,11 +1053,15 @@ export function ChatWorkspace() {
     }
   }
 
-  function handleNewChat() {
+  function leaveThread() {
     abortRef.current?.abort();
     abortRef.current = null;
     setStreamingMessageId(null);
     setThinkingActiveId(null);
+  }
+
+  function handleNewChat() {
+    leaveThread();
     activeThreadIdRef.current = null;
     isNearBottomRef.current = true;
     forceScrollToBottomRef.current = false;
@@ -1065,11 +1070,9 @@ export function ChatWorkspace() {
     setInput('');
   }
 
-  async function handleSelectThread(threadId: string) {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setStreamingMessageId(null);
-    setThinkingActiveId(null);
+  function handleSelectThread(threadId: string) {
+    if (activeThreadIdRef.current === threadId) return;
+    leaveThread();
     activeThreadIdRef.current = threadId;
     isNearBottomRef.current = true;
     forceScrollToBottomRef.current = true;
@@ -1082,35 +1085,27 @@ export function ChatWorkspace() {
   }
 
   async function handleDeleteThread(threadId: string) {
-    if (activeThreadIdRef.current === threadId) {
-      abortRef.current?.abort();
-      abortRef.current = null;
-      setStreamingMessageId(null);
-      setThinkingActiveId(null);
-    }
-    await deleteThread(threadId);
     setThreads((prev) => prev.filter((th) => th.id !== threadId));
     if (activeThreadIdRef.current === threadId) {
+      leaveThread();
       activeThreadIdRef.current = null;
       setActiveThreadId(null);
       setMessages([]);
     }
+    await deleteThread(threadId);
   }
 
   async function handleClearAllThreads() {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setStreamingMessageId(null);
-    setThinkingActiveId(null);
+    leaveThread();
     if (attachment?.previewUrl) {
       URL.revokeObjectURL(attachment.previewUrl);
       setAttachment(null);
     }
-    await clearAllChatData();
     setThreads([]);
     activeThreadIdRef.current = null;
     setActiveThreadId(null);
     setMessages([]);
+    await clearAllChatData();
   }
 
   const handleInspectReceipt = React.useCallback(
@@ -1133,6 +1128,7 @@ export function ChatWorkspace() {
     readonly skipSavingUserMessage?: boolean;
     readonly modifiersOverride?: ChatModifierFlags;
   }) {
+    if (abortRef.current || options.existingThreadId !== activeThreadIdRef.current) return;
     const trimmedPrompt = options.promptText.trim();
     if (!trimmedPrompt && !options.pendingImage) return;
 
@@ -1146,68 +1142,34 @@ export function ChatWorkspace() {
     const now = Date.now();
     const isNewThread = !options.existingThreadId;
     const threadId = options.existingThreadId ?? createChatId('thr');
-    let createdThreadRecord: ChatThread | null = null;
-
-    if (isNewThread) {
-      createdThreadRecord = {
-        id: threadId,
-        title: deriveThreadTitle(trimmedPrompt || options.pendingImage?.name || 'Image'),
-        modelId: effectiveModelId,
-        createdAt: now,
-        updatedAt: now,
-      };
-      await putThread(createdThreadRecord);
-    } else {
-      const existing = threads.find((th) => th.id === threadId);
-      if (existing) {
-        const updated: ChatThread = { ...existing, modelId: effectiveModelId, updatedAt: now };
-        await putThread(updated);
-        setThreads((prev) => [updated, ...prev.filter((th) => th.id !== threadId)]);
-      }
-    }
-
-    // Persist user attachment blob in local IndexedDB
+    const existingThread = threads.find((th) => th.id === threadId);
+    const thread: ChatThread = {
+      id: threadId,
+      title: existingThread?.title ??
+        deriveThreadTitle(trimmedPrompt || options.pendingImage?.name || 'Image'),
+      createdAt: existingThread?.createdAt ?? now,
+      modelId: effectiveModelId,
+      updatedAt: now,
+    };
+    const image = options.skipSavingUserMessage ? null : options.pendingImage;
+    let userAttachment: ChatAttachment | undefined;
     let userAttachmentRefs: ChatMessageAttachmentRef[] | undefined;
-    if (options.pendingImage && !options.skipSavingUserMessage) {
-      const attId = createChatId('att');
-      await putAttachment({
-        id: attId,
-        threadId,
-        mimeType: options.pendingImage.mimeType,
-        name: options.pendingImage.name,
-        width: options.pendingImage.width,
-        height: options.pendingImage.height,
-        blob: options.pendingImage.blob,
-        createdAt: now,
-      });
-      userAttachmentRefs = [
-        {
-          id: attId,
-          kind: options.pendingImage.mode === 'ocr' ? 'user-ocr' : 'user-vision',
-          mimeType: options.pendingImage.mimeType,
-          name: options.pendingImage.name,
-          width: options.pendingImage.width,
-          height: options.pendingImage.height,
-        },
-      ];
+    if (image) {
+      const { mimeType, name, width, height, blob, mode } = image;
+      const ref = { id: createChatId('att'), mimeType, name, width, height };
+      userAttachment = { ...ref, threadId, blob, createdAt: now };
+      userAttachmentRefs = [{ ...ref, kind: mode === 'ocr' ? 'user-ocr' : 'user-vision' }];
     }
+    const userMsg: ChatMessage | null = options.skipSavingUserMessage ? null : {
+      id: createChatId('msg'),
+      threadId,
+      role: 'user',
+      content: trimmedPrompt,
+      attachments: userAttachmentRefs,
+      createdAt: now,
+    };
+    const conversationHistory = userMsg ? [...options.priorMessages, userMsg] : options.priorMessages;
 
-    let conversationHistory = [...options.priorMessages];
-    if (!options.skipSavingUserMessage) {
-      const userMsg: ChatMessage = {
-        id: createChatId('msg'),
-        threadId,
-        role: 'user',
-        content: trimmedPrompt,
-        ...(userAttachmentRefs ? { attachments: userAttachmentRefs } : {}),
-        createdAt: now,
-      };
-      await putMessage(userMsg);
-      conversationHistory = [...conversationHistory, userMsg];
-    }
-
-    // Create and persist placeholder assistant turn BEFORE calling setActiveThreadId(threadId)
-    // so the activeThreadId useEffect can never race and overwrite optimistic state with []
     const assistantMsgId = createChatId('msg');
     const isImagineCmd = /^\/imagine\s+(.+)/i.exec(trimmedPrompt);
     const isOcrTurn = options.pendingImage?.mode === 'ocr';
@@ -1225,43 +1187,43 @@ export function ChatWorkspace() {
       modelId: targetModelLabel,
       createdAt: now + 1,
     };
-    await putMessage(initialAssistantMsg);
 
-    if (createdThreadRecord) {
-      const newThread = createdThreadRecord;
-      skipNextThreadLoadIdRef.current = threadId;
-      activeThreadIdRef.current = threadId;
-      setThreads((prev) => [newThread, ...prev.filter((th) => th.id !== threadId)]);
-      setActiveThreadId(threadId);
-    }
-
+    // Claim the turn before the first storage await. Stop and thread changes
+    // must also work while the placeholder is being committed.
     const controller = new AbortController();
     abortRef.current = controller;
+    activeThreadIdRef.current = threadId;
     isNearBottomRef.current = true;
     forceScrollToBottomRef.current = true;
+    setMessages([...conversationHistory, initialAssistantMsg]);
+    setStreamingMessageId(assistantMsgId);
 
-    if (activeThreadIdRef.current === threadId) {
-      setMessages([...conversationHistory, initialAssistantMsg]);
-      setStreamingMessageId(assistantMsgId);
-    }
-
-    const updateAssistantMessage = (updater: (prev: ChatMessage) => ChatMessage) => {
-      if (activeThreadIdRef.current !== threadId) return;
-      setMessages((prev) =>
-        prev.map((m) => (m.id === assistantMsgId ? updater(m) : m)),
-      );
-    };
-
-    // Track accumulated stream state in closure variables so aborting/switching threads
-    // persists partial responses reliably without reading cleared React `messages` state.
-    let accumulatedContent = '';
-    let accumulatedReasoning = '';
-    let accumulatedCitations: readonly WebCitation[] | undefined;
-    let accumulatedReceiptMeta: ChatTurnReceiptMeta | undefined;
+    // Keep an immutable snapshot for each render and for interrupted turns,
+    // independent of React batching or navigation to another thread.
+    let assistant = initialAssistantMsg;
     let thinkingStartedAtMs: number | null = null;
     let thinkingEndedAtMs: number | null = null;
+    const updateAssistantMessage = (next: ChatMessage) => {
+      assistant = next;
+      if (activeThreadIdRef.current !== threadId) return;
+      setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? next : m)));
+    };
 
     try {
+      // Queue all writes before yielding, so a later clear/delete runs after them.
+      void putThread(thread);
+      if (userAttachment) void putAttachment(userAttachment);
+      if (userMsg) void putMessage(userMsg);
+      setThreads((prev) => [thread, ...prev.filter((th) => th.id !== threadId)]);
+      await putMessage(initialAssistantMsg);
+      if (abortRef.current !== controller) return;
+
+      if (isNewThread) {
+        skipNextThreadLoadIdRef.current = threadId;
+        setActiveThreadId(threadId);
+      }
+      controller.signal.throwIfAborted();
+
       // Branch 1: `/imagine <prompt>` -> POST /v1/images/generations
       if (isImagineCmd) {
         const imaginePrompt = isImagineCmd[1]!.trim();
@@ -1274,6 +1236,7 @@ export function ChatWorkspace() {
           signal: controller.signal,
         });
 
+        controller.signal.throwIfAborted();
         let generatedAttachments: ChatMessageAttachmentRef[] | undefined;
         if (imgRes.blob) {
           const attId = createChatId('att');
@@ -1298,7 +1261,7 @@ export function ChatWorkspace() {
         if (imgRes.errorContext) {
           recordExhaustedErrorCooldowns(imgRes.errorContext);
         }
-        const finalMsg: ChatMessage = {
+        assistant = {
           ...initialAssistantMsg,
           content: imgRes.revisedPrompt ? imgRes.revisedPrompt : '',
           ...(generatedAttachments ? { attachments: generatedAttachments } : {}),
@@ -1306,10 +1269,6 @@ export function ChatWorkspace() {
           ...(imgRes.error ? { error: imgRes.error } : {}),
           ...(imgRes.errorContext ? { errorContext: imgRes.errorContext } : {}),
         };
-        if (await getThread(threadId)) {
-          await putMessage(finalMsg);
-        }
-        updateAssistantMessage(() => finalMsg);
         return;
       }
 
@@ -1325,20 +1284,17 @@ export function ChatWorkspace() {
           signal: controller.signal,
         });
 
+        controller.signal.throwIfAborted();
         if (ocrRes.errorContext) {
           recordExhaustedErrorCooldowns(ocrRes.errorContext);
         }
-        const finalMsg: ChatMessage = {
+        assistant = {
           ...initialAssistantMsg,
           content: ocrRes.text,
           receiptMeta: ocrRes.meta,
           ...(ocrRes.error ? { error: ocrRes.error } : {}),
           ...(ocrRes.errorContext ? { errorContext: ocrRes.errorContext } : {}),
         };
-        if (await getThread(threadId)) {
-          await putMessage(finalMsg);
-        }
-        updateAssistantMessage(() => finalMsg);
         return;
       }
 
@@ -1379,68 +1335,24 @@ export function ChatWorkspace() {
         modifiers: effectiveModifiers,
         signal: controller.signal,
         onHeaders: ({ meta, citations }) => {
-          accumulatedReceiptMeta = meta;
-          if (citations.length > 0) {
-            accumulatedCitations = citations;
-          }
-          updateAssistantMessage((prev) => ({
-            ...prev,
+          updateAssistantMessage({
+            ...assistant,
             receiptMeta: meta,
             ...(citations.length > 0 ? { citations } : {}),
-          }));
+          });
         },
         onReasoningDelta: (delta) => {
-          if (thinkingStartedAtMs === null) {
-            thinkingStartedAtMs = performance.now();
-          }
-          accumulatedReasoning += delta;
-          if (abortRef.current === controller) {
-            setThinkingActiveId(assistantMsgId);
-          }
-          updateAssistantMessage((prev) => ({
-            ...prev,
-            reasoning: (prev.reasoning ?? '') + delta,
-          }));
+          thinkingStartedAtMs ??= performance.now();
+          if (abortRef.current === controller) setThinkingActiveId(assistantMsgId);
+          updateAssistantMessage({ ...assistant, reasoning: (assistant.reasoning ?? '') + delta });
         },
         onContentDelta: (delta) => {
-          if (thinkingStartedAtMs !== null && thinkingEndedAtMs === null) {
-            thinkingEndedAtMs = performance.now();
-          }
-          accumulatedContent += delta;
-          if (abortRef.current === controller) {
-            setThinkingActiveId((prev) => (prev === assistantMsgId ? null : prev));
-          }
-          updateAssistantMessage((prev) => ({
-            ...prev,
-            content: prev.content + delta,
-          }));
+          if (thinkingStartedAtMs !== null) thinkingEndedAtMs ??= performance.now();
+          if (abortRef.current === controller) setThinkingActiveId(null);
+          updateAssistantMessage({ ...assistant, content: assistant.content + delta });
         },
-        onReceiptTrailer: (trailer) => {
-          if (accumulatedReceiptMeta) {
-            accumulatedReceiptMeta = {
-              ...accumulatedReceiptMeta,
-              receiptId: trailer.id ?? accumulatedReceiptMeta.receiptId,
-              keyId: trailer.kid ?? accumulatedReceiptMeta.keyId,
-              signature: trailer.sig ?? accumulatedReceiptMeta.signature,
-              toolCallSafety: trailer.toolCallSafety ?? accumulatedReceiptMeta.toolCallSafety,
-              silentSwapDetected: trailer.silentSwap ?? accumulatedReceiptMeta.silentSwapDetected,
-              persisted: trailer.persisted ?? accumulatedReceiptMeta.persisted,
-            };
-          }
-          updateAssistantMessage((prev) => ({
-            ...prev,
-            receiptMeta: prev.receiptMeta
-              ? {
-                  ...prev.receiptMeta,
-                  receiptId: trailer.id ?? prev.receiptMeta.receiptId,
-                  keyId: trailer.kid ?? prev.receiptMeta.keyId,
-                  signature: trailer.sig ?? prev.receiptMeta.signature,
-                  toolCallSafety: trailer.toolCallSafety ?? prev.receiptMeta.toolCallSafety,
-                  silentSwapDetected: trailer.silentSwap ?? prev.receiptMeta.silentSwapDetected,
-                  persisted: trailer.persisted ?? prev.receiptMeta.persisted,
-                }
-              : prev.receiptMeta,
-          }));
+        onReceiptTrailer: (_, meta) => {
+          assistant = { ...assistant, receiptMeta: meta };
         },
       });
 
@@ -1448,7 +1360,7 @@ export function ChatWorkspace() {
         recordExhaustedErrorCooldowns(result.errorContext);
       }
 
-      const finalMsg: ChatMessage = {
+      assistant = {
         ...initialAssistantMsg,
         content: result.content,
         ...(result.reasoning ? { reasoning: result.reasoning } : {}),
@@ -1460,53 +1372,35 @@ export function ChatWorkspace() {
         ...(result.error ? { error: result.error } : {}),
         ...(result.errorContext ? { errorContext: result.errorContext } : {}),
       };
-      if (await getThread(threadId)) {
-        await putMessage(finalMsg);
-      }
-      updateAssistantMessage(() => finalMsg);
     } catch (err) {
-      const isAbort =
-        controller.signal.aborted ||
-        (err instanceof DOMException && err.name === 'AbortError') ||
-        (err instanceof Error && err.name === 'AbortError');
-
-      const partialThinkingMs =
-        thinkingStartedAtMs !== null
-          ? Math.max(
-              100,
-              Math.round((thinkingEndedAtMs ?? performance.now()) - thinkingStartedAtMs),
-            )
-          : undefined;
-
-      const finalized: ChatMessage = {
-        ...initialAssistantMsg,
-        content: accumulatedContent,
-        ...(accumulatedReasoning ? { reasoning: accumulatedReasoning } : {}),
-        ...(typeof partialThinkingMs === 'number' ? { thinkingDurationMs: partialThinkingMs } : {}),
-        ...(accumulatedCitations && accumulatedCitations.length > 0
-          ? { citations: accumulatedCitations }
-          : {}),
-        ...(accumulatedReceiptMeta ? { receiptMeta: accumulatedReceiptMeta } : {}),
-        ...(!isAbort
-          ? { error: err instanceof Error ? err.message : 'Connection interrupted.' }
-          : {}),
-      };
-
-      const threadStillExists = Boolean(await getThread(threadId));
-      if (isAbort && !finalized.content.trim() && !finalized.reasoning?.trim()) {
-        if (threadStillExists) {
-          await deleteMessage(assistantMsgId);
-        }
+      if (thinkingStartedAtMs !== null) {
+        assistant = {
+          ...assistant,
+          thinkingDurationMs: Math.max(
+            100,
+            Math.round((thinkingEndedAtMs ?? performance.now()) - thinkingStartedAtMs),
+          ),
+        };
+      }
+      if (!controller.signal.aborted) {
+        const error = err instanceof Error && !(err instanceof TypeError) && err.name !== 'AbortError'
+          ? err.message
+          : CHAT_STREAM_INTERRUPTED;
+        assistant = { ...assistant, error: error || CHAT_STREAM_INTERRUPTED };
+      }
+    } finally {
+      const emptyStop = controller.signal.aborted && !assistant.content.trim() &&
+        !assistant.reasoning?.trim() && !assistant.attachments?.length;
+      if (emptyStop) {
         if (activeThreadIdRef.current === threadId) {
           setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
         }
       } else {
-        if (threadStillExists) {
-          await putMessage(finalized);
-        }
-        updateAssistantMessage(() => finalized);
+        updateAssistantMessage(assistant);
       }
-    } finally {
+
+      // Release the composer independently of the final IndexedDB transaction.
+      const current = abortRef.current === controller;
       if (abortRef.current === controller) {
         abortRef.current = null;
         setStreamingMessageId(null);
@@ -1514,10 +1408,15 @@ export function ChatWorkspace() {
       }
       invalidateAccountQuotas();
       void refreshChatTelemetry();
+      if (current || await getThread(threadId)) {
+        if (emptyStop) await deleteMessage(assistantMsgId);
+        else await putMessage(assistant);
+      }
     }
   }
 
   function handleSubmit() {
+    if (abortRef.current || retryingRef.current) return;
     const promptToSend = input;
     const imageToSend = attachment;
     if (!promptToSend.trim() && !imageToSend) return;
@@ -1552,6 +1451,7 @@ export function ChatWorkspace() {
     retryingRef.current = true;
     try {
       const reconstructed = await reconstructPendingImageFromMessage(precedingUser);
+      if (activeThreadIdRef.current !== activeThreadId) return;
       if (!reconstructed.ok) {
         setKeyError(t.chat.regenerateAttachmentMissing);
         return;
@@ -1562,6 +1462,7 @@ export function ChatWorkspace() {
 
       setKeyError(null);
       await deleteMessage(targetAssistant.id);
+      if (activeThreadIdRef.current !== activeThreadId) return;
       const trimmedHistory = messages.slice(0, assistantMsgIndex);
       setMessages(trimmedHistory);
 
@@ -1591,6 +1492,7 @@ export function ChatWorkspace() {
     retryingRef.current = true;
     try {
       const reconstructed = await reconstructPendingImageFromMessage(precedingUser);
+      if (activeThreadIdRef.current !== activeThreadId) return;
       if (!reconstructed.ok) {
         setKeyError(t.chat.regenerateAttachmentMissing);
         return;
@@ -1603,6 +1505,7 @@ export function ChatWorkspace() {
       setKeyError(null);
       setModifiers(nextModifiers);
       await deleteMessage(targetAssistant.id);
+      if (activeThreadIdRef.current !== activeThreadId) return;
       const trimmedHistory = messages.slice(0, assistantMsgIndex);
       setMessages(trimmedHistory);
 
@@ -1620,6 +1523,7 @@ export function ChatWorkspace() {
   }
 
   function handleStarterPrompt(prompt: string, enableOnline = false) {
+    if (abortRef.current || retryingRef.current) return;
     const nextModifiers: ChatModifierFlags | undefined = enableOnline
       ? { ...modifiers, online: true, zdr: false }
       : undefined;
@@ -1659,7 +1563,7 @@ export function ChatWorkspace() {
         openMobile={railMobileOpen}
         onCloseMobile={() => setRailMobileOpen(false)}
         onNewChat={handleNewChat}
-        onSelectThread={(id) => void handleSelectThread(id)}
+        onSelectThread={handleSelectThread}
         onDeleteThread={(id) => void handleDeleteThread(id)}
         onClearAll={() => void handleClearAllThreads()}
       />

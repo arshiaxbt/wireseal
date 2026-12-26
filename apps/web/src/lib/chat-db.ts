@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { WiresealErrorContext } from '@wireseal/shared/header-constants';
+import { isAttachment, isThread, readMessage } from './chat-records';
 
 export interface WebCitation {
   readonly title: string;
@@ -24,6 +25,7 @@ export interface ChatTurnReceiptMeta {
   readonly completionTokens?: number | null;
   readonly failoverCount: number;
   readonly failoverReason: string | null;
+  readonly compatFallback?: string | null;
   readonly zdrEnforced: boolean;
   readonly neverStopActive: boolean;
   readonly redactedCount: number;
@@ -85,87 +87,156 @@ const STORE_THREADS = 'threads';
 const STORE_MESSAGES = 'messages';
 const STORE_ATTACHMENTS = 'attachments';
 
-// Graceful in-memory fallback when IndexedDB is unavailable (private browsing, restricted storage, SSR/tests)
-const memoryThreads = new Map<string, ChatThread>();
-const memoryMessages = new Map<string, ChatMessage>();
+// Pending and failed writes override disk. Successfully saved rows are only a
+// fallback on read failure, so another tab can still edit or delete them.
+interface LocalRow<T> {
+  readonly value: T;
+  saved: boolean;
+}
+
+const memoryThreads = new Map<string, LocalRow<ChatThread>>();
+const memoryMessages = new Map<string, LocalRow<ChatMessage>>();
 const memoryAttachments = new Map<string, ChatAttachment>();
+const deletedThreads = new Set<string>();
+const deletedMessages = new Set<string>();
+let cleared = false;
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
+let storageWarning = false;
+const storageListeners = new Set<() => void>();
 
-function isIndexedDbSupported(): boolean {
-  try {
-    return typeof globalThis !== 'undefined' && typeof globalThis.indexedDB !== 'undefined' && globalThis.indexedDB !== null;
-  } catch {
-    return false;
-  }
+export function subscribeToChatStorage(listener: () => void): () => void {
+  storageListeners.add(listener);
+  return () => storageListeners.delete(listener);
+}
+
+export function hasChatStorageWarning(): boolean {
+  return storageWarning;
+}
+
+function setStorageWarning(value: boolean): void {
+  if (storageWarning === value) return;
+  storageWarning = value;
+  for (const listener of storageListeners) listener();
 }
 
 function openChatDb(): Promise<IDBDatabase | null> {
-  if (!isIndexedDbSupported()) {
-    return Promise.resolve(null);
-  }
-  if (dbPromise) {
-    return dbPromise;
-  }
+  if (dbPromise) return dbPromise;
 
   dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    let unavailable = false;
+    const fallback = () => {
+      unavailable = true;
+      clearTimeout(timer);
+      setStorageWarning(true);
+      resolve(null);
+    };
+    // Some restricted storage implementations never settle the open request.
+    const timer = setTimeout(fallback, 3000);
     try {
       const request = globalThis.indexedDB.open(DB_NAME, DB_VERSION);
 
       request.onupgradeneeded = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains(STORE_THREADS)) {
-          const threadsStore = db.createObjectStore(STORE_THREADS, { keyPath: 'id' });
-          threadsStore.createIndex('updatedAt', 'updatedAt', { unique: false });
-        }
-        if (!db.objectStoreNames.contains(STORE_MESSAGES)) {
-          const messagesStore = db.createObjectStore(STORE_MESSAGES, { keyPath: 'id' });
-          messagesStore.createIndex('threadId', 'threadId', { unique: false });
-          messagesStore.createIndex('createdAt', 'createdAt', { unique: false });
-        }
-        if (!db.objectStoreNames.contains(STORE_ATTACHMENTS)) {
-          const attachmentsStore = db.createObjectStore(STORE_ATTACHMENTS, { keyPath: 'id' });
-          attachmentsStore.createIndex('threadId', 'threadId', { unique: false });
+        try {
+          const db = request.result;
+          if (!db.objectStoreNames.contains(STORE_THREADS)) {
+            const threadsStore = db.createObjectStore(STORE_THREADS, { keyPath: 'id' });
+            threadsStore.createIndex('updatedAt', 'updatedAt', { unique: false });
+          }
+          if (!db.objectStoreNames.contains(STORE_MESSAGES)) {
+            const messagesStore = db.createObjectStore(STORE_MESSAGES, { keyPath: 'id' });
+            messagesStore.createIndex('threadId', 'threadId', { unique: false });
+            messagesStore.createIndex('createdAt', 'createdAt', { unique: false });
+          }
+          if (!db.objectStoreNames.contains(STORE_ATTACHMENTS)) {
+            const attachmentsStore = db.createObjectStore(STORE_ATTACHMENTS, { keyPath: 'id' });
+            attachmentsStore.createIndex('threadId', 'threadId', { unique: false });
+          }
+        } catch {
+          fallback();
+          request.transaction?.abort();
         }
       };
 
       request.onsuccess = () => {
+        clearTimeout(timer);
         const db = request.result;
+        if (unavailable) {
+          db.close();
+          return;
+        }
         db.onversionchange = () => {
           db.close();
           dbPromise = null;
         };
+        db.onclose = () => {
+          dbPromise = null;
+        };
         resolve(db);
       };
-
-      request.onerror = () => {
-        resolve(null);
-      };
-
-      request.onblocked = () => {
-        resolve(null);
-      };
+      request.onerror = fallback;
+      request.onblocked = fallback;
     } catch {
-      resolve(null);
+      fallback();
     }
   });
 
   return dbPromise;
 }
 
-function runIdbRequest<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed'));
-  });
+async function read(storeName: string, request: (store: IDBObjectStore) => IDBRequest): Promise<unknown> {
+  const db = await openChatDb();
+  if (!db || cleared) return null;
+  try {
+    const tx = db.transaction(storeName, 'readonly');
+    const req = request(tx.objectStore(storeName));
+    const success = await new Promise<boolean>((resolve) => {
+      req.onsuccess = () => resolve(true);
+      req.onerror = tx.onabort = () => resolve(false);
+    });
+    // Accessing the result may itself fail during deserialization.
+    return success ? req.result : null;
+  } catch {
+    return null;
+  }
 }
 
-function waitForTransaction(tx: IDBTransaction): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
-    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
-  });
+// Quota errors can arrive at commit time, after a successful put request.
+async function write(stores: string | string[], action: (tx: IDBTransaction) => void): Promise<boolean> {
+  const db = await openChatDb();
+  if (!db) return false;
+  try {
+    const tx = db.transaction(stores, 'readwrite');
+    const saved = await new Promise<boolean>((resolve) => {
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = tx.onabort = () => resolve(false);
+      try {
+        action(tx);
+      } catch {
+        // Roll back any requests queued before a synchronous failure.
+        resolve(false);
+        tx.abort();
+      }
+    });
+    if (saved) return true;
+  } catch {
+    // The database can close between open() and transaction().
+  }
+  setStorageWarning(true);
+  return false;
+}
+
+function mergeRows<T extends { id: string }>(
+  stored: T[] | null,
+  local: Map<string, LocalRow<T>>,
+  deleted: Set<string>,
+): T[] {
+  const rows = new Map(stored?.map((row) => [row.id, row]));
+  for (const [id, row] of local) {
+    if (!stored || !row.saved) rows.set(id, row.value);
+  }
+  for (const id of deleted) rows.delete(id);
+  return Array.from(rows.values());
 }
 
 export function createChatId(prefix: 'thr' | 'msg' | 'att'): string {
@@ -176,182 +247,116 @@ export function createChatId(prefix: 'thr' | 'msg' | 'att'): string {
 }
 
 export async function listThreads(): Promise<ChatThread[]> {
-  const db = await openChatDb();
-  if (!db) {
-    return Array.from(memoryThreads.values()).sort((a, b) => b.updatedAt - a.updatedAt);
-  }
-  try {
-    const tx = db.transaction(STORE_THREADS, 'readonly');
-    const store = tx.objectStore(STORE_THREADS);
-    const items = (await runIdbRequest(store.getAll())) as ChatThread[];
-    return items.sort((a, b) => b.updatedAt - a.updatedAt);
-  } catch {
-    return Array.from(memoryThreads.values()).sort((a, b) => b.updatedAt - a.updatedAt);
-  }
+  const rows = await read(STORE_THREADS, (store) => store.getAll());
+  const stored = Array.isArray(rows) ? rows.filter(isThread) : null;
+  return mergeRows(stored, memoryThreads, deletedThreads).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function getThread(id: string): Promise<ChatThread | null> {
-  const db = await openChatDb();
-  if (!db) {
-    return memoryThreads.get(id) ?? null;
-  }
-  try {
-    const tx = db.transaction(STORE_THREADS, 'readonly');
-    const item = (await runIdbRequest(tx.objectStore(STORE_THREADS).get(id))) as ChatThread | undefined;
-    return item ?? null;
-  } catch {
-    return memoryThreads.get(id) ?? null;
-  }
+  const stored = await read(STORE_THREADS, (store) => store.get(id));
+  if (deletedThreads.has(id)) return null;
+  const local = memoryThreads.get(id);
+  if (local && (!local.saved || stored === null)) return local.value;
+  return isThread(stored) && stored.id === id ? stored : null;
 }
 
 export async function putThread(thread: ChatThread): Promise<void> {
-  memoryThreads.set(thread.id, thread);
-  const db = await openChatDb();
-  if (!db) return;
-  try {
-    const tx = db.transaction(STORE_THREADS, 'readwrite');
-    tx.objectStore(STORE_THREADS).put(thread);
-    await waitForTransaction(tx);
-  } catch {
-    // Keep in-memory fallback cleanly
-  }
+  const row = { value: thread, saved: false };
+  deletedThreads.delete(thread.id);
+  memoryThreads.set(thread.id, row);
+  row.saved = await write(STORE_THREADS, (tx) => tx.objectStore(STORE_THREADS).put(thread));
 }
 
 export async function deleteThread(threadId: string): Promise<void> {
+  deletedThreads.add(threadId);
   memoryThreads.delete(threadId);
-  for (const [id, msg] of memoryMessages.entries()) {
-    if (msg.threadId === threadId) memoryMessages.delete(id);
+  for (const [id, { value }] of memoryMessages) {
+    if (value.threadId === threadId) memoryMessages.delete(id);
   }
-  for (const [id, att] of memoryAttachments.entries()) {
+  for (const [id, att] of memoryAttachments) {
     if (att.threadId === threadId) memoryAttachments.delete(id);
   }
 
-  const db = await openChatDb();
-  if (!db) return;
-  try {
-    const tx = db.transaction([STORE_THREADS, STORE_MESSAGES, STORE_ATTACHMENTS], 'readwrite');
+  const removed = await write([STORE_THREADS, STORE_MESSAGES, STORE_ATTACHMENTS], (tx) => {
     tx.objectStore(STORE_THREADS).delete(threadId);
-
-    const msgIndex = tx.objectStore(STORE_MESSAGES).index('threadId');
-    const msgKeys = await runIdbRequest(msgIndex.getAllKeys(IDBKeyRange.only(threadId)));
-    for (const key of msgKeys) {
-      tx.objectStore(STORE_MESSAGES).delete(key);
+    for (const name of [STORE_MESSAGES, STORE_ATTACHMENTS]) {
+      const store = tx.objectStore(name);
+      const keys = store.index('threadId').getAllKeys(threadId);
+      keys.onsuccess = () => {
+        for (const key of keys.result) store.delete(key);
+      };
     }
-
-    const attIndex = tx.objectStore(STORE_ATTACHMENTS).index('threadId');
-    const attKeys = await runIdbRequest(attIndex.getAllKeys(IDBKeyRange.only(threadId)));
-    for (const key of attKeys) {
-      tx.objectStore(STORE_ATTACHMENTS).delete(key);
-    }
-
-    await waitForTransaction(tx);
-  } catch {
-    // In-memory state already cleaned up
-  }
+  });
+  if (removed) deletedThreads.delete(threadId);
 }
 
 export async function listMessages(threadId: string): Promise<ChatMessage[]> {
-  const db = await openChatDb();
-  if (!db) {
-    return Array.from(memoryMessages.values())
-      .filter((m) => m.threadId === threadId)
-      .sort((a, b) => a.createdAt - b.createdAt);
-  }
-  try {
-    const tx = db.transaction(STORE_MESSAGES, 'readonly');
-    const index = tx.objectStore(STORE_MESSAGES).index('threadId');
-    const items = (await runIdbRequest(index.getAll(IDBKeyRange.only(threadId)))) as ChatMessage[];
-    return items.sort((a, b) => a.createdAt - b.createdAt);
-  } catch {
-    return Array.from(memoryMessages.values())
-      .filter((m) => m.threadId === threadId)
-      .sort((a, b) => a.createdAt - b.createdAt);
-  }
+  const rows = await read(STORE_MESSAGES, (store) => store.index('threadId').getAll(threadId));
+  if (deletedThreads.has(threadId)) return [];
+  const stored = Array.isArray(rows) ? rows.map(readMessage).filter((row) => row !== null) : null;
+  return mergeRows(stored, memoryMessages, deletedMessages)
+    .filter((message) => message.threadId === threadId)
+    .sort((a, b) => a.createdAt - b.createdAt);
 }
 
 export async function putMessage(message: ChatMessage): Promise<void> {
-  memoryMessages.set(message.id, message);
-  const db = await openChatDb();
-  if (!db) return;
-  try {
-    const tx = db.transaction(STORE_MESSAGES, 'readwrite');
-    tx.objectStore(STORE_MESSAGES).put(message);
-    await waitForTransaction(tx);
-  } catch {
-    // Keep in-memory fallback cleanly
-  }
+  const row = { value: message, saved: false };
+  deletedMessages.delete(message.id);
+  memoryMessages.set(message.id, row);
+  row.saved = await write(STORE_MESSAGES, (tx) => tx.objectStore(STORE_MESSAGES).put(message));
 }
 
 export async function deleteMessage(messageId: string): Promise<void> {
+  deletedMessages.add(messageId);
   memoryMessages.delete(messageId);
-  const db = await openChatDb();
-  if (!db) return;
-  try {
-    const tx = db.transaction(STORE_MESSAGES, 'readwrite');
-    tx.objectStore(STORE_MESSAGES).delete(messageId);
-    await waitForTransaction(tx);
-  } catch {
-    // Ignore IDB failure
-  }
+  const removed = await write(STORE_MESSAGES, (tx) => tx.objectStore(STORE_MESSAGES).delete(messageId));
+  if (removed) deletedMessages.delete(messageId);
 }
 
 export async function putAttachment(attachment: ChatAttachment): Promise<void> {
-  const db = await openChatDb();
-  if (!db) {
-    memoryAttachments.set(attachment.id, attachment);
-    return;
-  }
-  try {
-    const tx = db.transaction(STORE_ATTACHMENTS, 'readwrite');
-    tx.objectStore(STORE_ATTACHMENTS).put(attachment);
-    await waitForTransaction(tx);
+  memoryAttachments.set(attachment.id, attachment);
+  const saved = await write(STORE_ATTACHMENTS, (tx) => tx.objectStore(STORE_ATTACHMENTS).put(attachment));
+  if (saved && !cleared && memoryAttachments.get(attachment.id) === attachment) {
     memoryAttachments.delete(attachment.id);
-  } catch {
-    // Fallback to in-memory map only if IndexedDB write fails
-    memoryAttachments.set(attachment.id, attachment);
   }
 }
 
 export async function getAttachment(id: string): Promise<ChatAttachment | null> {
-  const db = await openChatDb();
-  if (!db) {
-    return memoryAttachments.get(id) ?? null;
-  }
-  try {
-    const tx = db.transaction(STORE_ATTACHMENTS, 'readonly');
-    const item = (await runIdbRequest(
-      tx.objectStore(STORE_ATTACHMENTS).get(id),
-    )) as ChatAttachment | undefined;
-    return item ?? memoryAttachments.get(id) ?? null;
-  } catch {
-    return memoryAttachments.get(id) ?? null;
-  }
+  const attachment = memoryAttachments.get(id) ?? (await read(STORE_ATTACHMENTS, (store) => store.get(id)));
+  return isAttachment(attachment) && attachment.id === id && !deletedThreads.has(attachment.threadId)
+    ? attachment
+    : null;
 }
 
 export function getMemoryAttachmentCountForTests(): number {
   return memoryAttachments.size;
 }
 
-export function resetChatDbConnectionForTests(): void {
-  dbPromise = null;
+function clearMemory(): void {
   memoryThreads.clear();
   memoryMessages.clear();
   memoryAttachments.clear();
+  deletedThreads.clear();
+  deletedMessages.clear();
+}
+
+export function resetChatDbConnectionForTests(): void {
+  dbPromise = null;
+  cleared = false;
+  setStorageWarning(false);
+  clearMemory();
 }
 
 export async function clearAllChatData(): Promise<void> {
-  memoryThreads.clear();
-  memoryMessages.clear();
-  memoryAttachments.clear();
-  const db = await openChatDb();
-  if (!db) return;
-  try {
-    const tx = db.transaction([STORE_THREADS, STORE_MESSAGES, STORE_ATTACHMENTS], 'readwrite');
-    tx.objectStore(STORE_THREADS).clear();
-    tx.objectStore(STORE_MESSAGES).clear();
-    tx.objectStore(STORE_ATTACHMENTS).clear();
-    await waitForTransaction(tx);
-  } catch {
-    // Ignore IDB failure
+  clearMemory();
+  // Never bring old rows back into this session if a clear is denied.
+  cleared = true;
+  const stores = [STORE_THREADS, STORE_MESSAGES, STORE_ATTACHMENTS];
+  const removed = await write(stores, (tx) => {
+    for (const name of stores) tx.objectStore(name).clear();
+  });
+  if (removed) {
+    cleared = false;
+    setStorageWarning(false);
   }
 }

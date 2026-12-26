@@ -23,13 +23,20 @@ import {
   type ChatMessage,
   type ChatMessageAttachmentRef,
 } from '@/lib/chat-db';
-import { sanitizeCitationUrl } from '@/lib/chat-stream';
+import { CHAT_STREAM_INTERRUPTED, sanitizeCitationUrl } from '@/lib/chat-stream';
 import { formatProviderShort } from '@/lib/catalog-utils';
-import { formatMessage } from '@/lib/i18n';
+import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn } from '@/lib/utils';
 import { CopyButton } from '@/components/copy-button';
-import { ChatMarkdown } from './chat-markdown';
+import { ChatMarkdown, renderChatText } from './chat-markdown';
+
+const INTERRUPTED_MESSAGE: Readonly<Record<Locale, string>> = {
+  en: CHAT_STREAM_INTERRUPTED,
+  es: 'Se interrumpió la conexión.',
+  zh: '连接已中断。',
+  fa: 'اتصال قطع شد.',
+};
 
 function useAttachmentObjectUrl(attachmentId: string | undefined): {
   readonly url: string | null;
@@ -227,7 +234,7 @@ export const ChatTurn = React.memo(function ChatTurn({
   onRegenerate,
   onRetryWithNeverStop,
 }: ChatTurnProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [thinkingOpen, setThinkingOpen] = React.useState(false);
   const [fetchingProof, setFetchingProof] = React.useState(false);
 
@@ -263,9 +270,9 @@ export const ChatTurn = React.memo(function ChatTurn({
         {message.content.trim().length > 0 && (
           <div
             dir="auto"
-            className="max-w-[86%] whitespace-pre-wrap break-words rounded-2xl border border-border bg-surface px-4 py-2.5 text-[14.5px] leading-relaxed text-foreground sm:max-w-[78%]"
+            className="max-w-[86%] whitespace-pre-wrap wrap-anywhere rounded-2xl border border-border bg-surface px-4 py-2.5 text-[14.5px] leading-relaxed text-foreground sm:max-w-[78%]"
           >
-            {message.content}
+            {renderChatText(message.content)}
           </div>
         )}
       </article>
@@ -275,7 +282,8 @@ export const ChatTurn = React.memo(function ChatTurn({
   const meta = message.receiptMeta;
   const displayModel = meta?.modelServed || message.modelId || 'wireseal';
   const displayProvider = meta?.upstreamProvider ? formatProviderShort(meta.upstreamProvider) : null;
-  const hasReasoning = Boolean(message.reasoning && message.reasoning.trim().length > 0);
+  const reasoning = message.reasoning ?? '';
+  const hasReasoning = reasoning.trim().length > 0;
   const thinkingSec =
     typeof message.thinkingDurationMs === 'number'
       ? Math.max(0.1, message.thinkingDurationMs / 1000).toFixed(1)
@@ -292,7 +300,7 @@ export const ChatTurn = React.memo(function ChatTurn({
   }
 
   return (
-    <article aria-label="Assistant reply" className="group/turn space-y-2.5">
+    <article aria-label="Assistant reply" className="group/turn min-w-0 space-y-2.5 wrap-anywhere">
       {/* Subtle 1-line model header */}
       <div className="flex items-center gap-2 text-[11.5px] text-muted-foreground">
         <span
@@ -306,15 +314,15 @@ export const ChatTurn = React.memo(function ChatTurn({
                 : 'bg-verified/80',
           )}
         />
-        <span dir="ltr" className="truncate font-mono text-[11.5px] font-medium text-foreground">
+        <bdi dir="ltr" className="truncate font-mono text-[11.5px] font-medium text-foreground">
           {displayModel}
-        </span>
+        </bdi>
         {displayProvider && (
           <>
             <span aria-hidden="true" className="opacity-40">
               ·
             </span>
-            <span dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
+            <span dir="ltr" className="truncate font-mono text-[10.5px] text-muted-foreground">
               {displayProvider}
             </span>
           </>
@@ -355,9 +363,9 @@ export const ChatTurn = React.memo(function ChatTurn({
           {thinkingOpen && hasReasoning && (
             <div
               dir="auto"
-              className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground"
+              className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground"
             >
-              {message.reasoning}
+              {renderChatText(reasoning)}
             </div>
           )}
         </div>
@@ -418,7 +426,7 @@ export const ChatTurn = React.memo(function ChatTurn({
                   title={citation.snippet || normalizedTitle || hostname}
                   className="inline-flex max-w-[260px] items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] text-secondary-foreground transition-colors hover:border-border-strong hover:text-foreground"
                 >
-                  <span dir="ltr" className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                  <span dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
                     {hostname}
                   </span>
                   {showDistinctTitle && (
@@ -526,8 +534,10 @@ export const ChatTurn = React.memo(function ChatTurn({
                 </div>
               )}
 
-              <p dir="auto" className="break-words text-foreground/90">
-                {message.error}
+              <p dir="auto" className="text-foreground/90">
+                {message.error === CHAT_STREAM_INTERRUPTED
+                  ? INTERRUPTED_MESSAGE[locale]
+                  : renderChatText(message.error)}
               </p>
 
               {(showNeverStopRetry || showAddKeyLink) && (
@@ -564,7 +574,7 @@ export const ChatTurn = React.memo(function ChatTurn({
       })()}
 
       {/* Quiet Minimal Turn Footer */}
-      {!isStreaming && (meta?.receiptId || message.content.trim().length > 0) && (
+      {!isStreaming && (meta?.receiptId || meta?.compatFallback || message.content.trim().length > 0) && (
         <footer className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
           {message.content.trim().length > 0 && (
             <CopyButton
@@ -615,6 +625,12 @@ export const ChatTurn = React.memo(function ChatTurn({
               failover ×{meta.failoverCount}
             </span>
           ) : null}
+
+          {meta?.compatFallback && (
+            <bdi dir="ltr" title="X-Wireseal-Compat-Fallback" className="font-mono text-[10px]">
+              compat fallback · {meta.compatFallback}
+            </bdi>
+          )}
 
           {meta?.redactedCount && meta.redactedCount > 0 ? (
             <span dir="ltr" className="font-mono text-[10px] text-verified/85">

@@ -1,0 +1,31 @@
+name: Daily IndexNow Sync
+
+on:
+  schedule:
+    - cron: '30 7 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: indexnow-sync
+  cancel-in-progress: true
+
+permissions: read-all
+
+jobs:
+  ping:
+    name: Submit Sitemap URLs to IndexNow (Bing, Copilot, ChatGPT Search)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Ping IndexNow with all wireseal.dev sitemap URLs
+        run: node scripts/ping-indexnow.mjs

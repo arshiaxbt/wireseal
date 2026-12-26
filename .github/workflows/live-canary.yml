@@ -26,6 +26,7 @@ jobs:
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
+          package-manager-cache: false
 
       - name: Run live synthetic canary checks
         id: checks
@@ -103,11 +104,23 @@ jobs:
           EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // empty')
 
           if [ "${CANARY_FAILED}" = "0" ]; then
-            if [ -n "${EXISTING}" ]; then
+            if [ ! -f /tmp/canary.log ]; then
+            echo "## Wireseal Live Canary Alert ($(date -u +%Y-%m-%dT%H:%M:%SZ))" > /tmp/canary.log
+            echo "" >> /tmp/canary.log
+            echo "- Canary job failed before writing /tmp/canary.log. Inspect workflow run: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}" >> /tmp/canary.log
+          fi
+
+          if [ -n "${EXISTING}" ]; then
               gh issue comment "${EXISTING}" --repo "${{ github.repository }}" --body "Recovered: all live production canary checks passed at $(date -u +%Y-%m-%dT%H:%M:%SZ)."
               gh issue close "${EXISTING}" --repo "${{ github.repository }}"
             fi
             exit 0
+          fi
+
+          if [ ! -f /tmp/canary.log ]; then
+            echo "## Wireseal Live Canary Alert ($(date -u +%Y-%m-%dT%H:%M:%SZ))" > /tmp/canary.log
+            echo "" >> /tmp/canary.log
+            echo "- Canary job failed before writing /tmp/canary.log. Inspect workflow run: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}" >> /tmp/canary.log
           fi
 
           if [ -n "${EXISTING}" ]; then

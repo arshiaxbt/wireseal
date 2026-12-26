@@ -59,6 +59,7 @@ const NOISE_MODEL_PATTERNS = [
   /^~/,
   /:extended$/i,
   /guard|moderation|shield/i,
+  /uncensored|abliterated|heretic|darksoul|meromero/i,
   /llama-3\.0|llama-3\.1|llama-3\.2|qwen-2|qwen2\.5|mistral-7b|gemma-2|gemma-3-|deepseek-r1-0528|deepseek-v3-0324/i,
 ];
 
@@ -152,10 +153,12 @@ const PROVIDER_SCAN_CONFIG = {
   vaaya: {
     strategy: 'openai-keyed-or-probe',
     envVars: ['VAAYA_API_KEY', 'BYOK_VAAYA_API_KEY'],
+    filterSuggestion: (id) => /(?:^|[:/-])free$/i.test(id),
   },
   clod: {
     strategy: 'openai-keyed-or-probe',
     envVars: ['CLOD_API_KEY', 'BYOK_CLOD_API_KEY'],
+    filterSuggestion: (id) => /(?:^|[:/-])free$/i.test(id),
   },
   freeinference: {
     strategy: 'account-quota-openai',
@@ -347,18 +350,67 @@ function extractModelId(row) {
   return String(row.id ?? row.name ?? row.model_id ?? '');
 }
 
+function extractRowPricingFields(row) {
+  if (!row || typeof row !== 'object') return null;
+
+  // Handle array-based tiered pricing (e.g. Requesty: pricing: [{ input_price, output_price }])
+  if (Array.isArray(row.pricing) && row.pricing.length > 0) {
+    const first = row.pricing[0];
+    const allZero = row.pricing.every((tier) => {
+      if (!tier || typeof tier !== 'object') return false;
+      const inp = tier.input_price ?? tier.prompt ?? tier.input ?? 0;
+      const out = tier.output_price ?? tier.completion ?? tier.output ?? 0;
+      const req = tier.request ?? 0;
+      return isZeroPrice(inp) && isZeroPrice(out) && isZeroPrice(req);
+    });
+    return {
+      isFree: allZero,
+      promptPrice: unwrapPriceValue(first?.input_price ?? first?.prompt ?? first?.input ?? null),
+      completionPrice: unwrapPriceValue(first?.output_price ?? first?.completion ?? first?.output ?? null),
+    };
+  }
+
+  // Handle object-based pricing (e.g. OpenRouter / Kilo)
+  if (row.pricing && typeof row.pricing === 'object' && !Array.isArray(row.pricing)) {
+    const pricing = row.pricing;
+    const promptOk = isZeroPrice(pricing.prompt ?? pricing.input ?? pricing.input_price ?? 0);
+    const completionOk = isZeroPrice(pricing.completion ?? pricing.output ?? pricing.output_price ?? 0);
+    const reqOk =
+      pricing.request === undefined || pricing.request === null || isZeroPrice(pricing.request);
+    return {
+      isFree: promptOk && completionOk && reqOk,
+      promptPrice: unwrapPriceValue(pricing.prompt ?? pricing.input ?? pricing.input_price ?? null),
+      completionPrice: unwrapPriceValue(
+        pricing.completion ?? pricing.output ?? pricing.output_price ?? null,
+      ),
+    };
+  }
+
+  // Handle top-level input_price / output_price / input_cost / output_cost
+  if (
+    'input_price' in row ||
+    'output_price' in row ||
+    'prompt_price' in row ||
+    'completion_price' in row ||
+    'input_cost' in row ||
+    'output_cost' in row
+  ) {
+    const inp = row.input_price ?? row.prompt_price ?? row.input_cost ?? 0;
+    const out = row.output_price ?? row.completion_price ?? row.output_cost ?? 0;
+    return {
+      isFree: isZeroPrice(inp) && isZeroPrice(out),
+      promptPrice: unwrapPriceValue(inp),
+      completionPrice: unwrapPriceValue(out),
+    };
+  }
+
+  return null;
+}
+
 function isFreeCandidateRow(row) {
   if (!row || typeof row !== 'object') return true;
-  const pricing = row.pricing;
-  if (pricing && typeof pricing === 'object') {
-    const promptOk = isZeroPrice(pricing.prompt ?? pricing.input ?? 0);
-    const completionOk = isZeroPrice(pricing.completion ?? pricing.output ?? 0);
-    const reqOk = pricing.request === undefined || isZeroPrice(pricing.request);
-    return promptOk && completionOk && reqOk;
-  }
-  if ('input_cost' in row || 'output_cost' in row) {
-    return isZeroPrice(row.input_cost ?? 0) && isZeroPrice(row.output_cost ?? 0);
-  }
+  const parsed = extractRowPricingFields(row);
+  if (parsed !== null) return parsed.isFree;
   return true;
 }
 
@@ -367,29 +419,14 @@ function detectPaidFlipsFromRows(existingRoutes, byId) {
   for (const route of existingRoutes) {
     const row = byId.get(route.upstreamModelId);
     if (!row || typeof row !== 'object') continue;
-    const pricing = row.pricing;
-    if (pricing && typeof pricing === 'object') {
-      const promptZero = isZeroPrice(pricing.prompt ?? pricing.input ?? 0);
-      const compZero = isZeroPrice(pricing.completion ?? pricing.output ?? 0);
-      const reqZero =
-        pricing.request === undefined || pricing.request === null || isZeroPrice(pricing.request);
-      if (!promptZero || !compZero || !reqZero) {
-        paidFlips.push({
-          ...route,
-          promptPrice: unwrapPriceValue(pricing.prompt ?? pricing.input ?? null),
-          completionPrice: unwrapPriceValue(pricing.completion ?? pricing.output ?? null),
-          source: 'catalog-pricing',
-        });
-      }
-    } else if ('input_cost' in row || 'output_cost' in row) {
-      if (!isZeroPrice(row.input_cost ?? 0) || !isZeroPrice(row.output_cost ?? 0)) {
-        paidFlips.push({
-          ...route,
-          promptPrice: row.input_cost ?? null,
-          completionPrice: row.output_cost ?? null,
-          source: 'catalog-pricing',
-        });
-      }
+    const parsed = extractRowPricingFields(row);
+    if (parsed !== null && !parsed.isFree) {
+      paidFlips.push({
+        ...route,
+        promptPrice: parsed.promptPrice,
+        completionPrice: parsed.completionPrice,
+        source: 'catalog-pricing',
+      });
     }
   }
   return paidFlips;

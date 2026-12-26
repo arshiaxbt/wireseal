@@ -1544,9 +1544,7 @@ export function formatInitResult(result: InitResult, noColor?: boolean): string 
     ),
   );
   if (result.ok && !result.dryRun) {
-    lines.push(
-      s.dim('Open source (0% markup) · Star on GitHub: https://github.com/arshiaxbt/wireseal'),
-    );
+    lines.push('★ Useful? Star Wireseal on GitHub: https://github.com/arshiaxbt/wireseal');
   }
   return lines.join('\n');
 }

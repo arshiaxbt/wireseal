@@ -72,7 +72,6 @@ export function truncateMiddle(value: string, head = 10, tail = 6): string {
 export const RETIRED_PROVIDER_IDS = [
   'pollinations-byop',
   'sambanova',
-  'z-ai',
   'tripo3d',
   'assemblyai',
   'jina',
@@ -84,6 +83,16 @@ const RETIRED_PROVIDER_SET = new Set<string>(RETIRED_PROVIDER_IDS);
 
 export function isRetiredProvider(provider: string): provider is RetiredProviderId {
   return RETIRED_PROVIDER_SET.has(provider);
+}
+
+// Before Z AI was reintroduced, keys could be stored without regional consent.
+export function isRetiredCredential(row: {
+  readonly provider: string;
+  readonly complianceGate: string | null;
+  readonly complianceAttestedAt: string | Date | null;
+}): boolean {
+  return isRetiredProvider(row.provider) ||
+    (row.provider === 'z-ai' && (row.complianceGate !== 'z-ai-regional-non-zdr' || !row.complianceAttestedAt));
 }
 
 export function formatModelMaker(model: Pick<WiresealModel, 'id'>): string {
@@ -149,6 +158,8 @@ export function formatModelMaker(model: Pick<WiresealModel, 'id'>): string {
       return 'Synap402';
     case 'inpherio':
       return 'Inpherio';
+    case 'llm-kiwi':
+      return 'LLM.kiwi';
     case 'siliconflow':
       return 'SiliconFlow';
     case 'x-ai':

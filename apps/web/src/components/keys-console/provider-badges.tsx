@@ -51,6 +51,8 @@ export const PROVIDER_BRAND_KEY_MAP: Readonly<Record<UpstreamProviderId, BrandKe
   'fish-audio': 'fish-audio',
   inpherio: 'inpherio',
   siliconflow: 'siliconflow',
+  'llm-kiwi': 'llm-kiwi',
+  'z-ai': 'z-ai',
 };
 
 export function PrivacyPolicyPill({ policy }: { readonly policy: PrivacyPolicy }) {

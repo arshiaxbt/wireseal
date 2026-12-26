@@ -490,6 +490,10 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         : ALL_MODELS;
 
   const liveOpts = { zdrOnly, restrictProvider: providerFilter };
+  const matchesProvider = (model: WiresealModel) =>
+    model.routes.some(
+      (route) => route.provider === providerFilter && (!zdrOnly || route.privacyPolicy === 'zdr'),
+    );
 
   const allMappedModelEntries = sourceModels
     .filter((model) => {
@@ -498,7 +502,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       if (flagshipOnly && !model.isFlagship) return false;
       if (featuredOnly && !model.isFeaturedTop) return false;
       if (subagentOnly && !model.isSubagent) return false;
-      if (providerFilter && !model.routes.some((r) => r.provider === providerFilter)) return false;
+      if (providerFilter && !matchesProvider(model)) return false;
       return true;
     })
     .map((model) => {
@@ -628,7 +632,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     if (flagshipOnly && !target.isFlagship) return null;
     if (featuredOnly && !target.isFeaturedTop) return null;
     if (subagentOnly && alias.id !== 'wireseal/subagent' && !target.isSubagent) return null;
-    if (providerFilter && !chainModels.some((m) => m.routes.some((r) => r.provider === providerFilter))) return null;
+    if (providerFilter && !chainModels.some(matchesProvider)) return null;
 
     const isCompatibleForAlias = (m: WiresealModel): boolean =>
       alias.id !== 'wireseal/vision' || m.supportsVision;
@@ -729,7 +733,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         !resolvedSteps.some(
           ({ step, model }) =>
             (!step.provider || step.provider === providerFilter) &&
-            model.routes.some((r) => r.provider === providerFilter),
+            matchesProvider(model),
         )
       ) {
         return null;

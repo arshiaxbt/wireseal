@@ -18,6 +18,7 @@ import {
 } from '@wireseal/db';
 import { and, eq } from 'drizzle-orm';
 import { getAuth } from './auth';
+import { isRetiredCredential } from './utils';
 import {
   getCloudflareEnv,
   getCloudflareExecutionContext,
@@ -1052,6 +1053,7 @@ export async function decryptUserProviderCredentialForModel(
     const matchingRows = rows
       .filter((r) => {
         if (r.provider !== route.provider || !VALID_PROVIDER_SET.has(r.provider)) return false;
+        if (isRetiredCredential(r)) return false;
         // Refreshable OAuth providers may store an access-token expiresAt alongside a rotating
         // refreshToken inside the encrypted StoredOAuthEnvelope; defer expiry check until after decrypt.
         if (isRefreshableOAuthProvider(r.provider)) return true;

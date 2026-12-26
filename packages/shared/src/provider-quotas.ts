@@ -22,7 +22,7 @@ export interface ProviderRateWindowDefault {
 }
 
 /**
- * Per-provider conservative rate/window defaults across all 39 recurring `$0.00` LLM/Multi providers
+ * Per-provider conservative rate/window defaults across all recurring `$0.00` LLM/Multi providers
  * (shared single source of truth between Gateway `QuotaCoordinatorDO` and Web Portal quota indicators).
  */
 export const PROVIDER_RATE_WINDOW_DEFAULTS: Readonly<
@@ -67,6 +67,9 @@ export const PROVIDER_RATE_WINDOW_DEFAULTS: Readonly<
   moondream: { rpm: 60, rpd: 150, defaultCooldownSeconds: 30 },
   inpherio: { rpm: 10, rpd: 25, defaultCooldownSeconds: 60 },
   siliconflow: { rpm: 20, rpd: 200, defaultCooldownSeconds: 60 },
+  // Local estimates for variable free tiers. Upstream Retry-After takes precedence.
+  'llm-kiwi': { rpm: 10, rpd: 100, defaultCooldownSeconds: 60 },
+  'z-ai': { rpm: 10, rpd: 200, defaultCooldownSeconds: 60 },
 };
 
 export interface MediaProviderFreeDefault {

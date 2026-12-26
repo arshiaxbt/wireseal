@@ -62,6 +62,8 @@ const OPENAI_COMPAT_ENDPOINTS: Readonly<
   moondream: 'https://api.moondream.ai/v1/chat/completions',
   inpherio: 'https://inpherio.co.uk/v1/chat/completions',
   siliconflow: 'https://api.siliconflow.cn/v1/chat/completions',
+  'llm-kiwi': 'https://api.llm.kiwi/v1/chat/completions',
+  'z-ai': 'https://api.z.ai/api/paas/v4/chat/completions',
 };
 
 export class UpstreamHttpStatusError extends Error {

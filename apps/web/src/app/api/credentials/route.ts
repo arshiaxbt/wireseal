@@ -21,7 +21,7 @@ import {
   type StoredCredentialSummary,
   type StoredCredentialType,
 } from '@/lib/credentials-store';
-import { isRetiredProvider, RETIRED_PROVIDER_IDS } from '@/lib/utils';
+import { isRetiredCredential, RETIRED_PROVIDER_IDS } from '@/lib/utils';
 
 export type { StoredCredentialSummary };
 
@@ -101,6 +101,8 @@ const COMPLIANCE_GATE_ERRORS: Readonly<Record<ComplianceGate, string>> = {
     'AMD Token Factory (ROCm) is an opt-in regional/SSO provider requiring AMD ROCm developer terms attestation.',
   'modelscope-cn-kyc':
     'ModelScope Inference is an opt-in regional CN provider requiring ModelScope/Alibaba account KYC attestation.',
+  'z-ai-regional-non-zdr':
+    'Z AI BYOK requires confirming regional eligibility and accepting non-ZDR processing.',
   'elevenlabs-non-commercial':
     'ElevenLabs Free tier (10K credits/mo) requires attesting to non-commercial prototyping use.',
   'cartesia-non-commercial':
@@ -235,6 +237,14 @@ async function handlePost(request: Request) {
   const complianceAccepted = Boolean(parsed.data.complianceAttested || parsed.data.complianceAccepted);
   const expiresAt = parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null;
 
+  if (
+    (provider === 'llm-kiwi' || provider === 'z-ai') &&
+    parsed.data.credentialType &&
+    parsed.data.credentialType !== 'byok'
+  ) {
+    return NextResponse.json({ error: 'This provider requires a BYOK credential.' }, { status: 400 });
+  }
+
   let secretToStore = rawSecret;
   let effectiveCredentialType: StoredCredentialType = parsed.data.credentialType ?? 'byok';
 
@@ -296,7 +306,7 @@ async function handlePost(request: Request) {
   // so retired legacy rows never consume a user's active slot quota.
   // Updates to an existing provider:keyLabel slot are always allowed.
   const existingCredentials = await listUserCredentials(actor);
-  const activeCredentials = existingCredentials.filter((row) => !isRetiredProvider(row.provider));
+  const activeCredentials = existingCredentials.filter((row) => !isRetiredCredential(row));
   const isUpdatingExistingSlot = activeCredentials.some(
     (c) => c.provider === provider && c.keyLabel === keyLabel,
   );

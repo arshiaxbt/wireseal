@@ -398,7 +398,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(res.receipt.privacyPolicy).toBe('upstream-trains');
   });
 
-  it('supports all 37 V4.1 LLM providers in upstream-client (incl. 21 new $0.00 endpoints, aihorde clamp/Client-Agent, blockrun keyless, kado safety_identifier), maps all QuotaSources cleanly, and forwards logprobs ONLY on logprob-capable providers', async () => {
+  it('supports all LLM providers in upstream-client (including aihorde clamp/Client-Agent, blockrun keyless, kado safety_identifier), maps all QuotaSources cleanly, and forwards logprobs ONLY on logprob-capable providers', async () => {
     const seen: Array<{
       provider: string;
       url: string;
@@ -496,6 +496,8 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       moondream: 'moondream-test-key',
       inpherio: 'inpherio-test-key',
       siliconflow: 'sk-siliconflow-test-key',
+      'llm-kiwi': 'kiwi-test-key',
+      'z-ai': 'z-ai-test-key',
     });
 
     const providerCases: Array<{
@@ -780,9 +782,23 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         expectLogprobs: false,
         expectedQuotaSource: 'byok',
       },
+      {
+        provider: 'llm-kiwi',
+        model: 'minimax-m3',
+        expectedUrl: 'https://api.llm.kiwi/v1/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'z-ai',
+        model: 'GLM-4.7-Flash',
+        expectedUrl: 'https://api.z.ai/api/paas/v4/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
     ];
 
-    expect(providerCases).toHaveLength(39);
+    expect(providerCases).toHaveLength(LLM_PROVIDER_IDS.length);
     expect(providerCases.map((c) => c.provider)).toEqual([...LLM_PROVIDER_IDS]);
 
     // Personal non-sentinel keys on aihorde / blockrun cleanly map to 'byok', while anonymous/keyless map to 'zero-signup-cloud'
@@ -1327,10 +1343,10 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(await verifyReceipt(unmerklized[0]!.receipt, keyFixture.publicKey)).toBe(true);
   });
 
-  it('resolves valid routes and adaptive probe tracks across all 51 V4.2 LLMs (43 providers), handles upstream-logs-no-train & zero-signup-cloud live proofs cleanly, and runs Track-B canaries for frontier models', async () => {
-    expect(ALL_MODELS).toHaveLength(51);
-    expect(LLM_PROVIDER_IDS).toHaveLength(39);
-    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(43);
+  it('resolves valid routes and adaptive probe tracks across all LLMs, handles upstream-logs-no-train & zero-signup-cloud live proofs cleanly, and runs Track-B canaries for frontier models', async () => {
+    expect(ALL_MODELS).toHaveLength(53);
+    expect(LLM_PROVIDER_IDS).toHaveLength(41);
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(45);
 
     const allProviderKeys = Object.fromEntries(LLM_PROVIDER_IDS.map((p) => [p, `key_${p}`]));
     for (const model of ALL_MODELS) {

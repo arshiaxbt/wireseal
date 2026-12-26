@@ -92,7 +92,7 @@ import type { ComplianceItem, KeysUiStrings } from './keys-console-locales/types
 import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
-import { cn, formatRelativeTime, isRetiredProvider } from '@/lib/utils';
+import { cn, formatRelativeTime, isRetiredCredential } from '@/lib/utils';
 import { formatProviderName, formatProviderShort } from '@/lib/catalog-utils';
 
 type KeyScopePreset = 'all' | 'zdr' | 'fast' | 'flagship' | 'custom';
@@ -328,12 +328,14 @@ const NON_ZDR_HIGH_QUOTA_BYOK_IDS: readonly UpstreamProviderId[] = [
   'malibu',
   'freeinference',
   'inpherio',
+  'llm-kiwi',
 ];
 
 const OPTIN_REGIONAL_BYOK_IDS: readonly UpstreamProviderId[] = [
   'amd-token-factory',
   'modelscope',
   'siliconflow',
+  'z-ai',
 ];
 
 const CORE_CLOUD_BYOK_PROVIDERS: readonly ProviderMetadata[] = CORE_CLOUD_BYOK_IDS.map(
@@ -400,6 +402,8 @@ const SHORT_FREE_LIMITS: Readonly<Record<UpstreamProviderId, string>> = {
   inworld: '70 min/mo TTS + 400 min/mo STT · Monthly',
   'fish-audio': '8,000 credits/mo (~7m S3 Pro Free TTS) · Monthly',
   inpherio: '25 RPD · 20K TPD Free* open grid · Email + 2FA · 00:00 UTC',
+  'llm-kiwi': 'Recurring free access · Fair-use throttling',
+  'z-ai': 'Permanent $0 input and output · Regional opt-in',
   siliconflow: 'Permanent ¥0 / $0.00 free open-weight & VLM pool · CN KYC',
 };
 
@@ -837,6 +841,7 @@ export function KeysConsole({
   const credsByProvider = React.useMemo(() => {
     const map = new Map<string, StoredCredentialItem[]>();
     for (const cred of credentials) {
+      if (isRetiredCredential(cred)) continue;
       const list = map.get(cred.provider) ?? [];
       list.push(cred);
       map.set(cred.provider, list);
@@ -921,7 +926,7 @@ export function KeysConsole({
   }, [credsByProvider]);
 
   const retiredCredentials = React.useMemo(
-    () => credentials.filter((c) => isRetiredProvider(c.provider)),
+    () => credentials.filter(isRetiredCredential),
     [credentials],
   );
 

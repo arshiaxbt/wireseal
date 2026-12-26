@@ -28,6 +28,7 @@ import {
   QuotaCoordinatorDO,
   resetFallbackQuotaLimiterForTests,
 } from '../lib/quota-do.js';
+import { invokeOpenAiCompat } from '../lib/upstreams/openai-compat.js';
 import { resetModelStatusCacheForTests } from '../lib/router.js';
 import { resetSigningKeyCacheForTests } from '../lib/signing.js';
 import { resetStatusRouteCacheForTests } from '../routes/status.js';
@@ -63,7 +64,7 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
       rpd: 200,
       defaultCooldownSeconds: 60,
     });
-    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(43);
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(45);
 
     const kv = new MockKVNamespace();
     const rawKey = 'wsl_live_m2_new_providers_1';
@@ -143,6 +144,123 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
     expect(captured[1]?.url).toBe('https://api.siliconflow.cn/v1/chat/completions');
     expect(captured[1]?.headers.get('authorization')).toBe('Bearer sf_user_key_456');
     expect(captured[1]?.body.model).toBe('PaddlePaddle/PaddleOCR-VL-1.5');
+  });
+
+  it.each([
+    ['llm-kiwi', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'nemotron-3-ultra'],
+    ['llm-kiwi', 'minimax/minimax-m3', 'minimax-m3'],
+    ['z-ai', 'z-ai/glm-4.7-flash', 'GLM-4.7-Flash'],
+    ['z-ai', 'z-ai/glm-4.6v-flash', 'GLM-4.6V-Flash'],
+  ] as const)('routes %s BYOK for %s and blocks :zdr before dispatch', async (provider, id, slug) => {
+    const kv = new MockKVNamespace();
+    const rawKey = 'wsl_live_opt_in_byok';
+    const userId = 'user_opt_in_byok';
+    await seedApiKeyInKv(kv, rawKey, { userId });
+    const masterKey = Buffer.alloc(32, 0x44).toString('base64');
+    const apiKey = `test_${provider}_key`;
+    const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+    const env = createBaseTestEnv({
+      GATEWAY_KV: kv,
+      WIRESEAL_BYOK_MASTER_KEY: masterKey,
+      WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyId,
+    });
+    const calls: Array<{ url: string; auth: string | null; model: string }> = [];
+    const app = createGatewayApp({
+      fetchImpl: async (url, init) => {
+        const { model } = JSON.parse(String(init?.body)) as { model: string };
+        calls.push({ url: String(url), auth: new Headers(init?.headers).get('authorization'), model });
+        return Response.json({
+          id: 'chatcmpl_opt_in',
+          object: 'chat.completion',
+          created: 1766500000,
+          model,
+          choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 },
+        });
+      },
+    });
+
+    // Exercise both the encrypted vault and explicit stateless BYOK for each provider.
+    const useVault = slug === 'minimax-m3' || slug === 'GLM-4.6V-Flash';
+    if (useVault) {
+      const encrypted = await encryptSecret(apiKey, masterKey, `${userId}:${provider}`);
+      kv.seed(`${KV_ENCRYPTED_CREDS_PREFIX}${userId}`, JSON.stringify({
+        version: 1,
+        rows: [{
+          ...encrypted,
+          provider,
+          credentialType: 'byok',
+          keyLabel: 'primary',
+          complianceGate: provider === 'z-ai' ? 'z-ai-regional-non-zdr' : 'upstream-free-non-zdr',
+          expiresAt: null,
+          createdAtMs: 1_766_500_000_000,
+        }],
+      }));
+    }
+    const request = (model: string) => app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_ONLY]: provider,
+          ...(useVault ? {} : {
+            'X-Wireseal-Provider': provider,
+            [WIRESEAL_HEADERS.PROVIDER_KEY]: apiKey,
+            // A client cannot turn a BYOK-only provider into a zero-signup pool.
+            'X-Wireseal-Provider-Auth': 'zero-signup-cloud',
+          }),
+        },
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: 'hi' }] }),
+      },
+      env,
+    );
+
+    const blocked = await request(`${id}:zdr`);
+    expect(blocked.status).toBe(422);
+    expect(await blocked.json()).toMatchObject({ error: { code: 'zdr_route_unavailable' } });
+    expect(calls).toEqual([]);
+
+    const res = await request(id);
+    expect(res.status).toBe(200);
+    expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe(provider);
+    expect(res.headers.get(WIRESEAL_HEADERS.QUOTA_SOURCE)).toBe('byok');
+    expect(calls).toEqual([{
+      url: provider === 'llm-kiwi'
+        ? 'https://api.llm.kiwi/v1/chat/completions'
+        : 'https://api.z.ai/api/paas/v4/chat/completions',
+      auth: `Bearer ${apiKey}`,
+      model: slug,
+    }]);
+  });
+
+  it('keeps mixed-privacy Nemotron out of the LLM.kiwi ZDR catalog even with offline routes included', async () => {
+    const app = createGatewayApp({ fetchImpl: async () => Response.json({ data: [] }) });
+    const res = await app.request(
+      'http://api.wireseal.dev/v1/models?provider=llm-kiwi&zdr=true&include_offline=true',
+      {},
+      createBaseTestEnv(),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      data: [],
+      providers: { 'llm-kiwi': { credential_mode: 'byok' }, 'z-ai': { credential_mode: 'byok' } },
+    });
+  });
+
+  it('honors LLM.kiwi fair-use Retry-After on HTTP 429', async () => {
+    const model = 'minimax/minimax-m3';
+    await expect(invokeOpenAiCompat({
+      provider: 'llm-kiwi',
+      upstreamModelId: 'minimax-m3',
+      servedModelId: model,
+      apiKey: 'test_kiwi_key',
+      request: { model, messages: [{ role: 'user', content: 'hi' }], stream: false },
+      fetchImpl: async () => new Response('Slow down', { status: 429, headers: { 'Retry-After': '87' } }),
+      nowMs: Date.now(),
+    })).rejects.toMatchObject({ status: 429, retryAfterSeconds: 87 });
   });
 
   it('enables zero-signup cloud pools by default (keyless kilo-gateway -> quotaSource: zero-signup-cloud, OAuth -> oauth-kilo), persists durable opt-outs, and fails closed on :zdr', async () => {

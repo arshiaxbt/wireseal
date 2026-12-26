@@ -44,6 +44,8 @@ const ENV_VAR_PROVIDER_HINTS: ReadonlyArray<readonly [RegExp, UpstreamProviderId
   [/NOUS/i, 'nous-portal'],
   [/AMD_TOKEN|AMD_ROCM|TOKEN_FACTORY/i, 'amd-token-factory'],
   [/MODELSCOPE/i, 'modelscope'],
+  [/LLM_?KIWI/i, 'llm-kiwi'],
+  [/(?:^|_)Z_?AI(?:_|$)|ZHIPU/i, 'z-ai'],
   [/COARENA/i, 'coarena'],
   [/KADO/i, 'kado'],
   [/AIHORDE|AI_HORDE|STABLEHORDE|STABLE_HORDE/i, 'aihorde'],

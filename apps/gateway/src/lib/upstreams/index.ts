@@ -72,6 +72,8 @@ const OPENAI_COMPAT_BASE_URL_ENV_KEYS: Readonly<
   moondream: 'MOONDREAM_BASE_URL',
   inpherio: 'INPHERIO_BASE_URL',
   siliconflow: 'SILICONFLOW_BASE_URL',
+  'llm-kiwi': 'LLM_KIWI_BASE_URL',
+  'z-ai': 'Z_AI_BASE_URL',
 };
 
 function isOpenAiCompatProvider(provider: string): provider is OpenAiCompatProviderId {

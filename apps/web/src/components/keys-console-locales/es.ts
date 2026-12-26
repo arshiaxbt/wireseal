@@ -33,6 +33,11 @@ const ES_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
     body: 'Enruta a api-inference.modelscope.cn (2,000 pet./día) y requiere cuenta verificada.',
     checkbox: 'Acepto el enrutamiento CN de ModelScope y confirmo elegibilidad.',
   },
+  'z-ai-regional-non-zdr': {
+    title: 'Enrutamiento regional de Z AI',
+    body: 'Z AI puede conservar consultas y respuestas para entrenamiento. Se bloquea con :zdr.',
+    checkbox: 'Confirmo mi elegibilidad regional y acepto el procesamiento sin ZDR de Z AI.',
+  },
   'elevenlabs-non-commercial': {
     title: 'ElevenLabs Gratis',
     body: 'El nivel gratis de ElevenLabs (10,000 créditos/mes) es solo para prototipado no comercial.',

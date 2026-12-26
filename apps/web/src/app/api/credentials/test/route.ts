@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse } from 'next/server';
+import { isRetiredCredential } from '@/lib/utils';
 import { headers } from 'next/headers';
 import { z } from 'zod';
 import {
@@ -863,6 +864,34 @@ async function probeProviderCredential(
         extraHeaders: { 'X-Inpherio-Free-Only': '1' },
       });
 
+    case 'llm-kiwi':
+      return probeBearerModelsEndpoint({
+        url: `${PROVIDER_METADATA[provider].inferenceBaseUrl}/models`,
+        apiKey,
+        providerLabel: 'LLM.kiwi',
+        successDetail: 'LLM.kiwi key verified.',
+        signal,
+      });
+
+    case 'z-ai': {
+      const res = await fetch(`${PROVIDER_METADATA[provider].inferenceBaseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'GLM-4.7-Flash',
+          messages: [{ role: 'user', content: 'hi' }],
+          max_tokens: 16,
+        }),
+        signal,
+        redirect: 'manual',
+      });
+      if (res.status === 200) return { valid: true, detail: 'Z AI key verified.' };
+      if (res.status === 429) {
+        return { valid: true, warning: 'rate_limited', detail: 'Z AI rate limited (HTTP 429).' };
+      }
+      return { valid: false, error: `Z AI key check failed (HTTP ${res.status}).` };
+    }
+
     case 'siliconflow':
       return probeBearerModelsEndpoint({
         url: 'https://api.siliconflow.cn/v1/models?sub_type=chat',
@@ -974,6 +1003,13 @@ async function handlePost(request: Request) {
       return NextResponse.json(
         { valid: false, error: `Stored credential "${provider}:${label}" not found.` },
         { status: 404, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (isRetiredCredential(row)) {
+      return NextResponse.json(
+        { valid: false, error: 'Reconnect this key to accept the current provider terms.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } },
       );
     }
 

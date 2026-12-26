@@ -52,6 +52,8 @@ export const LLM_PROVIDER_IDS = [
   'moondream',
   'inpherio',
   'siliconflow',
+  'llm-kiwi',
+  'z-ai',
 ] as const;
 
 export type LlmUpstreamProviderId = (typeof LLM_PROVIDER_IDS)[number];
@@ -94,6 +96,7 @@ export type ComplianceGate =
   | 'harvard-research-logging'
   | 'amd-rocm-optin'
   | 'modelscope-cn-kyc'
+  | 'z-ai-regional-non-zdr'
   | 'elevenlabs-non-commercial'
   | 'cartesia-non-commercial'
   | 'data-sale-optin'
@@ -109,7 +112,7 @@ export type ComplianceGate =
 /** Alias of ComplianceGate for V3.4+ consumers. */
 export type ComplianceGateId = ComplianceGate;
 
-/** Maximum encrypted BYOK / OAuth credential slots stored per user account across all 41 providers. */
+/** Maximum encrypted BYOK / OAuth credential slots stored per user account across all providers. */
 export const MAX_CREDENTIALS_PER_USER = 100;
 
 export type ModelCategory = 'reasoning' | 'coding' | 'vision' | 'fast';
@@ -174,8 +177,7 @@ export interface ProviderMetadata {
 }
 
 /**
- * Single source of truth for all 41 live-verified zero-card, truly $0.00 recurring providers
- * (37 LLM/Multimodal + 4 Media-Only Audio), including 6 1-Click OAuth providers.
+ * Single source of truth for recurring zero-card providers, including media-only and OAuth providers.
  * Pool-deduped quota estimates reflect honest per-account ceilings without double-counting models.
  * Consumed by both `apps/gateway` and `apps/web`.
  */
@@ -1073,6 +1075,47 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     hardStopGuaranteed: true,
     badgeLabel: 'Opt-in CN BYOK',
   },
+  'llm-kiwi': {
+    id: 'llm-kiwi',
+    name: 'LLM.kiwi',
+    shortName: 'LLM.kiwi',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://api.llm.kiwi/v1',
+    signupUrl: 'https://llm.kiwi/dashboard',
+    keyPrefixHint: 'LLM.kiwi API key',
+    freeLimits: 'Recurring $0.00 without a card, subject to fair-use throttling (HTTP 429 + Retry-After)',
+    resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 100,
+    estimatedDailyTokens: 100_000,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
+    // https://llm.kiwi/privacy-policy covers prompts and outputs. No no-training guarantee.
+    privacyPolicy: 'upstream-trains',
+    complianceGate: 'upstream-free-non-zdr',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Opt-in BYOK',
+  },
+  'z-ai': {
+    id: 'z-ai',
+    name: 'Z AI (Zhipu AI)',
+    shortName: 'Z AI',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://api.z.ai/api/paas/v4',
+    signupUrl: 'https://z.ai/manage-apikey/apikey-list',
+    keyPrefixHint: 'Z AI API key',
+    freeLimits: 'Permanent $0 input and output on GLM-4.7-Flash and GLM-4.6V-Flash (regional opt-in, no card)',
+    resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 200,
+    estimatedDailyTokens: 200_000,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
+    privacyPolicy: 'upstream-trains',
+    complianceGate: 'z-ai-regional-non-zdr',
+    hardStopGuaranteed: true,
+    badgeLabel: 'Regional BYOK',
+  },
 } as const;
 
 export const PROVIDER_LIST: readonly ProviderMetadata[] = UPSTREAM_PROVIDER_IDS.map(
@@ -1130,9 +1173,9 @@ export interface WiresealModel {
   readonly license: string;
   /** ISO date (`YYYY-MM-DD`) of model release for freshness sorting and badges. */
   readonly releasedAt?: string;
-  /** Strictly unique ascending popularity/utility rank (1..46 across the curated 2026 LLM roster). */
+  /** Unique ascending popularity/utility rank. */
   readonly popularityRank: number;
-  /** True for the 33 featured models across 11 major AI labs (popularityRank 1..33); false for 13 specialist AI lab models (34..46). */
+  /** True for featured models, false for specialists. */
   readonly isFeaturedTop: boolean;
   /** True for Tier-1 1-Click OpenRouter :free roster models. */
   readonly isElite: boolean;
@@ -1589,7 +1632,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       id: 'nvidia/nemotron-3-ultra-550b-a55b:free',
       name: 'Nemotron 3 Ultra (550B)',
       family: 'nemotron-3',
-      bestFor: '7-Pool Hardest Tasks',
+      bestFor: 'Complex Reasoning',
       category: 'reasoning',
       scores: { reasoning: 96, coding: 89, speed: 68 },
       typicalTokPerSec: 90,
@@ -1611,7 +1654,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Frontier 550B-A55B hybrid Transformer-Mamba reasoning powerhouse with 1M context and 7-provider recurring $0 failover across OpenRouter (ZDR), Kilo Gateway, Requesty, NVIDIA NIM, Waterfall, LLMTR, and BlockRun.',
+        'Frontier 550B-A55B hybrid Transformer-Mamba reasoning powerhouse with 1M context and recurring $0 failover across OpenRouter (ZDR), Kilo Gateway, Requesty, NVIDIA NIM, Waterfall, LLMTR, BlockRun, and LLM.kiwi.',
       routes: [
         {
           provider: 'openrouter',
@@ -1686,6 +1729,17 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           privacyPolicy: 'upstream-trains',
           complianceGate: 'upstream-free-non-zdr',
           priority: 7,
+        },
+        {
+          provider: 'llm-kiwi',
+          upstreamModelId: 'nemotron-3-ultra',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-trains',
+          complianceGate: 'upstream-free-non-zdr',
+          priority: 8,
         },
       ],
     },
@@ -2517,11 +2571,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
   .sort((a, b) => a.popularityRank - b.popularityRank);
 
 /**
- * Tier 2 — 34 Zero-Card Truly $0.00 Recurring Free BYOK / OAuth / Zero-Signup Cloud models across
- * all 37 LLM/Multi providers (Google AI Studio, NVIDIA NIM, Cohere, Groq, Cloudflare, Kilo, Vaaya,
- * CLōD, FreeInference, OrcaRouter, BazaarLink, Nous Portal, AMD ROCm, ModelScope, CoArena, Kado,
- * AI Horde, BlockRun, Munito, TokenRouter, DL.new, Kitani, TokenHarbor, Zro, Waterfall, LLMTR,
- * Gonka, Runcrate, Routeway, Merkium, OpenTyphoon, Plugsky, Malibu, Synap402).
+ * Tier 2 — Recurring free BYOK, OAuth and zero-signup cloud models.
  * User-supplied credentials only, never pooled, never operator-owned, with explicit privacyPolicy & complianceGate.
  */
 export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
@@ -3294,7 +3344,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'minimax/minimax-m3',
       name: 'MiniMax M3',
       family: 'minimax-m3',
-      bestFor: '2-Pool Coding',
+      bestFor: 'Multimodal Coding',
       category: 'coding',
       scores: { reasoning: 91, coding: 93, speed: 82 },
       typicalTokPerSec: 110,
@@ -3317,7 +3367,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'modelscope-cn-kyc',
       probeTrack: 'track-b-behavioral',
       description:
-        'MiniMax M3 flagship multimodal coding powerhouse with 512K context and 2-provider failover across Runcrate (weekly GitHub free workspace) and ModelScope Inference Free BYOK.',
+        'MiniMax M3 flagship multimodal coding powerhouse with 512K context and free BYOK failover across ModelScope, Runcrate, and LLM.kiwi.',
       routes: [
         {
           provider: 'modelscope',
@@ -3340,6 +3390,17 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           privacyPolicy: 'upstream-logs-no-train',
           complianceGate: 'upstream-free-non-zdr',
           priority: 2,
+        },
+        {
+          provider: 'llm-kiwi',
+          upstreamModelId: 'minimax-m3',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-trains',
+          complianceGate: 'upstream-free-non-zdr',
+          priority: 3,
         },
       ],
     },
@@ -4647,12 +4708,96 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
         },
       ],
     },
+    {
+      id: 'z-ai/glm-4.7-flash',
+      name: 'GLM-4.7-Flash',
+      family: 'glm-4',
+      bestFor: 'Agentic Coding',
+      category: 'coding',
+      scores: { reasoning: 84, coding: 86, speed: 88 },
+      typicalTokPerSec: 80,
+      accessMode: 'free-byok',
+      resetSchedule: 'Rolling 24h',
+      estimatedListPricePer1M: { input: 0.07, output: 0.4 },
+      contextLength: 200_000,
+      maxOutputTokens: 128_000,
+      license: 'MIT',
+      releasedAt: '2026-01-19',
+      popularityRank: 52,
+      isFeaturedTop: false,
+      isElite: false,
+      isSubagent: true,
+      supportsLogprobs: false,
+      supportsTools: true,
+      supportsVision: false,
+      inputModalities: ['text'],
+      privacyPolicy: 'upstream-trains',
+      complianceGate: 'z-ai-regional-non-zdr',
+      probeTrack: 'track-b-behavioral',
+      description:
+        '30B-A3B mixture-of-experts model for coding and tool use with 200K context on the Z AI permanent free tier.',
+      routes: [
+        {
+          provider: 'z-ai',
+          upstreamModelId: 'GLM-4.7-Flash',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-trains',
+          complianceGate: 'z-ai-regional-non-zdr',
+          priority: 1,
+        },
+      ],
+    },
+    {
+      id: 'z-ai/glm-4.6v-flash',
+      name: 'GLM-4.6V-Flash',
+      family: 'glm-4',
+      bestFor: 'Visual Reasoning',
+      category: 'vision',
+      scores: { reasoning: 78, coding: 74, speed: 90 },
+      typicalTokPerSec: 90,
+      accessMode: 'free-byok',
+      resetSchedule: 'Rolling 24h',
+      estimatedListPricePer1M: { input: 0.04, output: 0.4 },
+      contextLength: 128_000,
+      maxOutputTokens: 32_768,
+      license: 'MIT',
+      releasedAt: '2025-12-08',
+      popularityRank: 53,
+      isFeaturedTop: false,
+      isElite: false,
+      isSubagent: true,
+      supportsLogprobs: false,
+      supportsTools: true,
+      supportsVision: true,
+      inputModalities: ['text', 'image'],
+      privacyPolicy: 'upstream-trains',
+      complianceGate: 'z-ai-regional-non-zdr',
+      probeTrack: 'track-b-behavioral',
+      description:
+        'Vision model for image understanding and tool use with 128K context on the Z AI permanent free tier.',
+      routes: [
+        {
+          provider: 'z-ai',
+          upstreamModelId: 'GLM-4.6V-Flash',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-trains',
+          complianceGate: 'z-ai-regional-non-zdr',
+          priority: 1,
+        },
+      ],
+    },
   ] satisfies readonly WiresealModel[]
 )
   .slice()
   .sort((a, b) => a.popularityRank - b.popularityRank);
 
-/** Complete Curated 51-model 2026-only 100% $0.00 recurring LLM roster (Main Flagships + Subagents; calibrated System One Decision models live in `MEDIA_MODELS` under `tabGroup: 'decision'`) across all 39 zero-card LLM/Multi providers, ranked by popularityRank ascending. */
+/** Recurring free LLMs ranked by popularity. Decision models live in MEDIA_MODELS. */
 export const ALL_MODELS: readonly WiresealModel[] = [
   ...ELITE_MODELS,
   ...OPTIONAL_BYOK_MODELS,
@@ -4950,6 +5095,7 @@ const OPT_IN_REGIONAL_PROVIDERS = new Set<UpstreamProviderId>([
   'modelscope',
   'amd-token-factory',
   'siliconflow',
+  'z-ai',
 ]);
 
 /**
@@ -5133,9 +5279,6 @@ export function listPublicModels(options: ListPublicModelsOptions = {}): Wiresea
               : ELITE_MODELS;
 
   return source.filter((model) => {
-    if (options.zdrOnly && model.privacyPolicy !== 'zdr') {
-      return false;
-    }
     if (options.category && model.category !== options.category) {
       return false;
     }
@@ -5148,10 +5291,11 @@ export function listPublicModels(options: ListPublicModelsOptions = {}): Wiresea
     if (options.featuredOnly && !model.isFeaturedTop) {
       return false;
     }
-    if (options.provider && !model.routes.some((r) => r.provider === options.provider)) {
-      return false;
-    }
-    return true;
+    return model.routes.some(
+      (route) =>
+        (!options.provider || route.provider === options.provider) &&
+        (!options.zdrOnly || route.privacyPolicy === 'zdr'),
+    );
   });
 }
 

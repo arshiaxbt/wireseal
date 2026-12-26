@@ -33,6 +33,11 @@ const EN_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
     body: 'Routes to api-inference.modelscope.cn (2,000 req/d) and requires a verified ModelScope account.',
     checkbox: 'I opt in to ModelScope CN regional routing and confirm eligibility.',
   },
+  'z-ai-regional-non-zdr': {
+    title: 'Z AI Regional Routing',
+    body: 'Z AI may retain prompts and outputs for training. Blocked under :zdr.',
+    checkbox: 'I confirm regional eligibility and opt in to non-ZDR processing by Z AI.',
+  },
   'elevenlabs-non-commercial': {
     title: 'ElevenLabs Free Tier',
     body: 'ElevenLabs Free tier (10,000 credits/mo) is licensed for non-commercial prototyping only.',

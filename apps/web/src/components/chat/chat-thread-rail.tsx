@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { MessageSquarePlus, Search, Trash2, X } from 'lucide-react';
-import type { ChatThread } from '@/lib/chat-db';
+import { hasChatStorageWarning, subscribeToChatStorage, type ChatThread } from '@/lib/chat-db';
 import type { Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
@@ -57,6 +58,13 @@ const LOCAL_HISTORY_CAPTION: Readonly<Record<Locale, string>> = {
   fa: 'تاریخچه محلی مرورگر',
 };
 
+const STORAGE_WARNING: Readonly<Record<Locale, string>> = {
+  en: 'History may not save',
+  es: 'Podría no guardarse',
+  zh: '记录可能无法保存',
+  fa: 'شاید تاریخچه ذخیره نشود',
+};
+
 export function ChatThreadRail({
   threads,
   activeThreadId,
@@ -69,6 +77,7 @@ export function ChatThreadRail({
   onClearAll,
 }: ChatThreadRailProps) {
   const { locale, t } = useI18n();
+  const storageWarning = React.useSyncExternalStore(subscribeToChatStorage, hasChatStorageWarning, () => false);
   const [query, setQuery] = React.useState('');
   const [confirmClear, setConfirmClear] = React.useState(false);
   const mobileDrawerRef = React.useRef<HTMLDivElement | null>(null);
@@ -214,7 +223,9 @@ export function ChatThreadRail({
 
       {/* Quiet Local-Only Footer */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3 py-2 text-[10.5px] text-muted-foreground">
-        <span className="truncate">{LOCAL_HISTORY_CAPTION[locale]}</span>
+        <span className="truncate" role="status">
+          {storageWarning ? STORAGE_WARNING[locale] : LOCAL_HISTORY_CAPTION[locale]}
+        </span>
 
         {threads.length > 0 && (
           <button
@@ -252,8 +263,8 @@ export function ChatThreadRail({
         </aside>
       )}
 
-      {/* Mobile Slide-Over Drawer */}
-      {openMobile && (
+      {/* Escape the main panel's stacking context so the mobile bars can't cover the drawer controls. */}
+      {openMobile && typeof document !== 'undefined' && createPortal(
         <div
           role="dialog"
           aria-modal="true"
@@ -270,7 +281,8 @@ export function ChatThreadRail({
           >
             {railBody}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

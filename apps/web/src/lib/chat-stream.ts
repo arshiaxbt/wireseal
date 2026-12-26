@@ -4,10 +4,13 @@ import {
   type WiresealErrorContext,
 } from '@wireseal/shared/header-constants';
 import type { ChatTurnReceiptMeta, WebCitation } from './chat-db';
+import { parseWiresealErrorContext } from './chat-records';
 
 export type { WiresealErrorContext };
 
 export const HEADER_WIRESEAL_WEB_CITATIONS = 'X-Wireseal-Web-Citations';
+export const HEADER_WIRESEAL_COMPAT_FALLBACK = 'X-Wireseal-Compat-Fallback';
+export const CHAT_STREAM_INTERRUPTED = 'Connection interrupted.';
 
 export interface ChatModifierFlags {
   readonly neverStop: boolean;
@@ -327,6 +330,7 @@ export function extractReceiptMetaFromHeaders(
     completionTokens: null,
     failoverCount: Number.isFinite(failoverRaw) && failoverRaw > 0 ? failoverRaw : 0,
     failoverReason: headers.get(WIRESEAL_HEADERS.FAILOVER_REASON) ?? null,
+    compatFallback: headers.get(HEADER_WIRESEAL_COMPAT_FALLBACK)?.trim() || null,
     zdrEnforced: headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED) === 'true',
     neverStopActive: headers.get(WIRESEAL_HEADERS.NEVER_STOP_ACTIVE) === 'true',
     redactedCount: Number.isFinite(redactedRaw) && redactedRaw > 0 ? redactedRaw : 0,
@@ -386,15 +390,9 @@ export interface ParsedSseEvent {
   readonly trailer?: WiresealReceiptTrailer;
   readonly promptTokens?: number;
   readonly completionTokens?: number;
+  readonly finishedChoice?: boolean;
   readonly errorMessage?: string;
   readonly errorContext?: WiresealErrorContext;
-}
-
-function parseWiresealErrorContext(raw: unknown): WiresealErrorContext | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const obj = raw as Record<string, unknown>;
-  if (typeof obj.code !== 'string' || !obj.code) return undefined;
-  return obj as unknown as WiresealErrorContext;
 }
 
 /**
@@ -428,7 +426,7 @@ export function parseChatSseLine(rawLine: string): ParsedSseEvent {
           typeof parsed.error === 'object' && parsed.error !== null
             ? parseWiresealErrorContext(parsed.error.wireseal)
             : undefined;
-        if (msg) {
+        if (typeof msg === 'string' && msg) {
           return {
             kind: 'error',
             errorMessage: msg,
@@ -452,6 +450,7 @@ export function parseChatSseLine(rawLine: string): ParsedSseEvent {
   } catch {
     return { kind: 'ignore' };
   }
+  if (!parsed || typeof parsed !== 'object') return { kind: 'ignore' };
 
   // Mid-stream OpenAI/Gateway error envelope: `data: {"error": {"message": "...", "wireseal": ...}}`
   if (parsed.error) {
@@ -507,9 +506,11 @@ export function parseChatSseLine(rawLine: string): ParsedSseEvent {
   const completionTokens =
     usage && typeof usage.completion_tokens === 'number' ? usage.completion_tokens : undefined;
 
-  if (contentDelta || reasoningDelta) {
+  const finishedChoice = typeof firstChoice?.finish_reason === 'string' && firstChoice.finish_reason !== '';
+  if (contentDelta || reasoningDelta || finishedChoice) {
     return {
       kind: 'delta',
+      ...(finishedChoice ? { finishedChoice } : {}),
       ...(contentDelta ? { contentDelta } : {}),
       ...(reasoningDelta ? { reasoningDelta } : {}),
       ...(promptTokens !== undefined ? { promptTokens } : {}),
@@ -543,7 +544,7 @@ export interface StreamChatOptions {
   }) => void;
   readonly onContentDelta?: (delta: string) => void;
   readonly onReasoningDelta?: (delta: string) => void;
-  readonly onReceiptTrailer?: (trailer: WiresealReceiptTrailer) => void;
+  readonly onReceiptTrailer?: (trailer: WiresealReceiptTrailer, meta: ChatTurnReceiptMeta) => void;
 }
 
 export interface StreamChatResult {
@@ -603,6 +604,8 @@ export function extractGatewayErrorMessage(rawText: string, status: number): str
  * Zero server-side proxy; user's own `wsl_live_` key & zero-card quota stream directly from Gateway.
  */
 export async function streamWiresealChat(options: StreamChatOptions): Promise<StreamChatResult> {
+  const { signal } = options;
+  signal?.throwIfAborted();
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const apiBase = options.apiBaseUrl.replace(/\/+$/, '');
   const effectiveModel = buildChatModelSlug(options.model, options.modifiers);
@@ -622,7 +625,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
       messages: options.messages,
       stream: true,
     }),
-    signal: options.signal,
+    signal,
   });
 
   const citations = parseWebCitationsHeader(res.headers.get(HEADER_WIRESEAL_WEB_CITATIONS));
@@ -630,6 +633,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
+    signal?.throwIfAborted();
     const details = extractGatewayErrorDetails(errText, res.status);
     return {
       content: '',
@@ -645,7 +649,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
     };
   }
 
-  options.onHeaders?.({ meta, citations });
+  if (!signal?.aborted) options.onHeaders?.({ meta, citations });
 
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   const thinkParser = createThinkTagParser();
@@ -670,6 +674,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
       options.onReasoningDelta?.(reasoningPiece);
     }
     if (contentPiece.length > 0) {
+      signal?.throwIfAborted();
       if (thinkingStartedAt !== null && thinkingEndedAt === null) {
         thinkingEndedAt = now;
       }
@@ -681,6 +686,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
   // Fallback for non-SSE JSON responses (e.g. edge cache HIT or non-streaming upstream)
   if (contentType.includes('application/json') || !res.body) {
     const text = await res.text();
+    signal?.throwIfAborted();
     try {
       const json = JSON.parse(text) as {
         choices?: Array<{
@@ -690,10 +696,8 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
         error?: { message?: string } | string;
       };
       if (json.error) {
-        streamError =
-          typeof json.error === 'string'
-            ? json.error
-            : json.error.message ?? 'Upstream returned an error.';
+        const message = typeof json.error === 'string' ? json.error : json.error.message;
+        streamError = typeof message === 'string' && message ? message : 'Upstream returned an error.';
         if (typeof json.error === 'object' && json.error !== null) {
           streamErrorContext = parseWiresealErrorContext(
             (json.error as { wireseal?: unknown }).wireseal,
@@ -717,6 +721,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
       streamError = 'Received malformed JSON response from Gateway.';
     }
 
+    signal?.throwIfAborted();
     const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
     return {
       content: fullContent,
@@ -740,10 +745,13 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let lineBuffer = '';
+  let finishedChoice = false;
+  let receivedDone = false;
 
   const processLine = (rawLine: string) => {
     const evt = parseChatSseLine(rawLine);
     if (evt.kind === 'delta') {
+      if (evt.finishedChoice) finishedChoice = true;
       if (evt.promptTokens !== undefined) promptTokens = evt.promptTokens;
       if (evt.completionTokens !== undefined) completionTokens = evt.completionTokens;
       let reasoningOut = evt.reasoningDelta ?? '';
@@ -767,7 +775,9 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
         silentSwapDetected: evt.trailer.silentSwap ?? meta.silentSwapDetected,
         persisted: evt.trailer.persisted ?? meta.persisted,
       };
-      options.onReceiptTrailer?.(evt.trailer);
+      options.onReceiptTrailer?.(evt.trailer, meta);
+    } else if (evt.kind === 'done') {
+      receivedDone = true;
     } else if (evt.kind === 'error' && evt.errorMessage) {
       streamError = evt.errorMessage;
       if (evt.errorContext) {
@@ -776,31 +786,46 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
     }
   };
 
+  // Some fetch implementations don't propagate abort to a pending body read.
+  // cancel() settles read() immediately even if the underlying cleanup stalls.
+  const cancelReader = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener('abort', cancelReader, { once: true });
   try {
-    while (true) {
+    if (signal?.aborted) cancelReader();
+    signal?.throwIfAborted();
+    while (!receivedDone && !streamError) {
       const { value, done } = await reader.read();
-      if (done) break;
+      signal?.throwIfAborted();
+      if (done) {
+        processLine(lineBuffer + decoder.decode());
+        // A few compatible providers close after finish_reason without [DONE].
+        if (!receivedDone && !finishedChoice && !streamError) {
+          streamError = CHAT_STREAM_INTERRUPTED;
+        }
+        break;
+      }
       lineBuffer += decoder.decode(value, { stream: true });
 
       let newlineIdx = lineBuffer.indexOf('\n');
-      while (newlineIdx !== -1) {
+      while (newlineIdx !== -1 && !receivedDone && !streamError) {
         const line = lineBuffer.slice(0, newlineIdx);
         lineBuffer = lineBuffer.slice(newlineIdx + 1);
         processLine(line);
+        signal?.throwIfAborted();
         newlineIdx = lineBuffer.indexOf('\n');
       }
     }
 
-    const tail = lineBuffer + decoder.decode();
-    if (tail.trim()) {
-      for (const line of tail.split(/\r?\n/)) {
-        processLine(line);
-      }
+    signal?.throwIfAborted();
+    if (!streamError) {
+      const flushed = thinkParser.flush();
+      recordTokenDelta(flushed.content, flushed.reasoning);
     }
-
-    const flushed = thinkParser.flush();
-    recordTokenDelta(flushed.content, flushed.reasoning);
   } finally {
+    signal?.removeEventListener('abort', cancelReader);
+    if (!signal?.aborted) cancelReader();
     reader.releaseLock();
   }
 

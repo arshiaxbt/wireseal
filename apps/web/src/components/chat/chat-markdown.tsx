@@ -202,6 +202,18 @@ const INLINE_TOKEN_RE =
 
 const INLINE_LINK_RE = /^\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)$/;
 
+// Plain prompts and reasoning retain their literal backticks. Isolate technical
+// runs without changing the text used for copy, storage or the next request.
+const TECHNICAL_TOKEN_RE = /(```[\s\S]*?(?:```|$)|`[^`\n]+`|\b(?:rcpt_[\w-]+|(?:sha256:|0x)?[a-f0-9]{64}\b|[\w.-]{1,64}\/[\w][\w./:-]*\b))/gi;
+
+export function renderChatText(text: string): React.ReactNode {
+  const parts = text.split(TECHNICAL_TOKEN_RE);
+  if (parts.length === 1) return text;
+  return parts.map((part, idx) =>
+    idx % 2 === 0 ? part : <bdi key={idx} dir="ltr">{part}</bdi>,
+  );
+}
+
 function renderInlineMarkdown(text: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   let lastIndex = 0;
@@ -211,7 +223,7 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
   let match: RegExpExecArray | null;
   while ((match = INLINE_TOKEN_RE.exec(text)) !== null) {
     if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
+      nodes.push(renderChatText(text.slice(lastIndex, match.index)));
     }
 
     const token = match[0];
@@ -240,11 +252,11 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
             rel="noopener noreferrer"
             className="font-medium text-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:text-verified hover:decoration-verified"
           >
-            {label}
+            {renderChatText(label)}
           </a>,
         );
       } else {
-        nodes.push(label);
+        nodes.push(renderChatText(label));
       }
     } else if (
       (token.startsWith('**') && token.endsWith('**')) ||
@@ -252,19 +264,19 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
     ) {
       nodes.push(
         <strong key={key} className="font-semibold text-foreground">
-          {token.slice(2, -2)}
+          {renderChatText(token.slice(2, -2))}
         </strong>,
       );
     } else if (token.startsWith('~~') && token.endsWith('~~')) {
       nodes.push(
         <del key={key} className="text-muted-foreground">
-          {token.slice(2, -2)}
+          {renderChatText(token.slice(2, -2))}
         </del>,
       );
     } else if (token.startsWith('*') && token.endsWith('*')) {
       nodes.push(
         <em key={key} className="italic">
-          {token.slice(1, -1)}
+          {renderChatText(token.slice(1, -1))}
         </em>,
       );
     } else {
@@ -275,7 +287,7 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
   }
 
   if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
+    nodes.push(renderChatText(text.slice(lastIndex)));
   }
 
   return nodes;
@@ -297,7 +309,7 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
   const blocks = React.useMemo(() => parseMarkdownBlocks(content), [content]);
 
   return (
-    <div className={cn('space-y-3 text-[14.5px] leading-[1.7] text-foreground', className)}>
+    <div className={cn('min-w-0 space-y-3 wrap-anywhere text-[14.5px] leading-[1.7] text-foreground', className)}>
       {blocks.map((block, idx) => {
         switch (block.type) {
           case 'code':
@@ -308,7 +320,7 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
                 className="overflow-hidden rounded-xl border border-border bg-inset"
               >
                 <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-surface-solid/60 px-3.5 py-1.5">
-                  <span className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                  <span className="truncate font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
                     {block.lang || 'code'}
                   </span>
                   <CopyButton
@@ -325,7 +337,7 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
                   aria-label={`${block.lang || 'code'} snippet`}
                   className="overflow-x-auto p-3.5 font-mono text-[12.5px] leading-relaxed text-secondary-foreground"
                 >
-                  <HighlightedCode code={block.code} />
+                  <code dir="ltr"><HighlightedCode code={block.code} /></code>
                 </pre>
               </div>
             );
@@ -418,7 +430,7 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
 
           case 'paragraph':
             return (
-              <p key={idx} dir="auto" className="whitespace-pre-wrap break-words text-foreground/95">
+              <p key={idx} dir="auto" className="whitespace-pre-wrap text-foreground/95">
                 {renderInlineMarkdown(block.text)}
               </p>
             );

@@ -55,5 +55,22 @@ describe('detectSilentModelFallback normalization', () => {
         'deepseek-v4-1-flash-261214-mini',
       ),
     ).toBe(true);
+    // Finding #1: transposed numeric version digits MUST be caught
+    expect(
+      detectSilentModelFallback('z-ai/glm-5.3', 'z-ai/glm-3.5'),
+    ).toBe(true);
+    expect(
+      detectSilentModelFallback(
+        'nvidia/nemotron-3.5-lightning',
+        'FW-Nemotron-Lightning-5.3-30B-A3B',
+      ),
+    ).toBe(true);
+    // Finding #3: arbitrary suffixes after stripping `preview` MUST be caught
+    expect(
+      detectSilentModelFallback('stepfun/step-5-preview', 'step-5.1'),
+    ).toBe(true);
+    expect(
+      detectSilentModelFallback('stepfun/step-5-preview', 'step-5-pro'),
+    ).toBe(true);
   });
 });

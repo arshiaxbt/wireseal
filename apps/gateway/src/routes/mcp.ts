@@ -3460,6 +3460,7 @@ export const mcpRoute = new Hono<AppEnv>()
             Allow: 'POST, DELETE, OPTIONS',
             'Content-Type': 'application/json; charset=utf-8',
             'Cache-Control': 'no-store',
+            Vary: 'Accept',
           },
         },
       );
@@ -3489,6 +3490,7 @@ export const mcpRoute = new Hono<AppEnv>()
       200,
       {
         'Cache-Control': 'public, max-age=300',
+        Vary: 'Accept',
       },
     );
   })

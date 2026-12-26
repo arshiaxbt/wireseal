@@ -104,3 +104,26 @@ export function areModelDateTagsCompatible(
   if (reqDate.year && servedDate.year && reqDate.year !== servedDate.year) return false;
   return true;
 }
+
+/**
+ * Splits a model slug into tokens while keeping numeric version components together
+ * in exact order (e.g. `glm-5.3` -> `['glm', '5.3']`, `nemotron-3-5-lightning` ->
+ * `['nemotron', '3.5', 'lightning']`, `deepseek-v4-1-flash` -> `['deepseek', 'v4.1', 'flash']`).
+ * This allows a full version token to move relative to descriptive tokens during benign
+ * token reordering while rejecting transposed versions like `5.3` vs `3.5`.
+ */
+export function tokenizeModelSlugPreservingVersions(slug: string): string[] {
+  const raw = normalizeModelVersionSeparators(slug).split(/[-_]+/).filter(Boolean);
+  const tokens: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    let tok = raw[i]!;
+    if (/^v?\d+$/.test(tok)) {
+      while (i + 1 < raw.length && /^\d+$/.test(raw[i + 1]!)) {
+        tok = `${tok}.${raw[i + 1]!}`;
+        i++;
+      }
+    }
+    tokens.push(tok);
+  }
+  return tokens;
+}

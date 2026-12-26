@@ -14,8 +14,14 @@ import {
 import { assertSafeMediaInputUrl } from './google-gemini.js';
 import { buildJsonSchemaFallback, type ChatPayload } from './json-schema-fallback.js';
 import {
+  applyStopSequencesToCompletion,
+  applyStopSequencesToSseStream,
+  normalizeStopSequences,
+} from './stop-sequences.js';
+import {
   buildUnsupportedParamFallback,
   deriveUnsupportedParamsFromAllowlist,
+  MalformedJsonSchemaError,
   stripProactiveUnsupportedParams,
   type OptionalStrippableParam,
 } from './unsupported-param-fallback.js';
@@ -1255,12 +1261,18 @@ export async function invokeOpenAiCompat(
   options: InvokeOpenAiCompatOptions,
 ): Promise<UpstreamInvocationResult> {
   const compatFallbacks: CompatFallback[] = [];
+  const state = { schemaRetrySpent: false };
   try {
-    const result = await invokeCandidate(options, compatFallbacks);
-    return compatFallbacks.length ? { ...result, compatFallbacks } : result;
+    const result = await invokeCandidate(options, compatFallbacks, state);
+    return {
+      ...result,
+      ...(compatFallbacks.length ? { compatFallbacks } : {}),
+      ...(state.schemaRetrySpent ? { schemaRetrySpent: true } : {}),
+    };
   } catch (err) {
-    if (err instanceof UpstreamHttpError && compatFallbacks.length) {
-      err.compatFallbacks = compatFallbacks;
+    if (err instanceof UpstreamHttpError) {
+      if (compatFallbacks.length) err.compatFallbacks = compatFallbacks;
+      if (state.schemaRetrySpent) err.schemaRetrySpent = true;
     }
     throw err;
   }
@@ -1269,6 +1281,7 @@ export async function invokeOpenAiCompat(
 async function invokeCandidate(
   options: InvokeOpenAiCompatOptions,
   compatFallbacks: CompatFallback[],
+  state: { schemaRetrySpent: boolean },
 ): Promise<UpstreamInvocationResult> {
   const trimmedKey = options.apiKey?.trim() ?? '';
   const isZeroSignupKeyless =
@@ -1420,9 +1433,31 @@ async function invokeCandidate(
     options.upstreamModelId,
     options.supportedParameters,
   );
-  const payload = proactiveUnsupported
-    ? stripProactiveUnsupportedParams(rawPayload, proactiveUnsupported, compatFallbacks)
-    : rawPayload;
+  let payload: ChatPayload = rawPayload;
+  let removedStopSequences: string[] = [];
+  if (proactiveUnsupported) {
+    try {
+      const stripped = stripProactiveUnsupportedParams(
+        rawPayload,
+        proactiveUnsupported,
+        compatFallbacks,
+      );
+      payload = stripped.payload;
+      if (stripped.strippedParams.includes('stop')) {
+        removedStopSequences = normalizeStopSequences(options.request.stop);
+      }
+    } catch (err) {
+      if (err instanceof MalformedJsonSchemaError) {
+        throw new UpstreamHttpError({
+          status: 400,
+          message: err.message,
+          provider: options.provider,
+          code: 'invalid_json_schema',
+        });
+      }
+      throw err;
+    }
+  }
 
   // Kado requires an opaque `safety_identifier` for workspace `kado_live_*` keys.
   // Preserve explicit caller `safety_identifier` when supplied; otherwise derive a deterministic
@@ -1499,6 +1534,7 @@ async function invokeCandidate(
       );
       if (schemaFallback) {
         usedJsonSchemaFallback = true;
+        state.schemaRetrySpent = true;
         strippedParams.add('response_format');
         if (!compatFallbacks.includes('json_schema')) {
           compatFallbacks.push('json_schema');
@@ -1517,7 +1553,12 @@ async function invokeCandidate(
       );
       if (paramFallback) {
         unsupportedParamRetries++;
-        for (const p of paramFallback.strippedParams) strippedParams.add(p);
+        for (const p of paramFallback.strippedParams) {
+          strippedParams.add(p);
+          if (p === 'stop' && removedStopSequences.length === 0) {
+            removedStopSequences = normalizeStopSequences(options.request.stop);
+          }
+        }
         if (!compatFallbacks.includes('unsupported_param')) {
           compatFallbacks.push('unsupported_param');
         }
@@ -1618,9 +1659,13 @@ async function invokeCandidate(
       onToolArgumentsRepaired: () => compatFallbacks.push('tool_arguments'),
       ...(options.signal ? { signal: options.signal } : {}),
     });
+    const finalStream =
+      removedStopSequences.length > 0
+        ? applyStopSequencesToSseStream(peekedStream, removedStopSequences)
+        : peekedStream;
     return {
       stream: true,
-      body: peekedStream,
+      body: finalStream,
       upstreamRequestId,
       upstreamOrigin,
       upstreamModelRequested: options.upstreamModelId,
@@ -1684,16 +1729,21 @@ async function invokeCandidate(
   const choices = normalizeCompletionToolArguments(rawChoices);
   if (choices !== rawChoices) compatFallbacks.push('tool_arguments');
   const nowSec = Math.floor(options.nowMs / 1000);
+  const rawCompletion: OpenAiChatCompletion = {
+    ...rawJson,
+    id: rawJson.id || `chatcmpl_${options.provider}_${nowSec}`,
+    object: 'chat.completion',
+    created: rawJson.created || nowSec,
+    model: options.servedModelId,
+    choices,
+  };
+  const completion =
+    removedStopSequences.length > 0
+      ? applyStopSequencesToCompletion(rawCompletion, removedStopSequences)
+      : rawCompletion;
   return {
     stream: false,
-    completion: {
-      ...rawJson,
-      id: rawJson.id || `chatcmpl_${options.provider}_${nowSec}`,
-      object: 'chat.completion',
-      created: rawJson.created || nowSec,
-      model: options.servedModelId,
-      choices,
-    },
+    completion,
     upstreamRequestId,
     upstreamOrigin,
     upstreamModelRequested: options.upstreamModelId,

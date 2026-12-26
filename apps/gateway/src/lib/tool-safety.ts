@@ -3,6 +3,7 @@ import {
   areModelDateTagsCompatible,
   normalizeModelVersionSeparators,
   parseModelRevision,
+  tokenizeModelSlugPreservingVersions,
   type ToolCallSafety,
   type UpstreamProviderId,
   type WiresealErrorContext,
@@ -205,8 +206,8 @@ const HARMLESS_EXTRA_TAG_REGEX =
  * conflicting size tokens, and zero added tier/downgrade tokens.
  */
 function matchesBenignTokenOrderAndSize(reqSlug: string, servedSlug: string): boolean {
-  const reqTokens = reqSlug.split(/[-_]+/).filter(Boolean);
-  const servedTokens = servedSlug.split(/[-_]+/).filter(Boolean);
+  const reqTokens = tokenizeModelSlugPreservingVersions(reqSlug);
+  const servedTokens = tokenizeModelSlugPreservingVersions(servedSlug);
   if (reqTokens.length < 3 || servedTokens.length < reqTokens.length) return false;
   if (reqTokens[0] !== servedTokens[0]) return false;
 
@@ -236,7 +237,8 @@ function matchesBenignTokenOrderAndSize(reqSlug: string, servedSlug: string): bo
  * dot/hyphen version separators (`v4.1` vs `v4-1`), short GPU/host cluster prefixes
  * (`B10-GLM-5.3` -> `glm-5.3`, `FW-Nemotron-Lightning-3.5-30B-A3B`), capitalization,
  * or equivalent date-stamped snapshots (`1214` vs `261214` vs `2026-12-14`), while still
- * catching conflicting dates (`1214` vs `1017`) and cross-model substitutions.
+ * catching conflicting dates (`1214` vs `1017`, even via undated aliases), transposed
+ * version digits (`5.3` vs `3.5`), and cross-model substitutions.
  */
 export function detectSilentModelSwap(
   requestedUpstreamModelId: string,
@@ -264,14 +266,30 @@ export function detectSilentModelSwap(
     candidates.push(canonicalModelId);
   }
 
-  for (const candidate of candidates) {
-    const reqSlug = normalizeModelBaseSlug(candidate);
-    if (!reqSlug) continue;
-    const reqNorm = normalizeModelVersionSeparators(reqSlug);
-    if (retNorm === reqNorm) return false;
+  const parsedCandidates = candidates
+    .map((candidate) => {
+      const reqSlug = normalizeModelBaseSlug(candidate);
+      if (!reqSlug) return null;
+      return {
+        reqNorm: normalizeModelVersionSeparators(reqSlug),
+        reqParsed: parseModelRevision(reqSlug),
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
-    const reqParsed = parseModelRevision(reqSlug);
-    if (areModelDateTagsCompatible(reqParsed.date, retParsed.date)) {
+  // Enforce explicit date constraints from BOTH upstream and canonical identities so an
+  // undated upstream alias (e.g. `deepseek-v4.1-flash:free`) cannot mask a conflicting
+  // checkpoint returned for a dated canonical model (e.g. `deepseek/deepseek-v4.1-flash-1214`).
+  const explicitCandidateDates = parsedCandidates
+    .map((entry) => entry.reqParsed.date)
+    .filter((date): date is NonNullable<typeof date> => date !== null);
+  const satisfiesExplicitDates = (servedDate: typeof retParsed.date): boolean =>
+    explicitCandidateDates.every((reqDate) => areModelDateTagsCompatible(reqDate, servedDate));
+
+  for (const { reqNorm, reqParsed } of parsedCandidates) {
+    if (retNorm === reqNorm && satisfiesExplicitDates(retParsed.date)) return false;
+
+    if (satisfiesExplicitDates(retParsed.date)) {
       if (retParsed.base === reqParsed.base) return false;
       if (matchesBenignTokenOrderAndSize(reqParsed.base, retParsed.base)) return false;
     }
@@ -280,8 +298,10 @@ export function detectSilentModelSwap(
     // `FW-Nemotron-Lightning-3.5-30B-A3B` -> `nemotron-lightning-3.5-30b-a3b`) ONLY when
     // the stripped remainder matches the requested slug; never strips model family names.
     if (retClusterRemainder && retClusterParsed) {
-      if (retClusterRemainder === reqNorm) return false;
-      if (areModelDateTagsCompatible(reqParsed.date, retClusterParsed.date)) {
+      if (retClusterRemainder === reqNorm && satisfiesExplicitDates(retClusterParsed.date)) {
+        return false;
+      }
+      if (satisfiesExplicitDates(retClusterParsed.date)) {
         if (retClusterParsed.base === reqParsed.base) return false;
         if (matchesBenignTokenOrderAndSize(reqParsed.base, retClusterParsed.base)) return false;
       }

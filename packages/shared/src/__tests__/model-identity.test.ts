@@ -4,6 +4,7 @@ import {
   areModelDateTagsCompatible,
   normalizeModelVersionSeparators,
   parseModelRevision,
+  tokenizeModelSlugPreservingVersions,
 } from '../model-identity.js';
 
 describe('model-identity canonicalizer', () => {
@@ -54,5 +55,32 @@ describe('model-identity canonicalizer', () => {
     expect(areModelDateTagsCompatible(mmdd1214, null)).toBe(true);
     expect(areModelDateTagsCompatible(mmdd1214, mmdd1017)).toBe(false);
     expect(areModelDateTagsCompatible(yymmdd261214, yyyymmdd251214)).toBe(false);
+  });
+
+  it('preserves numeric version component order when tokenizing for reordering', () => {
+    expect(tokenizeModelSlugPreservingVersions('glm-5.3')).toEqual(['glm', '5.3']);
+    expect(tokenizeModelSlugPreservingVersions('glm-3.5')).toEqual(['glm', '3.5']);
+    expect(tokenizeModelSlugPreservingVersions('nemotron-3.5-lightning')).toEqual([
+      'nemotron',
+      '3.5',
+      'lightning',
+    ]);
+    expect(tokenizeModelSlugPreservingVersions('nemotron-3-5-lightning')).toEqual([
+      'nemotron',
+      '3.5',
+      'lightning',
+    ]);
+    expect(tokenizeModelSlugPreservingVersions('nemotron-lightning-5.3-30b-a3b')).toEqual([
+      'nemotron',
+      'lightning',
+      '5.3',
+      '30b',
+      'a3b',
+    ]);
+    expect(tokenizeModelSlugPreservingVersions('deepseek-v4-1-flash')).toEqual([
+      'deepseek',
+      'v4.1',
+      'flash',
+    ]);
   });
 });

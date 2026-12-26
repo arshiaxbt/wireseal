@@ -1808,6 +1808,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       const enforced = await enforceStructuredOutput({
         completion: processedCompletion,
         compatFallbacks,
+        schemaRetrySpent: routed.upstream.schemaRetrySpent,
         responseFormat: normalizedRequest.response_format,
         provider: routed.candidate.route.provider,
         request: normalizedRequest,

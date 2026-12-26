@@ -861,6 +861,7 @@ export const messagesRoute = new Hono<AppEnv>()
         const enforced = await enforceStructuredOutput({
           completion: processedCompletion,
           compatFallbacks,
+          schemaRetrySpent: routed.upstream.schemaRetrySpent,
           responseFormat: openAiReq.response_format,
           provider: routed.candidate.route.provider,
           request: openAiReq,

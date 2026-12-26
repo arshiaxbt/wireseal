@@ -159,6 +159,8 @@ export type UpstreamInvocationResult =
       readonly stream: false;
       readonly completion: OpenAiChatCompletion;
       readonly compatFallbacks?: readonly CompatFallback[];
+      /** True strictly when a reactive HTTP 400/422 json_schema retry was actually executed upstream. */
+      readonly schemaRetrySpent?: boolean;
       readonly upstreamRequestId: string | null;
       readonly upstreamOrigin: string;
       readonly upstreamModelRequested: string;
@@ -171,6 +173,8 @@ export type UpstreamInvocationResult =
       readonly stream: true;
       readonly body: ReadableStream<Uint8Array>;
       readonly compatFallbacks?: readonly CompatFallback[];
+      /** True strictly when a reactive HTTP 400/422 json_schema retry was actually executed upstream. */
+      readonly schemaRetrySpent?: boolean;
       readonly upstreamRequestId: string | null;
       readonly upstreamOrigin: string;
       readonly upstreamModelRequested: string;
@@ -182,6 +186,7 @@ export type UpstreamInvocationResult =
 
 export class UpstreamHttpError extends Error {
   compatFallbacks?: readonly CompatFallback[];
+  schemaRetrySpent?: boolean;
   readonly status: number;
   readonly provider: UpstreamProviderId;
   readonly retryAfterSeconds: number | null;
@@ -193,6 +198,7 @@ export class UpstreamHttpError extends Error {
   constructor(options: {
     status: number;
     compatFallbacks?: readonly CompatFallback[];
+    schemaRetrySpent?: boolean;
     message: string;
     provider: UpstreamProviderId;
     retryAfterSeconds?: number | null;
@@ -204,6 +210,9 @@ export class UpstreamHttpError extends Error {
     super(options.message);
     this.name = 'UpstreamHttpError';
     this.compatFallbacks = options.compatFallbacks;
+    if (options.schemaRetrySpent !== undefined) {
+      this.schemaRetrySpent = options.schemaRetrySpent;
+    }
     this.status = options.status;
     this.provider = options.provider;
     this.retryAfterSeconds = options.retryAfterSeconds ?? null;

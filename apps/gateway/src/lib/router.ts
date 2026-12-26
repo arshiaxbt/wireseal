@@ -3174,8 +3174,8 @@ export async function executeRoutedInference(options: {
       // other uncooled candidate exists, perform at most 1 bounded wait and retry cleanly!
       if (
         err.status === 429 &&
-        // A schema downgrade already retried this candidate. Do not restart negotiation.
-        !err.compatFallbacks?.includes('json_schema') &&
+        // A reactive schema downgrade already retried this candidate. Do not restart negotiation.
+        !err.schemaRetrySpent &&
         !canFailoverToNext &&
         !hasQueued &&
         err.retryAfterSeconds !== null &&

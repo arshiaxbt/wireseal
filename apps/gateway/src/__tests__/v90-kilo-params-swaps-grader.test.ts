@@ -2,6 +2,7 @@
 import { GATEWAY_VERSION } from '@wireseal/shared';
 import { describe, expect, it } from 'vitest';
 import { createGatewayApp } from '../index.js';
+import { enforceStructuredOutput } from '../lib/structured-output.js';
 import { detectSilentModelSwap } from '../lib/tool-safety.js';
 import { invokeOpenAiCompat } from '../lib/upstreams/openai-compat.js';
 import { buildUnsupportedParamFallback } from '../lib/upstreams/unsupported-param-fallback.js';
@@ -300,5 +301,356 @@ describe('v90: kilo-gateway parameter stripping, silent-swap normalization, and 
     expect(notFoundAnthropic.headers.get('permissions-policy')).toBe(
       'camera=(), microphone=(), geolocation=()',
     );
+
+    // Finding #9: Vary: Accept on cacheable GET /mcp and GET /docs/mcp + 405 SSE rejection
+    expect(mcpRes.headers.get('vary')).toContain('Accept');
+    expect(docsMcpRes.headers.get('vary')).toContain('Accept');
+    const mcpSseRes = await app.request(
+      'https://api.wireseal.dev/mcp',
+      { headers: { Accept: 'text/event-stream' } },
+      env,
+    );
+    expect(mcpSseRes.status).toBe(405);
+    expect(mcpSseRes.headers.get('vary')).toContain('Accept');
+    expect(mcpSseRes.headers.get('cache-control')).toBe('no-store');
+    const docsMcpSseRes = await app.request(
+      'https://api.wireseal.dev/docs/mcp',
+      { headers: { Accept: 'text/event-stream' } },
+      env,
+    );
+    expect(docsMcpSseRes.status).toBe(405);
+    expect(docsMcpSseRes.headers.get('vary')).toContain('Accept');
+    expect(docsMcpSseRes.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('Astra-Max review regressions: version order, canonical date enforcement, invalid-value & prose guards, local stop enforcement, malformed json_schema, and proactive retry separation', async () => {
+    // Finding #1: transposed numeric versions MUST be caught as silent swaps
+    expect(detectSilentModelSwap('z-ai/glm-5.3', 'z-ai/glm-3.5')).toBe(true);
+    expect(
+      detectSilentModelSwap(
+        'nvidia/nemotron-3.5-lightning',
+        'FW-Nemotron-Lightning-5.3-30B-A3B',
+      ),
+    ).toBe(true);
+    expect(
+      detectSilentModelSwap(
+        'nvidia/nemotron-3.5-lightning',
+        'FW-Nemotron-Lightning-3.5-30B-A3B',
+      ),
+    ).toBe(false);
+
+    // Finding #2: explicit canonical date constrains undated upstream aliases
+    expect(
+      detectSilentModelSwap(
+        'deepseek-v4.1-flash:free',
+        'deepseek-v4-1-flash-261017',
+        'deepseek/deepseek-v4.1-flash-1214',
+      ),
+    ).toBe(true);
+    expect(
+      detectSilentModelSwap(
+        'deepseek-v4.1-flash:free',
+        'deepseek-v4-1-flash-261214',
+        'deepseek/deepseek-v4.1-flash-1214',
+      ),
+    ).toBe(false);
+    expect(
+      detectSilentModelSwap(
+        'deepseek-v4.1-flash:free',
+        'deepseek-v4-1-flash',
+        'deepseek/deepseek-v4.1-flash-1214',
+      ),
+    ).toBe(false);
+
+    // Finding #4: invalid parameter VALUES MUST NOT be stripped as unsupported parameters
+    expect(
+      buildUnsupportedParamFallback(
+        {
+          messages: [{ role: 'user', content: 'hi' }],
+          stop: ['A', 'B', 'C', 'D', 'E'],
+        },
+        'Maximum of 4 stop sequences allowed',
+        { error: { code: 'invalid_parameter', param: 'stop', params: ['stop'] } },
+      ),
+    ).toBeNull();
+    expect(
+      buildUnsupportedParamFallback(
+        {
+          messages: [{ role: 'user', content: 'hi' }],
+          stop: ['A'],
+        },
+        'invalid stop parameter value',
+        { error: { code: 'invalid_request_error', param: 'stop' } },
+      ),
+    ).toBeNull();
+
+    // Finding #5: explanatory prose MUST NOT cause supported sampling params to be stripped
+    const proseRes = buildUnsupportedParamFallback(
+      {
+        messages: [{ role: 'user', content: 'hi' }],
+        reasoning_effort: 'high',
+        temperature: 0.4,
+        top_p: 0.9,
+      },
+      'Unsupported parameter: reasoning_effort, supported parameters: temperature, top_p',
+      null,
+    );
+    expect(proseRes).not.toBeNull();
+    expect(proseRes!.strippedParams).toEqual(['reasoning_effort']);
+    expect(proseRes!.payload.temperature).toBe(0.4);
+    expect(proseRes!.payload.top_p).toBe(0.9);
+    expect(proseRes!.payload).not.toHaveProperty('reasoning_effort');
+
+    // Finding #6: removed `stop` sequences MUST be enforced locally on BOTH completion and SSE
+    const nonStreamStopped = await invokeOpenAiCompat({
+      provider: 'kilo-gateway',
+      upstreamModelId: 'nvidia/nemotron-3.5-lightning:free',
+      servedModelId: 'nvidia/nemotron-3.5-lightning:free',
+      apiKey: 'keyless',
+      nowMs: 1_766_782_000_000,
+      fetchImpl: async (_input, init) => {
+        const sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        expect(sent).not.toHaveProperty('stop');
+        return new Response(
+          JSON.stringify({
+            id: 'chatcmpl_stop',
+            object: 'chat.completion',
+            created: 1_766_782_000,
+            model: 'nvidia/nemotron-3.5-lightning:free',
+            choices: [
+              {
+                index: 0,
+                message: { role: 'assistant', content: 'answerENDextra' },
+                finish_reason: 'length',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+      request: {
+        model: 'nvidia/nemotron-3.5-lightning:free',
+        stream: false,
+        messages: [{ role: 'user', content: 'test' }],
+        stop: ['END'],
+      },
+    });
+    expect(nonStreamStopped.stream).toBe(false);
+    if (!nonStreamStopped.stream) {
+      expect(nonStreamStopped.completion.choices[0]?.message.content).toBe('answer');
+      expect(nonStreamStopped.completion.choices[0]?.finish_reason).toBe('stop');
+    }
+
+    const enc = new TextEncoder();
+    const sseStopped = await invokeOpenAiCompat({
+      provider: 'kilo-gateway',
+      upstreamModelId: 'nvidia/nemotron-3.5-lightning:free',
+      servedModelId: 'nvidia/nemotron-3.5-lightning:free',
+      apiKey: 'keyless',
+      nowMs: 1_766_782_000_000,
+      fetchImpl: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              const frames = [
+                'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"ans"},"finish_reason":null}]}\n\n',
+                'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"werE"},"finish_reason":null}]}\n\n',
+                'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"NDextra"},"finish_reason":null}]}\n\n',
+                'data: [DONE]\n\n',
+              ];
+              for (const f of frames) controller.enqueue(enc.encode(f));
+              controller.close();
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        ),
+      request: {
+        model: 'nvidia/nemotron-3.5-lightning:free',
+        stream: true,
+        messages: [{ role: 'user', content: 'test' }],
+        stop: ['END'],
+      },
+    });
+    expect(sseStopped.stream).toBe(true);
+    if (sseStopped.stream) {
+      const reader = sseStopped.body.getReader();
+      const dec = new TextDecoder();
+      let sseText = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        sseText += dec.decode(value, { stream: true });
+      }
+      let assembled = '';
+      let finishReason: string | null = null;
+      for (const line of sseText.split('\n')) {
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (data === '[DONE]') continue;
+        const chunk = JSON.parse(data) as {
+          choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
+        };
+        assembled += chunk.choices?.[0]?.delta?.content ?? '';
+        if (chunk.choices?.[0]?.finish_reason) {
+          finishReason = chunk.choices[0].finish_reason;
+        }
+      }
+      expect(assembled).toBe('answer');
+      expect(finishReason).toBe('stop');
+    }
+
+    // Finding #7: malformed json_schema MUST fail with HTTP 400 (never silently dropped)
+    await expect(
+      invokeOpenAiCompat({
+        provider: 'kilo-gateway',
+        upstreamModelId: 'nvidia/nemotron-3.5-lightning:free',
+        servedModelId: 'nvidia/nemotron-3.5-lightning:free',
+        apiKey: 'keyless',
+        nowMs: 1_766_782_000_000,
+        fetchImpl: async () => {
+          throw new Error('should not call upstream for malformed json_schema');
+        },
+        request: {
+          model: 'nvidia/nemotron-3.5-lightning:free',
+          stream: false,
+          messages: [{ role: 'user', content: 'hi' }],
+          response_format: { type: 'json_schema' },
+        },
+      }),
+    ).rejects.toMatchObject({ status: 400, code: 'invalid_json_schema' });
+
+    expect(
+      buildUnsupportedParamFallback(
+        {
+          messages: [{ role: 'user', content: 'hi' }],
+          response_format: { type: 'json_schema' },
+        },
+        'Unsupported parameter: response_format',
+        { error: { code: 'unsupported_parameter', param: 'response_format' } },
+      ),
+    ).toBeNull();
+
+    // Finding #8: proactive schema downgrade leaves schemaRetrySpent=false so repair + 429 micro-queue still work
+    let repairCalls = 0;
+    const proactiveResult = await invokeOpenAiCompat({
+      provider: 'kilo-gateway',
+      upstreamModelId: 'nvidia/nemotron-3.5-lightning:free',
+      servedModelId: 'nvidia/nemotron-3.5-lightning:free',
+      apiKey: 'keyless',
+      nowMs: 1_766_782_000_000,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            id: 'chatcmpl_bad_json',
+            object: 'chat.completion',
+            created: 1_766_782_000,
+            model: 'nvidia/nemotron-3.5-lightning:free',
+            choices: [
+              {
+                index: 0,
+                message: { role: 'assistant', content: 'not json at all' },
+                finish_reason: 'stop',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      request: {
+        model: 'nvidia/nemotron-3.5-lightning:free',
+        stream: false,
+        messages: [{ role: 'user', content: 'return json' }],
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'Out',
+            schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] },
+          },
+        },
+      },
+    });
+    expect(proactiveResult.compatFallbacks).toEqual(['json_schema']);
+    expect(proactiveResult.schemaRetrySpent).toBeUndefined();
+
+    if (!proactiveResult.stream) {
+      const enforced = await enforceStructuredOutput({
+        completion: proactiveResult.completion,
+        compatFallbacks: proactiveResult.compatFallbacks,
+        schemaRetrySpent: proactiveResult.schemaRetrySpent,
+        responseFormat: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'Out',
+            schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] },
+          },
+        },
+        provider: 'kilo-gateway',
+        request: {
+          model: 'nvidia/nemotron-3.5-lightning:free',
+          stream: false,
+          messages: [{ role: 'user', content: 'return json' }],
+        },
+        candidate: {
+          model: { id: 'nvidia/nemotron-3.5-lightning:free', maxOutputTokens: 1024 } as never,
+          route: {
+            provider: 'kilo-gateway',
+            upstreamModelId: 'nvidia/nemotron-3.5-lightning:free',
+            zeroKyc: true,
+            requiresUserCredential: true,
+            supportsLogprobs: false,
+            probeTrack: 'track-b-behavioral',
+            privacyPolicy: 'upstream-trains',
+            priority: 1,
+          },
+          apiKey: 'keyless',
+          keyLabel: 'zero-signup',
+          quotaSource: 'zero-signup-cloud',
+          proofTier: 'T1-Audited',
+          isFallbackModel: false,
+        },
+        env: {} as never,
+        nowMs: 1_766_782_000_000,
+        fetchImpl: async () => {
+          repairCalls++;
+          return makeOkCompletion('nvidia/nemotron-3.5-lightning:free');
+        },
+      });
+      expect(repairCalls).toBe(1);
+      expect(enforced.status).toBe('repaired');
+    }
+
+    // Reactive HTTP 400 json_schema fallback DOES set schemaRetrySpent: true
+    let reactiveCalls = 0;
+    await expect(
+      invokeOpenAiCompat({
+        provider: 'openrouter',
+        upstreamModelId: 'vendor/no-schema:free',
+        servedModelId: 'vendor/no-schema:free',
+        apiKey: 'sk-or-v1-test',
+        nowMs: 1_766_782_000_000,
+        fetchImpl: async () => {
+          reactiveCalls++;
+          if (reactiveCalls === 1) {
+            return new Response('Unsupported json_schema', { status: 400 });
+          }
+          return new Response('rate limited', { status: 429, headers: { 'retry-after': '1' } });
+        },
+        request: {
+          model: 'vendor/no-schema:free',
+          stream: false,
+          messages: [{ role: 'user', content: 'return json' }],
+          response_format: {
+            type: 'json_schema',
+            json_schema: {
+              name: 'Out',
+              schema: { type: 'object', properties: { ok: { type: 'boolean' } } },
+            },
+          },
+        },
+      }),
+    ).rejects.toMatchObject({
+      status: 429,
+      compatFallbacks: ['json_schema'],
+      schemaRetrySpent: true,
+    });
   });
 });

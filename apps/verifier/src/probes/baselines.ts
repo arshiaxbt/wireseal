@@ -5,6 +5,7 @@ import {
   normalizeModelVersionSeparators,
   normalizeTokenDistribution,
   parseModelRevision,
+  tokenizeModelSlugPreservingVersions,
   type ProbeTrack,
 } from '@wireseal/shared';
 import type {
@@ -498,8 +499,8 @@ function extractParamSizeTokens(slug: string): string[] {
 }
 
 function matchesBenignTokenOrderAndSize(reqBase: string, servedBase: string): boolean {
-  const reqTokens = reqBase.split(/[-_]+/).filter(Boolean);
-  const servedTokens = servedBase.split(/[-_]+/).filter(Boolean);
+  const reqTokens = tokenizeModelSlugPreservingVersions(reqBase);
+  const servedTokens = tokenizeModelSlugPreservingVersions(servedBase);
   if (reqTokens.length < 3 || servedTokens.length < reqTokens.length) return false;
   if (reqTokens[0] !== servedTokens[0]) return false;
 
@@ -531,24 +532,26 @@ function matchesWithOptionalHarmlessSuffix(reqBase: string, servedBase: string):
     return true;
   }
 
-  // Allow ONLY harmless version/snapshot/instruct suffixes on the exact requested basename,
-  // NEVER tier/size downgrades like `-mini`, `-nano`, `-lite`, `-flash`, `-small`, `-8b`!
+  // Allow ONLY explicitly harmless version/checkpoint/instruct/quant/architecture-size
+  // suffix tokens on the exact requested basename — NEVER arbitrary extensions like
+  // `.1` or `-pro` (so `step-5-preview` rejects `step-5.1` and `step-5-pro`)!
   if (servedBase.startsWith(`${reqBase}-`)) {
-    const suffix = servedBase.slice(reqBase.length);
-    const hasDowngradeTier = /-(mini|nano|lite|flash|small|tiny|haiku|instant|fast|air|micro)\b/.test(
-      suffix,
+    const suffixRaw = servedBase.slice(reqBase.length + 1);
+    const suffixWithoutDates = suffixRaw.replace(
+      /(?:^|[-_])(?:20\d{2}-?\d{2}-?\d{2}|(?:2\d|3\d)(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?=$|[-_])/g,
+      '',
     );
-    if (hasDowngradeTier) {
-      return false;
+    const suffixTokens = suffixWithoutDates.split(/[-_]+/).filter(Boolean);
+    const reqHasParamSize = extractParamSizeTokens(reqBase).length > 0;
+    for (const tok of suffixTokens) {
+      if (!HARMLESS_EXTRA_TAG_REGEX.test(tok) && tok !== 'free') {
+        return false;
+      }
+      if (reqHasParamSize && SINGLE_PARAM_SIZE_TOKEN_REGEX.test(tok)) {
+        return false;
+      }
     }
-    const reqSizes = extractParamSizeTokens(reqBase);
-    const servedSizes = extractParamSizeTokens(servedBase);
-    const allReqSizesPresent = reqSizes.every((size) => servedSizes.includes(size));
-    const noConflictingSizes =
-      reqSizes.length === 0 || servedSizes.every((size) => reqSizes.includes(size));
-    if (allReqSizesPresent && noConflictingSizes) {
-      return true;
-    }
+    return true;
   }
 
   return false;

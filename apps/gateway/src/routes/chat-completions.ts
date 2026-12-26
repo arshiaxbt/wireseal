@@ -1229,6 +1229,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       const enforced = await enforceStructuredOutput({
         completion: processedCompletion,
         compatFallbacks,
+        schemaRetrySpent: routed.upstream.schemaRetrySpent,
         responseFormat: normalizedRequest.response_format,
         provider: routed.candidate.route.provider,
         request: normalizedRequest,

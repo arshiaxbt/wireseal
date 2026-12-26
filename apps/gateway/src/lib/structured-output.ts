@@ -329,6 +329,8 @@ function replaceCompletionContent(
 export async function enforceStructuredOutput(options: {
   readonly completion: OpenAiChatCompletion;
   readonly compatFallbacks?: readonly CompatFallback[];
+  /** True strictly when a reactive HTTP 400/422 json_schema retry was already spent upstream. */
+  readonly schemaRetrySpent?: boolean;
   readonly responseFormat: unknown;
   readonly provider: UpstreamProviderId;
   readonly request: NormalizedChatRequest;
@@ -400,6 +402,7 @@ export async function enforceStructuredOutput(options: {
 
   const rawText = typeof firstChoice.message.content === 'string' ? firstChoice.message.content : '';
   const downgraded = compatFallbacks?.includes('json_schema');
+  const retryAlreadySpent = options.schemaRetrySpent === true;
   const isNativeProvider = !downgraded && JSON_SCHEMA_NATIVE_PROVIDERS.has(options.provider);
 
   const parsedInitial = cleanAndParseJson(rawText);
@@ -423,14 +426,14 @@ export async function enforceStructuredOutput(options: {
     validationErrors = [parsedInitial.error];
   }
 
-  // The format fallback already spent the retry. Never resubmit the rejected schema.
+  // The reactive format fallback already spent the retry. Never resubmit the rejected schema.
   const failed = () => buildResult(
     parsedInitial.ok
       ? replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value))
       : options.completion,
     'failed',
   );
-  if (downgraded) return failed();
+  if (retryAlreadySpent) return failed();
 
   // Up to 1 fast auto-repair retry passing the schema + validation errors back to the upstream
   const repairPrompt = [

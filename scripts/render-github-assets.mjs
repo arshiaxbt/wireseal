@@ -1273,28 +1273,129 @@ async function main() {
     }
 
     // 3. GitHub Social Preview (1280x640) & Web OpenGraph Card (1200x630)
-    console.log('[3/5] Rendering 1280x640 social preview & 1200x630 web OG image...');
-    {
+    //    Rendered directly on top of Wireseal's live 3D particle Stepped Harness Seal canvas!
+    console.log('[3/5] Rendering authentic live-canvas 1280x640 social preview & 1200x630 web OG image...');
+    const liveCardBaseUrl = (process.env.WIRESEAL_PREVIEW_BASE_URL || 'https://wireseal.dev').replace(/\/+$/, '');
+    const socialSpecs = [
+      {
+        width: 1280,
+        height: 640,
+        out: path.join(assetsDir, 'social-preview.png'),
+        pill: 'Open-Source · 0% BYOK',
+        footerRight: 'github.com/arshiaxbt/wireseal',
+      },
+      {
+        width: 1200,
+        height: 630,
+        out: path.join(repoRoot, 'apps', 'web', 'public', 'og-image.png'),
+        pill: 'OpenAI · Anthropic · MCP',
+        footerRight: 'wireseal.dev',
+      },
+    ];
+    for (const spec of socialSpecs) {
+      const hiResTmp = path.join(tmpDir, `${path.basename(spec.out)}.2x.png`);
       const ctx = await browser.newContext({
-        viewport: { width: 1280, height: 640 },
-        deviceScaleFactor: 1,
+        viewport: { width: spec.width, height: spec.height },
+        deviceScaleFactor: 2,
+        colorScheme: 'dark',
+      });
+      await ctx.addInitScript(() => {
+        try {
+          window.localStorage.setItem('wireseal-theme', 'dark');
+        } catch {}
       });
       const page = await ctx.newPage();
-      await page.setContent(socialPreviewHtml(), { waitUntil: 'networkidle' });
+      await page.goto(`${liveCardBaseUrl}/`, { waitUntil: 'networkidle', timeout: 30000 });
       await waitFonts(page);
-      await page.screenshot({ path: path.join(assetsDir, 'social-preview.png') });
+      await page.waitForTimeout(1400);
+      await page.evaluate(({ pill, footerRight }) => {
+        const canvas = document.querySelector('canvas');
+        for (const el of Array.from(document.body.children)) {
+          if (canvas && el.contains(canvas)) continue;
+          el.style.display = 'none';
+        }
+        document
+          .querySelectorAll(
+            'header, nav, footer, main > section, [data-landing-scroll-hint], .lusion-rail, .lusion-topbar, .lusion-scroll-cue, .lusion-chapters',
+          )
+          .forEach((el) => {
+            el.style.display = 'none';
+          });
+        document.querySelectorAll('h1, h2, p, a, button, span').forEach((el) => {
+          if (!el.closest('#ws-social-overlay')) {
+            el.style.visibility = 'hidden';
+          }
+        });
+
+        const overlay = document.createElement('div');
+        overlay.id = 'ws-social-overlay';
+        overlay.style.cssText = `
+          position: fixed; inset: 0; z-index: 99999;
+          display: flex; flex-direction: column; justify-content: space-between;
+          padding: 46px 64px 40px;
+          font-family: var(--font-geist), "Geist", -apple-system, BlinkMacSystemFont, sans-serif;
+          color: #f5f5f7;
+          pointer-events: none;
+          background: radial-gradient(circle at 22% 52%, rgba(5, 5, 7, 0.74) 0%, rgba(5, 5, 7, 0.25) 45%, transparent 72%);
+        `;
+        overlay.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <div style="display:flex;align-items:center;gap:14px;">
+              <div style="width:38px;height:38px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.11);display:flex;align-items:center;justify-content:center;">
+                <svg width="22" height="22" viewBox="0 0 64 64" fill="none">
+                  <path d="M12 18C12 14.7 14.7 12 18 12H44L36.5 20.5H20.5V34.5L12 43V18Z" fill="#f5f5f7" />
+                  <path d="M52 46C52 49.3 49.3 52 46 52H20L27.5 43.5H43.5V29.5L52 21V46Z" fill="#f5f5f7" />
+                  <rect x="28" y="28" width="8" height="8" transform="rotate(45 32 32)" fill="#10B981" />
+                </svg>
+              </div>
+              <span style="font-size:23px;font-weight:600;letter-spacing:-0.03em;color:#f5f5f7;">Wireseal</span>
+            </div>
+            <div style="font-family:var(--font-geist-mono),ui-monospace,monospace;font-size:12.5px;letter-spacing:0.01em;color:rgba(245,245,247,0.72);background:rgba(10,11,14,0.68);border:1px solid rgba(255,255,255,0.10);padding:8px 16px;border-radius:999px;backdrop-filter:blur(8px);">
+              ${pill}
+            </div>
+          </div>
+
+          <div style="max-width:560px;margin-top:-10px;">
+            <div style="font-size:66px;font-weight:600;line-height:1.03;letter-spacing:-0.045em;color:#f5f5f7;">
+              One key for<br/>all your free AI<span style="display:inline-block;width:11px;height:11px;background:#10b981;margin-left:5px;vertical-align:baseline;border-radius:1.5px;"></span>
+            </div>
+            <p style="margin-top:22px;font-size:19px;line-height:1.5;letter-spacing:-0.012em;color:rgba(245,245,247,0.68);max-width:500px;">
+              Open-source gateway across zero-card free AI providers.<br/>Auto-failover on 429s, 0% BYOK fee, Ed25519 verified.
+            </p>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;padding-top:18px;border-top:1px solid rgba(255,255,255,0.08);font-family:var(--font-geist-mono),ui-monospace,monospace;font-size:13px;color:rgba(245,245,247,0.56);">
+            <div style="display:flex;align-items:center;gap:14px;">
+              <span style="display:inline-flex;align-items:center;gap:7px;color:#10b981;font-weight:500;">
+                <span style="width:7px;height:7px;border-radius:999px;background:#10b981;box-shadow:0 0 10px rgba(16,185,129,0.75);"></span>
+                Ed25519 + C2SP Merkle
+              </span>
+              <span style="opacity:0.35;">·</span>
+              <span>OpenAI · Anthropic · MCP</span>
+              <span style="opacity:0.35;">·</span>
+              <span>:zdr · :redact</span>
+            </div>
+            <div style="color:rgba(245,245,247,0.82);font-weight:500;">${footerRight}</div>
+          </div>
+        `;
+        document.body.appendChild(overlay);
+      }, { pill: spec.pill, footerRight: spec.footerRight });
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: hiResTmp });
       await ctx.close();
-    }
-    {
-      const ctx = await browser.newContext({
-        viewport: { width: 1200, height: 630 },
-        deviceScaleFactor: 1,
-      });
-      const page = await ctx.newPage();
-      await page.setContent(webOgImageHtml(), { waitUntil: 'networkidle' });
-      await waitFonts(page);
-      await page.screenshot({ path: path.join(repoRoot, 'apps', 'web', 'public', 'og-image.png') });
-      await ctx.close();
+
+      // Downsample 2x retina capture cleanly with Lanczos to exact OG/GitHub dimensions (~150-220 KB)
+      runFfmpeg([
+        '-i',
+        hiResTmp,
+        '-vf',
+        `scale=${spec.width}:${spec.height}:flags=lanczos`,
+        '-frames:v',
+        '1',
+        '-compression_level',
+        '9',
+        spec.out,
+      ]);
     }
 
     if (!onlySocial && !onlyBanners && !refreshLive) {

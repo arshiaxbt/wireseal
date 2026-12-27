@@ -2,6 +2,19 @@
 
 All notable changes to Wireseal are documented in this file.
 
+## [v7.11.0] - 2026-12-27
+
+### Added
+- **OIDC Package Releases (`v7.11.0`):** Published `@wireseal/shared@3.7.0`, `@wireseal/sdk@2.3.0`, `@wireseal/ai-sdk-provider@1.3.0`, `wireseal-verify@4.3.0`, `@wireseal/cli@4.3.0`, and PyPI `wireseal==2.3.0` with SLSA v1 provenance and synced `server.json` / `/server.json` to `4.3.0`.
+- **Upgraded Free-Model Catalog Scanner & Verified Zero-Card Models (`105` total):** Eliminated alphabetical `.slice(0, 15)` truncation across multi-hundred-model catalogs (`waterfall`, `routeway`, `modelscope`, `runcrate`, `malibu`, `plugsky`, `synap402`, `munito`), added newest-first sorting and accurate per-provider free-tier filters, and added **`meta/muse-glimmer-30b`** (`synap402` US ZDR + `runcrate`), **`meta/muse-spark-open`**, **`mistralai/devstral-2-123b`**, and **`xiaomi/mimo-v2.6-pro`** plus 15 missing zero-card failover routes (`ALL_MODELS`: `57`, total `105`).
+
+### Fixed & Hardened
+- **Audits #5 & #6A/6B — 122 Verified Cross-Stack Reliability, Security & Interop Fixes:**
+  - **Gateway Routes, MCP, Media, Sandbox & Router (`apps/gateway`):** Fixed streaming/tool-calling/stop-sequence edge cases, moved media receipt persistence outside failover retries with 429/402 cooldown & client-abort guards, enforced structured-output streaming cache guards & synchronous receipt emission on cache hits, hardened MCP batch isolation, GET SSE `405`, strict JSON-RPC 2.0 envelopes, and sandbox SSE streaming, added post-micro-queue credential cooldown re-evaluation, offline-provider `503` classification across aliases/combos/inline chains, timestamp-fenced `catalog-sync.ts` outage/recovery & generation-fenced edge/observability caches, surrogate-safe web-search truncation, `refusal`-delta preservation in `:redact`, latest-turn/indentation preservation in `:compact`, and HTTP `502`/socket cleanup in standalone Node mode.
+  - **Verifier & Database (`apps/verifier`, `packages/db`):** Hardened compactor challenge-state transitions, D1 SQL aggregation, R2 shard indexing, and C2SP Merkle range recovery.
+  - **Web Portal & Chat Workspace (`apps/web`):** Hardened OAuth account linking, vault concurrency, cache fencing, durable usage accounting, `findReceiptById` ID validation, explicit ZDR opt-out on `:online` starters, thread-switch history isolation & attachment cleanup, Langfuse HTTP `207` per-event checks, coherent `latestReceipt*` projections, `UPDATE ... RETURNING` `404` checks, IP signup cap scoping (`created_at >= NOW() - 24h`), and multiline `/imagine`.
+  - **SDKs, CLIs & Shared Crypto (`packages/sdk`, `packages/ai-sdk-provider`, `packages/python-sdk`, `packages/verify-cli`, `packages/cli`, `packages/shared`):** Hardened receipt ID verification, CR/LF/CRLF + BOM + `U+2028` SSE parsers, ECMAScript-compatible Python receipt number canonicalization, non-extractable C2SP keys, prototype-safe fingerprinting, `ignoreBOM: true` AES-GCM, AI SDK backpressure/cancel/tool-ID/embedding-index/image-magic validation, atomic cross-process checkpoint lockfiles, TOML/YAML-aware `init` updaters, origin-bound saved credentials, redacted `init --json`, MCP bridge session/protocol/SSE/cancellation handling, and per-key JWKS isolation.
+
 ## [v7.10.0] - 2026-12-26
 
 ### Added

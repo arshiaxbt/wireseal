@@ -265,4 +265,57 @@ describe('v92: admin-gateway security enforcement (H4, H5, H1)', () => {
     const blockedJson = (await blockedRes.json()) as { error: { code: string } };
     expect(blockedJson.error.code).toBe('invalid_api_key');
   });
+
+  it('H1 partial restore: enforces per-key pausedKeyIds so warm k1 stays allowed while warm k2 is rejected 401', async () => {
+    const kv = new MockKVNamespace();
+    const key1 = 'wsl_live_' + 'test_cap_key_1';
+    const key2 = 'wsl_live_' + 'test_cap_key_2';
+    await seedApiKeyInKv(kv, key1, { id: 'k1', userId: 'user_v92_capped' });
+    await seedApiKeyInKv(kv, key2, { id: 'k2', userId: 'user_v92_capped' });
+    let clockMs = Date.parse('2026-12-27T09:40:00.000Z');
+
+    const app = createGatewayApp({
+      now: () => clockMs,
+      fetchImpl: async () => new Response('{}', { status: 200 }),
+    });
+    const env = createBaseTestEnv({ GATEWAY_KV: kv });
+
+    // Warm both API keys in isolate RAM + KV cache.
+    expect(
+      (await app.request('https://api.wireseal.dev/v1/models', { headers: { Authorization: `Bearer ${key1}` } }, env)).status,
+    ).toBe(200);
+    expect(
+      (await app.request('https://api.wireseal.dev/v1/models', { headers: { Authorization: `Bearer ${key2}` } }, env)).status,
+    ).toBe(200);
+
+    // Partial restore under lowered cap leaves k2 paused in admin:paused-users:v1.
+    await kv.put(
+      KV_ADMIN_PAUSED_USERS_KEY,
+      JSON.stringify({
+        version: 1,
+        updatedAtMs: clockMs + 1000,
+        users: {
+          user_v92_capped: { pausedKeyIds: ['k2'] },
+        },
+      }),
+    );
+
+    clockMs += 16_000;
+
+    const k1Res = await app.request(
+      'https://api.wireseal.dev/v1/models',
+      { headers: { Authorization: `Bearer ${key1}` } },
+      env,
+    );
+    expect(k1Res.status).toBe(200);
+
+    const k2Res = await app.request(
+      'https://api.wireseal.dev/v1/models',
+      { headers: { Authorization: `Bearer ${key2}` } },
+      env,
+    );
+    expect(k2Res.status).toBe(401);
+    const k2Json = (await k2Res.json()) as { error: { code: string } };
+    expect(k2Json.error.code).toBe('invalid_api_key');
+  });
 });

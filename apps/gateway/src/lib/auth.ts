@@ -263,22 +263,29 @@ const POOL_PREFERENCES_ISOLATE_MAX_ENTRIES = 512;
 export const KV_ADMIN_PAUSED_USERS_KEY = 'admin:paused-users:v1';
 export const ADMIN_PAUSED_USERS_ISOLATE_TTL_MS = 15_000;
 
+export interface AdminPausedUserEntry {
+  readonly fullUserPaused: boolean;
+  readonly pausedKeyIds: ReadonlySet<string>;
+}
+
 interface IsolateAdminPausedUsersEntry {
   readonly fetchedAtMs: number;
-  readonly users: ReadonlySet<string>;
+  readonly users: ReadonlyMap<string, AdminPausedUserEntry>;
 }
 
 let memoryAdminPausedUsersEntry: IsolateAdminPausedUsersEntry | null = null;
 
 /**
- * Reads the authoritative cross-isolate paused-user set from `admin:paused-users:v1`
- * with a 15-second isolate RAM cache. Fails soft to the last validated snapshot (or empty
- * set) on transient KV errors so inference never crashes.
+ * Reads the authoritative cross-isolate paused-user / per-key pause map from
+ * `admin:paused-users:v1` with a 15-second isolate RAM cache.
+ * Supports both full-user pauses (`{ pausedAtMs }`) and capped/partial per-key pauses
+ * (`{ pausedKeyIds: string[] }`, zero raw key hashes). Fails soft to the last validated
+ * snapshot (or empty map) on transient KV errors so inference never crashes.
  */
 export async function readAdminPausedUsers(
   env: GatewayBindings,
   nowMs = Date.now(),
-): Promise<ReadonlySet<string>> {
+): Promise<ReadonlyMap<string, AdminPausedUserEntry>> {
   if (
     memoryAdminPausedUsersEntry &&
     nowMs >= memoryAdminPausedUsersEntry.fetchedAtMs &&
@@ -288,12 +295,12 @@ export async function readAdminPausedUsers(
   }
 
   if (!env.GATEWAY_KV) {
-    return memoryAdminPausedUsersEntry?.users ?? new Set();
+    return memoryAdminPausedUsersEntry?.users ?? new Map();
   }
 
   try {
     const raw = await env.GATEWAY_KV.get<unknown>(KV_ADMIN_PAUSED_USERS_KEY, 'json');
-    const users = new Set<string>();
+    const users = new Map<string, AdminPausedUserEntry>();
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       const root = raw as { version?: unknown; users?: unknown };
       if (
@@ -304,9 +311,19 @@ export async function readAdminPausedUsers(
       ) {
         for (const [userId, meta] of Object.entries(root.users as Record<string, unknown>)) {
           if (!userId || !meta || typeof meta !== 'object' || Array.isArray(meta)) continue;
-          const pausedAtMs = (meta as { pausedAtMs?: unknown }).pausedAtMs;
-          if (typeof pausedAtMs === 'number' && Number.isFinite(pausedAtMs)) {
-            users.add(userId);
+          const record = meta as { pausedAtMs?: unknown; pausedKeyIds?: unknown };
+          const fullUserPaused =
+            typeof record.pausedAtMs === 'number' && Number.isFinite(record.pausedAtMs);
+          const pausedKeyIds = new Set<string>();
+          if (Array.isArray(record.pausedKeyIds)) {
+            for (const keyId of record.pausedKeyIds) {
+              if (typeof keyId === 'string' && keyId.trim().length > 0) {
+                pausedKeyIds.add(keyId.trim());
+              }
+            }
+          }
+          if (fullUserPaused || pausedKeyIds.size > 0) {
+            users.set(userId, { fullUserPaused, pausedKeyIds });
           }
         }
       }
@@ -314,7 +331,7 @@ export async function readAdminPausedUsers(
     memoryAdminPausedUsersEntry = { fetchedAtMs: nowMs, users };
     return users;
   } catch {
-    return memoryAdminPausedUsersEntry?.users ?? new Set();
+    return memoryAdminPausedUsersEntry?.users ?? new Map();
   }
 }
 
@@ -1120,7 +1137,11 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
     }
 
     const pausedUsers = await readAdminPausedUsers(c.env, nowMs);
-    if (pausedUsers.has(record.userId)) {
+    const pausedEntry = pausedUsers.get(record.userId);
+    if (
+      pausedEntry &&
+      (pausedEntry.fullUserPaused || pausedEntry.pausedKeyIds.has(record.id))
+    ) {
       apiKeyIsolateCache.delete(keyHash);
       return {
         ok: false,

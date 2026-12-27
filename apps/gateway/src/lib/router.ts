@@ -1320,11 +1320,20 @@ function expandCandidatesForModel(options: {
   let minCooldownSeconds: number | null = null;
   let missingCredential = false;
 
+  // A shared account can exhaust its quota while a personal key on the same route is healthy.
+  const poolLimit = (provider: UpstreamProviderId, code?: string) =>
+    ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(provider) &&
+    /^(upstream_(402|429|rate_limited|balance_exhausted)|quota_exhausted)/.test(code ?? '');
   const modelPrunedByHealth =
     healthEntry !== undefined &&
     (healthEntry.state === 'pruned' ||
       (healthEntry.totalRoutes > 0 && healthEntry.healthyRoutes === 0));
-  if (modelPrunedByHealth) {
+  const personalQuotaAvailable = modelPrunedByHealth && model.routes.some((route) => {
+    const health = healthEntry.routes[route.provider + ':' + route.upstreamModelId];
+    return health?.state === 'pruned' && poolLimit(route.provider, health.lastErrorCode) &&
+      userCreds.get(route.provider)?.some((cred) => cred.quotaSource !== 'zero-signup-cloud');
+  });
+  if (modelPrunedByHealth && !personalQuotaAvailable) {
     return {
       candidates,
       skippedQuarantined: false,
@@ -1357,7 +1366,7 @@ function expandCandidatesForModel(options: {
     };
   }
 
-  if (isModelMarkedOffline(model, status, cachedCatalog, providerOutages, nowMs)) {
+  if (isModelMarkedOffline(model, personalQuotaAvailable ? undefined : status, cachedCatalog, providerOutages, nowMs)) {
     return {
       candidates,
       skippedQuarantined: false,
@@ -1496,11 +1505,13 @@ function expandCandidatesForModel(options: {
     };
 
     const routeHealth = healthEntry?.routes[`${route.provider}:${route.upstreamModelId}`];
-    if (routeHealth?.state === 'pruned') {
+    const sharedQuotaExhausted = routeHealth?.state === 'pruned' && poolLimit(route.provider, routeHealth.lastErrorCode);
+    if ((routeHealth?.state === 'pruned' || modelPrunedByHealth) &&
+        !(sharedQuotaExhausted && hasConnectedCredForRoute)) {
       skippedOffline = true;
       skippedPruned = true;
       recordOfflineConnected();
-      if (!prunedReason && routeHealth.lastErrorMessage) {
+      if (!prunedReason && routeHealth?.lastErrorMessage) {
         prunedReason = routeHealth.lastErrorMessage;
       }
       continue;
@@ -1526,6 +1537,7 @@ function expandCandidatesForModel(options: {
     }
 
     for (const cred of creds) {
+      if (sharedQuotaExhausted && cred.quotaSource === 'zero-signup-cloud') continue;
       const cd = cooldownMap.get(cooldownKey(route.provider, cred.keyLabel));
       const cooldownApplies = cd && cooldownAppliesToModel(cd, model);
       if (
@@ -3057,6 +3069,7 @@ export async function executeRoutedInference(options: {
         maxOutputTokens: candidate.model.maxOutputTokens,
         request: {
           ...request,
+          zdrRequired: plan.zdrOnly,
           model: candidate.route.upstreamModelId,
         },
         env,
@@ -3100,6 +3113,7 @@ export async function executeRoutedInference(options: {
 
       if (!upstream.stream && upstream.silentSwapDetected) {
         const swapTelemetry = recordLiveTelemetryFailure(env, {
+          quotaSource: candidate.quotaSource,
           provider: candidate.route.provider,
           modelId: candidate.model.id,
           status: 502,
@@ -3146,6 +3160,7 @@ export async function executeRoutedInference(options: {
         err.status >= 500
       ) {
         const failTelemetry = recordLiveTelemetryFailure(env, {
+          quotaSource: candidate.quotaSource,
           provider: candidate.route.provider,
           modelId: candidate.model.id,
           status: err.status,

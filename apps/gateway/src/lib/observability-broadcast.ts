@@ -3,6 +3,7 @@ import { closeWiresealDb, createHyperdriveDb, createNeonHttpDb } from '@wireseal
 import {
   bytesToBase64,
   decryptSecret,
+  type MediaModality,
   sha256Hex,
   validateSsrfHostname,
 } from '@wireseal/shared';
@@ -38,7 +39,7 @@ export interface EncryptedObservabilityConfigRecord {
   readonly events: readonly ObservabilityEventType[];
 }
 
-export type GenAiOperationName = 'chat' | 'embeddings' | 'text_completion';
+export type GenAiOperationName = 'chat' | 'text_completion' | MediaModality;
 
 export interface ObservabilityBroadcastEvent {
   readonly eventType: ObservabilityEventType;

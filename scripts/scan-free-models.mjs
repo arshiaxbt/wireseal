@@ -9,9 +9,9 @@
  *   2. Key-gated providers -> queries authenticated `/models` (plus optional 1-token
  *      HTTP 402/paid-flip synthetic check with `--synthetic-paid-flip`) when optional
  *      BYOK environment variables are set; otherwise performs lightweight API auth-gate
- *      (`401`/`403`) or public docs/pricing health probes (`<500`) to detect dead domains
- *      or broken upstream endpoints across all 41 providers.
- *   3. Audits route-vs-provider ZDR policy parity across the entire catalog.
+ *      (`401`/`403`) or public docs/pricing health probes (`2xx`) to detect dead domains
+ *      or broken upstream endpoints across providers.
+ *   3. Reconciles strict routes against OpenRouter endpoint policy and credential requirements.
  *
  * Strictly internal output only (stdout / `--out` for GitHub Actions tracking Issue).
  *
@@ -38,6 +38,8 @@ import {
 
 export {
   diffGenericRows,
+  probePublicReachability,
+  formatMarkdown,
   extractRowPricingFields,
   isFreeCandidateRow,
   isKiloFreeRow,
@@ -615,28 +617,47 @@ async function probePublicReachability(providerMeta, modelsUrl, extraHeaders = {
     }
   }
 
-  // 2. Fallback: verify the provider's official signup/docs URL is reachable (< 500)
-  const fallbackUrls = [providerMeta.signupUrl, new URL(providerMeta.inferenceBaseUrl).origin];
-  let lastError = 'Unreachable';
-  for (const url of fallbackUrls) {
-    try {
-      const res = await fetchWithTimeout(url, {
-        method: 'GET',
-        redirect: 'follow',
-        headers: { Accept: 'text/html,application/json;q=0.9,*/*;q=0.8' },
-      });
-      if (res.status < 500) {
-        return { kind: 'alive', mode: 'docs-health-probe', httpStatus: res.status, probeUrl: url };
-      }
-      lastError = `HTTP ${res.status} from ${url}`;
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
-    }
+  // Host reachability cannot establish that the signup or documentation page exists.
+  const url = providerMeta.signupUrl;
+  try {
+    const res = await fetchWithTimeout(url, {
+      method: 'GET', redirect: 'follow',
+      headers: { Accept: 'text/html,application/json;q=0.9,*/*;q=0.8' },
+    });
+    if (res.ok) return { kind: 'alive', mode: 'docs-health-probe', httpStatus: res.status, probeUrl: url };
+    const reason = res.status === 401 || res.status === 403 ? 'permission denied' :
+      res.status === 404 || res.status === 410 ? 'missing signup/docs page' : 'unavailable';
+    return { kind: 'unreachable', error: `${reason} (HTTP ${res.status}) at ${url}` };
+  } catch (err) {
+    return { kind: 'unreachable', error: err instanceof Error ? err.message : String(err) };
   }
-  return { kind: 'unreachable', error: lastError };
 }
 
-async function loadCurrentCatalog() {
+export function validReleaseDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function strictPolicyBlock(route, inventory) {
+  if (route.provider === 'openrouter') {
+    // Paid variants, offline endpoints and Safety Retention do not qualify.
+    if (!inventory) return 'inventory-unavailable';
+    const eligible = inventory.some((row) => row?.model_id === route.upstreamModelId &&
+      row.safety_retention === false && row.status === 0);
+    // Public inventory cannot attest a user's guardrails or BYOK exceptions.
+    return eligible ? 'account-policy-unverified' : 'no-live-strict-endpoint';
+  }
+  return route.provider === 'groq' ? 'organization-opt-in-required' : null;
+}
+
+export function reconcileZdr(route, inventory, providerPolicy) {
+  const block = strictPolicyBlock(route, inventory);
+  if (block) return route.privacyPolicy === 'zdr' ? block : null;
+  return providerPolicy && route.privacyPolicy !== providerPolicy ? providerPolicy : null;
+}
+
+export async function loadCurrentCatalog() {
   const modelsModPath = path.join(ROOT, 'packages/shared/dist/models.js');
   const mediaModPath = path.join(ROOT, 'packages/shared/dist/media-models.js');
   const modelsMod = await import(pathToFileURL(modelsModPath).href);
@@ -644,18 +665,38 @@ async function loadCurrentCatalog() {
   const routesByProvider = new Map();
   const zdrMismatches = [];
   const schemaIssues = [];
+  const excludedZdrRoutes = [];
+  let inventory = null;
+  try {
+    const { data } = await fetchJson('https://openrouter.ai/api/v1/endpoints/zdr');
+    if (!Array.isArray(data) || !data.length) throw new Error('Empty ZDR inventory');
+    inventory = data;
+  } catch {
+    schemaIssues.push('OpenRouter ZDR inventory unavailable. Cannot verify endpoint policy.');
+  }
 
-  if (typeof modelsMod.ALL_MODELS !== 'undefined') {
-    const expectedRanks = Array.from({ length: modelsMod.ALL_MODELS.length }, (_, i) => i + 1);
-    const actualRanks = modelsMod.ALL_MODELS.map((m) => m.popularityRank);
-    if (JSON.stringify(actualRanks) !== JSON.stringify(expectedRanks)) {
-      schemaIssues.push('ALL_MODELS popularityRank is not contiguous 1..N');
+  function auditPolicy(wiresealId, route) {
+    const { provider, upstreamModelId, privacyPolicy: routePolicy } = route;
+    const providerPolicy = reconcileZdr(route, inventory, modelsMod.PROVIDER_METADATA?.[provider]?.privacyPolicy);
+    if (providerPolicy) {
+      zdrMismatches.push({ wiresealId, provider, routePolicy, providerPolicy });
+    } else {
+      const reason = strictPolicyBlock(route, inventory);
+      if (reason) excludedZdrRoutes.push({ wiresealId, provider, upstreamModelId, reason });
     }
   }
 
+  if (typeof modelsMod.ALL_MODELS !== 'undefined') {
+    modelsMod.ALL_MODELS.forEach((model, index) => {
+      if (model.popularityRank !== index + 1) {
+        schemaIssues.push(`Invalid popularityRank for ${model.id} (expected ${index + 1})`);
+      }
+    });
+  }
+
   for (const model of modelsMod.ALL_MODELS) {
-    if (!model.releasedAt?.startsWith('2026-')) {
-      schemaIssues.push(`Non-2026 model in ALL_MODELS: ${model.id} (${model.releasedAt ?? 'missing'})`);
+    if (!validReleaseDate(model.releasedAt)) {
+      schemaIssues.push(`Invalid release date in ALL_MODELS: ${model.id} (${model.releasedAt ?? 'missing'})`);
     }
     for (const route of model.routes) {
       if (BANNED_PROVIDER_SET.has(route.provider)) {
@@ -664,15 +705,7 @@ async function loadCurrentCatalog() {
       if (route.requiresUserCredential !== true) {
         schemaIssues.push(`Route missing requiresUserCredential=true: ${model.id} -> ${route.provider}`);
       }
-      const providerPolicy = modelsMod.PROVIDER_METADATA?.[route.provider]?.privacyPolicy;
-      if (providerPolicy && route.privacyPolicy !== providerPolicy) {
-        zdrMismatches.push({
-          wiresealId: model.id,
-          provider: route.provider,
-          routePolicy: route.privacyPolicy,
-          providerPolicy,
-        });
-      }
+      auditPolicy(model.id, route);
       const list = routesByProvider.get(route.provider) ?? [];
       list.push({
         wiresealId: model.id,
@@ -689,15 +722,7 @@ async function loadCurrentCatalog() {
       if (BANNED_PROVIDER_SET.has(route.provider)) {
         schemaIssues.push(`Banned provider route in MEDIA_MODELS: ${model.id} -> ${route.provider}`);
       }
-      const providerPolicy = modelsMod.PROVIDER_METADATA?.[route.provider]?.privacyPolicy;
-      if (providerPolicy && route.privacyPolicy !== providerPolicy) {
-        zdrMismatches.push({
-          wiresealId: model.id,
-          provider: route.provider,
-          routePolicy: route.privacyPolicy,
-          providerPolicy,
-        });
-      }
+      auditPolicy(model.id, route);
       const list = routesByProvider.get(route.provider) ?? [];
       list.push({
         wiresealId: model.id,
@@ -718,6 +743,7 @@ async function loadCurrentCatalog() {
     allModels: modelsMod.ALL_MODELS,
     routesByProvider,
     zdrMismatches,
+    excludedZdrRoutes,
     schemaIssues,
   };
 }
@@ -1410,11 +1436,21 @@ function formatMarkdown(summary) {
     '',
   ];
 
+  if (summary.schemaIssues?.length) {
+    lines.push('## Schema audit issues', '', ...summary.schemaIssues.map((issue) => '- ' + issue), '');
+  }
+
+  if (summary.excludedZdrRoutes?.length) {
+    lines.push('## Routes excluded from strict ZDR', '',
+      ...summary.excludedZdrRoutes.map(({ wiresealId, provider, reason }) =>
+        `- ${wiresealId} (${provider}) — ${reason}`), '');
+  }
+
   if (Array.isArray(summary.zdrMismatches) && summary.zdrMismatches.length > 0) {
     lines.push(
       '## ZDR Policy Parity Warnings',
       '',
-      '| Wireseal ID | Provider | Route Policy | Provider Metadata Policy |',
+      '| Wireseal ID | Provider | Route Policy | Policy Evidence |',
       '| :--- | :--- | :--- | :--- |',
       ...summary.zdrMismatches.map(
         (m) => `| \`${m.wiresealId}\` | \`${m.provider}\` | \`${m.routePolicy}\` | \`${m.providerPolicy}\` |`,
@@ -1740,7 +1776,7 @@ function collectStage3AdmissibleRoutes(catalog, results) {
     if (!providerMeta) continue;
     for (const cand of r.newModels ?? []) {
       if (cand.verificationStatus !== 'verified') continue;
-      if (cand.created && !String(cand.created).startsWith('2026-')) continue;
+      if (cand.created && !validReleaseDate(cand.created)) continue;
       const targetModel = findMatchingCanonicalModel(catalog, r.provider, cand.id);
       if (!targetModel) continue;
       admissible.push({
@@ -1881,6 +1917,7 @@ async function main() {
       providerCount: catalog.providerCount,
     },
     zdrMismatches: catalog.zdrMismatches,
+    excludedZdrRoutes: catalog.excludedZdrRoutes,
     schemaIssues: catalog.schemaIssues,
     admissibleRouteAdditions: admissibleRoutes,
     missingRoutesForExistingModels,

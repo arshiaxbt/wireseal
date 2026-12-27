@@ -24,7 +24,7 @@ import {
   resolveQuotaSourceForProvider,
   type FetchLike,
 } from './upstream-client.js';
-import { appendReceiptToMerkleLog, DEFAULT_TLOG_ORIGIN } from '../merkle-publisher.js';
+import { appendReceiptToMerkleLog, DEFAULT_TLOG_ORIGIN, KV_VERIFIER_STATE_KEY } from '../merkle-publisher.js';
 import {
   detectSilentModelFallback,
   getModelFingerprintProfile,
@@ -37,6 +37,8 @@ import { resolveAdaptiveProbeTrack, selectProbeRoute } from '../probes/runner.js
 import {
   LiveProofRequestSchema,
   type LiveProofRequest,
+  type ProbeHistoryEntry,
+  type VerifierStateSnapshot,
   type LiveProofResponse,
   type UpstreamInvoker,
   type UpstreamToolCall,
@@ -223,7 +225,7 @@ export async function executeLiveProof(
       ? LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT.prompt
       : shouldAttachToolChallenge
         ? LIVE_TOOL_CALL_CHALLENGE.buildPrompt(parsed.nonce)
-        : `Echo nonce ${parsed.nonce} concisely.`);
+        : `Reply with exactly ${parsed.nonce} and nothing else.`);
 
   const defaultMaxTokens = useSingleTokenAnchor
     ? 1
@@ -387,10 +389,10 @@ export async function executeLiveProof(
 
   const trackBPassed =
     probeTrack !== 'track-b-behavioral' ||
-    (shouldAttachToolChallenge ? toolChallengeMatched : response.text.trim().length > 0);
+    (shouldAttachToolChallenge ? toolChallengeMatched : response.text.trim() === parsed.nonce);
 
   const passed =
-    !missingModelIdentity && !silentSwapDetected && toolSafePassed && trackAPassed && trackBPassed;
+    !missingModelIdentity && !silentSwapDetected && toolSafePassed && toolChallengeMatched && trackAPassed && trackBPassed;
 
   const behavioralScore =
     probeTrack === 'track-b-behavioral'
@@ -430,27 +432,46 @@ export async function executeLiveProof(
       ? Number(((completionTokens / response.latencyMs) * 1000).toFixed(2))
       : null;
 
+  // The current challenge measures one outcome, not a rolling rate or log consistency.
+  let history: ProbeHistoryEntry[] = [];
+  let historyReadFailed = false;
+  try {
+    const raw = await options.env.GATEWAY_KV?.get(KV_VERIFIER_STATE_KEY, 'text');
+    const state = raw ? JSON.parse(raw) as VerifierStateSnapshot : null;
+    const samples = state?.historyByModel?.[model.id];
+    if (state?.version === 1 && Array.isArray(samples)) history = samples;
+  } catch {
+    historyReadFailed = true;
+  }
+  const recent = history.filter((sample) => {
+    const age = Date.parse(checkedAt) - Date.parse(sample?.checkedAt);
+    return age >= 0 && age < 7 * 86_400_000 && typeof sample.passed === 'boolean';
+  });
+  const average = (values: Array<number | null>) => {
+    const measured = values.filter((x): x is number => typeof x === 'number' && x >= 0 && x <= 1);
+    return measured.length ? measured.reduce((sum, x) => sum + x, 0) / measured.length : null;
+  };
+  const measurements = {
+    checkedAt,
+    historySamples: recent.length,
+    passRate7d: average(recent.map((sample) => Number(sample.passed))),
+    needleRecallScore: average(recent.map((sample) => sample.needleRecallScore)),
+    toolCallF1: average(recent.map((sample) => sample.toolCallF1)),
+    merkleLogConsistent: null,
+    toolChallengeMatched: shouldAttachToolChallenge ? toolChallengeMatched : null,
+    nonceMatched: probeTrack === 'track-b-behavioral' && !shouldAttachToolChallenge ? trackBPassed : null,
+  };
+  const trustScore = computeTrustScore({
+    ...measurements,
+    proofTier: 'T1-Audited',
+    zeroSilentFallbackClean: !missingModelIdentity && !silentSwapDetected,
+    stalenessMinutes: 0,
+    latestProbeFailed: !passed,
+    quarantined: false,
+  });
+
   // Private challenges may produce receipts but must never become public evidence.
   if (!options.skipGlobalStatusMutation && !parsed.skipGlobalStatusMutation) {
-    const trustScore = computeTrustScore({
-      proofTier: 'T1-Audited',
-      passRate7d: passed ? 1 : 0,
-      toolCallF1:
-        toolCallSafety === 'schema-valid'
-          ? 1
-          : toolCallSafety === 'no-tools'
-            ? passed
-              ? 1
-              : 0
-            : 0,
-      needleRecallScore: passed ? 1 : 0,
-      zeroSilentFallbackClean: !silentSwapDetected,
-      stalenessMinutes: 0,
-      merkleLogConsistent: true,
-      latestProbeFailed: !passed,
-      quarantined: false,
-    });
-
     const challenge = {
       modelId: model.id,
       receiptId,
@@ -461,7 +482,7 @@ export async function executeLiveProof(
     };
     const accepted = await store.putModelChallengeState(challenge);
     const kv = options.env.GATEWAY_KV;
-    if (accepted && kv) {
+    if (accepted && kv && !historyReadFailed) {
       const snapshot = await loadModelStatusSnapshotWithMeta(kv);
       const prev = snapshot.records[model.id];
       const previousAt =
@@ -471,36 +492,13 @@ export async function executeLiveProof(
         !snapshot.readFailed &&
         (!previousAt || Date.parse(previousAt) <= Date.parse(checkedAt))
       ) {
-        const basePassive = prev?.passive ?? createEmptyPassiveModelMetrics();
-        const observedCalls24h = basePassive.observedCalls24h + 1;
-        const silentSwapCount24h = basePassive.silentSwapCount24h + (silentSwapDetected ? 1 : 0);
-        const toolBlockCount24h =
-          basePassive.toolBlockCount24h + (toolCallSafety === 'blocked-undeclared' ? 1 : 0);
-
+        // Compaction owns rolling traffic counts and medians. A probe is not passive traffic.
         const updatedRecord: ModelStatusRecord = ModelStatusRecordSchema.parse({
           modelId: model.id,
           liveAvailable: true,
-          verificationState: 'challenge-verified',
+          verificationState: passed ? 'challenge-verified' : 'traffic-observed',
           trustScore,
-          passive: {
-            ...basePassive,
-            observedCalls24h,
-            successCount24h: basePassive.successCount24h + 1,
-            p50TtftMs: response.ttftMs ?? basePassive.p50TtftMs,
-            p50TokPerSec: tokensPerSec ?? basePassive.p50TokPerSec,
-            modelMatchPct: Number(
-              (((observedCalls24h - silentSwapCount24h) / observedCalls24h) * 100).toFixed(1),
-            ),
-            toolSafetyPct:
-              toolCallSafety === 'schema-valid'
-                ? 100
-                : toolCallSafety === 'blocked-undeclared' || toolCallSafety === 'malformed-json'
-                  ? 0
-                  : basePassive.toolSafetyPct,
-            silentSwapCount24h,
-            toolBlockCount24h,
-            lastObservedAt: checkedAt,
-          },
+          passive: prev?.passive ?? createEmptyPassiveModelMetrics(),
           hourly24h: prev?.hourly24h ?? [],
           quantization: prev?.quantization ?? null,
           latestReceiptId: merkle.updatedReceipt.receiptId,
@@ -550,6 +548,8 @@ export async function executeLiveProof(
     merkleProof: merkle.inclusionProof,
     publicJwk: signingKeys.publicJwk,
     telemetry: {
+      trustScore,
+      measurements,
       modelRequested: resolved.requestedId,
       modelServed: receipt.modelServed,
       upstreamProvider: route.provider,

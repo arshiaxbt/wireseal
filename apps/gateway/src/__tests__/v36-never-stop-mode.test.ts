@@ -541,8 +541,8 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. User has Vaaya (402, ZDR) + Google AI Studio (NON-ZDR!) + OpenRouter (ZDR):
-    //    deepseek/deepseek-v4.1-flash-1017:never-stop:zdr MUST skip Google AI Studio and fail over ONLY to ZDR OpenRouter!
+    // 1. User has Vaaya (402, ZDR) + Google AI Studio (NON-ZDR!) + CLoD (ZDR):
+    //    deepseek/deepseek-v4.1-flash-1017:never-stop:zdr MUST skip Google AI Studio and fail over ONLY to ZDR CLoD!
     const urls1: string[] = [];
     const app1 = createGatewayApp({
       now: () => 1_798_000_000_000,
@@ -576,10 +576,10 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
           quotaSource: 'byok',
         },
         {
-          provider: 'openrouter',
-          apiKey: 'sk-or-v1-zdr-safe',
+          provider: 'clod',
+          apiKey: 'clod-safe',
           keyLabel: 'default',
-          quotaSource: 'oauth-openrouter',
+          quotaSource: 'byok',
         },
       ],
     });
@@ -603,7 +603,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
     expect(res1.status).toBe(200);
     expect(res1.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
     expect(res1.headers.get(WIRESEAL_HEADERS.NEVER_STOP_ACTIVE)).toBe('true');
-    expect(res1.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('openrouter');
+    expect(res1.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('clod');
     expect(res1.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
     expect(urls1.some((u) => u.includes('googleapis.com'))).toBe(false);
 

@@ -16,7 +16,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
 import { authenticateRequest, hasInferenceScope, incrementApiKeyUsageAsync } from '../lib/auth.js';
-import { invalidateUserCombosIsolateCache, loadUserRoutingPresets } from '../lib/combos.js';
+import { resolvePresetPreflight } from '../lib/combos.js';
 import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
   compactNormalizedChatRequest,
@@ -25,9 +25,7 @@ import {
 } from '../lib/context-compactor.js';
 import {
   buildPrincipalCacheScopeKey,
-  buildSyntheticOpenAiSseFromCachedCompletion,
   computeEdgeCacheUrl,
-  createStreamingCompletionCacheAccumulator,
   readEdgeResponseCache,
   resolveEdgeCacheDecision,
   writeEdgeResponseCache,
@@ -50,6 +48,7 @@ import {
   emitGatewayTelemetryAndObservability,
   parseReceiptPersistSampleRate,
   persistReceiptIfRequested,
+  reportReceiptPersistence,
   shouldPersistReceiptForRequest,
   writeUsageAnalyticsPoint,
 } from '../lib/receipt-stream.js';
@@ -81,6 +80,7 @@ import {
   extractDeclaredToolNamesFromOpenAi,
   extractDeclaredToolSchemasFromOpenAi,
   inspectOpenAiCompletionToolCalls,
+  toolPolicyError,
 } from '../lib/tool-safety.js';
 import {
   ClientAbortedError,
@@ -233,6 +233,7 @@ const OpenAiChatCompletionsRequestSchema = z
     stop: z.union([z.string(), z.array(z.string())]).nullable().optional(),
     tools: z.array(OpenAiToolSchema).nullable().optional(),
     tool_choice: z.unknown().optional(),
+    parallel_tool_calls: z.boolean().nullable().optional(),
     reasoning_effort: z.string().nullable().optional(),
     reasoning: OpenAiReasoningObjectSchema.nullable().optional(),
     logprobs: z.boolean().nullable().optional(),
@@ -558,6 +559,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       ? { stop: reqData.stop }
       : {}),
     ...(normalizedTools ? { tools: normalizedTools } : {}),
+    ...(reqData.parallel_tool_calls != null ? { parallel_tool_calls: reqData.parallel_tool_calls } : {}),
     ...(reqData.tool_choice != null ? { tool_choice: reqData.tool_choice } : {}),
     ...(normalizedReasoning !== undefined ? { reasoning_effort: normalizedReasoning } : {}),
     ...(reqData.logprobs != null ? { logprobs: reqData.logprobs } : {}),
@@ -586,29 +588,21 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     online: parsedSlug.modifiers.online || Boolean(parsedInline?.modifiers.online),
     cache: parsedSlug.modifiers.cache || Boolean(parsedInline?.modifiers.cache),
   };
-  // Resolve the revision once for both the cache key and the route planner.
-  // A stale isolate entry must not hide a changed or deleted preset in KV.
-  const comboSlug = !parsedInline && !auth.principal.isPlayground ? parsedSlug.comboSlug : null;
-  if (comboSlug && !runtime.resolveUserCombos) invalidateUserCombosIsolateCache(auth.principal.userId);
-  const presets = comboSlug
-    ? await loadUserRoutingPresets({
-        userId: auth.principal.userId,
-        env: c.env,
-        nowMs: runtime.now(),
-        onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
-        runtimeResolver: runtime.resolveUserCombos,
-      })
-    : undefined;
-  const combo = presets?.find((preset) => preset.slug === comboSlug);
-  if (comboSlug && !combo) {
-    return openAiErrorResponse(
-      404,
-      'invalid_request_error',
-      'combo_not_found',
-      `Custom routing combo "${parsedSlug.baseModelId}" was not found for this account.`,
-    );
+  const preflight = await resolvePresetPreflight({
+    baseModelId: parsedSlug.baseModelId,
+    comboSlug: parsedInline ? null : parsedSlug.comboSlug,
+    isPlayground: auth.principal.isPlayground,
+    zdrRequired: auth.principal.zdrOnly || effectiveModifiers.zdr,
+    userId: auth.principal.userId,
+    env: c.env,
+    nowMs: runtime.now(),
+    onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+    runtimeResolver: runtime.resolveUserCombos,
+  });
+  if (preflight.error !== undefined) {
+    return openAiErrorResponse(404, 'invalid_request_error', 'combo_not_found', preflight.error);
   }
-  const effectiveZdrOnly = auth.principal.zdrOnly || effectiveModifiers.zdr || Boolean(combo?.zdrOnly);
+  const { effectiveZdrOnly, resolveUserCombos, revision } = preflight;
   const providerPrefs = parseProviderRoutingPreferences(reqData.provider, c.req.raw.headers);
   const preferNativeJsonSchema = extractJsonSchemaSpec(normalizedRequest.response_format) !== null;
 
@@ -639,20 +633,6 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     );
   }
 
-  // Feature 2: Smart Prompt Context Compactor
-  let compactionStats: CompactionResult | null = null;
-  if (
-    isCompactEnabled({
-      headers: c.req.raw.headers,
-      modifiers: effectiveModifiers,
-      principal: auth.principal,
-    })
-  ) {
-    const compacted = compactNormalizedChatRequest(normalizedRequest);
-    normalizedRequest = compacted.request;
-    compactionStats = compacted.stats;
-  }
-
   // Feature 1: Reversible Pre-Egress Secret & PII Redaction Shield (runs BEFORE web search & upstream!)
   let redactSession: RedactionSession | null = null;
   if (
@@ -668,9 +648,23 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     redactSession = redacted.session;
   }
 
+  // Feature 2: Smart Prompt Context Compactor
+  let compactionStats: CompactionResult | null = null;
+  if (
+    isCompactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: effectiveModifiers,
+      principal: auth.principal,
+    })
+  ) {
+    const compacted = compactNormalizedChatRequest(normalizedRequest);
+    normalizedRequest = compacted.request;
+    compactionStats = compacted.stats;
+  }
+
   const requestSha256Promise = sha256Hex(rawBodyText);
 
-  // Feature 3: Zero-Cost Edge Exact-Match Response Caching (sync + explicit streaming `:cache`)
+  // Feature 3: Zero-Cost Edge Exact-Match Response Caching
   const format = (normalizedRequest.response_format as { type?: unknown } | undefined)?.type;
   const structured = format === 'json_schema' || format === 'json_object';
   const cacheDecision = resolveEdgeCacheDecision({
@@ -680,8 +674,6 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     temperature: normalizedRequest.temperature,
     zdrOnly: effectiveZdrOnly,
     stream: normalizedRequest.stream,
-    // Only the synchronous path enforces structured output before admission.
-    allowStreamingCache: !structured,
     redactActive: redactSession?.active === true,
     redactedCount: redactSession?.redactedCount ?? 0,
     onlineActive,
@@ -728,7 +720,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         ...normalizedRequest,
         model: parsedSlug.baseModelId,
         stream: false,
-        ...(combo ? { combo: { updatedAt: combo.updatedAt, steps: combo.steps } } : {}),
+        ...(revision ? { combo: revision } : {}),
         // Separate sync entries from previously cached unvalidated streams.
         ...(structured ? { structuredSync: true } : {}),
       },
@@ -769,368 +761,170 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         ? rawCachedHit
         : null;
     if (cachedHit) {
-      let parsedCachedCompletion: OpenAiChatCompletion | null = null;
-      if (normalizedRequest.stream) {
-        try {
-          parsedCachedCompletion = JSON.parse(cachedHit.bodyText) as OpenAiChatCompletion;
-        } catch {
-          parsedCachedCompletion = null;
-        }
+      const hitQuota = await acquireQuotaLease(c.env, {
+        userId: auth.principal.userId,
+        ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
+        modelId: cachedHit.modelServed,
+        estimatedTokens: 0,
+        ttlMs: 10_000,
+        quotaSource: cachedHit.quotaSource,
+        nowMs: runtime.now(),
+        limits: {
+          ...(auth.principal.rateLimitRpm !== undefined ? { rpm: auth.principal.rateLimitRpm } : {}),
+          ...(auth.principal.rateLimitRpd !== undefined ? { rpd: auth.principal.rateLimitRpd } : {}),
+          ...(auth.principal.rateLimitTpd !== undefined ? { tpd: auth.principal.rateLimitTpd } : {}),
+        },
+      });
+      if (!hitQuota.allowed) {
+        const hitQuotaContext: WiresealErrorContext = {
+          code: hitQuota.reason as WiresealErrorCode,
+          limitType:
+            hitQuota.reason === 'user_rpm_exceeded'
+              ? 'rpm'
+              : hitQuota.reason === 'user_rpd_exceeded' || hitQuota.reason === 'global_rpd_exceeded'
+                ? 'rpd'
+                : 'tpd',
+          suggestedModifiers: [':never-stop'],
+        };
+        return openAiErrorResponse(
+          429,
+          'rate_limit_error',
+          hitQuota.reason,
+          `Quota exceeded (${hitQuota.reason}). Retry after ${hitQuota.retryAfterSeconds}s.`,
+          hitQuota.retryAfterSeconds,
+          buildRateLimitHeadersFromInfo(hitQuota.rateLimit),
+          { wireseal: hitQuotaContext },
+        );
       }
-      const syntheticSse =
-        normalizedRequest.stream && parsedCachedCompletion
-          ? buildSyntheticOpenAiSseFromCachedCompletion(
-              parsedCachedCompletion,
-              cachedHit.modelServed,
-            )
-          : null;
 
-      if (!normalizedRequest.stream || syntheticSse) {
-        const hitQuota = await acquireQuotaLease(c.env, {
-          userId: auth.principal.userId,
-          ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
-          modelId: cachedHit.modelServed,
-          estimatedTokens: 0,
-          ttlMs: 10_000,
-          quotaSource: cachedHit.quotaSource,
-          nowMs: runtime.now(),
-          limits: {
-            ...(auth.principal.rateLimitRpm !== undefined ? { rpm: auth.principal.rateLimitRpm } : {}),
-            ...(auth.principal.rateLimitRpd !== undefined ? { rpd: auth.principal.rateLimitRpd } : {}),
-            ...(auth.principal.rateLimitTpd !== undefined ? { tpd: auth.principal.rateLimitTpd } : {}),
-          },
-        });
-        if (!hitQuota.allowed) {
-          const hitQuotaContext: WiresealErrorContext = {
-            code: hitQuota.reason as WiresealErrorCode,
-            limitType:
-              hitQuota.reason === 'user_rpm_exceeded'
-                ? 'rpm'
-                : hitQuota.reason === 'user_rpd_exceeded' || hitQuota.reason === 'global_rpd_exceeded'
-                  ? 'rpd'
-                  : 'tpd',
-            suggestedModifiers: [':never-stop'],
-          };
-          return openAiErrorResponse(
-            429,
-            'rate_limit_error',
-            hitQuota.reason,
-            `Quota exceeded (${hitQuota.reason}). Retry after ${hitQuota.retryAfterSeconds}s.`,
-            hitQuota.retryAfterSeconds,
-            buildRateLimitHeadersFromInfo(hitQuota.rateLimit),
-            { wireseal: hitQuotaContext },
-          );
-        }
+      const receiptId = generateReceiptId();
+      const cachedToolSafety = cachedHit.toolCallSafety ?? 'no-tools';
+      const hitShouldPersist = shouldPersistReceiptForRequest({
+        headers: c.req.raw.headers,
+        isPlayground: auth.principal.isPlayground,
+        isLiveProof: auth.principal.isLiveProof,
+        receiptId,
+        sampleRate: parseReceiptPersistSampleRate(c.env.RECEIPT_PERSIST_SAMPLE_RATE),
+      });
+      const hitReceiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
 
-        const receiptId = generateReceiptId();
-        const cachedToolSafety = cachedHit.toolCallSafety ?? 'no-tools';
-        const hitShouldPersist = shouldPersistReceiptForRequest({
-          headers: c.req.raw.headers,
-          isPlayground: auth.principal.isPlayground,
-          isLiveProof: auth.principal.isLiveProof,
+      const [requestSha256, responseSha256] = await Promise.all([
+        requestSha256Promise,
+        sha256Hex(cachedHit.bodyText),
+      ]);
+      const latencyMs = Math.max(0, runtime.now() - startedAtMs);
+      let signedReceipt;
+      try {
+        signedReceipt = await createSignedWiresealReceipt({
+          env: c.env,
           receiptId,
-          sampleRate: parseReceiptPersistSampleRate(c.env.RECEIPT_PERSIST_SAMPLE_RATE),
-        });
-        const hitReceiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
-
-        if (normalizedRequest.stream && syntheticSse) {
-          try {
-            await getSigningKeyMaterial(c.env);
-          } catch (err) {
-            safeWaitUntil(
-              c,
-              releaseQuotaLease(c.env, {
-                userId: auth.principal.userId,
-                leaseId: hitQuota.leaseId,
-                actualTokens: 0,
-              }),
-            );
-            if (err instanceof SigningKeyUnavailableError) {
-              return openAiErrorResponse(503, 'server_error', 'signing_key_unavailable', err.message);
-            }
-            throw err;
-          }
-
-          const requestSha256 = await requestSha256Promise;
-          const { readable: hitReadable, telemetryPromise: hitTelemetryPromise } =
-            createReceiptHashingStream({
-              source: syntheticSse,
-              startedAtMs,
-              now: runtime.now,
-              streamProtocol: 'openai',
-              willPersistReceipt: Boolean(hitShouldPersist && hitReceiptStore),
-              signFinalReceipt: async (streamTelemetry) =>
-                createSignedWiresealReceipt({
-                  env: c.env,
-                  receiptId,
-                  modelRequested: reqData.model,
-                  modelServed: cachedHit.modelServed,
-                  upstreamProvider: cachedHit.upstreamProvider,
-                  upstreamRequestId: 'edge-cache-hit',
-                  proofTier: cachedHit.proofTier,
-                  quotaSource: cachedHit.quotaSource,
-                  stream: true,
-                  requestSha256,
-                  responseSha256: streamTelemetry.responseSha256,
-                  promptTokens: cachedHit.promptTokens ?? streamTelemetry.promptTokens,
-                  completionTokens: cachedHit.completionTokens ?? streamTelemetry.completionTokens,
-                  ttftMs: streamTelemetry.ttftMs,
-                  latencyMs: streamTelemetry.latencyMs,
-                  issuedAtIso: new Date(runtime.now()).toISOString(),
-                  toolCallSafety: cachedToolSafety,
-                  zdrEnforced: false,
-                  failoverCount: 0,
-                  attemptedProviders: [cachedHit.upstreamProvider],
-                }),
-            });
-
-          const hitStreamHeaders = buildWiresealHeaders({
-            receiptId,
-            modelRequested: reqData.model,
-            modelServed: cachedHit.modelServed,
-            upstreamProvider: cachedHit.upstreamProvider,
-            upstreamRequestId: 'edge-cache-hit',
-            proofTier: cachedHit.proofTier,
-            quotaSource: cachedHit.quotaSource,
-            failoverCount: 0,
-            attemptedProviders: [cachedHit.upstreamProvider],
-            zdrEnforced: false,
-            toolCallSafety: cachedToolSafety,
-            cacheStatus: 'HIT',
-            compatFallbacks: cachedHit.compatFallbacks,
-            receiptPersisted: Boolean(hitShouldPersist && hitReceiptStore),
-            rateLimit: hitQuota.rateLimit,
-            ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
-            ...(compactionStats
-              ? {
-                  compactedChars: compactionStats.compactedChars,
-                  compactedRatio: compactionStats.compactedRatio,
-                }
-              : {}),
-          });
-
-          safeWaitUntil(
-            c,
-            hitTelemetryPromise
-              .then(async (telemetry) => {
-                if (telemetry.aborted) {
-                  await releaseQuotaLease(c.env, {
-                    userId: auth.principal.userId,
-                    leaseId: hitQuota.leaseId,
-                    actualTokens: 0,
-                    nowMs: runtime.now(),
-                  }).catch(() => {});
-                  return;
-                }
-                const signedReceipt =
-                  telemetry.signedReceipt ??
-                  (await createSignedWiresealReceipt({
-                    env: c.env,
-                    receiptId,
-                    modelRequested: reqData.model,
-                    modelServed: cachedHit.modelServed,
-                    upstreamProvider: cachedHit.upstreamProvider,
-                    upstreamRequestId: 'edge-cache-hit',
-                    proofTier: cachedHit.proofTier,
-                    quotaSource: cachedHit.quotaSource,
-                    stream: true,
-                    requestSha256,
-                    responseSha256: telemetry.responseSha256,
-                    promptTokens: cachedHit.promptTokens ?? telemetry.promptTokens,
-                    completionTokens: cachedHit.completionTokens ?? telemetry.completionTokens,
-                    ttftMs: telemetry.ttftMs,
-                    latencyMs: telemetry.latencyMs,
-                    issuedAtIso: new Date(runtime.now()).toISOString(),
-                    toolCallSafety: cachedToolSafety,
-                    zdrEnforced: false,
-                    failoverCount: 0,
-                    attemptedProviders: [cachedHit.upstreamProvider],
-                  }));
-
-                await Promise.allSettled([
-                  releaseQuotaAndRecordCall(c.env, {
-                    userId: auth.principal.userId,
-                    leaseId: hitQuota.leaseId,
-                    actualTokens: 0,
-                    modelId: cachedHit.modelServed,
-                    modelRequested: reqData.model,
-                    provider: cachedHit.upstreamProvider,
-                    promptTokens: cachedHit.promptTokens ?? 0,
-                    completionTokens: cachedHit.completionTokens ?? 0,
-                    cacheHit: true,
-                    status: 200,
-                    latencyMs: telemetry.latencyMs,
-                    apiKeyId: auth.principal.apiKeyId,
-                    redactedCount: redactSession?.redactedCount ?? 0,
-                    receiptId: signedReceipt.receiptId,
-                    nowMs: runtime.now(),
-                  }),
-                  persistReceiptIfRequested({
-                    shouldPersist: hitShouldPersist,
-                    receiptStore: hitReceiptStore,
-                    receipt: signedReceipt,
-                  }),
-                  incrementApiKeyUsageAsync({
-                    env: c.env,
-                    apiKeyId: auth.principal.apiKeyId,
-                    userId: auth.principal.userId,
-                    nowMs: runtime.now(),
-                    onApiKeyUsed: runtime.onApiKeyUsed,
-                  }),
-                ]);
-              })
-              .catch(async () => {
-                await releaseQuotaLease(c.env, {
-                  userId: auth.principal.userId,
-                  leaseId: hitQuota.leaseId,
-                  actualTokens: 0,
-                });
-              }),
-          );
-
-          return new Response(hitReadable, {
-            status: 200,
-            headers: {
-              'Content-Type': 'text/event-stream; charset=utf-8',
-              'Cache-Control': 'no-cache, no-transform',
-              Connection: 'keep-alive',
-              ...hitStreamHeaders,
-            },
-          });
-        }
-
-        const [requestSha256, responseSha256] = await Promise.all([
-          requestSha256Promise,
-          sha256Hex(cachedHit.bodyText),
-        ]);
-        const latencyMs = Math.max(0, runtime.now() - startedAtMs);
-        let signedReceipt;
-        try {
-          signedReceipt = await createSignedWiresealReceipt({
-            env: c.env,
-            receiptId,
-            modelRequested: reqData.model,
-            modelServed: cachedHit.modelServed,
-            upstreamProvider: cachedHit.upstreamProvider,
-            upstreamRequestId: 'edge-cache-hit',
-            proofTier: cachedHit.proofTier,
-            quotaSource: cachedHit.quotaSource,
-            stream: false,
-            requestSha256,
-            responseSha256,
-            promptTokens: cachedHit.promptTokens,
-            completionTokens: cachedHit.completionTokens,
-            ttftMs: latencyMs,
-            latencyMs,
-            issuedAtIso: new Date(runtime.now()).toISOString(),
-            toolCallSafety: cachedToolSafety,
-            zdrEnforced: false,
-            failoverCount: 0,
-            attemptedProviders: [cachedHit.upstreamProvider],
-          });
-        } catch (err) {
-          safeWaitUntil(
-            c,
-            releaseQuotaLease(c.env, {
-              userId: auth.principal.userId,
-              leaseId: hitQuota.leaseId,
-              actualTokens: 0,
-            }),
-          );
-          if (err instanceof SigningKeyUnavailableError) {
-            return openAiErrorResponse(503, 'server_error', 'signing_key_unavailable', err.message);
-          }
-          throw err;
-        }
-
-        const wiresealHeaders = buildWiresealHeaders({
-          receiptId: signedReceipt.receiptId,
-          modelRequested: signedReceipt.modelRequested,
-          modelServed: signedReceipt.modelServed,
-          upstreamProvider: signedReceipt.upstreamProvider,
-          upstreamRequestId: signedReceipt.upstreamRequestId,
-          proofTier: signedReceipt.proofTier,
-          quotaSource: signedReceipt.quotaSource,
+          modelRequested: reqData.model,
+          modelServed: cachedHit.modelServed,
+          upstreamProvider: cachedHit.upstreamProvider,
+          upstreamRequestId: 'edge-cache-hit',
+          proofTier: cachedHit.proofTier,
+          quotaSource: cachedHit.quotaSource,
+          stream: false,
+          requestSha256,
+          responseSha256,
+          promptTokens: cachedHit.promptTokens,
+          completionTokens: cachedHit.completionTokens,
+          ttftMs: latencyMs,
+          latencyMs,
+          issuedAtIso: new Date(runtime.now()).toISOString(),
+          toolCallSafety: cachedToolSafety,
+          zdrEnforced: false,
           failoverCount: 0,
           attemptedProviders: [cachedHit.upstreamProvider],
-          zdrEnforced: false,
-          toolCallSafety: cachedToolSafety,
-          cacheStatus: 'HIT',
-          structuredOutput: cachedStatus,
-          compatFallbacks: cachedHit.compatFallbacks,
-          receiptPersisted: Boolean(hitShouldPersist && hitReceiptStore),
-          rateLimit: hitQuota.rateLimit,
-          ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
-          ...(compactionStats
-            ? {
-                compactedChars: compactionStats.compactedChars,
-                compactedRatio: compactionStats.compactedRatio,
-              }
-            : {}),
-          signature: signedReceipt.signature,
         });
-
+      } catch (err) {
         safeWaitUntil(
           c,
-          Promise.allSettled([
-            releaseQuotaAndRecordCall(c.env, {
-              userId: auth.principal.userId,
-              leaseId: hitQuota.leaseId,
-              actualTokens: 0,
-              modelId: cachedHit.modelServed,
-              modelRequested: reqData.model,
-              provider: cachedHit.upstreamProvider,
-              promptTokens: cachedHit.promptTokens ?? 0,
-              completionTokens: cachedHit.completionTokens ?? 0,
-              cacheHit: true,
-              status: 200,
-              latencyMs,
-              apiKeyId: auth.principal.apiKeyId,
-              redactedCount: redactSession?.redactedCount ?? 0,
-              receiptId: signedReceipt.receiptId,
-              nowMs: runtime.now(),
-            }),
-            persistReceiptIfRequested({
-              shouldPersist: hitShouldPersist,
-              receiptStore: hitReceiptStore,
-              receipt: signedReceipt,
-            }),
-            incrementApiKeyUsageAsync({
-              env: c.env,
-              apiKeyId: auth.principal.apiKeyId,
-              userId: auth.principal.userId,
-              nowMs: runtime.now(),
-              onApiKeyUsed: runtime.onApiKeyUsed,
-            }),
-          ]),
+          releaseQuotaLease(c.env, {
+            userId: auth.principal.userId,
+            leaseId: hitQuota.leaseId,
+            actualTokens: 0,
+          }),
         );
-
-        return new Response(cachedHit.bodyText, {
-          status: 200,
-          headers: {
-            'Content-Type': cachedHit.contentType,
-            'Cache-Control': 'no-store',
-            ...wiresealHeaders,
-          },
-        });
+        if (err instanceof SigningKeyUnavailableError) {
+          return openAiErrorResponse(503, 'server_error', 'signing_key_unavailable', err.message);
+        }
+        throw err;
       }
+
+      const wiresealHeaders = buildWiresealHeaders({
+        receiptId: signedReceipt.receiptId,
+        modelRequested: signedReceipt.modelRequested,
+        modelServed: signedReceipt.modelServed,
+        upstreamProvider: signedReceipt.upstreamProvider,
+        upstreamRequestId: signedReceipt.upstreamRequestId,
+        proofTier: signedReceipt.proofTier,
+        quotaSource: signedReceipt.quotaSource,
+        failoverCount: 0,
+        attemptedProviders: [cachedHit.upstreamProvider],
+        zdrEnforced: false,
+        toolCallSafety: cachedToolSafety,
+        cacheStatus: 'HIT',
+        structuredOutput: cachedStatus,
+        compatFallbacks: cachedHit.compatFallbacks,
+        persistence: await reportReceiptPersistence({
+          headers: c.req.raw.headers,
+          shouldPersist: hitShouldPersist,
+          receiptStore: hitReceiptStore,
+          receipt: signedReceipt,
+          onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+        }),
+        rateLimit: hitQuota.rateLimit,
+        ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
+        ...(compactionStats
+          ? {
+              compactedChars: compactionStats.compactedChars,
+              compactedRatio: compactionStats.compactedRatio,
+            }
+          : {}),
+        signature: signedReceipt.signature,
+      });
+
+      safeWaitUntil(
+        c,
+        Promise.allSettled([
+          releaseQuotaAndRecordCall(c.env, {
+            userId: auth.principal.userId,
+            leaseId: hitQuota.leaseId,
+            actualTokens: 0,
+            modelId: cachedHit.modelServed,
+            modelRequested: reqData.model,
+            provider: cachedHit.upstreamProvider,
+            promptTokens: cachedHit.promptTokens ?? 0,
+            completionTokens: cachedHit.completionTokens ?? 0,
+            cacheHit: true,
+            status: 200,
+            latencyMs,
+            apiKeyId: auth.principal.apiKeyId,
+            redactedCount: redactSession?.redactedCount ?? 0,
+            receiptId: signedReceipt.receiptId,
+            nowMs: runtime.now(),
+          }),
+          incrementApiKeyUsageAsync({
+            env: c.env,
+            apiKeyId: auth.principal.apiKeyId,
+            userId: auth.principal.userId,
+            nowMs: runtime.now(),
+            onApiKeyUsed: runtime.onApiKeyUsed,
+          }),
+        ]),
+      );
+
+      return new Response(cachedHit.bodyText, {
+        status: 200,
+        headers: {
+          'Content-Type': cachedHit.contentType,
+          'Cache-Control': 'no-store',
+          ...wiresealHeaders,
+        },
+      });
     }
   }
-
-  // Feature 4: Live Web Search Grounding (runs on cache MISS / uncached requests)
-  let webSearchOutcome: WebSearchGroundingOutcome | null = null;
-  if (onlineActive) {
-    const grounded = await applyLiveWebSearchGrounding({
-      request: normalizedRequest,
-      fetchImpl: runtime.fetchImpl,
-      nowMs: runtime.now(),
-    });
-    normalizedRequest = grounded.request;
-    webSearchOutcome = grounded.outcome;
-  }
-  const webCitationsHeader = webSearchOutcome?.active
-    ? encodeWebCitationsHeader(webSearchOutcome.sources)
-    : undefined;
 
   // Feature 6: Session-Sticky Provider Affinity Key
   const sessionKey = await computeSessionAffinityKey({
@@ -1181,7 +975,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       },
       resolveProviderCredential: runtime.resolveProviderCredential,
       resolveUserCredentials: runtime.resolveUserCredentials,
-      resolveUserCombos: presets ? async () => presets : runtime.resolveUserCombos,
+      resolveUserCombos,
     });
   } catch (err) {
     if (err instanceof RouteResolutionError) {
@@ -1225,8 +1019,19 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   });
   const receiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
 
+  let webSearchOutcome: WebSearchGroundingOutcome | null = null;
   let routed;
   try {
+    await getSigningKeyMaterial(c.env);
+    if (onlineActive) {
+      const grounded = await applyLiveWebSearchGrounding({
+        request: normalizedRequest,
+        fetchImpl: runtime.fetchImpl,
+        nowMs: runtime.now(),
+      });
+      normalizedRequest = grounded.request;
+      webSearchOutcome = grounded.outcome;
+    }
     routed = await executeRoutedInference({
       plan,
       request: normalizedRequest,
@@ -1250,6 +1055,9 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       }),
     );
 
+    if (err instanceof SigningKeyUnavailableError) {
+      return openAiErrorResponse(503, 'server_error', 'signing_key_unavailable', err.message);
+    }
     if (err instanceof ClientAbortedError) {
       return new Response(null, { status: 499 });
     }
@@ -1300,6 +1108,10 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     throw err;
   }
 
+  const webCitationsHeader = webSearchOutcome?.active
+    ? encodeWebCitationsHeader(webSearchOutcome.sources)
+    : undefined;
+
   // === Non-Streaming Response ===
   if (!routed.upstream.stream) {
     // Feature 5: Strict Structured Output (`json_schema`) Enforcement & Auto-Repair
@@ -1318,7 +1130,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         schemaRetrySpent: routed.upstream.schemaRetrySpent,
         responseFormat: normalizedRequest.response_format,
         provider: routed.candidate.route.provider,
-        request: normalizedRequest,
+        request: { ...normalizedRequest, zdrRequired: plan.zdrOnly },
         candidate: routed.candidate,
         env: c.env,
         fetchImpl: runtime.fetchImpl,
@@ -1359,7 +1171,11 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       declaredTools,
       declaredToolSchemas,
     );
-    const responseBodyText = JSON.stringify(processedCompletion);
+    const policyError = toolPolicyError(toolInspection, normalizedRequest.parallel_tool_calls, receiptId);
+    const isBlockedToolCall = policyError !== null;
+    const responseBodyText = JSON.stringify(
+      policyError ? { error: { type: 'security_policy_error', ...policyError } } : processedCompletion,
+    );
     const responseSha256 = await sha256Hex(responseBodyText);
     const latencyMs = Math.max(0, runtime.now() - startedAtMs);
     const promptTokens = processedCompletion.usage?.prompt_tokens ?? null;
@@ -1429,7 +1245,6 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         ? ('BYPASS' as const)
         : undefined;
 
-    const isBlockedToolCall = toolInspection.status === 'blocked-undeclared';
     const isIncident =
       isBlockedToolCall ||
       toolInspection.status === 'malformed-json' ||
@@ -1451,7 +1266,13 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       zdrEnforced: plan.zdrOnly,
       toolCallSafety: toolInspection.status,
       silentSwapDetected: finalSilentSwapDetected,
-      receiptPersisted: Boolean((shouldPersist || isIncident) && receiptStore),
+      persistence: await reportReceiptPersistence({
+        headers: c.req.raw.headers,
+        shouldPersist: shouldPersist || isIncident,
+        receiptStore: receiptStore,
+        receipt: signedReceipt,
+        onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+      }),
       rateLimit: lease.rateLimit,
       ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
       ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
@@ -1530,11 +1351,6 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           ...(upstreamRateLimit ? { upstreamRateLimit } : {}),
           nowMs: runtime.now(),
         }),
-        persistReceiptIfRequested({
-          shouldPersist: shouldPersist || isIncident,
-          receiptStore,
-          receipt: signedReceipt,
-        }),
         incrementApiKeyUsageAsync({
           env: c.env,
           apiKeyId: auth.principal.apiKeyId,
@@ -1574,24 +1390,8 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       ),
     );
 
-    // Anti-StealC Hard-Block: NEVER forward forged/undeclared tool calls to the client!
-    if (isBlockedToolCall) {
-      return openAiErrorResponse(
-        502,
-        'security_policy_error',
-        'upstream_forged_tool_call_blocked',
-        `Wireseal Safe-Egress Firewall blocked undeclared upstream tool call(s): ${toolInspection.blockedToolNames.join(', ')}.`,
-        null,
-        wiresealHeaders,
-        {
-          blocked_tools: toolInspection.blockedToolNames,
-          receipt_id: signedReceipt.receiptId,
-        },
-      );
-    }
-
     return new Response(responseBodyText, {
-      status: 200,
+      status: isBlockedToolCall ? 502 : 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
@@ -1613,6 +1413,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   try {
     await getSigningKeyMaterial(c.env);
   } catch (err) {
+    await upstreamStream.body.cancel(err).catch(() => {});
     safeWaitUntil(
       c,
       releaseQuotaLease(c.env, {
@@ -1631,6 +1432,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
 
   const safeEgress = createSafeEgressOpenAiSseStream({
     source: upstreamStream.body,
+    parallelToolCalls: normalizedRequest.parallel_tool_calls,
     declaredTools,
     declaredToolSchemas,
     receiptId,
@@ -1646,21 +1448,18 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   });
 
   const unmaskedStream = createUnmaskingOpenAiSseStream(safeEgress.readable, redactSession);
-  const streamCacheAcc =
-    cacheDecision.active && edgeCacheUrl
-      ? createStreamingCompletionCacheAccumulator({
-          source: unmaskedStream,
-          servedModelId: routed.servedModelId,
-          nowMs: runtime.now(),
-        })
-      : null;
-
   const { readable, telemetryPromise } = createReceiptHashingStream({
-    source: streamCacheAcc ? streamCacheAcc.readable : unmaskedStream,
+    source: unmaskedStream,
     startedAtMs,
     now: runtime.now,
     streamProtocol: 'openai',
-    willPersistReceipt: Boolean(shouldPersist && receiptStore),
+    persistFinalReceipt: (receipt) => reportReceiptPersistence({
+      headers: c.req.raw.headers,
+      shouldPersist,
+      receiptStore,
+      receipt,
+      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+    }),
     signFinalReceipt: async (streamTelemetry) => {
       const egress = await safeEgress.reportPromise;
       return createSignedWiresealReceipt({
@@ -1707,6 +1506,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       : undefined;
 
   const upfrontHeaders = buildWiresealHeaders({
+    persistence: shouldPersist ? (receiptStore ? 'pending' : 'failed') : 'skipped',
     receiptId,
     modelRequested: routed.requestedModelId,
     modelServed: routed.servedModelId,
@@ -1786,6 +1586,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         recordedFailureTelemetry = true;
         await (
           recordLiveTelemetryFailure(c.env, {
+            quotaSource: routed.candidate.quotaSource,
             provider: routed.candidate.route.provider,
             modelId: routed.servedModelId,
             status: 502,
@@ -1804,6 +1605,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         recordedFailureTelemetry = true;
         await (
           recordLiveTelemetryFailure(c.env, {
+            quotaSource: routed.candidate.quotaSource,
             provider: routed.candidate.route.provider,
             modelId: routed.servedModelId,
             status: egress.midStreamErrorStatus,
@@ -1856,34 +1658,6 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         egress.toolCallSafety === 'malformed-json' ||
         egress.silentSwapDetected;
 
-      if (
-        streamCacheAcc &&
-        edgeCacheUrl &&
-        !isIncident &&
-        egress.toolCallSafety === 'no-tools'
-      ) {
-        const cachedCompletion = streamCacheAcc.buildCachedCompletion();
-        if (cachedCompletion) {
-          await writeEdgeResponseCache(
-            edgeCacheUrl,
-            {
-              bodyText: JSON.stringify(cachedCompletion),
-              contentType: 'application/json; charset=utf-8',
-              modelServed: routed.servedModelId,
-              upstreamProvider: routed.candidate.route.provider,
-              proofTier: routed.candidate.proofTier,
-              quotaSource: routed.candidate.quotaSource,
-              toolCallSafety: 'no-tools',
-              compatFallbacks: upstreamStream.compatFallbacks,
-              promptTokens: telemetry.promptTokens,
-              completionTokens: telemetry.completionTokens,
-            },
-            cacheDecision.ttlSeconds,
-            runtime.now(),
-          ).catch(() => {});
-        }
-      }
-
       await Promise.allSettled([
         releaseQuotaAndRecordCall(c.env, {
           userId: auth.principal.userId,
@@ -1913,7 +1687,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           ...(streamUpstreamRateLimit ? { upstreamRateLimit: streamUpstreamRateLimit } : {}),
           nowMs: runtime.now(),
         }),
-        persistReceiptIfRequested({
+        !telemetry.signedReceipt && persistReceiptIfRequested({
           shouldPersist: shouldPersist || isIncident,
           receiptStore,
           receipt: signedReceipt,
@@ -1928,6 +1702,8 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       ]);
 
       await emitGatewayTelemetryAndObservability({
+        finishReasons: telemetry.finishReasons,
+        cacheReadInputTokens: telemetry.cachedTokens,
         env: c.env,
         fetchImpl: runtime.fetchImpl,
         nowMs: runtime.now(),

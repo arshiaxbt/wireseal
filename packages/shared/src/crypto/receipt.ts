@@ -222,3 +222,50 @@ export async function verifyReceipt(
     return false;
   }
 }
+
+function parseAdditionalPublicJwks(raw: string | undefined): Ed25519PublicJwk[] {
+  if (!raw?.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const result: Ed25519PublicJwk[] = [];
+    for (const item of parsed) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        (item as Record<string, unknown>).kty === 'OKP' &&
+        (item as Record<string, unknown>).crv === 'Ed25519' &&
+        typeof (item as Record<string, unknown>).x === 'string' &&
+        typeof (item as Record<string, unknown>).kid === 'string'
+      ) {
+        const rec = item as Record<string, string>;
+        if (!rec.kid?.trim() || !/^[A-Za-z0-9_-]{43}$/.test(rec.x!)) continue;
+        result.push({
+          kty: 'OKP',
+          crv: 'Ed25519',
+          x: rec.x!,
+          kid: rec.kid!,
+          use: 'sig',
+          alg: 'EdDSA',
+        });
+      }
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+export function buildVerificationKeyring(
+  active: Ed25519PublicJwk, ...retained: Array<string | undefined>
+): WiresealJwks {
+  const additional = retained.flatMap(parseAdditionalPublicJwks);
+  const deduped = new Map<string, Ed25519PublicJwk>();
+  deduped.set(active.kid, active);
+  for (const key of additional) {
+    if (!deduped.has(key.kid)) {
+      deduped.set(key.kid, key);
+    }
+  }
+  return buildJwks(Array.from(deduped.values()));
+}

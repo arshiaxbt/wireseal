@@ -1460,3 +1460,22 @@ describe('createReceiptStore factory and Drizzle Neon Postgres schema', () => {
     }
   });
 });
+
+it('publishes parallel R2 single and batch appends atomically across independent stores', async () => {
+  const bucket = createInMemoryR2();
+  const a = new R2ReceiptStore(bucket);
+  const b = new R2ReceiptStore(bucket);
+  const entry = (receiptId: string) => ({ receiptId, payloadJson: '{}', leafHashHex: 'a'.repeat(64) });
+  const [one, ...rest] = await Promise.all([
+    a.appendLogEntry(entry('first')),
+    b.appendLogEntriesBatch([entry('second'), entry('third')]),
+    b.appendLogEntry(entry('fourth')),
+  ]);
+  const committed = [one, ...rest.flat()].sort((x, y) => x.merkleIndex - y.merkleIndex);
+  expect(committed.map((item) => item.merkleIndex)).toEqual([0, 1, 2, 3]);
+  expect(await a.getTreeSize()).toBe(4);
+  expect(await b.getLogEntriesRange(0, 10)).toEqual(committed);
+  const duplicate = await Promise.allSettled([a.appendLogEntry(entry('fifth')), b.appendLogEntry(entry('fifth'))]);
+  expect(duplicate.filter((res) => res.status === 'fulfilled')).toHaveLength(1);
+  expect(await a.getTreeSize()).toBe(5);
+});

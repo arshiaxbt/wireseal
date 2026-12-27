@@ -54,6 +54,8 @@ export interface VerifierEnv {
 
   readonly WIRESEAL_ED25519_PRIVATE_KEY?: string;
   readonly WIRESEAL_ED25519_KEY_ID?: string;
+  readonly WIRESEAL_ED25519_PREVIOUS_PUBLIC_KEYS_JSON?: string;
+  readonly WIRESEAL_ED25519_ADDITIONAL_PUBLIC_JWKS?: string;
   readonly INTERNAL_VERIFIER_SECRET?: string;
   readonly SENTRY_DSN?: string;
   readonly VERIFIER_HEARTBEAT_URL?: string;
@@ -330,6 +332,17 @@ export const LiveProofRequestSchema = z
 export type LiveProofRequest = z.infer<typeof LiveProofRequestSchema>;
 
 export interface LiveProofTelemetry {
+  readonly trustScore: import('@wireseal/shared').TrustScoreBreakdown;
+  readonly measurements: {
+    readonly checkedAt: string;
+    readonly historySamples: number;
+    readonly passRate7d: number | null;
+    readonly needleRecallScore: number | null;
+    readonly toolCallF1: number | null;
+    readonly merkleLogConsistent: boolean | null;
+    readonly toolChallengeMatched: boolean | null;
+    readonly nonceMatched: boolean | null;
+  };
   readonly modelRequested: string;
   readonly modelServed: string;
   readonly upstreamProvider: UpstreamProviderId;

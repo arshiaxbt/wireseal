@@ -513,9 +513,9 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'audio-tts',
     tabGroup: 'audio',
     endpoint: '/v1/audio/speech',
-    bestFor: 'LPU Expressive ZDR TTS',
+    bestFor: 'LPU Expressive TTS',
     powerScore: 88,
-    specLabel: 'TTS · Groq ZDR',
+    specLabel: 'TTS · Groq',
     speedLabel: '~120ms',
     accessMode: 'free-byok',
     resetSchedule: 'Rolling 24h',
@@ -524,19 +524,19 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     popularityRank: 13,
     isSubagent: true,
     defaultVoice: 'tara',
-    privacyPolicy: 'zdr',
+    privacyPolicy: 'upstream-logs-no-train',
     routes: [
       {
         provider: 'groq',
         upstreamModelId: 'canopylabs/orpheus-v1-english',
         zeroKyc: false,
         requiresUserCredential: true,
-        privacyPolicy: 'zdr',
+        privacyPolicy: 'upstream-logs-no-train',
         priority: 1,
       },
     ],
     description:
-      'Apache-2.0 expressive English TTS accelerated on Groq LPU free tier (10 RPM / 100 RPD ZDR, zero card).',
+      'Apache-2.0 expressive English TTS accelerated on Groq LPU free tier (10 RPM / 100 RPD, zero card).',
   },
   {
     id: 'google/gemini-transcribe-1',
@@ -675,9 +675,9 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'audio-stt',
     tabGroup: 'audio',
     endpoint: '/v1/audio/transcriptions',
-    bestFor: '3-Pool ZDR Fast STT',
+    bestFor: '3-Pool Fast STT',
     powerScore: 90,
-    specLabel: 'STT · 3-Pool ZDR',
+    specLabel: 'STT · 3-Pool',
     speedLabel: '0.05x RT',
     accessMode: 'free-byok',
     resetSchedule: 'Rolling 24h',
@@ -692,7 +692,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
         upstreamModelId: 'whisper-large-v3-turbo',
         zeroKyc: false,
         requiresUserCredential: true,
-        privacyPolicy: 'zdr',
+        privacyPolicy: 'upstream-logs-no-train',
         priority: 1,
       },
       {
@@ -713,7 +713,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'MIT-licensed ultra-fast speech transcription with automatic 3-pool ZDR failover across Groq (2h/day free), Cloudflare Workers AI (~214 min/day free), and Vaaya (30 min/day ZDR).',
+      'MIT-licensed ultra-fast speech transcription with automatic 3-pool failover across Groq (2h/day free), Cloudflare Workers AI (~214 min/day free), and Vaaya (30 min/day ZDR).',
   },
 
   // =========================================================================
@@ -871,7 +871,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     endpoint: '/v1/embeddings',
     bestFor: '2-Pool 32K Doc Vec',
     powerScore: 95,
-    specLabel: 'Embed · 32K ZDR',
+    specLabel: 'Embed · 32K',
     speedLabel: '~110ms',
     accessMode: 'openrouter-free',
     resetSchedule: '00:00 UTC',
@@ -879,14 +879,14 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     releasedAt: '2026-10-21',
     popularityRank: 23,
     isFlagship: true,
-    privacyPolicy: 'zdr',
+    privacyPolicy: 'upstream-trains',
     routes: [
       {
         provider: 'openrouter',
         upstreamModelId: 'nvidia/nemotron-3.5-embed-8b:free',
         zeroKyc: true,
         requiresUserCredential: true,
-        privacyPolicy: 'zdr',
+        privacyPolicy: 'upstream-trains',
         priority: 1,
       },
       {
@@ -900,7 +900,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      '32K-context multimodal document embedding model with 2-pool automatic failover across 1-Click OpenRouter :free (ZDR) and NVIDIA NIM.',
+      '32K-context multimodal document embedding model with 2-pool automatic failover across 1-Click OpenRouter :free and NVIDIA NIM.',
   },
   {
     id: 'cohere/rerank-v5.0-pro',
@@ -1318,9 +1318,9 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'decision',
     tabGroup: 'decision',
     endpoint: '/v1/decisions',
-    bestFor: '27B ZDR · 2-Pool Judge',
+    bestFor: '27B · 2-Pool Judge',
     powerScore: 95,
-    specLabel: '262K · T+I · ZDR',
+    specLabel: '262K · T+I',
     speedLabel: '~90ms',
     accessMode: 'openrouter-free',
     resetSchedule: '00:00 UTC',
@@ -1328,14 +1328,14 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     releasedAt: '2026-11-12',
     popularityRank: 36,
     isFlagship: true,
-    privacyPolicy: 'zdr',
+    privacyPolicy: 'upstream-trains',
     routes: [
       {
         provider: 'openrouter',
         upstreamModelId: 'perplexity/pplx-decider-v1.3:free',
         zeroKyc: true,
         requiresUserCredential: true,
-        privacyPolicy: 'zdr',
+        privacyPolicy: 'upstream-trains',
         priority: 1,
       },
       {
@@ -1349,7 +1349,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Open-weight Apache-2.0 27B multimodal decision model (Decision Index 70, 262K ctx) supporting noul, choice, score & locate spans with automatic 2-pool failover across OpenRouter ZDR and NVIDIA NIM.',
+      'Open-weight Apache-2.0 27B multimodal decision model (Decision Index 70, 262K ctx) supporting noul, choice, score & locate spans with automatic 2-pool failover across OpenRouter and NVIDIA NIM.',
   },
   {
     id: 'cloudflare/clef-2',
@@ -1430,14 +1430,14 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     releasedAt: '2026-12-08',
     popularityRank: 39,
     isFlagship: true,
-    privacyPolicy: 'zdr',
+    privacyPolicy: 'upstream-trains',
     routes: [
       {
         provider: 'openrouter',
         upstreamModelId: 'langchain/raven-1:free',
         zeroKyc: true,
         requiresUserCredential: true,
-        privacyPolicy: 'zdr',
+        privacyPolicy: 'upstream-trains',
         priority: 1,
       },
     ],
@@ -1462,14 +1462,14 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     popularityRank: 40,
     isFlagship: true,
     isSubagent: true,
-    privacyPolicy: 'zdr',
+    privacyPolicy: 'upstream-trains',
     routes: [
       {
         provider: 'openrouter',
         upstreamModelId: 'nvidia/nemotron-3.5-decision-8b:free',
         zeroKyc: true,
         requiresUserCredential: true,
-        privacyPolicy: 'zdr',
+        privacyPolicy: 'upstream-trains',
         priority: 1,
       },
       {
@@ -1524,9 +1524,9 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'decision',
     tabGroup: 'decision',
     endpoint: '/v1/decisions',
-    bestFor: '4B Fast Multimodal ZDR',
+    bestFor: '4B Fast Multimodal',
     powerScore: 89,
-    specLabel: '262K · 4B · ZDR',
+    specLabel: '262K · 4B',
     speedLabel: '~45ms',
     accessMode: 'openrouter-free',
     resetSchedule: '00:00 UTC',
@@ -1534,19 +1534,19 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     releasedAt: '2026-11-12',
     popularityRank: 42,
     isSubagent: true,
-    privacyPolicy: 'zdr',
+    privacyPolicy: 'upstream-trains',
     routes: [
       {
         provider: 'openrouter',
         upstreamModelId: 'perplexity/pplx-decider-flash-v1.3:free',
         zeroKyc: true,
         requiresUserCredential: true,
-        privacyPolicy: 'zdr',
+        privacyPolicy: 'upstream-trains',
         priority: 1,
       },
     ],
     description:
-      'Ultra-fast 4B multimodal sibling of Perplexity Decider V1.3 (Decision Index 64, 262K ctx, ZDR) supporting text + image decisions and span extraction via 1-Click OpenRouter :free.',
+      'Ultra-fast 4B multimodal sibling of Perplexity Decider V1.3 (Decision Index 64, 262K ctx) supporting text + image decisions and span extraction via 1-Click OpenRouter :free.',
   },
   {
     id: 'cloudflare/clef',
@@ -1687,14 +1687,14 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     releasedAt: '2026-11-26',
     popularityRank: 47,
     isSubagent: true,
-    privacyPolicy: 'zdr',
+    privacyPolicy: 'upstream-trains',
     routes: [
       {
         provider: 'openrouter',
         upstreamModelId: 'antdigital/lingdt-decision-fast-1.0:free',
         zeroKyc: true,
         requiresUserCredential: true,
-        privacyPolicy: 'zdr',
+        privacyPolicy: 'upstream-trains',
         priority: 1,
       },
     ],
@@ -1718,14 +1718,14 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     releasedAt: '2026-09-25',
     popularityRank: 48,
     isSubagent: true,
-    privacyPolicy: 'zdr',
+    privacyPolicy: 'upstream-trains',
     routes: [
       {
         provider: 'openrouter',
         upstreamModelId: 'respan/span-01-lite:free',
         zeroKyc: true,
         requiresUserCredential: true,
-        privacyPolicy: 'zdr',
+        privacyPolicy: 'upstream-trains',
         priority: 1,
       },
     ],

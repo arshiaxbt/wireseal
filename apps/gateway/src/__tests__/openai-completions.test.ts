@@ -208,11 +208,11 @@ describe('OpenAI /v1/chat/completions, /v1/models, /api/models, OpenRouter Sync 
     expect(intellect4?.x_verification.trust_score).toBe(trustScore.total);
     expect(intellect4?.x_verification.status).toBe('verified');
     expect(intellect4?.x_privacy).toEqual({
-      policy: 'zdr-capable',
+      policy: 'upstream-trains',
       zdr: false,
-      zdr_capable: true,
+      zdr_capable: false,
       all_routes_zdr: false,
-      requires_zdr_modifier: true,
+      requires_zdr_modifier: false,
       compliance_gate: null,
     });
 

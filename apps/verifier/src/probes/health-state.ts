@@ -102,6 +102,7 @@ export interface RouteProbeOutcome {
 }
 
 export interface PassiveRouteObservation {
+  readonly quotaSource?: string;
   readonly modelId: string;
   readonly provider: UpstreamProviderId;
   readonly routeKey: string;
@@ -334,6 +335,7 @@ export function parsePassiveTelemetryObservations(
         ? { consecutive404Failures: explicitConsecutive404 }
         : {}),
       hasExplicitConsecutive,
+      ...(typeof b.quotaSource === 'string' ? { quotaSource: b.quotaSource } : {}),
       lastObservedAt,
       ...(lastErrorCode ? { lastErrorCode } : {}),
       ...(lastErrorMessage ? { lastErrorMessage } : {}),
@@ -484,7 +486,10 @@ export function reconcileModelHealthSnapshot(
       }
     }
 
-    const isSharedZeroSignup = ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(obs.provider);
+    const personal = obs.quotaSource && obs.quotaSource !== 'zero-signup-cloud';
+    if (personal && obs.consecutiveFailures > 0 &&
+        /^(upstream_(402|429|rate_limited|balance_exhausted)|quota_exhausted)/.test(obs.lastErrorCode ?? '')) continue;
+    const isSharedZeroSignup = !personal && ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(obs.provider);
     const obsAgeMs =
       Number.isFinite(nowMs) && Number.isFinite(obsMs) ? Math.max(0, nowMs - obsMs) : 0;
 

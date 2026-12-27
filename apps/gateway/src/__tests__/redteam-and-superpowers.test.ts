@@ -1675,7 +1675,7 @@ describe('Red-Team Security Hardening (F-01..F-16) & Late-2026 Gateway Superpowe
       },
     });
 
-    // 1. Streaming `:cache` MISS -> populates cache + truthful RateLimit-* (Limit=3, Remaining=2, Reset=50)
+    // 1. Streaming `:cache` bypass + truthful RateLimit-* (Limit=3, Remaining=2, Reset=50)
     const { executionCtx: ctx1, flushWaitUntil: flush1 } = createMockExecutionContext();
     const sMiss = await app.fetch(
       new Request('http://api.wireseal.dev/v1/chat/completions', {
@@ -1695,7 +1695,7 @@ describe('Red-Team Security Hardening (F-01..F-16) & Late-2026 Gateway Superpowe
       ctx1,
     );
     expect(sMiss.status).toBe(200);
-    expect(sMiss.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('MISS');
+    expect(sMiss.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('BYPASS');
     expect(sMiss.headers.get('RateLimit-Limit')).toBe('3');
     expect(sMiss.headers.get('RateLimit-Remaining')).toBe('2');
     expect(sMiss.headers.get('RateLimit-Reset')).toBe('50');
@@ -1703,7 +1703,7 @@ describe('Red-Team Security Hardening (F-01..F-16) & Late-2026 Gateway Superpowe
     await flush1();
     expect(upstreamCount).toBe(1);
 
-    // 2. Repeat streaming `:cache` -> instant HIT with fresh Ed25519 `: wireseal-receipt` trailer & Remaining=1!
+    // 2. Repeat streaming `:cache` -> fresh response with fresh Ed25519 `: wireseal-receipt` trailer & Remaining=1!
     const { executionCtx: ctx2, flushWaitUntil: flush2 } = createMockExecutionContext();
     const sHit = await app.fetch(
       new Request('http://api.wireseal.dev/v1/chat/completions', {
@@ -1724,13 +1724,13 @@ describe('Red-Team Security Hardening (F-01..F-16) & Late-2026 Gateway Superpowe
       ctx2,
     );
     expect(sHit.status).toBe(200);
-    expect(sHit.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('HIT');
+    expect(sHit.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('BYPASS');
     expect(sHit.headers.get('RateLimit-Limit')).toBe('3');
     expect(sHit.headers.get('RateLimit-Remaining')).toBe('1');
     expect(sHit.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeNull();
     const hitSseBody = await sHit.text();
     await flush2();
-    expect(upstreamCount).toBe(1); // Zero upstream calls on streaming cache HIT!
+    expect(upstreamCount).toBe(2);
     expect(hitSseBody).toContain('Cached stream answer!');
     const trailerMatch = /: wireseal-receipt (\{[^\r\n]+\})/.exec(hitSseBody);
     expect(trailerMatch).not.toBeNull();
@@ -1839,7 +1839,7 @@ describe('Red-Team Security Hardening (F-01..F-16) & Late-2026 Gateway Superpowe
       },
       env,
     );
-    expect(tcStream2.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('MISS');
+    expect(tcStream2.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('BYPASS');
     await tcStream2.text();
 
     streamMode = 'oversize';
@@ -1878,7 +1878,7 @@ describe('Red-Team Security Hardening (F-01..F-16) & Late-2026 Gateway Superpowe
       },
       env,
     );
-    expect(bigStream2.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('MISS');
+    expect(bigStream2.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('BYPASS');
     await bigStream2.text();
 
     // NVIDIA NIM `/v1/ocr` normalizes `text_detections` into `{ model, text, raw }`

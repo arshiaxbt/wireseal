@@ -71,7 +71,7 @@ import {
   readActiveProviderOutages,
   readModelHealthSnapshot,
 } from '../lib/catalog-sync.js';
-import { loadUserRoutingPresets } from '../lib/combos.js';
+import { loadUserRoutingPresets, resolvePresetPreflight } from '../lib/combos.js';
 import {
   acquireQuotaLease,
   DEFAULT_LEASE_TTL_MS,
@@ -94,7 +94,7 @@ import {
   planRouteExecution,
   RouteResolutionError,
 } from '../lib/router.js';
-import { getGatewayJwks, SigningKeyUnavailableError } from '../lib/signing.js';
+import { getGatewayJwks, getSigningKeyMaterial, SigningKeyUnavailableError } from '../lib/signing.js';
 import { inspectOpenAiCompletionToolCalls } from '../lib/tool-safety.js';
 import {
   SecurityPolicyError,
@@ -2129,7 +2129,21 @@ async function handleDelegateSubtaskTool(
     online: parsedSlug.modifiers.online || Boolean(parsedInline?.modifiers.online) || args.online,
     cache: parsedSlug.modifiers.cache || Boolean(parsedInline?.modifiers.cache) || args.cache,
   };
-  const effectiveZdrOnly = authCheck.principal.zdrOnly || effectiveModifiers.zdr;
+  const preflight = await resolvePresetPreflight({
+    baseModelId: parsedSlug.baseModelId,
+    comboSlug: parsedInline ? null : parsedSlug.comboSlug,
+    isPlayground: authCheck.principal.isPlayground,
+    zdrRequired: authCheck.principal.zdrOnly || effectiveModifiers.zdr,
+    userId: authCheck.principal.userId,
+    env: c.env,
+    nowMs: runtime.now(),
+    onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+    runtimeResolver: runtime.resolveUserCombos,
+  });
+  if (preflight.error !== undefined) {
+    return mcpToolErrorResult(id, preflight.error, { code: 'combo_not_found', status: 404 });
+  }
+  const { effectiveZdrOnly, resolveUserCombos, revision } = preflight;
   const onlineActive = isOnlineEnabled({
     headers: c.req.raw.headers,
     modifiers: effectiveModifiers,
@@ -2156,16 +2170,6 @@ async function handleDelegateSubtaskTool(
     ...(args.max_tokens !== undefined ? { max_tokens: args.max_tokens } : {}),
   };
 
-  if (
-    isCompactEnabled({
-      headers: c.req.raw.headers,
-      modifiers: effectiveModifiers,
-      principal: authCheck.principal,
-    })
-  ) {
-    normalizedRequest = compactNormalizedChatRequest(normalizedRequest).request;
-  }
-
   let redactSession: RedactionSession | null = null;
   if (
     isRedactEnabled({
@@ -2180,15 +2184,14 @@ async function handleDelegateSubtaskTool(
     redactSession = redacted.session;
   }
 
-  let webSearchOutcome: WebSearchGroundingOutcome | null = null;
-  if (onlineActive) {
-    const grounded = await applyLiveWebSearchGrounding({
-      request: normalizedRequest,
-      fetchImpl: runtime.fetchImpl,
-      nowMs: runtime.now(),
-    });
-    normalizedRequest = grounded.request;
-    webSearchOutcome = grounded.outcome;
+  if (
+    isCompactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: effectiveModifiers,
+      principal: authCheck.principal,
+    })
+  ) {
+    normalizedRequest = compactNormalizedChatRequest(normalizedRequest).request;
   }
 
   const effectivePrincipal: AuthenticatedPrincipal = {
@@ -2246,7 +2249,7 @@ async function handleDelegateSubtaskTool(
       ...(effectivePrincipal.statelessProviderKey
         ? { statelessProviderKey: effectivePrincipal.statelessProviderKey }
         : {}),
-      normalizedBody: normalizedRequest,
+      normalizedBody: { ...normalizedRequest, ...(revision ? { combo: revision } : {}) },
     });
     const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
     const cachedHit =
@@ -2449,7 +2452,7 @@ async function handleDelegateSubtaskTool(
       },
       resolveProviderCredential: runtime.resolveProviderCredential,
       resolveUserCredentials: runtime.resolveUserCredentials,
-      resolveUserCombos: runtime.resolveUserCombos,
+      resolveUserCombos,
     });
   } catch (err) {
     if (err instanceof RouteResolutionError) {
@@ -2467,8 +2470,19 @@ async function handleDelegateSubtaskTool(
   const receiptId = generateReceiptId();
   const receiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
 
+  let webSearchOutcome: WebSearchGroundingOutcome | null = null;
   let routed;
   try {
+    await getSigningKeyMaterial(c.env);
+    if (onlineActive) {
+      const grounded = await applyLiveWebSearchGrounding({
+        request: normalizedRequest,
+        fetchImpl: runtime.fetchImpl,
+        nowMs: runtime.now(),
+      });
+      normalizedRequest = grounded.request;
+      webSearchOutcome = grounded.outcome;
+    }
     routed = await executeRoutedInference({
       plan,
       request: normalizedRequest,
@@ -2477,6 +2491,7 @@ async function handleDelegateSubtaskTool(
       nowMs: runtime.now(),
       now: runtime.now,
       userId: effectivePrincipal.userId,
+      signal: c.req.raw.signal,
       sleepImpl: runtime.sleepImpl,
       onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
     });
@@ -2490,6 +2505,9 @@ async function handleDelegateSubtaskTool(
       }),
     );
 
+    if (err instanceof SigningKeyUnavailableError) {
+      return mcpToolErrorResult(id, err.message, { code: 'signing_key_unavailable' });
+    }
     if (err instanceof SecurityPolicyError) {
       return mcpToolErrorResult(id, err.message, { code: err.code });
     }
@@ -2512,6 +2530,7 @@ async function handleDelegateSubtaskTool(
   }
 
   if (routed.upstream.stream) {
+    await routed.upstream.body.cancel().catch(() => {});
     safeWaitUntil(
       c,
       releaseQuotaLease(c.env, {

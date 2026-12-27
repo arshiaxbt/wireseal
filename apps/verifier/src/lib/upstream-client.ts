@@ -83,37 +83,14 @@ export class UpstreamHttpStatusError extends Error {
 const AIHORDE_CLIENT_AGENT = 'wireseal:1.0:https://wireseal.dev';
 const AIHORDE_MIN_MAX_TOKENS = 16;
 
-/**
- * Maps any active V4.1 upstream provider (plus optional caller credential hint) to its
- * signed receipt `QuotaSource`:
- * - 6 OAuth-enabled providers map to their dedicated OAuth sources (`oauth-openrouter`,
- *   `oauth-bazaarlink`, `oauth-orcarouter`, `oauth-kilo`, `oauth-cloudflare`, `oauth-kado`).
- * - Zero-signup remote cloud pools (`aihorde` anonymous `0000000000`, `blockrun` `keyless`)
- *   map to `'zero-signup-cloud'` (falling back to `'byok'` when a personal key is supplied).
- * - Remaining recurring Free BYOK providers map to `'byok'`.
- * - Historical `'oauth-pollinations'` & `'sandbox'` remain valid in `QuotaSourceSchema`
- *   strictly for verifying historical compacted C2SP Merkle receipts and are never issued
- *   for new probes.
- */
+// A raw key provides no evidence of an OAuth grant. OAuth provenance is supplied explicitly.
 export function resolveQuotaSourceForProvider(
   provider: UpstreamProviderId,
   apiKey?: string,
 ): QuotaSource {
   switch (provider) {
-    case 'openrouter':
-      return 'oauth-openrouter';
-    case 'bazaarlink':
-      return 'oauth-bazaarlink';
-    case 'orcarouter':
-      return 'oauth-orcarouter';
-    case 'kilo-gateway': {
-      const trimmed = apiKey?.trim().toLowerCase();
-      return trimmed === 'keyless' ? 'zero-signup-cloud' : 'oauth-kilo';
-    }
-    case 'cloudflare-workers-ai':
-      return 'oauth-cloudflare';
-    case 'kado':
-      return 'oauth-kado';
+    case 'kilo-gateway':
+      return apiKey?.trim().toLowerCase() === 'keyless' ? 'zero-signup-cloud' : 'byok';
     case 'aihorde': {
       const trimmed = apiKey?.trim();
       return !trimmed || trimmed === '0000000000' ? 'zero-signup-cloud' : 'byok';
@@ -335,8 +312,7 @@ async function invokeGoogleAiStudio(
       await response.body?.cancel().catch(() => {});
       throw new Error(`Google AI Studio redirect blocked (HTTP ${response.status})`);
     }
-    const latencyMs = Math.max(0, Date.now() - startedAt);
-    const rawResponseBody = await response.text();
+    const { rawResponseBody, ttftMs, latencyMs } = await readTimedBody(response, startedAt);
     if (!response.ok) {
       const safeBody = scrubSecretFromText(rawResponseBody, apiKey).slice(0, 240);
       throw new UpstreamHttpStatusError(
@@ -397,7 +373,7 @@ async function invokeGoogleAiStudio(
       promptTokens: typeof usage.promptTokenCount === 'number' ? usage.promptTokenCount : null,
       completionTokens:
         typeof usage.candidatesTokenCount === 'number' ? usage.candidatesTokenCount : null,
-      ttftMs: latencyMs,
+      ttftMs,
       latencyMs,
       rawRequestBody,
       rawResponseBody,
@@ -405,6 +381,26 @@ async function invokeGoogleAiStudio(
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** Non-streaming JSON exposes first body bytes, not a model-side generation timestamp. */
+export async function readTimedBody(response: Response, startedAt: number) {
+  const reader = response.body?.getReader();
+  const decoder = new TextDecoder();
+  let ttftMs: number | null = null;
+  let rawResponseBody = '';
+  try {
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value.byteLength) continue;
+      ttftMs ??= Math.max(0, Date.now() - startedAt);
+      rawResponseBody += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader?.releaseLock();
+  }
+  return { rawResponseBody: rawResponseBody + decoder.decode(), ttftMs, latencyMs: Math.max(0, Date.now() - startedAt) };
 }
 
 async function invokeOpenAiCompatible(
@@ -530,8 +526,7 @@ async function invokeOpenAiCompatible(
       await response.body?.cancel().catch(() => {});
       throw new Error(`Upstream ${request.provider} redirect blocked (HTTP ${response.status})`);
     }
-    const latencyMs = Math.max(0, Date.now() - startedAt);
-    const rawResponseBody = await response.text();
+    const { rawResponseBody, ttftMs, latencyMs } = await readTimedBody(response, startedAt);
     if (!response.ok) {
       const safeBody = isAnonymousZeroSignupSentinel
         ? rawResponseBody.slice(0, 240)
@@ -583,7 +578,7 @@ async function invokeOpenAiCompatible(
       promptTokens: typeof usage.prompt_tokens === 'number' ? usage.prompt_tokens : null,
       completionTokens:
         typeof usage.completion_tokens === 'number' ? usage.completion_tokens : null,
-      ttftMs: latencyMs,
+      ttftMs,
       latencyMs,
       rawRequestBody,
       rawResponseBody,

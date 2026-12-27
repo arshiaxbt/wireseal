@@ -135,6 +135,8 @@ function metricTuple({ receipt: r, expiresAt }: StoredReceiptEnvelope): HourMetr
 }
 
 interface TreeStateEnvelope {
+  /** Old indexes use the original deterministic key. New entries are immutable per writer. */
+  readonly entryKeys?: readonly string[];
   readonly treeSize: number;
   readonly receiptIds: readonly string[];
 }
@@ -762,35 +764,7 @@ export class R2ReceiptStore implements ReceiptStore {
   }
 
   async appendLogEntry(entry: NewLogEntry): Promise<StoredLogEntry> {
-    if (!/^[0-9a-f]{64}$/.test(entry.leafHashHex)) {
-      throw new Error('leafHashHex must be a 64-character lowercase SHA-256 hex string');
-    }
-    const state = await this.readTreeState();
-    if (state.receiptIds.includes(entry.receiptId)) {
-      throw new Error(`Log entry already exists for receiptId ${entry.receiptId}`);
-    }
-
-    const stored: StoredLogEntry = {
-      merkleIndex: state.treeSize,
-      receiptId: entry.receiptId,
-      leafHashHex: entry.leafHashHex,
-      payloadJson: entry.payloadJson,
-      createdAt: entry.createdAt ?? new Date().toISOString(),
-    };
-
-    const nextState: TreeStateEnvelope = {
-      treeSize: state.treeSize + 1,
-      receiptIds: [...state.receiptIds, entry.receiptId],
-    };
-
-    await this.bucket.put(logEntryKey(stored.merkleIndex), JSON.stringify(stored), {
-      httpMetadata: { contentType: 'application/json; charset=utf-8' },
-    });
-    await this.bucket.put(TREE_STATE_KEY, JSON.stringify(nextState), {
-      httpMetadata: { contentType: 'application/json; charset=utf-8' },
-    });
-
-    return stored;
+    return (await this.appendLogEntriesBatch([entry]))[0]!;
   }
 
   async appendLogEntriesBatch(entries: ReadonlyArray<NewLogEntry>): Promise<StoredLogEntry[]> {
@@ -807,47 +781,60 @@ export class R2ReceiptStore implements ReceiptStore {
       batchIds.add(entry.receiptId);
     }
 
-    const state = await this.readTreeState();
-    const existingIds = new Set(state.receiptIds);
-    for (const entry of entries) {
-      if (existingIds.has(entry.receiptId)) {
-        throw new Error(`Log entry already exists for receiptId ${entry.receiptId}`);
+    // Stage under unique keys. Only the conditional manifest update publishes the batch.
+    // A racing writer or interrupted upload can never overwrite a committed index.
+    const createdAt = new Date().toISOString();
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const current = await this.bucket.get(TREE_STATE_KEY);
+      const state: TreeStateEnvelope = current
+        ? JSON.parse(await current.text())
+        : { treeSize: 0, receiptIds: [] };
+      const existing = new Set(state.receiptIds);
+      for (const id of batchIds) {
+        if (existing.has(id)) throw new Error(`Log entry already exists for receiptId ${id}`);
+      }
+      const appended = entries.map((entry, offset) => ({
+        ...entry,
+        merkleIndex: state.treeSize + offset,
+        createdAt: entry.createdAt ?? createdAt,
+      }));
+      const writer = crypto.randomUUID();
+      const keys = appended.map((entry) => `entries/${writer}/${entry.merkleIndex}.json`);
+      const httpMetadata = { contentType: 'application/json; charset=utf-8' };
+      await Promise.all(appended.map(async (entry, i) => {
+        const saved = await this.bucket.put(keys[i]!, JSON.stringify(entry), {
+          onlyIf: { etagDoesNotMatch: '*' }, httpMetadata,
+        });
+        if (saved === null) throw new Error('R2 log entry conflict');
+      }));
+      const nextState: TreeStateEnvelope = {
+        treeSize: state.treeSize + appended.length,
+        receiptIds: [...state.receiptIds, ...batchIds],
+        entryKeys: [...(state.entryKeys ?? state.receiptIds.map((_, i) => logEntryKey(i))), ...keys],
+      };
+      const result = await this.bucket.put(TREE_STATE_KEY, JSON.stringify(nextState), {
+        onlyIf: current?.etag ? { etagMatches: current.etag } : { etagDoesNotMatch: '*' },
+        httpMetadata,
+      });
+      if (result !== null) return appended;
+      // Only a definitive failed condition makes it safe to discard staged objects.
+      for (let i = 0; i < keys.length; i += R2_DELETE_BATCH_SIZE) {
+        await this.bucket.delete(keys.slice(i, i + R2_DELETE_BATCH_SIZE));
       }
     }
-
-    const fallbackNow = new Date().toISOString();
-    const appended: StoredLogEntry[] = entries.map((entry, idx) => ({
-      merkleIndex: state.treeSize + idx,
-      receiptId: entry.receiptId,
-      leafHashHex: entry.leafHashHex,
-      payloadJson: entry.payloadJson,
-      createdAt: entry.createdAt ?? fallbackNow,
-    }));
-
-    await Promise.all(
-      appended.map((stored) =>
-        this.bucket.put(logEntryKey(stored.merkleIndex), JSON.stringify(stored), {
-          httpMetadata: { contentType: 'application/json; charset=utf-8' },
-        }),
-      ),
-    );
-
-    const nextState: TreeStateEnvelope = {
-      treeSize: state.treeSize + appended.length,
-      receiptIds: [...state.receiptIds, ...appended.map((item) => item.receiptId)],
-    };
-    await this.bucket.put(TREE_STATE_KEY, JSON.stringify(nextState), {
-      httpMetadata: { contentType: 'application/json; charset=utf-8' },
-    });
-
-    return appended;
+    throw new Error('R2 log append contention limit exceeded');
   }
 
   async getLogEntry(merkleIndex: number): Promise<StoredLogEntry | null> {
     if (!Number.isInteger(merkleIndex) || merkleIndex < 0) {
       return null;
     }
-    const obj = await this.bucket.get(logEntryKey(merkleIndex));
+    return this.readEntry(await this.readTreeState(), merkleIndex);
+  }
+
+  private async readEntry(state: TreeStateEnvelope, merkleIndex: number): Promise<StoredLogEntry | null> {
+    if (merkleIndex >= state.treeSize) return null;
+    const obj = await this.bucket.get(state.entryKeys?.[merkleIndex] ?? logEntryKey(merkleIndex));
     if (!obj) return null;
     return JSON.parse(await obj.text()) as StoredLogEntry;
   }
@@ -861,12 +848,13 @@ export class R2ReceiptStore implements ReceiptStore {
     ) {
       return [];
     }
-    const end = Math.min(startIndex + limit, await this.getTreeSize());
+    const state = await this.readTreeState();
+    const end = Math.min(startIndex + limit, state.treeSize);
     const entries: StoredLogEntry[] = [];
     // Each log object has a deterministic key. Fetch bounded groups in parallel, in order.
     for (let start = startIndex; start < end; start += 32) {
       const page = await Promise.all(
-        Array.from({ length: Math.min(end - start, 32) }, (_, i) => this.getLogEntry(start + i)),
+        Array.from({ length: Math.min(end - start, 32) }, (_, i) => this.readEntry(state, start + i)),
       );
       for (const entry of page) {
         if (entry) entries.push(entry);

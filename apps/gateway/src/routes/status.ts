@@ -3,6 +3,7 @@ import { closeWiresealDb, createHyperdriveDb, createNeonHttpDb } from '@wireseal
 import {
   ALL_MODELS,
   createEmptyPassiveModelMetrics,
+  challengeVerificationState,
   PROVIDER_RATE_WINDOW_DEFAULTS,
   UPSTREAM_PROVIDER_IDS,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
@@ -212,6 +213,9 @@ export const statusRoute = new Hono<AppEnv>()
         if (entry?.v3Record) {
           records.push({
             ...entry.v3Record,
+            verificationState: entry.v3Record.verificationState === 'challenge-verified'
+              ? challengeVerificationState(entry.v3Record.trustScore, entry.v3Record.challengeReceiptAt ?? entry.v3Record.latestReceiptAt, nowMs)
+              : entry.v3Record.verificationState,
             hourly24h: entry.v3Record.hourly24h ?? [],
           });
         } else {

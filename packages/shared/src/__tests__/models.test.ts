@@ -249,6 +249,17 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     }
   });
 
+  it('quarantines unverified endpoint and account policies across text and media routes', () => {
+    for (const provider of ['openrouter', 'groq'] as const) {
+      expect(PROVIDER_METADATA[provider].privacyPolicy).not.toBe('zdr');
+      for (const model of [...ALL_MODELS, ...MEDIA_MODELS]) {
+        for (const route of model.routes) {
+          if (route.provider === provider) expect(route.privacyPolicy, model.id).not.toBe('zdr');
+        }
+      }
+    }
+  });
+
   it('exports PROVIDER_METADATA and getProviderMetadata for approved providers and identifies OAuth support', () => {
     expect(MAX_CREDENTIALS_PER_USER).toBe(100);
     expect(LLM_PROVIDER_IDS).toHaveLength(41);
@@ -682,7 +693,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(
       getModelById('qwen/qwen3.8-27b')?.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy]),
     ).toEqual([
-      ['groq', 'qwen/qwen3.8-27b', 'zdr'],
+      ['groq', 'qwen/qwen3.8-27b', 'upstream-logs-no-train'],
       ['cloudflare-workers-ai', '@cf/qwen/qwen3.8-27b', 'zdr'],
       ['synap402', 'qwen3-coder-30b', 'zdr'],
       ['amd-token-factory', 'Qwen3.8-27B', 'zdr'],
@@ -921,7 +932,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       listPublicModels({ includeOptionalByok: true, zdrOnly: true }).map((m) => m.id),
     ).toEqual(
       expect.arrayContaining([
-        'z-ai/glm-5.3:free',
+        'z-ai/glm-5.3-flash',
         'deepseek/deepseek-v4.1-flash-1214',
         'deepseek/deepseek-v4.1-flash-1017',
         'google/gemma-4-31b-it:free',
@@ -1524,9 +1535,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
           expect(route.complianceGate).toBe('decentralized-miner-non-zdr');
         }
         if (
-          route.provider === 'openrouter' ||
           route.provider === 'cloudflare-workers-ai' ||
-          route.provider === 'groq' ||
           route.provider === 'vaaya' ||
           route.provider === 'clod' ||
           route.provider === 'moondream'
@@ -1630,7 +1639,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     // ZDR-only Never-Stop chain includes ONLY ZDR-capable models
     const zdrChain = getNeverStopChainForModel('z-ai/glm-5.3:free', { zdrOnly: true });
     expect(zdrChain).toHaveLength(4);
-    expect(zdrChain[0]).toBe('z-ai/glm-5.3:free');
+    expect(zdrChain).not.toContain('z-ai/glm-5.3:free');
     expect(zdrChain).not.toContain('google/gemini-helium');
     for (const id of zdrChain) {
       expect(getModelById(id)?.routes.some((r) => r.privacyPolicy === 'zdr')).toBe(true);

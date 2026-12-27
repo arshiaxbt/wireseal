@@ -190,6 +190,7 @@ async function reconstructTileHashes(
     const fullCached = cache.get(fullPath);
     if (fullCached && fullCached.length === TILE_WIDTH) {
       const sliced = fullCached.slice(0, width);
+      await store.putTile(path, buildTileBytes(sliced));
       cache.set(path, sliced);
       return [...sliced];
     }
@@ -199,6 +200,7 @@ async function reconstructTileHashes(
       if (fullParsed.length === TILE_WIDTH) {
         cache.set(fullPath, fullParsed);
         const sliced = fullParsed.slice(0, width);
+        await store.putTile(path, buildTileBytes(sliced));
         cache.set(path, sliced);
         return [...sliced];
       }
@@ -209,6 +211,7 @@ async function reconstructTileHashes(
     const startIdx = tileIndex * TILE_WIDTH;
     const entries = await readCommittedEntries(store, startIdx, width, pageSize);
     const hashes = entries.map((entry) => hexToBytes(entry.leafHashHex));
+    await store.putTile(path, buildTileBytes(hashes));
     cache.set(path, hashes);
     return [...hashes];
   }
@@ -226,6 +229,7 @@ async function reconstructTileHashes(
     );
     upperHashes.push(await computeMerkleRoot(childHashes));
   }
+  await store.putTile(path, buildTileBytes(upperHashes));
   cache.set(path, upperHashes);
   return [...upperHashes];
 }
@@ -1250,7 +1254,7 @@ export class MerkleAuditPublisher {
       latestNeedleRecallScore: probeResult.needleRecallScore ?? null,
       silentFallbackDetected: probeResult.silentFallbackDetected,
       stalenessMinutes: 0,
-      merkleLogConsistent: true,
+      merkleLogConsistent: null,
       quarantined: isRouteQuarantined,
     });
 

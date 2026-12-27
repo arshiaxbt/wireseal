@@ -18,16 +18,17 @@ import {
   type QuotaSource,
   type WiresealJwks,
 } from '@wireseal/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { VerifierEntrypoint } from '../index.js';
 import { resolveSigningKeyMaterial } from '../lib/crypto-keys.js';
 import { LiveProofError } from '../lib/live-proof.js';
 import {
   assertNoGoogleUrlQueryKey,
+  readTimedBody,
   createUpstreamInvoker,
   resolveQuotaSourceForProvider,
 } from '../lib/upstream-client.js';
-import { DEFAULT_TLOG_ORIGIN, KV_MODELS_STATUS_KEY } from '../merkle-publisher.js';
+import { DEFAULT_TLOG_ORIGIN, KV_MODELS_STATUS_KEY, KV_VERIFIER_STATE_KEY } from '../merkle-publisher.js';
 import {
   detectSilentModelFallback,
   LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT,
@@ -196,8 +197,14 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(res1.receipt.upstreamModelReturned).toBe('prime-intellect/intellect-4:free');
     expect(res1.receipt.silentSwapDetected).toBe(false);
     expect(res1.receipt.toolCallSafety).toBe('no-tools');
-    expect(res1.receipt.zdrEnforced).toBe(true);
-    expect(res1.receipt.privacyPolicy).toBe('zdr');
+    expect(res1.receipt.zdrEnforced).toBe(false);
+    expect(res1.receipt.quotaSource).toBe('byok');
+    expect(res1.telemetry.trustScore).toMatchObject({ fidelityScore: 0, transparencyScore: 5 });
+    expect(res1.telemetry.measurements).toMatchObject({
+      passRate7d: null, needleRecallScore: null, toolCallF1: null, merkleLogConsistent: null,
+      historySamples: 0, checkedAt: res1.checkedAt,
+    });
+    expect(res1.receipt.privacyPolicy).toBe('upstream-trains');
     expect(res1.receipt.failoverCount).toBe(0);
     expect(res1.receipt.attemptedProviders).toEqual(['openrouter']);
 
@@ -393,7 +400,9 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(res.telemetry.verificationTrack).toBe('track-b-behavioral-tool');
     expect(res.telemetry.logprobsAvailable).toBe(false);
     expect(res.telemetry.jsDivergence).toBeNull();
-    expect(res.telemetry.behavioralScore).toBe(1);
+    expect(res.passed).toBe(false);
+    expect(res.telemetry.behavioralScore).toBe(0);
+    expect(res.telemetry.trustScore.capReason).toBe('latest-probe-failed');
     expect(res.receipt.zdrEnforced).toBe(false);
     expect(res.receipt.privacyPolicy).toBe('upstream-trains');
   });
@@ -513,7 +522,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         model: 'prime-intellect/intellect-4:free',
         expectedUrl: 'https://openrouter.ai/api/v1/chat/completions',
         expectLogprobs: true,
-        expectedQuotaSource: 'oauth-openrouter',
+        expectedQuotaSource: 'byok',
       },
       {
         provider: 'google-ai-studio',
@@ -541,14 +550,14 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         model: '@cf/qwen/qwen3.8-27b',
         expectedUrl: `https://api.cloudflare.com/client/v4/accounts/${cfAccountId}/ai/v1/chat/completions`,
         expectLogprobs: false,
-        expectedQuotaSource: 'oauth-cloudflare',
+        expectedQuotaSource: 'byok',
       },
       {
         provider: 'kilo-gateway',
         model: 'reflection/beam-contributor',
         expectedUrl: 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
         expectLogprobs: false,
-        expectedQuotaSource: 'oauth-kilo',
+        expectedQuotaSource: 'byok',
       },
       {
         provider: 'requesty',
@@ -590,14 +599,14 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         model: 'deepseek/deepseek-v4.1-flash-1214-free',
         expectedUrl: 'https://api.orcarouter.ai/v1/chat/completions',
         expectLogprobs: false,
-        expectedQuotaSource: 'oauth-orcarouter',
+        expectedQuotaSource: 'byok',
       },
       {
         provider: 'bazaarlink',
         model: 'nvidia/nemotron-3.5-lightning-free:free',
         expectedUrl: 'https://api.bazaarlink.ai/v1/chat/completions',
         expectLogprobs: false,
-        expectedQuotaSource: 'oauth-bazaarlink',
+        expectedQuotaSource: 'byok',
       },
       {
         provider: 'nous-portal',
@@ -632,7 +641,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         model: 'kado',
         expectedUrl: 'https://api.kado.so/v1/chat/completions',
         expectLogprobs: false,
-        expectedQuotaSource: 'oauth-kado',
+        expectedQuotaSource: 'byok',
       },
       {
         provider: 'aihorde',
@@ -807,7 +816,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(resolveQuotaSourceForProvider('blockrun', 'keyless')).toBe('zero-signup-cloud');
     expect(resolveQuotaSourceForProvider('blockrun', 'br-personal-key-xyz')).toBe('byok');
     expect(resolveQuotaSourceForProvider('kilo-gateway', 'keyless')).toBe('zero-signup-cloud');
-    expect(resolveQuotaSourceForProvider('kilo-gateway', 'kilo_pat_test')).toBe('oauth-kilo');
+    expect(resolveQuotaSourceForProvider('kilo-gateway', 'kilo_pat_test')).toBe('byok');
 
     for (const c of providerCases) {
       expect(resolveQuotaSourceForProvider(c.provider)).toBe(c.expectedQuotaSource);
@@ -866,6 +875,83 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       maxTokens: 16,
     });
     expect(seen[seen.length - 1]?.auth).toBeNull();
+  });
+
+  it('publishes the active key followed by distinct retained public keys on both JWKS paths', async () => {
+    const active = await createTestEd25519Fixture('new-key');
+    const old = await createTestEd25519Fixture('old-key');
+    const { d1, store } = createTestD1ReceiptStore();
+    const kv = createInstrumentedKV();
+    const previous = new VerifierEntrypoint(createMockExecutionContext(), {
+      ENVIRONMENT: 'test', RECEIPTS_D1: d1, RECEIPT_STORE_DRIVER: 'd1', GATEWAY_KV: kv,
+      WIRESEAL_ED25519_PRIVATE_KEY: old.privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: old.keyId,
+    });
+    let text = 'irrelevant nonempty answer';
+    previous.configureDependenciesForTest({ store, invoker: {
+      invoke: async (req) => makeMockResponse({ text, modelServed: req.upstreamModelId }),
+    } });
+    const request = {
+      modelId: 'prime-intellect/intellect-4:free', nonce: 'proof-nonce-01234',
+      providerApiKey: 'kilo_pat_caller_key', upstreamOverride: 'kilo-gateway', includeToolCheck: false,
+    } as const;
+    const failed = await previous.runLiveProof(request);
+    expect(failed.passed).toBe(false);
+    expect(failed.telemetry.measurements.nonceMatched).toBe(false);
+    const status = JSON.parse(kv.store.get(KV_MODELS_STATUS_KEY)!)[request.modelId];
+    expect(status.verificationState).toBe('traffic-observed');
+    expect(status.trustScore).toEqual(failed.telemetry.trustScore);
+    const checkedAt = new Date(Date.now() - 60000).toISOString();
+    kv.store.set(KV_VERIFIER_STATE_KEY, JSON.stringify({
+      version: 1, historyByModel: { [request.modelId]: [
+        { checkedAt, passed: true, toolCallF1: 0.9, needleRecallScore: null },
+        { checkedAt, passed: false, toolCallF1: null, needleRecallScore: 0.4 },
+        { checkedAt: '2000-01-01T00:00:00Z', passed: true, toolCallF1: 1, needleRecallScore: 1 },
+      ] },
+    }));
+    text = 'second-nonce-01234';
+    const proof = await previous.runLiveProof({ ...request, nonce: text });
+    expect(proof.passed).toBe(true);
+    expect(proof.telemetry.measurements).toMatchObject({
+      nonceMatched: true, historySamples: 2, passRate7d: 0.5, toolCallF1: 0.9, needleRecallScore: 0.4,
+    });
+
+    const entry = new VerifierEntrypoint(createMockExecutionContext(), {
+      ENVIRONMENT: 'test',
+      WIRESEAL_ED25519_PRIVATE_KEY: active.privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: active.keyId,
+      WIRESEAL_ED25519_PREVIOUS_PUBLIC_KEYS_JSON: JSON.stringify([
+        { ...old.publicJwk, d: 'must-never-leak' }, old.publicJwk, { ...old.publicJwk, kid: active.keyId },
+      ]),
+    });
+    for (const path of ['/v1/jwks', '/.well-known/wireseal-jwks.json']) {
+      const response = await entry.fetch(new Request('https://verifier.internal' + path));
+      const jwks = await response.json() as WiresealJwks;
+      expect(jwks.keys.map(k => k.x)).toEqual([active.publicJwk.x, old.publicJwk.x]);
+      expect(jwks.keys[1]).not.toHaveProperty('d');
+      const retained = await importPublicKeyFromJwk(jwks.keys[1]!);
+      expect(await verifyReceipt(proof.receipt, retained)).toBe(true);
+      expect((await verifyCheckpoint(proof.merkleCheckpoint.note, retained)).valid).toBe(true);
+    }
+  });
+
+  it('times first nonempty body bytes separately from completion', async () => {
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array());
+        controller.enqueue(new TextEncoder().encode('first '));
+        controller.enqueue(new TextEncoder().encode('last'));
+        controller.close();
+      },
+    }));
+    const clock = vi.spyOn(Date, 'now').mockReturnValueOnce(15).mockReturnValueOnce(68);
+    try {
+      expect(await readTimedBody(response, 10)).toEqual({
+        rawResponseBody: 'first last', ttftMs: 5, latencyMs: 58,
+      });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('serves fast GET /health & GET /.well-known/wireseal-jwks.json and protects POST /internal/live-proof with timing-safe secret & X-Provider-Key', async () => {
@@ -943,6 +1029,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
           modelId: 'google/gemma-4-31b-it:free',
           prompt: 'Verify live via X-Provider-Key',
           nonce: 'vercel-hobby-nonce-01',
+          quotaSource: 'oauth-openrouter',
         }),
       }),
     );
@@ -951,6 +1038,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     const body = (await res200.json()) as LiveProofResponse;
     expect(body.ok).toBe(true);
     expect(body.nonce).toBe('vercel-hobby-nonce-01');
+    expect(body.receipt.quotaSource).toBe('oauth-openrouter');
     expect(body.merkleCheckpoint.treeSize).toBe(1);
     expect(await verifyReceipt(body.receipt, keyFixture.publicKey)).toBe(true);
 
@@ -1111,8 +1199,9 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       merkleLogConsistent: true,
       quarantined: false,
     });
-    expect(perfectT1.total).toBe(85);
-    expect(perfectT1.status).toBe('verified');
+    expect(perfectT1.total).toBe(50);
+    expect(perfectT1.fidelityScore).toBe(0);
+    expect(perfectT1.status).toBe('degraded');
 
     const staleT1 = computeProbeTrustScore({
       proofTier: 'T1-Audited',
@@ -1444,14 +1533,14 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       invoker: {
         async invoke(req) {
           capturedLiveReqs.push(req);
-          return makeMockResponse({ text: 'V4.1 live ok', modelServed: req.upstreamModelId });
+          return makeMockResponse({ text: req.nonce!, modelServed: req.upstreamModelId });
         },
       },
     });
 
     const hordeProof = await entrypoint.runLiveProof({
       modelId: 'qwen/qwen4-35b-a3b',
-      prompt: 'Reply ok',
+      includeToolCheck: false,
       nonce: 'aihorde-nonce-1234',
       upstreamOverride: 'aihorde',
       providerApiKey: '0000000000',
@@ -1466,10 +1555,11 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
 
     const kadoProof = await entrypoint.runLiveProof({
       modelId: 'deepseek/deepseek-v4.1-flash-1017',
-      prompt: 'Reply ok',
+      includeToolCheck: false,
       nonce: 'kado-nonce-123456',
       upstreamOverride: 'kado',
       providerApiKey: 'kado_live_test_token',
+      quotaSource: 'oauth-kado',
     });
     expect(kadoProof.passed).toBe(true);
     expect(kadoProof.receipt.quotaSource).toBe('oauth-kado');
@@ -1479,7 +1569,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
 
     const playgroundProof = await entrypoint.runLiveProof({
       modelId: 'openai/gpt-6.2-sol',
-      prompt: 'Reply ok',
+      includeToolCheck: false,
       nonce: 'coarena-playground-01',
       upstreamOverride: 'coarena',
       providerApiKey: 'coarena-playground-key',

@@ -233,10 +233,10 @@ function validateNode(
       }
     }
 
-    if (schema.additionalProperties === false && props) {
+    if (schema.additionalProperties === false) {
       for (const key of Object.keys(obj)) {
         if (errors.length >= maxErrors) return;
-        if (!Object.prototype.hasOwnProperty.call(props, key)) {
+        if (!props || !Object.prototype.hasOwnProperty.call(props, key)) {
           errors.push(`${path}: additional property "${key}" is not allowed`);
         }
       }

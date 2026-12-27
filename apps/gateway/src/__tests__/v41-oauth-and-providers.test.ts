@@ -997,7 +997,7 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     );
     expect(vaayaTtsRes.status).toBe(200);
     expect(vaayaTtsRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('vaaya');
-    expect(vaayaTtsRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
+    expect(vaayaTtsRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('false');
     expect(capturedMediaCalls.at(-1)?.url).toBe('https://vaaya.ai/api/llm/v1/audio/speech');
     expect(JSON.parse(capturedMediaCalls.at(-1)!.bodyText)).toMatchObject({
       model: 'hexgrad/kokoro-82m:free',
@@ -1070,7 +1070,7 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     );
     expect(mdOcrRes.status).toBe(200);
     expect(mdOcrRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('moondream');
-    expect(mdOcrRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
+    expect(mdOcrRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('false');
     expect(capturedMediaCalls.at(-1)?.url).toBe('https://api.moondream.ai/v1/chat/completions');
     expect(((await mdOcrRes.json()) as { text: string }).text).toBe('Moondream OCR: Total $0.00');
 

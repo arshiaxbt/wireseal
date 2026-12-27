@@ -1000,7 +1000,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     };
     expect(statusKv.source).toBe('kv-snapshot');
     expect(statusKv.models['prime-intellect/intellect-4:free']?.verificationState).toBe(
-      'challenge-verified',
+      'traffic-observed',
     );
     expect(statusKv.models['prime-intellect/intellect-4:free']?.passive.p50TtftMs).toBe(142.5);
   });

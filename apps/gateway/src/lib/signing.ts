@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
-  buildJwks,
+  buildVerificationKeyring,
   exportPublicJwk,
   generateEd25519KeyPair,
   importPrivateKeyFromPkcs8Base64,
@@ -130,49 +130,10 @@ export async function getSigningKeyMaterial(env: GatewayBindings): Promise<Signi
   return cached;
 }
 
-function parseAdditionalPublicJwks(raw: string | undefined): Ed25519PublicJwk[] {
-  if (!raw?.trim()) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const result: Ed25519PublicJwk[] = [];
-    for (const item of parsed) {
-      if (
-        item &&
-        typeof item === 'object' &&
-        (item as Record<string, unknown>).kty === 'OKP' &&
-        (item as Record<string, unknown>).crv === 'Ed25519' &&
-        typeof (item as Record<string, unknown>).x === 'string' &&
-        typeof (item as Record<string, unknown>).kid === 'string'
-      ) {
-        const rec = item as Record<string, string>;
-        result.push({
-          kty: 'OKP',
-          crv: 'Ed25519',
-          x: rec.x!,
-          kid: rec.kid!,
-          use: 'sig',
-          alg: 'EdDSA',
-        });
-      }
-    }
-    return result;
-  } catch {
-    return [];
-  }
-}
-
 export async function getGatewayJwks(env: GatewayBindings): Promise<WiresealJwks> {
   const active = await getSigningKeyMaterial(env);
-  const additional = parseAdditionalPublicJwks(env.WIRESEAL_ED25519_ADDITIONAL_PUBLIC_JWKS);
-  const deduped = new Map<string, Ed25519PublicJwk>();
-  deduped.set(active.publicJwk.kid, active.publicJwk);
-  for (const key of additional) {
-    if (!deduped.has(key.kid)) {
-      deduped.set(key.kid, key);
-    }
-  }
-  return buildJwks(Array.from(deduped.values()));
+  return buildVerificationKeyring(active.publicJwk, env.WIRESEAL_ED25519_PREVIOUS_PUBLIC_KEYS_JSON,
+    env.WIRESEAL_ED25519_ADDITIONAL_PUBLIC_JWKS);
 }
 
 /** Clears cached signing keys (intended strictly for unit tests). */

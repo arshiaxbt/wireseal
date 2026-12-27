@@ -151,9 +151,10 @@ export async function runScheduledTask(
     retentionDays: options.retentionDays ?? DEFAULT_RECEIPT_RETENTION_DAYS,
     nowMs,
     challengeReceiptIds: options.challengeReceiptIds,
-    preloadedHealthSnapshot: healthSweep.snapshot,
-    ...(healthSweep.catalog ? { preloadedCatalog: healthSweep.catalog } : {}),
-    ...(healthSweep.outageProviders
+    // Let compaction retry the KV read rather than publishing provisional health.
+    preloadedHealthSnapshot: healthSweep.inputsUnavailable ? undefined : healthSweep.snapshot,
+    ...(!healthSweep.inputsUnavailable && healthSweep.catalog ? { preloadedCatalog: healthSweep.catalog } : {}),
+    ...(!healthSweep.inputsUnavailable && healthSweep.outageProviders
       ? { preloadedOutageProviders: healthSweep.outageProviders }
       : {}),
   });

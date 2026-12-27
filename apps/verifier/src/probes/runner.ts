@@ -158,7 +158,7 @@ export function computeProbeTrustScore(params: {
   readonly latestNeedleRecallScore: number | null;
   readonly silentFallbackDetected: boolean;
   readonly stalenessMinutes: number;
-  readonly merkleLogConsistent: boolean;
+  readonly merkleLogConsistent: boolean | null;
   readonly quarantined: boolean;
 }): TrustScoreBreakdown {
   const nowMs = Date.now();
@@ -170,9 +170,7 @@ export function computeProbeTrustScore(params: {
   const passRate7d =
     recent7d.length > 0
       ? recent7d.filter((h) => h.passed).length / recent7d.length
-      : params.latestPassed
-        ? 1
-        : 0;
+      : null;
 
   const recentToolF1s = recent7d
     .map((h) => h.toolCallF1)
@@ -181,9 +179,7 @@ export function computeProbeTrustScore(params: {
     params.latestToolCallF1 ??
     (recentToolF1s.length > 0
       ? recentToolF1s.reduce((a, b) => a + b, 0) / recentToolF1s.length
-      : params.latestPassed
-        ? 0.9
-        : 0);
+      : null);
 
   const recentNeedles = recent7d
     .map((h) => h.needleRecallScore)
@@ -192,9 +188,7 @@ export function computeProbeTrustScore(params: {
     params.latestNeedleRecallScore ??
     (recentNeedles.length > 0
       ? recentNeedles.reduce((a, b) => a + b, 0) / recentNeedles.length
-      : params.latestPassed
-        ? 1
-        : 0);
+      : null);
 
   const zeroSilentFallbackClean =
     !params.silentFallbackDetected && recent7d.every((h) => !h.silentFallbackDetected);
@@ -861,6 +855,7 @@ export interface RunZeroSignupHealthSweepOptions {
 }
 
 export interface ZeroSignupHealthSweepSummary {
+  readonly inputsUnavailable: boolean;
   readonly snapshot: ModelHealthSnapshotV1;
   readonly probesExecuted: number;
   readonly probesPassed: number;
@@ -887,11 +882,13 @@ export async function runZeroSignupHealthSweep(
   const models = options.models ?? ALL_MODELS;
   const kv = options.env.GATEWAY_KV;
 
+  let readFailed = false;
+  const onReadFailure = () => { readFailed = true; return null; };
   const [rawHealthJson, rawCatalogJson, rawOutagesJson, rawObservatoryJson] = await Promise.all([
-    kv ? kv.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null) : Promise.resolve(null),
-    kv ? kv.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null) : Promise.resolve(null),
-    kv ? kv.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null) : Promise.resolve(null),
-    kv ? kv.get(KV_OBSERVATORY_TELEMETRY_KEY, 'text').catch(() => null) : Promise.resolve(null),
+    kv ? kv.get(KV_MODELS_HEALTH_KEY, 'text').catch(onReadFailure) : Promise.resolve(null),
+    kv ? kv.get(KV_CATALOG_LIVE_KEY, 'text').catch(onReadFailure) : Promise.resolve(null),
+    kv ? kv.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(onReadFailure) : Promise.resolve(null),
+    kv ? kv.get(KV_OBSERVATORY_TELEMETRY_KEY, 'text').catch(onReadFailure) : Promise.resolve(null),
   ]);
 
   const previousSnapshot = parseModelsHealthSnapshot(rawHealthJson);
@@ -967,8 +964,9 @@ export async function runZeroSignupHealthSweep(
     models,
   });
 
+  const inputsUnavailable = readFailed || Boolean(rawHealthJson && !previousSnapshot);
   let kvWrites = 0;
-  if (kv && (probesExecuted > 0 || reconciled.changed)) {
+  if (kv && !inputsUnavailable && (probesExecuted > 0 || reconciled.changed)) {
     try {
       await kv.put(KV_MODELS_HEALTH_KEY, JSON.stringify(reconciled.snapshot), {
         expirationTtl: KV_MODELS_HEALTH_TTL_SECONDS,
@@ -982,7 +980,8 @@ export async function runZeroSignupHealthSweep(
   }
 
   return {
-    snapshot: reconciled.snapshot,
+    inputsUnavailable,
+    snapshot: inputsUnavailable && previousSnapshot ? previousSnapshot : reconciled.snapshot,
     probesExecuted,
     probesPassed,
     probesFailed,

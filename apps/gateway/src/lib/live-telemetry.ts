@@ -25,12 +25,12 @@ export const OBSERVATORY_FLUSH_INTERVAL_MS = 900_000;
  * updates immediately on every failure for instant routing awareness.
  */
 export const OBSERVATORY_FAILURE_FLUSH_DEBOUNCE_MS = 900_000;
-const OBSERVATORY_MAX_PENDING_BUFFER = 500;
 const OBSERVATORY_MAX_MODEL_PROVIDER_KEYS = 250;
 const OBSERVATORY_READ_ISOLATE_TTL_MS = 30_000;
 const MAX_RESERVOIR_SAMPLES = 64;
 
 export interface ProviderRollingTelemetry {
+  quotaSource?: string;
   calls24h: number;
   successes24h: number;
   rateLimit429Count24h: number;
@@ -116,6 +116,7 @@ export interface ObservatorySnapshot {
 }
 
 interface PendingObservation {
+  readonly quotaSource?: string;
   readonly provider: string;
   readonly modelId: string;
   readonly status: number;
@@ -128,13 +129,17 @@ interface PendingObservation {
   readonly errorMessage?: string;
 }
 
-let pendingBuffer: PendingObservation[] = [];
+// Keep counts and bounded sample reservoirs, including during prolonged KV outages.
+type ObservationBatch = Pick<LiveTelemetryStorePayload, 'providers' | 'modelProviders'>;
+let pending: ObservationBatch = { providers: {}, modelProviders: {} };
+let inFlight: ObservationBatch | null = null;
 let lastFlushMs = 0;
 let cachedSnapshot: { readonly payload: LiveTelemetryStorePayload; readonly loadedAtMs: number } | null = null;
 let cachedSpeedMap: { readonly map: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore>; readonly loadedAtMs: number } | null = null;
 
 export function resetLiveTelemetryForTests(): void {
-  pendingBuffer = [];
+  pending = { providers: {}, modelProviders: {} };
+  inFlight = null;
   lastFlushMs = 0;
   cachedSnapshot = null;
   cachedSpeedMap = null;
@@ -182,6 +187,7 @@ export function computePercentile(values: readonly number[], pct: number): numbe
 
 function applyObservationToBucket(bucket: ProviderRollingTelemetry, obs: PendingObservation): void {
   bucket.calls24h += 1;
+  bucket.quotaSource = obs.quotaSource;
   if (obs.silentSwap) {
     bucket.silentSwapCount24h = (bucket.silentSwapCount24h ?? 0) + 1;
     bucket.consecutiveFailures = (bucket.consecutiveFailures ?? 0) + 1;
@@ -294,6 +300,7 @@ function buildSpeedMapFromPayload(
 
 function cloneRollingBucket(src: ProviderRollingTelemetry): ProviderRollingTelemetry {
   return {
+    quotaSource: src.quotaSource,
     calls24h: src.calls24h,
     successes24h: src.successes24h,
     rateLimit429Count24h: src.rateLimit429Count24h,
@@ -330,23 +337,42 @@ function cloneRollingPayload(src: LiveTelemetryStorePayload, updatedAt: string):
   };
 }
 
-function applyPendingObservationsToPayload(
-  payload: LiveTelemetryStorePayload,
-  observations: readonly PendingObservation[],
-): void {
-  for (const item of observations) {
-    const pb = payload.providers[item.provider] ?? createEmptyRollingBucket();
-    applyObservationToBucket(pb, item);
-    payload.providers[item.provider] = pb;
+function recordObservation(payload: ObservationBatch, item: PendingObservation): ProviderRollingTelemetry {
+  const provider = payload.providers[item.provider] ??= createEmptyRollingBucket();
+  applyObservationToBucket(provider, item);
+  const key = `${item.modelId}::${item.provider}`;
+  if (payload.modelProviders[key] || Object.keys(payload.modelProviders).length < OBSERVATORY_MAX_MODEL_PROVIDER_KEYS) {
+    applyObservationToBucket(payload.modelProviders[key] ??= createEmptyRollingBucket(), item);
+  }
+  return provider;
+}
 
-    const key = `${item.modelId}::${item.provider}`;
-    if (
-      Object.keys(payload.modelProviders).length < OBSERVATORY_MAX_MODEL_PROVIDER_KEYS ||
-      payload.modelProviders[key]
-    ) {
-      const mb = payload.modelProviders[key] ?? createEmptyRollingBucket();
-      applyObservationToBucket(mb, item);
-      payload.modelProviders[key] = mb;
+// Append newer observations in order. A success resets the earlier failure streak.
+function appendBatch(target: ObservationBatch, batch: ObservationBatch): void {
+  for (const kind of ['providers', 'modelProviders'] as const) {
+    for (const [key, delta] of Object.entries(batch[kind])) {
+      const bucket = target[kind][key];
+      if (!bucket) {
+        if (kind === 'providers' || Object.keys(target[kind]).length < OBSERVATORY_MAX_MODEL_PROVIDER_KEYS) {
+          target[kind][key] = cloneRollingBucket(delta);
+        }
+        continue;
+      }
+      for (const field of ['calls24h', 'successes24h', 'rateLimit429Count24h', 'balance402Count24h',
+        'error5xxCount24h', 'totalLatencyMs', 'totalOutputTokens'] as const) {
+        bucket[field] += delta[field];
+      }
+      bucket.silentSwapCount24h = (bucket.silentSwapCount24h ?? 0) + (delta.silentSwapCount24h ?? 0);
+      bucket.consecutiveFailures = (delta.successes24h ? 0 : bucket.consecutiveFailures ?? 0) +
+        (delta.consecutiveFailures ?? 0);
+      bucket.consecutive404Failures = (delta.consecutive404Failures === delta.calls24h
+        ? bucket.consecutive404Failures ?? 0 : 0) + (delta.consecutive404Failures ?? 0);
+      bucket.lastObservedAt = delta.lastObservedAt;
+      bucket.quotaSource = delta.quotaSource;
+      bucket.lastErrorCode = delta.lastErrorCode ?? bucket.lastErrorCode;
+      bucket.lastErrorMessage = delta.lastErrorMessage ?? bucket.lastErrorMessage;
+      for (const sample of delta.ttftSamplesMs) pushReservoirSample(bucket.ttftSamplesMs, sample);
+      for (const sample of delta.tokPerSecSamples) pushReservoirSample(bucket.tokPerSecSamples, sample);
     }
   }
 }
@@ -375,9 +401,8 @@ async function loadRollingPayloadFromKv(
           : cloneRollingPayload(raw, raw.updatedAt ?? new Date(nowMs).toISOString());
 
       // Re-apply any un-flushed isolate observations so KV refresh never clobbers recent traffic
-      if (pendingBuffer.length > 0) {
-        applyPendingObservationsToPayload(base, pendingBuffer);
-      }
+      if (inFlight) appendBatch(base, inFlight);
+      appendBatch(base, pending);
 
       cachedSnapshot = { payload: base, loadedAtMs: nowMs };
       cachedSpeedMap = { map: buildSpeedMapFromPayload(base), loadedAtMs: nowMs };
@@ -432,6 +457,7 @@ export function recordLiveProviderObservation(
   input: {
     readonly provider: string;
     readonly modelId: string;
+    readonly quotaSource?: string;
     readonly status: number;
     readonly ttftMs: number;
     readonly latencyMs: number;
@@ -447,9 +473,17 @@ export function recordLiveProviderObservation(
   },
 ): Promise<void> {
   const nowMs = input.nowMs ?? Date.now();
+  // Local account limits belong to the per-key coordinator. In particular a BYOK
+  // credential can share its provider ID with a keyless pool.
+  if (input.quotaSource && input.quotaSource !== 'zero-signup-cloud' && !input.silentSwap &&
+      (input.status === 402 || input.status === 429 ||
+       (input.status >= 500 && ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(input.provider as UpstreamProviderId)))) {
+    return Promise.resolve();
+  }
   const obs: PendingObservation = {
     provider: input.provider,
     modelId: input.modelId,
+    quotaSource: input.quotaSource,
     status: input.status,
     ttftMs: input.ttftMs,
     latencyMs: input.latencyMs,
@@ -473,21 +507,7 @@ export function recordLiveProviderObservation(
       loadedAtMs: nowMs,
     };
   }
-  const provBucket =
-    cachedSnapshot.payload.providers[obs.provider] ?? createEmptyRollingBucket();
-  applyObservationToBucket(provBucket, obs);
-  cachedSnapshot.payload.providers[obs.provider] = provBucket;
-
-  const mpKey = `${obs.modelId}::${obs.provider}`;
-  if (
-    Object.keys(cachedSnapshot.payload.modelProviders).length < OBSERVATORY_MAX_MODEL_PROVIDER_KEYS ||
-    cachedSnapshot.payload.modelProviders[mpKey]
-  ) {
-    const mpBucket =
-      cachedSnapshot.payload.modelProviders[mpKey] ?? createEmptyRollingBucket();
-    applyObservationToBucket(mpBucket, obs);
-    cachedSnapshot.payload.modelProviders[mpKey] = mpBucket;
-  }
+  const provBucket = recordObservation(cachedSnapshot.payload, obs);
   // Recompute only the changed provider's speed score instead of rebuilding the entire map on every call.
   const nextSpeedScore = computeProviderSpeedScore(obs.provider, provBucket);
   if (cachedSpeedMap) {
@@ -506,10 +526,7 @@ export function recordLiveProviderObservation(
     return Promise.resolve();
   }
 
-  if (pendingBuffer.length >= OBSERVATORY_MAX_PENDING_BUFFER) {
-    pendingBuffer.shift();
-  }
-  pendingBuffer.push(obs);
+  recordObservation(pending, obs);
   const isColdIsolate = lastFlushMs === 0;
   const effectiveFlushIntervalMs = options?.minFlushIntervalMs ?? OBSERVATORY_FLUSH_INTERVAL_MS;
   const shouldFlush =
@@ -519,11 +536,13 @@ export function recordLiveProviderObservation(
     lastFlushMs = nowMs;
   }
 
-  if (!shouldFlush) {
+  if (!shouldFlush || inFlight) {
     return Promise.resolve();
   }
 
-  const batch = pendingBuffer.splice(0, pendingBuffer.length);
+  const batch = pending;
+  inFlight = batch;
+  pending = { providers: {}, modelProviders: {} };
   lastFlushMs = nowMs;
 
   return (async () => {
@@ -548,7 +567,7 @@ export function recordLiveProviderObservation(
             modelProviders: {},
           };
 
-      applyPendingObservationsToPayload(merged, batch);
+      appendBatch(merged, batch);
 
       // Global cross-isolate write gate: never exceed 1 KV put per effectiveFlushIntervalMs
       // across ALL Cloudflare POP isolates combined (<= 96 puts/day worldwide).
@@ -561,11 +580,21 @@ export function recordLiveProviderObservation(
         await env.GATEWAY_KV!.put(KV_OBSERVATORY_TELEMETRY_KEY, JSON.stringify(merged), {
           expirationTtl: OBSERVATORY_KV_TTL_SECONDS,
         });
+        inFlight = null;
+      } else {
+        lastFlushMs = lastGlobalWriteMs;
       }
+      appendBatch(merged, pending);
       cachedSnapshot = { payload: merged, loadedAtMs: nowMs };
       cachedSpeedMap = { map: buildSpeedMapFromPayload(merged), loadedAtMs: nowMs };
     } catch {
-      // Non-fatal telemetry write
+      // Keep all unacknowledged observations for the next debounced attempt.
+    } finally {
+      if (inFlight) {
+        appendBatch(batch, pending);
+        pending = batch;
+        inFlight = null;
+      }
     }
   })();
 }
@@ -579,6 +608,7 @@ export function recordLiveTelemetryFailure(
   input: {
     readonly provider: string;
     readonly modelId: string;
+    readonly quotaSource?: string;
     readonly status: number;
     readonly silentSwap?: boolean;
     readonly errorCode?: string;
@@ -597,6 +627,7 @@ export function recordLiveTelemetryFailure(
     {
       provider: input.provider,
       modelId: input.modelId,
+      quotaSource: input.quotaSource,
       status: input.silentSwap ? 502 : input.status,
       ttftMs: 0,
       latencyMs: input.latencyMs ?? 0,

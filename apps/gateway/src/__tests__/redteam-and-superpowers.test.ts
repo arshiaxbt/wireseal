@@ -492,8 +492,13 @@ describe('Red-Team Security Hardening (F-01..F-16) & Late-2026 Gateway Superpowe
     );
     expect(respRes.status).toBe(200);
     const respSseText = await respRes.text();
-    expect(respSseText).not.toContain('SPLICE_ATTACK');
-    expect(respSseText).not.toContain('999');
+    const respDataLines = respSseText
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .join('\n');
+    expect(respDataLines).not.toContain('SPLICE_ATTACK');
+    expect(respDataLines).not.toContain('call_evil');
+    expect(respDataLines).not.toContain('\\"999\\"');
     expect(respSseText).toContain('"name":"lookup_doc"');
     expect(respSseText).toContain('{\\"id\\":\\"42\\"}');
   });

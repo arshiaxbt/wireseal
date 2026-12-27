@@ -3,6 +3,7 @@
 Zero-dependency native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `EmbeddingModelV3` / `ImageModelV3`) provider for the [Wireseal AI Gateway](https://wireseal.dev).
 
 - **Native AI SDK v6 (`specificationVersion: 'v3'`)** — works directly with `generateText`, `streamText`, `embed`, `embedMany`, `generateImage`, and `ToolLoopAgent` from `ai@^6.0.0` (compatible with `@ai-sdk/provider@^3.0.0`).
+- **File inputs** — chat accepts user images as URLs, bytes or base64. PDF and other non-image files, and files in assistant messages, are omitted with an `unsupported` warning in the `warnings` array returned by `doGenerate` or the `stream-start` part of `doStream`.
 - **Zero mandatory runtime dependencies** — pure Fetch + Web Streams, Node >= 20 and Edge ready.
 - **Concurrency-safe `providerMetadata.wireseal`** — zero shared mutable state between overlapping calls; every `doGenerate` / `doEmbed` result and every `doStream` terminal `finish` chunk carries its own isolated `receiptId`, `modelServed`, `servedProvider`, `redactedCount`, `cacheStatus`, `zdrEnforced`, `failoverCount`, and Ed25519 `signature`.
 - **SSE `: wireseal-receipt` trailer extraction** — streams tokens immediately and attaches the signed Ed25519 receipt trailer to the final `finish` chunk alongside V3 structured `usage` (`inputTokens` / `outputTokens`) and `finishReason` (`{ unified, raw }`).
@@ -10,8 +11,10 @@ Zero-dependency native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `Emb
 
 ## Install
 
+This source targets provider 2.x and AI SDK v6. Use the command below once 2.x is published. If you have provider 1.x installed, keep it paired with AI SDK v5 until upgrading both packages together.
+
 ```bash
-npm install @wireseal/ai-sdk-provider ai@^6.0.0
+npm install @wireseal/ai-sdk-provider@2 ai@6
 ```
 
 ## Quickstart
@@ -33,7 +36,7 @@ console.log(providerMetadata?.wireseal);
 //   modelServed: '...',
 //   servedProvider: '...',
 //   redactedCount: 0,
-//   cacheStatus: 'MISS',
+//   cacheStatus: 'BYPASS',
 //   zdrEnforced: true,
 //   failoverCount: 0,
 //   signature: '...'

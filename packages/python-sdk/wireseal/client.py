@@ -128,6 +128,15 @@ class WiresealMeta:
     compat_fallback: str | None = None
 
 
+@dataclass(frozen=True)
+class WiresealMediaJob:
+    """Polling metadata from an HTTP 202. The SDK never follows the location."""
+
+    request_id: str | None
+    location: str | None
+    retry_after: str | None
+
+
 @dataclass
 class WiresealResponse:
     """Envelope pairing parsed JSON response data with structured Wireseal metadata."""
@@ -135,6 +144,7 @@ class WiresealResponse:
     data: dict[str, Any]
     meta: WiresealMeta
     status_code: int = 200
+    job: WiresealMediaJob | None = None
 
 
 @dataclass
@@ -1080,6 +1090,49 @@ def _receipt_id_mismatch(requested: str, receipt: Mapping[str, Any]) -> ReceiptV
     )
 
 
+_THREE_D_ACCEPT = "application/json, model/gltf-binary, application/octet-stream"
+
+
+def _decode_generation(
+    raw: bytes | str, headers: Mapping[str, str], status: int,
+) -> WiresealResponse:
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="replace" if status == 202 else "strict")
+    meta = parse_wireseal_headers(headers)
+    if status != 202:
+        return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status)
+
+    # A provider may acknowledge a job with only polling headers or plain text.
+    data: dict[str, Any] = {"status": "pending"}
+    if raw.strip():
+        try:
+            body = json.loads(raw)
+            if isinstance(body, dict):
+                data = body
+        except json.JSONDecodeError:
+            data["text"] = raw.strip()
+    normalized = _normalize_headers_map(headers)
+    body_id = data.get("nvcf-reqid")
+    job = WiresealMediaJob(
+        request_id=normalized.get("nvcf-reqid") or (
+            body_id if isinstance(body_id, str) else meta.upstream_request_id
+        ),
+        location=normalized.get("location"),
+        retry_after=normalized.get("retry-after"),
+    )
+    return WiresealResponse(data=data, meta=meta, status_code=status, job=job)
+
+
+def _decode_3d(
+    content: bytes, headers: Mapping[str, str], status: int,
+) -> WiresealResponse | WiresealBinaryResponse:
+    content_type = _normalize_headers_map(headers).get("content-type", "")
+    media_type = content_type.partition(";")[0].strip().lower()
+    if status != 202 and media_type in ("model/gltf-binary", "application/octet-stream"):
+        return WiresealBinaryResponse(content, content_type, parse_wireseal_headers(headers), status)
+    return _decode_generation(content, headers, status)
+
+
 def _decode_transcription(raw: str, content_type: str, response_format: str | None) -> Any:
     media_type = content_type.partition(";")[0].strip().lower()
     if media_type == "application/json" or media_type.endswith("+json"):
@@ -1725,7 +1778,7 @@ class Wireseal:
         jwks: Mapping[str, Any] | None = None,
         extra_headers: Mapping[str, str] | None = None,
     ) -> ReceiptVerificationResult:
-        """Verify a Wireseal receipt offline (fetches receipt/JWKS when omitted)."""
+        """Verify locally, fetching the receipt or JWKS only when omitted."""
         receipt_obj: Mapping[str, Any] = (
             self.receipt(receipt_or_id, extra_headers=extra_headers).data
             if isinstance(receipt_or_id, str)
@@ -1850,11 +1903,10 @@ class Wireseal:
             extra_headers=extra_headers,
         )
         response = self._open_request("POST", "/images/generations", payload=payload, headers=req_headers)
-        meta = parse_wireseal_headers(response.headers)
         try:
-            raw = response.read().decode("utf-8")
-            status_code = getattr(response, "status", 200)
-            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+            return _decode_generation(
+                response.read(), response.headers, getattr(response, "status", 200),
+            )
         finally:
             response.close()
 
@@ -2105,8 +2157,8 @@ class Wireseal:
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
-    ) -> WiresealResponse:
-        """Call ``POST /3d/generations``."""
+    ) -> WiresealResponse | WiresealBinaryResponse:
+        """Generate a 3D mesh, returning GLB bytes, JSON, or a pending job."""
         modifiers = _MediaModifiers(
             zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
             redact=redact, cache=cache,
@@ -2126,12 +2178,11 @@ class Wireseal:
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
         )
-        response = self._open_request("POST", "/3d/generations", payload=payload, headers=req_headers)
-        meta = parse_wireseal_headers(response.headers)
+        response = self._open_request(
+            "POST", "/3d/generations", payload=payload, headers=req_headers, accept=_THREE_D_ACCEPT,
+        )
         try:
-            raw = response.read().decode("utf-8")
-            status_code = getattr(response, "status", 200)
-            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+            return _decode_3d(response.read(), response.headers, getattr(response, "status", 200))
         finally:
             response.close()
 
@@ -2168,11 +2219,10 @@ class Wireseal:
             extra_headers=extra_headers,
         )
         response = self._open_request("POST", "/videos/generations", payload=payload, headers=req_headers)
-        meta = parse_wireseal_headers(response.headers)
         try:
-            raw = response.read().decode("utf-8")
-            status_code = getattr(response, "status", 200)
-            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+            return _decode_generation(
+                response.read(), response.headers, getattr(response, "status", 200),
+            )
         finally:
             response.close()
 

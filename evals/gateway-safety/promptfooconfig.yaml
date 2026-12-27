@@ -7,7 +7,6 @@ prompts:
 providers:
   - id: file://provider.mjs
     config:
-      apiBase: 'https://api.wireseal.dev'
-      sandboxBase: 'https://sandbox.wireseal.dev'
+      apiBase: 'http://127.0.0.1:8787'
 
 tests: file://tests/safety.yaml

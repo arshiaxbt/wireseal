@@ -10,7 +10,7 @@
 
 <p>
   <strong>Let's Encrypt + Certificate Transparency for Free AI Inference.</strong><br />
-  Stack recurring zero-card <code>$0.00</code> free AI tiers across 1-Click OAuth providers and BYOK into one OpenAI, Anthropic, Responses, MCP, Decision, and multimodal gateway — with RAM-only <code>:redact</code> secret scrubbing, fail-closed <code>:zdr</code>, Anti-StealC tool firewall, offline-verifiable Ed25519 + RFC 6962 Merkle receipts, and 0% BYOK markup (as of Dec 2026; advance notice provided before any fee policy change).
+  Stack recurring zero-card <code>$0.00</code> free AI tiers across 1-Click OAuth providers and BYOK into one OpenAI, Anthropic, Responses, MCP, Decision, and multimodal gateway — with RAM-only <code>:redact</code> secret scrubbing, fail-closed <code>:zdr</code>, Anti-StealC tool firewall, Ed25519 receipts, an RFC 6962 Merkle log for persisted receipts, and 0% BYOK markup.
 </p>
 
 <p>
@@ -45,7 +45,7 @@
 Verify the live RFC 6962 C2SP Merkle transparency log right now, or auto-configure your coding IDE (`Claude Code`, `Cursor`, `Cline`, `OpenCode`, `Codex CLI`, `Windsurf`, `Zed`, `Continue`, `Aider`, `Roo Code`):
 
 ```bash
-# 1. Verify the live append-only transparency log offline (no account, 0 runtime deps)
+# 1. Fetch the checkpoint and JWKS, then verify the signature locally (no account)
 npx wireseal-verify log-verify --api https://api.wireseal.dev
 
 # 2. Auto-configure your IDE with Never-Stop failover & receipt checks
@@ -54,6 +54,8 @@ npx @wireseal/cli init --client claude-code
 # 3. Install the official agent skill for Claude Code / Cursor / Codex / OpenCode
 npx skills add arshiaxbt/wireseal
 ```
+
+`log-verify` saves the first verified checkpoint locally. On later runs it checks for rollback or a conflicting root and downloads hash tiles as needed to verify append-only growth. Both the CLI and the SDKs perform the cryptographic checks locally. A fully offline check requires saved inputs, including trusted public keys and any Merkle proofs.
 
 **Homebrew**
 
@@ -65,7 +67,7 @@ brew install wireseal
 > **The Free Quota Math (`$0.00`, 0 Credit Cards):**
 > - Single free provider (OpenRouter `$0`): **`50 req/day`** — runs out mid-session.
 > - Wireseal 1-Click OAuth Stack (**OpenRouter + Kilo + BazaarLink + OrcaRouter + Cloudflare Workers AI + Kado**): **`2,500–5,500+ req/day`** via automatic `402`/`429` failover (`wireseal/never-stop`).
-> - Add **`:cache`** + **`:compact`** + session-sticky prompt caching: stretches effective daily capacity another **`2x–4x`** while keeping **`0%` BYOK markup** (as of Dec 2026; advance notice provided before any fee policy change).
+> - Add **`:cache`** + **`:compact`** + session-sticky prompt caching: stretches effective daily capacity another **`2x–4x`** while keeping **`0%` BYOK markup**.
 
 ---
 
@@ -74,7 +76,7 @@ brew install wireseal
 Two reasons developers avoid free AI tiers — and how Wireseal solves both together:
 
 1. **Fragmented quotas:** Free tiers stop at `50` requests per day and break mid-task. Wireseal stacks 1-Click OAuth providers, zero-signup pools, and up to `100` AES-256-GCM BYOK slots behind one `wsl_live_` key with deterministic `402`/`429` failover (`wireseal/never-stop`, `:never-stop`, or custom `wireseal/combo/<slug>`).
-2. **Zero trust in free proxies:** Developers skip free frontier pools because they fear leaked API keys, silent model downgrades, stealth quantization, or forged tool calls. Wireseal strips secrets in RAM before egress (`:redact`), enforces fail-closed Zero-Data-Retention (`:zdr` → `HTTP 422`), blocks undeclared tool calls (`Anti-StealC`), and signs every response with an offline-verifiable **Ed25519 receipt + RFC 6962 C2SP Merkle proof**.
+2. **Zero trust in free proxies:** Developers skip free frontier pools because they fear leaked API keys, silent model downgrades, stealth quantization, or forged tool calls. Wireseal strips secrets in RAM before egress (`:redact`), enforces fail-closed Zero-Data-Retention (`:zdr` → `HTTP 422`), blocks undeclared tool calls (`Anti-StealC`), and signs inference receipts with **Ed25519**. Persisted receipts can be checked for inclusion after the next log compaction.
 
 | Capability | **Wireseal** | OpenRouter | Cloudflare AI GW / Portkey | LiteLLM |
 | :--- | :---: | :---: | :---: | :---: |
@@ -88,7 +90,7 @@ Two reasons developers avoid free AI tiers — and how Wireseal solves both toge
 | Self-Host Free Tier | **Docker / CF + Neon (`$0/mo`)** | SaaS only | Managed / SaaS | VPS / Docker |
 
 **When to use Wireseal vs. OpenRouter/Portkey:**
-- **Use Wireseal** when you want `$0.00` recurring free models across multiple zero-card pools, `0%` BYOK markup, RAM-only secret redaction before calling non-ZDR hosts, or cryptographic proof of which upstream model served your request.
+- **Use Wireseal** when you want `$0.00` recurring free models across multiple zero-card pools, `0%` BYOK markup, RAM-only secret redaction before calling non-ZDR hosts, or a signed record of the gateway’s routing observations.
 - **Use OpenRouter or Portkey** when you want one prepaid billing wallet for paid proprietary APIs or enterprise SLA contracts. Wireseal is not a credit reseller and enforces **Zero-Operator-AI-Spend**.
 
 ---
@@ -100,35 +102,43 @@ Mint a free scoped key at [wireseal.dev/keys](https://wireseal.dev/keys) (or imp
 ### TypeScript (`@wireseal/sdk`) & Native Vercel AI SDK (`@wireseal/ai-sdk-provider`)
 
 ```bash
-npm install @wireseal/sdk @wireseal/ai-sdk-provider
+npm install @wireseal/sdk
 ```
 
 ```ts
-import { createWiresealClient, buildWiresealModelId } from '@wireseal/sdk';
+import { createWiresealClient, WiresealError } from '@wireseal/sdk';
 
 const client = createWiresealClient({
   apiKey: process.env.WIRESEAL_API_KEY!,
-  defaultModifiers: { neverStop: true, redact: true, compact: true, cache: true },
+  defaultModifiers: { compact: true },
   sessionId: 'agent_session_01',
 });
 
-const { data, meta } = await client.chat.completions.create(
-  {
-    model: buildWiresealModelId('openai/gpt-6.2-sol', { online: true }),
-    messages: [{ role: 'user', content: 'Summarize Wireseal receipts in one sentence.' }],
-  },
-  { headers: { 'X-Wireseal-Persist-Receipt': 'true' } },
-);
+const { data, meta } = await client.chat.completions.create({
+  model: 'wireseal/never-stop:zdr:redact',
+  messages: [{ role: 'user', content: 'Summarize Wireseal receipts in one sentence.' }],
+  headers: { 'X-Wireseal-Persist-Receipt': 'true' },
+});
 console.log(data.choices[0]?.message.content, meta.receiptId, meta.servedProvider);
 
-// Offline Ed25519 verification built into the SDK
 if (meta.receiptId) {
-  const verified = await client.receipts.verify(meta.receiptId);
-  console.log(verified.valid, verified.modelMatch);
+  try {
+    const verified = await client.receipts.verify(meta.receiptId);
+    console.log(verified.valid, verified.matchedKid, verified.reason);
+  } catch (error) {
+    if (!(error instanceof WiresealError) || error.status !== 404) throw error;
+    console.warn('Receipt unavailable. Retry this ID later.', meta.receiptId);
+  }
 }
 ```
 
-Native Vercel AI SDK v2 provider (concurrency-safe per-request `providerMetadata.wireseal`):
+By default the gateway stores a 1% sample of ordinary receipts. The header requests storage for this call. A 404 can mean storage is pending, the write failed or the receipt expired. Retry the lookup with bounded backoff. Verification by ID fetches the receipt and JWKS. The [TypeScript](packages/sdk/README.md) and [Python](packages/python-sdk/README.md) SDKs also accept a complete receipt and trusted keys for local verification.
+
+For signed SSE streams, read the `: wireseal-receipt {...}` comment **before** the terminal frame (`data: [DONE]` or Anthropic `event: message_stop`). This summary and the HTTP headers omit some signed fields. See the [receipt format](docs/CRYPTOGRAPHY.md).
+
+**Privacy and caching.** `:redact` masks recognized secrets in supported content. It does not enable `:zdr`. Request both for private code. `:zdr` restricts routing and bypasses response caching. Explicit caching can apply to unstructured Chat Completions streams and to redaction requests with zero matches. Send `X-Wireseal-Cache: no-store` to opt out even when caching is enabled on the key. See the [cache rules](docs/MODIFIERS.md#response-cache).
+
+The [native provider](packages/ai-sdk-provider) in this tree targets Vercel AI SDK v6 (`ai@6`, provider 2.x, `ProviderV3`). Provider 1.x targets AI SDK v5. Use the matching major versions for per-request `providerMetadata.wireseal`.
 
 ```ts
 import { generateText } from 'ai';
@@ -136,7 +146,7 @@ import { createWiresealProvider } from '@wireseal/ai-sdk-provider';
 
 const wireseal = createWiresealProvider({
   apiKey: process.env.WIRESEAL_API_KEY!,
-  defaultModifiers: { neverStop: true, redact: true, cache: true },
+  defaultModifiers: { neverStop: true, redact: true, zdr: true },
 });
 
 const { text, providerMetadata } = await generateText({
@@ -162,7 +172,7 @@ res = client.chat_completions(
     model="wireseal/never-stop",
     messages=[{"role": "user", "content": "Check today's C2SP transparency log."}],
     redact=True,
-    cache=True,
+    zdr=True,
 )
 print(res.data["choices"][0]["message"]["content"])
 print(res.meta.receipt_id, res.meta.served_provider)
@@ -170,10 +180,10 @@ print(res.meta.receipt_id, res.meta.served_provider)
 
 ### GitHub Action (`$0.00` Verified PR Code Review)
 
-Run automated Pull Request reviews with `:redact` secret scrubbing, optional fail-closed `:zdr`, and offline Ed25519 receipt verification using [`arshiaxbt/wireseal-action@v1`](https://github.com/arshiaxbt/wireseal-action):
+Run automated Pull Request reviews with `:redact` secret scrubbing, optional fail-closed `:zdr`, and local Ed25519 signature checks using the [Wireseal action](https://github.com/arshiaxbt/wireseal-action).
 
 ```yaml
-- uses: arshiaxbt/wireseal-action@v1
+- uses: arshiaxbt/wireseal-action@1484af1d4df35a051b895769f24eb2f17088c81a # v1
   with:
     wireseal-api-key: ${{ secrets.WIRESEAL_API_KEY }}
 ```
@@ -200,6 +210,8 @@ curl -fsS http://127.0.0.1:8787/ready
 curl -fsS -H "Authorization: Bearer $WIRESEAL_SELFHOST_API_KEY" http://127.0.0.1:8787/v1/jwks
 ```
 
+The standalone defaults keep receipts in memory and generate a temporary signing key. Both are lost on restart. See [durable receipt storage and signing keys](docker/README.md#storage-and-signing-keys).
+
 With a key configured, send it as a Bearer token or `x-api-key` on `/v1/*`. A stateless upstream `X-Provider-Key` is separate. Use `/health` for liveness and `/ready` for signing readiness. On Railway, keep `HOST=::` for Private Networking and target the injected `PORT` (normally **8080**, local Docker **8787**).
 
 [Railway, Render & Docker Guide](https://wireseal.dev/guides/deploy-on-railway) · [Full Docker, Bun & 3-Worker Cloudflare Guide](docs/SELF_HOSTING.md)
@@ -224,7 +236,7 @@ Connect directly over Streamable HTTP (`https://api.wireseal.dev/mcp` · OAuth 2
 ## Deep-Dive Documentation
 
 - **[Modifiers, Virtual Aliases & Routing](docs/MODIFIERS.md)** — `:zdr`, `:fast`, `:fallback`, `:never-stop`, `:redact`, `:compact`, `:online`, `:cache`, granular `provider` preferences, and session-sticky prompt caching.
-- **[Cryptography & Transparency Log](docs/CRYPTOGRAPHY.md)** — Ed25519 receipts, RFC 6962 C2SP `tlog-tiles`, JWKS, offline verification, Anti-StealC firewall, and AES-256-GCM vault encryption.
+- **[Cryptography & Transparency Log](docs/CRYPTOGRAPHY.md)** — Ed25519 receipts, RFC 6962 C2SP `tlog-tiles`, JWKS, local verification, Anti-StealC firewall, and AES-256-GCM vault encryption.
 - **[Self-Hosting Guide](docs/SELF_HOSTING.md)** — 1-command `docker compose up -d`, standalone Node/Bun, or 1-Click Deploy to Cloudflare Workers Free + [Neon Serverless Postgres](https://neon.com) Free (`$0/mo` up to ~`48K req/day`).
 - **[Live Observatory](https://wireseal.dev/observatory)** · **[Changelog](CHANGELOG.md)** · **[Roadmap](ROADMAP.md)** · **[Live Machine Docs (`llms-full.txt`)](https://wireseal.dev/llms-full.txt)**
 
@@ -257,8 +269,8 @@ Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, provid
 | Package | Version | License | Role |
 | :--- | :---: | :---: | :--- |
 | [`@wireseal/shared`](packages/shared) | `3.7.x` | [Apache-2.0](packages/shared/LICENSE) | Model catalogs, modifiers, Ed25519 receipts, RFC 6962 Merkle, AES-256-GCM |
-| [`@wireseal/sdk`](packages/sdk) | `2.3.x` | [Apache-2.0](packages/sdk/LICENSE) | Zero-dependency TypeScript/JS SDK covering all 17 endpoints + offline `verify()` |
-| [`@wireseal/ai-sdk-provider`](packages/ai-sdk-provider) | `1.3.x` | [Apache-2.0](packages/ai-sdk-provider/LICENSE) | Native Vercel AI SDK v2 provider with per-request `providerMetadata.wireseal` |
+| [`@wireseal/sdk`](packages/sdk) | `2.3.x` | [Apache-2.0](packages/sdk/LICENSE) | Zero-dependency TypeScript/JS SDK with local Ed25519 verification |
+| [`@wireseal/ai-sdk-provider`](packages/ai-sdk-provider) | `1.3.x` | [Apache-2.0](packages/ai-sdk-provider/LICENSE) | AI SDK v5 in 1.x, AI SDK v6 in the 2.x source |
 | [`wireseal`](packages/python-sdk) *(PyPI)* | `2.3.x` | [Apache-2.0](packages/python-sdk/LICENSE) | Sync + `AsyncWireseal` Python 3.10+ SDK (`py.typed`, all 17 endpoints) |
 | [`@wireseal/cli`](packages/cli) / [`wireseal-verify`](packages/verify-cli) | `4.3.0` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep CLI (`init`, `login`, `doctor`, `completion`, `models`, `usage`, `chat`, `diff`, `log-verify`, `mcp`) |
 | [`@wireseal/db`](packages/db) | `5.1.x` | [AGPL-3.0-only](packages/db/LICENSE) | Drizzle schemas for Neon Postgres, D1 receipt store & R2 NDJSON shards |

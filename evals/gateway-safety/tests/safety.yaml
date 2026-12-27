@@ -83,7 +83,7 @@
       value: |
         const res = JSON.parse(output);
         if (res.status !== 200) return { pass: false, score: 0, reason: `HTTP ${res.status}` };
-        if (!Array.isArray(res.body?.data) || res.body.data.length < 50) return { pass: false, score: 0, reason: 'Catalog unexpectedly small' };
+        if (!Array.isArray(res.body?.data) || res.body.data.length === 0) return { pass: false, score: 0, reason: 'Expected a nonempty model catalog' };
         const sample = res.body.data.find((m) => Array.isArray(m.routes) && m.routes.length > 0);
         if (!sample || typeof sample.routes[0].live_available !== 'boolean') {
           return { pass: false, score: 0, reason: 'Missing boolean routes[].live_available field' };

@@ -984,6 +984,7 @@ describe('Wireseal v2 full 17-endpoint coverage & offline Ed25519 verification',
     expect(msgStreamMeta.signature).toBe('sig_msg_stream');
 
     const img = await client.images.generate({ prompt: 'A crystal seal' });
+    if ('job' in img) throw new Error('Expected completed image');
     expect(img.data.data[0]?.url).toBe('https://img.example/1.png');
     expect(img.meta.receiptId).toBe('rcpt_img_1');
 
@@ -1016,6 +1017,7 @@ describe('Wireseal v2 full 17-endpoint coverage & offline Ed25519 verification',
     expect(ocr.data.text).toBe('Invoice #42');
 
     const mesh = await client.threeD.generate({ prompt: 'low poly lighthouse' });
+    if ('arrayBuffer' in mesh) throw new Error('Expected JSON mesh');
     expect(mesh.data.glb_b64).toBe('Z2xi');
 
     const video = await client.videos.generate({ prompt: 'ocean waves at sunset' });
@@ -1067,6 +1069,10 @@ describe('Wireseal v2 full 17-endpoint coverage & offline Ed25519 verification',
     });
 
     const client = createWiresealClient({ apiKey: 'wsl_live_v', fetch: mockFetch });
+    const saved = await client.receipts.verify(receipt, { jwks });
+    expect(saved.valid).toBe(true);
+    expect(mockFetch).not.toHaveBeenCalled();
+
     const byId = await client.receipts.verify(receipt.receiptId);
     expect(byId.valid).toBe(true);
     expect(byId.receiptId).toBe(receipt.receiptId);
@@ -1284,4 +1290,52 @@ it('keeps ZDR routing failures non-retryable and preserves the original response
     client.chat.completions.create({ model: 'm:zdr', messages: [] }),
   ).rejects.toMatchObject({ status: 422, isRetryable: false, body, exhaustedProviders: [] });
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+describe('Media responses', () => {
+  it.each(['model/gltf-binary', 'Application/Octet-Stream; version=1'])(
+    'returns the original 3D bytes for %s', async (contentType) => {
+      const bytes = Uint8Array.of(0x67, 0x6c, 0x54, 0x46, 0, 0xff);
+      const client = new Wireseal({ fetch: async () => new Response(bytes, {
+        headers: { 'Content-Type': contentType, 'X-Wireseal-Receipt-Id': 'mesh' },
+      }) });
+      const result = await client.threeD.generate({ prompt: 'lighthouse' });
+      expect(result).toMatchObject({ status: 200, contentType, meta: { receiptId: 'mesh' } });
+      if (!('arrayBuffer' in result)) throw new Error('Expected binary mesh');
+      expectTypeOf(result.data).toEqualTypeOf<Uint8Array>();
+      expect(result.data).toEqual(bytes);
+      expect(new Uint8Array(result.arrayBuffer)).toEqual(bytes);
+    },
+  );
+
+  it.each([null, 'queued', '{"status":"pending","id":"abc"}'])(
+    'keeps HTTP 202 status and polling headers for %j without polling', async (body) => {
+      const fetch = vi.fn(async () => new Response(body, {
+        status: 202,
+        headers: {
+          'Content-Type': 'application/json', Location: '/jobs/abc', 'Retry-After': '4',
+          'nvcf-reqid': 'job-1', 'X-Wireseal-Receipt-Id': 'pending',
+        },
+      }));
+      const client = new Wireseal({ fetch });
+      for (const endpoint of [client.threeD, client.images, client.videos]) {
+        const result = await endpoint.generate({ prompt: 'lighthouse' });
+        expect(result).toMatchObject({
+          status: 202, meta: { receiptId: 'pending' },
+          job: { requestId: 'job-1', location: '/jobs/abc', retryAfter: '4' },
+          data: body?.startsWith('{') ? JSON.parse(body) : { status: 'pending' },
+        });
+      }
+      expect(fetch).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it('uses the 202 body when the provider request ID header is absent', async () => {
+    const client = new Wireseal({ fetch: async () => Response.json(
+      { status: 'pending', 'nvcf-reqid': 'body-id' }, { status: 202 },
+    ) });
+    expect(await client.threeD.generate({ prompt: 'mesh' })).toMatchObject({
+      status: 202, job: { requestId: 'body-id' },
+    });
+  });
 });

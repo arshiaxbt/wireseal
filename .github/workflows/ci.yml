@@ -46,6 +46,9 @@ jobs:
       - name: Run Oxlint static analysis across monorepo
         run: pnpm run lint:oxlint
 
+      - name: Test release, probe and deployment configuration
+        run: node --test .github/scripts/workflows.test.mjs
+
       - name: Typecheck
         run: pnpm typecheck
 
@@ -66,7 +69,7 @@ jobs:
       - name: Verify standalone CLI & npm pack --dry-run for publishable packages
         run: |
           set -euo pipefail
-          node packages/verify-cli/dist/cli.js --version
+          bash .github/scripts/check-packaged-cli.sh
 
           for pkg_dir in \
             packages/shared \

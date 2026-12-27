@@ -1630,3 +1630,59 @@ describe('Vercel AI SDK v6 runtime integration (generateText, streamText, embed)
     ]);
   });
 });
+
+it('warns about non-image files in both v3 modes and preserves user images and text', async () => {
+  const requests: unknown[] = [];
+  const model = createWiresealProvider({
+    fetch: async (_, init) => {
+      requests.push(JSON.parse(String(init?.body)).messages);
+      return Response.json({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] });
+    },
+  })('wireseal/auto');
+  const prompt = [
+    { role: 'user', content: [
+      { type: 'text', text: 'describe' },
+      { type: 'file', mediaType: 'application/pdf', data: new URL('https://example.com/doc.pdf') },
+      { type: 'file', mediaType: 'audio/wav', data: new Uint8Array([0]) },
+      { type: 'file', mediaType: 'image/png', data: new Uint8Array([1, 2]) },
+      { type: 'file', mediaType: 'image/*', data: new URL('https://example.com/p.jpg') },
+    ] },
+    { role: 'assistant', content: [
+      { type: 'text', text: 'ok' },
+      { type: 'file', mediaType: 'text/plain', data: 'YWJj' },
+    ] },
+  ] as const;
+  const warnings = ['application/pdf', 'audio/wav', 'text/plain'].map((type) => ({
+    type: 'unsupported', feature: `file:${type}`,
+  }));
+  expect((await model.doGenerate({ prompt })).warnings).toMatchObject(warnings);
+  const parts = await readAllStreamParts((await model.doStream({ prompt })).stream);
+  expect(parts[0]).toMatchObject({ type: 'stream-start', warnings });
+  expect(requests).toHaveLength(2);
+  for (const messages of requests) {
+    expect(messages).toEqual([
+      { role: 'user', content: [
+        { type: 'text', text: 'describe' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,AQI=' } },
+        { type: 'image_url', image_url: { url: 'https://example.com/p.jpg' } },
+      ] },
+      { role: 'assistant', content: 'ok' },
+    ]);
+  }
+});
+
+it('reports a PDF-only prompt and never emits an image URL for its data', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () =>
+    Response.json({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
+  );
+  const model = createWiresealProvider({ fetch })('wireseal/auto');
+  const data = 'data:application/pdf;base64,JVBERi0=';
+  for (const mediaType of ['application/pdf', 'image/png']) {
+    const { warnings } = await model.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'file', data, mediaType }] }],
+    });
+    expect(warnings).toMatchObject([{ type: 'unsupported', feature: `file:${mediaType}` }]);
+    expect(fetch.mock.calls.at(-1)?.[1]?.body).not.toContain('image_url');
+    expect(fetch.mock.calls.at(-1)?.[1]?.body).not.toContain('JVBERi0=');
+  }
+});

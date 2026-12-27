@@ -9,7 +9,7 @@ services:
     plan: free
     image:
       url: ghcr.io/arshiaxbt/wireseal:latest
-    healthCheckPath: /health
+    healthCheckPath: /ready
     envVars:
       - key: HOST
         value: "0.0.0.0"

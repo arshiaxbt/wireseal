@@ -109,7 +109,7 @@ Options:
   --non-interactive      Run init without interactive prompts
   --dry-run              Preview init config changes without writing files or running live smoke test
   --state-file PATH      Local checkpoint state file for log-verify (default: ${DEFAULT_STATE_FILE})
-  --byok KEY             Official upstream API key for blind diff (stays strictly local — NEVER sent to Wireseal)
+  --byok KEY             Official upstream API key for blind diff (sent only to the selected upstream)
   --prompts N            Number of randomized prompts for diff (default: 3, range: 1-10)
   --json                 Output machine-readable JSON
   -v, --version          Print CLI version

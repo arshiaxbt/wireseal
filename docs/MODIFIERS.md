@@ -6,14 +6,27 @@ All 8 routing modifiers can be appended to any canonical model slug or virtual a
 
 | Modifier | Header Equivalent | Behavior |
 | :--- | :--- | :--- |
-| `:zdr` | `X-Wireseal-Zdr-Only: true` | **Fail-closed Zero-Data-Retention.** Restricts routing strictly to ZDR-verified upstreams. Returns `HTTP 422` if no ZDR route is connected or if combined with `:online`. |
+| `:zdr` | `X-Wireseal-Zdr-Only: true` | **Zero Data Retention (ZDR).** Restricts routing and fallback to routes classified as ZDR by the gateway. Returns `HTTP 422` if no ZDR route is connected or if combined with `:online`. |
 | `:fast` | `X-Wireseal-Sort: latency` | Prioritizes lowest live observed p50 TTFT / highest throughput healthy routes. |
 | `:fallback` | `X-Wireseal-Allow-Fallback: true` | Enables cross-provider fallback within the requested model's verified upstream routes on `402`/`429`/`5xx`. |
-| `:never-stop` | `X-Wireseal-Never-Stop: true` | Deterministic 4-model distinct-provider peer cascade on `402`/`429` exhaustion. Bare pinned models without `:never-stop` enforce strict Zero-Silent-Fallback. |
-| `:redact` | `X-Wireseal-Redact: true` | **In-RAM Reversible Secret & PII Shield.** Scrubs API keys (`sk-`, `wsl_live_`, `ghp_`, `AIza`, `nvapi-`, `gsk_`, `xox*`, `AKIA`), JWTs, PEM keys, DB URLs, bearer tokens, and emails before upstream egress, then restores them across JSON and SSE replies (`X-Wireseal-Redact-Mode: one-way` keeps output scrubbed). Supported across chat, responses, messages, decisions, embeddings, rerank, and OCR. |
+| `:never-stop` | `X-Wireseal-Never-Stop: true` | Allows a peer model on a different provider when the requested model exhausts its quota (`402` or `429`). |
+| `:redact` | `X-Wireseal-Redact: true` | Masks recognized secrets and email addresses in supported text in RAM. By default the gateway restores placeholders in replies. Set `X-Wireseal-Redact-Mode: one-way` to keep them masked. Redaction does not request ZDR. |
 | `:compact` | `X-Wireseal-Compact: true` | Deterministically collapses repetitive stack frames, oversized inline base64/hex blobs, extra blank lines, and long older tool outputs (>4,000 chars) while preserving system prompts and recent turns (`X-Wireseal-Compacted-Chars`). |
 | `:online` | `X-Wireseal-Online: true` | Grounds any LLM with zero-key live web search snippets and dated citations (`X-Wireseal-Web-Search: active`). Fails closed (`HTTP 422`) when `:zdr` is active. |
-| `:cache` | `X-Wireseal-Cache: true` | Serves repeated deterministic non-streaming requests from Cloudflare Edge Cache at `$0` upstream quota (`X-Wireseal-Cache: HIT`) while signing fresh Ed25519 receipts. Automatically bypasses `:zdr`, `:online`, streaming, and redacted prompts. |
+| `:cache` | `X-Wireseal-Cache: true` | Requests exact-match response caching where eligible. Check `X-Wireseal-Cache` for `HIT`, `MISS` or `BYPASS` when emitted. |
+
+## Private code and sensitive prompts
+
+For a private repository, use `wireseal/never-stop:zdr:redact` to combine failover, the ZDR routing restriction and text masking. Each is independent. A request using only `:redact` can still use a non-ZDR route. A request using only `:zdr` can still send unmasked text. Keep secrets out of metadata and attachments and check the provider's account-level retention settings. A signed `zdrEnforced` field records the gateway's routing decision.
+
+## Response cache
+
+- **Opt out** with `X-Wireseal-Cache: no-store`. This overrides `:cache` and key defaults. `false` and `0` also disable response caching.
+- **Explicit opt-in** comes from `:cache`, `X-Wireseal-Cache: true` (or `1`) or a cache-enabled key. It can apply even with nonzero temperature. `X-Wireseal-Cache: auto` alone applies to non-streaming requests at temperature zero or endpoints treated as deterministic by the gateway.
+- **Bypass** applies when the cache decision sees ZDR, online search, playground or live-proof traffic, or active redaction with detected matches. Active redaction also bypasses caching for opaque OCR inputs. With zero matches, other text requests can still be cached. Use `no-store` for sensitive content even if you enable redaction.
+- **Streaming** normally bypasses the response cache. Explicitly enabled Chat Completions streams can use it unless the response format is `json_schema` or `json_object`. Messages and Responses streams bypass it.
+
+The response cache, upstream prompt caching and [receipt persistence](CRYPTOGRAPHY.md#receipt-delivery) are separate. A response cache hit can still receive a fresh receipt.
 
 ## Granular `provider` Routing Preferences
 

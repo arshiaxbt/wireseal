@@ -214,3 +214,54 @@ class TestInjectedTransport(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(caught.exception.is_retryable)
         transport.send.assert_awaited_once()
         reply.aclose.assert_awaited_once()
+
+
+class TestMediaResponses(unittest.IsolatedAsyncioTestCase):
+    async def responses(self, method, status, content, headers):
+        headers["X-Wireseal-Receipt-Id"] = "mesh"
+        results = []
+        for client in (Wireseal(), AsyncWireseal(prefer_httpx=False)):
+            reply = io.BytesIO(content)
+            reply.headers = headers
+            reply.status = status
+            with patch("urllib.request.urlopen", return_value=reply):
+                call = getattr(client, method)("lighthouse")
+                results.append(await call if isinstance(client, AsyncWireseal) else call)
+            self.assertTrue(reply.closed)
+        reply = SimpleNamespace(status_code=status, content=content, headers=headers,
+                                text=content.decode(errors="replace"))
+        transport = Mock(request=AsyncMock(return_value=reply))
+        results.append(await getattr(AsyncWireseal(httpx_client=transport), method)("lighthouse"))
+        transport.request.assert_awaited_once()
+        for result in results:
+            self.assertEqual(result.status_code, status)
+            self.assertEqual(result.meta.receipt_id, "mesh")
+        return results
+
+    async def test_binary_mesh_preserves_bytes(self):
+        content = b"glTF\x00\xff"
+        for media_type in ("model/gltf-binary", "Application/Octet-Stream; version=1"):
+            for result in await self.responses("generate_3d", 200, content, {"content-type": media_type}):
+                self.assertEqual(result.content, content)
+                self.assertEqual(result.content_type, media_type)
+
+    async def test_completed_json_mesh(self):
+        for result in await self.responses("generate_3d", 200, b'{"glb_b64":"Z2xi"}', {}):
+            self.assertEqual(result.data, {"glb_b64": "Z2xi"})
+
+    async def test_async_job_headers_with_empty_text_and_json_bodies(self):
+        for method in ("generate_3d", "images_generate", "generate_video"):
+            for body in (b"", b"queued", b'{"status":"pending","id":"abc"}'):
+                headers = {"Content-Type": "application/json", "Retry-After": "4",
+                           "Location": "/jobs/abc", "nvcf-reqid": "job-1"}
+                for result in await self.responses(method, 202, body, headers):
+                    self.assertEqual(result.job.request_id, "job-1")
+                    self.assertEqual(result.job.location, "/jobs/abc")
+                    self.assertEqual(result.job.retry_after, "4")
+                    self.assertEqual(result.data["status"], "pending")
+                    if body.startswith(b"{"):
+                        self.assertEqual(result.data["id"], "abc")
+
+    async def test_job_id_in_body(self):
+        for result in await self.responses("generate_3d", 202, b'{"nvcf-reqid":"body-id"}', {}):
+            self.assertEqual(result.job.request_id, "body-id")

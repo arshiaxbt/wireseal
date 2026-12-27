@@ -27,6 +27,9 @@ from .client import (
     _MediaModifiers,
     _ModelModifiers,
     _SSEDecoder,
+    _THREE_D_ACCEPT,
+    _decode_3d,
+    _decode_generation,
     _decode_transcription,
     _encode_multipart_form_data,
     _http_error_from_response,
@@ -251,6 +254,8 @@ class AsyncWireseal:
         )
         if not 200 <= response.status_code < 300:
             raise _build_httpx_error(response)
+        if response.status_code == 202 and path in ("/images/generations", "/videos/generations"):
+            return _decode_generation(response.text, response.headers, response.status_code)
         meta = parse_wireseal_headers(response.headers)
         raw = response.text
         ct = _normalize_headers_map(response.headers).get("content-type", "")
@@ -921,7 +926,7 @@ class AsyncWireseal:
         session_id: str | None = None,
         extra_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
-    ) -> WiresealResponse:
+    ) -> WiresealResponse | WiresealBinaryResponse:
         modifiers = _MediaModifiers(
             zdr=zdr, fast=fast, fallback=fallback, never_stop=never_stop,
             redact=redact, cache=cache,
@@ -953,7 +958,18 @@ class AsyncWireseal:
             session_id=session_id or self.session_id,
             extra_headers=extra_headers,
         )
-        return await self._httpx_json("POST", "/3d/generations", payload=payload, headers=req_headers)
+        response = await self._httpx_client.request(
+            "POST",
+            f"{self.base_url}/3d/generations",
+            content=json.dumps(payload).encode("utf-8"),
+            headers=self._build_httpx_headers(
+                headers=req_headers, accept=_THREE_D_ACCEPT, content_type="application/json",
+            ),
+            timeout=self.timeout,
+        )
+        if not 200 <= response.status_code < 300:
+            raise _build_httpx_error(response)
+        return _decode_3d(response.content, response.headers, response.status_code)
 
     async def generate_video(
         self,

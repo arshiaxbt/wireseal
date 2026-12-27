@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 name: Community BYOK Authenticity Probes
 
 on:
@@ -6,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       model:
-        description: 'Optional canonical model ID to probe (defaults to flagship set)'
+        description: 'Canonical model ID for the Wireseal CLI probe'
         required: false
         default: 'deepseek/deepseek-v4.1-flash-1214'
         type: string
@@ -22,70 +23,73 @@ jobs:
   probe:
     name: Zero-Operator-Spend Community BYOK Probes
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HAS_CANARY: ${{ secrets.WIRESEAL_CANARY_API_KEY != '' }}
+      HAS_GROQ: ${{ secrets.BYOK_GROQ_API_KEY != '' }}
+      HAS_VERIFIER: ${{ secrets.WIRESEAL_VERIFIER_URL != '' && secrets.WIRESEAL_INTERNAL_SECRET != '' }}
+    outputs:
+      executed: ${{ steps.report.outputs.executed }}
+      skipped: ${{ steps.report.outputs.skipped }}
+      failed: ${{ steps.report.outputs.failed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-
-      - name: Check whether optional community BYOK secrets are configured
-        id: gate
-        env:
-          WIRESEAL_CANARY_API_KEY: ${{ secrets.WIRESEAL_CANARY_API_KEY }}
-          WIRESEAL_INTERNAL_SECRET: ${{ secrets.WIRESEAL_INTERNAL_SECRET }}
-          BYOK_OPENROUTER_API_KEY: ${{ secrets.BYOK_OPENROUTER_API_KEY }}
-          BYOK_GROQ_API_KEY: ${{ secrets.BYOK_GROQ_API_KEY }}
-          BYOK_GOOGLE_AI_STUDIO_API_KEY: ${{ secrets.BYOK_GOOGLE_AI_STUDIO_API_KEY }}
-          BYOK_CLOUDFLARE_WORKERS_AI_KEY: ${{ secrets.BYOK_CLOUDFLARE_WORKERS_AI_KEY }}
-        run: |
-          if [ -z "${WIRESEAL_CANARY_API_KEY}" ] && [ -z "${BYOK_OPENROUTER_API_KEY}" ] && [ -z "${BYOK_GROQ_API_KEY}" ] && [ -z "${BYOK_GOOGLE_AI_STUDIO_API_KEY}" ] && [ -z "${BYOK_CLOUDFLARE_WORKERS_AI_KEY}" ]; then
-            echo "No optional BYOK_* or WIRESEAL_CANARY_API_KEY secrets configured — skipping cleanly ($0 operator spend)."
-            echo "configured=false" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-          echo "configured=true" >> "${GITHUB_OUTPUT}"
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
-        if: steps.gate.outputs.configured == 'true'
+        if: env.HAS_CANARY == 'true'
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
 
       - name: Setup Node.js 22
-        if: steps.gate.outputs.configured == 'true'
+        if: env.HAS_CANARY == 'true'
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
           cache: pnpm
 
       - name: Build wireseal-verify CLI
-        if: steps.gate.outputs.configured == 'true'
+        if: env.HAS_CANARY == 'true'
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @wireseal/shared build
           pnpm --filter wireseal-verify build
 
-      - name: Run zero-operator-spend BYOK probes
-        if: steps.gate.outputs.configured == 'true'
+      - name: Run Wireseal CLI probe with the community canary key
+        id: gateway
+        if: env.HAS_CANARY == 'true'
+        continue-on-error: true
         env:
           TARGET_MODEL: ${{ inputs.model || 'deepseek/deepseek-v4.1-flash-1214' }}
           WIRESEAL_API_KEY: ${{ secrets.WIRESEAL_CANARY_API_KEY }}
-          WIRESEAL_VERIFIER_URL: ${{ secrets.WIRESEAL_VERIFIER_URL }}
-          WIRESEAL_INTERNAL_SECRET: ${{ secrets.WIRESEAL_INTERNAL_SECRET }}
-          BYOK_OPENROUTER_API_KEY: ${{ secrets.BYOK_OPENROUTER_API_KEY }}
-          BYOK_GROQ_API_KEY: ${{ secrets.BYOK_GROQ_API_KEY }}
-          BYOK_GOOGLE_AI_STUDIO_API_KEY: ${{ secrets.BYOK_GOOGLE_AI_STUDIO_API_KEY }}
-          BYOK_CLOUDFLARE_WORKERS_AI_KEY: ${{ secrets.BYOK_CLOUDFLARE_WORKERS_AI_KEY }}
         run: |
           set -euo pipefail
-          if [ -n "${WIRESEAL_API_KEY}" ]; then
-            echo "Running blind authenticity probe for ${TARGET_MODEL} via wireseal-verify..."
-            node packages/verify-cli/dist/cli.js probe "${TARGET_MODEL}" --api https://api.wireseal.dev
-          fi
+          node packages/verify-cli/dist/cli.js probe "$TARGET_MODEL" --api https://api.wireseal.dev --json |
+            jq -e '{ok, probes: [.probes[] | {kind, status}]} | ., (.ok == true and (.probes | length) > 0)'
 
-          if [ -n "${WIRESEAL_VERIFIER_URL}" ] && [ -n "${WIRESEAL_INTERNAL_SECRET}" ] && [ -n "${BYOK_GROQ_API_KEY}" ]; then
-            echo "Triggering stateless verifier /internal/live-proof probe using caller BYOK key..."
-            NONCE="ci_probe_$(date +%s)"
-            curl -fsS -X POST "${WIRESEAL_VERIFIER_URL%/}/internal/live-proof" \
-              -H "X-Wireseal-Internal-Secret: ${WIRESEAL_INTERNAL_SECRET}" \
-              -H "X-Provider-Key: ${BYOK_GROQ_API_KEY}" \
-              -H "Content-Type: application/json" \
-              -d "{\"modelId\":\"qwen/qwen3.8-27b\",\"nonce\":\"${NONCE}\",\"upstreamOverride\":\"groq\"}" >/dev/null
-            echo "Stateless live-proof probe succeeded."
-          fi
+      - name: Run stateless Groq live proof with the community BYOK key
+        id: groq
+        if: "!cancelled() && env.HAS_GROQ == 'true' && env.HAS_VERIFIER == 'true'"
+        continue-on-error: true
+        env:
+          WIRESEAL_VERIFIER_URL: ${{ secrets.WIRESEAL_VERIFIER_URL }}
+          WIRESEAL_INTERNAL_SECRET: ${{ secrets.WIRESEAL_INTERNAL_SECRET }}
+          BYOK_GROQ_API_KEY: ${{ secrets.BYOK_GROQ_API_KEY }}
+        run: |
+          set -euo pipefail
+          nonce="ci_probe_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
+          curl -fsS --proto '=https' --max-time 60 "${WIRESEAL_VERIFIER_URL%/}/internal/live-proof" \
+            -H "X-Wireseal-Internal-Secret: ${WIRESEAL_INTERNAL_SECRET}" \
+            -H "X-Provider-Key: ${BYOK_GROQ_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -nc --arg nonce "$nonce" '{modelId:"qwen/qwen3.8-27b", nonce:$nonce, upstreamOverride:"groq"}')" |
+            jq -e --arg nonce "$nonce" '.ok == true and .passed == true and .nonce == $nonce' >/dev/null
+
+      - name: Report executed, skipped and failed probes
+        id: report
+        if: always()
+        env:
+          GATEWAY_OUTCOME: ${{ steps.gateway.outcome }}
+          GROQ_OUTCOME: ${{ steps.groq.outcome }}
+        run: bash .github/scripts/report-community-probes.sh

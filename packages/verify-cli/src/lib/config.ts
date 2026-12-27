@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { readApiKeyFromDotEnv } from '../commands/mcp.js';
+import { DEFAULT_API_BASE_URL, normalizeApiBaseUrl } from './http.js';
 
 export interface WiresealCliConfig {
   readonly apiKey?: string;
@@ -64,30 +65,72 @@ export async function writeWiresealConfig(
   return configPath;
 }
 
+function readDotEnv(cwd: string): WiresealCliConfig {
+  try {
+    const values: Record<string, string> = {};
+    for (const line of readFileSync(path.join(cwd, '.env'), 'utf8').split(/\r?\n/)) {
+      const match = /^(?:export\s+)?(WIRESEAL_API_KEY|WIRESEAL_API_URL|WIRESEAL_API_BASE)\s*=\s*(.+)$/.exec(line.trim());
+      if (!match) continue;
+      const value = match[2]!.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+      if (value) values[match[1]!] ??= value;
+    }
+    return { apiKey: values.WIRESEAL_API_KEY, apiBaseUrl: values.WIRESEAL_API_BASE ?? values.WIRESEAL_API_URL };
+  } catch {
+    return {};
+  }
+}
+
+export function readApiKeyFromDotEnv(cwd: string): string | undefined {
+  return readDotEnv(cwd).apiKey;
+}
+
+export function credentialBase(savedBase: string, override?: string): string {
+  const saved = normalizeApiBaseUrl(savedBase);
+  const target = normalizeApiBaseUrl(override ?? saved);
+  if (new URL(target).origin !== new URL(saved).origin) {
+    throw new Error('Saved API key belongs to a different gateway origin. Pass --key or set WIRESEAL_API_KEY for this gateway.');
+  }
+  return target;
+}
+
 export async function resolveSavedApiKey(options: {
   readonly apiKey?: string;
+  readonly apiBaseUrl?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly cwd?: string;
   readonly homeDir?: string;
 }): Promise<{
   readonly apiKey: string | undefined;
+  readonly apiBaseUrl: string;
   readonly source: 'flag' | 'env' | 'dotenv' | 'config' | 'none';
 }> {
+  const env = options.env;
+  const override = options.apiBaseUrl ?? env?.WIRESEAL_API_URL ?? env?.WIRESEAL_API_BASE;
+  const apiBaseUrl = normalizeApiBaseUrl(override ?? DEFAULT_API_BASE_URL);
   const direct = options.apiKey?.trim();
-  if (direct) return { apiKey: direct, source: 'flag' };
+  if (direct) return { apiKey: direct, apiBaseUrl, source: 'flag' };
 
-  const fromEnv = options.env?.['WIRESEAL_API_KEY']?.trim();
-  if (fromEnv) return { apiKey: fromEnv, source: 'env' };
+  const fromEnv = env?.WIRESEAL_API_KEY?.trim();
+  if (fromEnv) return { apiKey: fromEnv, apiBaseUrl, source: 'env' };
 
-  if (options.cwd) {
-    const fromDotEnv = readApiKeyFromDotEnv(options.cwd);
-    if (fromDotEnv) return { apiKey: fromDotEnv, source: 'dotenv' };
+  const saved = await readWiresealConfig(options.homeDir ?? env?.HOME ?? env?.USERPROFILE);
+  const local = options.cwd ? readDotEnv(options.cwd) : undefined;
+  if (local?.apiKey) {
+    // Older project files may have copied the login key without its base.
+    const base = local.apiKey === saved?.apiKey
+      ? credentialBase(saved.apiBaseUrl ?? DEFAULT_API_BASE_URL, local.apiBaseUrl)
+      : local.apiBaseUrl;
+    return {
+      apiKey: local.apiKey, source: 'dotenv',
+      apiBaseUrl: base ? credentialBase(base, override) : apiBaseUrl,
+    };
   }
-
-  const saved = await readWiresealConfig(options.homeDir);
   if (saved?.apiKey) {
-    return { apiKey: saved.apiKey, source: 'config' };
+    return {
+      apiKey: saved.apiKey, source: 'config',
+      apiBaseUrl: credentialBase(saved.apiBaseUrl ?? DEFAULT_API_BASE_URL, override),
+    };
   }
 
-  return { apiKey: undefined, source: 'none' };
+  return { apiKey: undefined, apiBaseUrl, source: 'none' };
 }

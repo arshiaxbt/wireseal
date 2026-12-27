@@ -24,6 +24,9 @@ const BOOLEAN_FLAGS = new Set([
   'no-open',
   'no-stream',
   'no-think',
+  'stdin',
+  'fast',
+  'fallback',
 ]);
 
 /**

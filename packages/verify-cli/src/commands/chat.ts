@@ -20,6 +20,7 @@ import {
   HEADER_WIRESEAL_ZDR_ENFORCED,
   HEADER_WIRESEAL_ZDR_ONLY,
 } from '@wireseal/shared';
+import { readSseData } from '../lib/sse.js';
 import { createStyler, formatDivider } from '../lib/format.js';
 import { DEFAULT_API_BASE_URL, normalizeApiBaseUrl, parseCountHeader, type FetchLike } from '../lib/http.js';
 
@@ -366,6 +367,27 @@ function extractMidStreamError(parsed: Record<string, unknown>): string | null {
   return isResponseFailed ? 'Wireseal response stream failed' : 'Wireseal mid-stream error';
 }
 
+async function readCompletion(res: Response) {
+  const json: unknown = await res.json();
+  if (!json || typeof json !== 'object' || Array.isArray(json)) {
+    throw new Error('Invalid chat completion JSON.');
+  }
+  const body = json as Record<string, unknown>;
+  const error = extractMidStreamError(body);
+  if (error || body.error != null) throw new Error(error ?? 'Chat completion returned an error.');
+  const message: unknown = Array.isArray(body.choices) ? body.choices[0]?.message : null;
+  if (!message || typeof message !== 'object' || !('content' in message) ||
+      typeof message.content !== 'string' || !message.content.length) {
+    throw new Error('Missing or invalid choices[0].message.content in chat completion.');
+  }
+  const usage = body.usage && typeof body.usage === 'object' && !Array.isArray(body.usage)
+    ? body.usage as Record<string, unknown> : null;
+  const reasoning = 'reasoning_content' in message && typeof message.reasoning_content === 'string'
+    ? message.reasoning_content
+    : 'reasoning' in message && typeof message.reasoning === 'string' ? message.reasoning : '';
+  return { content: message.content, reasoning, usage };
+}
+
 export async function runChat(options: ChatCommandOptions): Promise<ChatResult> {
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   const apiBaseUrl = normalizeApiBaseUrl(options.apiBaseUrl ?? DEFAULT_API_BASE_URL);
@@ -449,52 +471,23 @@ export async function runChat(options: ChatCommandOptions): Promise<ChatResult> 
   const webSources = res.headers.get(HEADER_WIRESEAL_WEB_SOURCES);
   const webCitations = parseWebCitationsHeader(res.headers.get(HEADER_WIRESEAL_WEB_CITATIONS));
 
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      const errJson = (await res.json()) as { error?: { message?: string } };
-      if (errJson?.error?.message) detail = `HTTP ${res.status}: ${errJson.error.message}`;
-    } catch {
-      // ignore
+  const meta = {
+    apiBaseUrl, modelRequested: effectiveModel, receiptId, signature, modelServed,
+    upstreamProvider, redactedCount, webSources, webCitations,
+  };
+  try {
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      throw new Error(`HTTP ${res.status}${json?.error?.message ? ': ' + json.error.message : ''}`);
     }
+    const { content, usage } = await readCompletion(res);
+    return { ...meta, ok: true, content, usage, error: null };
+  } catch (err) {
     return {
-      ok: false,
-      apiBaseUrl,
-      modelRequested: effectiveModel,
-      content: '',
-      receiptId,
-      signature,
-      modelServed,
-      upstreamProvider,
-      redactedCount,
-      webSources,
-      webCitations,
-      usage: null,
-      error: `Chat completion failed (${detail}).`,
+      ...meta, ok: false, content: '', usage: null,
+      error: `Chat completion failed (${err instanceof Error ? err.message : String(err)}).`,
     };
   }
-
-  const json = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string | null } }>;
-    usage?: Record<string, unknown>;
-  };
-  const content = json.choices?.[0]?.message?.content ?? '';
-
-  return {
-    ok: true,
-    apiBaseUrl,
-    modelRequested: effectiveModel,
-    content,
-    receiptId,
-    signature,
-    modelServed,
-    upstreamProvider,
-    redactedCount,
-    webSources,
-    webCitations,
-    usage: json.usage ?? null,
-    error: null,
-  };
 }
 
 /**
@@ -653,98 +646,7 @@ export async function streamChatTurn(
   const thinkSplitter = createThinkStreamSplitter(emitReasoning, emitContent);
 
   const responseContentType = (res.headers.get('content-type') ?? '').toLowerCase();
-  if (responseContentType.includes('application/json')) {
-    try {
-      const json = (await res.json()) as {
-        choices?: Array<{
-          message?: {
-            content?: string | null;
-            reasoning_content?: string | null;
-            reasoning?: string | null;
-          };
-        }>;
-        usage?: Record<string, unknown>;
-      };
-      const msg = json.choices?.[0]?.message;
-      const rText =
-        typeof msg?.reasoning_content === 'string' && msg.reasoning_content.length > 0
-          ? msg.reasoning_content
-          : typeof msg?.reasoning === 'string' && msg.reasoning.length > 0
-            ? msg.reasoning
-            : null;
-      if (rText) emitReasoning(rText);
-      if (typeof msg?.content === 'string' && msg.content.length > 0) {
-        thinkSplitter.push(msg.content);
-        thinkSplitter.flush();
-      }
-      usage = json.usage ?? null;
-    } catch (err) {
-      if (isAbortError(err, options.signal)) {
-        return makeFailure(null, true, { content, reasoning });
-      }
-      return makeFailure(
-        `Failed to parse JSON response: ${err instanceof Error ? err.message : String(err)}`,
-        false,
-        { content, reasoning },
-      );
-    }
-    return {
-      ok: true,
-      aborted: false,
-      apiBaseUrl,
-      modelRequested: effectiveModel,
-      content,
-      reasoning,
-      receiptId,
-      signature,
-      keyId,
-      modelServed,
-      upstreamProvider,
-      zdrEnforced,
-      neverStopActive,
-      cacheStatus,
-      failoverCount,
-      redactedCount,
-      webSources,
-      webCitations,
-      toolSafety,
-      silentSwap,
-      receiptPersisted,
-      latencyMs: Math.max(0, Date.now() - startedAt),
-      usage,
-      error: null,
-    };
-  }
-
-  const rawBody = res.body;
-  if (!rawBody) {
-    return {
-      ok: true,
-      aborted: false,
-      apiBaseUrl,
-      modelRequested: effectiveModel,
-      content,
-      reasoning,
-      receiptId,
-      signature,
-      keyId,
-      modelServed,
-      upstreamProvider,
-      zdrEnforced,
-      neverStopActive,
-      cacheStatus,
-      failoverCount,
-      redactedCount,
-      webSources,
-      webCitations,
-      toolSafety,
-      silentSwap,
-      receiptPersisted,
-      latencyMs: Math.max(0, Date.now() - startedAt),
-      usage,
-      error: null,
-    };
-  }
+  const jsonResponse = responseContentType.includes('application/json') || responseContentType.includes('+json');
 
   const applyTrailer = (rawJson: string): void => {
     try {
@@ -781,31 +683,24 @@ export async function streamChatTurn(
     }
   };
 
-  let dataLines: string[] = [];
-  const flushEvent = (): boolean => {
-    if (dataLines.length === 0) return false;
-    const payload = dataLines.join('\n').trim();
-    dataLines = [];
-    if (!payload) return false;
-    if (payload === '[DONE]') return true;
-
+  const handleData = (payload: string): void => {
     let parsed: Record<string, unknown>;
     try {
       const raw: unknown = JSON.parse(payload);
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
       parsed = raw as Record<string, unknown>;
     } catch {
-      return false;
+      return;
     }
 
     const errMsg = extractMidStreamError(parsed);
     if (errMsg !== null) {
       streamError = errMsg;
-      return false;
+      return;
     }
 
     if (streamError !== null) {
-      return false;
+      return;
     }
 
     if (parsed.usage && typeof parsed.usage === 'object' && !Array.isArray(parsed.usage)) {
@@ -820,7 +715,7 @@ export async function streamChatTurn(
       choice?.delta && typeof choice.delta === 'object'
         ? (choice.delta as Record<string, unknown>)
         : undefined;
-    if (!delta) return false;
+    if (!delta) return;
 
     const reasoningDelta =
       typeof delta.reasoning_content === 'string' && delta.reasoning_content.length > 0
@@ -835,93 +730,37 @@ export async function streamChatTurn(
     if (typeof delta.content === 'string' && delta.content.length > 0) {
       thinkSplitter.push(delta.content);
     }
-
-    return false;
   };
 
-  const handleLine = (rawLine: string): boolean => {
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-    if (line === '') {
-      return flushEvent();
-    }
-    if (line.startsWith(RECEIPT_TRAILER_PREFIX)) {
-      applyTrailer(line.slice(RECEIPT_TRAILER_PREFIX.length).trim());
-      return false;
-    }
-    if (line.startsWith(':')) {
-      return false;
-    }
-    if (line.startsWith('data:')) {
-      const rawData = line.slice(5);
-      dataLines.push(rawData.startsWith(' ') ? rawData.slice(1) : rawData);
-    }
-    return false;
-  };
-
-  const reader = rawBody.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
   let aborted = false;
-
-  const onAbort = (): void => {
-    aborted = true;
-    void reader.cancel().catch(() => {});
-  };
-  if (options.signal) {
-    if (options.signal.aborted) {
-      onAbort();
-    } else {
-      options.signal.addEventListener('abort', onAbort, { once: true });
-    }
-  }
-
   try {
-    let doneSeen = false;
-    while (!aborted) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      let nl = buffer.indexOf('\n');
-      while (nl !== -1) {
-        const line = buffer.slice(0, nl);
-        buffer = buffer.slice(nl + 1);
-        if (handleLine(line)) {
-          doneSeen = true;
-          break;
+    if (jsonResponse) {
+      const completion = await readCompletion(res);
+      emitReasoning(completion.reasoning);
+      thinkSplitter.push(completion.content);
+      usage = completion.usage;
+    } else if (res.body) {
+      const onComment = (line: string) => {
+        if (line.startsWith(RECEIPT_TRAILER_PREFIX)) {
+          applyTrailer(line.slice(RECEIPT_TRAILER_PREFIX.length).trim());
         }
-        nl = buffer.indexOf('\n');
+      };
+      for await (const payload of readSseData(res.body, options.signal, onComment)) {
+        if (payload.trim() === '[DONE]') break;
+        handleData(payload);
       }
-      if (doneSeen) break;
-    }
-
-    if (!aborted && !doneSeen) {
-      buffer += decoder.decode();
-      if (buffer.length > 0) {
-        for (const line of buffer.split(/\r?\n/)) {
-          if (handleLine(line)) break;
-        }
-      }
-      flushEvent();
     }
   } catch (err) {
-    if (isAbortError(err, options.signal) || aborted) {
-      aborted = true;
-    } else {
-      streamError = `Stream interrupted: ${err instanceof Error ? err.message : String(err)}`;
+    if (isAbortError(err, options.signal)) aborted = true;
+    else {
+      const detail = err instanceof Error ? err.message : String(err);
+      streamError = jsonResponse ? `Chat completion failed: ${detail}` : `Stream interrupted: ${detail}`;
     }
   } finally {
     thinkSplitter.flush();
-    if (options.signal) {
-      options.signal.removeEventListener('abort', onAbort);
-    }
-    try {
-      await reader.cancel();
-    } catch {
-      // Reader already closed
-    }
-    reader.releaseLock();
   }
+
+  if (!content && !reasoning && !streamError) streamError = 'Missing chat completion data.';
 
   const latencyMs = Math.max(0, Date.now() - startedAt);
   if (aborted) {

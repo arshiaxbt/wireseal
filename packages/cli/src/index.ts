@@ -135,7 +135,7 @@ export async function runCli(argv: readonly string[], io?: CliIo): Promise<numbe
       stdout(`Usage: ${doctorUsage}`);
       return 0;
     }
-    const api = flags.gateway ?? flags['base-url'] ?? flags.api;
+    const api = flags.gateway ?? flags['base-url'] ?? flags['api-base'] ?? flags.api;
     const result = await runDoctor({
       apiBaseUrl: typeof api === 'boolean' ? '' : api,
       apiKey: getStringFlag(flags, 'key') ?? getStringFlag(flags, 'api-key'),

@@ -68,10 +68,10 @@ const HELP_TEXT = `wireseal / wireseal-verify v${CLI_VERSION} — Setup, Inferen
 
 Usage:
   wireseal login [--key wsl_live_...] [--api URL] [--no-open] [--json]
-  wireseal init [--key wsl_live_...] [--base-url URL] [--web-url URL] [--client <${SUPPORTED_INIT_CLIENTS.join('|')}>] [--model MODEL] [--never-stop|--no-never-stop] [--zdr|--no-zdr] [--non-interactive] [--dry-run] [--json]
+  wireseal init [--key wsl_live_...] [--base-url URL] [--web-url URL] [--client <${SUPPORTED_INIT_CLIENTS.join('|')}>] [--model MODEL] [--never-stop|--no-never-stop] [--zdr|--no-zdr] [--redact] [--compact] [--cache] [--online] [--non-interactive] [--dry-run] [--json]
   wireseal models [--zdr] [--modality <m>] [--api URL] [--api-key KEY] [--json]
   wireseal usage [--window <${SUPPORTED_USAGE_WINDOWS.join('|')}>] [--api URL] [--api-key KEY] [--json]
-  wireseal chat [prompt] [--model wireseal/never-stop] [--never-stop] [--zdr] [--redact] [--online] [--compact] [--cache] [--system TEXT] [--no-stream] [--no-think] [--api URL] [--api-key KEY] [--json]
+  wireseal chat [prompt] [--stdin] [--model wireseal/never-stop] [--never-stop] [--zdr] [--redact] [--online] [--compact] [--cache] [--system TEXT] [--no-stream] [--no-think] [--api URL] [--api-key KEY] [--json]
   wireseal combos [--api URL] [--api-key KEY] [--json]
   wireseal cooldowns clear [--provider <p>] [--key-label LABEL] [--api URL] [--api-key KEY] [--json]
   wireseal doctor [--api URL] [--api-key KEY] [--json]
@@ -86,7 +86,7 @@ Interactive Chat & Piping:
   git diff | wireseal chat       Pipe stdin directly as the prompt (or combine: cat err.log | wireseal chat "explain")
 
 Options:
-  --gateway, --api, --base-url URL  Wireseal API base URL (default: ${DEFAULT_API_BASE_URL} or $WIRESEAL_API_URL)
+  --gateway, --api, --base-url, --api-base URL  Wireseal API base URL (default: ${DEFAULT_API_BASE_URL} or $WIRESEAL_API_URL)
   --web-url URL          Wireseal web dashboard base URL for receipt verify links (derived automatically by default)
   --api-key, --key KEY   Wireseal API key (default: $WIRESEAL_API_KEY, .env, or ~/.wireseal/config.json)
   --client TARGET        Target tool for init (${SUPPORTED_INIT_CLIENTS.join(' | ')})
@@ -94,10 +94,12 @@ Options:
   --never-stop / --no-never-stop
                          Enable/disable Never-Stop Mode cross-provider failover
   --zdr / --no-zdr       Force Zero Data Retention mode on/off
-  --redact               Scrub secrets & PII in RAM before upstream egress (chat)
-  --online               Enable live web search grounding (chat)
-  --compact              Enable prompt compaction before upstream egress (chat)
-  --cache                Enable edge exact-match response caching (chat)
+  --redact               Scrub secrets & PII in RAM before upstream egress (init/chat)
+  --online               Enable live web search grounding (init/chat)
+  --compact              Enable prompt compaction before upstream egress (init/chat)
+  --cache                Enable edge exact-match response caching (init/chat)
+  --stdin                Read all piped text alongside the chat prompt
+  --fast, --fallback     Add fast or fallback routing modifiers during init
   --no-stream            Disable SSE streaming and wait for full chat completion
   --no-think             Hide dim reasoning/thinking tokens during streaming chat
   --modality NAME        Filter models by modality (chat, image, audio-tts, audio-stt, embedding, rerank, ocr, 3d, video, decision)
@@ -235,33 +237,27 @@ export async function runCli(
   const apiBaseUrl =
     getStringFlag(parsed.flags, 'gateway') ??
     getStringFlag(parsed.flags, 'base-url') ??
+    getStringFlag(parsed.flags, 'api-base') ??
     getStringFlag(parsed.flags, 'api') ??
     env['WIRESEAL_API_URL'] ??
-    env['WIRESEAL_API_BASE'] ??
-    DEFAULT_API_BASE_URL;
-  const explicitKey =
-    getStringFlag(parsed.flags, 'key') ??
-    getStringFlag(parsed.flags, 'api-key') ??
-    env['WIRESEAL_API_KEY'];
-
-  const resolveKey = async (): Promise<string | undefined> => {
-    const resolved = await resolveSavedApiKey({
-      apiKey: explicitKey,
-      env,
-      cwd: io.cwd ?? process.cwd(),
-      homeDir: io.homeDir,
-    });
-    return resolved.apiKey;
+    env['WIRESEAL_API_BASE'];
+  const explicitKey = getStringFlag(parsed.flags, 'key') ?? getStringFlag(parsed.flags, 'api-key');
+  const credentials = {
+    apiBaseUrl,
+    apiKey: explicitKey,
+    env,
+    cwd: io.cwd ?? process.cwd(),
+    homeDir: io.homeDir ?? env.HOME ?? env.USERPROFILE,
   };
 
   try {
     switch (parsed.command) {
       case 'login': {
         const result = await runLogin({
-          apiKey: getStringFlag(parsed.flags, 'key') ?? getStringFlag(parsed.flags, 'api-key'),
+          apiKey: explicitKey ?? env.WIRESEAL_API_KEY,
           apiBaseUrl,
           noOpen: getBooleanFlag(parsed.flags, 'no-open'),
-          homeDir: io.homeDir,
+          homeDir: credentials.homeDir,
           fetchFn: io.fetchFn,
           stdinIsTTY: io.stdinIsTTY,
           promptForKey: io.promptForKey,
@@ -273,10 +269,8 @@ export async function runCli(
       }
 
       case 'models': {
-        const apiKey = await resolveKey();
         const result = await runModels({
-          apiBaseUrl,
-          apiKey,
+          ...credentials,
           zdrOnly: getBooleanFlag(parsed.flags, 'zdr'),
           modality: getStringFlag(parsed.flags, 'modality'),
           fetchFn: io.fetchFn,
@@ -293,7 +287,7 @@ export async function runCli(
           );
           return 1;
         }
-        const apiKey = await resolveKey();
+        const { apiKey, apiBaseUrl } = await resolveSavedApiKey(credentials);
         const result = await runUsage({
           apiBaseUrl,
           apiKey,
@@ -320,7 +314,7 @@ export async function runCli(
         const noStream = getBooleanFlag(parsed.flags, 'no-stream');
         const showThinking = !getBooleanFlag(parsed.flags, 'no-think');
 
-        const apiKey = await resolveKey();
+        const { apiKey, apiBaseUrl } = await resolveSavedApiKey(credentials);
         const stdinIsTTY =
           io.stdinIsTTY ?? (io.stdin ? Boolean((io.stdin as NodeJS.ReadStream).isTTY) : false);
 
@@ -370,7 +364,7 @@ export async function runCli(
 
         if (!prompt) {
           io.stderr(
-            'Error: missing <prompt>. Usage: wireseal chat [prompt] [--model wireseal/never-stop] (or run on a TTY for interactive mode, or pipe stdin)',
+            'Error: missing <prompt>. Usage: wireseal chat [prompt] [--stdin] [--model wireseal/never-stop] (or run on a TTY for interactive mode, or pipe stdin)',
           );
           return 1;
         }
@@ -486,7 +480,7 @@ export async function runCli(
       }
 
       case 'combos': {
-        const apiKey = await resolveKey();
+        const { apiKey, apiBaseUrl } = await resolveSavedApiKey(credentials);
         const result = await runCombos({
           apiBaseUrl,
           apiKey,
@@ -502,7 +496,7 @@ export async function runCli(
           io.stderr('Error: usage: wireseal cooldowns clear [--provider <provider>] [--json]');
           return 1;
         }
-        const apiKey = await resolveKey();
+        const { apiKey, apiBaseUrl } = await resolveSavedApiKey(credentials);
         const result = await runCooldownsClear({
           provider: getStringFlag(parsed.flags, 'provider'),
           keyLabel: getStringFlag(parsed.flags, 'key-label'),
@@ -546,12 +540,24 @@ export async function runCli(
           neverStop = getBooleanFlag(parsed.flags, 'never-stop');
         }
 
+        if (getBooleanFlag(parsed.flags, 'zdr') && getBooleanFlag(parsed.flags, 'no-zdr')) {
+          throw new Error('Cannot combine --zdr with --no-zdr.');
+        }
+        if (getBooleanFlag(parsed.flags, 'never-stop') && getBooleanFlag(parsed.flags, 'no-never-stop')) {
+          throw new Error('Cannot combine --never-stop with --no-never-stop.');
+        }
         const result = await runInit({
           apiKey: explicitKey,
           apiBaseUrl,
           webBaseUrl: getStringFlag(parsed.flags, 'web-url'),
           client,
           zdr,
+          redact: getBooleanFlag(parsed.flags, 'redact'),
+          online: getBooleanFlag(parsed.flags, 'online'),
+          compact: getBooleanFlag(parsed.flags, 'compact'),
+          cache: getBooleanFlag(parsed.flags, 'cache'),
+          fast: getBooleanFlag(parsed.flags, 'fast'),
+          fallback: getBooleanFlag(parsed.flags, 'fallback'),
           model: getStringFlag(parsed.flags, 'model'),
           neverStop,
           nonInteractive: getBooleanFlag(parsed.flags, 'non-interactive'),
@@ -559,7 +565,7 @@ export async function runCli(
           json: jsonMode,
           noColor,
           cwd: io.cwd,
-          homeDir: io.homeDir,
+          homeDir: credentials.homeDir,
           fetchFn: io.fetchFn,
           env,
         });
@@ -568,18 +574,15 @@ export async function runCli(
       }
 
       case 'mcp': {
-        const apiKey = await resolveKey();
-        await runMcpBridge({
+        const result = await runMcpBridge({
+          ...credentials,
           gatewayUrl: apiBaseUrl,
-          apiKey,
-          cwd: io.cwd,
-          env,
           input: io.stdin,
           stdout: io.stdout,
           stderr: io.stderr,
           fetchFn: io.fetchFn,
         });
-        return 0;
+        return result.ok ? 0 : 1;
       }
 
       case 'receipt': {
@@ -620,7 +623,7 @@ export async function runCli(
           io.stderr('Error: missing <model>. Usage: wireseal-verify probe <model>');
           return 1;
         }
-        const apiKey = await resolveKey();
+        const { apiKey, apiBaseUrl } = await resolveSavedApiKey(credentials);
         const result = await runProbe({
           model,
           apiBaseUrl,
@@ -635,11 +638,7 @@ export async function runCli(
 
       case 'doctor': {
         const result = await runDoctor({
-          apiBaseUrl,
-          apiKey: explicitKey,
-          cwd: io.cwd ?? process.cwd(),
-          homeDir: io.homeDir ?? env['HOME'] ?? env['USERPROFILE'],
-          env,
+          ...credentials,
           fetchFn: io.fetchFn,
         });
         io.stdout(jsonMode ? JSON.stringify(result, null, 2) : formatDoctorResult(result, noColor));
@@ -679,7 +678,7 @@ export async function runCli(
           prompts = parsedPrompts;
         }
 
-        const apiKey = await resolveKey();
+        const { apiKey, apiBaseUrl } = await resolveSavedApiKey(credentials);
         const result = await runDiffAudit({
           model,
           byokKey,

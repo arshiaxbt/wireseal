@@ -28,7 +28,10 @@ const Ed25519PublicJwkSchema = z.object({
 });
 
 const WiresealJwksSchema = z.object({
-  keys: z.array(Ed25519PublicJwkSchema).min(1),
+  keys: z.array(z.unknown()).transform((entries) => entries.flatMap((entry) => {
+    const parsed = Ed25519PublicJwkSchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  })),
 });
 
 /**
@@ -83,15 +86,14 @@ export async function resolvePublicKeys(
 
   const results: Array<{ readonly kid: string; readonly key: CryptoKey; readonly jwk: WiresealEd25519PublicJwk }> = [];
   for (const jwk of ordered) {
-    const key = await importPublicKeyFromJwk({
-      kty: jwk.kty,
-      crv: jwk.crv,
-      x: jwk.x,
-      kid: jwk.kid,
-      use: jwk.use ?? 'sig',
-      alg: jwk.alg ?? 'EdDSA',
-    });
-    results.push({ kid: jwk.kid, key, jwk });
+    try {
+      const key = await importPublicKeyFromJwk({
+        ...jwk, use: jwk.use ?? 'sig', alg: jwk.alg ?? 'EdDSA',
+      });
+      results.push({ kid: jwk.kid, key, jwk });
+    } catch {
+      // One malformed key must not hide a usable signing or checkpoint key.
+    }
   }
   return results;
 }

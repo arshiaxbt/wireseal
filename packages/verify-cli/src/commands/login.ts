@@ -129,6 +129,7 @@ export async function runLogin(options: LoginCommandOptions = {}): Promise<Login
   try {
     res = await fetchFn(`${apiBaseUrl}/v1/models`, {
       method: 'GET',
+      redirect: 'manual',
       headers: {
         Accept: 'application/json',
         Authorization: `Bearer ${rawKey}`,

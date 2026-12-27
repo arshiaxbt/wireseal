@@ -13,13 +13,14 @@ const argumentsByCommand: Record<string, string[]> = {
 };
 
 const globalFlags = ['-h', '--help', '-v', '--version'];
-const endpoint = ['--api', '--gateway', '--base-url'];
+const endpoint = ['--api', '--gateway', '--base-url', '--api-base'];
 const authenticated = [...endpoint, '--api-key', '--key'];
 const common = [...authenticated, '--json'];
 const flags: Record<string, string[]> = {
   login: [...common, '--no-open'],
   init: [
     ...common, '--web-url', '--client', '--model', '--never-stop', '--no-never-stop',
+    '--redact', '--online', '--compact', '--cache', '--fast', '--fallback',
     '--zdr', '--no-zdr', '--non-interactive', '--dry-run',
   ],
   models: [...common, '--zdr', '--modality'],
@@ -41,7 +42,7 @@ const flags: Record<string, string[]> = {
 
 // Empty lists consume a value without suggesting arbitrary text or credentials.
 const values: Record<string, readonly string[]> = {
-  '--api': [], '--gateway': [], '--base-url': [], '--api-key': [], '--key': [],
+  '--api': [], '--api-base': [], '--gateway': [], '--base-url': [], '--api-key': [], '--key': [],
   '--web-url': [], '--model': [], '--system': [], '--key-label': [], '--byok': [],
   '--state-file': [],
   '--client': SUPPORTED_INIT_CLIENTS,

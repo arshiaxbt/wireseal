@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
@@ -102,19 +104,79 @@ async function readLocalState(stateFile: string): Promise<LocalCheckpointState |
   }
 }
 
-async function writeLocalState(stateFile: string, state: LocalCheckpointState): Promise<void> {
+function samePin(a: LocalCheckpointState | null, b: LocalCheckpointState | null): boolean {
+  return a?.origin === b?.origin && a?.treeSize === b?.treeSize &&
+    a?.rootHashBase64 === b?.rootHashBase64;
+}
+
+// Only reap the exact file owned by a dead process. Another contender may
+// already have recovered the directory and acquired it with a different token.
+async function recoverAbandonedLock(lock: string): Promise<void> {
+  try {
+    const [owner] = await fs.readdir(lock);
+    if (!owner) return; // An empty directory can be replaced by rename.
+    const match = /^(\d+)\.[a-f0-9-]+$/.exec(owner);
+    if (!match) return;
+    try {
+      process.kill(Number(match[1]), 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
+        await fs.unlink(path.join(lock, owner));
+      }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
+// Publish a nonempty lock directory in one step. The owner file doubles as
+// the prepared state, so even a crash during replacement leaves a complete pin.
+async function commitState(
+  stateFile: string,
+  previous: LocalCheckpointState | null,
+  state: LocalCheckpointState,
+): Promise<boolean> {
   await fs.mkdir(path.dirname(stateFile), { recursive: true });
-  await fs.writeFile(stateFile, `${JSON.stringify(state, null, 2)}\n`, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+  const lock = `${stateFile}.lock`;
+  const temp = await fs.mkdtemp(`${lock}-`);
+  const owner = `${process.pid}.${randomUUID()}`;
+  let acquired = false;
+  try {
+    await fs.writeFile(path.join(temp, owner), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fs.rename(temp, lock);
+        acquired = true;
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'EEXIST' && code !== 'ENOTEMPTY') throw error;
+        if (attempt >= 200) throw new Error(`Timed out locking checkpoint state ${stateFile}`);
+        await recoverAbandonedLock(lock);
+        await delay(15);
+      }
+    }
+    const latest = await readLocalState(stateFile);
+    if (!samePin(previous, latest)) return false;
+    await fs.rename(path.join(lock, owner), stateFile);
+    return true;
+  } finally {
+    const dir = acquired ? lock : temp;
+    await fs.rm(path.join(dir, owner), { force: true });
+    // Once empty, the directory may already have been replaced by the next writer.
+    try {
+      await fs.rmdir(dir);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
+    }
+  }
 }
 
 export async function runLogVerification(options: LogVerifyOptions = {}): Promise<LogVerifyResult> {
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   const apiBase = normalizeApiBaseUrl(options.apiBaseUrl ?? DEFAULT_API_BASE_URL);
   const stateFile = options.stateFile ?? DEFAULT_STATE_FILE;
-  const errors: string[] = [];
 
   const [noteText, jwks] = await Promise.all([
     fetchCheckpointNote(apiBase, fetchFn),
@@ -157,173 +219,74 @@ export async function runLogVerification(options: LogVerifyOptions = {}): Promis
   }
 
   const currentRootHashBase64 = bytesToBase64(verifiedRoot);
-  const previous = await readLocalState(stateFile);
-
-  if (!previous) {
-    await writeLocalState(stateFile, {
-      origin: verifiedOrigin,
-      treeSize: verifiedTreeSize,
-      rootHashBase64: currentRootHashBase64,
-      note: noteText,
-      verifiedAt: new Date().toISOString(),
-      apiBaseUrl: apiBase,
-    });
-    return {
-      ok: true,
-      mode: 'initial-pin',
-      origin: verifiedOrigin,
-      keyName: verifiedKeyName,
-      previousTreeSize: null,
-      currentTreeSize: verifiedTreeSize,
-      currentRootHashBase64,
-      checkpointSignatureValid: true,
-      consistencyVerified: null,
-      tilesFetched: 0,
-      stateFile,
-      stateUpdated: true,
-      errors: [],
-    };
-  }
-
-  if (previous.origin !== verifiedOrigin) {
-    errors.push(
-      `Checkpoint origin mismatch: pinned "${previous.origin}", remote "${verifiedOrigin}"`,
-    );
-  }
-
-  if (verifiedTreeSize < previous.treeSize) {
-    errors.push(
-      `History rollback detected: treeSize shrank from ${previous.treeSize} to ${verifiedTreeSize}`,
-    );
-  }
-
-  if (errors.length > 0) {
-    return {
-      ok: false,
-      mode: 'failed',
-      origin: verifiedOrigin,
-      keyName: verifiedKeyName,
-      previousTreeSize: previous.treeSize,
-      currentTreeSize: verifiedTreeSize,
-      currentRootHashBase64,
-      checkpointSignatureValid: true,
-      consistencyVerified: false,
-      tilesFetched: 0,
-      stateFile,
-      stateUpdated: false,
-      errors,
-    };
-  }
-
-  const prevRootBytes = base64ToBytes(previous.rootHashBase64);
-
-  if (verifiedTreeSize === previous.treeSize) {
-    const rootsMatch = constantTimeEqual(prevRootBytes, verifiedRoot);
-    if (!rootsMatch) {
-      return {
-        ok: false,
-        mode: 'failed',
-        origin: verifiedOrigin,
-        keyName: verifiedKeyName,
-        previousTreeSize: previous.treeSize,
-        currentTreeSize: verifiedTreeSize,
-        currentRootHashBase64,
-        checkpointSignatureValid: true,
-        consistencyVerified: false,
-        tilesFetched: 0,
-        stateFile,
-        stateUpdated: false,
-        errors: [
-          `Split-view / root hash tampering detected at treeSize ${verifiedTreeSize}`,
-        ],
-      };
-    }
-
-    return {
-      ok: true,
-      mode: 'unchanged',
-      origin: verifiedOrigin,
-      keyName: verifiedKeyName,
-      previousTreeSize: previous.treeSize,
-      currentTreeSize: verifiedTreeSize,
-      currentRootHashBase64,
-      checkpointSignatureValid: true,
-      consistencyVerified: true,
-      tilesFetched: 0,
-      stateFile,
-      stateUpdated: false,
-      errors: [],
-    };
-  }
-
-  // verifiedTreeSize > previous.treeSize: fetch C2SP tiles & verify append-only consistency
   const tileFetcher = new TileFetcher(apiBase, fetchFn);
-  let consistencyOk = false;
-  try {
-    const proof = await tileFetcher.buildConsistencyProof(
-      previous.treeSize,
-      verifiedTreeSize,
-    );
-    consistencyOk = await verifyConsistencyProof(
-      previous.treeSize,
-      verifiedTreeSize,
-      prevRootBytes,
-      verifiedRoot,
-      proof,
-    );
-    if (!consistencyOk) {
-      errors.push(
-        `C2SP consistency proof failed from treeSize ${previous.treeSize} -> ${verifiedTreeSize} (possible history deletion or rewrite)`,
-      );
-    }
-  } catch (err) {
-    errors.push(
-      `Failed to verify C2SP consistency proof: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-
-  if (!consistencyOk || errors.length > 0) {
-    return {
-      ok: false,
-      mode: 'failed',
-      origin: verifiedOrigin,
-      keyName: verifiedKeyName,
-      previousTreeSize: previous.treeSize,
-      currentTreeSize: verifiedTreeSize,
-      currentRootHashBase64,
-      checkpointSignatureValid: true,
-      consistencyVerified: false,
-      tilesFetched: tileFetcher.tilesFetched,
-      stateFile,
-      stateUpdated: false,
-      errors,
-    };
-  }
-
-  await writeLocalState(stateFile, {
-    origin: verifiedOrigin,
-    treeSize: verifiedTreeSize,
-    rootHashBase64: currentRootHashBase64,
-    note: noteText,
-    verifiedAt: new Date().toISOString(),
-    apiBaseUrl: apiBase,
-  });
-
-  return {
-    ok: true,
-    mode: 'consistent-growth',
+  const current = {
     origin: verifiedOrigin,
     keyName: verifiedKeyName,
-    previousTreeSize: previous.treeSize,
     currentTreeSize: verifiedTreeSize,
     currentRootHashBase64,
     checkpointSignatureValid: true,
-    consistencyVerified: true,
-    tilesFetched: tileFetcher.tilesFetched,
     stateFile,
-    stateUpdated: true,
-    errors: [],
   };
+
+  // Do network I/O outside the lock. If a different pin wins the race,
+  // discard this proof and verify again from the new root before committing.
+  for (;;) {
+    const previous = await readLocalState(stateFile);
+    const previousTreeSize = previous?.treeSize ?? null;
+    const failed = (message: string): LogVerifyResult => ({
+      ...current, previousTreeSize, ok: false, mode: 'failed', consistencyVerified: false,
+      tilesFetched: tileFetcher.tilesFetched, stateUpdated: false, errors: [message],
+    });
+    if (previous) {
+      if (previous.origin !== verifiedOrigin) {
+        return failed(`Checkpoint origin mismatch: pinned "${previous.origin}", remote "${verifiedOrigin}"`);
+      }
+      if (verifiedTreeSize < previous.treeSize) {
+        return failed(`History rollback detected: treeSize shrank from ${previous.treeSize} to ${verifiedTreeSize}`);
+      }
+      const prevRoot = base64ToBytes(previous.rootHashBase64);
+      if (verifiedTreeSize === previous.treeSize) {
+        if (!constantTimeEqual(prevRoot, verifiedRoot)) {
+          return failed(`Split-view / root hash tampering detected at treeSize ${verifiedTreeSize}`);
+        }
+        return {
+          ...current, previousTreeSize, ok: true, mode: 'unchanged', consistencyVerified: true,
+          tilesFetched: tileFetcher.tilesFetched, stateUpdated: false, errors: [],
+        };
+      }
+
+      try {
+        const proof = await tileFetcher.buildConsistencyProof(previous.treeSize, verifiedTreeSize);
+        if (!await verifyConsistencyProof(previous.treeSize, verifiedTreeSize, prevRoot, verifiedRoot, proof)) {
+          return failed(
+            `C2SP consistency proof failed from treeSize ${previous.treeSize} -> ${verifiedTreeSize} (possible history deletion or rewrite)`,
+          );
+        }
+      } catch (err) {
+        return failed(`Failed to verify C2SP consistency proof: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    try {
+      const committed = await commitState(stateFile, previous, {
+        origin: verifiedOrigin,
+        treeSize: verifiedTreeSize,
+        rootHashBase64: currentRootHashBase64,
+        note: noteText,
+        verifiedAt: new Date().toISOString(),
+        apiBaseUrl: apiBase,
+      });
+      if (!committed) continue;
+    } catch (err) {
+      return failed(`Failed to pin checkpoint: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return {
+      ...current, previousTreeSize, ok: true, mode: previous ? 'consistent-growth' : 'initial-pin',
+      consistencyVerified: previous ? true : null, tilesFetched: tileFetcher.tilesFetched,
+      stateUpdated: true, errors: [],
+    };
+  }
 }
 
 export function formatLogVerifyResult(

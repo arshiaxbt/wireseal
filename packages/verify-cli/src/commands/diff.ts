@@ -332,6 +332,11 @@ function parseGoogleGenerateContentResponse(json: unknown, model: string): Parse
   };
 }
 
+function validResponse(json: unknown): boolean {
+  return !!json && typeof json === 'object' && !Array.isArray(json) &&
+    (!('error' in json) || json.error == null);
+}
+
 async function callOfficialUpstream(
   provider: DiffProvider,
   model: string,
@@ -401,7 +406,7 @@ async function callOfficialUpstream(
       json = null;
     }
     return {
-      ok: res.ok,
+      ok: res.ok && validResponse(json),
       status: res.status,
       latencyMs,
       parsed: parseGoogleGenerateContentResponse(json, officialModel),
@@ -462,7 +467,7 @@ async function callOfficialUpstream(
   }
 
   return {
-    ok: res.ok,
+    ok: res.ok && validResponse(json),
     status: res.status,
     latencyMs,
     parsed: parseOpenAIChatResponse(json),
@@ -548,7 +553,7 @@ async function callWiresealGateway(
   }
 
   return {
-    ok: res.ok,
+    ok: res.ok && validResponse(json),
     status: res.status,
     latencyMs,
     parsed: parseOpenAIChatResponse(json),
@@ -617,10 +622,12 @@ export async function runDiffAudit(options: DiffCommandOptions): Promise<DiffRes
     }
 
     if (!official.ok) {
-      errors.push(`Official ${options.provider} call failed with HTTP ${official.status} (${promptCase.id})`);
+      const reason = official.status < 300 ? 'invalid JSON response' : `HTTP ${official.status}`;
+      errors.push(`Official ${options.provider} call failed: ${reason} (${promptCase.id})`);
     }
     if (!wireseal.ok) {
-      errors.push(`Wireseal gateway call failed with HTTP ${wireseal.status} (${promptCase.id})`);
+      const reason = wireseal.status < 300 ? 'invalid JSON response' : `HTTP ${wireseal.status}`;
+      errors.push(`Wireseal gateway call failed: ${reason} (${promptCase.id})`);
     }
 
     let receiptSignatureValid: boolean | null = null;
@@ -681,9 +688,14 @@ export async function runDiffAudit(options: DiffCommandOptions): Promise<DiffRes
     }
 
     const textJaccard =
-      official.ok && wireseal.ok && (official.parsed.text || wireseal.parsed.text)
+      official.ok && wireseal.ok && official.parsed.text.trim() && wireseal.parsed.text.trim()
         ? computeTextJaccard(official.parsed.text, wireseal.parsed.text)
         : null;
+
+    if (official.ok && wireseal.ok && textJaccard === null &&
+        !logprobComp.available && toolSchemaConsistent !== true) {
+      errors.push(`No comparable evidence for prompt ${promptCase.id}`);
+    }
 
     if (
       logprobComp.available &&
@@ -728,6 +740,7 @@ export async function runDiffAudit(options: DiffCommandOptions): Promise<DiffRes
   const allReceiptsVerified = receiptsChecked > 0 && receiptsPassed === receiptsChecked;
 
   let verdict: 'consistent' | 'suspicious' | 'failed';
+  if (!comparisons.length) errors.push('No comparison probes were run');
   if (errors.length > 0 || silentFallbackDetected) {
     verdict = 'failed';
   } else if (suspiciousSignals > 0) {

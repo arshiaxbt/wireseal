@@ -6,12 +6,10 @@ import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 import {
   DEFAULT_API_BASE_URL,
   fetchJwks,
-  normalizeApiBaseUrl,
   resolvePublicKeys,
   type FetchLike,
 } from '../lib/http.js';
-import { readApiKeyFromDotEnv } from './mcp.js';
-import { readWiresealConfig } from '../lib/config.js';
+import { credentialBase, resolveSavedApiKey, type WiresealCliConfig } from '../lib/config.js';
 
 export interface DoctorCommandOptions {
   readonly apiBaseUrl?: string;
@@ -38,14 +36,15 @@ export interface DoctorResult {
   readonly checks: readonly DoctorCheckItem[];
 }
 
-async function detectApiKeyFromClaudeSettings(homeDir?: string): Promise<string | null> {
+async function detectApiKeyFromClaudeSettings(homeDir?: string): Promise<WiresealCliConfig | null> {
   if (!homeDir) return null;
   try {
     const raw = await readFile(join(homeDir, '.claude', 'settings.json'), 'utf8');
     const parsed = JSON.parse(raw) as { env?: Record<string, unknown> };
     const token = parsed?.env?.ANTHROPIC_AUTH_TOKEN ?? parsed?.env?.WIRESEAL_API_KEY;
     if (typeof token === 'string' && token.trim().startsWith('wsl_')) {
-      return token.trim();
+      const base = parsed.env?.ANTHROPIC_BASE_URL;
+      return { apiKey: token.trim(), apiBaseUrl: typeof base === 'string' ? base : DEFAULT_API_BASE_URL };
     }
   } catch {
     // Not installed or unreadable
@@ -55,36 +54,19 @@ async function detectApiKeyFromClaudeSettings(homeDir?: string): Promise<string 
 
 export async function runDoctor(options: DoctorCommandOptions = {}): Promise<DoctorResult> {
   const fetchFn = options.fetchFn ?? globalThis.fetch;
-  const apiBaseUrl = normalizeApiBaseUrl(options.apiBaseUrl ?? DEFAULT_API_BASE_URL);
   const env = options.env ?? process.env;
   const checks: DoctorCheckItem[] = [];
 
-  // 1. Resolve local Wireseal API key
-  let resolvedKey: string | null = null;
-  let apiKeySource: DoctorResult['apiKeySource'] = 'none';
-  if (options.apiKey?.trim()) {
-    resolvedKey = options.apiKey.trim();
-    apiKeySource = 'flag';
-  } else if (env['WIRESEAL_API_KEY']?.trim()) {
-    resolvedKey = env['WIRESEAL_API_KEY'].trim();
-    apiKeySource = 'env';
-  } else {
-    const fromDotEnv = options.cwd ? await readApiKeyFromDotEnv(options.cwd) : null;
-    if (fromDotEnv) {
-      resolvedKey = fromDotEnv;
-      apiKeySource = 'dotenv';
-    } else {
-      const fromConfig = await readWiresealConfig(options.homeDir);
-      if (fromConfig?.apiKey) {
-        resolvedKey = fromConfig.apiKey;
-        apiKeySource = 'config';
-      } else {
-        const fromClaude = await detectApiKeyFromClaudeSettings(options.homeDir);
-        if (fromClaude) {
-          resolvedKey = fromClaude;
-          apiKeySource = 'claude-settings';
-        }
-      }
+  const resolved = await resolveSavedApiKey({ ...options, env });
+  let { apiKey: resolvedKey, apiBaseUrl } = resolved;
+  let apiKeySource: DoctorResult['apiKeySource'] = resolved.source;
+  if (!resolvedKey) {
+    const claude = await detectApiKeyFromClaudeSettings(options.homeDir);
+    if (claude?.apiKey) {
+      apiBaseUrl = credentialBase(claude.apiBaseUrl ?? DEFAULT_API_BASE_URL,
+        options.apiBaseUrl ?? env.WIRESEAL_API_URL ?? env.WIRESEAL_API_BASE);
+      resolvedKey = claude.apiKey;
+      apiKeySource = 'claude-settings';
     }
   }
 
@@ -110,7 +92,7 @@ export async function runDoctor(options: DoctorCommandOptions = {}): Promise<Doc
       headers: { Accept: 'application/json' },
     });
     const ms = Math.max(1, Date.now() - t0);
-    if (res.ok) {
+    if (res.ok && (await res.json().catch(() => null))?.ok === true) {
       checks.push({ name: 'Gateway Health', status: 'pass', detail: `HTTP ${res.status} (${ms}ms)` });
     } else {
       checks.push({ name: 'Gateway Health', status: 'fail', detail: `HTTP ${res.status}` });

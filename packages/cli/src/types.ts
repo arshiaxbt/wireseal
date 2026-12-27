@@ -42,6 +42,12 @@ export interface InitCommandOptions {
   readonly apiBaseUrl?: string;
   readonly webBaseUrl?: string;
   readonly client?: InitClientTarget;
+  readonly redact?: boolean;
+  readonly online?: boolean;
+  readonly compact?: boolean;
+  readonly cache?: boolean;
+  readonly fast?: boolean;
+  readonly fallback?: boolean;
   readonly zdr?: boolean;
   readonly model?: string;
   readonly neverStop?: boolean;
@@ -60,7 +66,7 @@ export interface InitCommandOptions {
 export interface InitFileAction {
   readonly client: ConcreteInitClient;
   readonly filePath: string;
-  readonly action: 'create' | 'merge' | 'dry-run-create' | 'dry-run-merge';
+  readonly action: 'create' | 'merge' | 'dry-run-create' | 'dry-run-merge' | 'updated' | 'dry-run-update' | 'unchanged';
   readonly written: boolean;
   readonly content: string;
 }
@@ -131,6 +137,9 @@ export interface LoginResult {
 }
 
 export interface ModelsCommandOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly cwd?: string;
+  readonly homeDir?: string;
   readonly apiBaseUrl?: string;
   readonly apiKey?: string;
   readonly zdrOnly?: boolean;
@@ -372,6 +381,7 @@ export interface DoctorResult {
 }
 
 export interface McpBridgeOptions {
+  readonly homeDir?: string;
   readonly gatewayUrl?: string;
   readonly apiKey?: string;
   readonly cwd?: string;
@@ -453,6 +463,7 @@ export interface ReceiptCommandOptions {
 
 export interface ReceiptVerificationResult {
   readonly ok: boolean;
+  readonly receiptLookupStatus?: number;
   readonly receiptId: string;
   readonly signatureValid: boolean;
   readonly keyId: string | null;

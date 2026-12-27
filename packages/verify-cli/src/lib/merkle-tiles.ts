@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  buildConsistencyProofFromTiles,
   buildInclusionProofFromTiles,
   computeMerkleRoot,
   hashNode,
@@ -8,6 +9,8 @@ import {
   TILE_WIDTH,
 } from '@wireseal/shared';
 import { normalizeApiBaseUrl, type FetchLike } from './http.js';
+
+class MissingTileError extends Error {}
 
 function largestPowerOfTwoLessThan(n: number): number {
   let k = 1;
@@ -45,7 +48,7 @@ export class TileFetcher {
   private readonly baseUrl: string;
   private readonly fetchFn: FetchLike;
   private readonly signal: AbortSignal | undefined;
-  private readonly cache = new Map<string, Uint8Array<ArrayBuffer>[]>();
+  private readonly cache = new Map<string, Promise<Uint8Array<ArrayBuffer> | null>>();
   private fetchedTileCount = 0;
 
   constructor(
@@ -60,6 +63,28 @@ export class TileFetcher {
 
   get tilesFetched(): number {
     return this.fetchedTileCount;
+  }
+
+  private readTile(path: string): Promise<Uint8Array<ArrayBuffer> | null> {
+    let pending = this.cache.get(path);
+    if (!pending) {
+      pending = this.downloadTile(path);
+      this.cache.set(path, pending);
+    }
+    return pending;
+  }
+
+  private async downloadTile(path: string): Promise<Uint8Array<ArrayBuffer> | null> {
+    const res = await this.fetchFn(`${this.baseUrl}/v1/transparency/${path}`, {
+      method: 'GET',
+      headers: { Accept: 'application/octet-stream' },
+      ...(this.signal ? { signal: this.signal } : {}),
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Failed to fetch C2SP tile ${path}: HTTP ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    this.fetchedTileCount++;
+    return bytes;
   }
 
   /**
@@ -88,52 +113,18 @@ export class TileFetcher {
     const partialWidth = expectedWidth < TILE_WIDTH ? expectedWidth : undefined;
     const primaryPath = tilePathFor(level, index, partialWidth);
 
-    const cached = this.cache.get(primaryPath);
-    if (cached) {
-      return cached;
+    let bytes = await this.readTile(primaryPath);
+    if (bytes === null && partialWidth !== undefined) {
+      bytes = await this.readTile(tilePathFor(level, index));
     }
-
-    let res = await this.fetchFn(`${this.baseUrl}/v1/transparency/${primaryPath}`, {
-      method: 'GET',
-      headers: { Accept: 'application/octet-stream' },
-      ...(this.signal ? { signal: this.signal } : {}),
-    });
-
-    // Per C2SP tlog-tiles, a server may serve the full tile even when a partial tile is requested.
-    if (!res.ok && partialWidth !== undefined) {
-      const fullPath = tilePathFor(level, index);
-      const cachedFull = this.cache.get(fullPath);
-      if (cachedFull && cachedFull.length >= expectedWidth) {
-        return cachedFull.slice(0, expectedWidth);
-      }
-      const fallbackRes = await this.fetchFn(`${this.baseUrl}/v1/transparency/${fullPath}`, {
-        method: 'GET',
-        headers: { Accept: 'application/octet-stream' },
-        ...(this.signal ? { signal: this.signal } : {}),
-      });
-      if (fallbackRes.ok) {
-        res = fallbackRes;
-      }
-    }
-
-    if (!res.ok) {
-      throw new Error(
-        `Failed to fetch C2SP tile ${primaryPath}: HTTP ${res.status}`,
-      );
-    }
-
-    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes === null) throw new MissingTileError(`Missing C2SP tile ${primaryPath}: HTTP 404`);
     const hashes = parseTileBytes(bytes);
     if (hashes.length < expectedWidth) {
       throw new Error(
         `C2SP tile ${primaryPath} returned ${hashes.length} hashes, expected at least ${expectedWidth}`,
       );
     }
-
-    this.fetchedTileCount++;
-    const slice = hashes.slice(0, expectedWidth);
-    this.cache.set(primaryPath, slice);
-    return slice;
+    return hashes.slice(0, expectedWidth);
   }
 
   /**
@@ -161,14 +152,19 @@ export class TileFetcher {
       const tileIndex = Math.floor(startNode / TILE_WIDTH);
       const offsetInTile = startNode % TILE_WIDTH;
 
-      const tileHashes = await this.fetchTile(level, tileIndex, treeSize);
-      const segment = tileHashes.slice(offsetInTile, offsetInTile + nodeCount);
-      if (segment.length !== nodeCount) {
-        throw new Error(
-          `Incomplete tile segment at level ${level}, tile ${tileIndex} (got ${segment.length}/${nodeCount})`,
-        );
+      try {
+        const tileHashes = await this.fetchTile(level, tileIndex, treeSize);
+        const segment = tileHashes.slice(offsetInTile, offsetInTile + nodeCount);
+        if (segment.length !== nodeCount) {
+          throw new Error(
+            `Incomplete tile segment at level ${level}, tile ${tileIndex} (got ${segment.length}/${nodeCount})`,
+          );
+        }
+        return computeMerkleRoot(segment);
+      } catch (error) {
+        // As in the shared proof builder, split unmaterialized upper levels only.
+        if (level === 0 || !(error instanceof MissingTileError)) throw error;
       }
-      return computeMerkleRoot(segment);
     }
 
     const split = largestPowerOfTwoLessThan(length);
@@ -187,18 +183,7 @@ export class TileFetcher {
     leafIndex: number,
     treeSize: number,
   ): Promise<Uint8Array<ArrayBuffer>[]> {
-    return buildInclusionProofFromTiles(leafIndex, treeSize, async (tilePath) => {
-      const res = await this.fetchFn(`${this.baseUrl}/v1/transparency/${tilePath}`, {
-        method: 'GET',
-        headers: { Accept: 'application/octet-stream' },
-        ...(this.signal ? { signal: this.signal } : {}),
-      });
-      if (!res.ok) {
-        return null;
-      }
-      this.fetchedTileCount++;
-      return new Uint8Array(await res.arrayBuffer());
-    });
+    return buildInclusionProofFromTiles(leafIndex, treeSize, (path) => this.readTile(path));
   }
 
   /**
@@ -209,39 +194,6 @@ export class TileFetcher {
     firstTreeSize: number,
     secondTreeSize: number,
   ): Promise<Uint8Array<ArrayBuffer>[]> {
-    assertTreeRange(0, firstTreeSize, secondTreeSize);
-    if (firstTreeSize === 0 || firstTreeSize === secondTreeSize) {
-      return [];
-    }
-    return this.consistencySubproof(firstTreeSize, 0, secondTreeSize, true, secondTreeSize);
-  }
-
-  private async consistencySubproof(
-    firstSize: number,
-    start: number,
-    end: number,
-    isCompleteSubtree: boolean,
-    treeSize: number,
-  ): Promise<Uint8Array<ArrayBuffer>[]> {
-    const length = end - start;
-    if (firstSize === length) {
-      if (isCompleteSubtree) {
-        return [];
-      }
-      return [await this.computeSubtreeHash(start, end, treeSize)];
-    }
-    const split = largestPowerOfTwoLessThan(length);
-    if (firstSize <= split) {
-      const [sub, rightHash] = await Promise.all([
-        this.consistencySubproof(firstSize, start, start + split, isCompleteSubtree, treeSize),
-        this.computeSubtreeHash(start + split, end, treeSize),
-      ]);
-      return [...sub, rightHash];
-    }
-    const [sub, leftHash] = await Promise.all([
-      this.consistencySubproof(firstSize - split, start + split, end, false, treeSize),
-      this.computeSubtreeHash(start, start + split, treeSize),
-    ]);
-    return [...sub, leftHash];
+    return buildConsistencyProofFromTiles(firstTreeSize, secondTreeSize, (path) => this.readTile(path));
   }
 }

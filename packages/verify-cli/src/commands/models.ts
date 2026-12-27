@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
-import { DEFAULT_API_BASE_URL, normalizeApiBaseUrl, type FetchLike } from '../lib/http.js';
+import { resolveSavedApiKey } from '../lib/config.js';
+import type { FetchLike } from '../lib/http.js';
 
 export interface ModelsCommandOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly cwd?: string;
+  readonly homeDir?: string;
   readonly apiBaseUrl?: string;
   readonly apiKey?: string;
   readonly zdrOnly?: boolean;
@@ -36,7 +40,7 @@ export interface ModelsResult {
 
 export async function runModels(options: ModelsCommandOptions = {}): Promise<ModelsResult> {
   const fetchFn = options.fetchFn ?? globalThis.fetch;
-  const apiBaseUrl = normalizeApiBaseUrl(options.apiBaseUrl ?? DEFAULT_API_BASE_URL);
+  const { apiBaseUrl, apiKey } = await resolveSavedApiKey({ ...options, env: options.env ?? process.env });
   const zdrOnly = options.zdrOnly === true;
   const rawModality = options.modality?.trim().toLowerCase() || null;
   const modalityFilter = rawModality === 'embedding' ? 'embeddings' : rawModality;
@@ -47,8 +51,8 @@ export async function runModels(options: ModelsCommandOptions = {}): Promise<Mod
   }
 
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (options.apiKey?.trim()) {
-    headers['Authorization'] = `Bearer ${options.apiKey.trim()}`;
+  if (apiKey) {
+    headers['Authorization'] = `Bearer ${apiKey}`;
   }
 
   let res: Response;

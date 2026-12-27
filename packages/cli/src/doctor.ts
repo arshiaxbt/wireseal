@@ -83,8 +83,15 @@ async function probe<T>(
 
 async function checkGateway(base: string, fetchFn: FetchLike) {
   const [health, jwks, checkpoint] = await Promise.all([
-    probe('Gateway Health', fetchFn, (get) => get(`${base}/health`)),
-    probe('Ed25519 JWKS', fetchFn, async (get) => resolvePublicKeys(await fetchJwks(base, get))),
+    probe('Gateway Health', fetchFn, async (get) => {
+      const response = await get(`${base}/health`, { headers: { Accept: 'application/json' } });
+      if ((await response.json())?.ok !== true) throw new Error('Unhealthy gateway');
+    }),
+    probe('Ed25519 JWKS', fetchFn, async (get) => {
+      const keys = await resolvePublicKeys(await fetchJwks(base, get));
+      if (!keys.length) throw new Error('No usable signing keys');
+      return keys;
+    }),
     probe('C2SP Merkle Checkpoint', fetchFn, async (get) => {
       const response = await get(`${base}${CHECKPOINT_PATH}`, {
         headers: { Accept: 'text/plain' },

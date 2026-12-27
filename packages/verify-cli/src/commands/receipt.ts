@@ -60,6 +60,7 @@ export interface ReceiptCommandOptions {
 
 export interface ReceiptVerificationResult {
   readonly ok: boolean;
+  readonly receiptLookupStatus?: number;
   readonly receiptId: string;
   readonly signatureValid: boolean;
   readonly keyId: string | null;
@@ -158,18 +159,18 @@ export async function runReceiptVerification(
   }
 
   const receiptUrl = `${apiBase}/v1/receipts/${encodeURIComponent(receiptId)}`;
-  const [receiptRes, jwks] = await Promise.all([
-    fetchFn(receiptUrl, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      ...(options.signal ? { signal: options.signal } : {}),
-    }),
-    fetchJwks(apiBase, fetchFn, options.signal),
-  ]);
+  // Resolve the lookup first. A JWKS failure must never obscure a receipt
+  // status or cause an extra key download on each persistence retry.
+  const receiptRes = await fetchFn(receiptUrl, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
 
   if (!receiptRes.ok) {
     return {
       ok: false,
+      receiptLookupStatus: receiptRes.status,
       receiptId,
       signatureValid: false,
       keyId: null,
@@ -187,7 +188,10 @@ export async function runReceiptVerification(
     };
   }
 
-  const rawJson: unknown = await receiptRes.json();
+  const rawJson: unknown = await receiptRes.json().catch((err) => {
+    if (options.signal?.aborted || err?.name === 'AbortError') throw err;
+    return null;
+  });
 
   let receipt: z.infer<typeof WiresealReceiptSchema>;
   let merkleProof: z.infer<typeof MerkleProofObjectSchema> | null = null;
@@ -208,6 +212,7 @@ export async function runReceiptVerification(
     if (!bareParsed.success) {
       return {
         ok: false,
+        receiptLookupStatus: receiptRes.status,
         receiptId,
         signatureValid: false,
         keyId: null,
@@ -233,16 +238,21 @@ export async function runReceiptVerification(
     );
   }
 
-  const matchingJwk = jwks.keys.find((k) => k.kid === receipt.keyId);
+  const jwks = await fetchJwks(apiBase, fetchFn, options.signal).catch((err) => {
+    if (options.signal?.aborted || err?.name === 'AbortError') throw err;
+    errors.push(err instanceof Error ? err.message : 'Failed to load JWKS');
+    return { keys: [] };
+  });
   const resolvedKeys = await resolvePublicKeys(jwks, receipt.keyId);
+  const signingKeys = resolvedKeys.filter((k) => k.kid === receipt.keyId);
 
   let signatureValid = false;
-  if (!matchingJwk) {
-    errors.push(`Signing key "${receipt.keyId}" not found in JWKS`);
+  if (!signingKeys.length) {
+    errors.push(`Signing key "${receipt.keyId}" not found or unusable in JWKS`);
   } else {
-    const keyEntry = resolvedKeys.find((k) => k.kid === receipt.keyId);
-    if (keyEntry) {
+    for (const keyEntry of signingKeys) {
       signatureValid = await verifyReceipt(receipt, keyEntry.key);
+      if (signatureValid) break;
     }
     if (!signatureValid) {
       errors.push('Ed25519 receipt signature verification failed (possible tampering)');
@@ -419,6 +429,7 @@ export async function runReceiptVerification(
   return {
     ok,
     receiptId: receipt.receiptId,
+    receiptLookupStatus: receiptRes.status,
     signatureValid,
     keyId: receipt.keyId,
     silentFallbackDetected,
@@ -594,11 +605,7 @@ export async function runReceiptVerificationWithRetry(
     if (options.signal?.aborted) {
       throw Object.assign(new Error('Receipt verification aborted'), { name: 'AbortError' });
     }
-    if (lastResult.ok || lastResult.receipt !== null) {
-      return lastResult;
-    }
-    const isNotFound = lastResult.errors.some((e) => e.includes('404') || /not found/i.test(e));
-    if (!isNotFound) {
+    if (lastResult.receiptLookupStatus !== 404) {
       return lastResult;
     }
     const waitMs = delays[attempt] ?? 500;

@@ -65,8 +65,11 @@ export const MODEL_HEALTH_ISOLATE_TTL_MS = 30_000; // 30s isolate memory cache
 
 /** Passive real-time maintenance / gone outage circuit breaker (shared between Gateway & Verifier). */
 export const KV_PROVIDER_OUTAGES_KEY = 'provider:outage:v1';
+/** Administratively paused providers isolated from automatic Gateway outage recovery. */
+export const KV_PROVIDER_MANUAL_PAUSES_KEY = 'provider:manual-pause:v1';
 export const PROVIDER_OUTAGE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const PROVIDER_OUTAGE_MEMORY_TTL_MS = 30 * 1000; // 30s isolate memory cache
+export const PROVIDER_MANUAL_PAUSE_MEMORY_TTL_MS = 15 * 1000; // 15s isolate memory cache
 const PROVIDER_OUTAGE_DEDUP_REMAINING_MS = 8 * 60 * 1000; // Skip redundant KV writes when >8m remains
 const PROVIDER_OUTAGE_KV_TTL_SECONDS = Math.max(60, Math.ceil(PROVIDER_OUTAGE_TTL_MS / 1000));
 
@@ -268,6 +271,7 @@ let memoryConsolidatedEntry: MemoryConsolidatedEntry | null = null;
 let inFlightMultiRefresh: Promise<MultiProviderCatalogSyncResult> | null = null;
 let lastFailedMultiRefreshAtMs = 0;
 let memoryProviderOutagesEntry: MemoryProviderOutagesEntry | null = null;
+let memoryManualPausesEntry: MemoryProviderOutagesEntry | null = null;
 let memoryModelHealthEntry: { readonly fetchedAtMs: number; readonly snapshot: ModelHealthSnapshotV1 } | null = null;
 const memorySingleProviderCaches = new Map<
   SyncedCatalogProviderId,
@@ -279,6 +283,7 @@ export function resetCatalogSyncCacheForTests(): void {
   inFlightMultiRefresh = null;
   lastFailedMultiRefreshAtMs = 0;
   memoryProviderOutagesEntry = null;
+  memoryManualPausesEntry = null;
   memoryModelHealthEntry = null;
   memorySingleProviderCaches.clear();
 }
@@ -385,7 +390,26 @@ export function isExplicitMaintenanceUpstreamError(
   return null;
 }
 
-function parseActiveOutagesMap(
+/**
+ * Strictly parses a `version: 1` provider outage/pause KV payload JSON string.
+ * Requires `version === 1`, plain object `providers`, non-empty `reason`, finite
+ * `detectedAtMs`, and finite `expiresAtMs > nowMs` — never synthesizes missing fields.
+ */
+export function parseProviderOutageMap(
+  raw: string | null,
+  nowMs: number,
+): Map<string, ProviderOutageEntry> {
+  if (!raw || typeof raw !== 'string') {
+    return new Map();
+  }
+  try {
+    return parseStrictOutagesObject(JSON.parse(raw) as unknown, nowMs);
+  } catch {
+    return new Map();
+  }
+}
+
+function parseStrictOutagesObject(
   raw: unknown,
   nowMs: number,
 ): Map<string, ProviderOutageEntry> {
@@ -393,14 +417,13 @@ function parseActiveOutagesMap(
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return active;
   }
-  const root = raw as ProviderOutagesKvRecord;
-  const sourceMap =
-    root.providers && typeof root.providers === 'object' && !Array.isArray(root.providers)
-      ? root.providers
-      : (raw as Readonly<Record<string, unknown>>);
+  const root = raw as Partial<ProviderOutagesKvRecord>;
+  if (root.version !== 1 || !root.providers || typeof root.providers !== 'object' || Array.isArray(root.providers)) {
+    return active;
+  }
 
-  for (const [provider, value] of Object.entries(sourceMap)) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+  for (const [provider, value] of Object.entries(root.providers)) {
+    if (!provider || !value || typeof value !== 'object' || Array.isArray(value)) continue;
     const entry = value as Partial<ProviderOutageEntry>;
     if (
       typeof entry.reason === 'string' &&
@@ -421,69 +444,132 @@ function parseActiveOutagesMap(
   return active;
 }
 
-/**
- * Reads active passive maintenance outages from `provider:outage:v1` with a 30s isolate memory cache,
- * pruning expired entries (`expiresAtMs <= nowMs`). Zero network calls — safe on hot inference paths.
- */
-export async function readActiveProviderOutages(
+function pruneExpiredOutageEntries(
+  entries: ReadonlyMap<string, ProviderOutageEntry>,
+  nowMs: number,
+): { readonly entries: Map<string, ProviderOutageEntry>; readonly anyExpired: boolean } {
+  let anyExpired = false;
+  for (const entry of entries.values()) {
+    if (entry.expiresAtMs <= nowMs) {
+      anyExpired = true;
+      break;
+    }
+  }
+  if (!anyExpired) {
+    return { entries: entries instanceof Map ? entries : new Map(entries), anyExpired: false };
+  }
+  const pruned = new Map<string, ProviderOutageEntry>();
+  for (const [provider, entry] of entries.entries()) {
+    if (entry.expiresAtMs > nowMs) {
+      pruned.set(provider, entry);
+    }
+  }
+  return { entries: pruned, anyExpired: true };
+}
+
+function computeOutagesKvTtlSeconds(
+  entries: ReadonlyMap<string, ProviderOutageEntry>,
+  nowMs: number,
+): number {
+  let maxRemainingMs = PROVIDER_OUTAGE_TTL_MS;
+  for (const entry of entries.values()) {
+    const remaining = entry.expiresAtMs - nowMs;
+    if (Number.isFinite(remaining) && remaining > maxRemainingMs) {
+      maxRemainingMs = remaining;
+    }
+  }
+  return Math.max(PROVIDER_OUTAGE_KV_TTL_SECONDS, Math.ceil(maxRemainingMs / 1000));
+}
+
+async function readSingleOutageBucket(
   env: GatewayBindings,
-  nowMs = Date.now(),
-): Promise<ReadonlyMap<string, ProviderOutageEntry>> {
-  if (
-    memoryProviderOutagesEntry &&
-    nowMs >= memoryProviderOutagesEntry.fetchedAtMs &&
-    nowMs - memoryProviderOutagesEntry.fetchedAtMs < PROVIDER_OUTAGE_MEMORY_TTL_MS
-  ) {
-    let anyExpired = false;
-    for (const entry of memoryProviderOutagesEntry.entries.values()) {
-      if (entry.expiresAtMs <= nowMs) {
-        anyExpired = true;
-        break;
-      }
+  kvKey: string,
+  ttlMs: number,
+  currentMem: MemoryProviderOutagesEntry | null,
+  setMem: (next: MemoryProviderOutagesEntry) => void,
+  nowMs: number,
+): Promise<Map<string, ProviderOutageEntry>> {
+  if (currentMem && nowMs >= currentMem.fetchedAtMs && nowMs - currentMem.fetchedAtMs < ttlMs) {
+    const { entries, anyExpired } = pruneExpiredOutageEntries(currentMem.entries, nowMs);
+    if (anyExpired) {
+      setMem({ fetchedAtMs: currentMem.fetchedAtMs, entries });
     }
-    if (!anyExpired) {
-      return memoryProviderOutagesEntry.entries;
-    }
-    const pruned = new Map<string, ProviderOutageEntry>();
-    for (const [provider, entry] of memoryProviderOutagesEntry.entries.entries()) {
-      if (entry.expiresAtMs > nowMs) {
-        pruned.set(provider, entry);
-      }
-    }
-    memoryProviderOutagesEntry = {
-      fetchedAtMs: memoryProviderOutagesEntry.fetchedAtMs,
-      entries: pruned,
-    };
-    return pruned;
+    return entries;
   }
 
   if (!env.GATEWAY_KV) {
-    if (memoryProviderOutagesEntry) {
-      const pruned = new Map<string, ProviderOutageEntry>();
-      for (const [provider, entry] of memoryProviderOutagesEntry.entries.entries()) {
-        if (entry.expiresAtMs > nowMs) {
-          pruned.set(provider, entry);
-        }
-      }
-      memoryProviderOutagesEntry = { fetchedAtMs: nowMs, entries: pruned };
-      return pruned;
+    if (currentMem) {
+      const { entries } = pruneExpiredOutageEntries(currentMem.entries, nowMs);
+      setMem({ fetchedAtMs: nowMs, entries });
+      return entries;
     }
     return new Map();
   }
 
   try {
-    const raw = await env.GATEWAY_KV.get<ProviderOutagesKvRecord>(KV_PROVIDER_OUTAGES_KEY, 'json');
-    const active = parseActiveOutagesMap(raw, nowMs);
-    memoryProviderOutagesEntry = { fetchedAtMs: nowMs, entries: active };
+    const raw = await env.GATEWAY_KV.get(kvKey, 'text');
+    const active = parseProviderOutageMap(raw, nowMs);
+    setMem({ fetchedAtMs: nowMs, entries: active });
     return active;
   } catch {
+    // Fail soft to previously validated isolate entries on transient KV hiccup.
+    if (currentMem) {
+      return pruneExpiredOutageEntries(currentMem.entries, nowMs).entries;
+    }
     return new Map();
   }
 }
 
 /**
- * Records a passive real-time maintenance / gone outage for `provider` in `provider:outage:v1`
- * (10-minute TTL), deduplicating writes when an active entry still has >2 minutes remaining.
+ * Reads and merges active automatic outages (`provider:outage:v1`, 30s RAM cache) and
+ * administrative manual pauses (`provider:manual-pause:v1`, 15s RAM cache), keeping the
+ * later `expiresAtMs` when a provider exists in both. Zero network calls — safe on hot paths.
+ */
+export async function readActiveProviderOutages(
+  env: GatewayBindings,
+  nowMs = Date.now(),
+): Promise<ReadonlyMap<string, ProviderOutageEntry>> {
+  const [autoOutages, manualPauses] = await Promise.all([
+    readSingleOutageBucket(
+      env,
+      KV_PROVIDER_OUTAGES_KEY,
+      PROVIDER_OUTAGE_MEMORY_TTL_MS,
+      memoryProviderOutagesEntry,
+      (next) => {
+        memoryProviderOutagesEntry = next;
+      },
+      nowMs,
+    ),
+    readSingleOutageBucket(
+      env,
+      KV_PROVIDER_MANUAL_PAUSES_KEY,
+      PROVIDER_MANUAL_PAUSE_MEMORY_TTL_MS,
+      memoryManualPausesEntry,
+      (next) => {
+        memoryManualPausesEntry = next;
+      },
+      nowMs,
+    ),
+  ]);
+
+  if (manualPauses.size === 0) return autoOutages;
+  if (autoOutages.size === 0) return manualPauses;
+
+  const merged = new Map<string, ProviderOutageEntry>(autoOutages);
+  for (const [provider, manualEntry] of manualPauses.entries()) {
+    const existingAuto = merged.get(provider);
+    if (!existingAuto || manualEntry.expiresAtMs >= existingAuto.expiresAtMs) {
+      merged.set(provider, manualEntry);
+    }
+  }
+  return merged;
+}
+
+/**
+ * Records a passive real-time maintenance / gone outage for `provider` strictly in
+ * `provider:outage:v1` (never touching `provider:manual-pause:v1`).
+ * Derives KV `expirationTtl` from the longest retained entry (minimum 600s) and aborts
+ * read-modify-write if reading existing KV state fails so retained entries are never wiped.
  */
 export async function recordProviderMaintenanceOutage(
   env: GatewayBindings,
@@ -502,25 +588,19 @@ export async function recordProviderMaintenanceOutage(
   let merged = new Map<string, ProviderOutageEntry>();
   if (env.GATEWAY_KV) {
     try {
-      const raw = await env.GATEWAY_KV.get<ProviderOutagesKvRecord>(
-        KV_PROVIDER_OUTAGES_KEY,
-        'json',
-      );
-      merged = parseActiveOutagesMap(raw, nowMs);
+      const raw = await env.GATEWAY_KV.get(KV_PROVIDER_OUTAGES_KEY, 'text');
+      merged = parseProviderOutageMap(raw, nowMs);
       const existingKv = merged.get(trimmedProvider);
       if (existingKv && existingKv.expiresAtMs - nowMs > PROVIDER_OUTAGE_DEDUP_REMAINING_MS) {
         memoryProviderOutagesEntry = { fetchedAtMs: nowMs, entries: merged };
         return;
       }
     } catch {
-      // Proceed with local isolate state if KV read fails
+      // Never overwrite provider:outage:v1 after a failed KV read.
+      return;
     }
   } else if (memoryProviderOutagesEntry) {
-    for (const [p, entry] of memoryProviderOutagesEntry.entries.entries()) {
-      if (entry.expiresAtMs > nowMs) {
-        merged.set(p, entry);
-      }
-    }
+    merged = pruneExpiredOutageEntries(memoryProviderOutagesEntry.entries, nowMs).entries;
   }
 
   merged.set(trimmedProvider, {
@@ -539,7 +619,7 @@ export async function recordProviderMaintenanceOutage(
     };
     await env.GATEWAY_KV
       .put(KV_PROVIDER_OUTAGES_KEY, JSON.stringify(payload), {
-        expirationTtl: PROVIDER_OUTAGE_KV_TTL_SECONDS,
+        expirationTtl: computeOutagesKvTtlSeconds(merged, nowMs),
       })
       .catch(() => {
         // Non-fatal KV write error
@@ -555,6 +635,7 @@ async function clearRecoveredProviderOutages(
   if (recoveredProviders.length === 0) return;
   const recoveredSet = new Set(recoveredProviders);
 
+  // Strictly touch ONLY automatic `provider:outage:v1` — NEVER `provider:manual-pause:v1`!
   let hasFreshEmptyOrDisjointMemCache = false;
   if (memoryProviderOutagesEntry) {
     let memChanged = false;
@@ -576,21 +657,34 @@ async function clearRecoveredProviderOutages(
   if (!env.GATEWAY_KV || hasFreshEmptyOrDisjointMemCache) return;
 
   try {
-    const raw = await env.GATEWAY_KV.get<ProviderOutagesKvRecord>(KV_PROVIDER_OUTAGES_KEY, 'json');
-    if (!raw || typeof raw !== 'object') {
+    const rawText = await env.GATEWAY_KV.get(KV_PROVIDER_OUTAGES_KEY, 'text');
+    if (!rawText) {
       return;
     }
-    const rawProviders =
-      raw.providers && typeof raw.providers === 'object' && !Array.isArray(raw.providers)
-        ? raw.providers
-        : (raw as Readonly<Record<string, unknown>>);
+    let parsedRaw: unknown;
+    try {
+      parsedRaw = JSON.parse(rawText) as unknown;
+    } catch {
+      return;
+    }
+    const root = parsedRaw as Partial<ProviderOutagesKvRecord> | null;
+    if (
+      !root ||
+      typeof root !== 'object' ||
+      root.version !== 1 ||
+      !root.providers ||
+      typeof root.providers !== 'object' ||
+      Array.isArray(root.providers)
+    ) {
+      return;
+    }
     let touchedRecovered = false;
     for (const p of recoveredSet) {
-      if (Object.prototype.hasOwnProperty.call(rawProviders, p)) {
+      if (Object.prototype.hasOwnProperty.call(root.providers, p)) {
         touchedRecovered = true;
       }
     }
-    const current = parseActiveOutagesMap(raw, nowMs);
+    const current = parseStrictOutagesObject(parsedRaw, nowMs);
     for (const p of recoveredSet) {
       if (current.delete(p)) {
         touchedRecovered = true;
@@ -611,7 +705,7 @@ async function clearRecoveredProviderOutages(
             updatedAtMs: nowMs,
             providers: Object.fromEntries(current.entries()),
           }),
-          { expirationTtl: PROVIDER_OUTAGE_KV_TTL_SECONDS },
+          { expirationTtl: computeOutagesKvTtlSeconds(current, nowMs) },
         )
         .catch(() => {});
     }

@@ -32,6 +32,12 @@ import {
 } from '../lib/auth.js';
 import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
+  isProviderOfflineInCatalogOrOutages,
+  readActiveProviderOutages,
+  readCachedCatalogSyncV2,
+  readModelHealthSnapshot,
+} from '../lib/catalog-sync.js';
+import {
   buildPrincipalCacheScopeKey,
   computeEdgeCacheUrl,
   readEdgeResponseCache,
@@ -604,7 +610,7 @@ async function readJsonMediaBody(
   }
 }
 
-async function buildMediaCandidates(options: {
+export async function buildMediaCandidates(options: {
   readonly c: Context<AppEnv>;
   readonly principal: AuthenticatedPrincipal;
   readonly requestedModel: string;
@@ -622,7 +628,7 @@ async function buildMediaCandidates(options: {
     }
   | {
       readonly ok: false;
-      readonly status: 400 | 401 | 403 | 404 | 422;
+      readonly status: 400 | 401 | 403 | 404 | 422 | 503;
       readonly code: string;
       readonly message: string;
       readonly wireseal?: WiresealErrorContext;
@@ -750,25 +756,48 @@ async function buildMediaCandidates(options: {
     }
   }
 
-  const cooldowns =
+  const [cooldowns, activeOutages, healthSnapshot, cachedCatalog] = await Promise.all([
     options.preloadedCooldowns !== undefined
-      ? options.preloadedCooldowns
-      : await getActiveProviderCooldowns(c.env, {
+      ? Promise.resolve(options.preloadedCooldowns)
+      : getActiveProviderCooldowns(c.env, {
           userId: options.userId,
           nowMs,
-        }).catch(() => []);
+        }).catch(() => []),
+    readActiveProviderOutages(c.env, nowMs),
+    readModelHealthSnapshot(c.env, nowMs),
+    readCachedCatalogSyncV2(c.env, nowMs),
+  ]);
   const cooledSet = new Set(cooldowns.map((cd) => `${cd.provider}:${cd.keyLabel}`));
 
   const healthy: MediaCandidate[] = [];
   const cooled: MediaCandidate[] = [];
+  let skippedOfflineOrPaused = false;
+  const offlinePausedProviders = new Set<UpstreamProviderId>();
 
   for (const model of targetModels) {
+    const healthEntry = healthSnapshot?.models[model.id];
+    const modelPruned = healthEntry?.state === 'pruned';
     const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
     for (const route of sortedRoutes) {
       if (zdrOnly && route.privacyPolicy !== 'zdr') continue;
       if (explicitProviderRaw && route.provider !== explicitProviderRaw && !resolved.alias) continue;
       const creds = credsByProvider.get(route.provider);
       if (!creds || creds.length === 0) continue;
+
+      const routeKey = `${route.provider}:${route.upstreamModelId}`;
+      const routePruned = modelPruned || healthEntry?.routes?.[routeKey]?.state === 'pruned';
+      const providerOffline = isProviderOfflineInCatalogOrOutages(
+        route.provider,
+        cachedCatalog,
+        activeOutages,
+        nowMs,
+      );
+      if (routePruned || providerOffline) {
+        skippedOfflineOrPaused = true;
+        offlinePausedProviders.add(route.provider);
+        continue;
+      }
+
       for (const cred of creds) {
         const candidate: MediaCandidate = {
           model,
@@ -800,6 +829,23 @@ async function buildMediaCandidates(options: {
         message: `No Zero-Data-Retention (ZDR) media route is available for "${resolved.model.id}".`,
         wireseal: {
           code: 'zdr_route_unavailable',
+          requiredProviders,
+          connectedProviders,
+          suggestedModifiers: [],
+        },
+      };
+    }
+    if (skippedOfflineOrPaused) {
+      const offlineNames = [...offlinePausedProviders]
+        .map((p) => PROVIDER_METADATA[p]?.name ?? p)
+        .join(', ');
+      return {
+        ok: false,
+        status: 503,
+        code: 'model_offline',
+        message: `Connected media provider(s) [${offlineNames}] are currently paused or offline for "${resolved.model.id}". Please retry later or connect an alternate provider.`,
+        wireseal: {
+          code: 'model_offline',
           requiredProviders,
           connectedProviders,
           suggestedModifiers: [],
@@ -1188,7 +1234,9 @@ async function runMediaPipeline(options: {
               ? 'authentication_error'
               : plan.status === 403
                 ? 'permission_error'
-                : 'invalid_request_error',
+                : plan.status === 503
+                  ? 'server_error'
+                  : 'invalid_request_error',
           code: plan.code,
           ...(plan.wireseal ? { wireseal: plan.wireseal } : {}),
         },

@@ -260,6 +260,64 @@ export const KV_POOL_PREFERENCES_PREFIX = 'prefs:pools:v1:';
 export const POOL_PREFERENCES_ISOLATE_TTL_MS = 15_000;
 const POOL_PREFERENCES_ISOLATE_MAX_ENTRIES = 512;
 
+export const KV_ADMIN_PAUSED_USERS_KEY = 'admin:paused-users:v1';
+export const ADMIN_PAUSED_USERS_ISOLATE_TTL_MS = 15_000;
+
+interface IsolateAdminPausedUsersEntry {
+  readonly fetchedAtMs: number;
+  readonly users: ReadonlySet<string>;
+}
+
+let memoryAdminPausedUsersEntry: IsolateAdminPausedUsersEntry | null = null;
+
+/**
+ * Reads the authoritative cross-isolate paused-user set from `admin:paused-users:v1`
+ * with a 15-second isolate RAM cache. Fails soft to the last validated snapshot (or empty
+ * set) on transient KV errors so inference never crashes.
+ */
+export async function readAdminPausedUsers(
+  env: GatewayBindings,
+  nowMs = Date.now(),
+): Promise<ReadonlySet<string>> {
+  if (
+    memoryAdminPausedUsersEntry &&
+    nowMs >= memoryAdminPausedUsersEntry.fetchedAtMs &&
+    nowMs - memoryAdminPausedUsersEntry.fetchedAtMs < ADMIN_PAUSED_USERS_ISOLATE_TTL_MS
+  ) {
+    return memoryAdminPausedUsersEntry.users;
+  }
+
+  if (!env.GATEWAY_KV) {
+    return memoryAdminPausedUsersEntry?.users ?? new Set();
+  }
+
+  try {
+    const raw = await env.GATEWAY_KV.get<unknown>(KV_ADMIN_PAUSED_USERS_KEY, 'json');
+    const users = new Set<string>();
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const root = raw as { version?: unknown; users?: unknown };
+      if (
+        root.version === 1 &&
+        root.users &&
+        typeof root.users === 'object' &&
+        !Array.isArray(root.users)
+      ) {
+        for (const [userId, meta] of Object.entries(root.users as Record<string, unknown>)) {
+          if (!userId || !meta || typeof meta !== 'object' || Array.isArray(meta)) continue;
+          const pausedAtMs = (meta as { pausedAtMs?: unknown }).pausedAtMs;
+          if (typeof pausedAtMs === 'number' && Number.isFinite(pausedAtMs)) {
+            users.add(userId);
+          }
+        }
+      }
+    }
+    memoryAdminPausedUsersEntry = { fetchedAtMs: nowMs, users };
+    return users;
+  } catch {
+    return memoryAdminPausedUsersEntry?.users ?? new Set();
+  }
+}
+
 export interface UserPoolPreferences {
   readonly disabledZeroSignupPools: readonly UpstreamProviderId[];
 }
@@ -284,6 +342,7 @@ export function resetAuthCachesForTests(): void {
   invalidApiKeyIsolateCache.clear();
   encryptedCredsIsolateCache.clear();
   poolPreferencesIsolateCache.clear();
+  memoryAdminPausedUsersEntry = null;
   pendingApiKeyUsage.clear();
   lastFlushedApiKeyUsageAt.clear();
   inFlightOAuthRefreshes.clear();
@@ -1051,6 +1110,17 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
     }
 
     if (!isApiKeyRecordActive(record, nowMs)) {
+      apiKeyIsolateCache.delete(keyHash);
+      return {
+        ok: false,
+        status: 401,
+        code: 'invalid_api_key',
+        message: 'Invalid, expired, or revoked Wireseal API key.',
+      };
+    }
+
+    const pausedUsers = await readAdminPausedUsers(c.env, nowMs);
+    if (pausedUsers.has(record.userId)) {
       apiKeyIsolateCache.delete(keyHash);
       return {
         ok: false,

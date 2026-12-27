@@ -36,7 +36,14 @@ import {
   unwrapPriceValue,
 } from '../packages/shared/dist/catalog-filters.js';
 
-export { isKiloFreeRow, isOpenRouterFreeRow };
+export {
+  diffGenericRows,
+  extractRowPricingFields,
+  isFreeCandidateRow,
+  isKiloFreeRow,
+  isOpenRouterFreeRow,
+  summarizeDiscoveryGaps,
+};
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -120,16 +127,19 @@ const PROVIDER_SCAN_CONFIG = {
     strategy: 'public-openai',
     modelsUrl: 'https://api.getwaterfall.org/v1/models',
     envVars: ['WATERFALL_API_KEY'],
+    filterFree: (_row, id) => /(?:^|[:/-])free$/i.test(id),
   },
   llmtr: {
     strategy: 'public-openai',
     modelsUrl: 'https://llmtr.com/v1/models',
     envVars: ['LLMTR_API_KEY'],
+    filterFree: (row, id) => /(?:^|[:/-])free$/i.test(id) || (extractRowPricingFields(row)?.isFree === true),
   },
   routeway: {
     strategy: 'public-openai',
     modelsUrl: 'https://api.routeway.ai/v1/models',
     envVars: ['ROUTEWAY_API_KEY'],
+    filterFree: (_row, id) => /(?:^|[:/-])free$/i.test(id),
   },
   groq: {
     strategy: 'openai-keyed-or-probe',
@@ -174,8 +184,10 @@ const PROVIDER_SCAN_CONFIG = {
     envVars: ['AMD_TOKEN_FACTORY_API_KEY', 'BYOK_AMD_TOKEN_FACTORY_API_KEY'],
   },
   modelscope: {
-    strategy: 'openai-keyed-or-probe',
+    strategy: 'account-quota-openai',
+    modelsUrl: 'https://api-inference.modelscope.cn/v1/models',
     envVars: ['MODELSCOPE_API_KEY', 'BYOK_MODELSCOPE_API_KEY'],
+    filterSuggestion: (id) => !id.endsWith(':auto'),
   },
   coarena: {
     strategy: 'openai-keyed-or-probe',
@@ -186,8 +198,10 @@ const PROVIDER_SCAN_CONFIG = {
     envVars: ['KADO_API_KEY', 'BYOK_KADO_API_KEY'],
   },
   munito: {
-    strategy: 'openai-keyed-or-probe',
+    strategy: 'account-quota-openai',
+    modelsUrl: 'https://api.munito.ai/inference/v1/models',
     envVars: ['MUNITO_API_KEY', 'BYOK_MUNITO_API_KEY'],
+    filterSuggestion: (id) => !/^munito\/ocr-/i.test(id),
   },
   tokenrouter: {
     strategy: 'openai-keyed-or-probe',
@@ -239,16 +253,23 @@ const PROVIDER_SCAN_CONFIG = {
     envVars: ['OPENTYPHOON_API_KEY', 'BYOK_OPENTYPHOON_API_KEY'],
   },
   plugsky: {
-    strategy: 'openai-keyed-or-probe',
+    strategy: 'public-openai',
+    modelsUrl: 'https://api.plugsky.com/v1/models',
     envVars: ['PLUGSKY_API_KEY', 'BYOK_PLUGSKY_API_KEY'],
+    filterFree: (row) => String(row?.tier ?? '').toLowerCase() === 'free',
   },
   malibu: {
-    strategy: 'openai-keyed-or-probe',
+    strategy: 'public-openai',
+    modelsUrl: 'https://api.malibu.tech/v1/models',
     envVars: ['MALIBU_API_KEY', 'BYOK_MALIBU_API_KEY'],
+    filterFree: (_row, id) => /(?:^|[:/-])free$/i.test(id),
   },
   synap402: {
-    strategy: 'openai-keyed-or-probe',
+    strategy: 'account-quota-openai',
+    modelsUrl: 'https://synap402.com/v1/models',
     envVars: ['SYNAP402_API_KEY', 'BYOK_SYNAP402_API_KEY'],
+    filterFree: (row, id) =>
+      String(row?.pricing?.basis ?? '').toLowerCase() === 'engine' && !/^(?:synap-|team-)/i.test(id),
   },
   moondream: {
     strategy: 'media-keyed-or-probe',
@@ -350,8 +371,66 @@ function extractModelId(row) {
   return String(row.id ?? row.name ?? row.model_id ?? '');
 }
 
+function extractRowCreatedIso(row) {
+  if (!row || typeof row !== 'object') return null;
+  if (typeof row.publish_time === 'string' && /^\d{4}-\d{2}-\d{2}/.test(row.publish_time)) {
+    return row.publish_time.slice(0, 10);
+  }
+  const raw = row.created ?? row.created_at ?? null;
+  if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw)) {
+    return raw.slice(0, 10);
+  }
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  // Normalize ms vs seconds epoch timestamps
+  const ms = num > 1e12 ? num : num * 1000;
+  const date = new Date(ms);
+  if (!Number.isFinite(date.getTime()) || date.getUTCFullYear() < 2020 || date.getUTCFullYear() > 2100) {
+    return null;
+  }
+  return date.toISOString().slice(0, 10);
+}
+
+function extractRowContextLength(row) {
+  if (!row || typeof row !== 'object') return 0;
+  const val =
+    row.context_length ??
+    row.capabilities?.context_length ??
+    row.capabilities?.max_context_tokens ??
+    row.engine_context_window ??
+    row.top_provider?.context_length ??
+    0;
+  const num = Number(val);
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
+function sortCandidateModels(models) {
+  return [...models].sort(
+    (a, b) =>
+      (b.created ?? '').localeCompare(a.created ?? '') ||
+      (b.contextLength ?? 0) - (a.contextLength ?? 0) ||
+      a.id.localeCompare(b.id),
+  );
+}
+
 function extractRowPricingFields(row) {
   if (!row || typeof row !== 'object') return null;
+
+  // Explicit tier tagging (e.g. Plugsky: tier: "free" | "paid")
+  if (typeof row.tier === 'string') {
+    const tier = row.tier.trim().toLowerCase();
+    if (tier === 'free') {
+      return { isFree: true, promptPrice: '0', completionPrice: '0' };
+    }
+    if (tier === 'paid' || tier === 'premium' || tier === 'pro') {
+      const p = row.pricing && typeof row.pricing === 'object' ? row.pricing : {};
+      return {
+        isFree: false,
+        promptPrice: unwrapPriceValue(p.prompt ?? p.prompt_per_million ?? tier),
+        completionPrice: unwrapPriceValue(p.completion ?? p.completion_per_million ?? tier),
+      };
+    }
+  }
 
   // Handle array-based tiered pricing (e.g. Requesty: pricing: [{ input_price, output_price }])
   if (Array.isArray(row.pricing) && row.pricing.length > 0) {
@@ -370,18 +449,38 @@ function extractRowPricingFields(row) {
     };
   }
 
-  // Handle object-based pricing (e.g. OpenRouter / Kilo)
+  // Handle ZenMux-style `pricings: { prompt: [{ value }], completion: [{ value }] }`
+  if (row.pricings && typeof row.pricings === 'object' && !Array.isArray(row.pricings)) {
+    const promptArr = Array.isArray(row.pricings.prompt) ? row.pricings.prompt : [];
+    const compArr = Array.isArray(row.pricings.completion) ? row.pricings.completion : [];
+    if (promptArr.length > 0 || compArr.length > 0) {
+      const promptOk = promptArr.every((p) => isZeroPrice(p?.value ?? 0));
+      const compOk = compArr.every((p) => isZeroPrice(p?.value ?? 0));
+      return {
+        isFree: promptOk && compOk,
+        promptPrice: unwrapPriceValue(promptArr[0]?.value ?? null),
+        completionPrice: unwrapPriceValue(compArr[0]?.value ?? null),
+      };
+    }
+  }
+
+  // Handle object-based pricing (e.g. OpenRouter / Kilo / Synap402)
   if (row.pricing && typeof row.pricing === 'object' && !Array.isArray(row.pricing)) {
     const pricing = row.pricing;
-    const promptOk = isZeroPrice(pricing.prompt ?? pricing.input ?? pricing.input_price ?? 0);
-    const completionOk = isZeroPrice(pricing.completion ?? pricing.output ?? pricing.output_price ?? 0);
+    const promptVal = pricing.prompt ?? pricing.prompt_per_million ?? pricing.input ?? pricing.input_price ?? 0;
+    const completionVal =
+      pricing.completion ?? pricing.completion_per_million ?? pricing.output ?? pricing.output_price ?? 0;
+    const promptOk = isZeroPrice(promptVal);
+    const completionOk = isZeroPrice(completionVal);
     const reqOk =
       pricing.request === undefined || pricing.request === null || isZeroPrice(pricing.request);
     return {
       isFree: promptOk && completionOk && reqOk,
-      promptPrice: unwrapPriceValue(pricing.prompt ?? pricing.input ?? pricing.input_price ?? null),
+      promptPrice: unwrapPriceValue(
+        pricing.prompt ?? pricing.prompt_per_million ?? pricing.input ?? pricing.input_price ?? null,
+      ),
       completionPrice: unwrapPriceValue(
-        pricing.completion ?? pricing.output ?? pricing.output_price ?? null,
+        pricing.completion ?? pricing.completion_per_million ?? pricing.output ?? pricing.output_price ?? null,
       ),
     };
   }
@@ -830,30 +929,44 @@ async function scanAccountQuotaCatalog(providerMeta, cfg, existingRoutes, synthe
   const liveIds =
     providerMeta.id === 'runcrate'
       ? extractLiveRuncrateFreeIds(payload)
-      : rows.map((r) => extractModelId(r)).filter(Boolean);
+      : rows
+          .filter((r) => {
+            const id = extractModelId(r).trim();
+            if (!id) return false;
+            return !cfg.filterFree || cfg.filterFree(r, id);
+          })
+          .map((r) => extractModelId(r).trim())
+          .filter(Boolean);
   const existingSet = new Set(existingRoutes.map((r) => r.upstreamModelId));
   const retired = existingRoutes.filter((r) => !byId.has(r.upstreamModelId));
 
   // Account-quota providers (Runcrate weekly GitHub quota, Harvard FreeInference daily quota,
-  // Gonka monthly quota) expose reference prices in /v1/models; only missing/retired routes or
-  // real HTTP 402 / billing errors on synthetic probes indicate loss of free access.
+  // Gonka monthly quota, Munito EU ZDR daily quota, Synap402 US ZDR engine daily quota, ModelScope 2K RPD)
+  // expose reference prices in /v1/models; only missing/retired routes or real HTTP 402 / billing
+  // errors on synthetic probes indicate loss of free access.
   const paidFlips = [];
   if (syntheticPaidFlip && envKey) {
     paidFlips.push(...(await runOptionalSyntheticPaidFlipCheck(providerMeta, envKey.value, existingRoutes)));
   }
 
-  const newModels = liveIds
-    .filter((id) => !existingSet.has(id) && !isNoisySuggestion(id))
-    .slice(0, 15)
-    .map((id) => {
-      const row = byId.get(id);
-      return {
-        id,
-        name: String(row?.name ?? id),
-        contextLength: Number(row?.context_length ?? 0),
-        created: row?.created ? new Date(Number(row.created) * 1000).toISOString().slice(0, 10) : null,
-      };
-    });
+  const newModels = sortCandidateModels(
+    liveIds
+      .filter(
+        (id) =>
+          !existingSet.has(id) &&
+          !isNoisySuggestion(id) &&
+          (!cfg.filterSuggestion || cfg.filterSuggestion(id)),
+      )
+      .map((id) => {
+        const row = byId.get(id);
+        return {
+          id,
+          name: String(row?.name ?? row?.display_name ?? id),
+          contextLength: extractRowContextLength(row),
+          created: extractRowCreatedIso(row),
+        };
+      }),
+  );
 
   return {
     provider: providerMeta.id,
@@ -956,7 +1069,7 @@ async function scanInpherio(providerMeta, existingRoutes, syntheticPaidFlip) {
 
 const SEPARATE_MEDIA_ENDPOINT_PROVIDERS = new Set(['nvidia-nim', 'clod']);
 
-function diffGenericRows(providerId, mode, rows, existingRoutes, filterSuggestion) {
+function diffGenericRows(providerId, mode, rows, existingRoutes, filterSuggestion, filterFree) {
   const byId = new Map(rows.map((r) => [extractModelId(r).trim(), r]));
   const existingSet = new Set(existingRoutes.map((r) => r.upstreamModelId.trim()));
   const retired = existingRoutes.filter((r) => {
@@ -968,12 +1081,29 @@ function diffGenericRows(providerId, mode, rows, existingRoutes, filterSuggestio
     return !byId.has(r.upstreamModelId.trim());
   });
   const paidFlips = detectPaidFlipsFromRows(existingRoutes, byId);
-  const freeRows = rows.filter(isFreeCandidateRow);
-  const newModels = freeRows
-    .map((r) => extractModelId(r).trim())
-    .filter((id) => id && !existingSet.has(id) && !isNoisySuggestion(id) && (!filterSuggestion || filterSuggestion(id)))
-    .slice(0, 15)
-    .map((id) => ({ id, name: id, contextLength: 0, created: null }));
+  const freeRows = rows.filter((r) => {
+    const id = extractModelId(r).trim();
+    if (!id) return false;
+    if (filterFree) return filterFree(r, id);
+    return isFreeCandidateRow(r);
+  });
+  const newModels = sortCandidateModels(
+    freeRows
+      .map((r) => ({ id: extractModelId(r).trim(), row: r }))
+      .filter(
+        ({ id }) =>
+          id &&
+          !existingSet.has(id) &&
+          !isNoisySuggestion(id) &&
+          (!filterSuggestion || filterSuggestion(id)),
+      )
+      .map(({ id, row }) => ({
+        id,
+        name: String(row?.name ?? row?.display_name ?? id),
+        contextLength: extractRowContextLength(row),
+        created: extractRowCreatedIso(row),
+      })),
+  );
 
   return {
     provider: providerId,
@@ -1132,6 +1262,7 @@ async function scanProvider(providerMeta, existingRoutes, syntheticPaidFlip) {
       rows,
       existingRoutes,
       cfg.filterSuggestion,
+      cfg.filterFree,
     );
     const envKey = readFirstEnv(cfg.envVars);
     if (syntheticPaidFlip && envKey) {
@@ -1157,6 +1288,7 @@ async function scanProvider(providerMeta, existingRoutes, syntheticPaidFlip) {
         rows,
         existingRoutes,
         cfg.filterSuggestion,
+        cfg.filterFree,
       );
       if (syntheticPaidFlip && cfg.strategy === 'openai-keyed-or-probe') {
         result.paidFlips.push(
@@ -1202,6 +1334,7 @@ async function scanProvider(providerMeta, existingRoutes, syntheticPaidFlip) {
       probe.rows,
       existingRoutes,
       cfg.filterSuggestion,
+      cfg.filterFree,
     );
   }
 
@@ -1321,9 +1454,37 @@ function formatMarkdown(summary) {
     );
   }
 
+  if (Array.isArray(summary.missingRoutesForExistingModels) && summary.missingRoutesForExistingModels.length > 0) {
+    lines.push(
+      '## Missing Free Routes on Existing Wireseal Models',
+      '',
+      '| Wireseal Model | Provider | Upstream Model ID | Context | Created |',
+      '| :--- | :--- | :--- | :---: | :---: |',
+      ...summary.missingRoutesForExistingModels.slice(0, 40).map(
+        (item) =>
+          `| \`${item.wiresealModelId}\` | \`${item.provider}\` | \`${item.upstreamModelId}\` | ${item.contextLength ? `${Math.round(item.contextLength / 1000)}K` : '—'} | ${item.created ?? '—'} |`,
+      ),
+      '',
+    );
+  }
+
+  if (Array.isArray(summary.brandNewModels) && summary.brandNewModels.length > 0) {
+    lines.push(
+      '## Brand-New Unmapped Free Models (Newest First)',
+      '',
+      '| Normalized Key | Providers | Sample Upstream IDs | Max Context | Latest Created |',
+      '| :--- | :---: | :--- | :---: | :---: |',
+      ...summary.brandNewModels.slice(0, 40).map(
+        (item) =>
+          `| \`${item.normalizedKey}\` | ${item.providers.length} (${item.providers.join(', ')}) | ${item.samples.slice(0, 3).map((s) => `\`${s.provider}:${s.id}\``).join(', ')} | ${item.maxContextLength ? `${Math.round(item.maxContextLength / 1000)}K` : '—'} | ${item.latestCreated ?? '—'} |`,
+      ),
+      '',
+    );
+  }
+
   const newRows = summary.results.flatMap((r) =>
     r.newModels
-      .slice(0, 15)
+      .slice(0, 35)
       .map(
         (item) =>
           `| \`${r.provider}\` | \`${item.id}\` | ${item.contextLength ? `${Math.round(item.contextLength / 1000)}K` : '—'} | ${item.created ?? '—'} |`,
@@ -1331,7 +1492,7 @@ function formatMarkdown(summary) {
   );
   if (newRows.length > 0) {
     lines.push(
-      '## Candidate New Free Models',
+      '## Candidate New Free Models (Per Provider, Newest First)',
       '',
       '| Provider | Upstream Model ID | Context | Created |',
       '| :--- | :--- | :---: | :---: |',
@@ -1360,7 +1521,7 @@ function normalizeModelTokenSet(rawId) {
   const cleaned = String(rawId ?? '')
     .trim()
     .toLowerCase()
-    .replace(/:free$/i, '')
+    .replace(/(?::|-)free$/i, '')
     .replace(/^[^/]+\//, '')
     .replace(/[-_.]?(?:fp8|bf16|instruct|chat|it|preview)$/gi, '');
   return cleaned.replace(/[^a-z0-9]/g, '');
@@ -1508,6 +1669,69 @@ function findMatchingCanonicalModel(catalog, providerId, upstreamCandidateId) {
   return null;
 }
 
+function summarizeDiscoveryGaps(catalog, results) {
+  const missingRoutesForExistingModels = [];
+  const brandNewMap = new Map();
+  const knownNormalized = new Set(
+    (catalog.allModels ?? []).map((m) => normalizeModelTokenSet(m.id)).filter(Boolean),
+  );
+
+  for (const r of results) {
+    if (BANNED_PROVIDER_SET.has(r.provider)) continue;
+    for (const cand of r.newModels ?? []) {
+      const matched = findMatchingCanonicalModel(catalog, r.provider, cand.id);
+      if (matched) {
+        missingRoutesForExistingModels.push({
+          wiresealModelId: matched.id,
+          provider: r.provider,
+          upstreamModelId: cand.id,
+          contextLength: cand.contextLength ?? 0,
+          created: cand.created ?? null,
+        });
+        continue;
+      }
+      const normKey = normalizeModelTokenSet(cand.id);
+      if (!normKey || knownNormalized.has(normKey)) continue;
+      let entry = brandNewMap.get(normKey);
+      if (!entry) {
+        entry = {
+          normalizedKey: normKey,
+          providers: [],
+          samples: [],
+          maxContextLength: 0,
+          latestCreated: null,
+        };
+        brandNewMap.set(normKey, entry);
+      }
+      if (!entry.providers.includes(r.provider)) {
+        entry.providers.push(r.provider);
+      }
+      entry.samples.push({ provider: r.provider, id: cand.id, created: cand.created ?? null });
+      if ((cand.contextLength ?? 0) > entry.maxContextLength) {
+        entry.maxContextLength = cand.contextLength;
+      }
+      if (cand.created && (!entry.latestCreated || cand.created > entry.latestCreated)) {
+        entry.latestCreated = cand.created;
+      }
+    }
+  }
+
+  missingRoutesForExistingModels.sort(
+    (a, b) =>
+      a.wiresealModelId.localeCompare(b.wiresealModelId) || a.provider.localeCompare(b.provider),
+  );
+
+  const brandNewModels = [...brandNewMap.values()].sort(
+    (a, b) =>
+      (b.latestCreated ?? '').localeCompare(a.latestCreated ?? '') ||
+      b.providers.length - a.providers.length ||
+      b.maxContextLength - a.maxContextLength ||
+      a.normalizedKey.localeCompare(b.normalizedKey),
+  );
+
+  return { missingRoutesForExistingModels, brandNewModels };
+}
+
 function collectStage3AdmissibleRoutes(catalog, results) {
   const admissible = [];
   for (const r of results) {
@@ -1624,6 +1848,7 @@ async function main() {
   }
 
   const admissibleRoutes = collectStage3AdmissibleRoutes(catalog, results);
+  const { missingRoutesForExistingModels, brandNewModels } = summarizeDiscoveryGaps(catalog, results);
   let applyResult = null;
   if (applyMode) {
     if (catalog.zdrMismatches.length > 0 || catalog.schemaIssues.length > 0) {
@@ -1658,6 +1883,8 @@ async function main() {
     zdrMismatches: catalog.zdrMismatches,
     schemaIssues: catalog.schemaIssues,
     admissibleRouteAdditions: admissibleRoutes,
+    missingRoutesForExistingModels,
+    brandNewModels,
     ...(applyResult ? { applyResult } : {}),
     totals: {
       providersScanned: results.length,

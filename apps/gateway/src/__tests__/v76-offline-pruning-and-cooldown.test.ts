@@ -191,11 +191,11 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
     expect(body1.catalog_sync.providers['nvidia-nim']?.offline_reason).toBe('http-503');
     expect(body1.catalog_sync.providers['openrouter']?.source).toBe('fallback-catalog');
 
-    // Exclusive CoArena models are pruned by default!
+    // Exclusive CoArena models are pruned by default, while multi-pool gpt-6-luna stays live via Malibu!
     expect(body1.data.find((m) => m.id === 'openai/gpt-6.2-sol')).toBeUndefined();
     expect(body1.data.find((m) => m.id === 'openai/gpt-6.1-sol')).toBeUndefined();
     expect(body1.data.find((m) => m.id === 'openai/gpt-6.1-terra')).toBeUndefined();
-    expect(body1.data.find((m) => m.id === 'openai/gpt-6-luna')).toBeUndefined();
+    expect(body1.data.find((m) => m.id === 'openai/gpt-6-luna')).toBeDefined();
 
     // Persisted catalog:live:v2 preserves provider-offline even on cold isolate KV read!
     const storedV2 = await kv.get<ConsolidatedCatalogCacheV2>(KV_CATALOG_LIVE_KEY, 'json');

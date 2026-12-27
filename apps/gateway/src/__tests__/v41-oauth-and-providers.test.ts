@@ -279,10 +279,11 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
           [WIRESEAL_HEADERS.ZDR_ONLY]: 'true',
+          [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'kado',
         },
         body: JSON.stringify({
           model: 'deepseek/deepseek-v4.1-flash-1017',
-          messages: [{ role: 'user', content: 'Only Kado (upstream-logs-no-train) is connected.' }],
+          messages: [{ role: 'user', content: 'Only Kado (upstream-logs-no-train) is allowed.' }],
         }),
       },
       env,

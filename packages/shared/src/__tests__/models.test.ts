@@ -98,11 +98,11 @@ import {
 describe('Recurring zero-card model catalog, providers and aliases', () => {
   it('ranks featured and specialist models across both access tiers', () => {
     expect(ELITE_MODELS).toHaveLength(12);
-    expect(OPTIONAL_BYOK_MODELS).toHaveLength(41);
-    expect(ALL_MODELS).toHaveLength(53);
+    expect(OPTIONAL_BYOK_MODELS).toHaveLength(45);
+    expect(ALL_MODELS).toHaveLength(57);
     expect(CURATED_MODELS).toBe(ALL_MODELS);
     expect(FEATURED_TOP_MODELS).toHaveLength(33);
-    expect(SPECIALIST_EXTRA_MODELS).toHaveLength(20);
+    expect(SPECIALIST_EXTRA_MODELS).toHaveLength(24);
 
     // Every canonical ID must be unique, with consecutive popularity ranks
     expect(new Set(ALL_MODELS.map((m) => m.id)).size).toBe(ALL_MODELS.length);
@@ -178,6 +178,10 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       'paddlepaddle/paddleocr-vl-1.5',
       'z-ai/glm-4.7-flash',
       'z-ai/glm-4.6v-flash',
+      'meta/muse-glimmer-30b',
+      'meta/muse-spark-open',
+      'mistralai/devstral-2-123b',
+      'xiaomi/mimo-v2.6-pro',
     ];
 
     expect(FEATURED_TOP_MODELS.map((m) => m.id)).toEqual(expectedFeatured33);
@@ -191,14 +195,13 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(ALL_MODELS.map((m) => m.id)).toEqual([...expectedFeatured33, ...expectedSpecialists]);
 
     // Verify all Pollinations-only finite-Pollen LLMs and retired/paid models remain strictly absent
-    // (Note: the 4 CoArena GPT-6 models are back via CoArena recurring $0 with explicit data-sale-optin!)
+    // (Note: the 4 CoArena GPT-6 models are back via CoArena recurring $0, and meta/muse-spark-open is back via Runcrate recurring $0!)
     for (const removedId of [
       'openai/gpt-6.2-astra',
       'openai/gpt-6-astra',
       'x-ai/grok-4.7',
       'x-ai/grok-4.20',
       'mistralai/mistral-large-4',
-      'meta/muse-spark-open',
       'moonshotai/kimi-k3',
       'subquadratic/subq-savant-1.4',
       'meta/llama-4-maverick',
@@ -629,6 +632,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['zro', 'deepseek-v4.1-flash', 'upstream-trains'],
       ['amd-token-factory', 'DeepSeek-V4.1-Flash-1214', 'zdr'],
       ['modelscope', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'upstream-trains'],
+      ['malibu', 'deepseek-v4.1-flash-1214-free', 'upstream-logs-no-train'],
     ]);
     expect(getModelById('qwen/qwen4-35b-a3b')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
       ['nvidia-nim', 'qwen/qwen4-35b-a3b'],
@@ -637,6 +641,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['aihorde', 'Qwen/Qwen4-35B-A3B'],
       ['amd-token-factory', 'Qwen4-35B-A3B'],
       ['modelscope', 'Qwen/Qwen4-35B-A3B'],
+      ['synap402', 'qwen/qwen4-35b-a3b'],
     ]);
     expect(
       getModelById('deepseek/deepseek-v4.1-flash-1017')?.routes.map((r) => [r.provider, r.upstreamModelId]),
@@ -649,6 +654,8 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['gonka', 'deepseek-ai/DeepSeek-V4-Flash-0731'],
       ['modelscope', 'deepseek-ai/DeepSeek-V4.1-Flash-1017'],
       ['coarena', 'deepseek-v4-1-flash-1017'],
+      ['munito', 'deepseek-ai/deepseek-v4.1-flash-1017'],
+      ['runcrate', 'deepseek-ai/DeepSeek-V4.1-Flash-1017'],
     ]);
     expect(getModelById('z-ai/glm-5.3-flash')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
       ['nvidia-nim', 'z-ai/glm-5.3-flash'],
@@ -657,7 +664,8 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['amd-token-factory', 'GLM-5.3-Flash'],
       ['runcrate', 'zai-org/GLM-5.3-Flash'],
       ['gonka', 'zai-org/GLM-5.3-Flash'],
-      ['malibu', 'glm-5.3-flash'],
+      ['malibu', 'glm-5.3-flash-free'],
+      ['munito', 'zai-org/glm-5.3-flash'],
     ]);
     expect(
       getModelById('google/gemma-4-31b-it:free')?.routes.map((r) => [r.provider, r.upstreamModelId]),
@@ -668,8 +676,9 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['google-ai-studio', 'gemma-4-31b-it'],
       ['amd-token-factory', 'Gemma-4-31B'],
       ['waterfall', 'gemma-4-31b-free'],
+      ['runcrate', 'google/gemma-4-31B-it'],
     ]);
-    // Fixed Cloudflare Workers AI slug + Synap402 ZDR + Kitani + LLMTR
+    // Fixed Cloudflare Workers AI slug + Synap402 ZDR + Kitani + LLMTR + Runcrate
     expect(
       getModelById('qwen/qwen3.8-27b')?.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy]),
     ).toEqual([
@@ -679,6 +688,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['amd-token-factory', 'Qwen3.8-27B', 'zdr'],
       ['llmtr', 'heabsy/qwen3.8-27b-heabsy-free', 'upstream-trains'],
       ['modelscope', 'Qwen/Qwen3.8-27B', 'upstream-trains'],
+      ['runcrate', 'Qwen/Qwen3.8-27B', 'upstream-logs-no-train'],
     ]);
     expect(
       getModelById('nvidia/nemotron-3.5-lightning:free')?.routes.map((r) => [r.provider, r.upstreamModelId]),
@@ -701,6 +711,8 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['google-ai-studio', 'gemma-4-26b-a4b-it'],
       ['routeway', 'gemma-4-26b-a4b-it-luminous:free'],
       ['waterfall', 'gemma-4-26b-free'],
+      ['synap402', 'gemma-4-26b-a4b-it'],
+      ['runcrate', 'google/gemma-4-26B-A4B-it'],
     ]);
     expect(getModelById('reflection/beam-contributor')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
       ['kilo-gateway', 'reflection/beam-contributor'],
@@ -717,7 +729,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(getModelById('nvidia/nemotron-3-ultra-550b-a55b:free')?.routes).toHaveLength(8);
     expect(getModelById('z-ai/glm-5.3:free')?.routes).toHaveLength(3);
     expect(getModelById('moonshotai/kimi-k3.1-pro')?.routes).toHaveLength(2);
-    expect(getModelById('minimaxai/minimax-m3.1-flash')?.routes).toHaveLength(2);
+    expect(getModelById('minimaxai/minimax-m3.1-flash')?.routes).toHaveLength(3);
     expect(getModelById('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free')?.routes).toHaveLength(7);
     expect(getModelById('qwen/qwen3.8-flash-next')?.routes).toHaveLength(4);
     expect(getModelById('qwen/qwen3.8-flash-next')?.routes[0]?.upstreamModelId).toBe('Qwen/Qwen3.8-Flash');
@@ -830,9 +842,9 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
 
   it('filters listPublicModels by zdrOnly, includeOptionalByok, accessMode, category, flagshipOnly, featuredOnly, and provider', () => {
     expect(listPublicModels()).toHaveLength(12);
-    expect(listPublicModels({ includeOptionalByok: true })).toHaveLength(53);
+    expect(listPublicModels({ includeOptionalByok: true })).toHaveLength(57);
     expect(listPublicModels({ accessMode: 'openrouter-free' })).toHaveLength(12);
-    expect(listPublicModels({ accessMode: 'free-byok' })).toHaveLength(41);
+    expect(listPublicModels({ accessMode: 'free-byok' })).toHaveLength(45);
     expect(listPublicModels({ featuredOnly: true })).toHaveLength(33);
 
     const flagships = listPublicModels({ flagshipOnly: true });
@@ -872,12 +884,12 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(listPublicModels({ provider: 'bazaarlink' })).toHaveLength(5);
     expect(listPublicModels({ provider: 'nous-portal' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'amd-token-factory' })).toHaveLength(6);
-    expect(listPublicModels({ provider: 'modelscope' })).toHaveLength(10);
+    expect(listPublicModels({ provider: 'modelscope' })).toHaveLength(11);
     expect(listPublicModels({ provider: 'coarena' })).toHaveLength(5);
     expect(listPublicModels({ provider: 'kado' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'aihorde' })).toHaveLength(3);
     expect(listPublicModels({ provider: 'blockrun' })).toHaveLength(9);
-    expect(listPublicModels({ provider: 'munito' })).toHaveLength(1);
+    expect(listPublicModels({ provider: 'munito' })).toHaveLength(4);
     expect(listPublicModels({ provider: 'tokenrouter' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'dl-new' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'kitani' })).toHaveLength(1);
@@ -886,15 +898,15 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(listPublicModels({ provider: 'waterfall' })).toHaveLength(12);
     expect(listPublicModels({ provider: 'llmtr' })).toHaveLength(7);
     expect(listPublicModels({ provider: 'gonka' })).toHaveLength(2);
-    expect(listPublicModels({ provider: 'runcrate' })).toHaveLength(5);
+    expect(listPublicModels({ provider: 'runcrate' })).toHaveLength(17);
     expect(listPublicModels({ provider: 'inpherio' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'siliconflow' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'routeway' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'merkium' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'opentyphoon' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'plugsky' })).toHaveLength(1);
-    expect(listPublicModels({ provider: 'malibu' })).toHaveLength(1);
-    expect(listPublicModels({ provider: 'synap402' })).toHaveLength(1);
+    expect(listPublicModels({ provider: 'malibu' })).toHaveLength(3);
+    expect(listPublicModels({ provider: 'synap402' })).toHaveLength(4);
 
     expect(
       listPublicModels({ includeOptionalByok: true, zdrOnly: true }).some(
@@ -1347,7 +1359,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
 
   it('curates 48 recurring $0 multimodal & decision models & 8 aliases with zero duplicate IDs and zero removed providers', () => {
     expect(MEDIA_MODELS).toHaveLength(48);
-    expect(ALL_MODELS.length + MEDIA_MODELS.length).toBe(101);
+    expect(ALL_MODELS.length + MEDIA_MODELS.length).toBe(105);
     expect(new Set(MEDIA_MODELS.map((m) => m.id)).size).toBe(48);
     expect(MEDIA_MODELS.map((m) => m.popularityRank)).toEqual(
       Array.from({ length: 48 }, (_, idx) => idx + 1),

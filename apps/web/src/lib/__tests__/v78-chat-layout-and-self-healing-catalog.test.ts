@@ -216,7 +216,6 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
         'openai/gpt-6.2-sol',
         'openai/gpt-6.1-sol',
         'openai/gpt-6.1-terra',
-        'openai/gpt-6-luna',
       ];
       for (const id of coarenaExclusiveIds) {
         const entry = offlineDir.models.find((m) => m.model.id === id);
@@ -312,8 +311,8 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       };
 
       expect(defaultJson.offlineProviders).toEqual(['coarena']);
-      expect(defaultJson.hiddenOfflineCount).toBe(4);
-      expect(defaultJson.models.length).toBe(ALL_MODELS.length - 4);
+      expect(defaultJson.hiddenOfflineCount).toBe(3);
+      expect(defaultJson.models.length).toBe(ALL_MODELS.length - 3);
       expect(defaultJson.models.some((m) => m.id === 'openai/gpt-6.2-sol')).toBe(false);
       expect(defaultJson.models.every((m) => m.liveAvailable !== false)).toBe(true);
       expect(defaultJson.optionalByokModelIds).not.toContain('openai/gpt-6.2-sol');

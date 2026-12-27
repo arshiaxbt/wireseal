@@ -147,6 +147,17 @@ test.describe('Wireseal Portal E2E Smoke & Accessibility Suite', () => {
     await expect(page.locator('html')).toHaveAttribute('lang', 'fa');
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
 
+    // Arabic RTL route & Japanese CJK route render native scripts and proper direction
+    await page.goto('/ar/pricing', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    await expect(page.locator('h1').first()).toBeVisible();
+
+    await page.goto('/ja/free-ai-api', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+    await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+    await expect(page.locator('h1').first()).toBeVisible();
+
     // Canonical 308 redirects for /en/* and non-localized /fa/*
     await page.goto('/en/models?tab=coding', { waitUntil: 'domcontentloaded' });
     expect(await page.evaluate(() => `${window.location.pathname}${window.location.search}`)).toBe(

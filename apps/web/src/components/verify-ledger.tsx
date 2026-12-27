@@ -183,6 +183,86 @@ const RECEIPT_LIFECYCLE_COPY: Readonly<
     savedReceiptDesc:
       'در رخدادها، نمونه‌برداری ۱٪ یا با X-Wireseal-Persist-Receipt: true به مدت ۷ روز برای جستجوی rcpt_ نگهداری می‌شود.',
   },
+  ja: {
+    catalogLiveTitle: 'Catalog Live（稼働中）',
+    catalogLiveDesc: 'カタログ上のルート稼働を示し、過去の呼び出し証明ではありません。',
+    signedResponseTitle: '署名付き応答（100%）',
+    signedResponseDesc:
+      'すべての応答に Ed25519 署名と SHA-256 ダイジェストヘッダーが付与されます。',
+    savedReceiptTitle: '保存済みレシート（7日間）',
+    savedReceiptDesc:
+      'インシデント、1% サンプリング、または X-Wireseal-Persist-Receipt: true で rcpt_ 照会用に7日間保存されます。',
+  },
+  ko: {
+    catalogLiveTitle: 'Catalog Live (온라인)',
+    catalogLiveDesc: '카탈로그상 경로 온라인 여부만 나타내며 과거 호출 증명은 아닙니다.',
+    signedResponseTitle: '서명된 응답 (100%)',
+    signedResponseDesc:
+      '모든 응답에 Ed25519 서명과 SHA-256 다이제스트 헤더가 포함됩니다.',
+    savedReceiptTitle: '저장된 영수증 (7일)',
+    savedReceiptDesc:
+      '인시던트, 1% 샘플링 또는 X-Wireseal-Persist-Receipt: true 시 rcpt_ 조회용으로 7일간 보관됩니다.',
+  },
+  de: {
+    catalogLiveTitle: 'Catalog Live (Online)',
+    catalogLiveDesc: 'Route ist im Katalog online — kein Nachweis für frühere Aufrufe.',
+    signedResponseTitle: 'Signierte Antwort (100 %)',
+    signedResponseDesc:
+      'Jede Antwort enthält Ed25519-Signatur- und SHA-256-Digest-Header.',
+    savedReceiptTitle: 'Gespeicherter Beleg (7 Tage)',
+    savedReceiptDesc:
+      '7 Tage für rcpt_-Abfragen bei Vorfällen, 1-%-Sampling oder X-Wireseal-Persist-Receipt: true gespeichert.',
+  },
+  fr: {
+    catalogLiveTitle: 'Catalog Live (En ligne)',
+    catalogLiveDesc: 'Route en ligne dans le catalogue — ne prouve pas un appel passé.',
+    signedResponseTitle: 'Réponse signée (100 %)',
+    signedResponseDesc:
+      'Chaque réponse inclut les en-têtes de signature Ed25519 et d’empreinte SHA-256.',
+    savedReceiptTitle: 'Reçu enregistré (7 jours)',
+    savedReceiptDesc:
+      'Conservé 7 jours pour recherche rcpt_ en cas d’incident, échantillonnage 1 % ou X-Wireseal-Persist-Receipt: true.',
+  },
+  pt: {
+    catalogLiveTitle: 'Catalog Live (Online)',
+    catalogLiveDesc: 'Rota online no catálogo — não comprova uma chamada anterior.',
+    signedResponseTitle: 'Resposta assinada (100%)',
+    signedResponseDesc:
+      'Toda resposta inclui cabeçalhos de assinatura Ed25519 e resumo SHA-256.',
+    savedReceiptTitle: 'Recibo salvo (7 dias)',
+    savedReceiptDesc:
+      'Salvo por 7 dias para consulta rcpt_ em incidentes, amostragem de 1% ou X-Wireseal-Persist-Receipt: true.',
+  },
+  ru: {
+    catalogLiveTitle: 'Catalog Live (Онлайн)',
+    catalogLiveDesc: 'Маршрут доступен в каталоге — это не доказательство прошлых вызовов.',
+    signedResponseTitle: 'Подписанный ответ (100%)',
+    signedResponseDesc:
+      'Каждый ответ содержит заголовки подписи Ed25519 и дайджеста SHA-256.',
+    savedReceiptTitle: 'Сохранённая квитанция (7 дней)',
+    savedReceiptDesc:
+      'Хранится 7 дней для поиска rcpt_ при инцидентах, выборке 1% или X-Wireseal-Persist-Receipt: true.',
+  },
+  ar: {
+    catalogLiveTitle: 'Catalog Live (متاح)',
+    catalogLiveDesc: 'يشير إلى توفر المسار في الكتالوج — وليس إثباتاً لطلب سابق.',
+    signedResponseTitle: 'استجابة موقّعة (100%)',
+    signedResponseDesc:
+      'تتضمن كل استجابة ترويسات توقيع Ed25519 وبصمة SHA-256.',
+    savedReceiptTitle: 'إيصال محفوظ (7 أيام)',
+    savedReceiptDesc:
+      'يُحفظ 7 أيام للبحث عبر rcpt_ عند الحوادث أو العيّنة 1% أو X-Wireseal-Persist-Receipt: true.',
+  },
+  tr: {
+    catalogLiveTitle: 'Catalog Live (Çevrimiçi)',
+    catalogLiveDesc: 'Rotanın katalogda çevrimiçi olduğunu gösterir — geçmiş çağrı kanıtı değildir.',
+    signedResponseTitle: 'İmzalı yanıt (%100)',
+    signedResponseDesc:
+      'Her yanıt Ed25519 imza ve SHA-256 özet üstbilgilerini içerir.',
+    savedReceiptTitle: 'Kayıtlı makbuz (7 gün)',
+    savedReceiptDesc:
+      'Olaylarda, %1 örneklemede veya X-Wireseal-Persist-Receipt: true ile rcpt_ sorgusu için 7 gün saklanır.',
+  },
 };
 
 export function VerifyLedger({
@@ -598,7 +678,7 @@ export function VerifyLedger({
       {poolProbeOutcome && (
         <section className="rounded-lg border border-border bg-surface/50 px-3.5 py-2.5 text-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-foreground">Opt-In BYOK TrustScore Challenge</span>
+            <span className="font-semibold text-foreground">{t.extras.verify.optInChallenge}</span>
             <button
               type="button"
               onClick={() => setPoolProbeOutcome(null)}
@@ -810,7 +890,7 @@ export function VerifyLedger({
                     ) : lookupState.status === 'sample' ? (
                       <span className="inline-flex items-center gap-1.5 font-medium text-degraded">
                         <ShieldCheck className="size-3.5" />
-                        Sample 429 recovery receipt (illustrative demo — no live receipt saved yet)
+                        {t.extras.verify.sampleNotice}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 font-medium text-failed">
@@ -830,10 +910,12 @@ export function VerifyLedger({
                         </span>
                       ) : lookupState.merkle?.status === 'uncompacted' ? (
                         <span className="font-mono text-[11px] text-muted-foreground">
-                          Pending log sync
+                          {t.extras.verify.pendingSync}
                         </span>
                       ) : (
-                        <span className="font-mono text-[11px] text-failed">Merkle check failed</span>
+                        <span className="font-mono text-[11px] text-failed">
+                          {t.extras.verify.merkleFailed}
+                        </span>
                       )}
                       <button
                         type="button"
@@ -888,9 +970,9 @@ export function VerifyLedger({
       {incidents.length > 0 && (
         <section className="space-y-3 border-b border-border pb-7">
           <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-failed">Recent alerts (24h)</h2>
+            <h2 className="text-sm font-semibold text-failed">{t.extras.verify.recentAlerts}</h2>
             <p className="text-xs text-muted-foreground">
-              Model-ID mismatches (including provider aliases) and blocked undeclared tool calls.
+              {t.extras.verify.alertsSub}
             </p>
           </div>
           <div className="divide-y divide-border">
@@ -1210,13 +1292,13 @@ export function VerifyLedger({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="grid flex-1 grid-cols-2 gap-6 sm:grid-cols-4">
                 <div>
-                  <div className="text-[11px] text-muted-foreground">Tree Size</div>
+                  <div className="text-[11px] text-muted-foreground">{t.extras.verify.treeSize}</div>
                   <div dir="ltr" className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
-                    {directory.checkpoint ? `#${directory.checkpoint.treeSize}` : 'Pending'}
+                    {directory.checkpoint ? `#${directory.checkpoint.treeSize}` : t.proofDrawer.pending}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-muted-foreground">Root Hash</div>
+                  <div className="text-[11px] text-muted-foreground">{t.extras.verify.rootHash}</div>
                   <div
                     dir="ltr"
                     className="mt-0.5 truncate font-mono text-xs text-foreground"
@@ -1224,11 +1306,11 @@ export function VerifyLedger({
                   >
                     {directory.checkpoint
                       ? truncateMiddle(directory.checkpoint.rootHashBase64, 10, 6)
-                      : 'Pending'}
+                      : t.proofDrawer.pending}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-muted-foreground">Signing Key ID</div>
+                  <div className="text-[11px] text-muted-foreground">{t.extras.verify.signingKeyId}</div>
                   <div dir="ltr" className="mt-0.5 truncate font-mono text-xs text-foreground">
                     {directory.keyId ?? '—'}
                   </div>

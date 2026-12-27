@@ -160,52 +160,6 @@ const MODIFIER_ITEMS: readonly {
   { key: 'cache', label: ':cache' },
 ];
 
-const IMAGE_ATTACH_ERROR_COPY: Readonly<Record<Locale, string>> = {
-  en: 'Unsupported or unreadable image. Use PNG, JPEG, WebP, or GIF.',
-  es: 'Imagen no compatible o ilegible. Usa PNG, JPEG, WebP o GIF.',
-  zh: '不支持或无法读取的图片，请使用 PNG、JPEG、WebP 或 GIF。',
-  fa: 'تصویر پشتیبانی نمی‌شود یا قابل خواندن نیست (PNG، JPEG، WebP یا GIF).',
-};
-
-const OPTIONS_BUTTON_LABEL: Readonly<Record<Locale, string>> = {
-  en: 'Routing & privacy options',
-  es: 'Opciones de ruta y privacidad',
-  zh: '路由与隐私选项',
-  fa: 'تنظیمات مسیریابی و حریم خصوصی',
-};
-
-const MODIFIER_HUMAN_LABELS: Readonly<
-  Record<Locale, Readonly<Record<'zdr' | 'redact' | 'cache', string>>>
-> = {
-  en: {
-    zdr: 'Private (No training)',
-    redact: 'Hide secrets',
-    cache: 'Fast cache',
-  },
-  es: {
-    zdr: 'Privado (Sin entreno)',
-    redact: 'Ocultar secretos',
-    cache: 'Caché rápido',
-  },
-  zh: {
-    zdr: '隐私（零训练）',
-    redact: '隐藏密钥',
-    cache: '边缘缓存',
-  },
-  fa: {
-    zdr: 'خصوصی (بدون آموزش)',
-    redact: 'مخفی‌سازی کلیدها',
-    cache: 'کش سریع',
-  },
-};
-
-const WEB_SEARCH_LABEL: Readonly<Record<Locale, string>> = {
-  en: 'Web search (:online)',
-  es: 'Búsqueda web (:online)',
-  zh: '联网搜索 (:online)',
-  fa: 'جستجوی وب (:online)',
-};
-
 export function ChatComposer({
   value,
   onChange,
@@ -274,7 +228,7 @@ export function ChatComposer({
     el.style.height = `${Math.min(200, Math.max(36, el.scrollHeight))}px`;
   }, [value]);
 
-  const imageErrorMessage = IMAGE_ATTACH_ERROR_COPY[locale];
+  const imageErrorMessage = t.extras.chat.imageAttachError;
 
   const handleAttachFile = React.useCallback(
     async (file: File | undefined) => {
@@ -508,8 +462,8 @@ export function ChatComposer({
               data-chat-modifier="online"
               onClick={() => onToggleModifier('online')}
               aria-pressed={modifiers.online}
-              aria-label={WEB_SEARCH_LABEL[locale]}
-              title={WEB_SEARCH_LABEL[locale]}
+              aria-label={t.extras.chat.webSearchLabel}
+              title={t.extras.chat.webSearchLabel}
               className={cn(
                 'inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors instrument-press',
                 modifiers.online
@@ -526,8 +480,8 @@ export function ChatComposer({
                 type="button"
                 aria-expanded={optionsOpen}
                 aria-haspopup="dialog"
-                aria-label={OPTIONS_BUTTON_LABEL[locale]}
-                title={OPTIONS_BUTTON_LABEL[locale]}
+                aria-label={t.extras.chat.optionsButtonLabel}
+                title={t.extras.chat.optionsButtonLabel}
                 onClick={() => setOptionsOpen((prev) => !prev)}
                 className={cn(
                   'relative inline-flex h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl px-2 transition-colors instrument-press',
@@ -549,7 +503,7 @@ export function ChatComposer({
 
               <div
                 role="dialog"
-                aria-label={OPTIONS_BUTTON_LABEL[locale]}
+                aria-label={t.extras.chat.optionsButtonLabel}
                 hidden={!optionsOpen}
                 className={cn(
                   'panel-enter absolute bottom-[calc(100%+8px)] start-0 z-40 w-60 rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl',
@@ -562,7 +516,11 @@ export function ChatComposer({
                     const isFallback = item.key === 'neverStop';
                     const humanLabel = isFallback
                       ? t.chat.fallbackToggle
-                      : MODIFIER_HUMAN_LABELS[locale][item.key as 'zdr' | 'redact' | 'cache'];
+                      : item.key === 'zdr'
+                        ? t.extras.chat.modZdr
+                        : item.key === 'redact'
+                          ? t.extras.chat.modRedact
+                          : t.extras.chat.modCache;
                     return (
                       <button
                         key={item.key}

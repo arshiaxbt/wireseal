@@ -18,7 +18,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { signIn, useSession } from '@/lib/auth-client';
-import { LOCALE_META, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
+import { formatMessage, LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import type { McpOAuthScope } from '@/lib/mcp-oauth';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
@@ -118,240 +118,6 @@ interface ConsentCopy {
   readonly sessionExpiredError: string;
 }
 
-const CONSENT_COPY: Readonly<Record<Locale, ConsentCopy>> = {
-  en: {
-    badgeOAuth: 'MCP OAuth 2.1 · PKCE S256',
-    invalidTitle: 'Invalid Authorization Request',
-    invalidSubtitle:
-      'Wireseal blocked this authorization request to protect your account. You were not redirected.',
-    backToWireseal: 'Back to Wireseal',
-    signInTitle: 'Sign in to Wireseal',
-    signInSubtitle: (client) =>
-      `Sign in to review and authorize ${client} to connect to your Wireseal MCP server.`,
-    continueWithGithub: 'Continue with GitHub',
-    continueWithGoogle: 'Continue with Google',
-    continueWithTwitter: 'Continue with X',
-    continueWithOpenRouter: 'Continue with OpenRouter',
-    orManageKeys: 'Open API Keys & Vault (/keys)',
-    localPreviewBtn: 'Continue in Local Preview',
-    githubUnavailable:
-      'GitHub OAuth is not configured on this instance. Use OpenRouter or /keys.',
-    githubFailed: 'GitHub sign-in could not be started. Please retry.',
-    googleUnavailable:
-      'Google OAuth is not configured on this instance. Use OpenRouter or /keys.',
-    googleFailed: 'Google sign-in could not be started. Please retry.',
-    twitterUnavailable:
-      'X OAuth is not configured on this instance. Use OpenRouter or /keys.',
-    twitterFailed: 'X sign-in could not be started. Please retry.',
-    authorizeHeading: (client) => `Authorize ${client}`,
-    authorizeSubline: 'wants to connect to your Wireseal Verified Free AI MCP server.',
-    verifiedViaCimd: 'Verified CIMD',
-    registeredViaDcr: 'Registered Client',
-    localLoopback: 'Local Loopback',
-    desktopApp: 'Desktop IDE',
-    redirectLabel: 'Redirect',
-    resourceLabel: 'MCP Server',
-    accountLabel: 'Signed in as',
-    sourcesConnected: (count) =>
-      count === 1 ? '1 free source connected' : `${count} free sources connected`,
-    addFreeSources: 'Add free sources in /keys',
-    permissionsTitle: 'Requested Permissions',
-    scopeTitles: {
-      'mcp:read': 'Read Live Models & Verify Receipts',
-      'mcp:inference': 'Run Verified Free AI Inference',
-    },
-    scopeDescs: {
-      'mcp:read': 'List live $0.00 recurring models, inspect pool health, and verify Ed25519 receipts.',
-      'mcp:inference': 'Route completions through your encrypted BYOK / OAuth vault ($0 markup).',
-    },
-    zdrTitle: 'Enforce ZDR-Only',
-    zdrDesc: 'Restrict this MCP token to Zero-Data-Retention routes only (fail-closed).',
-    revocableNote:
-      'Mints a scoped, revocable wsl_live_ key that you can inspect or revoke anytime in /keys.',
-    authorizeBtn: 'Authorize',
-    authorizingBtn: 'Authorizing...',
-    cancelBtn: 'Cancel',
-    cancellingBtn: 'Cancelling...',
-    redirectingTitle: (client) => `Returning to ${client}...`,
-    redirectingDesktopHint:
-      'If your desktop app did not open automatically, click below to finish connecting.',
-    continueManuallyBtn: 'Open Client',
-    genericSubmitError: 'Could not complete authorization. Please try again.',
-    sessionExpiredError: 'Your session expired. Refresh this page to sign in again.',
-  },
-  fa: {
-    badgeOAuth: 'MCP OAuth 2.1 · PKCE S256',
-    invalidTitle: 'درخواست مجوز نامعتبر است',
-    invalidSubtitle:
-      'وایرسیل برای محافظت از حساب شما این درخواست را مسدود کرد و هیچ تغییر مسیری انجام نشد.',
-    backToWireseal: 'بازگشت به وایرسیل',
-    signInTitle: 'ورود به وایرسیل',
-    signInSubtitle: (client) =>
-      `برای بررسی و صدور مجوز اتصال ${client} به سرور MCP وایرسیل وارد حساب خود شوید.`,
-    continueWithGithub: 'ادامه با GitHub',
-    continueWithGoogle: 'ادامه با Google',
-    continueWithTwitter: 'ادامه با X',
-    continueWithOpenRouter: 'ادامه با OpenRouter',
-    orManageKeys: 'مدیریت کلیدها و خزانه (/keys)',
-    localPreviewBtn: 'ادامه در پیش‌نمایش محلی',
-    githubUnavailable:
-      'ورود با GitHub روی این سرور پیکربندی نشده است. از OpenRouter یا /keys استفاده کنید.',
-    githubFailed: 'شروع ورود با GitHub ناموفق بود. لطفاً دوباره تلاش کنید.',
-    googleUnavailable:
-      'ورود با Google روی این سرور پیکربندی نشده است. از OpenRouter یا /keys استفاده کنید.',
-    googleFailed: 'شروع ورود با Google ناموفق بود. لطفاً دوباره تلاش کنید.',
-    twitterUnavailable:
-      'ورود با X روی این سرور پیکربندی نشده است. از OpenRouter یا /keys استفاده کنید.',
-    twitterFailed: 'شروع ورود با X ناموفق بود. لطفاً دوباره تلاش کنید.',
-    authorizeHeading: (client) => `صدور مجوز برای ${client}`,
-    authorizeSubline: 'درخواست اتصال به سرور MCP مدل‌های رایگان تاییدشده وایرسیل را دارد.',
-    verifiedViaCimd: 'تاییدشده با CIMD',
-    registeredViaDcr: 'کلاینت ثبت‌شده',
-    localLoopback: 'آدرس محلی',
-    desktopApp: 'اپلیکیشن دسکتاپ',
-    redirectLabel: 'مسیر بازگشت',
-    resourceLabel: 'سرور MCP',
-    accountLabel: 'واردشده با',
-    sourcesConnected: (count) => `${count} منبع رایگان متصل`,
-    addFreeSources: 'افزودن منابع رایگان در /keys',
-    permissionsTitle: 'دسترسی‌های درخواستی',
-    scopeTitles: {
-      'mcp:read': 'خواندن مدل‌های زنده و راستی‌آزمایی رسیدها',
-      'mcp:inference': 'اجرای مدل‌های رایگان تاییدشده',
-    },
-    scopeDescs: {
-      'mcp:read': 'مشاهده مدل‌های زنده و رایگان دوره‌ای، وضعیت سهمیه‌ها و تایید امضای Ed25519.',
-      'mcp:inference': 'اجرای درخواست‌ها از طریق خزانه رمزنگاری‌شده شما (بدون کارمزد).',
-    },
-    zdrTitle: 'الزام حالت ZDR-Only',
-    zdrDesc: 'محدود کردن این توکن فقط به مسیرهای بدون ذخیره داده (Zero-Data-Retention).',
-    revocableNote:
-      'یک کلید قابل لغو wsl_live_ صادر می‌شود که هر زمان در بخش /keys قابل مشاهده و لغو است.',
-    authorizeBtn: 'تایید و صدور مجوز',
-    authorizingBtn: 'در حال صدور...',
-    cancelBtn: 'انصراف',
-    cancellingBtn: 'در حال لغو...',
-    redirectingTitle: (client) => `در حال بازگشت به ${client}...`,
-    redirectingDesktopHint:
-      'اگر اپلیکیشن دسکتاپ شما به صورت خودکار باز نشد، روی دکمه زیر کلیک کنید.',
-    continueManuallyBtn: 'باز کردن کلاینت',
-    genericSubmitError: 'تکمیل فرآیند مجوز ناموفق بود. لطفاً دوباره تلاش کنید.',
-    sessionExpiredError: 'نشست شما منقضی شده است. صفحه را بارگذاری مجدد کرده و دوباره وارد شوید.',
-  },
-  zh: {
-    badgeOAuth: 'MCP OAuth 2.1 · PKCE S256',
-    invalidTitle: '无效的授权请求',
-    invalidSubtitle: '为保护你的账号安全，Wireseal 已拦截此授权请求且未执行任何重定向。',
-    backToWireseal: '返回 Wireseal',
-    signInTitle: '登录 Wireseal',
-    signInSubtitle: (client) => `请先登录以审核并授权 ${client} 连接到你的 Wireseal MCP 服务器。`,
-    continueWithGithub: '使用 GitHub 继续',
-    continueWithGoogle: '使用 Google 继续',
-    continueWithTwitter: '使用 X 继续',
-    continueWithOpenRouter: '使用 OpenRouter 继续',
-    orManageKeys: '打开密钥与保险库 (/keys)',
-    localPreviewBtn: '使用本地预览会话继续',
-    githubUnavailable: '此实例未配置 GitHub OAuth，请使用 OpenRouter 或 /keys。',
-    githubFailed: '无法启动 GitHub 登录，请重试。',
-    googleUnavailable: '此实例未配置 Google OAuth，请使用 OpenRouter 或 /keys。',
-    googleFailed: '无法启动 Google 登录，请重试。',
-    twitterUnavailable: '此实例未配置 X OAuth，请使用 OpenRouter 或 /keys。',
-    twitterFailed: '无法启动 X 登录，请重试。',
-    authorizeHeading: (client) => `授权 ${client}`,
-    authorizeSubline: '请求连接到你的 Wireseal 免费验证 AI MCP 服务器。',
-    verifiedViaCimd: 'CIMD 已验证',
-    registeredViaDcr: '已注册客户端',
-    localLoopback: '本地回环',
-    desktopApp: '桌面端应用',
-    redirectLabel: '回调地址',
-    resourceLabel: 'MCP 服务器',
-    accountLabel: '当前账号',
-    sourcesConnected: (count) => `已连接 ${count} 个免费源`,
-    addFreeSources: '前往 /keys 添加免费源',
-    permissionsTitle: '请求的权限',
-    scopeTitles: {
-      'mcp:read': '读取实时模型与验证回执',
-      'mcp:inference': '调用已验证免费 AI 推理',
-    },
-    scopeDescs: {
-      'mcp:read': '列出实时真正 $0.00 循环免费模型、查看池健康度并核验 Ed25519 回执。',
-      'mcp:inference': '通过你的加密 BYOK / OAuth 保险库路由免费推理（零加价）。',
-    },
-    zdrTitle: '强制仅限 ZDR',
-    zdrDesc: '将此 MCP 令牌锁定为仅允许零数据保留（Zero-Data-Retention）路由。',
-    revocableNote: '将签发一个可随时在 /keys 中查看和吊销的 wsl_live_ 密钥。',
-    authorizeBtn: '授权',
-    authorizingBtn: '正在授权...',
-    cancelBtn: '取消',
-    cancellingBtn: '正在取消...',
-    redirectingTitle: (client) => `正在返回 ${client}...`,
-    redirectingDesktopHint: '如果桌面端应用未自动打开，请点击下方按钮继续。',
-    continueManuallyBtn: '打开客户端',
-    genericSubmitError: '无法完成授权，请重试。',
-    sessionExpiredError: '登录会话已过期，请刷新页面后重新登录。',
-  },
-  es: {
-    badgeOAuth: 'MCP OAuth 2.1 · PKCE S256',
-    invalidTitle: 'Solicitud de autorización no válida',
-    invalidSubtitle:
-      'Wireseal bloqueó esta solicitud para proteger tu cuenta. No se realizó ninguna redirección.',
-    backToWireseal: 'Volver a Wireseal',
-    signInTitle: 'Inicia sesión en Wireseal',
-    signInSubtitle: (client) =>
-      `Inicia sesión para revisar y autorizar a ${client} a conectarse con tu servidor MCP de Wireseal.`,
-    continueWithGithub: 'Continuar con GitHub',
-    continueWithGoogle: 'Continuar con Google',
-    continueWithTwitter: 'Continuar con X',
-    continueWithOpenRouter: 'Continuar con OpenRouter',
-    orManageKeys: 'Abrir Claves y Bóveda (/keys)',
-    localPreviewBtn: 'Continuar en vista previa local',
-    githubUnavailable:
-      'GitHub OAuth no está configurado en esta instancia. Usa OpenRouter o /keys.',
-    githubFailed: 'No se pudo iniciar sesión con GitHub. Inténtalo de nuevo.',
-    googleUnavailable:
-      'Google OAuth no está configurado en esta instancia. Usa OpenRouter o /keys.',
-    googleFailed: 'No se pudo iniciar sesión con Google. Inténtalo de nuevo.',
-    twitterUnavailable:
-      'X OAuth no está configurado en esta instancia. Usa OpenRouter o /keys.',
-    twitterFailed: 'No se pudo iniciar sesión con X. Inténtalo de nuevo.',
-    authorizeHeading: (client) => `Autorizar a ${client}`,
-    authorizeSubline: 'solicita conectarse a tu servidor MCP verificado de Wireseal.',
-    verifiedViaCimd: 'CIMD verificado',
-    registeredViaDcr: 'Cliente registrado',
-    localLoopback: 'Bucle local',
-    desktopApp: 'IDE de escritorio',
-    redirectLabel: 'Redirección',
-    resourceLabel: 'Servidor MCP',
-    accountLabel: 'Sesión iniciada como',
-    sourcesConnected: (count) =>
-      count === 1 ? '1 fuente gratuita conectada' : `${count} fuentes gratuitas conectadas`,
-    addFreeSources: 'Añadir fuentes gratis en /keys',
-    permissionsTitle: 'Permisos solicitados',
-    scopeTitles: {
-      'mcp:read': 'Leer modelos en vivo y verificar recibos',
-      'mcp:inference': 'Ejecutar inferencia IA gratuita verificada',
-    },
-    scopeDescs: {
-      'mcp:read': 'Listar modelos en vivo $0.00 recurrentes, estado de pools y verificar firmas Ed25519.',
-      'mcp:inference': 'Enrutar inferencia mediante tu bóveda cifrada BYOK / OAuth (0% margen).',
-    },
-    zdrTitle: 'Exigir solo ZDR',
-    zdrDesc: 'Restringe este token MCP únicamente a rutas Zero-Data-Retention.',
-    revocableNote:
-      'Emite una clave wsl_live_ revocable que puedes ver o revocar en cualquier momento en /keys.',
-    authorizeBtn: 'Autorizar',
-    authorizingBtn: 'Autorizando...',
-    cancelBtn: 'Cancelar',
-    cancellingBtn: 'Cancelando...',
-    redirectingTitle: (client) => `Volviendo a ${client}...`,
-    redirectingDesktopHint:
-      'Si tu aplicación de escritorio no se abrió automáticamente, haz clic abajo para continuar.',
-    continueManuallyBtn: 'Abrir cliente',
-    genericSubmitError: 'No se pudo completar la autorización. Inténtalo de nuevo.',
-    sessionExpiredError: 'Tu sesión expiró. Recarga esta página para iniciar sesión de nuevo.',
-  },
-};
-
 function detectClientIcon(data: McpConsentValidatedPayload | null): ClientIconKey {
   if (!data) return 'mcp';
   const haystack = `${data.clientName} ${data.redirectDisplayHost} ${data.clientId}`.toLowerCase();
@@ -376,8 +142,28 @@ export function McpOAuthConsent({
   isTwitterOAuthConfigured = false,
   localDemoAllowed,
 }: McpOAuthConsentProps) {
-  const { locale, setLocale } = useI18n();
-  const copy = CONSENT_COPY[locale] ?? CONSENT_COPY.en;
+  const { locale, setLocale, t } = useI18n();
+  const copy = React.useMemo<ConsentCopy>(() => {
+    const c = t.extras.mcpConsent;
+    return {
+      ...c,
+      signInSubtitle: (client) => formatMessage(c.signInSubtitleTemplate, { client }),
+      authorizeHeading: (client) => formatMessage(c.authorizeHeadingTemplate, { client }),
+      sourcesConnected: (count) =>
+        count === 1
+          ? c.sourcesConnectedSingle
+          : formatMessage(c.sourcesConnectedPluralTemplate, { count }),
+      scopeTitles: {
+        'mcp:read': c.scopeReadTitle,
+        'mcp:inference': c.scopeInferenceTitle,
+      },
+      scopeDescs: {
+        'mcp:read': c.scopeReadDesc,
+        'mcp:inference': c.scopeInferenceDesc,
+      },
+      redirectingTitle: (client) => formatMessage(c.redirectingTitleTemplate, { client }),
+    };
+  }, [t.extras.mcpConsent]);
   const { data: sessionData } = useSession();
   const reduceMotion = useReducedMotion();
 

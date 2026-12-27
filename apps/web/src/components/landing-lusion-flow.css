@@ -59,7 +59,8 @@
   --lusion-headline-grad: linear-gradient(180deg, #09090b 0%, #2a2f3a 100%);
 }
 
-html[lang="fa"] .lusion-root {
+html[lang="fa"] .lusion-root,
+html[lang="ar"] .lusion-root {
   font-family: var(--font-vazirmatn), var(--font-geist), ui-sans-serif, system-ui, sans-serif;
 }
 
@@ -569,16 +570,20 @@ html[lang="fa"] .lusion-root {
   margin-bottom: 14px;
 }
 
-html[lang="fa"] .lusion-headline {
+html[lang="fa"] .lusion-headline,
+html[lang="ar"] .lusion-headline {
   letter-spacing: 0;
   line-height: 1.2;
 }
 
-html[lang="fa"] .lusion-subtitle {
+html[lang="fa"] .lusion-subtitle,
+html[lang="ar"] .lusion-subtitle {
   letter-spacing: 0;
 }
 
-html[lang="zh"] .lusion-headline {
+html[lang="zh"] .lusion-headline,
+html[lang="ja"] .lusion-headline,
+html[lang="ko"] .lusion-headline {
   letter-spacing: -0.02em;
   line-height: 1.14;
 }
@@ -588,7 +593,8 @@ html[lang="zh"] .lusion-headline {
 }
 
 .lusion-emerald-dot,
-html[lang="fa"] .lusion-emerald-dot {
+html[lang="fa"] .lusion-emerald-dot,
+html[lang="ar"] .lusion-emerald-dot {
   color: var(--lusion-emerald);
   -webkit-text-fill-color: var(--lusion-emerald);
   unicode-bidi: normal;

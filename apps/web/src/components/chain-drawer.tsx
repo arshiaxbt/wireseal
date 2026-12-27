@@ -22,6 +22,7 @@ import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
@@ -100,7 +101,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     proofTargetOpen,
     calculatorOpen,
   } = useWireseal();
-  const { isRtl, t } = useI18n();
+  const { isRtl, locale, t } = useI18n();
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
   const [mounted, setMounted] = React.useState(false);
@@ -244,7 +245,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   }, [chainEntries, offlineProviderSet, zdrOnly]);
 
   const saveComboHref = React.useMemo(() => {
-    if (chainEntries.length < 2) return '/keys?tab=combos';
+    if (chainEntries.length < 2) return localizePath('/keys?tab=combos', locale);
     const firstPart = (chainEntries[0]?.model.id.split('/')[1] ?? 'chain')
       .replace(/[^a-z0-9-]+/gi, '-')
       .toLowerCase()
@@ -256,13 +257,16 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
       chainEntries.map((e) => e.model.id),
       zdrOnly,
     );
-    return `/keys?combo=${encodeURIComponent(encoded)}`;
-  }, [chainEntries, zdrOnly]);
+    return localizePath(`/keys?combo=${encodeURIComponent(encoded)}`, locale);
+  }, [chainEntries, zdrOnly, locale]);
 
   const connectHref = React.useMemo(() => {
-    if (!chainModelString) return zdrOnly ? '/connect?zdr=1' : '/connect';
-    return `/connect?model=${encodeURIComponent(chainModelString)}${zdrOnly ? '&zdr=1' : ''}`;
-  }, [chainModelString, zdrOnly]);
+    if (!chainModelString) return localizePath(zdrOnly ? '/connect?zdr=1' : '/connect', locale);
+    return localizePath(
+      `/connect?model=${encodeURIComponent(chainModelString)}${zdrOnly ? '&zdr=1' : ''}`,
+      locale,
+    );
+  }, [chainModelString, zdrOnly, locale]);
 
   const copyValue = (text: string, target: string) => {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -359,11 +363,11 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                 <div className="flex items-center gap-2">
                   <GitBranch className="size-4 text-verified" aria-hidden="true" />
                   <h2 id="chain-drawer-title" className="text-sm font-semibold tracking-tight">
-                    Auto-Switch Failover Chain ({chainEntries.length}/{MAX_COMBO_STEPS})
+                    {t.home.autoSwitchChain} ({chainEntries.length}/{MAX_COMBO_STEPS})
                   </h2>
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Auto-switches down the list on 429 or 402 limits.
+                  {t.extras.chainDrawer.subtitle}
                 </p>
               </div>
               <button
@@ -381,7 +385,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
               {/* Quick Presets */}
               <div className="space-y-2">
                 <div className="text-[11px] font-medium text-muted-foreground">
-                  Quick auto-switch chains
+                  {t.extras.chainDrawer.quickChains}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {QUICK_CHAIN_PRESETS.filter((preset) => {
@@ -460,7 +464,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-medium text-muted-foreground">
-                    Execution priority order
+                    {t.extras.chainDrawer.executionOrder}
                   </span>
                   <button
                     type="button"
@@ -516,7 +520,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                     )}
                   >
                     <ShieldCheck className="size-3" aria-hidden="true" />
-                    <span>ZDR Only</span>
+                    <span>{t.extras.chainDrawer.zdrOnly}</span>
                   </button>
                 </div>
 
@@ -543,7 +547,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                         }}
                         className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified"
                       >
-                        Load top ZDR chain
+                        {t.extras.chainDrawer.loadTopZdr}
                       </button>
                     )}
                   </div>
@@ -711,7 +715,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-xs font-semibold text-foreground">
-                        Instant Auto-Switch Model ID
+                        {t.extras.chainDrawer.instantModelId}
                       </div>
                       <div className="text-[11px] text-muted-foreground">
                         Pools:{' '}
@@ -731,12 +735,12 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                       {copiedTarget === 'chain-id' ? (
                         <>
                           <Check className="size-3" />
-                          <span>Copied</span>
+                          <span>{t.common.copied}</span>
                         </>
                       ) : (
                         <>
                           <Copy className="size-3" />
-                          <span>Copy Chain ID</span>
+                          <span>{t.extras.chainDrawer.copyChainId}</span>
                         </>
                       )}
                     </button>
@@ -756,7 +760,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                       onClick={onClose}
                       className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
                     >
-                      <span>Save as combo slug</span>
+                      <span>{t.extras.chainDrawer.saveComboSlug}</span>
                       <ArrowUpRight className="size-3.5" />
                     </Link>
                   </div>
@@ -789,7 +793,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                 className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
               >
                 <KeyRound className="size-3.5" />
-                <span>Get API Key</span>
+                <span>{t.extras.chainDrawer.getApiKey}</span>
               </button>
             </div>
           </motion.aside>

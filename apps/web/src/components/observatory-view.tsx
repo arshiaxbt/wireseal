@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { cn } from '@/lib/utils';
 import { CopyButton } from './copy-button';
@@ -124,7 +125,7 @@ function IntegrityTracker({ data }: { readonly data: ObservatorySnapshot | null 
         : null;
     const proof = row.receiptId && (
       <Link
-        href={`/verify?receipt=${encodeURIComponent(row.receiptId)}`}
+        href={localizePath(`/verify?receipt=${encodeURIComponent(row.receiptId)}`, locale)}
         prefetch={false}
         title={labels.verifyReceipt}
         aria-label={[swapOn ?? providerName, row.modelId, labels.verifyReceipt]
@@ -623,7 +624,7 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
                 <td colSpan={8} className="px-3 py-10 text-center text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-2">
                     <Loader2 className="size-3.5 animate-spin" />
-                    <span>Loading live 24h Observatory telemetry...</span>
+                    <span>{t.extras.observatory.loadingTelemetry}</span>
                   </span>
                 </td>
               </tr>
@@ -649,7 +650,7 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
               <tr>
                 <td colSpan={8} className="px-3 py-10 text-center text-xs text-muted-foreground">
                   <div className="flex flex-col items-center gap-2">
-                    <span>No providers match the current filter.</span>
+                    <span>{t.extras.observatory.noMatchingProviders}</span>
                     {(filter !== 'all' || query.trim() !== '') && (
                       <button
                         type="button"
@@ -659,7 +660,7 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
                         }}
                         className="cursor-pointer rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-surface-hover"
                       >
-                        Reset filters
+                        {t.extras.observatory.resetFilters}
                       </button>
                     )}
                   </div>
@@ -741,7 +742,7 @@ export function ObservatoryView({ initialData }: { readonly initialData: Observa
         <section className="space-y-2.5">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
             <Zap className="size-3.5 text-verified" />
-            <span>Fastest Observed Model Routes (24h)</span>
+            <span>{t.extras.observatory.fastestRoutes}</span>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {data.fastest_routes.slice(0, 9).map((r) => (

@@ -105,9 +105,11 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
     expect(providersSrc).not.toContain('Updated {SEO_LAST_UPDATED_LABEL}');
     expect(providersSrc).not.toContain('<th className="px-4 py-2.5 font-medium">Access</th>');
     expect(modelPageSrc).not.toContain("idx > 0 ? ', ' : ''");
+    const enLocale = readWeb('src/lib/i18n/locales/en.ts');
     expect(chainSrc).not.toContain('Non-ZDR');
     expect(chainSrc).not.toContain("'openai/gpt-6.2-sol'");
-    expect(chainSrc).toContain('Load top ZDR chain');
+    expect(chainSrc).toContain('t.extras.chainDrawer.loadTopZdr');
+    expect(enLocale).toContain("loadTopZdr: 'Load top ZDR chain'");
     expect(compareSrc).not.toContain('Pareto Frontier');
     expect(compareSrc).not.toContain('Track A');
     expect(modalSrc).not.toContain('directOAuthStartPath');
@@ -134,8 +136,8 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
     expect(compareSrc).toContain('entry.passive.p50TokPerSec ?? entry.model.typicalTokPerSec');
 
     // Chat options popover shows localized human labels alongside modifier tags, and placeholder fits 1 line on mobile
-    expect(composerSrc).toContain('MODIFIER_HUMAN_LABELS');
-    expect(composerSrc).toContain('Private (No training)');
+    expect(composerSrc).toContain('t.extras.chat.modZdr');
+    expect(enLocale).toContain("modZdr: 'Private (No training)'");
     expect(enLocale).toContain("composerPlaceholder: 'Message Wireseal...'");
 
     // Dark-mode Usable | All toggle in Model Picker uses high-contrast active pill

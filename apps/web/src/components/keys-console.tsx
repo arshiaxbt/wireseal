@@ -432,6 +432,30 @@ async function loadKeysUiStrings(locale: Locale): Promise<KeysUiStrings> {
     case 'es':
       loaded = (await import('./keys-console-locales/es')).ES_KEYS_UI;
       break;
+    case 'ja':
+      loaded = (await import('./keys-console-locales/ja')).JA_KEYS_UI;
+      break;
+    case 'ko':
+      loaded = (await import('./keys-console-locales/ko')).KO_KEYS_UI;
+      break;
+    case 'de':
+      loaded = (await import('./keys-console-locales/de')).DE_KEYS_UI;
+      break;
+    case 'fr':
+      loaded = (await import('./keys-console-locales/fr')).FR_KEYS_UI;
+      break;
+    case 'pt':
+      loaded = (await import('./keys-console-locales/pt')).PT_KEYS_UI;
+      break;
+    case 'ru':
+      loaded = (await import('./keys-console-locales/ru')).RU_KEYS_UI;
+      break;
+    case 'ar':
+      loaded = (await import('./keys-console-locales/ar')).AR_KEYS_UI;
+      break;
+    case 'tr':
+      loaded = (await import('./keys-console-locales/tr')).TR_KEYS_UI;
+      break;
     case 'en':
     default:
       loaded = EN_KEYS_UI;

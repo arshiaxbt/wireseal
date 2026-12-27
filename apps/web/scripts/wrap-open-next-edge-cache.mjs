@@ -30,9 +30,62 @@ const WORKER_PATH = path.join(OPEN_NEXT_DIR, 'worker.js');
 const INNER_WORKER_PATH = path.join(OPEN_NEXT_DIR, 'worker-inner.js');
 const BUILD_ID_PATH = path.join(OPEN_NEXT_DIR, 'assets/BUILD_ID');
 
+const NON_DEFAULT_LOCALES = [
+  'fa',
+  'zh',
+  'es',
+  'ja',
+  'ko',
+  'de',
+  'fr',
+  'pt',
+  'ru',
+  'ar',
+  'tr',
+];
+
+const ALL_SUPPORTED_LOCALES = ['en', ...NON_DEFAULT_LOCALES];
+
+const LOCALIZED_PUBLIC_SUBPATHS = [
+  '/',
+  '/models',
+  '/connect',
+  '/status',
+  '/verify',
+  '/observatory',
+  '/pricing',
+  '/free-ai-api',
+  '/sandbox',
+  '/about',
+  '/contact',
+  '/security',
+];
+
+const LOCALIZED_LONG_TTL_SUBPATHS = [
+  '/connect',
+  '/pricing',
+  '/free-ai-api',
+  '/sandbox',
+  '/about',
+  '/contact',
+  '/security',
+];
+
+const LOCALIZED_STATIC_HTML_PATHS = NON_DEFAULT_LOCALES.flatMap((locale) =>
+  LOCALIZED_PUBLIC_SUBPATHS.map((p) => (p === '/' ? `/${locale}` : `/${locale}${p}`)),
+);
+
+const LOCALIZED_LONG_TTL_PATHS = NON_DEFAULT_LOCALES.flatMap((locale) =>
+  LOCALIZED_LONG_TTL_SUBPATHS.map((p) => `/${locale}${p}`),
+);
+
+const NON_DEFAULT_LOCALE_PATTERN = NON_DEFAULT_LOCALES.join('|');
+const LOCALIZED_SUBPATH_PATTERN =
+  'models|chat|keys|verify|connect|status|observatory|pricing|free-ai-api|sandbox|about|contact|security';
+
 // Routes that require live KV availability/JSON-LD at SSR time or private session isolation
 function stripLocalePrefixForAssetCheck(routePath) {
-  const m = /^\/(?:fa|zh|es)(\/.*)?$/i.exec(routePath);
+  const m = new RegExp(`^\\/(?:${NON_DEFAULT_LOCALE_PATTERN})(\\/.*)?$`, 'i').exec(routePath);
   if (!m) return routePath;
   return m[1] || '/';
 }
@@ -101,12 +154,6 @@ async function stagePrerenderedStaticHtml() {
   stagedRoutes.sort();
   return stagedRoutes;
 }
-
-const LOCALIZED_PUBLIC_SUBPATHS = ['/', '/models', '/connect', '/status', '/verify'];
-const NON_DEFAULT_LOCALES = ['fa', 'zh', 'es'];
-const LOCALIZED_STATIC_HTML_PATHS = NON_DEFAULT_LOCALES.flatMap((locale) =>
-  LOCALIZED_PUBLIC_SUBPATHS.map((p) => (p === '/' ? `/${locale}` : `/${locale}${p}`)),
-);
 
 const STATIC_HTML_PATHS = [
   '/',
@@ -257,20 +304,33 @@ export function appendVaryTokens(headers, requiredTokens) {
   }
 }
 
+const ENGLISH_LOCALIZED_ROUTE_SET = new Set([
+  '/',
+  '/models',
+  '/chat',
+  '/keys',
+  '/verify',
+  '/connect',
+  '/status',
+  '/observatory',
+  '/pricing',
+  '/free-ai-api',
+  '/sandbox',
+  '/about',
+  '/contact',
+  '/security',
+]);
+
+const NON_DEFAULT_LOCALIZED_ROUTE_RE = new RegExp(
+  `^\\/(${NON_DEFAULT_LOCALE_PATTERN})(?:\\/(${LOCALIZED_SUBPATH_PATTERN}))?$`,
+);
+
 export function resolveLocalizedRouteLanguage(pathname) {
   const clean = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname || "/";
-  if (
-    clean === "/" ||
-    clean === "/models" ||
-    clean === "/chat" ||
-    clean === "/keys" ||
-    clean === "/verify" ||
-    clean === "/connect" ||
-    clean === "/status"
-  ) {
+  if (ENGLISH_LOCALIZED_ROUTE_SET.has(clean)) {
     return "en";
   }
-  const match = /^\/(fa|zh|es)(?:\/(models|chat|keys|verify|connect|status))?$/.exec(clean);
+  const match = NON_DEFAULT_LOCALIZED_ROUTE_RE.exec(clean);
   return match ? match[1] : null;
 }
 
@@ -309,21 +369,7 @@ const SPECIAL_CT = ${JSON.stringify(SPECIAL_CONTENT_TYPES)};
 
 const CACHEABLE_EXACT_HTML = new Set([
   "/",
-  "/fa",
-  "/fa/models",
-  "/fa/connect",
-  "/fa/status",
-  "/fa/verify",
-  "/zh",
-  "/zh/models",
-  "/zh/connect",
-  "/zh/status",
-  "/zh/verify",
-  "/es",
-  "/es/models",
-  "/es/connect",
-  "/es/status",
-  "/es/verify",
+  ...${JSON.stringify(LOCALIZED_STATIC_HTML_PATHS)},
   "/about",
   "/contact",
   "/connect",
@@ -349,6 +395,7 @@ const CACHEABLE_EXACT_HTML = new Set([
 ]);
 
 const STATIC_SEO_LONG_TTL_PATHS = new Set([
+  ...${JSON.stringify(LOCALIZED_LONG_TTL_PATHS)},
   "/about",
   "/contact",
   "/connect",
@@ -379,7 +426,7 @@ const CACHEABLE_PREFIXES = [
 ];
 
 const AGENT_BOT_UA_RE = /(?:Claude-User|Perplexity-User|ChatGPT-User)/i;
-const SUPPORTED_LANG_SET = new Set(["en", "fa", "zh", "es"]);
+const SUPPORTED_LANG_SET = new Set(${JSON.stringify(ALL_SUPPORTED_LOCALES)});
 const TRACKING_PARAM_SET = new Set([
   "ref",
   "gclid",
@@ -422,26 +469,35 @@ function isStagingRequest(url, env) {
   return envName === "staging" || host.endsWith(".workers.dev") || host.includes("staging");
 }
 
+const ENGLISH_LOCALIZED_ROUTE_SET = new Set([
+  "/",
+  "/models",
+  "/chat",
+  "/keys",
+  "/verify",
+  "/connect",
+  "/status",
+  "/observatory",
+  "/pricing",
+  "/free-ai-api",
+  "/sandbox",
+  "/about",
+  "/contact",
+  "/security",
+]);
+
 function stripLocalePrefixInWorker(pathname) {
   const clean = (pathname || "").toLowerCase();
-  const match = /^\\/(?:fa|zh|es)(\\/.*)?$/.exec(clean);
+  const match = /^\\/(?:fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(\\/.*)?$/.exec(clean);
   return match ? match[1] || "/" : clean;
 }
 
 function resolveLocalizedRouteLanguage(pathname) {
   const clean = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname || "/";
-  if (
-    clean === "/" ||
-    clean === "/models" ||
-    clean === "/chat" ||
-    clean === "/keys" ||
-    clean === "/verify" ||
-    clean === "/connect" ||
-    clean === "/status"
-  ) {
+  if (ENGLISH_LOCALIZED_ROUTE_SET.has(clean)) {
     return "en";
   }
-  const match = /^\\/(fa|zh|es)(?:\\/(models|chat|keys|verify|connect|status))?$/.exec(clean);
+  const match = /^\\/(fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(?:\\/(models|chat|keys|verify|connect|status|observatory|pricing|free-ai-api|sandbox|about|contact|security))?$/.exec(clean);
   return match ? match[1] : null;
 }
 

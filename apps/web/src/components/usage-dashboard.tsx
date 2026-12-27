@@ -25,6 +25,7 @@ import { BrandIcon, getModelBrandKey } from './brand-icon';
 import type { KeysUiStrings } from './keys-console-locales/types';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { formatMessage, type Locale } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/context';
 import { cn, formatRelativeTime, truncateMiddle } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
 
@@ -567,6 +568,7 @@ export function UsageDashboard({
   onOpenSources,
 }: UsageDashboardProps) {
   const reduceMotion = useReducedMotion();
+  const { t } = useI18n();
   const [days, setDays] = React.useState<WindowDays>(7);
   const [metric, setMetric] = React.useState<ChartMetric>('requests');
   const [telemetry, setTelemetry] = React.useState<UsageTelemetryPayload | null>(initialTelemetry);
@@ -1939,7 +1941,7 @@ export function UsageDashboard({
                                     dir="ltr"
                                     className="inline-flex items-center rounded-full border border-verified-border bg-verified-bg px-1.5 py-px font-mono text-[9.5px] font-semibold text-verified"
                                   >
-                                    CACHE HIT
+                                    {t.extras.misc.cacheHit}
                                   </span>
                                 )}
                                 {log.redactedCount > 0 && (

@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-export const SUPPORTED_LOCALES = ['en', 'fa', 'zh', 'es'] as const;
+export const SUPPORTED_LOCALES = [
+  'en',
+  'fa',
+  'zh',
+  'es',
+  'ja',
+  'ko',
+  'de',
+  'fr',
+  'pt',
+  'ru',
+  'ar',
+  'tr',
+] as const;
 
 export type Locale = (typeof SUPPORTED_LOCALES)[number];
 
@@ -19,6 +32,14 @@ export const LOCALE_META: Readonly<Record<Locale, LocaleMeta>> = {
   fa: { code: 'fa', shortLabel: 'فا', nativeName: 'فارسی', dir: 'rtl' },
   zh: { code: 'zh', shortLabel: '中文', nativeName: '简体中文', dir: 'ltr' },
   es: { code: 'es', shortLabel: 'ES', nativeName: 'Español', dir: 'ltr' },
+  ja: { code: 'ja', shortLabel: '日本語', nativeName: '日本語', dir: 'ltr' },
+  ko: { code: 'ko', shortLabel: '한국어', nativeName: '한국어', dir: 'ltr' },
+  de: { code: 'de', shortLabel: 'DE', nativeName: 'Deutsch', dir: 'ltr' },
+  fr: { code: 'fr', shortLabel: 'FR', nativeName: 'Français', dir: 'ltr' },
+  pt: { code: 'pt', shortLabel: 'PT', nativeName: 'Português', dir: 'ltr' },
+  ru: { code: 'ru', shortLabel: 'RU', nativeName: 'Русский', dir: 'ltr' },
+  ar: { code: 'ar', shortLabel: 'عربي', nativeName: 'العربية', dir: 'rtl' },
+  tr: { code: 'tr', shortLabel: 'TR', nativeName: 'Türkçe', dir: 'ltr' },
 } as const;
 
 export function isValidLocale(raw: unknown): raw is Locale {
@@ -26,11 +47,11 @@ export function isValidLocale(raw: unknown): raw is Locale {
 }
 
 /**
- * Persian (`fa`) uses full `dir="rtl"` document layout, while code snippets,
- * model IDs, HTTP headers, and numeric metrics remain isolated in `dir="ltr"`.
+ * Persian (`fa`) and Arabic (`ar`) use full `dir="rtl"` document layout, while
+ * code snippets, model IDs, HTTP headers, and numeric metrics remain isolated in `dir="ltr"`.
  */
 export function isRtlLocale(locale: Locale): boolean {
-  return locale === 'fa';
+  return locale === 'fa' || locale === 'ar';
 }
 
 export function getLocaleDirection(locale: Locale): 'ltr' | 'rtl' {
@@ -698,5 +719,291 @@ export interface Messages {
     readonly ch4Line1: string;
     readonly ch4Line2: string;
     readonly ch4Subtitle: string;
+  };
+  readonly extras: MessagesExtras;
+}
+
+export interface MessagesExtras {
+  readonly commandPalette: {
+    readonly title: string;
+    readonly groupNavigate: string;
+    readonly groupModels: string;
+    readonly groupQuickActions: string;
+    readonly homeLabel: string;
+    readonly developersLabel: string;
+    readonly providersLabel: string;
+    readonly guidesLabel: string;
+    readonly compareLabel: string;
+    readonly searchPlaceholder: string;
+    readonly noMatches: string;
+  };
+  readonly modelsIndex: {
+    readonly summaryTemplate: string;
+    readonly expand: string;
+    readonly collapse: string;
+    readonly topProviders: string;
+    readonly languageModels: string;
+    readonly decisionMediaModels: string;
+    readonly hubFreeApi: string;
+    readonly hubProviders: string;
+    readonly hubCompareOpenRouter: string;
+    readonly hubClaudeGuide: string;
+    readonly poolSingular: string;
+    readonly poolPlural: string;
+    readonly accessLabel: string;
+    readonly specsLabel: string;
+    readonly contextShort: string;
+  };
+  readonly chainDrawer: {
+    readonly subtitle: string;
+    readonly quickChains: string;
+    readonly executionOrder: string;
+    readonly zdrOnly: string;
+    readonly loadTopZdr: string;
+    readonly instantModelId: string;
+    readonly copyChainId: string;
+    readonly saveComboSlug: string;
+    readonly getApiKey: string;
+  };
+  readonly verify: {
+    readonly optInChallenge: string;
+    readonly sampleNotice: string;
+    readonly pendingSync: string;
+    readonly merkleFailed: string;
+    readonly recentAlerts: string;
+    readonly alertsSub: string;
+    readonly treeSize: string;
+    readonly rootHash: string;
+    readonly signingKeyId: string;
+  };
+  readonly connect: {
+    readonly switchLiveAlt: string;
+    readonly failoverModes: string;
+    readonly neverStopDesc: string;
+    readonly peerFailoverDesc: string;
+    readonly smokeTestLabel: string;
+    readonly protocolPill: string;
+    readonly baseUrlLabel: string;
+    readonly keyReady: string;
+    readonly directSectionTitle: string;
+    readonly groupCodeCli: string;
+    readonly groupIdesApps: string;
+    readonly modelLabel: string;
+    readonly routingOptions: string;
+    readonly hideOptions: string;
+    readonly optionPrefix: string;
+    readonly searchPlaceholderTemplate: string;
+    readonly noMatchingModels: string;
+    readonly semanticAliases: string;
+    readonly connectFreeOneClick: string;
+    readonly connectInKeysTemplate: string;
+    readonly modelsReadyNote: string;
+    readonly responseHeaders: string;
+    readonly optionalPlaceholder: string;
+    readonly promptPlaceholder: string;
+    readonly verifiedLabel: string;
+    readonly networkError: string;
+    readonly sdkInstallLabel: string;
+    readonly moreTargetsTemplate: string;
+    readonly modDescZdr: string;
+    readonly modDescFast: string;
+    readonly modDescFallback: string;
+    readonly modDescNeverStop: string;
+    readonly modDescRedact: string;
+    readonly modDescCompact: string;
+    readonly modDescOnline: string;
+    readonly modDescCache: string;
+  };
+  readonly status: {
+    readonly onlineModels: string;
+    readonly activeProviders: string;
+    readonly degraded: string;
+  };
+  readonly observatory: {
+    readonly loadingTelemetry: string;
+    readonly noMatchingProviders: string;
+    readonly resetFilters: string;
+    readonly fastestRoutes: string;
+    readonly ttftHeader: string;
+  };
+  readonly landing: {
+    readonly modalityLlm: string;
+    readonly modalityDecision: string;
+    readonly modalityImage: string;
+    readonly modalityAudio: string;
+    readonly modality3d: string;
+    readonly modalityRag: string;
+    readonly colPlatform: string;
+    readonly colFlagship: string;
+    readonly colGuides: string;
+    readonly colResources: string;
+    readonly guideSetup: string;
+    readonly guideFreeApi: string;
+    readonly guideProviders: string;
+    readonly guideCompare: string;
+    readonly guideDevelopers: string;
+    readonly pricingLabel: string;
+  };
+  readonly chat: {
+    readonly localHistoryCaption: string;
+    readonly storageWarning: string;
+    readonly interruptedMessage: string;
+    readonly imageAttachError: string;
+    readonly optionsButtonLabel: string;
+    readonly modZdr: string;
+    readonly modRedact: string;
+    readonly modCache: string;
+    readonly webSearchLabel: string;
+  };
+  readonly poolHud: {
+    readonly connected: string;
+    readonly today: string;
+    readonly reqUnit: string;
+    readonly failovers: string;
+    readonly resets: string;
+    readonly cooldowns: string;
+    readonly activeCooldowns: string;
+    readonly clearAll: string;
+    readonly clearing: string;
+    readonly clearOne: string;
+    readonly cooldownTooltip: string;
+    readonly clearCooldownError: string;
+    readonly testKeys: string;
+    readonly probing: string;
+    readonly authenticated: string;
+    readonly networkError: string;
+    readonly clearResults: string;
+  };
+  readonly mcp: {
+    readonly title: string;
+    readonly pitch: string;
+    readonly serverUrlLabel: string;
+    readonly remoteHttp: string;
+    readonly localStdio: string;
+    readonly keyAutoFilled: string;
+    readonly keyPlaceholderHint: string;
+    readonly getKeyLink: string;
+    readonly addToCursor: string;
+    readonly installInVsCode: string;
+    readonly oneClickHint: string;
+    readonly orPasteConfig: string;
+    readonly addToConfig: string;
+    readonly runInTerminal: string;
+    readonly copyCommand: string;
+    readonly copyConfig: string;
+    readonly claudeConnectorTitle: string;
+    readonly claudeConnectorStep: string;
+    readonly claudeStdioHint: string;
+    readonly switchToLocalStdio: string;
+    readonly chatgptStepsTitle: string;
+    readonly chatgptStep1: string;
+    readonly chatgptStep2: string;
+    readonly chatgptStep3: string;
+    readonly chatgptRemoteNote: string;
+    readonly switchToRemoteHttp: string;
+    readonly mcpUrlField: string;
+    readonly authHeaderField: string;
+    readonly windsurfHint: string;
+  };
+  readonly mcpConsent: {
+    readonly badgeOAuth: string;
+    readonly invalidTitle: string;
+    readonly invalidSubtitle: string;
+    readonly backToWireseal: string;
+    readonly signInTitle: string;
+    readonly signInSubtitleTemplate: string;
+    readonly continueWithGithub: string;
+    readonly continueWithGoogle: string;
+    readonly continueWithTwitter: string;
+    readonly continueWithOpenRouter: string;
+    readonly orManageKeys: string;
+    readonly localPreviewBtn: string;
+    readonly githubUnavailable: string;
+    readonly githubFailed: string;
+    readonly googleUnavailable: string;
+    readonly googleFailed: string;
+    readonly twitterUnavailable: string;
+    readonly twitterFailed: string;
+    readonly authorizeHeadingTemplate: string;
+    readonly authorizeSubline: string;
+    readonly verifiedViaCimd: string;
+    readonly registeredViaDcr: string;
+    readonly localLoopback: string;
+    readonly desktopApp: string;
+    readonly redirectLabel: string;
+    readonly resourceLabel: string;
+    readonly accountLabel: string;
+    readonly sourcesConnectedSingle: string;
+    readonly sourcesConnectedPluralTemplate: string;
+    readonly addFreeSources: string;
+    readonly permissionsTitle: string;
+    readonly scopeReadTitle: string;
+    readonly scopeInferenceTitle: string;
+    readonly scopeReadDesc: string;
+    readonly scopeInferenceDesc: string;
+    readonly zdrTitle: string;
+    readonly zdrDesc: string;
+    readonly revocableNote: string;
+    readonly authorizeBtn: string;
+    readonly authorizingBtn: string;
+    readonly cancelBtn: string;
+    readonly cancellingBtn: string;
+    readonly redirectingTitleTemplate: string;
+    readonly redirectingDesktopHint: string;
+    readonly continueManuallyBtn: string;
+    readonly genericSubmitError: string;
+    readonly sessionExpiredError: string;
+  };
+  readonly modelsUi: {
+    readonly myAccessTab: string;
+    readonly unlockedBadge: string;
+    readonly filterNoSignup: string;
+    readonly filterNoSignupTitle: string;
+    readonly filterOAuth: string;
+    readonly filterOAuthTitle: string;
+    readonly filterApiKey: string;
+    readonly filterApiKeyTitle: string;
+    readonly filterAccessGroupLabel: string;
+    readonly myAccessEmptyTitle: string;
+    readonly myAccessEmptyBeforeKey: string;
+    readonly myAccessEmptyAfterKey: string;
+    readonly connectFreeSources: string;
+    readonly unlockMoreSources: string;
+    readonly stripBeforeKey: string;
+    readonly stripBetweenKeyAndCount: string;
+    readonly stripOf: string;
+    readonly stripAcross: string;
+    readonly stripSourceSingular: string;
+    readonly stripSourcePlural: string;
+    readonly sectionLlms: string;
+    readonly sectionMedia: string;
+    readonly catalogLiveSigned: string;
+    readonly trafficObservedSigned: string;
+    readonly challengeVerifiedSigned: string;
+    readonly dataSaleBadge: string;
+    readonly dataSaleWarning: string;
+    readonly modelSingular: string;
+    readonly modelPlural: string;
+    readonly noSignupZdrEmptyTitle: string;
+    readonly noSignupZdrEmptyBody: string;
+    readonly relaxNoSignupBtn: string;
+    readonly turnOffZdrBtn: string;
+    readonly hiddenOfflineSingleTemplate: string;
+    readonly hiddenOfflinePluralTemplate: string;
+    readonly showOfflineModelsBtn: string;
+    readonly hideOfflineModelsBtn: string;
+    readonly showingOfflineNotice: string;
+    readonly lastCheckedPrefix: string;
+    readonly retryFeedBtn: string;
+    readonly catalogScopeTemplate: string;
+    readonly matchingCountSingleTemplate: string;
+    readonly matchingCountPluralTemplate: string;
+  };
+  readonly misc: {
+    readonly cacheHit: string;
+    readonly logs: string;
+    readonly nonZdr: string;
+    readonly client: string;
+    readonly wiresealEdge: string;
   };
 }

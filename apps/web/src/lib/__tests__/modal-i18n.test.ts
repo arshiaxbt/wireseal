@@ -6,7 +6,7 @@ import { ALL_MODELS, createEmptyPassiveModelMetrics, type WiresealReceipt } from
 import { CompareDrawerContent } from '@/components/compare-drawer';
 import { GetKeyModal } from '@/components/get-key-modal';
 import { ProofDrawer } from '@/components/proof-drawer';
-import { formatMessage, loadLocaleMessages, SUPPORTED_LOCALES } from '../i18n';
+import { formatMessage, getLocaleDirection, loadLocaleMessages, SUPPORTED_LOCALES } from '../i18n';
 import { I18nProvider } from '../i18n/context';
 import { getServerMessages } from '../i18n/server';
 import type { EnrichedModelEntry } from '../wireseal-data';
@@ -70,7 +70,7 @@ function compare(pinnedEntries: EnrichedModelEntry[]) {
 
 describe.each(SUPPORTED_LOCALES)('dialog localization (%s)', (locale) => {
   const t = getServerMessages(locale);
-  const dir = locale === 'fa' ? 'rtl' : 'ltr';
+  const dir = getLocaleDirection(locale);
 
   function render(children: ReactElement) {
     const html = renderToStaticMarkup(

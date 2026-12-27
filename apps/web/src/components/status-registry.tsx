@@ -335,7 +335,7 @@ export function StatusRegistry() {
             },
           }}
         >
-          <div className="text-xs text-muted-foreground">Online Models</div>
+          <div className="text-xs text-muted-foreground">{t.extras.status.onlineModels}</div>
           <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
             <span dir="ltr" className="text-verified">
               {summary.online}/{totalLlmDenominator} LLMs
@@ -363,7 +363,7 @@ export function StatusRegistry() {
             },
           }}
         >
-          <div className="text-xs text-muted-foreground">Active Providers</div>
+          <div className="text-xs text-muted-foreground">{t.extras.status.activeProviders}</div>
           <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
             <span
               dir="ltr"
@@ -550,7 +550,7 @@ export function StatusRegistry() {
                   {isOffline ? (
                     <span className="text-failed">{t.common.offline}</span>
                   ) : isDegraded ? (
-                    <span className="text-degraded">Degraded</span>
+                    <span className="text-degraded">{t.extras.status.degraded}</span>
                   ) : (
                     <span className="text-verified">{t.common.online}</span>
                   )}
@@ -697,7 +697,7 @@ export function StatusRegistry() {
                         {isOffline ? (
                           <span className="text-failed">{t.common.offline}</span>
                         ) : isDegraded ? (
-                          <span className="text-degraded">Degraded</span>
+                          <span className="text-degraded">{t.extras.status.degraded}</span>
                         ) : (
                           <span className="text-verified">{t.common.online}</span>
                         )}

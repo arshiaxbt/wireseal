@@ -5,16 +5,13 @@ import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { BeamSplitModels } from '@/components/beam-split-models';
 import { ServerDirectoryProvider } from '@/components/server-directory-provider';
 import { getModelPageHref } from '@/lib/model-slugs';
+import { formatMessage } from '@/lib/i18n';
+import { localizePath } from '@/lib/i18n/routing';
+import { getServerMessages } from '@/lib/i18n/server';
+import type { Locale } from '@/lib/i18n/types';
 import type { toSlimDirectoryPayload } from '@/lib/wireseal-data';
 
 type SlimDirectoryPayload = ReturnType<typeof toSlimDirectoryPayload>;
-
-const HUB_DIRECTORY_LINKS = [
-  { href: '/free-ai-api', label: 'Free AI API Overview' },
-  { href: '/providers', label: 'Zero-Card Providers' },
-  { href: '/compare/openrouter-vs-wireseal', label: 'OpenRouter vs Wireseal' },
-  { href: '/guides/free-claude-code-api', label: 'Free Claude Code API Guide' },
-] as const;
 
 const TOP_PROVIDER_LINKS = [
   { href: '/providers/openrouter', label: 'OpenRouter' },
@@ -27,10 +24,20 @@ const TOP_PROVIDER_LINKS = [
 export function ModelsCatalogView({
   initialSlimDirectory,
   jsonLd,
+  locale = 'en',
 }: {
   readonly initialSlimDirectory: SlimDirectoryPayload;
   readonly jsonLd: string;
+  readonly locale?: Locale;
 }) {
+  const idx = getServerMessages(locale).extras.modelsIndex;
+  const hubLinks = [
+    { href: localizePath('/free-ai-api', locale), label: idx.hubFreeApi },
+    { href: '/providers', label: idx.hubProviders },
+    { href: '/compare/openrouter-vs-wireseal', label: idx.hubCompareOpenRouter },
+    { href: '/guides/free-claude-code-api', label: idx.hubClaudeGuide },
+  ] as const;
+
   return (
     <>
       <script
@@ -43,27 +50,29 @@ export function ModelsCatalogView({
 
       {/* Server-Rendered Full Catalog Index: collapsible 3C hairline ledger preserving 100% SSR SEO discovery */}
       <section
-        aria-label="Verified Model & Provider Directory"
+        aria-label={idx.languageModels}
         className="mx-auto w-full max-w-[1360px] px-4 pb-8 sm:px-8 lg:px-10"
       >
         <details className="group border-y border-border/70">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
             <span>
-              Complete specification index ({ALL_MODELS.length} language models &middot;{' '}
-              {MEDIA_MODELS.length} decision &amp; media models)
+              {formatMessage(idx.summaryTemplate, {
+                llms: ALL_MODELS.length,
+                media: MEDIA_MODELS.length,
+              })}
             </span>
             <span className="font-mono text-[10.5px] text-muted-foreground group-open:hidden">
-              Expand index
+              {idx.expand}
             </span>
             <span className="hidden font-mono text-[10.5px] text-muted-foreground group-open:inline">
-              Collapse index
+              {idx.collapse}
             </span>
           </summary>
 
           <div className="space-y-6 border-t border-border/60 py-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 pb-4">
-              <nav aria-label="Wireseal SEO hubs" className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-                {HUB_DIRECTORY_LINKS.map((item) => (
+              <nav aria-label="Wireseal hubs" className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+                {hubLinks.map((item) => (
                   <Link
                     key={item.href}
                     href={item.href}
@@ -77,7 +86,7 @@ export function ModelsCatalogView({
 
               <div className="flex flex-wrap items-center gap-2.5 text-xs text-secondary-foreground">
                 <span className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                  Top Providers:
+                  {idx.topProviders}
                 </span>
                 {TOP_PROVIDER_LINKS.map((provider) => (
                   <Link
@@ -94,7 +103,7 @@ export function ModelsCatalogView({
 
             <div className="space-y-2.5">
               <h2 className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                Language Models
+                {idx.languageModels}
               </h2>
               <ul className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
                 {ALL_MODELS.map((model) => (
@@ -104,11 +113,11 @@ export function ModelsCatalogView({
                       prefetch={false}
                       className="group/item flex items-baseline justify-between gap-2 py-1.5 transition-colors"
                     >
-                      <span className="truncate text-xs font-medium text-foreground/90 group-hover/item:text-verified">
+                      <span dir="ltr" className="truncate text-xs font-medium text-foreground/90 group-hover/item:text-verified">
                         {model.name}
                       </span>
                       <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
-                        {model.routes.length} {model.routes.length === 1 ? 'pool' : 'pools'}
+                        {model.routes.length} {model.routes.length === 1 ? idx.poolSingular : idx.poolPlural}
                       </span>
                     </Link>
                   </li>
@@ -118,7 +127,7 @@ export function ModelsCatalogView({
 
             <div className="space-y-2.5">
               <h2 className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                Decision &amp; Multimodal Models
+                {idx.decisionMediaModels}
               </h2>
               <ul className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
                 {MEDIA_MODELS.map((media) => (
@@ -128,7 +137,7 @@ export function ModelsCatalogView({
                       prefetch={false}
                       className="group/item flex items-baseline justify-between gap-2 py-1.5 transition-colors"
                     >
-                      <span className="truncate text-xs font-medium text-foreground/90 group-hover/item:text-verified">
+                      <span dir="ltr" className="truncate text-xs font-medium text-foreground/90 group-hover/item:text-verified">
                         {media.name}
                       </span>
                       <span className="shrink-0 font-mono text-[10px] uppercase text-muted-foreground">

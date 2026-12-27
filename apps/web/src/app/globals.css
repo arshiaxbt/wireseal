@@ -162,36 +162,43 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Persian (FA): Unlayered so Vazirmatn overrides Tailwind's .font-sans utility,
-   while <html lang="fa" dir="rtl"> provides native RTL flow and [dir="ltr"] isolates code/IDs. */
-html[lang="fa"] {
+/* Persian (FA) & Arabic (AR): Unlayered so Vazirmatn overrides Tailwind's .font-sans utility,
+   while <html lang="fa|ar" dir="rtl"> provides native RTL flow and [dir="ltr"] isolates code/IDs. */
+html[lang="fa"],
+html[lang="ar"] {
   --font-mono: var(--font-geist-mono), var(--font-vazirmatn), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-html[lang="fa"] body {
+html[lang="fa"] body,
+html[lang="ar"] body {
   font-family: var(--font-vazirmatn), var(--font-geist), ui-sans-serif, system-ui, sans-serif;
 }
 
-/* Chromium tears Persian cursive shaping whenever letter-spacing > 0 is applied */
-html[lang="fa"] :not([dir="ltr"]) {
+/* Chromium tears Persian/Arabic cursive shaping whenever letter-spacing > 0 is applied */
+html[lang="fa"] :not([dir="ltr"]),
+html[lang="ar"] :not([dir="ltr"]) {
   letter-spacing: 0 !important;
 }
 
-/* Keep Persian badges, buttons, and table headers cursive-joined even when .font-mono is applied,
+/* Keep Persian/Arabic badges, buttons, and table headers cursive-joined even when .font-mono is applied,
    while explicit body [dir="ltr"] code snippets, model slugs, and numeric metrics stay monospace. */
-html[lang="fa"] body .font-mono:not([dir="ltr"]):not(body [dir="ltr"] *) {
+html[lang="fa"] body .font-mono:not([dir="ltr"]):not(body [dir="ltr"] *),
+html[lang="ar"] body .font-mono:not([dir="ltr"]):not(body [dir="ltr"] *) {
   font-family: var(--font-vazirmatn), var(--font-sans);
 }
 
-html[lang="fa"] :is(h1, h2, h3, h4, p, label, li, button, a, span, summary, input, textarea, th, td) {
+html[lang="fa"] :is(h1, h2, h3, h4, p, label, li, button, a, span, summary, input, textarea, th, td),
+html[lang="ar"] :is(h1, h2, h3, h4, p, label, li, button, a, span, summary, input, textarea, th, td) {
   unicode-bidi: plaintext;
 }
 
-html[lang="fa"] :is(input, textarea)[dir="ltr"] {
+html[lang="fa"] :is(input, textarea)[dir="ltr"],
+html[lang="ar"] :is(input, textarea)[dir="ltr"] {
   text-align: left;
 }
 
-html[lang="fa"] [dir="ltr"] {
+html[lang="fa"] [dir="ltr"],
+html[lang="ar"] [dir="ltr"] {
   direction: ltr;
   unicode-bidi: isolate;
 }

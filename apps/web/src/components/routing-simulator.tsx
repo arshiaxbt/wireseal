@@ -272,7 +272,7 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
             fontSize="10"
             fontWeight="600"
           >
-            Client
+            {t.extras.misc.client}
           </text>
 
           {/* Wireseal Edge Node */}
@@ -294,7 +294,7 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
             fontSize="9.5"
             fontWeight="700"
           >
-            Wireseal Edge
+            {t.extras.misc.wiresealEdge}
           </text>
           <text
             x="170"

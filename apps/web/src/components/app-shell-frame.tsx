@@ -29,7 +29,7 @@ import {
   type ThemePreference,
 } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
-import { formatMessage, LOCALE_META, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
+import { formatMessage, LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath, stripLocalePrefix } from '@/lib/i18n/routing';
 import { cn } from '@/lib/utils';
@@ -51,6 +51,7 @@ export function AppShellFrame({
   const { locale, setLocale, t } = useI18n();
 
   const [langMenuOpen, setLangMenuOpen] = React.useState(false);
+  const [mobileLangOpen, setMobileLangOpen] = React.useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = React.useState(false);
   const [sidebarExpanded, setSidebarExpanded] = React.useState(false);
@@ -58,6 +59,8 @@ export function AppShellFrame({
   const mainRef = React.useRef<HTMLElement | null>(null);
   const langMenuRef = React.useRef<HTMLDivElement | null>(null);
   const langTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const mobileLangRef = React.useRef<HTMLDivElement | null>(null);
+  const mobileLangTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const langOptionRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const moreMenuRef = React.useRef<HTMLDivElement | null>(null);
   const moreTriggerRef = React.useRef<HTMLButtonElement | null>(null);
@@ -70,6 +73,8 @@ export function AppShellFrame({
     }
     setMoreMenuOpen(false);
     setMobileMoreOpen(false);
+    setLangMenuOpen(false);
+    setMobileLangOpen(false);
   }, [pathname]);
 
   React.useEffect(() => {
@@ -101,20 +106,32 @@ export function AppShellFrame({
   }, []);
 
   React.useEffect(() => {
-    if (!langMenuOpen) return;
-    const activeIdx = Math.max(0, SUPPORTED_LOCALES.indexOf(locale));
-    langOptionRefs.current[activeIdx]?.focus();
+    if (!langMenuOpen && !mobileLangOpen) return;
+    if (langMenuOpen) {
+      const activeIdx = Math.max(0, SUPPORTED_LOCALES.indexOf(locale));
+      langOptionRefs.current[activeIdx]?.focus();
+    }
 
     function onDocClick(e: MouseEvent) {
-      if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (langMenuOpen && langMenuRef.current && !langMenuRef.current.contains(target)) {
         setLangMenuOpen(false);
+      }
+      if (mobileLangOpen && mobileLangRef.current && !mobileLangRef.current.contains(target)) {
+        setMobileLangOpen(false);
       }
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         e.preventDefault();
-        setLangMenuOpen(false);
-        langTriggerRef.current?.focus();
+        if (langMenuOpen) {
+          setLangMenuOpen(false);
+          langTriggerRef.current?.focus();
+        }
+        if (mobileLangOpen) {
+          setMobileLangOpen(false);
+          mobileLangTriggerRef.current?.focus();
+        }
       }
     }
     document.addEventListener('mousedown', onDocClick);
@@ -123,7 +140,7 @@ export function AppShellFrame({
       document.removeEventListener('mousedown', onDocClick);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [langMenuOpen, locale]);
+  }, [langMenuOpen, mobileLangOpen, locale]);
 
   const handleLangOptionKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
     const count = SUPPORTED_LOCALES.length;
@@ -245,12 +262,6 @@ export function AppShellFrame({
     },
     [cycleTheme],
   );
-
-  const cycleLocale = React.useCallback(() => {
-    const idx = SUPPORTED_LOCALES.indexOf(locale);
-    const next: Locale = SUPPORTED_LOCALES[(idx + 1) % SUPPORTED_LOCALES.length] ?? 'en';
-    setLocale(next);
-  }, [locale, setLocale]);
 
   return (
     <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground md:flex-row">
@@ -445,7 +456,7 @@ export function AppShellFrame({
                     return (
                       <Link
                         key={item.href}
-                        href={item.href}
+                        href={localizePath(item.href, locale)}
                         prefetch={false}
                         role="menuitem"
                         onClick={() => setMoreMenuOpen(false)}
@@ -558,7 +569,7 @@ export function AppShellFrame({
               <div
                 role="menu"
                 aria-label={t.nav.language}
-                className="panel-enter absolute bottom-0 start-full z-50 ms-2 w-36 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1 shadow-2xl"
+                className="panel-enter absolute bottom-0 start-full z-50 ms-2 grid w-64 grid-cols-2 gap-1 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
               >
                 {SUPPORTED_LOCALES.map((code, idx) => {
                   const meta = LOCALE_META[code];
@@ -579,14 +590,14 @@ export function AppShellFrame({
                         langTriggerRef.current?.focus();
                       }}
                       className={cn(
-                        'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs transition-colors',
+                        'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-start text-xs transition-colors',
                         active
                           ? 'bg-primary font-semibold text-primary-foreground'
                           : 'text-foreground hover:bg-surface-hover',
                       )}
                     >
-                      <span>{meta.nativeName}</span>
-                      <span className="font-mono text-[10px] opacity-80">{meta.shortLabel}</span>
+                      <span className="truncate">{meta.nativeName}</span>
+                      <span className="shrink-0 font-mono text-[10px] opacity-80">{meta.shortLabel}</span>
                     </button>
                   );
                 })}
@@ -672,7 +683,7 @@ export function AppShellFrame({
                   return (
                     <Link
                       key={item.href}
-                      href={item.href}
+                      href={localizePath(item.href, locale)}
                       prefetch={false}
                       role="menuitem"
                       onClick={() => setMobileMoreOpen(false)}
@@ -708,14 +719,53 @@ export function AppShellFrame({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={cycleLocale}
-            aria-label={`${LOCALE_META[locale].shortLabel} · ${t.nav.language}: ${LOCALE_META[locale].nativeName}`}
-            className="inline-flex h-9 min-w-9 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface px-2 font-mono text-[10.5px] font-semibold text-muted-foreground hover:text-foreground instrument-press"
-          >
-            {LOCALE_META[locale].shortLabel}
-          </button>
+          <div ref={mobileLangRef} className="relative">
+            <button
+              ref={mobileLangTriggerRef}
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={mobileLangOpen}
+              onClick={() => setMobileLangOpen((prev) => !prev)}
+              aria-label={`${LOCALE_META[locale].shortLabel} · ${t.nav.language}: ${LOCALE_META[locale].nativeName}`}
+              className="inline-flex h-9 min-w-9 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface px-2 font-mono text-[10.5px] font-semibold text-muted-foreground hover:text-foreground instrument-press"
+            >
+              {LOCALE_META[locale].shortLabel}
+            </button>
+            {mobileLangOpen && (
+              <div
+                role="menu"
+                aria-label={t.nav.language}
+                className="panel-enter absolute end-0 top-full z-50 mt-1.5 grid w-60 grid-cols-2 gap-1 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
+              >
+                {SUPPORTED_LOCALES.map((code) => {
+                  const meta = LOCALE_META[code];
+                  const active = code === locale;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      onClick={() => {
+                        setLocale(code);
+                        setMobileLangOpen(false);
+                        mobileLangTriggerRef.current?.focus();
+                      }}
+                      className={cn(
+                        'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-start text-xs transition-colors',
+                        active
+                          ? 'bg-primary font-semibold text-primary-foreground'
+                          : 'text-foreground hover:bg-surface-hover',
+                      )}
+                    >
+                      <span className="truncate">{meta.nativeName}</span>
+                      <span className="shrink-0 font-mono text-[10px] opacity-80">{meta.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -810,7 +860,7 @@ export function AppShellFrame({
                 <span aria-hidden="true" className="opacity-35">
                   ·
                 </span>
-                <Link href="/pricing" prefetch={false} className="hover:text-foreground">
+                <Link href={localizePath('/pricing', locale)} prefetch={false} className="hover:text-foreground">
                   {t.nav.pricing}
                 </Link>
                 <span aria-hidden="true" className="h-3 w-px bg-border" />
@@ -832,7 +882,7 @@ export function AppShellFrame({
                 <span aria-hidden="true" className="opacity-35">
                   ·
                 </span>
-                <Link href="/security" prefetch={false} className="hover:text-foreground">
+                <Link href={localizePath('/security', locale)} prefetch={false} className="hover:text-foreground">
                   {t.common.security}
                 </Link>
                 <span aria-hidden="true" className="h-3 w-px bg-border" />

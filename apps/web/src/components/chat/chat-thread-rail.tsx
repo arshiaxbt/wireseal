@@ -51,20 +51,6 @@ function groupThreadsByDate(
   return out;
 }
 
-const LOCAL_HISTORY_CAPTION: Readonly<Record<Locale, string>> = {
-  en: 'Local browser history',
-  es: 'Historial local',
-  zh: '本地浏览器记录',
-  fa: 'تاریخچه محلی مرورگر',
-};
-
-const STORAGE_WARNING: Readonly<Record<Locale, string>> = {
-  en: 'History may not save',
-  es: 'Podría no guardarse',
-  zh: '记录可能无法保存',
-  fa: 'شاید تاریخچه ذخیره نشود',
-};
-
 export function ChatThreadRail({
   threads,
   activeThreadId,
@@ -224,7 +210,7 @@ export function ChatThreadRail({
       {/* Quiet Local-Only Footer */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3 py-2 text-[10.5px] text-muted-foreground">
         <span className="truncate" role="status">
-          {storageWarning ? STORAGE_WARNING[locale] : LOCAL_HISTORY_CAPTION[locale]}
+          {storageWarning ? t.extras.chat.storageWarning : t.extras.chat.localHistoryCaption}
         </span>
 
         {threads.length > 0 && (

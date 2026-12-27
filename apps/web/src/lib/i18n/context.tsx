@@ -58,7 +58,9 @@ function readLocaleCookieFromBrowser(): Locale | null {
   if (typeof document === 'undefined') return null;
   try {
     const match = document.cookie.match(
-      new RegExp(`(?:^|;\\s*)${LOCALE_COOKIE_NAME}=(en|fa|zh|es)(?:;|$)`),
+      new RegExp(
+        `(?:^|;\\s*)${LOCALE_COOKIE_NAME}=(en|fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(?:;|$)`,
+      ),
     );
     const val = match?.[1];
     return isValidLocale(val) ? val : null;

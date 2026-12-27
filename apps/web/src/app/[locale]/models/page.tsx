@@ -44,5 +44,11 @@ export default async function LocalizedModelsPage({
     ],
   }).replace(/</g, '\\u003c');
 
-  return <ModelsCatalogView initialSlimDirectory={initialSlimDirectory} jsonLd={jsonLd} />;
+  return (
+    <ModelsCatalogView
+      initialSlimDirectory={initialSlimDirectory}
+      jsonLd={jsonLd}
+      locale={locale}
+    />
+  );
 }

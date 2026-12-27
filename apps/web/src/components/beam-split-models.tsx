@@ -91,7 +91,6 @@ import {
   MAX_COMPARE_COLUMNS,
   MAX_PINNED,
   MEDIA_CATEGORIES,
-  MODELS_UI_COPY,
   SECONDARY_MEDIA_MODEL_IDS,
   SECONDARY_MODEL_IDS,
   VALID_TAB_PARAMS,
@@ -248,7 +247,24 @@ export function BeamSplitModels() {
   } = useWireseal();
   const { liveError, isLiveLoading, retryLiveFeed } = useDirectory();
   const { locale, t } = useI18n();
-  const ui = MODELS_UI_COPY[locale] ?? MODELS_UI_COPY.en;
+  const ui = React.useMemo(() => {
+    const m = t.extras.modelsUi;
+    return {
+      ...m,
+      hiddenOfflineSearchBanner: (count: number) =>
+        formatMessage(
+          count === 1 ? m.hiddenOfflineSingleTemplate : m.hiddenOfflinePluralTemplate,
+          { count },
+        ),
+      catalogScopeLabel: (total: number, llms: number, media: number) =>
+        formatMessage(m.catalogScopeTemplate, { total, llms, media }),
+      matchingCountLabel: (count: number) =>
+        formatMessage(
+          count === 1 ? m.matchingCountSingleTemplate : m.matchingCountPluralTemplate,
+          { count },
+        ),
+    };
+  }, [t.extras.modelsUi]);
   const reduceMotion = useReducedMotion();
   const { data: session, isPending: sessionPending } = useSession();
 
@@ -1516,14 +1532,7 @@ export function BeamSplitModels() {
     [t.home, ui.myAccessTab],
   );
 
-  const defaultAccessLabel =
-    locale === 'fa'
-      ? 'دسترسی'
-      : locale === 'zh'
-        ? '接入方式'
-        : locale === 'es'
-          ? 'Acceso'
-          : 'Access';
+  const defaultAccessLabel = t.extras.modelsIndex.accessLabel;
   const activeAccessLabel =
     accessFilter === 'no-signup'
       ? ui.filterNoSignup
@@ -2024,7 +2033,7 @@ export function BeamSplitModels() {
                       data-model-specs-link={model.id}
                       className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-muted-foreground transition-colors hover:text-foreground hover:underline underline-offset-4 instrument-press"
                     >
-                      <span>Specs</span>
+                      <span>{t.extras.modelsIndex.specsLabel}</span>
                       <ArrowUpRight className="size-3" aria-hidden="true" />
                     </Link>
                     <button
@@ -2514,7 +2523,7 @@ export function BeamSplitModels() {
                       data-model-specs-link={media.id}
                       className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground hover:underline underline-offset-4 instrument-press"
                     >
-                      <span>Specs</span>
+                      <span>{t.extras.modelsIndex.specsLabel}</span>
                       <ArrowUpRight className="size-3" aria-hidden="true" />
                     </Link>
 
@@ -3536,7 +3545,7 @@ export function BeamSplitModels() {
                   )}
                 >
                   <span className="sm:hidden" aria-hidden="true">
-                    {locale === 'en' ? 'Ctx' : t.home.sortContext}
+                    {t.extras.modelsIndex.contextShort}
                   </span>
                   <span className="sr-only sm:not-sr-only">{t.home.sortContext}</span>
                   {renderSortIcon('context')}

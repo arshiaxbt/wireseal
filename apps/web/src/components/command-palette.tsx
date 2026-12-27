@@ -128,7 +128,7 @@ export function CommandPalette() {
       {
         id: 'nav-home',
         group: 'Navigate',
-        label: 'Wireseal Home',
+        label: t.extras.commandPalette.homeLabel,
         hint: localizePath('/', locale),
         keywords: 'home landing l5 harness overview wireseal start',
         icon: ArrowRight,
@@ -176,7 +176,7 @@ export function CommandPalette() {
       {
         id: 'nav-developers',
         group: 'Navigate',
-        label: 'Developers & Docs',
+        label: t.extras.commandPalette.developersLabel,
         hint: '/developers',
         keywords: 'developers docs openapi llms.txt mcp sdk python typescript cli reference',
         icon: Code2,
@@ -185,7 +185,7 @@ export function CommandPalette() {
       {
         id: 'nav-providers',
         group: 'Navigate',
-        label: 'Zero-Card Providers',
+        label: t.extras.commandPalette.providersLabel,
         hint: '/providers',
         keywords: 'providers oauth byok openrouter groq google nvidia kilo cloudflare kado',
         icon: ArrowRight,
@@ -194,7 +194,7 @@ export function CommandPalette() {
       {
         id: 'nav-guides',
         group: 'Navigate',
-        label: 'Setup Guides',
+        label: t.extras.commandPalette.guidesLabel,
         hint: '/guides',
         keywords: 'guides claude code cursor cline opencode aider codex windsurf continue openwebui',
         icon: ArrowRight,
@@ -203,7 +203,7 @@ export function CommandPalette() {
       {
         id: 'nav-compare',
         group: 'Navigate',
-        label: 'Compare Gateways',
+        label: t.extras.commandPalette.compareLabel,
         hint: '/compare',
         keywords: 'compare openrouter litellm cloudflare vercel portkey helicone bifrost requesty',
         icon: ArrowRight,
@@ -500,15 +500,7 @@ export function CommandPalette() {
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             aria-label={t.nav.search}
-            placeholder={
-              locale === 'fa'
-                ? 'جستجوی مدل‌ها، ارائه‌دهندگان یا مسیرها...'
-                : locale === 'zh'
-                  ? '搜索免费模型、提供商或路由...'
-                  : locale === 'es'
-                    ? 'Buscar modelos gratuitos, proveedores o rutas...'
-                    : 'Search verified free models, providers, or routes...'
-            }
+            placeholder={t.extras.commandPalette.searchPlaceholder}
             className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
           <kbd className="rounded-md border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -525,22 +517,23 @@ export function CommandPalette() {
         >
           {filtered.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-              {locale === 'fa'
-                ? 'هیچ دستور یا مدلی پیدا نشد.'
-                : locale === 'zh'
-                  ? '没有匹配的命令或模型。'
-                  : locale === 'es'
-                    ? 'No hay comandos o modelos coincidentes.'
-                    : 'No matching commands or models.'}
+              {t.extras.commandPalette.noMatches}
             </div>
           ) : (
-            groupedFiltered.map((section) => (
-              <div key={section.group} role="group" aria-label={section.group}>
+            groupedFiltered.map((section) => {
+              const groupLabel =
+                section.group === 'Navigate'
+                  ? t.extras.commandPalette.groupNavigate
+                  : section.group === 'Models'
+                    ? t.extras.commandPalette.groupModels
+                    : t.extras.commandPalette.groupQuickActions;
+              return (
+              <div key={section.group} role="group" aria-label={groupLabel}>
                 <div
                   aria-hidden="true"
                   className="px-4 pb-1 pt-2 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
                 >
-                  {section.group}
+                  {groupLabel}
                 </div>
                 {section.items.map(({ item, flatIdx }) => {
                   const Icon = item.icon;
@@ -579,7 +572,8 @@ export function CommandPalette() {
                   );
                 })}
               </div>
-            ))
+              );
+            })
           )}
         </div>
 
@@ -588,9 +582,9 @@ export function CommandPalette() {
                 ↑↓ · ↵ ·{' '}
                 {deferredQuery.trim()
                   ? `${filtered.length}${totalMatches > filtered.length ? ` / ${totalMatches}` : ''}`
-                  : `${filtered.length} quick · ${totalMatches} total`}
+                  : `${filtered.length} · ${totalMatches}`}
               </span>
-              <span className="font-mono">Wireseal Command</span>
+              <span className="font-mono">{t.extras.commandPalette.title}</span>
             </div>
           </motion.div>
         </div>

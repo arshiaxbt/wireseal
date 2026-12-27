@@ -31,13 +31,6 @@ import { cn } from '@/lib/utils';
 import { CopyButton } from '@/components/copy-button';
 import { ChatMarkdown, renderChatText } from './chat-markdown';
 
-const INTERRUPTED_MESSAGE: Readonly<Record<Locale, string>> = {
-  en: CHAT_STREAM_INTERRUPTED,
-  es: 'Se interrumpió la conexión.',
-  zh: '连接已中断。',
-  fa: 'اتصال قطع شد.',
-};
-
 function useAttachmentObjectUrl(attachmentId: string | undefined): {
   readonly url: string | null;
   readonly mimeType: string | null;
@@ -536,7 +529,7 @@ export const ChatTurn = React.memo(function ChatTurn({
 
               <p dir="auto" className="text-foreground/90">
                 {message.error === CHAT_STREAM_INTERRUPTED
-                  ? INTERRUPTED_MESSAGE[locale]
+                  ? t.extras.chat.interruptedMessage
                   : renderChatText(message.error)}
               </p>
 

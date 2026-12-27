@@ -387,6 +387,46 @@ const CHAT_ONBOARDING_COPY: Readonly<
     keyPopoverHelper:
       'کلید wsl_live_ را وارد کنید — فقط در حافظه می‌ماند مگر در این تب ذخیره شود.',
   },
+  ja: {
+    retryHistory: 'このチャットを読み込めませんでした。再試行',
+    keyPopoverHelper:
+      'wsl_live_ キーを貼り付け — このタブに保存しない限りメモリ内のみに保持されます。',
+  },
+  ko: {
+    retryHistory: '이 대화를 불러오지 못했습니다. 다시 시도',
+    keyPopoverHelper:
+      'wsl_live_ 키를 붙여넣으세요 — 이 탭에 저장하지 않으면 메모리에만 유지됩니다.',
+  },
+  de: {
+    retryHistory: 'Chat konnte nicht geladen werden. Erneut versuchen',
+    keyPopoverHelper:
+      'wsl_live_-Schlüssel einfügen — bleibt im Speicher, sofern nicht für diesen Tab gespeichert.',
+  },
+  fr: {
+    retryHistory: 'Impossible de charger cette discussion. Réessayer',
+    keyPopoverHelper:
+      'Collez une clé wsl_live_ — gardée en mémoire sauf si enregistrée pour cet onglet.',
+  },
+  pt: {
+    retryHistory: 'Não foi possível carregar esta conversa. Tentar novamente',
+    keyPopoverHelper:
+      'Cole uma chave wsl_live_ — mantida na memória a menos que seja salva nesta aba.',
+  },
+  ru: {
+    retryHistory: 'Не удалось загрузить чат. Повторить',
+    keyPopoverHelper:
+      'Вставьте ключ wsl_live_ — хранится в памяти, если не сохранить для этой вкладки.',
+  },
+  ar: {
+    retryHistory: 'تعذّر تحميل هذه المحادثة. حاول مرة أخرى',
+    keyPopoverHelper:
+      'ألصق مفتاح wsl_live_ — يُحفظ في الذاكرة فقط ما لم تحفظه لهذه التبويبة.',
+  },
+  tr: {
+    retryHistory: 'Bu sohbet yüklenemedi. Tekrar dene',
+    keyPopoverHelper:
+      'Bir wsl_live_ anahtarı yapıştırın — bu sekmeye kaydedilmedikçe yalnızca bellekte tutulur.',
+  },
 };
 
 export function ChatWorkspace() {

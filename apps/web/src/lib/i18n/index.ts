@@ -40,6 +40,30 @@ export async function loadLocaleMessages(locale: Locale): Promise<Messages> {
     case 'es':
       mod = (await import('./locales/es')).es;
       break;
+    case 'ja':
+      mod = (await import('./locales/ja')).ja;
+      break;
+    case 'ko':
+      mod = (await import('./locales/ko')).ko;
+      break;
+    case 'de':
+      mod = (await import('./locales/de')).de;
+      break;
+    case 'fr':
+      mod = (await import('./locales/fr')).fr;
+      break;
+    case 'pt':
+      mod = (await import('./locales/pt')).pt;
+      break;
+    case 'ru':
+      mod = (await import('./locales/ru')).ru;
+      break;
+    case 'ar':
+      mod = (await import('./locales/ar')).ar;
+      break;
+    case 'tr':
+      mod = (await import('./locales/tr')).tr;
+      break;
     case 'en':
     default:
       mod = en;

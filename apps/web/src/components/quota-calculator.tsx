@@ -454,19 +454,17 @@ export function QuotaCalculator({
                       </span>
                     ) : provider.privacyPolicy === 'upstream-logs-no-train' ? (
                       <span
-                        dir="ltr"
                         title="Logs prompts, no training"
                         className="shrink-0 font-mono text-[9.5px] text-muted-foreground"
                       >
-                        Logs
+                        {t.extras.misc.logs}
                       </span>
                     ) : (
                       <span
-                        dir="ltr"
                         title="Non-ZDR / free tier may train"
                         className="shrink-0 font-mono text-[9.5px] text-degraded"
                       >
-                        Non-ZDR
+                        {t.extras.misc.nonZdr}
                       </span>
                     )}
                     <span className="shrink-0 font-mono text-[9px] text-muted-foreground">

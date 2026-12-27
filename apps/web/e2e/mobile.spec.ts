@@ -3,12 +3,15 @@ import { expect, test, type Page } from '@playwright/test';
 import { loadLocaleMessages } from '../src/lib/i18n';
 import { fa } from '../src/lib/i18n/locales/fa';
 import {
+  getLocaleDirection,
   LOCALE_COOKIE_NAME,
   LOCALE_META,
-  SUPPORTED_LOCALES,
   type Locale,
 } from '../src/lib/i18n/types';
 import { localizePath } from '../src/lib/i18n/routing';
+
+// Covers Latin (en, es), CJK (zh, ja), and both RTL scripts (fa, ar) on 375px mobile viewports
+const E2E_MOBILE_LOCALES = ['en', 'fa', 'zh', 'es', 'ja', 'ar'] as const satisfies readonly Locale[];
 
 const routes = [
   '/', '/models', '/chat', '/keys', '/observatory', '/verify', '/providers', '/guides', '/pricing',
@@ -39,7 +42,7 @@ async function visit(page: Page, locale: Locale, route: string): Promise<string>
   return targetRoute;
 }
 
-for (const locale of SUPPORTED_LOCALES) {
+for (const locale of E2E_MOBILE_LOCALES) {
   for (const route of routes) {
     test(`${locale} ${route} fits at 375px and exposes named controls`, async ({ page }) => {
       const errors: string[] = [];
@@ -62,7 +65,7 @@ for (const locale of SUPPORTED_LOCALES) {
       expect(layout).toEqual({
         path: targetRoute,
         lang: locale,
-        dir: locale === 'fa' ? 'rtl' : 'ltr',
+        dir: getLocaleDirection(locale),
         overflow: 0,
       });
       for (const role of controls) {
@@ -116,7 +119,10 @@ for (const locale of SUPPORTED_LOCALES) {
     await expect(tracker.getByText('test/c', { exact: true })).toHaveCount(0);
     await tracker.getByRole('button', { name: observatory.showAll }).click();
     await expect(tracker.getByText('test/c', { exact: true })).toBeVisible();
-    await expect(tracker.getByRole('link')).toHaveAttribute('href', '/verify?receipt=test-swap');
+    await expect(tracker.getByRole('link')).toHaveAttribute(
+      'href',
+      localizePath('/verify?receipt=test-swap', locale),
+    );
     expect(
       await model.evaluate((el) => ({
         direction: getComputedStyle(el).direction,

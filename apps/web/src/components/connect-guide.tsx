@@ -43,7 +43,7 @@ import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
-import type { Locale } from '@/lib/i18n';
+import { formatMessage, type Locale } from '@/lib/i18n';
 import { CopyButton } from './copy-button';
 import { HighlightedCode } from './code-highlight';
 import { OpticalSilkCanvas } from './optical-silk-canvas';
@@ -200,141 +200,6 @@ interface ConnectLocalCopy {
   readonly modDescOnline: string;
   readonly modDescCache: string;
 }
-
-const CONNECT_COPY: Readonly<Record<Locale, ConnectLocalCopy>> = {
-  en: {
-    protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
-    baseUrlLabel: 'Base URL',
-    keyReady: 'Key ready',
-    directSectionTitle: 'Direct API, SDKs & Coding IDEs',
-    groupCodeCli: 'SDKs, Code & CLI',
-    groupIdesApps: 'IDEs & Apps',
-    modelLabel: 'Model',
-    routingOptions: 'Modifiers',
-    hideOptions: 'Hide modifiers',
-    optionPrefix: 'Modifiers',
-    searchPlaceholder: (count) => `Search ${count} models or providers...`,
-    noMatchingModels: 'No matching models.',
-    semanticAliases: 'Semantic Aliases',
-    connectFreeOneClick: 'Connect free in 1 click',
-    connectInKeys: (provider) => `Connect ${provider} in Keys`,
-    modelsReadyNote: '/v1/models auto-exposes only models ready on your connected pools.',
-    responseHeaders: 'Response headers',
-    optionalPlaceholder: 'Optional',
-    promptPlaceholder: 'Say hello...',
-    verifiedLabel: 'Verified',
-    networkError: 'Network Error',
-    sdkInstallLabel: 'Install',
-    moreTargets: (count) => `More (${count})`,
-    modDescZdr: 'Zero data retention',
-    modDescFast: 'Lowest latency',
-    modDescFallback: 'Cross-provider retry',
-    modDescNeverStop: '4-model failover',
-    modDescRedact: 'Mask secrets in RAM',
-    modDescCompact: 'Trim verbose logs',
-    modDescOnline: 'Live web search',
-    modDescCache: '$0 edge cache',
-  },
-  fa: {
-    protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
-    baseUrlLabel: 'Base URL',
-    keyReady: 'کلید آماده',
-    directSectionTitle: 'اتصال مستقیم API، SDKها و IDEها',
-    groupCodeCli: 'SDK، کد و CLI',
-    groupIdesApps: 'IDEها و ابزارها',
-    modelLabel: 'مدل',
-    routingOptions: 'پسوندها',
-    hideOptions: 'بستن پسوندها',
-    optionPrefix: 'پسوندها',
-    searchPlaceholder: (count) => `جستجوی ${count} مدل یا سرویس‌دهنده...`,
-    noMatchingModels: 'مدلی یافت نشد.',
-    semanticAliases: 'نام‌های مستعار',
-    connectFreeOneClick: 'اتصال رایگان ۱ کلیکی',
-    connectInKeys: (provider) => `اتصال ${provider} در کلیدها`,
-    modelsReadyNote: 'مسیر ‎/v1/models‎ به‌طور خودکار فقط مدل‌های آماده روی استخرهای متصل شما را نمایش می‌دهد.',
-    responseHeaders: 'هدرهای پاسخ',
-    optionalPlaceholder: 'اختیاری',
-    promptPlaceholder: 'سلام بنویسید...',
-    verifiedLabel: 'تأیید شد',
-    networkError: 'خطای شبکه',
-    sdkInstallLabel: 'نصب',
-    moreTargets: (count) => `بیشتر (${count})`,
-    modDescZdr: 'بدون ذخیره و آموزش',
-    modDescFast: 'کمترین تأخیر',
-    modDescFallback: 'تلاش مجدد روی مسیر دیگر',
-    modDescNeverStop: 'جایگزینی ۴ مدله',
-    modDescRedact: 'حذف اسرار در RAM',
-    modDescCompact: 'فشرده‌سازی لاگ‌ها',
-    modDescOnline: 'جستجوی زنده وب',
-    modDescCache: 'کش لبه‌ای رایگان',
-  },
-  zh: {
-    protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
-    baseUrlLabel: 'Base URL',
-    keyReady: '密钥就绪',
-    directSectionTitle: '直连 API、SDK 与编程 IDE',
-    groupCodeCli: 'SDK、代码与 CLI',
-    groupIdesApps: 'IDE 与应用',
-    modelLabel: '模型',
-    routingOptions: '修饰符',
-    hideOptions: '收起修饰符',
-    optionPrefix: '修饰符',
-    searchPlaceholder: (count) => `搜索 ${count} 个模型或供应商...`,
-    noMatchingModels: '没有匹配的模型。',
-    semanticAliases: '语义别名',
-    connectFreeOneClick: '一键免费连接',
-    connectInKeys: (provider) => `在密钥页连接 ${provider}`,
-    modelsReadyNote: '/v1/models 默认仅返回你已连接池中立即可用的模型。',
-    responseHeaders: '响应头',
-    optionalPlaceholder: '可选',
-    promptPlaceholder: '输入测试消息...',
-    verifiedLabel: '已验证',
-    networkError: '网络错误',
-    sdkInstallLabel: '安装',
-    moreTargets: (count) => `更多 (${count})`,
-    modDescZdr: '零数据留存',
-    modDescFast: '最低延迟优先',
-    modDescFallback: '跨供应商自动回退',
-    modDescNeverStop: '4 模型故障转移',
-    modDescRedact: '内存脱敏密钥',
-    modDescCompact: '压缩冗长日志',
-    modDescOnline: '实时联网搜索',
-    modDescCache: '$0 边缘缓存',
-  },
-  es: {
-    protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
-    baseUrlLabel: 'URL Base',
-    keyReady: 'Clave lista',
-    directSectionTitle: 'API Directa, SDKs e IDEs',
-    groupCodeCli: 'SDKs, Código y CLI',
-    groupIdesApps: 'IDEs y Apps',
-    modelLabel: 'Modelo',
-    routingOptions: 'Modificadores',
-    hideOptions: 'Ocultar',
-    optionPrefix: 'Modificadores',
-    searchPlaceholder: (count) => `Buscar ${count} modelos o proveedores...`,
-    noMatchingModels: 'Sin modelos coincidentes.',
-    semanticAliases: 'Alias Semánticos',
-    connectFreeOneClick: 'Conectar gratis en 1 clic',
-    connectInKeys: (provider) => `Conectar ${provider} en Claves`,
-    modelsReadyNote: '/v1/models expone automáticamente solo los modelos listos en tus pools conectados.',
-    responseHeaders: 'Cabeceras de respuesta',
-    optionalPlaceholder: 'Opcional',
-    promptPlaceholder: 'Di hola...',
-    verifiedLabel: 'Verificado',
-    networkError: 'Error de red',
-    sdkInstallLabel: 'Instalar',
-    moreTargets: (count) => `Más (${count})`,
-    modDescZdr: 'Cero retención de datos',
-    modDescFast: 'Menor latencia',
-    modDescFallback: 'Reintento multi-proveedor',
-    modDescNeverStop: 'Failover de 4 modelos',
-    modDescRedact: 'Oculta secretos en RAM',
-    modDescCompact: 'Recorta logs extensos',
-    modDescOnline: 'Búsqueda web en vivo',
-    modDescCache: 'Caché edge $0',
-  },
-};
 
 interface DecodedComboTemplate {
   readonly slug: string;
@@ -1592,7 +1457,15 @@ export function ConnectGuide() {
     setZdrOnly,
   } = useWireseal();
   const { locale, t } = useI18n();
-  const copy = CONNECT_COPY[locale] ?? CONNECT_COPY.en;
+  const copy = React.useMemo<ConnectLocalCopy>(() => {
+    const c = t.extras.connect;
+    return {
+      ...c,
+      searchPlaceholder: (count) => formatMessage(c.searchPlaceholderTemplate, { count }),
+      connectInKeys: (provider) => formatMessage(c.connectInKeysTemplate, { provider }),
+      moreTargets: (count) => formatMessage(c.moreTargetsTemplate, { count }),
+    };
+  }, [t.extras.connect]);
   const reduceMotion = useReducedMotion();
 
   const comboParam = searchParams.get('combo')?.trim() ?? null;
@@ -2386,7 +2259,7 @@ export function ConnectGuide() {
           {offlineAlternatives.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <span className="text-[11px] font-medium text-muted-foreground">
-                Switch to a live alternative:
+                {t.extras.connect.switchLiveAlt}
               </span>
               {offlineAlternatives.map((alt) => (
                 <button
@@ -3096,7 +2969,7 @@ export function ConnectGuide() {
         className="group text-xs"
       >
         <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
-          <span>Failover modes</span>
+          <span>{t.extras.connect.failoverModes}</span>
           <ChevronDown
             aria-hidden="true"
             className="size-3.5 shrink-0 transition-transform group-open:rotate-180"
@@ -3108,7 +2981,7 @@ export function ConnectGuide() {
               wireseal/never-stop
             </div>
             <p className="mt-1 leading-relaxed text-muted-foreground">
-              Auto-router across curated flagship models on HTTP 402/429.
+              {t.extras.connect.neverStopDesc}
             </p>
           </div>
           <div className="rounded-xl border border-border bg-surface p-3 text-xs">
@@ -3116,7 +2989,7 @@ export function ConnectGuide() {
               &lt;model&gt;:never-stop
             </div>
             <p className="mt-1 leading-relaxed text-muted-foreground">
-              Tries your chosen model first, then fails over across 3 peer models on 402/429.
+              {t.extras.connect.peerFailoverDesc}
             </p>
           </div>
           <div className="rounded-xl border border-border bg-surface p-3 text-xs">
@@ -3206,7 +3079,7 @@ export function ConnectGuide() {
                     className="rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-secondary-foreground"
                   >
                     <strong className="font-semibold text-foreground">
-                      Chat Key Smoke Test (POST /v1/chat/completions):
+                      {t.extras.connect.smokeTestLabel}
                     </strong>{' '}
                     Selected model{' '}
                     <code dir="ltr" className="font-mono text-foreground">

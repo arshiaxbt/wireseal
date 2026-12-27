@@ -1,15 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
-import { DEFAULT_LOCALE, type Locale } from './types';
+import { DEFAULT_LOCALE, SUPPORTED_LOCALES, type Locale } from './types';
 
-export const NON_DEFAULT_LOCALES = ['fa', 'zh', 'es'] as const;
+export const NON_DEFAULT_LOCALES = [
+  'fa',
+  'zh',
+  'es',
+  'ja',
+  'ko',
+  'de',
+  'fr',
+  'pt',
+  'ru',
+  'ar',
+  'tr',
+] as const;
 
 export type NonDefaultLocale = (typeof NON_DEFAULT_LOCALES)[number];
 
 /**
- * The 7 interactive app routes that ship full EN/FA/ZH/ES UI translations.
+ * The 14 core routes that ship complete 12-language native translations.
  * English lives unprefixed (`/`, `/models`, ...); non-default locales live at
- * `/(fa|zh|es)` and `/(fa|zh|es)/<route>`.
+ * `/(fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)` and `/<locale>/<route>`.
  */
 export const LOCALIZED_ROUTES = [
   '/',
@@ -19,6 +31,13 @@ export const LOCALIZED_ROUTES = [
   '/verify',
   '/connect',
   '/status',
+  '/observatory',
+  '/pricing',
+  '/free-ai-api',
+  '/sandbox',
+  '/about',
+  '/contact',
+  '/security',
 ] as const;
 
 export type LocalizedRoute = (typeof LOCALIZED_ROUTES)[number];
@@ -34,6 +53,13 @@ export const SITEMAP_LOCALIZED_ROUTES = [
   '/verify',
   '/connect',
   '/status',
+  '/observatory',
+  '/pricing',
+  '/free-ai-api',
+  '/sandbox',
+  '/about',
+  '/contact',
+  '/security',
 ] as const;
 
 export const LOCALE_OG_CODES: Readonly<Record<Locale, string>> = {
@@ -41,10 +67,18 @@ export const LOCALE_OG_CODES: Readonly<Record<Locale, string>> = {
   fa: 'fa_IR',
   zh: 'zh_CN',
   es: 'es_ES',
+  ja: 'ja_JP',
+  ko: 'ko_KR',
+  de: 'de_DE',
+  fr: 'fr_FR',
+  pt: 'pt_BR',
+  ru: 'ru_RU',
+  ar: 'ar_SA',
+  tr: 'tr_TR',
 } as const;
 
 const LOCALIZED_ROUTE_SET: ReadonlySet<string> = new Set<string>(LOCALIZED_ROUTES);
-const LOCALE_PREFIX_RE = /^\/(en|fa|zh|es)(?:\/(.*))?$/;
+const LOCALE_PREFIX_RE = /^\/(en|fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(?:\/(.*))?$/;
 
 export function isNonDefaultLocale(raw: unknown): raw is NonDefaultLocale {
   return (
@@ -108,8 +142,8 @@ export function stripLocalePrefix(pathname: string | null | undefined): string {
 
 /**
  * Formats an internal href for a given locale while preserving query strings and hashes.
- * Non-localized routes (guides, compare, providers, model details, etc.) stay unprefixed
- * so there are zero 404s or duplicate English-only SEO pages under `/fa/`, `/zh/`, `/es/`.
+ * Non-localized deep detail routes (guides, compare, providers, model details, etc.) stay
+ * unprefixed so there are zero 404s or duplicate English-only SEO pages under `/<locale>/`.
  */
 export function localizePath(href: string, locale: Locale): string {
   if (!href || !href.startsWith('/')) return href;
@@ -131,15 +165,15 @@ export function buildLocalizedAlternates(
   route: LocalizedRoute,
   locale: Locale,
 ): NonNullable<Metadata['alternates']> {
+  const languages: Record<string, string> = {};
+  for (const loc of SUPPORTED_LOCALES) {
+    languages[loc] = localizePath(route, loc);
+  }
+  languages['x-default'] = localizePath(route, DEFAULT_LOCALE);
+
   return {
     canonical: localizePath(route, locale),
-    languages: {
-      en: localizePath(route, 'en'),
-      fa: localizePath(route, 'fa'),
-      zh: localizePath(route, 'zh'),
-      es: localizePath(route, 'es'),
-      'x-default': localizePath(route, 'en'),
-    },
+    languages,
   };
 }
 
@@ -149,11 +183,10 @@ export function buildSitemapLanguages(
 ): Record<string, string> {
   const base = rawAppUrl.replace(/\/+$/, '');
   const toAbs = (path: string) => (path === '/' ? base : `${base}${path}`);
-  return {
-    en: toAbs(localizePath(route, 'en')),
-    fa: toAbs(localizePath(route, 'fa')),
-    zh: toAbs(localizePath(route, 'zh')),
-    es: toAbs(localizePath(route, 'es')),
-    'x-default': toAbs(localizePath(route, 'en')),
-  };
+  const languages: Record<string, string> = {};
+  for (const loc of SUPPORTED_LOCALES) {
+    languages[loc] = toAbs(localizePath(route, loc));
+  }
+  languages['x-default'] = toAbs(localizePath(route, DEFAULT_LOCALE));
+  return languages;
 }

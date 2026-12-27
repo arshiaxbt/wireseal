@@ -27,90 +27,35 @@ interface PolyInfo {
 
 interface OrbitalModality {
   readonly ring: number;
-  readonly label: Readonly<Record<Locale, string>>;
+  readonly labelKey:
+    | 'modalityLlm'
+    | 'modalityDecision'
+    | 'modalityImage'
+    | 'modalityAudio'
+    | 'modality3d'
+    | 'modalityRag';
   readonly tone: 'silver' | 'emerald';
   readonly href: string;
 }
 
 const ORBITAL_MODALITIES: readonly OrbitalModality[] = [
-  { ring: 0, label: { en: 'LLM', fa: 'مدل زبانی', zh: '大语言模型', es: 'LLM' }, tone: 'silver', href: '/models' },
-  { ring: 1, label: { en: 'Decision', fa: 'تصمیم‌گیری', zh: '决策模型', es: 'Decisión' }, tone: 'emerald', href: '/models?tab=decision' },
-  { ring: 2, label: { en: 'Image', fa: 'تصویر', zh: '图像生成', es: 'Imagen' }, tone: 'silver', href: '/models?tab=image' },
-  { ring: 3, label: { en: 'Audio', fa: 'صدا', zh: '音频语音', es: 'Audio' }, tone: 'emerald', href: '/models?tab=audio' },
-  { ring: 4, label: { en: '3D', fa: 'سه‌بعدی', zh: '3D 建模', es: '3D' }, tone: 'silver', href: '/models?tab=3d-video' },
-  { ring: 5, label: { en: 'RAG', fa: 'جستجوی معنایی', zh: '向量检索', es: 'RAG' }, tone: 'emerald', href: '/models?tab=rag-ocr' },
+  { ring: 0, labelKey: 'modalityLlm', tone: 'silver', href: '/models' },
+  { ring: 1, labelKey: 'modalityDecision', tone: 'emerald', href: '/models?tab=decision' },
+  { ring: 2, labelKey: 'modalityImage', tone: 'silver', href: '/models?tab=image' },
+  { ring: 3, labelKey: 'modalityAudio', tone: 'emerald', href: '/models?tab=audio' },
+  { ring: 4, labelKey: 'modality3d', tone: 'silver', href: '/models?tab=3d-video' },
+  { ring: 5, labelKey: 'modalityRag', tone: 'emerald', href: '/models?tab=rag-ocr' },
 ] as const;
-
-interface FooterStrings {
-  readonly colPlatform: string;
-  readonly colFlagship: string;
-  readonly colGuides: string;
-  readonly colResources: string;
-  readonly guideSetup: string;
-  readonly guideFreeApi: string;
-  readonly guideProviders: string;
-  readonly guideCompare: string;
-  readonly guideDevelopers: string;
-  readonly pricingLabel: string;
-}
-
-const FOOTER_COPY: Readonly<Record<Locale, FooterStrings>> = {
-  en: {
-    colPlatform: 'Platform',
-    colFlagship: 'Live Models',
-    colGuides: 'Guides & Compare',
-    colResources: 'Resources',
-    guideSetup: 'Setup Guides',
-    guideFreeApi: 'Free AI API',
-    guideProviders: 'Zero-Card Providers',
-    guideCompare: 'Compare Gateways',
-    guideDevelopers: 'Developer Portal',
-    pricingLabel: 'Pricing (0% Fee)',
-  },
-  fa: {
-    colPlatform: 'پلتفرم',
-    colFlagship: 'مدل‌های فعال',
-    colGuides: 'راهنماها و مقایسه',
-    colResources: 'منابع و قوانین',
-    guideSetup: 'راهنمای راه‌اندازی',
-    guideFreeApi: 'راهنمای API رایگان',
-    guideProviders: 'ارائه‌دهندگان بدون کارت',
-    guideCompare: 'مقایسه درگاه‌ها',
-    guideDevelopers: 'پورتال توسعه‌دهندگان',
-    pricingLabel: 'تعرفه (۰٪ کارمزد)',
-  },
-  zh: {
-    colPlatform: '平台',
-    colFlagship: '在线模型',
-    colGuides: '指南与对比',
-    colResources: '开发者资源',
-    guideSetup: '配置指南',
-    guideFreeApi: '免费 AI API',
-    guideProviders: '免卡提供商',
-    guideCompare: '网关对比',
-    guideDevelopers: '开发者文档',
-    pricingLabel: '定价（0% 加价）',
-  },
-  es: {
-    colPlatform: 'Plataforma',
-    colFlagship: 'Modelos Activos',
-    colGuides: 'Guías y Comparativas',
-    colResources: 'Recursos',
-    guideSetup: 'Guías de Configuración',
-    guideFreeApi: 'API de IA Gratis',
-    guideProviders: 'Proveedores sin Tarjeta',
-    guideCompare: 'Comparar Pasarelas',
-    guideDevelopers: 'Portal de Desarrolladores',
-    pricingLabel: 'Precios (0% tarifa)',
-  },
-};
 
 const HOME_GUIDE_LINKS: readonly {
   readonly href: string;
-  readonly key: keyof Pick<
-    FooterStrings,
-    'guideSetup' | 'guideFreeApi' | 'guideProviders' | 'guideCompare' | 'guideDevelopers' | 'pricingLabel'
-  >;
+  readonly key:
+    | 'guideSetup'
+    | 'guideFreeApi'
+    | 'guideProviders'
+    | 'guideCompare'
+    | 'guideDevelopers'
+    | 'pricingLabel';
 }[] = [
   { href: '/guides', key: 'guideSetup' },
   { href: '/free-ai-api', key: 'guideFreeApi' },
@@ -1690,11 +1635,31 @@ export function LandingLusionFlow() {
     [cycleTheme],
   );
 
-  const handleCycleLocale = React.useCallback(() => {
-    const idx = SUPPORTED_LOCALES.indexOf(locale);
-    const next: Locale = SUPPORTED_LOCALES[(idx + 1) % SUPPORTED_LOCALES.length] ?? 'en';
-    setLocale(next);
-  }, [locale, setLocale]);
+  const [langMenuOpen, setLangMenuOpen] = React.useState(false);
+  const langMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const langTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+
+  React.useEffect(() => {
+    if (!langMenuOpen) return;
+    function onDocClick(e: MouseEvent) {
+      if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) {
+        setLangMenuOpen(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setLangMenuOpen(false);
+        langTriggerRef.current?.focus();
+      }
+    }
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [langMenuOpen]);
 
   const scrollToChapter = React.useCallback((index: number) => {
     const target = chapterRefs.current[index];
@@ -1736,7 +1701,7 @@ export function LandingLusionFlow() {
     `${t.landing.ch4Line1} ${t.landing.ch4Line2}`,
   ] as const;
 
-  const footerCopy = FOOTER_COPY[locale] ?? FOOTER_COPY.en;
+  const footerCopy = t.extras.landing;
 
   return (
     <div className="lusion-root" dir="ltr">
@@ -1760,7 +1725,7 @@ export function LandingLusionFlow() {
             aria-hidden="true"
           >
             <span className="lusion-orbit-label-dot" aria-hidden="true" />
-            <span>{mod.label[locale] ?? mod.label.en}</span>
+            <span>{footerCopy[mod.labelKey]}</span>
           </Link>
         ))}
       </div>
@@ -1817,16 +1782,57 @@ export function LandingLusionFlow() {
         </a>
 
         <div className="lusion-nav-actions">
-          <button
-            type="button"
-            className="lusion-lang-btn"
-            onClick={handleCycleLocale}
-            aria-label={langAriaLabel}
-            title={langAriaLabel}
-            data-landing-lang="true"
-          >
-            {LOCALE_META[locale].shortLabel}
-          </button>
+          <div ref={langMenuRef} className="relative">
+            <button
+              ref={langTriggerRef}
+              type="button"
+              className="lusion-lang-btn"
+              aria-haspopup="menu"
+              aria-expanded={langMenuOpen}
+              onClick={() => setLangMenuOpen((prev) => !prev)}
+              aria-label={langAriaLabel}
+              title={langAriaLabel}
+              data-landing-lang="true"
+            >
+              {LOCALE_META[locale].shortLabel}
+            </button>
+            {langMenuOpen && (
+              <div
+                role="menu"
+                aria-label={t.nav.language}
+                dir={isRtl ? 'rtl' : 'ltr'}
+                className="panel-enter absolute end-0 top-full z-50 mt-2 grid w-64 grid-cols-2 gap-1 rounded-2xl border border-border-strong bg-surface-solid/95 p-1.5 shadow-2xl backdrop-blur-xl"
+              >
+                {SUPPORTED_LOCALES.map((code) => {
+                  const meta = LOCALE_META[code];
+                  const active = code === locale;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      onClick={() => {
+                        setLocale(code);
+                        setLangMenuOpen(false);
+                        langTriggerRef.current?.focus();
+                      }}
+                      className={
+                        active
+                          ? 'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg bg-primary px-2.5 py-1.5 text-start text-xs font-semibold text-primary-foreground transition-colors'
+                          : 'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-start text-xs text-foreground transition-colors hover:bg-surface-hover'
+                      }
+                    >
+                      <span className="truncate">{meta.nativeName}</span>
+                      <span className="shrink-0 font-mono text-[10px] opacity-75">
+                        {meta.shortLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -2079,7 +2085,7 @@ export function LandingLusionFlow() {
                 <ul className="space-y-1 text-secondary-foreground">
                   {HOME_GUIDE_LINKS.map((item) => (
                     <li key={item.href}>
-                      <Link href={item.href} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">
+                      <Link href={localizePath(item.href, locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">
                         {footerCopy[item.key]}
                       </Link>
                     </li>
@@ -2101,7 +2107,7 @@ export function LandingLusionFlow() {
                   <li><Link href={localizePath('/status', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.status}</Link></li>
                   <li><a href="/openapi.json" className="inline-flex min-h-6 items-center hover:text-foreground">OpenAPI 3.1</a></li>
                   <li><a href="/llms.txt" className="inline-flex min-h-6 items-center hover:text-foreground">llms.txt</a></li>
-                  <li><Link href="/security" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.security}</Link></li>
+                  <li><Link href={localizePath('/security', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.security}</Link></li>
                   <li><Link href="/privacy" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.privacy}</Link></li>
                   <li><Link href="/terms" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.terms}</Link></li>
                   <li>

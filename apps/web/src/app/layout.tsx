@@ -176,7 +176,20 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
             contactType: 'technical support',
             email: 'support@wireseal.dev',
             url: `${appUrl}/contact`,
-            availableLanguage: ['English', 'Persian', 'Chinese', 'Spanish'],
+            availableLanguage: [
+              'English',
+              'Persian',
+              'Chinese',
+              'Spanish',
+              'Japanese',
+              'Korean',
+              'German',
+              'French',
+              'Portuguese',
+              'Russian',
+              'Arabic',
+              'Turkish',
+            ],
           },
         ],
         knowsAbout: [
@@ -281,7 +294,7 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
 
 const THEME_INIT_SCRIPT = `(function(){try{var p=localStorage.getItem('wireseal-theme');var pref=(p==='dark'||p==='light'||p==='system')?p:'system';var resolved=pref==='system'?(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):pref;document.documentElement.dataset.themePref=pref;document.documentElement.dataset.theme=resolved;}catch(e){document.documentElement.dataset.themePref='system';document.documentElement.dataset.theme='dark';}})();`;
 
-const LOCALE_INIT_SCRIPT = `(function(){try{var p=window.location.pathname||'/';var pm=p.match(/^\\/(fa|zh|es)(?:\\/|$)/);var l=null;if(pm&&pm[1]){l=pm[1];}else if(p==='/'||/^\\/(models|chat|keys|verify|connect|status)\\/?$/.test(p)){l='en';}else{var m=document.cookie.match(/(?:^|;\\s*)wireseal-lang=(en|fa|zh|es)(?:;|$)/);if(m&&m[1]){l=m[1];}else{var s=localStorage.getItem('wireseal-lang');if(s==='en'||s==='fa'||s==='zh'||s==='es'){l=s;}}}if(l){document.documentElement.lang=l;document.documentElement.dir=(l==='fa'?'rtl':'ltr');}}catch(e){}})();`;
+const LOCALE_INIT_SCRIPT = `(function(){try{var p=window.location.pathname||'/';var pm=p.match(/^\\/(fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(?:\\/|$)/);var l=null;if(pm&&pm[1]){l=pm[1];}else if(p==='/'||/^\\/(models|chat|keys|verify|connect|status|observatory|pricing|free-ai-api|sandbox|about|contact|security)\\/?$/.test(p)){l='en';}else{var m=document.cookie.match(/(?:^|;\\s*)wireseal-lang=(en|fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(?:;|$)/);if(m&&m[1]){l=m[1];}else{var s=localStorage.getItem('wireseal-lang');if(/^(en|fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)$/.test(s||'')){l=s;}}}if(l){document.documentElement.lang=l;document.documentElement.dir=(l==='fa'||l==='ar'?'rtl':'ltr');}}catch(e){}})();`;
 
 const CLARITY_PROJECT_ID = 'zxsqx9ilvs';
 

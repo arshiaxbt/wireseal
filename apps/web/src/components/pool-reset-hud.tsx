@@ -173,105 +173,6 @@ interface KeyProbeOutcome {
   readonly message: string;
 }
 
-interface PoolHudStrings {
-  readonly connected: string;
-  readonly today: string;
-  readonly reqUnit: string;
-  readonly failovers: string;
-  readonly resets: string;
-  readonly cooldowns: string;
-  readonly activeCooldowns: string;
-  readonly clearAll: string;
-  readonly clearing: string;
-  readonly clearOne: string;
-  readonly cooldownTooltip: string;
-  readonly clearCooldownError: string;
-  readonly testKeys: string;
-  readonly probing: string;
-  readonly authenticated: string;
-  readonly networkError: string;
-  readonly clearResults: string;
-}
-
-const POOL_HUD_STRINGS: Readonly<Record<Locale, PoolHudStrings>> = {
-  en: {
-    connected: 'Sources',
-    today: 'Today',
-    reqUnit: 'req',
-    failovers: 'Failovers',
-    resets: 'Resets',
-    cooldowns: 'Cooldowns',
-    activeCooldowns: 'Active Cooldowns',
-    clearAll: 'Clear all',
-    clearing: 'Clearing...',
-    clearOne: 'Clear',
-    cooldownTooltip: 'Click to inspect or clear active cooldowns',
-    clearCooldownError: 'Failed to clear cooldown.',
-    testKeys: 'Test keys',
-    probing: 'Probing...',
-    authenticated: 'Authenticated',
-    networkError: 'Network error',
-    clearResults: 'Clear',
-  },
-  fa: {
-    connected: 'منابع متصل',
-    today: 'امروز',
-    reqUnit: 'درخواست',
-    failovers: 'جایگزینی‌ها',
-    resets: 'ریست',
-    cooldowns: 'توقف موقت',
-    activeCooldowns: 'توقف‌های موقت فعال',
-    clearAll: 'پاک کردن همه',
-    clearing: 'در حال پاک‌سازی...',
-    clearOne: 'پاک کردن',
-    cooldownTooltip: 'برای مشاهده یا پاک کردن توقف‌های فعال کلیک کنید',
-    clearCooldownError: 'پاک‌سازی توقف موقت ناموفق بود.',
-    testKeys: 'تست کلیدها',
-    probing: 'در حال بررسی...',
-    authenticated: 'تأیید شد',
-    networkError: 'خطای شبکه',
-    clearResults: 'پاک کردن',
-  },
-  zh: {
-    connected: '已连来源',
-    today: '今日',
-    reqUnit: '次',
-    failovers: '故障切换',
-    resets: '重置',
-    cooldowns: '冷却中',
-    activeCooldowns: '当前冷却',
-    clearAll: '全部清除',
-    clearing: '清除中...',
-    clearOne: '清除',
-    cooldownTooltip: '点击查看或清除当前冷却',
-    clearCooldownError: '清除冷却失败。',
-    testKeys: '检测密钥',
-    probing: '正在检测...',
-    authenticated: '已通过认证',
-    networkError: '网络错误',
-    clearResults: '清除',
-  },
-  es: {
-    connected: 'Fuentes',
-    today: 'Hoy',
-    reqUnit: 'pet.',
-    failovers: 'Failovers',
-    resets: 'Reinicio',
-    cooldowns: 'Enfriamientos',
-    activeCooldowns: 'Enfriamientos activos',
-    clearAll: 'Limpiar todo',
-    clearing: 'Limpiando...',
-    clearOne: 'Limpiar',
-    cooldownTooltip: 'Haz clic para revisar o limpiar los enfriamientos activos',
-    clearCooldownError: 'No se pudo limpiar el enfriamiento.',
-    testKeys: 'Probar claves',
-    probing: 'Probando...',
-    authenticated: 'Autenticado',
-    networkError: 'Error de red',
-    clearResults: 'Limpiar',
-  },
-};
-
 function formatHm(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const h = Math.floor(safe / 3600);
@@ -324,8 +225,8 @@ export function PoolResetHud({
   balancesLoading = false,
   hasOAuthBalances = false,
 }: PoolResetHudProps) {
-  const { t, locale } = useI18n();
-  const s = POOL_HUD_STRINGS[locale];
+  const { t } = useI18n();
+  const s = t.extras.poolHud;
   const { snapshot: quotaSnapshot, nowMs: quotaNowMs } = useAccountQuotas({
     authHeaders: React.useMemo(() => authHeaders(), [authHeaders]),
   });

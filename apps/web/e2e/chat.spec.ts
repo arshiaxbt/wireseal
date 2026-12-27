@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from '@playwright/test';
-import { loadLocaleMessages, LOCALE_COOKIE_NAME, SUPPORTED_LOCALES } from '../src/lib/i18n';
+import { loadLocaleMessages, LOCALE_COOKIE_NAME, type Locale } from '../src/lib/i18n';
 import { localizePath } from '../src/lib/i18n/routing';
+
+const E2E_CHAT_LOCALES = ['en', 'fa', 'zh', 'es', 'ja', 'ar'] as const satisfies readonly Locale[];
 
 test.use({
   viewport: { width: 375, height: 812 },
@@ -10,7 +12,7 @@ test.use({
   reducedMotion: 'reduce',
 });
 
-for (const locale of SUPPORTED_LOCALES) {
+for (const locale of E2E_CHAT_LOCALES) {
   test(`${locale} /chat preserves a stopped reply and fits technical text at 375px`, async ({ page }) => {
     const { chat } = await loadLocaleMessages(locale);
     const errors: string[] = [];

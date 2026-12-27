@@ -25,6 +25,7 @@ import {
   toArrayBufferBytes,
   utf8ToBytes,
 } from './encoding.js';
+import { importedPublicKeys } from './imported-public-keys.js';
 
 export interface Ed25519PublicJwk {
   readonly kty: 'OKP';
@@ -100,18 +101,21 @@ export async function importPublicKeyFromJwk(
   if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519' || !jwk.x) {
     throw new Error('Invalid Ed25519 public JWK');
   }
-  return globalThis.crypto.subtle.importKey(
+  const x = jwk.x;
+  const key = await globalThis.crypto.subtle.importKey(
     'jwk',
     {
       kty: jwk.kty,
       crv: jwk.crv,
-      x: jwk.x,
+      x,
       ext: true,
     },
     ED25519_ALGORITHM,
     extractable,
     ['verify'],
   );
+  if (!extractable) importedPublicKeys.set(key, x);
+  return key;
 }
 
 export function buildJwks(keys: readonly Ed25519PublicJwk[]): WiresealJwks {

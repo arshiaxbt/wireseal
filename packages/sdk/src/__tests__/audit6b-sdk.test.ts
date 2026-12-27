@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseRetryAfter } from '../gateway.js';
+import {
+  canonicalizeReceiptPayload,
+  createWiresealClient,
+  parseWiresealHeaders,
+  WiresealError,
+  WiresealStream,
+} from '../index.js';
+
+const encoder = new TextEncoder();
+const meta = parseWiresealHeaders({ 'X-Wireseal-Receipt-Id': 'initial' });
+const failure = { type: 'error', code: 'rate_limit_exceeded', message: 'busy', param: 'model' };
+const failureEvent = 'data: ' + JSON.stringify(failure) + '\r\r';
+
+function streamOf(...chunks: Uint8Array[]) {
+  return new WiresealStream(new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  })), meta);
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+describe('Audit 6B receipt verification', () => {
+  // The Python suite verifies this same WebCrypto-signed vector.
+  const receipt = {
+    keyId: 'k1',
+    numbers: [1, 0.00001, 0.000001, 1e-7, 1e21, -0.0, 1e20, 1.2345678901234567, 5e-324],
+    receiptId: 'rcpt_signed',
+    signature: 'bCrM-msKxh84Bln-IadQADVA6OSakQYB48F8lwrKfCpqKjYKXLtXmBeAyE92LPdFQYoiTaE1h6prpVU5y3rGCg',
+  };
+  const jwks = { keys: [{ kty: 'OKP', crv: 'Ed25519', kid: 'k1', x: 'ShxYNHk2e0lb8KyoFMHDJKZ7X042zG6vZAxW_jBzTZI' }] };
+
+  it('rejects a valid signature for a different ID before fetching keys', async () => {
+    const fetch = vi.fn(async () => Response.json(receipt));
+    const { receipts } = createWiresealClient({ fetch });
+    expect(canonicalizeReceiptPayload(receipt)).toContain('[1,0.00001,0.000001,1e-7,1e+21,0,100000000000000000000,1.2345678901234567,5e-324]');
+    expect((await receipts.verify(' rcpt_signed ', { jwks })).valid).toBe(true);
+    expect(await receipts.verify('rcpt_other')).toMatchObject({
+      valid: false, matchedKid: null, reason: expect.stringMatching(/ID mismatch/i),
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([undefined, null, '', 3])('rejects malformed receipt ID %j', async (receiptId) => {
+    const { receipts } = createWiresealClient({ fetch: async () => Response.json({ ...receipt, receiptId }) });
+    expect((await receipts.verify('rcpt_signed', { jwks })).valid).toBe(false);
+  });
+});
+
+describe('Audit 6B SSE lifecycle', () => {
+  it.each(['\r', '\n', '\r\n'])('handles %j delimiters split at every byte', async (eol) => {
+    const text = [
+      '\uFEFFdata: {"text":', 'data: "☀️\u2028\u2029"}', '',
+      'data: {"id":"two"}', '', ': wireseal-receipt {"sig":"ok"}', '',
+      'data: [DONE]', '', 'data: {"ignored":true}', '', '',
+    ].join(eol);
+    const stream = streamOf(...Array.from(encoder.encode(text), (b) => Uint8Array.of(b)));
+    expect((await stream.toArray()).chunks).toEqual([{ text: '☀️\u2028\u2029' }, { id: 'two' }]);
+    expect((await stream.finalMeta).signature).toBe('ok');
+  });
+
+  it('raises a typed Responses top-level error, preserving fields and trailers', async () => {
+    const client = createWiresealClient({
+      fetch: async () => new Response(failureEvent + ': wireseal-receipt {"sig":"s"}\rdata: [DONE]\r\r'),
+    });
+    const stream = await client.responses.create({ model: 'm', input: 'test', stream: true });
+    await expect(stream.toArray()).rejects.toMatchObject({
+      name: 'WiresealError', status: 429, message: 'busy', code: failure.code,
+      body: failure, meta: { signature: 's' },
+    });
+    expect((await stream.finalMeta).signature).toBe('s');
+  });
+
+  it('retains a reset as the cause after an error and a receipt', async () => {
+    const reset = new Error('socket reset');
+    let reads = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (reads++ === 0) controller.enqueue(encoder.encode(failureEvent + ': wireseal-receipt {"id":"late"}\r'));
+        else controller.error(reset);
+      },
+    }, { highWaterMark: 0 });
+    const stream = new WiresealStream(new Response(body), meta);
+    const caught = await stream.toArray().catch((e: unknown) => e);
+    expect(caught).toBeInstanceOf(WiresealError);
+    expect(caught).toMatchObject({ cause: reset, status: 429, meta: { receiptId: 'late' } });
+    expect((await stream.finalMeta).receiptId).toBe('late');
+    expect(body.locked).toBe(false);
+  });
+
+  it('bounds trailer reads when the transport stays open', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(encoder.encode(failureEvent)); },
+      cancel,
+    });
+    const stream = new WiresealStream(new Response(body), meta);
+    const check = expect(stream.toArray()).rejects.toMatchObject({ name: 'WiresealError', status: 429 });
+    await vi.advanceTimersByTimeAsync(1000);
+    await check;
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(await stream.finalMeta).toEqual(meta);
+  });
+
+  it('keeps the caller signal connected after headers and removes it on abort', async () => {
+    vi.useFakeTimers();
+    const caller = new AbortController();
+    const remove = vi.spyOn(caller.signal, 'removeEventListener');
+    const abort = new Error('caller cancelled');
+    const client = createWiresealClient({
+      timeoutMs: 100,
+      fetch: async (_, init) => new Response(new ReadableStream({
+        start(controller) {
+          init!.signal!.addEventListener('abort', () => controller.error(init!.signal!.reason));
+        },
+      })),
+    });
+    const stream = await client.chat.completions.create({ model: 'm', messages: [], stream: true, signal: caller.signal });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(remove).not.toHaveBeenCalled();
+    const result = stream.toArray();
+    caller.abort(abort);
+    await expect(result).rejects.toBe(abort);
+    expect(remove).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(await stream.finalMeta).toEqual(stream.meta);
+  });
+
+  it('detaches the signal and cancels the body on early iteration exit', async () => {
+    const caller = new AbortController();
+    const remove = vi.spyOn(caller.signal, 'removeEventListener');
+    const cancel = vi.fn();
+    const client = createWiresealClient({
+      timeoutMs: 500,
+      fetch: async () => new Response(new ReadableStream({
+        start(controller) { controller.enqueue(encoder.encode('data: {"id":1}\r\r')); },
+        cancel,
+      })),
+    });
+    const stream = await client.responses.create({ model: 'm', input: 'test', stream: true, signal: caller.signal });
+    for await (const chunk of stream) {
+      expect(chunk).toEqual({ id: 1 });
+      break;
+    }
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(remove).toHaveBeenCalledOnce();
+    expect(await stream.finalMeta).toEqual(stream.meta);
+  });
+
+  it('settles finalMeta even if another reader has the lock', async () => {
+    const response = new Response('locked');
+    const owner = response.body!.getReader();
+    const stream = new WiresealStream(response, meta);
+    await expect(stream.toArray()).rejects.toThrow(TypeError);
+    expect(await stream.finalMeta).toEqual(meta);
+    expect(response.body!.locked).toBe(true);
+    owner.releaseLock();
+  });
+
+  it('detaches the signal on normal Messages completion and leaves idle timeouts active', async () => {
+    vi.useFakeTimers();
+    const caller = new AbortController();
+    const remove = vi.spyOn(caller.signal, 'removeEventListener');
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response('data: [DONE]\r\r'))
+      .mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>()));
+    const client = createWiresealClient({ fetch, timeoutMs: 100 });
+    const params = { model: 'm', max_tokens: 1, messages: [], signal: caller.signal, stream: true } as const;
+    const normal = await client.messages.create(params);
+    await normal.toArray();
+    expect(remove).toHaveBeenCalledOnce();
+    const stalled = await client.messages.create(params);
+    const result = expect(stalled.toArray()).rejects.toThrow(/idle timeout/);
+    await vi.advanceTimersByTimeAsync(101);
+    await result;
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(await stalled.finalMeta).toEqual(stalled.meta);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('Audit 6B HTTP normalization', () => {
+  it('joins attempted providers in order without merging singleton values', () => {
+    const fields = [
+      ['x-wireseal-attempted-providers', 'a, b'], ['X-Wireseal-Attempted-Providers', 'c'],
+      ['X-Wireseal-Receipt-Id', 'old'], ['x-wireseal-receipt-id', 'id'],
+      ['X-Wireseal-Signature', 'sig'],
+    ] as const;
+    expect(parseWiresealHeaders(fields.values())).toMatchObject({
+      attemptedProviders: ['a', 'b', 'c'], receiptId: 'id', signature: 'sig',
+    });
+  });
+
+  it('interprets asctime dates in GMT in a non-UTC timezone', () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(1994, 10, 6, 8, 49, 30));
+    expect(parseRetryAfter('Sun Nov  6 08:49:37 1994')).toBe(7);
+  });
+});

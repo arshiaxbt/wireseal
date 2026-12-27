@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
+// Decode payload bytes exactly, including an initial U+FEFF in a secret.
+const textDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
 export function utf8ToBytes(value: string): Uint8Array<ArrayBuffer> {
   const encoded = textEncoder.encode(value);

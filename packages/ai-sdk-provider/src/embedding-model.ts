@@ -163,7 +163,18 @@ function parseBatchEmbeddings(
     });
   }
 
-  const indexed = record.data.map((entry, pos) => {
+  if (record.data.length !== expectedCount) {
+    throw new WiresealProviderError({
+      message: `Wireseal embeddings response returned ${record.data.length} vector(s) for ${expectedCount} input(s).`,
+      statusCode: 502,
+      responseBody: JSON.stringify(json),
+      ...context,
+    });
+  }
+
+  const indexed = record.data.some((entry) => entry != null && Object.hasOwn(entry, 'index'));
+  const embeddings = new Array<EmbeddingModelV2Embedding>(expectedCount);
+  for (const [pos, entry] of record.data.entries()) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
       throw new WiresealProviderError({
         message: `Wireseal embedding item at position ${pos} is not an object.`,
@@ -173,13 +184,24 @@ function parseBatchEmbeddings(
       });
     }
     const item = entry as { readonly index?: unknown; readonly embedding?: unknown };
-    const idx =
-      typeof item.index === 'number' && Number.isInteger(item.index) ? item.index : pos;
+    const idx = indexed ? item.index : pos;
+    if (
+      typeof idx !== 'number' ||
+      !Number.isInteger(idx) ||
+      idx < 0 ||
+      idx >= expectedCount ||
+      Object.hasOwn(embeddings, idx)
+    ) {
+      throw new WiresealProviderError({
+        message: `Invalid or duplicate embedding index at position ${pos}. Supply each index from 0 to ${expectedCount - 1} once, or omit all indexes.`,
+        statusCode: 502,
+        responseBody: JSON.stringify(json),
+        ...context,
+      });
+    }
     if (typeof item.embedding === 'string') {
-      return {
-        idx,
-        vector: decodeBase64Float32Vector(item.embedding, idx, json, context),
-      };
+      embeddings[idx] = decodeBase64Float32Vector(item.embedding, idx, json, context);
+      continue;
     }
     if (
       !Array.isArray(item.embedding) ||
@@ -192,19 +214,7 @@ function parseBatchEmbeddings(
         ...context,
       });
     }
-    return { idx, vector: item.embedding as number[] };
-  });
-
-  indexed.sort((a, b) => a.idx - b.idx);
-  const embeddings = indexed.map((entry) => entry.vector);
-
-  if (expectedCount > 0 && embeddings.length !== expectedCount) {
-    throw new WiresealProviderError({
-      message: `Wireseal embeddings response returned ${embeddings.length} vector(s) for ${expectedCount} input(s).`,
-      statusCode: 502,
-      responseBody: JSON.stringify(json),
-      ...context,
-    });
+    embeddings[idx] = item.embedding as number[];
   }
 
   const tokens =

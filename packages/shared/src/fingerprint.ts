@@ -25,10 +25,7 @@ export function normalizeTokenDistribution(
       sum += value;
     }
   }
-  if (sum <= 0) {
-    return {};
-  }
-  const normalized: Record<string, number> = {};
+  const normalized: Record<string, number> = Object.create(null);
   for (const [token, value] of positives) {
     normalized[token] = value / sum;
   }
@@ -42,7 +39,7 @@ export function normalizeTokenDistribution(
 export function logprobsToDistribution(
   entries: readonly LogprobTokenEntry[],
 ): Record<string, number> {
-  const weights: Record<string, number> = {};
+  const weights: Record<string, number> = Object.create(null);
   for (const entry of entries) {
     if (!Number.isFinite(entry.logprob)) continue;
     const prob = Math.exp(entry.logprob);
@@ -82,8 +79,8 @@ export function computeJensenShannonDivergence(
   let klQM = 0;
 
   for (const token of vocab) {
-    const pv = normP[token] ?? 0;
-    const qv = normQ[token] ?? 0;
+    const pv = Object.hasOwn(normP, token) ? normP[token]! : 0;
+    const qv = Object.hasOwn(normQ, token) ? normQ[token]! : 0;
     const m = 0.5 * (pv + qv);
     if (m <= 0) continue;
 

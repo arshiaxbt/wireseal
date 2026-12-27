@@ -121,7 +121,11 @@ export function parseRetryAfter(value: string | null | undefined): number | null
   }
   // Date.parse also accepts malformed delays such as "-1" as calendar dates.
   if (!/[a-z]{3}/i.test(trimmed)) return null;
-  const dateMs = Date.parse(trimmed);
+  // RFC 9110 asctime dates omit the zone but always denote GMT.
+  const asctime = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Za-z]{3}) ( [1-9]|\d{2}) (\d{2}:\d{2}:\d{2}) (\d{4})$/.exec(trimmed);
+  const dateMs = Date.parse(asctime
+    ? `${asctime[1]}, ${asctime[3]!.replace(' ', '0')} ${asctime[2]} ${asctime[5]} ${asctime[4]} GMT`
+    : trimmed);
   return Number.isFinite(dateMs) ? Math.max(0, Math.ceil((dateMs - Date.now()) / 1000)) : null;
 }
 

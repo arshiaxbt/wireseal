@@ -201,11 +201,10 @@ class TestInjectedTransport(unittest.IsolatedAsyncioTestCase):
             aclose=AsyncMock(),
         )
 
-        async def lines():
-            yield 'data: {"error":{"status":200,"code":"zdr_route_unavailable"}}'
-            yield ""
+        async def chunks():
+            yield b'data: {"error":{"status":200,"code":"zdr_route_unavailable"}}\n\n'
 
-        reply.aiter_lines = lines
+        reply.aiter_bytes = chunks
         transport = Mock(send=AsyncMock(return_value=reply))
         client = AsyncWireseal(httpx_client=transport)
         stream = await client.chat_completions("m:zdr", [], stream=True)

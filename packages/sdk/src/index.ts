@@ -9,6 +9,7 @@ import {
   type ModelsListResponse,
   type WiresealErrorContext,
 } from './gateway.js';
+import { SseLineDecoder } from './sse.js';
 import {
   canonicalizeReceiptPayload,
   verifyReceiptSignature,
@@ -1009,24 +1010,27 @@ export function buildWiresealRequestHeaders(options: {
 
 function toLowerHeaderMap(headers: WiresealHeadersLike): Map<string, string> {
   const map = new Map<string, string>();
+  const add = (name: string, value: string) => {
+    const key = name.toLowerCase();
+    const previous = map.get(key);
+    const list = key === 'x-wireseal-attempted-providers' || key === 'x-wireseal-web-sources';
+    map.set(key, list && previous ? previous + ', ' + value : value);
+  };
   if (typeof Headers !== 'undefined' && headers instanceof Headers) {
-    headers.forEach((value, key) => {
-      map.set(key.toLowerCase(), value);
-    });
+    headers.forEach((value, key) => add(key, value));
     return map;
   }
   if (Symbol.iterator in headers) {
     for (const entry of headers as Iterable<readonly [string, string]>) {
       if (Array.isArray(entry) && entry.length >= 2) {
-        map.set(String(entry[0]).toLowerCase(), String(entry[1]));
+        add(String(entry[0]), String(entry[1]));
       }
     }
     return map;
   }
   for (const [key, rawVal] of Object.entries(headers)) {
     if (rawVal === undefined || rawVal === null) continue;
-    const value = Array.isArray(rawVal) ? rawVal.join(', ') : String(rawVal);
-    map.set(key.toLowerCase(), value);
+    for (const value of Array.isArray(rawVal) ? rawVal : [rawVal]) add(key, String(value));
   }
   return map;
 }
@@ -1295,6 +1299,8 @@ function buildStreamWiresealError(
 
   if (isMeaningfulStreamErrorValue(parsed.error)) {
     rawErr = parsed.error;
+  } else if (parsed.type === 'error') {
+    rawErr = parsed;
   } else if (parsed.type === 'response.failed') {
     isResponseFailed = true;
     const respObj =
@@ -1357,7 +1363,12 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
   readonly finalMeta: Promise<WiresealResponseMeta>;
   readonly response: Response;
 
-  constructor(response: Response, initialMeta: WiresealResponseMeta, idleTimeoutMs?: number) {
+  constructor(
+    response: Response,
+    initialMeta: WiresealResponseMeta,
+    idleTimeoutMs?: number,
+    private readonly onClose?: () => void,
+  ) {
     this.response = response;
     this._meta = initialMeta;
     this._servedModelFromHeader = Boolean(
@@ -1429,20 +1440,16 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
     }
     this._consumed = true;
 
-    const body = this.response.body;
-    if (!body) {
-      this._resolveFinalMeta(this._meta);
-      return;
-    }
-
-    const reader = body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    const decoder = new SseLineDecoder();
     let dataLines: string[] = [];
     let sawSseData = false;
     const nonSseLines: string[] = [];
     let nonSseChars = 0;
     let pendingErrorPayload: Record<string, unknown> | null = null;
+    let drainDeadline = 0;
+    let drainLines = 64;
+    let drainBytes = 65536;
 
     const flushEvent = (): { done: boolean; chunk?: TChunk } => {
       if (dataLines.length === 0) return { done: false };
@@ -1462,6 +1469,7 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
         const record = parsed as Record<string, unknown>;
         if (buildStreamWiresealError(record, this._meta) !== null) {
           pendingErrorPayload = record;
+          drainDeadline = Date.now() + 250;
           return { done: false };
         }
         if (!this._servedModelFromHeader && !this._meta.servedModel) {
@@ -1483,95 +1491,60 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
       return { done: false, chunk: parsed as TChunk };
     };
 
-    const readNextChunk = async (): Promise<ReadableStreamReadResult<Uint8Array>> => {
-      if (!this._idleTimeoutMs) {
-        return reader.read();
-      }
+    const readNextChunk = async (source: ReadableStreamDefaultReader<Uint8Array>) => {
+      const timeout = pendingErrorPayload
+        ? Math.min(this._idleTimeoutMs ?? Infinity, drainDeadline - Date.now())
+        : this._idleTimeoutMs;
+      if (timeout === undefined) return source.read();
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         return await Promise.race([
-          reader.read(),
+          source.read(),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
-              reject(new Error(`Wireseal SSE stream idle timeout after ${this._idleTimeoutMs}ms`));
-            }, this._idleTimeoutMs);
+              reject(new Error(`Wireseal SSE stream idle timeout after ${timeout}ms`));
+            }, timeout);
           }),
         ]);
       } finally {
-        if (timer !== undefined) {
-          clearTimeout(timer);
-        }
+        if (timer !== undefined) clearTimeout(timer);
       }
     };
 
     try {
-      let doneSeen = false;
-      for (;;) {
-        const { value, done } = await readNextChunk();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        let newlineIndex = buffer.indexOf('\n');
-        while (newlineIndex !== -1) {
-          let line = buffer.slice(0, newlineIndex);
-          buffer = buffer.slice(newlineIndex + 1);
-          if (line.endsWith('\r')) {
-            line = line.slice(0, -1);
+      if (!this.response.body) return;
+      reader = this.response.body.getReader();
+      let drainFailure: unknown;
+      try {
+        // After an application error only look for receipt comments, within
+        // a single time/byte/line budget even if the peer keeps sending data.
+        read: for (;;) {
+          if (pendingErrorPayload && (drainBytes <= 0 || Date.now() >= drainDeadline)) break;
+          const { value, done } = await readNextChunk(reader);
+          let bytes = value;
+          if (pendingErrorPayload && bytes) {
+            bytes = bytes.subarray(0, drainBytes);
+            drainBytes -= bytes.length;
           }
-
-          if (line === '') {
-            const evt = flushEvent();
-            if (evt.done) {
-              doneSeen = true;
-              break;
+          for (const line of decoder.decode(bytes)) {
+            if (pendingErrorPayload) {
+              if (--drainLines < 0 || line.length > 65536) break read;
+              if (line.startsWith('data:') && line.slice(5).trim() === '[DONE]') break read;
+              if (!line.startsWith(RECEIPT_TRAILER_PREFIX)) continue;
             }
-            if (evt.chunk !== undefined) yield evt.chunk;
-          } else if (line.startsWith(RECEIPT_TRAILER_PREFIX)) {
-            this.applyTrailer(line.slice(RECEIPT_TRAILER_PREFIX.length).trim());
-          } else if (line.startsWith(':')) {
-            // Other SSE comment line — ignore
-          } else if (line.startsWith('data:')) {
-            sawSseData = true;
-            const rawData = line.slice(5);
-            dataLines.push(rawData.startsWith(' ') ? rawData.slice(1) : rawData);
-          } else if (
-            !sawSseData &&
-            !line.startsWith('event:') &&
-            !line.startsWith('id:') &&
-            !line.startsWith('retry:') &&
-            nonSseChars < 65536
-          ) {
-            nonSseLines.push(line);
-            nonSseChars += line.length;
-          }
-
-          newlineIndex = buffer.indexOf('\n');
-        }
-        if (doneSeen) break;
-      }
-
-      if (!doneSeen) {
-        buffer += decoder.decode();
-        if (buffer.length > 0) {
-          const trailingLines = buffer.split(/\r?\n/);
-          for (const line of trailingLines) {
             if (line === '') {
-              const evt = flushEvent();
-              if (evt.done) {
-                doneSeen = true;
-                break;
-              }
-              if (evt.chunk !== undefined) yield evt.chunk;
+              const event = flushEvent();
+              if (event.done) break read;
+              if (event.chunk !== undefined) yield event.chunk;
             } else if (line.startsWith(RECEIPT_TRAILER_PREFIX)) {
               this.applyTrailer(line.slice(RECEIPT_TRAILER_PREFIX.length).trim());
-            } else if (line.startsWith(':')) {
-              // ignore
             } else if (line.startsWith('data:')) {
               sawSseData = true;
               const rawData = line.slice(5);
               dataLines.push(rawData.startsWith(' ') ? rawData.slice(1) : rawData);
             } else if (
               !sawSseData &&
+              !line.startsWith(':') &&
               !line.startsWith('event:') &&
               !line.startsWith('id:') &&
               !line.startsWith('retry:') &&
@@ -1581,19 +1554,22 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
               nonSseChars += line.length;
             }
           }
-        }
-
-        if (!doneSeen) {
-          const finalEvt = flushEvent();
-          if (!finalEvt.done && finalEvt.chunk !== undefined) {
-            yield finalEvt.chunk;
+          if (done) {
+            const event = flushEvent();
+            if (event.chunk !== undefined) yield event.chunk;
+            break;
           }
         }
+      } catch (cause) {
+        if (!pendingErrorPayload) throw cause;
+        drainFailure = cause;
       }
 
-      if (pendingErrorPayload !== null) {
-        const err = buildStreamWiresealError(pendingErrorPayload, this._meta);
-        if (err !== null) throw err;
+      if (pendingErrorPayload) {
+        // Rebuild with the final metadata, including any receipt just drained.
+        const error = buildStreamWiresealError(pendingErrorPayload, this._meta)!;
+        if (drainFailure !== undefined) error.cause = drainFailure;
+        throw error;
       }
 
       if (!sawSseData && nonSseLines.length > 0) {
@@ -1616,12 +1592,12 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
       }
     } finally {
       this._resolveFinalMeta(this._meta);
-      try {
-        await reader.cancel();
-      } catch {
-        // Reader may already be closed
+      this.onClose?.();
+      if (reader) {
+        // An uncooperative transport's cancellation must not delay a typed error.
+        void reader.cancel().catch(() => {});
+        reader.releaseLock();
       }
-      reader.releaseLock();
     }
   }
 
@@ -1982,11 +1958,14 @@ export class Wireseal {
     let onExternalAbort: (() => void) | undefined;
     let signal = options.signal;
 
-    const cleanupTimeout = () => {
+    const clearDeadline = () => {
       if (timeoutId !== undefined) {
         clearTimeout(timeoutId);
         timeoutId = undefined;
       }
+    };
+    const cleanupTimeout = () => {
+      clearDeadline();
       if (options.signal && onExternalAbort) {
         options.signal.removeEventListener('abort', onExternalAbort);
         onExternalAbort = undefined;
@@ -2033,7 +2012,7 @@ export class Wireseal {
       }
       if (options.acceptSse) {
         // Streaming responses switch to per-chunk idle timeout inside WiresealStream
-        cleanupTimeout();
+        clearDeadline();
       }
       return { response, meta, clearTimeout: cleanupTimeout };
     } catch (err) {
@@ -2083,7 +2062,7 @@ export class Wireseal {
     });
 
     if (isStream) {
-      return new WiresealStream<ChatCompletionChunk>(response, meta, this.timeoutMs);
+      return new WiresealStream<ChatCompletionChunk>(response, meta, this.timeoutMs, doneTimeout);
     }
 
     try {
@@ -2121,7 +2100,7 @@ export class Wireseal {
     });
 
     if (isStream) {
-      return new WiresealStream<ResponsesStreamEvent>(response, meta, this.timeoutMs);
+      return new WiresealStream<ResponsesStreamEvent>(response, meta, this.timeoutMs, doneTimeout);
     }
 
     try {
@@ -2282,6 +2261,20 @@ export class Wireseal {
         ? (await this.getReceipt(receiptOrId, options)).data
         : receiptOrId;
 
+    if (typeof receiptOrId === 'string') {
+      const receiptId = typeof receipt?.receiptId === 'string' ? receipt.receiptId.trim() : null;
+      if (receiptId !== receiptOrId.trim()) {
+        return {
+          valid: false,
+          receiptId: receiptId || null,
+          keyId: typeof receipt?.keyId === 'string' ? receipt.keyId.trim() || null : null,
+          matchedKid: null,
+          receipt,
+          reason: 'Receipt ID mismatch. The returned receipt does not match the requested ID.',
+        };
+      }
+    }
+
     const jwks = options?.jwks ?? (await this.fetchJwks(options));
     return verifyReceiptSignature(receipt, jwks);
   }
@@ -2318,7 +2311,7 @@ export class Wireseal {
     });
 
     if (isStream) {
-      return new WiresealStream<AnthropicStreamEvent>(response, meta, this.timeoutMs);
+      return new WiresealStream<AnthropicStreamEvent>(response, meta, this.timeoutMs, doneTimeout);
     }
 
     try {

@@ -77,6 +77,97 @@ function base64ToUint8Array(b64: string): Uint8Array {
 }
 
 const MAX_SAFE_IMAGE_REDIRECTS = 3;
+const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
+
+function matchesImageSignature(type: string, bytes: Uint8Array): boolean {
+  const matches = (offset: number, signature: string) => {
+    for (let i = 0; i < signature.length; i++) {
+      if (bytes[offset + i] !== signature.charCodeAt(i)) return false;
+    }
+    return true;
+  };
+  switch (type) {
+    case 'image/png':
+      return matches(0, '\x89PNG\r\n\x1a\n');
+    case 'image/jpeg':
+    case 'image/jpg':
+      return matches(0, '\xff\xd8\xff');
+    case 'image/webp':
+      return matches(0, 'RIFF') && matches(8, 'WEBP');
+    case 'image/gif':
+      return matches(0, 'GIF87a') || matches(0, 'GIF89a');
+    case 'image/avif': {
+      if (!matches(4, 'ftyp')) return false;
+      const avifBrand = (i: number) => matches(i, 'avif') || matches(i, 'avis');
+      if (avifBrand(8)) return true;
+      // AVIF can use a generic major brand with an AVIF compatible brand.
+      const boxSize = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0);
+      for (let i = 16; i + 4 <= Math.min(boxSize, bytes.length); i += 4) {
+        if (avifBrand(i)) return true;
+      }
+      return false;
+    }
+    case 'image/bmp':
+    case 'image/x-ms-bmp':
+      return matches(0, 'BM');
+    default:
+      return false;
+  }
+}
+
+async function readDownloadedImage(
+  response: Response,
+  url: string,
+  requestBodyValues: unknown,
+): Promise<Uint8Array> {
+  const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+  const invalid = (message: string) => new WiresealProviderError({
+    message,
+    url,
+    requestBodyValues,
+    statusCode: response.ok ? 502 : response.status,
+    responseHeaders: headersToRecord(response.headers),
+    responseBody: '',
+    ...(response.ok ? { isRetryable: false } : {}),
+  });
+  const reader = response.body?.getReader();
+  try {
+    if (!response.ok) throw invalid('Image download failed (HTTP ' + response.status + ').');
+    if (!type?.startsWith('image/')) throw invalid('Image download has an invalid Content-Type.');
+    if (!reader) throw invalid('Image download is empty.');
+    const tooLarge = 'Image download exceeds the 16 MiB limit.';
+    if (Number(response.headers.get('content-length')) > MAX_IMAGE_BYTES) throw invalid(tooLarge);
+
+    // Bound the decoded bytes even for chunked or compressed responses.
+    let bytes = new Uint8Array(0);
+    let size = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const next = size + value.byteLength;
+      if (next > MAX_IMAGE_BYTES) throw invalid(tooLarge);
+      if (next > bytes.length) {
+        const capacity = Math.min(MAX_IMAGE_BYTES, Math.max(next, bytes.length * 2));
+        const expanded = new Uint8Array(capacity);
+        expanded.set(bytes);
+        bytes = expanded;
+      }
+      bytes.set(value, size);
+      size = next;
+    }
+    if (!size) throw invalid('Image download is empty.');
+    const image = bytes.subarray(0, size);
+    if (!matchesImageSignature(type, image)) {
+      throw invalid('Downloaded image signature does not match a supported image format and Content-Type.');
+    }
+    return image;
+  } finally {
+    if (reader) {
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+}
 
 const BLOCKED_HOSTNAME_SUFFIXES = [
   '.localhost',
@@ -311,6 +402,7 @@ export class WiresealImageModel implements ImageModelV2 {
         imgRes.status === 307 ||
         imgRes.status === 308
       ) {
+        void imgRes.body?.cancel().catch(() => {});
         if (hop === MAX_SAFE_IMAGE_REDIRECTS) {
           throw new WiresealProviderError({
             message: `Too many redirects while fetching image URL: "${initialUrl}"`,
@@ -363,10 +455,7 @@ export class WiresealImageModel implements ImageModelV2 {
         continue;
       }
 
-      if (!imgRes.ok) {
-        await throwResponseError(imgRes, currentUrl, null);
-      }
-      return new Uint8Array(await imgRes.arrayBuffer());
+      return readDownloadedImage(imgRes, currentUrl, parentRequestBody);
     }
 
     throw new WiresealProviderError({

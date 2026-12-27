@@ -1269,7 +1269,7 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
 
         asyncio.run(run_async_stdlib())
 
-        # 3. AsyncWiresealStream (httpx aiter_lines path)
+        # 3. AsyncWiresealStream (httpx byte stream)
         class FakeHttpxStreamResponse:
             status_code = 200
             headers = {
@@ -1277,7 +1277,7 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
                 "X-Wireseal-Receipt-Id": "rcpt_httpx_sse_err_1",
             }
 
-            async def aiter_lines(self) -> Any:
+            async def aiter_bytes(self) -> Any:
                 lines = [
                     'data: {"id":"c1","choices":[{"index":0,"delta":{"content":"Ok"},"finish_reason":null}]}',
                     "",
@@ -1288,7 +1288,7 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
                     "",
                 ]
                 for line in lines:
-                    yield line
+                    yield (line + "\n").encode("utf-8")
 
             async def aclose(self) -> None:
                 return None
@@ -1414,7 +1414,7 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
         self.assertEqual(bare_ctx.exception.code, "proxy_200_err")
         self.assertIn("Upstream proxy returned HTTP 200 JSON error", str(bare_ctx.exception))
 
-        # Verify AsyncWiresealStream (httpx aiter_lines path) for all 4 edge cases
+        # Verify AsyncWiresealStream (httpx byte stream) for all 4 edge cases
         class FakeLinesResponse:
             status_code = 200
             headers: dict[str, str] = {}
@@ -1422,9 +1422,9 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
             def __init__(self, lines_to_yield: list[str]) -> None:
                 self._lines = lines_to_yield
 
-            async def aiter_lines(self) -> Any:
+            async def aiter_bytes(self) -> Any:
                 for ln in self._lines:
-                    yield ln
+                    yield (ln + "\n").encode("utf-8")
 
             async def aclose(self) -> None:
                 return None

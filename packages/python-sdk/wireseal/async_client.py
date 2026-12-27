@@ -26,11 +26,12 @@ from .client import (
     WiresealStream,
     _MediaModifiers,
     _ModelModifiers,
-    _build_stream_error,
+    _SSEDecoder,
+    _decode_transcription,
     _encode_multipart_form_data,
-    _extract_chunk_model,
-    _maybe_raise_stream_error,
     _http_error_from_response,
+    _normalize_headers_map,
+    _receipt_id_mismatch,
     _read_binary_file,
     _resolve_origin,
     build_model_id,
@@ -38,8 +39,6 @@ from .client import (
     parse_wireseal_headers,
     verify_receipt_signature,
 )
-
-_RECEIPT_TRAILER_PREFIX = ": wireseal-receipt "
 
 
 def _build_httpx_error(response: Any) -> WiresealError:
@@ -59,44 +58,20 @@ class AsyncWiresealStream(AsyncIterator[dict[str, Any]]):
         self._sync_stream = sync_stream
         self._httpx_response = httpx_response
         self.meta = meta
-        self._served_model_from_header = bool(meta.served_model and meta.served_model.strip())
-        self.receipt_trailer: dict[str, Any] | None = None
+        self._decoder = _SSEDecoder(meta)
         self._closed = False
-        self._aiter: AsyncIterator[dict[str, Any]] = self._iter_events()
+        self._aiter = self._iter_events()
+
+    @property
+    def receipt_trailer(self) -> dict[str, Any] | None:
+        if self._sync_stream is not None:
+            return self._sync_stream.receipt_trailer
+        return self._decoder.receipt_trailer
 
     @property
     def receipt(self) -> dict[str, Any] | None:
-        """Alias for :attr:`receipt_trailer` decoded from ``: wireseal-receipt {...}``."""
-        if self.receipt_trailer is not None:
-            return self.receipt_trailer
-        if self._sync_stream is not None:
-            return self._sync_stream.receipt_trailer
-        return None
-
-    def _apply_trailer(self, raw_json: str) -> None:
-        try:
-            parsed = json.loads(raw_json)
-        except ValueError:
-            return
-        if not isinstance(parsed, dict):
-            return
-        self.receipt_trailer = parsed
-        if isinstance(parsed.get("id"), str) and parsed["id"].strip():
-            self.meta.receipt_id = parsed["id"].strip()
-        if isinstance(parsed.get("sig"), str) and parsed["sig"].strip():
-            self.meta.signature = parsed["sig"].strip()
-        if isinstance(parsed.get("toolCallSafety"), str) and parsed["toolCallSafety"].strip():
-            self.meta.tool_safety = parsed["toolCallSafety"].strip()
-        if isinstance(parsed.get("silentSwap"), bool):
-            self.meta.silent_swap = parsed["silentSwap"]
-        if isinstance(parsed.get("persisted"), bool):
-            self.meta.receipt_persisted = parsed["persisted"]
-        if (
-            not self._served_model_from_header
-            and isinstance(parsed.get("upstreamModel"), str)
-            and parsed["upstreamModel"].strip()
-        ):
-            self.meta.served_model = parsed["upstreamModel"].strip()
+        """Alias for :attr:`receipt_trailer` decoded from the stream."""
+        return self.receipt_trailer
 
     async def _iter_events(self) -> AsyncIterator[dict[str, Any]]:
         if self._sync_stream is not None:
@@ -116,99 +91,35 @@ class AsyncWiresealStream(AsyncIterator[dict[str, Any]]):
                     yield item
             finally:
                 self.meta = self._sync_stream.meta
-                self.receipt_trailer = self._sync_stream.receipt_trailer
                 await self.aclose()
             return
 
-        data_lines: list[str] = []
-        saw_sse_data = False
-        non_sse_lines: list[str] = []
-        non_sse_chars = 0
-        lines_iter = self._httpx_response.aiter_lines()
-
-        async def _drain_trailing(max_lines: int = 64) -> None:
-            count = 0
-            async for raw_tail in lines_iter:
-                count += 1
-                tail = raw_tail.rstrip("\r\n")
-                if tail.startswith(_RECEIPT_TRAILER_PREFIX):
-                    self._apply_trailer(tail[len(_RECEIPT_TRAILER_PREFIX) :].strip())
-                elif tail.startswith("data:") and tail[5:].strip() == "[DONE]":
-                    break
-                if count >= max_lines:
-                    break
-
+        decoder = self._decoder
         try:
-            async for raw_line in lines_iter:
-                line = raw_line.rstrip("\r\n")
-                if line == "":
-                    if data_lines:
-                        payload = "\n".join(data_lines).strip()
-                        data_lines.clear()
-                        if payload == "[DONE]":
-                            return
-                        if payload:
-                            try:
-                                parsed = json.loads(payload)
-                            except ValueError:
-                                continue
-                            if isinstance(parsed, dict):
-                                if _build_stream_error(parsed, self.meta) is not None:
-                                    await _drain_trailing()
-                                    err = _build_stream_error(parsed, self.meta)
-                                    if err is not None:
-                                        raise err
-                                if not self._served_model_from_header and not self.meta.served_model:
-                                    chunk_model = _extract_chunk_model(parsed)
-                                    if chunk_model:
-                                        self.meta.served_model = chunk_model
-                                yield parsed
-                elif line.startswith(_RECEIPT_TRAILER_PREFIX):
-                    self._apply_trailer(line[len(_RECEIPT_TRAILER_PREFIX) :].strip())
-                elif line.startswith(":"):
-                    continue
-                elif line.startswith("data:"):
-                    saw_sse_data = True
-                    raw_data = line[5:]
-                    data_lines.append(raw_data[1:] if raw_data.startswith(" ") else raw_data)
-                elif (
-                    not saw_sse_data
-                    and not line.startswith(("event:", "id:", "retry:"))
-                    and non_sse_chars < 65536
-                ):
-                    non_sse_lines.append(line)
-                    non_sse_chars += len(line)
-
-            if data_lines:
-                payload = "\n".join(data_lines).strip()
-                if payload and payload != "[DONE]":
-                    try:
-                        parsed = json.loads(payload)
-                    except ValueError:
-                        parsed = None
-                    if isinstance(parsed, dict):
-                        err = _build_stream_error(parsed, self.meta)
-                        if err is not None:
-                            raise err
-                        if not self._served_model_from_header and not self.meta.served_model:
-                            chunk_model = _extract_chunk_model(parsed)
-                            if chunk_model:
-                                self.meta.served_model = chunk_model
-                        yield parsed
-
-            if not saw_sse_data and non_sse_lines:
-                candidate = "\n".join(non_sse_lines).strip()
-                if candidate.startswith("{"):
-                    try:
-                        parsed_bare = json.loads(candidate)
-                    except ValueError:
-                        parsed_bare = None
-                    if isinstance(parsed_bare, dict):
-                        bare_err = _build_stream_error(parsed_bare, self.meta)
-                        if bare_err is not None:
-                            raise bare_err
-        finally:
-            await self.aclose()
+            try:
+                chunks = self._httpx_response.aiter_bytes()
+                while not decoder.done:
+                    if decoder.error is None:
+                        chunk = await anext(chunks, None)
+                    else:
+                        remaining = decoder.drain_remaining
+                        if not remaining:
+                            break
+                        chunk = await asyncio.wait_for(anext(chunks, None), remaining)
+                    if chunk is None:
+                        for event in decoder.feed(b"", final=True):
+                            yield event
+                        break
+                    for event in decoder.feed(chunk):
+                        yield event
+            finally:
+                await self.aclose()
+        except Exception as cause:
+            if decoder.error is not None:
+                raise decoder.error from cause
+            raise
+        if decoder.error is not None:
+            raise decoder.error
 
     async def aclose(self) -> None:
         if self._closed:
@@ -325,6 +236,7 @@ class AsyncWireseal:
         payload: dict[str, Any] | None = None,
         raw_body: bytes | None = None,
         content_type: str | None = None,
+        response_format: str | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> WiresealResponse:
         assert self._httpx_client is not None
@@ -340,9 +252,12 @@ class AsyncWireseal:
         if not 200 <= response.status_code < 300:
             raise _build_httpx_error(response)
         meta = parse_wireseal_headers(response.headers)
-        ct = response.headers.get("Content-Type", "")
         raw = response.text
-        data = json.loads(raw) if "application/json" in ct or raw.lstrip().startswith("{") else {"text": raw}
+        ct = _normalize_headers_map(response.headers).get("content-type", "")
+        if path == "/audio/transcriptions":
+            data = _decode_transcription(raw, ct, response_format)
+        else:
+            data = json.loads(raw) if "application/json" in ct or raw.lstrip().startswith("{") else {"text": raw}
         return WiresealResponse(data=data, meta=meta, status_code=int(response.status_code))
 
     async def _httpx_stream(
@@ -888,6 +803,7 @@ class AsyncWireseal:
             "/audio/transcriptions",
             raw_body=body_bytes,
             content_type=multipart_ct,
+            response_format=response_format,
             headers=req_headers,
         )
 
@@ -1150,6 +1066,10 @@ class AsyncWireseal:
             if isinstance(receipt_or_id, str)
             else receipt_or_id
         )
+        if isinstance(receipt_or_id, str):
+            mismatch = _receipt_id_mismatch(receipt_or_id, receipt_obj)
+            if mismatch is not None:
+                return mismatch
         if jwks is not None:
             jwks_obj = jwks
         else:

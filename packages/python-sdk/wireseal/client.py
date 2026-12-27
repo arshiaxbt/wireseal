@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import base64
+import codecs
+import importlib.util
 import json
 import math
 import os
@@ -15,6 +17,7 @@ import urllib.request
 import uuid
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Literal, TypedDict
 
@@ -339,7 +342,9 @@ def _normalize_headers_map(
     if headers is None:
         return {}
     lower_map: dict[str, str] = {}
-    if hasattr(headers, "items"):
+    if hasattr(headers, "multi_items"):
+        items = headers.multi_items()
+    elif hasattr(headers, "items"):
         items = headers.items()  # type: ignore[union-attr]
     else:
         items = headers
@@ -347,8 +352,12 @@ def _normalize_headers_map(
         if val is None:
             continue
         k = str(key).lower()
-        v = ", ".join(str(x) for x in val) if isinstance(val, (list, tuple)) else str(val)
-        lower_map[k] = v
+        values = val if isinstance(val, (list, tuple)) else (val,)
+        for value in values:
+            if k in ("x-wireseal-attempted-providers", "x-wireseal-web-sources") and k in lower_map:
+                lower_map[k] += ", " + str(value)
+            else:
+                lower_map[k] = str(value)
     return lower_map
 
 
@@ -668,6 +677,8 @@ def _build_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> WiresealE
 
     if "error" in parsed and _is_meaningful_error_value(parsed["error"]):
         raw_err = parsed["error"]
+    elif parsed.get("type") == "error":
+        raw_err = parsed
     elif parsed.get("type") == "response.failed":
         is_response_failed = True
         resp_obj = parsed.get("response")
@@ -716,13 +727,6 @@ def _build_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> WiresealE
     )
 
 
-def _maybe_raise_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> None:
-    """Raise :class:`WiresealError` when an SSE payload contains a mid-stream error envelope."""
-    err = _build_stream_error(parsed, meta)
-    if err is not None:
-        raise err
-
-
 def _extract_chunk_model(parsed: dict[str, Any]) -> str | None:
     raw_model = parsed.get("model")
     if isinstance(raw_model, str) and raw_model.strip():
@@ -735,21 +739,110 @@ def _extract_chunk_model(parsed: dict[str, Any]) -> str | None:
     return None
 
 
-class WiresealStream(Iterator[dict[str, Any]]):
-    """Streaming SSE iterator that yields parsed JSON chunks and captures receipt trailer metadata."""
+class _SSEDecoder:
+    """Shared byte-to-event state machine for urllib and httpx streams."""
 
-    def __init__(self, response: Any, meta: WiresealMeta) -> None:
-        self._response = response
+    def __init__(self, meta: WiresealMeta) -> None:
         self.meta = meta
         self._served_model_from_header = bool(meta.served_model and meta.served_model.strip())
         self.receipt_trailer: dict[str, Any] | None = None
-        self._closed = False
-        self._iterator: Iterator[dict[str, Any]] = self._iter_events()
+        self._utf8 = codecs.getincrementaldecoder("utf-8-sig")(errors="replace")
+        self._partial = ""
+        self._after_cr = False
+        self._data: list[str] = []
+        self._saw_data = False
+        self._bare: list[str] = []
+        self._bare_chars = 0
+        self.done = False
+        self.error: WiresealError | None = None
+        self._drain_deadline = 0.0
+        self._drain_bytes = 65536
+        self._drain_lines = 64
 
     @property
-    def receipt(self) -> dict[str, Any] | None:
-        """Alias for :attr:`receipt_trailer` decoded from ``: wireseal-receipt {...}``."""
-        return self.receipt_trailer
+    def drain_remaining(self) -> float:
+        return max(0.0, self._drain_deadline - time.monotonic())
+
+    def _lines(self, chunk: bytes, final: bool) -> Iterator[str]:
+        text = self._utf8.decode(chunk, final=final)
+        if text:
+            # A bare CR terminates a line immediately. Suppress a subsequent LF
+            # even if it arrives in another chunk, without splitting U+2028/29.
+            if self._after_cr and text.startswith("\n"):
+                text = text[1:]
+            self._after_cr = text.endswith("\r")
+            start = 0
+            for match in re.finditer(r"\r\n?|\n", text):
+                yield self._partial + text[start:match.start()]
+                self._partial = ""
+                start = match.end()
+            self._partial += text[start:]
+        if final and self._partial:
+            yield self._partial
+            self._partial = ""
+
+    def _dispatch(self, payload: str, *, bare: bool = False) -> dict[str, Any] | None:
+        if payload == "[DONE]":
+            self.done = True
+            return None
+        try:
+            parsed = json.loads(payload)
+        except ValueError:
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        self.error = _build_stream_error(parsed, self.meta)
+        if self.error is not None:
+            self._drain_deadline = time.monotonic() + 0.25
+            return None
+        if bare:
+            return None
+        if not self.meta.served_model:
+            self.meta.served_model = _extract_chunk_model(parsed)
+        return parsed
+
+    def feed(self, chunk: bytes, *, final: bool = False) -> Iterator[dict[str, Any]]:
+        if self.error is not None:
+            chunk = chunk[:self._drain_bytes]
+            self._drain_bytes -= len(chunk)
+        for line in self._lines(chunk, final):
+            if self.error is not None:
+                self._drain_lines -= 1
+                if self._drain_lines < 0 or len(line) > 65536 or (
+                    line.startswith("data:") and line[5:].strip() == "[DONE]"
+                ):
+                    self.done = True
+                    return
+                if not line.startswith(_RECEIPT_TRAILER_PREFIX):
+                    continue
+            if line.startswith(_RECEIPT_TRAILER_PREFIX):
+                self._apply_trailer(line[len(_RECEIPT_TRAILER_PREFIX):].strip())
+            elif not line:
+                if self._data:
+                    event = self._dispatch("\n".join(self._data).strip())
+                    self._data.clear()
+                    if self.done:
+                        return
+                    if event is not None:
+                        yield event
+            elif line.startswith("data:"):
+                self._saw_data = True
+                self._data.append(line[5:].removeprefix(" "))
+            elif (
+                not self._saw_data and self._bare_chars < 65536
+                and not line.startswith((":", "event:", "id:", "retry:"))
+            ):
+                self._bare.append(line)
+                self._bare_chars += len(line)
+        if self._drain_bytes == 0:
+            self.done = True
+        if final and self.error is None:
+            if self._data:
+                event = self._dispatch("\n".join(self._data).strip())
+                if event is not None:
+                    yield event
+            elif not self._saw_data and self._bare:
+                self._dispatch("\n".join(self._bare).strip(), bare=True)
 
     def _apply_trailer(self, raw_json: str) -> None:
         try:
@@ -776,103 +869,58 @@ class WiresealStream(Iterator[dict[str, Any]]):
         ):
             self.meta.served_model = parsed["upstreamModel"].strip()
 
-    def _drain_trailing_lines(self, max_lines: int = 64) -> None:
-        count = 0
-        for raw_line in self._response:
-            count += 1
-            line = (
-                raw_line.decode("utf-8", errors="replace")
-                if isinstance(raw_line, (bytes, bytearray))
-                else str(raw_line)
-            ).rstrip("\r\n")
-            if line.startswith(_RECEIPT_TRAILER_PREFIX):
-                self._apply_trailer(line[len(_RECEIPT_TRAILER_PREFIX) :].strip())
-            elif line.startswith("data:") and line[5:].strip() == "[DONE]":
-                break
-            if count >= max_lines:
-                break
+
+class WiresealStream(Iterator[dict[str, Any]]):
+    """Streaming SSE iterator that yields parsed JSON chunks and captures receipt trailer metadata."""
+
+    def __init__(self, response: Any, meta: WiresealMeta) -> None:
+        self._response = response
+        self.meta = meta
+        self._decoder = _SSEDecoder(meta)
+        self._closed = False
+        self._iterator = self._iter_events()
+
+    @property
+    def receipt_trailer(self) -> dict[str, Any] | None:
+        return self._decoder.receipt_trailer
+
+    @property
+    def receipt(self) -> dict[str, Any] | None:
+        """Alias for :attr:`receipt_trailer` decoded from the stream."""
+        return self.receipt_trailer
 
     def _iter_events(self) -> Iterator[dict[str, Any]]:
-        data_lines: list[str] = []
-        saw_sse_data = False
-        non_sse_lines: list[str] = []
-        non_sse_chars = 0
+        decoder = self._decoder
         try:
-            for raw_line in self._response:
-                line = (
-                    raw_line.decode("utf-8", errors="replace")
-                    if isinstance(raw_line, (bytes, bytearray))
-                    else str(raw_line)
-                )
-                line = line.rstrip("\r\n")
-                if line == "":
-                    if data_lines:
-                        payload = "\n".join(data_lines).strip()
-                        data_lines.clear()
-                        if payload == "[DONE]":
-                            return
-                        if payload:
-                            try:
-                                parsed = json.loads(payload)
-                            except ValueError:
-                                continue
-                            if isinstance(parsed, dict):
-                                if _build_stream_error(parsed, self.meta) is not None:
-                                    self._drain_trailing_lines()
-                                    err = _build_stream_error(parsed, self.meta)
-                                    if err is not None:
-                                        raise err
-                                if not self._served_model_from_header and not self.meta.served_model:
-                                    chunk_model = _extract_chunk_model(parsed)
-                                    if chunk_model:
-                                        self.meta.served_model = chunk_model
-                                yield parsed
-                elif line.startswith(_RECEIPT_TRAILER_PREFIX):
-                    self._apply_trailer(line[len(_RECEIPT_TRAILER_PREFIX) :].strip())
-                elif line.startswith(":"):
-                    continue
-                elif line.startswith("data:"):
-                    saw_sse_data = True
-                    raw_data = line[5:]
-                    data_lines.append(raw_data[1:] if raw_data.startswith(" ") else raw_data)
-                elif (
-                    not saw_sse_data
-                    and not line.startswith(("event:", "id:", "retry:"))
-                    and non_sse_chars < 65536
-                ):
-                    non_sse_lines.append(line)
-                    non_sse_chars += len(line)
-
-            if data_lines:
-                payload = "\n".join(data_lines).strip()
-                if payload and payload != "[DONE]":
-                    try:
-                        parsed = json.loads(payload)
-                    except ValueError:
-                        parsed = None
-                    if isinstance(parsed, dict):
-                        err = _build_stream_error(parsed, self.meta)
-                        if err is not None:
-                            raise err
-                        if not self._served_model_from_header and not self.meta.served_model:
-                            chunk_model = _extract_chunk_model(parsed)
-                            if chunk_model:
-                                self.meta.served_model = chunk_model
-                        yield parsed
-
-            if not saw_sse_data and non_sse_lines:
-                candidate = "\n".join(non_sse_lines).strip()
-                if candidate.startswith("{"):
-                    try:
-                        parsed_bare = json.loads(candidate)
-                    except ValueError:
-                        parsed_bare = None
-                    if isinstance(parsed_bare, dict):
-                        bare_err = _build_stream_error(parsed_bare, self.meta)
-                        if bare_err is not None:
-                            raise bare_err
-        finally:
-            self.close()
+            try:
+                # HTTPResponse iteration waits for LF, so use one buffered read
+                # at a time to deliver CR-only events on a live connection.
+                read1 = getattr(self._response, "read1", None)
+                chunks = iter(lambda: read1(16384), b"") if callable(read1) else iter(self._response)
+                while not decoder.done:
+                    if decoder.error is not None:
+                        remaining = decoder.drain_remaining
+                        if not remaining:
+                            break
+                        # urllib has no per-read timeout API. Shorten the socket
+                        # timeout only for the final reads before closing it.
+                        fp = getattr(self._response, "fp", None)
+                        sock = getattr(getattr(fp, "raw", None), "_sock", None)
+                        if sock is not None:
+                            sock.settimeout(min(sock.gettimeout() or remaining, remaining))
+                    chunk = next(chunks, None)
+                    if chunk is None:
+                        yield from decoder.feed(b"", final=True)
+                        break
+                    yield from decoder.feed(chunk)
+            finally:
+                self.close()
+        except Exception as cause:
+            if decoder.error is not None:
+                raise decoder.error from cause
+            raise
+        if decoder.error is not None:
+            raise decoder.error
 
     def close(self) -> None:
         if not self._closed:
@@ -904,7 +952,12 @@ def _parse_retry_after(val: str | None) -> float | None:
     try:
         date = parsedate_to_datetime(val)
         if date.tzinfo is None:
-            return None
+            # RFC 9110 asctime omits the zone but always denotes GMT.
+            if not re.fullmatch(
+                r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) [A-Za-z]{3} (?: [1-9]|\d{2}) \d{2}:\d{2}:\d{2} \d{4}", val
+            ):
+                return None
+            date = date.replace(tzinfo=timezone.utc)
         return max(0, math.ceil(date.timestamp() - time.time()))
     except (ValueError, TypeError, OverflowError, OSError):
         return None
@@ -967,32 +1020,77 @@ def _decode_base64url(raw: str) -> bytes:
     return base64.urlsafe_b64decode(normalized + padding)
 
 
-def _normalize_json_numbers(value: Any) -> Any:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
-        return int(value)
+def _ecmascript_number(value: int | float) -> str:
+    """Use binary64 shortest round-trip digits with ECMAScript's decimal cutoffs."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Receipt numbers must be finite")
+    if number == 0:
+        return "0"
+    sign = "-" if number < 0 else ""
+    mantissa, _, exponent = repr(abs(number)).partition("e")
+    mantissa = mantissa.removesuffix(".0")
+    if not exponent:
+        return sign + mantissa
+    power = int(exponent)
+    if power < -6 or power >= 21:
+        return f"{sign}{mantissa}e{power:+d}"
+    digits = mantissa.replace(".", "")
+    point = power + 1
+    if point <= 0:
+        return sign + "0." + "0" * -point + digits
+    if point >= len(digits):
+        return sign + digits.ljust(point, "0")
+    return sign + digits[:point] + "." + digits[point:]
+
+
+def _canonical_json(value: Any) -> str:
     if isinstance(value, Mapping):
-        return {k: _normalize_json_numbers(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_normalize_json_numbers(v) for v in value]
-    if isinstance(value, tuple):
-        return [_normalize_json_numbers(v) for v in value]
-    return value
+        keys = sorted(value, key=lambda key: key.encode("utf-16-be"))
+        return "{" + ",".join(
+            json.dumps(key, ensure_ascii=False) + ":" + _canonical_json(value[key]) for key in keys
+        ) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_canonical_json(item) for item in value) + "]"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return _ecmascript_number(value)
+    return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
 def canonicalize_receipt_payload(receipt: Mapping[str, Any]) -> str:
-    """Return the deterministic canonical JSON string signed by the Wireseal gateway.
+    """Return canonical JSON for the signed receipt core, excluding post-signature fields."""
+    return _canonical_json({
+        k: v for k, v in receipt.items() if k not in ("signature", "merkleIndex", "merkleRoot")
+    })
 
-    Excludes ``signature``, ``merkleIndex``, and ``merkleRoot`` and sorts all object keys
-    lexicographically with compact separators matching JavaScript ``JSON.stringify``.
-    """
-    core = {
-        k: _normalize_json_numbers(v)
-        for k, v in receipt.items()
-        if k not in ("signature", "merkleIndex", "merkleRoot")
-    }
-    return json.dumps(core, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+def _receipt_id_mismatch(requested: str, receipt: Mapping[str, Any]) -> ReceiptVerificationResult | None:
+    data = dict(receipt) if isinstance(receipt, Mapping) else {}
+    receipt_id = data.get("receiptId")
+    key_id = data.get("keyId")
+    if isinstance(receipt_id, str) and receipt_id.strip() == requested.strip():
+        return None
+    return ReceiptVerificationResult(
+        valid=False,
+        cryptography_installed=importlib.util.find_spec("cryptography") is not None,
+        receipt_id=(receipt_id.strip() or None) if isinstance(receipt_id, str) else None,
+        key_id=(key_id.strip() or None) if isinstance(key_id, str) else None,
+        receipt=data,
+        reason="Receipt ID mismatch. The returned receipt does not match the requested ID.",
+    )
+
+
+def _decode_transcription(raw: str, content_type: str, response_format: str | None) -> Any:
+    media_type = content_type.partition(";")[0].strip().lower()
+    if media_type == "application/json" or media_type.endswith("+json"):
+        return json.loads(raw)
+    if media_type in ("", "application/octet-stream") and response_format not in ("text", "srt", "vtt"):
+        if raw.lstrip().startswith("{"):
+            try:
+                return json.loads(raw)
+            except ValueError:
+                pass  # Ambiguous media type with a literal leading brace.
+    return {"text": raw}
 
 
 def verify_receipt_signature(
@@ -1097,7 +1195,13 @@ def verify_receipt_signature(
         else ed_keys
     )
 
-    canonical_bytes = canonicalize_receipt_payload(receipt_dict).encode("utf-8")
+    try:
+        canonical_bytes = canonicalize_receipt_payload(receipt_dict).encode("utf-8")
+    except (ValueError, TypeError, OverflowError) as exc:
+        return ReceiptVerificationResult(
+            valid=False, cryptography_installed=True, receipt_id=receipt_id,
+            key_id=key_id, receipt=receipt_dict, reason=f"Invalid receipt payload. {exc}",
+        )
 
     for jwk in ordered_keys:
         try:
@@ -1627,6 +1731,10 @@ class Wireseal:
             if isinstance(receipt_or_id, str)
             else receipt_or_id
         )
+        if isinstance(receipt_or_id, str):
+            mismatch = _receipt_id_mismatch(receipt_or_id, receipt_obj)
+            if mismatch is not None:
+                return mismatch
         jwks_obj = jwks if jwks is not None else self._fetch_jwks(extra_headers=extra_headers)
         return verify_receipt_signature(receipt_obj, jwks_obj)
 
@@ -1877,8 +1985,8 @@ class Wireseal:
         try:
             raw = response.read().decode("utf-8")
             status_code = getattr(response, "status", 200)
-            ct = (response.headers.get("Content-Type") or "") if response.headers else ""
-            data = json.loads(raw) if "application/json" in ct or raw.lstrip().startswith("{") else {"text": raw}
+            ct = _normalize_headers_map(response.headers).get("content-type", "")
+            data = _decode_transcription(raw, ct, response_format)
             return WiresealResponse(data=data, meta=meta, status_code=status_code)
         finally:
             response.close()

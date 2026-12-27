@@ -23,6 +23,8 @@ import {
   type WiresealModelRoute,
 } from '../index.js';
 
+const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
 function encodeBase64UrlJson(value: unknown): string {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
   let binary = '';
@@ -960,7 +962,7 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     const mockFetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input, init) => {
       const url = String(input);
       if (url === 'https://cdn.example.com/generated.png') {
-        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        return new Response(new Uint8Array(pngSignature), {
           status: 200,
           headers: { 'Content-Type': 'image/png' },
         });
@@ -1089,7 +1091,7 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     expect(urlRes.warnings).toEqual([]);
     expect(urlRes.images).toHaveLength(1);
     expect(urlRes.images[0]).toBeInstanceOf(Uint8Array);
-    expect(Array.from(urlRes.images[0] as Uint8Array)).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect(Array.from(urlRes.images[0] as Uint8Array)).toEqual(pngSignature);
     expect(urlRes.providerMetadata.wireseal.receiptId).toBe('rcpt_img_url_1');
     expect(urlRes.providerMetadata.wireseal.images).toEqual([
       { revisedPrompt: 'Crystal seal', url: 'https://cdn.example.com/generated.png' },
@@ -1182,7 +1184,7 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
         });
       }
       if (url === 'https://images.example.com/final.png') {
-        return new Response(new Uint8Array([1, 2, 3, 4]), {
+        return new Response(new Uint8Array(pngSignature), {
           status: 200,
           headers: { 'Content-Type': 'image/png' },
         });
@@ -1243,7 +1245,7 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
       seed: undefined,
       providerOptions: {},
     });
-    expect(Array.from(safeRedirectRes.images[0] as Uint8Array)).toEqual([1, 2, 3, 4]);
+    expect(Array.from(safeRedirectRes.images[0] as Uint8Array)).toEqual(pngSignature);
   });
 });
 

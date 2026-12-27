@@ -9,6 +9,7 @@ import {
   utf8ToBytes,
 } from './encoding.js';
 import { verifyEd25519Pure } from './ed25519-verify.js';
+import { importedPublicKeys } from './imported-public-keys.js';
 
 export const MERKLE_HASH_BYTES = 32;
 export const TILE_HEIGHT = 8;
@@ -416,6 +417,8 @@ async function resolveRawPublicKeyForKeyId(
     const raw = base64UrlToBytes(key.x);
     return raw.byteLength === 32 ? raw : null;
   }
+  const importedX = importedPublicKeys.get(key);
+  if (importedX) return base64UrlToBytes(importedX);
   const subtle = typeof globalThis.crypto !== 'undefined' ? globalThis.crypto.subtle : undefined;
   if (key.extractable && subtle && typeof subtle.exportKey === 'function') {
     try {
@@ -487,6 +490,7 @@ export async function signCheckpoint(
 
 export interface VerifiedCheckpointResult {
   readonly valid: boolean;
+  readonly reason?: string;
   readonly origin?: string;
   readonly treeSize?: number;
   readonly rootHash?: Uint8Array<ArrayBuffer>;
@@ -504,6 +508,16 @@ export interface CheckpointEd25519Jwk {
 }
 
 export type CheckpointVerifyKey = CryptoKey | Uint8Array | CheckpointEd25519Jwk;
+
+export interface CheckpointVerifyOptions {
+  readonly allowLegacyKeyId?: boolean;
+  /** Companion for an externally imported, non-extractable CryptoKey. */
+  readonly publicKeyForKeyId?: Uint8Array | CheckpointEd25519Jwk;
+  /** Trusted four-byte C2SP hash. Supply its key name too, since the signature
+   * line containing the name is outside the signed checkpoint body. */
+  readonly keyId?: Uint8Array;
+  readonly keyName?: string;
+}
 
 function isCheckpointEd25519Jwk(key: CheckpointVerifyKey): key is CheckpointEd25519Jwk {
   return (
@@ -619,7 +633,7 @@ export async function verifyCheckpoint(
   signed: string | SignedMerkleCheckpoint,
   publicKey: CheckpointVerifyKey,
   expectedOrigin?: string,
-  options?: { readonly allowLegacyKeyId?: boolean },
+  options?: CheckpointVerifyOptions,
 ): Promise<VerifiedCheckpointResult> {
   const allowLegacyKeyId = options?.allowLegacyKeyId ?? true;
   try {
@@ -670,7 +684,19 @@ export async function verifyCheckpoint(
     // Validate the entire signature section, including lines after a trusted
     // signature. Well-formed signatures by unknown witnesses are allowed.
     const bodyBytes = utf8ToBytes(body);
-    const rawPubForId = await resolveRawPublicKeyForKeyId(publicKey);
+    const knownRaw = await resolveRawPublicKeyForKeyId(publicKey);
+    let rawPubForId = knownRaw;
+    if (options?.publicKeyForKeyId !== undefined) {
+      rawPubForId = await resolveRawPublicKeyForKeyId(options.publicKeyForKeyId);
+      if (!rawPubForId || (knownRaw && !constantTimeEqual(knownRaw, rawPubForId))) {
+        return { valid: false, reason: 'Invalid or mismatched Ed25519 companion public key.' };
+      }
+    }
+    const pinnedId = options?.keyId;
+    if (pinnedId !== undefined &&
+        (!(pinnedId instanceof Uint8Array) || pinnedId.byteLength !== 4 || !options?.keyName)) {
+      return { valid: false, reason: 'A pinned C2SP key ID requires four bytes and a keyName.' };
+    }
     const seen = new Set<string>();
     let verifiedKeyName: string | undefined;
     for (const line of sigSection.split('\n')) {
@@ -683,10 +709,12 @@ export async function verifyCheckpoint(
       const signer = `${keyName} ${bytesToBase64(keyIdPrefix)}`;
       if (seen.has(signer)) return { valid: false };
       seen.add(signer);
+      if (options?.keyName !== undefined && options.keyName !== keyName) continue;
+      if (pinnedId && !constantTimeEqual(keyIdPrefix, pinnedId)) continue;
       const c2spMatch = rawPubForId
         ? constantTimeEqual(keyIdPrefix, await computeC2spEd25519KeyId(keyName, rawPubForId))
-        : false;
-      const legacyMatch = allowLegacyKeyId
+        : pinnedId !== undefined;
+      const legacyMatch = allowLegacyKeyId && !pinnedId
         ? constantTimeEqual(keyIdPrefix, (await sha256Bytes(utf8ToBytes(keyName))).subarray(0, 4))
         : false;
       if (!c2spMatch && !legacyMatch) {
@@ -696,11 +724,24 @@ export async function verifyCheckpoint(
       if (payloadBytes.byteLength !== 68) return { valid: false };
       const rawSig = toArrayBufferBytes(payloadBytes.subarray(4));
       if (!(await verifyEd25519CheckpointSignature(publicKey, rawSig, bodyBytes))) return { valid: false };
+      // An opaque key cannot be exported for comparison. Bind its companion
+      // to the same signed body by verifying with both public keys.
+      if (!knownRaw && rawPubForId &&
+          !(await verifyEd25519CheckpointSignature(rawPubForId, rawSig, bodyBytes))) {
+        return { valid: false };
+      }
       if (typeof signed === 'string' || (signed.keyName === keyName && signed.signatureBase64 === match[2])) {
         verifiedKeyName ??= keyName;
       }
     }
 
+    if (!verifiedKeyName && !rawPubForId && !pinnedId &&
+        'extractable' in publicKey && !publicKey.extractable) {
+      return {
+        valid: false,
+        reason: 'Non-extractable key needs publicKeyForKeyId (JWK or raw bytes) or a pinned keyName and keyId.',
+      };
+    }
     return verifiedKeyName
       ? { valid: true, origin, treeSize, rootHash, keyName: verifiedKeyName }
       : { valid: false };

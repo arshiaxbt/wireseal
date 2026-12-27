@@ -20,6 +20,7 @@ import {
   type NeonHttpDb,
 } from '@wireseal/db';
 import { and, eq, notInArray, sql } from 'drizzle-orm';
+import { readAdminPausedUsers } from './admin-controls';
 import { getAuth } from './auth';
 import { isRetiredCredential, RETIRED_PROVIDER_IDS } from './utils';
 import { lockOAuthIdentity, lockUser, mutateForUser, readCommitted } from './user-mutation';
@@ -753,6 +754,10 @@ export async function resolveCredentialActor(
       ...(options?.disableCookieCache ? { query: { disableCookieCache: true } } : {}),
     });
     if (session?.user?.id) {
+      const pausedUsers = await readAdminPausedUsers();
+      if (pausedUsers.has(session.user.id)) {
+        return null;
+      }
       return { userId: session.user.id, isDemo: false };
     }
   } catch {

@@ -5,49 +5,106 @@ import { MAJOR_EMAIL_PROVIDERS } from '@/lib/email-guard';
 import { getCloudflareEnv } from '@/lib/runtime-env';
 
 export const KV_ADMIN_CONTROLS_KEY = 'admin:controls:v1';
+export const KV_ADMIN_PAUSED_USERS_KEY = 'admin:paused-users:v1';
 export const KV_ADMIN_AUDIT_KEY = 'admin:audit:v1';
+export const KV_PROVIDER_MANUAL_PAUSES_KEY = 'provider:manual-pause:v1';
+
 export const ADMIN_MAX_BLOCKED_DOMAINS = 200;
 export const ADMIN_AUDIT_MAX_ENTRIES = 100;
+export const ADMIN_AUDIT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const ADMIN_AUDIT_TTL_SECONDS = 30 * 24 * 60 * 60;
 const ADMIN_CONTROLS_CACHE_TTL_MS = 30_000;
+const ADMIN_PAUSED_USERS_CACHE_TTL_MS = 15_000;
 
 export const ADMIN_DOMAIN_HOSTNAME_RE =
   /^(?!.*\.\.)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 export const AdminRuntimeControlsSchema = z.object({
+  version: z.number().int().nonnegative().default(0),
   magicLinkDisabled: z.boolean().default(false),
   extraBlockedEmailDomains: z.array(z.string()).max(ADMIN_MAX_BLOCKED_DOMAINS).default([]),
   maxActiveKeysPerUserOverride: z.number().int().min(1).max(100).nullable().default(null),
   updatedAt: z.string().nullable().default(null),
-  updatedBy: z.string().nullable().default(null),
+  updatedByUserId: z.string().nullable().default(null),
 });
 
 export type AdminRuntimeControls = z.infer<typeof AdminRuntimeControlsSchema>;
 
 export const DEFAULT_ADMIN_CONTROLS: AdminRuntimeControls = {
+  version: 0,
   magicLinkDisabled: false,
   extraBlockedEmailDomains: [],
   maxActiveKeysPerUserOverride: null,
   updatedAt: null,
-  updatedBy: null,
+  updatedByUserId: null,
 };
 
+export type AdminControlsReadStatus = 'ok' | 'missing' | 'unconfigured' | 'invalid' | 'error';
+
+export interface AdminControlsReadResult {
+  readonly status: AdminControlsReadStatus;
+  readonly controls: AdminRuntimeControls;
+  readonly fromCache: boolean;
+}
+
+export const AdminAuditTargetTypeSchema = z.enum(['user', 'provider', 'controls', 'cache', 'ops']);
+export type AdminAuditTargetType = z.infer<typeof AdminAuditTargetTypeSchema>;
+
+/**
+ * PII-free structured audit entry (no raw emails, no unrestricted reason text).
+ */
 export const AdminAuditEntrySchema = z.object({
   id: z.string(),
   at: z.string(),
   actorUserId: z.string(),
-  actorEmail: z.string(),
   action: z.string(),
-  target: z.string(),
-  detail: z.string(),
+  targetType: AdminAuditTargetTypeSchema,
+  targetId: z.string().max(160),
+  count: z.number().int().nonnegative().optional(),
 });
 
 export type AdminAuditEntry = z.infer<typeof AdminAuditEntrySchema>;
 
+export interface PausedUsersKvRecord {
+  readonly version: 1;
+  readonly updatedAtMs: number;
+  readonly users: Record<string, { readonly pausedAtMs: number }>;
+}
+
+let controlsCacheGeneration = 0;
 let cachedControls: { readonly value: AdminRuntimeControls; readonly expiresAt: number } | null = null;
+let lastValidatedControls: AdminRuntimeControls | null = null;
+
+let pausedUsersCacheGeneration = 0;
+let cachedPausedUsers: { readonly value: ReadonlySet<string>; readonly expiresAt: number } | null = null;
+let lastValidatedPausedUsers: ReadonlySet<string> | null = null;
 
 export function resetAdminControlsCacheForTests(): void {
+  controlsCacheGeneration += 1;
   cachedControls = null;
+  lastValidatedControls = null;
+  pausedUsersCacheGeneration += 1;
+  cachedPausedUsers = null;
+  lastValidatedPausedUsers = null;
+}
+
+export function normalizeDomainHostname(
+  raw: string,
+): { readonly ok: true; readonly domain: string } | { readonly ok: false; readonly error: string } {
+  const candidate = raw.trim().toLowerCase().replace(/\.+$/, '');
+  if (!candidate || !ADMIN_DOMAIN_HOSTNAME_RE.test(candidate)) {
+    return {
+      ok: false,
+      error: `Invalid domain hostname: "${candidate}". Use a bare domain such as example.com.`,
+    };
+  }
+  if (MAJOR_EMAIL_PROVIDERS.has(candidate)) {
+    return {
+      ok: false,
+      error: `Cannot block major email provider "${candidate}".`,
+    };
+  }
+  return { ok: true, domain: candidate };
 }
 
 export function normalizeAndValidateBlockedDomains(
@@ -57,23 +114,12 @@ export function normalizeAndValidateBlockedDomains(
   const normalized: string[] = [];
 
   for (const raw of domains) {
-    const candidate = raw.trim().toLowerCase().replace(/\.+$/, '');
-    if (!candidate) continue;
-    if (!ADMIN_DOMAIN_HOSTNAME_RE.test(candidate)) {
-      return {
-        ok: false,
-        error: `Invalid domain hostname: "${candidate}". Use a bare domain such as example.com.`,
-      };
-    }
-    if (MAJOR_EMAIL_PROVIDERS.has(candidate)) {
-      return {
-        ok: false,
-        error: `Cannot block major email provider "${candidate}".`,
-      };
-    }
-    if (seen.has(candidate)) continue;
-    seen.add(candidate);
-    normalized.push(candidate);
+    if (!raw.trim()) continue;
+    const checked = normalizeDomainHostname(raw);
+    if (!checked.ok) return checked;
+    if (seen.has(checked.domain)) continue;
+    seen.add(checked.domain);
+    normalized.push(checked.domain);
   }
 
   if (normalized.length > ADMIN_MAX_BLOCKED_DOMAINS) {
@@ -87,38 +133,86 @@ export function normalizeAndValidateBlockedDomains(
 }
 
 /**
- * Reads `admin:controls:v1` from `GATEWAY_KV` with a 30s in-isolate cache of the plain object
- * (never caching an in-flight Promise across Cloudflare IoContexts).
+ * Reads `admin:controls:v1` distinguishing missing vs invalid vs KV error vs unconfigured.
+ * Uses a monotonic generation counter so slow overlapping reads never clobber newer writes.
  */
-export async function readAdminRuntimeControls(): Promise<AdminRuntimeControls> {
+export async function readAdminRuntimeControlsWithStatus(options?: {
+  readonly bypassCache?: boolean;
+}): Promise<AdminControlsReadResult> {
   const now = Date.now();
-  if (cachedControls && cachedControls.expiresAt > now) {
-    return cachedControls.value;
+  if (!options?.bypassCache && cachedControls && cachedControls.expiresAt > now) {
+    return { status: 'ok', controls: cachedControls.value, fromCache: true };
   }
 
+  const readGen = controlsCacheGeneration;
   try {
     const cfEnv = await getCloudflareEnv();
     const kv = cfEnv?.GATEWAY_KV;
     if (!kv) {
-      return DEFAULT_ADMIN_CONTROLS;
+      return {
+        status: 'unconfigured',
+        controls: lastValidatedControls ?? DEFAULT_ADMIN_CONTROLS,
+        fromCache: false,
+      };
     }
-    const raw = await kv.get(KV_ADMIN_CONTROLS_KEY, 'text').catch(() => null);
-    if (!raw) {
-      cachedControls = { value: DEFAULT_ADMIN_CONTROLS, expiresAt: now + ADMIN_CONTROLS_CACHE_TTL_MS };
-      return DEFAULT_ADMIN_CONTROLS;
+
+    const raw = await kv.get(KV_ADMIN_CONTROLS_KEY, 'text');
+    if (raw === null) {
+      if (readGen === controlsCacheGeneration) {
+        lastValidatedControls = DEFAULT_ADMIN_CONTROLS;
+        cachedControls = {
+          value: DEFAULT_ADMIN_CONTROLS,
+          expiresAt: Date.now() + ADMIN_CONTROLS_CACHE_TTL_MS,
+        };
+      }
+      return { status: 'missing', controls: DEFAULT_ADMIN_CONTROLS, fromCache: false };
     }
-    const parsed = AdminRuntimeControlsSchema.safeParse(JSON.parse(raw));
-    const value = parsed.success ? parsed.data : DEFAULT_ADMIN_CONTROLS;
-    cachedControls = { value, expiresAt: now + ADMIN_CONTROLS_CACHE_TTL_MS };
-    return value;
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(raw);
+    } catch {
+      return {
+        status: 'invalid',
+        controls: lastValidatedControls ?? DEFAULT_ADMIN_CONTROLS,
+        fromCache: false,
+      };
+    }
+
+    const parsed = AdminRuntimeControlsSchema.safeParse(parsedJson);
+    if (!parsed.success) {
+      return {
+        status: 'invalid',
+        controls: lastValidatedControls ?? DEFAULT_ADMIN_CONTROLS,
+        fromCache: false,
+      };
+    }
+
+    if (readGen === controlsCacheGeneration) {
+      lastValidatedControls = parsed.data;
+      cachedControls = {
+        value: parsed.data,
+        expiresAt: Date.now() + ADMIN_CONTROLS_CACHE_TTL_MS,
+      };
+    }
+    return { status: 'ok', controls: parsed.data, fromCache: false };
   } catch {
-    return DEFAULT_ADMIN_CONTROLS;
+    return {
+      status: 'error',
+      controls: lastValidatedControls ?? DEFAULT_ADMIN_CONTROLS,
+      fromCache: false,
+    };
   }
 }
 
+export async function readAdminRuntimeControls(): Promise<AdminRuntimeControls> {
+  const result = await readAdminRuntimeControlsWithStatus();
+  return result.controls;
+}
+
 /**
- * Persists `admin:controls:v1` (no expiration so safety blocks never silently vanish)
- * and updates the in-isolate cache immediately.
+ * Persists `admin:controls:v1` (persistent without expiration) and bumps the cache
+ * generation so no concurrent stale read can overwrite the updated state.
  */
 export async function writeAdminRuntimeControls(
   controls: AdminRuntimeControls,
@@ -129,49 +223,218 @@ export async function writeAdminRuntimeControls(
   if (!kv) {
     throw new Error('GATEWAY_KV binding is unavailable.');
   }
+  controlsCacheGeneration += 1;
   await kv.put(KV_ADMIN_CONTROLS_KEY, JSON.stringify(validated));
-  cachedControls = { value: validated, expiresAt: Date.now() + ADMIN_CONTROLS_CACHE_TTL_MS };
+  lastValidatedControls = validated;
+  cachedControls = {
+    value: validated,
+    expiresAt: Date.now() + ADMIN_CONTROLS_CACHE_TTL_MS,
+  };
   return validated;
 }
 
-export async function readAdminAuditLog(): Promise<AdminAuditEntry[]> {
+function parsePausedUsersMap(raw: string | null): {
+  readonly ok: boolean;
+  readonly users: Record<string, { readonly pausedAtMs: number }>;
+} {
+  if (raw === null) return { ok: true, users: {} };
   try {
-    const cfEnv = await getCloudflareEnv();
-    const kv = cfEnv?.GATEWAY_KV;
-    if (!kv) return [];
-    const raw = await kv.get(KV_ADMIN_AUDIT_KEY, 'text').catch(() => null);
-    if (!raw) return [];
-    const parsed = z.array(AdminAuditEntrySchema).safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data.slice(0, ADMIN_AUDIT_MAX_ENTRIES) : [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, users: {} };
+    }
+    const root = parsed as { version?: unknown; users?: unknown };
+    if (
+      root.version !== 1 ||
+      !root.users ||
+      typeof root.users !== 'object' ||
+      Array.isArray(root.users)
+    ) {
+      return { ok: false, users: {} };
+    }
+    const users: Record<string, { pausedAtMs: number }> = {};
+    for (const [userId, meta] of Object.entries(root.users as Record<string, unknown>)) {
+      if (!userId || !meta || typeof meta !== 'object' || Array.isArray(meta)) continue;
+      const pausedAtMs = (meta as { pausedAtMs?: unknown }).pausedAtMs;
+      if (typeof pausedAtMs === 'number' && Number.isFinite(pausedAtMs)) {
+        users[userId] = { pausedAtMs };
+      }
+    }
+    return { ok: true, users };
   } catch {
-    return [];
+    return { ok: false, users: {} };
   }
 }
 
+/**
+ * Reads `admin:paused-users:v1` with a 15-second isolate RAM cache matching Gateway semantics.
+ * Fails soft to last validated snapshot (or empty set) on transient KV errors.
+ */
+export async function readAdminPausedUsers(): Promise<ReadonlySet<string>> {
+  const now = Date.now();
+  if (cachedPausedUsers && cachedPausedUsers.expiresAt > now) {
+    return cachedPausedUsers.value;
+  }
+
+  const readGen = pausedUsersCacheGeneration;
+  try {
+    const cfEnv = await getCloudflareEnv();
+    const kv = cfEnv?.GATEWAY_KV;
+    if (!kv) {
+      return lastValidatedPausedUsers ?? new Set();
+    }
+    const raw = await kv.get(KV_ADMIN_PAUSED_USERS_KEY, 'text');
+    const parsed = parsePausedUsersMap(raw);
+    if (!parsed.ok) {
+      return lastValidatedPausedUsers ?? new Set();
+    }
+    const set = new Set<string>(Object.keys(parsed.users));
+    if (readGen === pausedUsersCacheGeneration) {
+      lastValidatedPausedUsers = set;
+      cachedPausedUsers = { value: set, expiresAt: Date.now() + ADMIN_PAUSED_USERS_CACHE_TTL_MS };
+    }
+    return set;
+  } catch {
+    return lastValidatedPausedUsers ?? new Set();
+  }
+}
+
+/**
+ * Strictly reads `admin:paused-users:v1` for admin read-modify-write mutations so a transient
+ * KV error or invalid payload aborts cleanly rather than overwriting existing paused users.
+ */
+export async function readAdminPausedUsersStrict(): Promise<
+  | { readonly ok: true; readonly users: Record<string, { readonly pausedAtMs: number }> }
+  | { readonly ok: false; readonly error: string }
+> {
+  try {
+    const cfEnv = await getCloudflareEnv();
+    const kv = cfEnv?.GATEWAY_KV;
+    if (!kv) {
+      return { ok: false, error: 'GATEWAY_KV binding is unavailable.' };
+    }
+    const raw = await kv.get(KV_ADMIN_PAUSED_USERS_KEY, 'text');
+    const parsed = parsePausedUsersMap(raw);
+    if (!parsed.ok) {
+      return { ok: false, error: 'Existing admin:paused-users:v1 payload is corrupted.' };
+    }
+    return { ok: true, users: { ...parsed.users } };
+  } catch {
+    return { ok: false, error: 'Failed to read admin:paused-users:v1 from KV.' };
+  }
+}
+
+export async function writeAdminPausedUsers(
+  users: Record<string, { readonly pausedAtMs: number }>,
+): Promise<void> {
+  const cfEnv = await getCloudflareEnv();
+  const kv = cfEnv?.GATEWAY_KV;
+  if (!kv) {
+    throw new Error('GATEWAY_KV binding is unavailable.');
+  }
+  pausedUsersCacheGeneration += 1;
+  const userIds = Object.keys(users);
+  if (userIds.length === 0 && typeof kv.delete === 'function') {
+    await kv.delete(KV_ADMIN_PAUSED_USERS_KEY);
+  } else {
+    const payload: PausedUsersKvRecord = {
+      version: 1,
+      updatedAtMs: Date.now(),
+      users,
+    };
+    await kv.put(KV_ADMIN_PAUSED_USERS_KEY, JSON.stringify(payload));
+  }
+  const set = new Set<string>(userIds);
+  lastValidatedPausedUsers = set;
+  cachedPausedUsers = { value: set, expiresAt: Date.now() + ADMIN_PAUSED_USERS_CACHE_TTL_MS };
+}
+
+function retainRecentAuditEntries(
+  entries: readonly AdminAuditEntry[],
+  nowMs = Date.now(),
+): AdminAuditEntry[] {
+  const cutoff = nowMs - ADMIN_AUDIT_RETENTION_MS;
+  return entries
+    .filter((entry) => {
+      const ts = Date.parse(entry.at);
+      return Number.isFinite(ts) && ts >= cutoff;
+    })
+    .slice(0, ADMIN_AUDIT_MAX_ENTRIES);
+}
+
+export async function readAdminAuditLogWithStatus(): Promise<{
+  readonly ok: boolean;
+  readonly entries: AdminAuditEntry[];
+  readonly error?: boolean;
+}> {
+  try {
+    const cfEnv = await getCloudflareEnv();
+    const kv = cfEnv?.GATEWAY_KV;
+    if (!kv) {
+      return { ok: false, entries: [], error: true };
+    }
+    const raw = await kv.get(KV_ADMIN_AUDIT_KEY, 'text');
+    if (raw === null) {
+      return { ok: true, entries: [] };
+    }
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(raw);
+    } catch {
+      return { ok: false, entries: [], error: true };
+    }
+    const parsed = z.array(AdminAuditEntrySchema).safeParse(parsedJson);
+    if (!parsed.success) {
+      return { ok: false, entries: [], error: true };
+    }
+    return { ok: true, entries: retainRecentAuditEntries(parsed.data) };
+  } catch {
+    return { ok: false, entries: [], error: true };
+  }
+}
+
+export async function readAdminAuditLog(): Promise<AdminAuditEntry[]> {
+  const result = await readAdminAuditLogWithStatus();
+  return result.entries;
+}
+
+/**
+ * Appends a PII-free structured audit record while preserving existing history.
+ * Aborts without overwriting KV if the existing audit record cannot be read cleanly.
+ */
 export async function appendAdminAuditLog(entry: {
   readonly actorUserId: string;
-  readonly actorEmail: string;
   readonly action: string;
-  readonly target: string;
-  readonly detail: string;
+  readonly targetType: AdminAuditTargetType;
+  readonly targetId: string;
+  readonly count?: number;
 }): Promise<boolean> {
   try {
     const cfEnv = await getCloudflareEnv();
     const kv = cfEnv?.GATEWAY_KV;
     if (!kv) return false;
+
+    const existingResult = await readAdminAuditLogWithStatus();
+    if (!existingResult.ok) {
+      return false;
+    }
+
     const idBytes = new Uint8Array(new ArrayBuffer(8));
     globalThis.crypto.getRandomValues(idBytes);
+    const nowMs = Date.now();
     const nextEntry: AdminAuditEntry = {
       id: `aud_${bytesToBase64Url(idBytes)}`,
-      at: new Date().toISOString(),
-      actorUserId: entry.actorUserId,
-      actorEmail: entry.actorEmail,
-      action: entry.action,
-      target: entry.target.slice(0, 160),
-      detail: entry.detail.slice(0, 300),
+      at: new Date(nowMs).toISOString(),
+      actorUserId: entry.actorUserId.slice(0, 128),
+      action: entry.action.slice(0, 80),
+      targetType: entry.targetType,
+      targetId: entry.targetId.slice(0, 160),
+      ...(typeof entry.count === 'number' && Number.isInteger(entry.count) && entry.count >= 0
+        ? { count: entry.count }
+        : {}),
     };
-    const existing = await readAdminAuditLog();
-    const updated = [nextEntry, ...existing].slice(0, ADMIN_AUDIT_MAX_ENTRIES);
+
+    const updated = retainRecentAuditEntries([nextEntry, ...existingResult.entries], nowMs);
     await kv.put(KV_ADMIN_AUDIT_KEY, JSON.stringify(updated), {
       expirationTtl: ADMIN_AUDIT_TTL_SECONDS,
     });

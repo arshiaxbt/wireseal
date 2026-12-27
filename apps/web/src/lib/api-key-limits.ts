@@ -2,6 +2,7 @@
 import { MAX_ACTIVE_KEYS_PER_USER, MAX_KEYS_MINTED_PER_HOUR } from '@wireseal/shared/models';
 import { apikey, type NeonHttpDb } from '@wireseal/db';
 import { and, desc, eq, gt, gte, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { readAdminRuntimeControls } from './admin-controls';
 import type { MaskedApiKeyRecord } from './credentials-store';
 import { mutateForUser } from './user-mutation';
 
@@ -27,6 +28,14 @@ function resolveEffectiveActiveLimit(activeKeyLimit?: number | null): number {
     return Math.min(100, Math.max(1, activeKeyLimit));
   }
   return MAX_ACTIVE_KEYS_PER_USER;
+}
+
+async function resolveCentralActiveLimit(activeKeyLimit?: number | null): Promise<number> {
+  if (activeKeyLimit !== undefined) {
+    return resolveEffectiveActiveLimit(activeKeyLimit);
+  }
+  const controls = await readAdminRuntimeControls();
+  return resolveEffectiveActiveLimit(controls.maxActiveKeysPerUserOverride);
 }
 
 function buildActiveCapError(limit = MAX_ACTIVE_KEYS_PER_USER): ApiKeyMintQuotaResult {
@@ -71,7 +80,7 @@ export async function checkActiveKeyCapInNeon(
   now: Date,
   activeKeyLimit?: number | null,
 ): Promise<ApiKeyMintQuotaResult> {
-  const limit = resolveEffectiveActiveLimit(activeKeyLimit);
+  const limit = await resolveCentralActiveLimit(activeKeyLimit);
   const activeRows = await db
     .select({ id: apikey.id })
     .from(apikey)
@@ -198,7 +207,7 @@ export async function mintApiKeyInNeon(
   key: NewKey,
   options?: { readonly activeKeyLimit?: number | null },
 ): Promise<ApiKeyMintQuotaResult> {
-  const limit = resolveEffectiveActiveLimit(options?.activeKeyLimit);
+  const limit = await resolveCentralActiveLimit(options?.activeKeyLimit);
   if (await insertKeyIfAllowed(db, key, limit)) return { ok: true };
 
   // A concurrent pause or window rollover can change the diagnostic, never
@@ -213,7 +222,7 @@ export async function updateApiKeyInNeon(
   patch: Pick<KeyRow, 'name' | 'enabled' | 'rateLimitMax' | 'metadata' | 'updatedAt'>,
   options?: { readonly activeKeyLimit?: number | null },
 ): Promise<{ ok: true; rows: { id: string }[] } | Extract<ApiKeyMintQuotaResult, { ok: false }>> {
-  const limit = resolveEffectiveActiveLimit(options?.activeKeyLimit);
+  const limit = await resolveCentralActiveLimit(options?.activeKeyLimit);
   const reactivating = !existing.enabled && patch.enabled;
   const update = db
     .update(apikey)

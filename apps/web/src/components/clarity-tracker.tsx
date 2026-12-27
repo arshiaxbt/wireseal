@@ -18,7 +18,9 @@ function isClarityExcludedPathname(pathname: string | null): boolean {
     pathname === '/keys' ||
     pathname.startsWith('/keys/') ||
     pathname === '/chat' ||
-    pathname.startsWith('/chat/')
+    pathname.startsWith('/chat/') ||
+    pathname === '/admin' ||
+    pathname.startsWith('/admin/')
   );
 }
 

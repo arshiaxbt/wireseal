@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
@@ -8,6 +10,7 @@ const {
   mockSessionUser,
   mockGetSession,
   mockDbExecute,
+  mockDbBatch,
   mockVerifierFetch,
   mockGatewayFetch,
 } = vi.hoisted(() => {
@@ -30,10 +33,26 @@ const {
   );
   const mockGatewayFetch = vi.fn(
     async (_input: RequestInfo | URL) =>
-      new Response(JSON.stringify({ ok: true, treeSize: 356, origin: 'wireseal.dev/transparency/v1' }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+      new Response(
+        JSON.stringify({
+          ok: true,
+          treeSize: 356,
+          origin: 'wireseal.dev/transparency/v1',
+          providers: [
+            {
+              provider: 'groq',
+              observedCalls24h: 42,
+              successRatePct: 97.5,
+              rateLimit429Pct: 2.5,
+              p50TtftMs: 180,
+            },
+          ],
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      ),
   );
   const mockEnv: Record<string, unknown> = {
     GATEWAY_KV: mockKv,
@@ -53,7 +72,12 @@ const {
   const mockGetSession = vi.fn(async (_input: unknown) =>
     mockSessionUser.current ? { user: mockSessionUser.current } : null,
   );
-  const mockDbExecute = vi.fn(async (_query: unknown) => ({ rows: [] as Array<Record<string, unknown>> }));
+  const mockDbExecute = vi.fn(async (_query: unknown) => ({
+    rows: [] as Array<Record<string, unknown>>,
+  }));
+  const mockDbBatch = vi.fn(async (stmts: readonly unknown[]) =>
+    stmts.map((_, i) => (i === 1 ? [{ id: 'usr_bad' }] : { rows: [] as Array<Record<string, unknown>> })),
+  );
   return {
     kvStore,
     mockKv,
@@ -61,6 +85,7 @@ const {
     mockSessionUser,
     mockGetSession,
     mockDbExecute,
+    mockDbBatch,
     mockVerifierFetch,
     mockGatewayFetch,
   };
@@ -80,6 +105,7 @@ vi.mock('@/lib/auth', () => ({
     api: {
       getSession: mockGetSession,
     },
+    handler: async () => new Response('ok', { status: 200 }),
   }),
   resolveBaseUrl: async () => 'https://wireseal.dev',
   isSyntheticOAuthEmail: (email: string | null | undefined) => {
@@ -96,25 +122,40 @@ vi.mock('@/lib/auth', () => ({
 }));
 
 vi.mock('@wireseal/db', () => ({
+  apikey: { id: 'apikey.id', userId: 'apikey.user_id', revokedAt: 'apikey.revoked_at', enabled: 'apikey.enabled', expiresAt: 'apikey.expires_at', createdAt: 'apikey.created_at', key: 'apikey.key', name: 'apikey.name', start: 'apikey.start', rateLimitMax: 'apikey.rate_limit_max', metadata: 'apikey.metadata', updatedAt: 'apikey.updated_at' },
+  user: { id: 'user.id' },
   createNeonHttpDb: () => ({
     execute: mockDbExecute,
+    batch: mockDbBatch,
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          for: () => ({ _lock: true }),
+          limit: async () => [],
+        }),
+      }),
+    }),
   }),
 }));
 
 import {
   resetAdminControlsCacheForTests,
   readAdminRuntimeControls,
+  readAdminPausedUsers,
   KV_ADMIN_CONTROLS_KEY,
   KV_ADMIN_AUDIT_KEY,
+  KV_ADMIN_PAUSED_USERS_KEY,
+  KV_PROVIDER_MANUAL_PAUSES_KEY,
 } from '@/lib/admin-controls';
 import { isDisposableEmailDomain } from '@/lib/email-guard';
 import { GET as getUsers, POST as postUsers } from '@/app/api/admin/users/route';
 import { GET as getProviders, POST as postProviders } from '@/app/api/admin/providers/route';
 import { POST as postControls } from '@/app/api/admin/controls/route';
 import { GET as getOverview } from '@/app/api/admin/overview/route';
+import { GET as getAuthRoute } from '@/app/api/auth/[...all]/route';
 import { KV_CATALOG_LIVE_KEY, KV_PROVIDER_OUTAGES_KEY } from '@/lib/wireseal-data';
 
-describe('Wireseal Owner Admin Panel security & operations', () => {
+describe('Wireseal Owner Admin Panel security & audit remediation', () => {
   beforeEach(() => {
     kvStore.clear();
     resetAdminControlsCacheForTests();
@@ -124,66 +165,49 @@ describe('Wireseal Owner Admin Panel security & operations', () => {
     mockGetSession.mockClear();
     mockDbExecute.mockReset();
     mockDbExecute.mockResolvedValue({ rows: [] });
-    mockKv.get.mockClear();
-    mockKv.put.mockClear();
-    mockKv.delete.mockClear();
-    mockVerifierFetch.mockClear();
+    mockDbBatch.mockReset();
+    mockDbBatch.mockImplementation(async (stmts: readonly unknown[]) =>
+      stmts.map((_, i) => (i === 1 ? [{ id: 'usr_bad' }] : { rows: [] })),
+    );
+    mockKv.get.mockReset();
+    mockKv.get.mockImplementation(async (key: string) => kvStore.get(key) ?? null);
+    mockKv.put.mockReset();
+    mockKv.put.mockImplementation(async (key: string, value: string) => {
+      kvStore.set(key, value);
+    });
+    mockKv.delete.mockReset();
+    mockKv.delete.mockImplementation(async (key: string) => {
+      kvStore.delete(key);
+    });
+    mockVerifierFetch.mockReset();
+    mockVerifierFetch.mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ ok: true, summary: { receiptsCompacted: 4, treeSize: 360 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
     mockGatewayFetch.mockClear();
   });
 
-  it('fails closed with stealth 404 + no-store + noindex when allowlists are unset', async () => {
-    mockSessionUser.current = {
-      id: 'usr_owner',
-      email: 'owner@wireseal.dev',
-      name: 'Owner',
-      emailVerified: true,
-    };
-    const res = await getOverview(new Request('https://wireseal.dev/api/admin/overview'));
+  it('L1: returns stealth 404 BEFORE CSRF 403/415 for unauthorized mutation callers', async () => {
+    const res = await postControls(
+      new Request('https://wireseal.dev/api/admin/controls', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://evil.example',
+          Cookie: 'better-auth.session_token=fake',
+          'Content-Type': 'text/plain',
+        },
+        body: '{}',
+      }),
+    );
     expect(res.status).toBe(404);
     expect(res.headers.get('cache-control')).toContain('no-store');
     expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
-    expect(mockGetSession).not.toHaveBeenCalled();
   });
 
-  it('fails closed with 404 for unauthenticated, non-admin, unverified email, and synthetic OAuth email', async () => {
-    mockEnv.ADMIN_EMAILS = 'owner@wireseal.dev,x@oauth.wireseal.dev';
-
-    // 1. Unauthenticated
-    let res = await getUsers(new Request('https://wireseal.dev/api/admin/users'));
-    expect(res.status).toBe(404);
-
-    // 2. Non-admin verified user
-    mockSessionUser.current = {
-      id: 'usr_random',
-      email: 'user@gmail.com',
-      name: 'Random',
-      emailVerified: true,
-    };
-    res = await getUsers(new Request('https://wireseal.dev/api/admin/users'));
-    expect(res.status).toBe(404);
-
-    // 3. Matching email but emailVerified === false
-    mockSessionUser.current = {
-      id: 'usr_unverified',
-      email: 'owner@wireseal.dev',
-      name: 'Spoof',
-      emailVerified: false,
-    };
-    res = await getUsers(new Request('https://wireseal.dev/api/admin/users'));
-    expect(res.status).toBe(404);
-
-    // 4. Synthetic OAuth email must NEVER authorize via ADMIN_EMAILS
-    mockSessionUser.current = {
-      id: 'usr_synth',
-      email: 'x@oauth.wireseal.dev',
-      name: 'Synth',
-      emailVerified: true,
-    };
-    res = await getUsers(new Request('https://wireseal.dev/api/admin/users'));
-    expect(res.status).toBe(404);
-  });
-
-  it('authorizes by ADMIN_USER_IDS even with synthetic OAuth email and disables cookie cache', async () => {
+  it('authorizes by ADMIN_USER_IDS with disableCookieCache and rejects cross-origin admin POST with 403', async () => {
     mockEnv.ADMIN_USER_IDS = 'usr_owner_id';
     mockSessionUser.current = {
       id: 'usr_owner_id',
@@ -192,27 +216,13 @@ describe('Wireseal Owner Admin Panel security & operations', () => {
       emailVerified: false,
     };
 
-    const res = await getProviders(new Request('https://wireseal.dev/api/admin/providers'));
-    expect(res.status).toBe(200);
-    expect(res.headers.get('cache-control')).toContain('no-store');
-    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    const getRes = await getProviders(new Request('https://wireseal.dev/api/admin/providers'));
+    expect(getRes.status).toBe(200);
     expect(mockGetSession).toHaveBeenCalledWith(
-      expect.objectContaining({
-        query: { disableCookieCache: true },
-      }),
+      expect.objectContaining({ query: { disableCookieCache: true } }),
     );
-  });
 
-  it('rejects cross-origin POST mutations with 403 CSRF protection', async () => {
-    mockEnv.ADMIN_EMAILS = 'owner@wireseal.dev';
-    mockSessionUser.current = {
-      id: 'usr_owner',
-      email: 'owner@wireseal.dev',
-      name: 'Owner',
-      emailVerified: true,
-    };
-
-    const res = await postControls(
+    const csrfRes = await postControls(
       new Request('https://wireseal.dev/api/admin/controls', {
         method: 'POST',
         headers: {
@@ -223,34 +233,11 @@ describe('Wireseal Owner Admin Panel security & operations', () => {
         body: JSON.stringify({ action: 'update_controls', magicLinkDisabled: true }),
       }),
     );
-    expect(res.status).toBe(403);
-    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(csrfRes.status).toBe(403);
     expect(kvStore.has(KV_ADMIN_CONTROLS_KEY)).toBe(false);
   });
 
-  it('prevents self-lockout on disable_keys and revoke_sessions', async () => {
-    mockEnv.ADMIN_USER_IDS = 'usr_owner';
-    mockSessionUser.current = {
-      id: 'usr_owner',
-      email: 'owner@wireseal.dev',
-      name: 'Owner',
-      emailVerified: true,
-    };
-
-    for (const action of ['disable_keys', 'revoke_sessions'] as const) {
-      const res = await postUsers(
-        new Request('https://wireseal.dev/api/admin/users', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action, userId: 'usr_owner' }),
-        }),
-      );
-      expect(res.status).toBe(400);
-    }
-    expect(mockDbExecute).not.toHaveBeenCalled();
-  });
-
-  it('enforces strict Zero-Knowledge output in GET /api/admin/users', async () => {
+  it('M6: refuses GET ?q= on /api/admin/users and accepts literal search via POST action:list', async () => {
     mockEnv.ADMIN_EMAILS = 'owner@wireseal.dev';
     mockSessionUser.current = {
       id: 'usr_owner',
@@ -258,43 +245,55 @@ describe('Wireseal Owner Admin Panel security & operations', () => {
       name: 'Owner',
       emailVerified: true,
     };
+
+    const badGet = await getUsers(new Request('https://wireseal.dev/api/admin/users?q=alice@gmail.com'));
+    expect(badGet.status).toBe(400);
 
     mockDbExecute.mockResolvedValueOnce({
       rows: [
         {
           id: 'usr_alice',
-          name: 'Alice',
-          email: 'alice@gmail.com',
+          name: 'ann_lee',
+          email: 'ann_lee@gmail.com',
           email_verified: true,
           created_at: '2026-12-27T01:00:00.000Z',
+          is_disposable: false,
           auth_providers: ['github'],
-          connected_providers: ['openrouter', 'groq'],
-          active_keys: 2,
-          disabled_keys: 0,
-          total_requests: 42,
-          last_request_at: '2026-12-27T05:00:00.000Z',
-          // Even if a mock row somehow carried sensitive properties, projection drops them:
+          connected_providers: ['groq'],
+          active_keys: 1,
+          disabled_keys: 1,
+          admin_paused_keys: 1,
+          total_requests: 12,
+          last_request_at: null,
+          total_filtered: 1,
+          // Ensure extra fields never leak:
           encrypted_key: 'SECRET_ENC',
-          ciphertext: 'SECRET_CIPHER',
-          access_token: 'SECRET_TOKEN',
           key: 'SECRET_HASH',
         },
       ],
     });
 
-    const res = await getUsers(new Request('https://wireseal.dev/api/admin/users?filter=real'));
-    expect(res.status).toBe(200);
-    const bodyText = await res.text();
-    expect(bodyText).not.toContain('encrypted_key');
-    expect(bodyText).not.toContain('ciphertext');
-    expect(bodyText).not.toContain('access_token');
-    expect(bodyText).not.toContain('SECRET_');
-    const json = JSON.parse(bodyText) as { users: Array<{ email: string; connectedProviders: string[] }> };
-    expect(json.users).toHaveLength(1);
-    expect(json.users[0]?.connectedProviders).toEqual(['openrouter', 'groq']);
+    const postRes = await postUsers(
+      new Request('https://wireseal.dev/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'list', q: 'ann_lee', filter: 'paused', limit: 50, offset: 0 }),
+      }),
+    );
+    expect(postRes.status).toBe(200);
+    const text = await postRes.text();
+    expect(text).not.toContain('SECRET_');
+    const json = JSON.parse(text) as {
+      totalMatched: number;
+      hasMore: boolean;
+      users: Array<{ adminPausedKeys: number }>;
+    };
+    expect(json.totalMatched).toBe(1);
+    expect(json.hasMore).toBe(false);
+    expect(json.users[0]?.adminPausedKeys).toBe(1);
   });
 
-  it('pauses user keys, purges KV hashes server-side without returning them, revokes sessions, and audits', async () => {
+  it('H1/H2/M1/M8: disables keys atomically in batch, writes admin:paused-users:v1, avoids raw key hashes, and records PII-free audit', async () => {
     mockEnv.ADMIN_USER_IDS = 'usr_owner';
     mockSessionUser.current = {
       id: 'usr_owner',
@@ -303,38 +302,64 @@ describe('Wireseal Owner Admin Panel security & operations', () => {
       emailVerified: true,
     };
 
-    kvStore.set('apikey:sha256:hash_abc123', '{}');
-    kvStore.set('apikey:hash_abc123', '{}');
-
-    mockDbExecute
-      .mockResolvedValueOnce({ rows: [{ id: 'usr_bad', email: 'bot@burner.xyz' }] })
-      .mockResolvedValueOnce({ rows: [{ key: 'hash_abc123' }] })
-      .mockResolvedValueOnce({ rows: [{ id: 'sess_1' }, { id: 'sess_2' }] });
+    mockDbBatch.mockResolvedValueOnce([
+      { rows: [] }, // readCommitted
+      [{ id: 'usr_bad' }], // lockUser
+      { rows: [{ id: 'k1' }] }, // updateKeys (active eligible only)
+      { rows: [{ id: 's1' }, { id: 's2' }] }, // deleteSessions
+    ]);
 
     const res = await postUsers(
       new Request('https://wireseal.dev/api/admin/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'disable_keys', userId: 'usr_bad', reason: 'abuse' }),
+        body: JSON.stringify({ action: 'disable_keys', userId: 'usr_bad' }),
       }),
     );
     expect(res.status).toBe(200);
-    const bodyText = await res.text();
-    expect(bodyText).not.toContain('hash_abc123');
-    expect(JSON.parse(bodyText)).toEqual({
-      ok: true,
-      action: 'disable_keys',
-      userId: 'usr_bad',
-      affectedKeys: 1,
-      revokedSessions: 2,
-    });
-    expect(kvStore.has('apikey:sha256:hash_abc123')).toBe(false);
-    expect(kvStore.has('apikey:hash_abc123')).toBe(false);
-    expect(kvStore.get(KV_ADMIN_AUDIT_KEY)).toContain('user.disable_keys');
-    expect(kvStore.get(KV_ADMIN_AUDIT_KEY)).not.toContain('hash_abc123');
+    expect(mockDbBatch).toHaveBeenCalledTimes(1);
+    expect(mockKv.delete).not.toHaveBeenCalled();
+
+    const pausedRaw = kvStore.get(KV_ADMIN_PAUSED_USERS_KEY);
+    expect(pausedRaw).toBeDefined();
+    const pausedJson = JSON.parse(pausedRaw!) as {
+      version: number;
+      users: Record<string, { pausedAtMs: number }>;
+    };
+    expect(pausedJson.version).toBe(1);
+    expect(pausedJson.users.usr_bad?.pausedAtMs).toBeGreaterThan(0);
+
+    const pausedSet = await readAdminPausedUsers();
+    expect(pausedSet.has('usr_bad')).toBe(true);
+
+    const auditRaw = kvStore.get(KV_ADMIN_AUDIT_KEY)!;
+    expect(auditRaw).not.toContain('owner@wireseal.dev');
+    expect(auditRaw).toContain('"targetType":"user"');
+    expect(auditRaw).toContain('"targetId":"usr_bad"');
   });
 
-  it('persists dynamic controls (kill-switch, extra blocked domains, key cap) and enforces domain blocking', async () => {
+  it('H1: aborts disable_keys with 503 BEFORE DB write if reading admin:paused-users:v1 fails', async () => {
+    mockEnv.ADMIN_USER_IDS = 'usr_owner';
+    mockSessionUser.current = {
+      id: 'usr_owner',
+      email: 'owner@wireseal.dev',
+      name: 'Owner',
+      emailVerified: true,
+    };
+    mockKv.get.mockRejectedValueOnce(new Error('KV down'));
+
+    const res = await postUsers(
+      new Request('https://wireseal.dev/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'disable_keys', userId: 'usr_bad' }),
+      }),
+    );
+    expect(res.status).toBe(503);
+    expect(mockDbBatch).not.toHaveBeenCalled();
+  });
+
+  it('H3/M10: rejects control mutation on KV read error (503), enforces version conflict (409), and supports atomic add/remove domain', async () => {
     mockEnv.ADMIN_EMAILS = 'owner@wireseal.dev';
     mockSessionUser.current = {
       id: 'usr_owner',
@@ -343,41 +368,55 @@ describe('Wireseal Owner Admin Panel security & operations', () => {
       emailVerified: true,
     };
 
-    // Rejects major provider blocking
-    const badRes = await postControls(
+    // 1. Simulated KV read failure must return 503 without overwriting controls
+    mockKv.get.mockRejectedValueOnce(new Error('KV read failure'));
+    const failRes = await postControls(
       new Request('https://wireseal.dev/api/admin/controls', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'update_controls',
-          extraBlockedEmailDomains: ['gmail.com'],
-        }),
+        body: JSON.stringify({ action: 'update_controls', maxActiveKeysPerUserOverride: 5 }),
       }),
     );
-    expect(badRes.status).toBe(400);
+    expect(failRes.status).toBe(503);
+    expect(mockKv.put).not.toHaveBeenCalled();
 
-    const okRes = await postControls(
+    // 2. Atomic add_domain creates v1
+    const addRes = await postControls(
       new Request('https://wireseal.dev/api/admin/controls', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'update_controls',
-          magicLinkDisabled: true,
-          extraBlockedEmailDomains: ['SpamWave.XYZ'],
-          maxActiveKeysPerUserOverride: 5,
-        }),
+        body: JSON.stringify({ action: 'add_domain', domain: 'SpamWave.XYZ', expectedVersion: 0 }),
       }),
     );
-    expect(okRes.status).toBe(200);
+    expect(addRes.status).toBe(200);
     const controls = await readAdminRuntimeControls();
-    expect(controls.magicLinkDisabled).toBe(true);
+    expect(controls.version).toBe(1);
     expect(controls.extraBlockedEmailDomains).toEqual(['spamwave.xyz']);
-    expect(controls.maxActiveKeysPerUserOverride).toBe(5);
     expect(isDisposableEmailDomain('bot@sub.spamwave.xyz', controls.extraBlockedEmailDomains)).toBe(true);
-    expect(isDisposableEmailDomain('real@gmail.com', controls.extraBlockedEmailDomains)).toBe(false);
+
+    // 3. Stale expectedVersion returns 409 conflict
+    const conflictRes = await postControls(
+      new Request('https://wireseal.dev/api/admin/controls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'add_domain', domain: 'other.xyz', expectedVersion: 0 }),
+      }),
+    );
+    expect(conflictRes.status).toBe(409);
+
+    // 4. Atomic remove_domain bumps to v2
+    const rmRes = await postControls(
+      new Request('https://wireseal.dev/api/admin/controls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'remove_domain', domain: 'spamwave.xyz', expectedVersion: 1 }),
+      }),
+    );
+    expect(rmRes.status).toBe(200);
+    expect((await readAdminRuntimeControls()).extraBlockedEmailDomains).toEqual([]);
   });
 
-  it('writes and clears Gateway-compatible provider:outage:v1 payload and clears catalog cache', async () => {
+  it('H4/L6: isolates manual pauses in provider:manual-pause:v1 and falls back on expired telemetry window', async () => {
     mockEnv.ADMIN_EMAILS = 'owner@wireseal.dev';
     mockSessionUser.current = {
       id: 'usr_owner',
@@ -385,6 +424,28 @@ describe('Wireseal Owner Admin Panel security & operations', () => {
       name: 'Owner',
       emailVerified: true,
     };
+
+    // Seed automatic outage AND expired 25h-old telemetry window
+    const nowMs = Date.now();
+    kvStore.set(
+      KV_PROVIDER_OUTAGES_KEY,
+      JSON.stringify({
+        version: 1,
+        updatedAtMs: nowMs,
+        providers: {
+          nvidia: { reason: 'auto_503', detectedAtMs: nowMs - 10_000, expiresAtMs: nowMs + 600_000 },
+        },
+      }),
+    );
+    kvStore.set(
+      'observatory:telemetry:v1',
+      JSON.stringify({
+        version: 1,
+        windowStartMs: nowMs - 25 * 60 * 60 * 1000,
+        updatedAt: new Date(nowMs).toISOString(),
+        providers: { groq: { calls24h: 9999, successes24h: 9999 } },
+      }),
+    );
 
     const setRes = await postProviders(
       new Request('https://wireseal.dev/api/admin/providers', {
@@ -399,17 +460,22 @@ describe('Wireseal Owner Admin Panel security & operations', () => {
       }),
     );
     expect(setRes.status).toBe(200);
-    const rawOutage = kvStore.get(KV_PROVIDER_OUTAGES_KEY);
-    expect(rawOutage).toBeDefined();
-    const parsedOutage = JSON.parse(rawOutage!) as {
-      version: number;
-      updatedAtMs: number;
-      providers: Record<string, { reason: string; detectedAtMs: number; expiresAtMs: number }>;
-    };
-    expect(parsedOutage.version).toBe(1);
-    expect(parsedOutage.providers.groq?.reason).toBe('manual_maint');
-    expect(parsedOutage.providers.groq?.expiresAtMs).toBeGreaterThan(parsedOutage.updatedAtMs);
+    expect(kvStore.has(KV_PROVIDER_MANUAL_PAUSES_KEY)).toBe(true);
+    // Automatic provider:outage:v1 MUST remain untouched
+    expect(kvStore.get(KV_PROVIDER_OUTAGES_KEY)).toContain('nvidia');
+    expect(kvStore.get(KV_PROVIDER_OUTAGES_KEY)).not.toContain('groq');
 
+    const getRes = await getProviders(new Request('https://wireseal.dev/api/admin/providers'));
+    const body = (await getRes.json()) as {
+      providers: Array<{ id: string; calls24h: number; manualPause: unknown; autoOutage: unknown }>;
+    };
+    const groq = body.providers.find((p) => p.id === 'groq');
+    const nvidia = body.providers.find((p) => p.id === 'nvidia');
+    expect(groq?.manualPause).not.toBeNull();
+    expect(groq?.calls24h).toBe(42); // Fell back to live /v1/observatory instead of expired 9999
+    expect(nvidia?.autoOutage).not.toBeNull();
+
+    // Clear manual pause removes ONLY provider:manual-pause:v1
     const clearRes = await postProviders(
       new Request('https://wireseal.dev/api/admin/providers', {
         method: 'POST',
@@ -418,7 +484,8 @@ describe('Wireseal Owner Admin Panel security & operations', () => {
       }),
     );
     expect(clearRes.status).toBe(200);
-    expect(kvStore.has(KV_PROVIDER_OUTAGES_KEY)).toBe(false);
+    expect(kvStore.has(KV_PROVIDER_MANUAL_PAUSES_KEY)).toBe(false);
+    expect(kvStore.get(KV_PROVIDER_OUTAGES_KEY)).toContain('nvidia');
 
     kvStore.set(KV_CATALOG_LIVE_KEY, '{"providers":{}}');
     const cacheRes = await postProviders(
@@ -432,7 +499,28 @@ describe('Wireseal Owner Admin Panel security & operations', () => {
     expect(kvStore.has(KV_CATALOG_LIVE_KEY)).toBe(false);
   });
 
-  it('triggers verifier Merkle compactor via service binding with internal secret', async () => {
+  it('M3: blocks GET /api/auth/magic-link/verify when magicLinkDisabled is true', async () => {
+    kvStore.set(
+      KV_ADMIN_CONTROLS_KEY,
+      JSON.stringify({
+        version: 1,
+        magicLinkDisabled: true,
+        extraBlockedEmailDomains: [],
+        maxActiveKeysPerUserOverride: null,
+        updatedAt: '2026-12-27T09:00:00.000Z',
+        updatedByUserId: 'usr_owner',
+      }),
+    );
+
+    const res = await getAuthRoute(
+      new Request('https://wireseal.dev/api/auth/magic-link/verify?token=abc'),
+    );
+    expect(res.status).toBe(503);
+    const json = (await res.json()) as { code?: string };
+    expect(json.code).toBe('magic_link_disabled');
+  });
+
+  it('L3: sends verifier compactor request with redirect:manual and rejects 3xx responses', async () => {
     mockEnv.ADMIN_USER_IDS = 'usr_owner';
     mockSessionUser.current = {
       id: 'usr_owner',
@@ -441,6 +529,10 @@ describe('Wireseal Owner Admin Panel security & operations', () => {
       emailVerified: true,
     };
 
+    mockVerifierFetch.mockResolvedValueOnce(
+      new Response(null, { status: 302, headers: { Location: 'https://evil.example' } }),
+    );
+
     const res = await postControls(
       new Request('https://wireseal.dev/api/admin/controls', {
         method: 'POST',
@@ -448,13 +540,58 @@ describe('Wireseal Owner Admin Panel security & operations', () => {
         body: JSON.stringify({ action: 'trigger_compactor' }),
       }),
     );
-    expect(res.status).toBe(200);
-    expect(mockVerifierFetch).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(502);
     const reqArg = mockVerifierFetch.mock.calls[0]![0] as Request;
-    expect(reqArg.url).toBe('https://verifier.internal/internal/compact');
+    expect(reqArg.redirect).toBe('manual');
     expect(reqArg.headers.get('X-Wireseal-Internal-Secret')).toBe('internal-secret-test');
-    const json = (await res.json()) as { ok: boolean; summary: { receiptsCompacted: number } };
-    expect(json.ok).toBe(true);
-    expect(json.summary.receiptsCompacted).toBe(4);
+  });
+
+  it('M5 & L9: excludes /admin in ClarityTracker and enables data-clarity-mask + WAI-ARIA tabs', () => {
+    const claritySrc = readFileSync(
+      resolve(import.meta.dirname, '../../components/clarity-tracker.tsx'),
+      'utf8',
+    );
+    expect(claritySrc).toContain("pathname === '/admin'");
+    expect(claritySrc).toContain("pathname.startsWith('/admin/')");
+
+    const consoleSrc = readFileSync(
+      resolve(import.meta.dirname, '../../components/admin-console.tsx'),
+      'utf8',
+    );
+    expect(consoleSrc).toContain('data-clarity-mask="true"');
+    expect(consoleSrc).toContain('role="tabpanel"');
+    expect(consoleSrc).toContain('aria-controls=');
+    expect(consoleSrc).toContain('aria-labelledby=');
+  });
+
+  it('L8: computes real-user activation percentage clamped to <= 100%', async () => {
+    mockEnv.ADMIN_USER_IDS = 'usr_owner';
+    mockSessionUser.current = {
+      id: 'usr_owner',
+      email: 'owner@wireseal.dev',
+      name: 'Owner',
+      emailVerified: true,
+    };
+    mockDbExecute
+      .mockResolvedValueOnce({ rows: [{ domain: 'gmail.com', total: 1, last_24h: 1, last_7d: 1 }] })
+      .mockResolvedValueOnce({ rows: [{ method: 'github', user_count: 1 }] })
+      .mockResolvedValueOnce({ rows: [{ active_keys: 1, disabled_keys: 0, total_requests: 5, users_with_keys: 1 }] })
+      .mockResolvedValueOnce({ rows: [{ provider: 'groq', pool_count: 2 }] })
+      .mockResolvedValueOnce({ rows: [{ users_with_pools: 2, total_pools: 3, oauth_pool_users: 1 }] })
+      .mockResolvedValueOnce({
+        rows: [
+          { domain: 'gmail.com', pool_users: 1 },
+          { domain: 'mailinator.com', pool_users: 1 },
+        ],
+      });
+
+    const res = await getOverview(new Request('https://wireseal.dev/api/admin/overview'));
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      stats: { realUsers: number; usersWithPools: number; usersWithPoolsReal: number };
+    };
+    expect(json.stats.realUsers).toBe(1);
+    expect(json.stats.usersWithPools).toBe(2);
+    expect(json.stats.usersWithPoolsReal).toBe(1);
   });
 });

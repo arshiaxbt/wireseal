@@ -126,8 +126,9 @@ export async function requireAdminPageSession(): Promise<AdminActor | null> {
 
 /**
  * Guards `/api/admin/*` routes.
- * - When `mutate: true`, validates same-origin CSRF (and JSON Content-Type for cookies) FIRST.
- * - Always returns stealth `404` with `no-store` and `noindex` headers for non-admins.
+ * - Resolves authoritative admin session FIRST and returns stealth `404` for unauthorized callers
+ *   BEFORE running CSRF/Content-Type checks so route existence is never disclosed.
+ * - When `mutate: true`, validates same-origin CSRF (and JSON Content-Type for cookies) for admins.
  */
 export async function requireAdminApiRequest(
   request: Request,
@@ -136,20 +137,19 @@ export async function requireAdminApiRequest(
   { readonly ok: true; readonly admin: AdminActor } | { readonly ok: false; readonly response: NextResponse }
 > {
   const requestUrl = new URL(request.url);
-
-  if (options?.mutate) {
-    const csrfError = await checkCookieMutationCsrf(request, request.headers, requestUrl);
-    if (csrfError) {
-      return { ok: false, response: withAdminHeaders(csrfError) };
-    }
-  }
-
   const admin = await resolveAdminSession(request.headers, requestUrl);
   if (!admin) {
     return {
       ok: false,
       response: adminJson({ error: 'Not found' }, 404),
     };
+  }
+
+  if (options?.mutate) {
+    const csrfError = await checkCookieMutationCsrf(request, request.headers, requestUrl);
+    if (csrfError) {
+      return { ok: false, response: withAdminHeaders(csrfError) };
+    }
   }
 
   return { ok: true, admin };

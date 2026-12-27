@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse } from 'next/server';
 import { toNextJsHandler } from 'better-auth/next-js';
+import { bytesToBase64Url } from '@wireseal/shared';
+import { createNeonHttpDb } from '@wireseal/db';
+import { sql } from 'drizzle-orm';
 import { getAuth } from '@/lib/auth';
-import { readAdminRuntimeControls } from '@/lib/admin-controls';
+import { readAdminRuntimeControlsWithStatus } from '@/lib/admin-controls';
 import { checkMagicLinkEmailGuard, isDisposableEmailDomain } from '@/lib/email-guard';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
 import { verifyTurnstileToken } from '@/lib/turnstile';
@@ -63,6 +66,67 @@ async function handleAuthRequest(request: Request): Promise<Response> {
       }
     }
 
+    // Enforce Magic Link kill-switch and dynamic blocked domains BEFORE token consumption on verify.
+    if (url.pathname.includes('magic-link/verify')) {
+      const controlsResult = await readAdminRuntimeControlsWithStatus();
+      if (controlsResult.status === 'error' || controlsResult.status === 'invalid') {
+        const msg =
+          'Email sign-in verification is temporarily unavailable. Please sign in with GitHub, Google, or X.';
+        return withPrivateCacheHeaders(
+          NextResponse.json({ code: 'magic_link_controls_unavailable', error: msg, message: msg }, { status: 503 }),
+        );
+      }
+      if (controlsResult.controls.magicLinkDisabled) {
+        const msg =
+          'Email sign-in is temporarily paused. Please sign in instantly with GitHub, Google, or X.';
+        return withPrivateCacheHeaders(
+          NextResponse.json({ code: 'magic_link_disabled', error: msg, message: msg }, { status: 503 }),
+        );
+      }
+      const tokenParam = url.searchParams.get('token')?.trim();
+      if (tokenParam && controlsResult.controls.extraBlockedEmailDomains.length > 0) {
+        const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
+        if (databaseUrl) {
+          const digest = await globalThis.crypto.subtle.digest(
+            'SHA-256',
+            new TextEncoder().encode(tokenParam),
+          );
+          const identifier = `magic-link:${bytesToBase64Url(new Uint8Array(digest))}`;
+          const db = createNeonHttpDb(databaseUrl);
+          const lookup = await db.execute(sql`
+            SELECT value FROM public.verification WHERE identifier = ${identifier} LIMIT 1
+          `);
+          const row = (
+            Array.isArray(lookup)
+              ? lookup[0]
+              : (lookup as { rows?: Array<Record<string, unknown>> }).rows?.[0]
+          ) as { value?: unknown } | undefined;
+          if (typeof row?.value === 'string') {
+            let pendingEmail: string | null = null;
+            try {
+              const parsedRecord = JSON.parse(row.value) as { email?: unknown };
+              if (typeof parsedRecord?.email === 'string') pendingEmail = parsedRecord.email;
+            } catch {
+              pendingEmail = null;
+            }
+            if (
+              pendingEmail &&
+              isDisposableEmailDomain(pendingEmail, controlsResult.controls.extraBlockedEmailDomains)
+            ) {
+              const msg =
+                'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub, Google, or X.';
+              return withPrivateCacheHeaders(
+                NextResponse.json(
+                  { code: 'disposable_email_blocked', error: msg, message: msg },
+                  { status: 403 },
+                ),
+              );
+            }
+          }
+        }
+      }
+    }
+
     // Enforce disposable email blocking, Cloudflare Turnstile, and burst rate limits on Magic Link POST requests
     if (request.method === 'POST' && url.pathname.includes('magic-link')) {
       let token = request.headers.get('x-turnstile-token')?.trim() || undefined;
@@ -82,7 +146,18 @@ async function handleAuthRequest(request: Request): Promise<Response> {
         // Ignore non-JSON bodies
       }
 
-      const controls = await readAdminRuntimeControls();
+      const controlsResult = await readAdminRuntimeControlsWithStatus();
+      if (controlsResult.status === 'error' || controlsResult.status === 'invalid') {
+        const msg =
+          'Email sign-in is temporarily unavailable. Please sign in instantly with GitHub, Google, or X.';
+        return withPrivateCacheHeaders(
+          NextResponse.json(
+            { code: 'magic_link_controls_unavailable', error: msg, message: msg },
+            { status: 503 },
+          ),
+        );
+      }
+      const controls = controlsResult.controls;
       if (controls.magicLinkDisabled) {
         const msg =
           'Email sign-in is temporarily paused. Please sign in instantly with GitHub, Google, or X.';

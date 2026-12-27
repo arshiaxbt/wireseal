@@ -2,9 +2,11 @@
 import { z } from 'zod';
 import { adminJson, requireAdminApiRequest } from '@/lib/admin-auth';
 import {
+  ADMIN_MAX_BLOCKED_DOMAINS,
   appendAdminAuditLog,
   normalizeAndValidateBlockedDomains,
-  readAdminRuntimeControls,
+  normalizeDomainHostname,
+  readAdminRuntimeControlsWithStatus,
   writeAdminRuntimeControls,
 } from '@/lib/admin-controls';
 import { getCloudflareEnv, readRuntimeEnvVar } from '@/lib/runtime-env';
@@ -21,9 +23,20 @@ const INDEXNOW_ENDPOINT = 'https://api.indexnow.org/indexnow';
 const ControlsActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('update_controls'),
+    expectedVersion: z.number().int().nonnegative().optional(),
     magicLinkDisabled: z.boolean().optional(),
-    extraBlockedEmailDomains: z.array(z.string()).max(200).optional(),
+    extraBlockedEmailDomains: z.array(z.string()).max(ADMIN_MAX_BLOCKED_DOMAINS).optional(),
     maxActiveKeysPerUserOverride: z.number().int().min(1).max(100).nullable().optional(),
+  }),
+  z.object({
+    action: z.literal('add_domain'),
+    domain: z.string().trim().min(1).max(253),
+    expectedVersion: z.number().int().nonnegative().optional(),
+  }),
+  z.object({
+    action: z.literal('remove_domain'),
+    domain: z.string().trim().min(1).max(253),
+    expectedVersion: z.number().int().nonnegative().optional(),
   }),
   z.object({
     action: z.literal('ping_indexnow'),
@@ -52,40 +65,110 @@ export async function POST(request: Request) {
 
   const data = parsed.data;
 
-  if (data.action === 'update_controls') {
-    const current = await readAdminRuntimeControls();
+  if (
+    data.action === 'update_controls' ||
+    data.action === 'add_domain' ||
+    data.action === 'remove_domain'
+  ) {
+    // Always bypass cache and fail closed on KV read errors or corruption (never erase controls).
+    const readResult = await readAdminRuntimeControlsWithStatus({ bypassCache: true });
+    if (
+      readResult.status === 'error' ||
+      readResult.status === 'invalid' ||
+      readResult.status === 'unconfigured'
+    ) {
+      return adminJson(
+        {
+          error:
+            readResult.status === 'unconfigured'
+              ? 'GATEWAY_KV binding unavailable; controls cannot be modified.'
+              : 'Unable to safely read current controls from KV; mutation aborted to prevent overwriting settings.',
+        },
+        503,
+      );
+    }
+
+    const current = readResult.controls;
+    if (data.expectedVersion !== undefined && data.expectedVersion !== current.version) {
+      return adminJson(
+        {
+          error: 'Controls were updated concurrently. Refresh and retry your change.',
+          code: 'controls_version_conflict',
+          currentVersion: current.version,
+        },
+        409,
+      );
+    }
+
     let nextDomains = current.extraBlockedEmailDomains;
-    if (data.extraBlockedEmailDomains !== undefined) {
-      const checked = normalizeAndValidateBlockedDomains(data.extraBlockedEmailDomains);
+    let nextMagicLinkDisabled = current.magicLinkDisabled;
+    let nextMaxKeys = current.maxActiveKeysPerUserOverride;
+    let auditAction = 'controls.update';
+    let auditTargetId = 'admin:controls:v1';
+
+    if (data.action === 'update_controls') {
+      if (data.extraBlockedEmailDomains !== undefined) {
+        const checked = normalizeAndValidateBlockedDomains(data.extraBlockedEmailDomains);
+        if (!checked.ok) {
+          return adminJson({ error: checked.error }, 400);
+        }
+        nextDomains = checked.domains;
+      }
+      if (data.magicLinkDisabled !== undefined) {
+        nextMagicLinkDisabled = data.magicLinkDisabled;
+      }
+      if (data.maxActiveKeysPerUserOverride !== undefined) {
+        nextMaxKeys = data.maxActiveKeysPerUserOverride;
+      }
+    } else if (data.action === 'add_domain') {
+      const checked = normalizeDomainHostname(data.domain);
       if (!checked.ok) {
         return adminJson({ error: checked.error }, 400);
       }
-      nextDomains = checked.domains;
+      const existingSet = new Set(current.extraBlockedEmailDomains);
+      if (!existingSet.has(checked.domain)) {
+        if (existingSet.size >= ADMIN_MAX_BLOCKED_DOMAINS) {
+          return adminJson(
+            { error: `At most ${ADMIN_MAX_BLOCKED_DOMAINS} dynamic blocked domains are supported.` },
+            400,
+          );
+        }
+        nextDomains = [...current.extraBlockedEmailDomains, checked.domain];
+      }
+      auditAction = 'controls.add_domain';
+      auditTargetId = checked.domain;
+    } else {
+      const normalized = data.domain.trim().toLowerCase().replace(/\.+$/, '');
+      nextDomains = current.extraBlockedEmailDomains.filter((d) => d !== normalized);
+      auditAction = 'controls.remove_domain';
+      auditTargetId = normalized;
     }
 
     const updated = {
-      magicLinkDisabled: data.magicLinkDisabled ?? current.magicLinkDisabled,
+      version: current.version + 1,
+      magicLinkDisabled: nextMagicLinkDisabled,
       extraBlockedEmailDomains: nextDomains,
-      maxActiveKeysPerUserOverride:
-        data.maxActiveKeysPerUserOverride !== undefined
-          ? data.maxActiveKeysPerUserOverride
-          : current.maxActiveKeysPerUserOverride,
+      maxActiveKeysPerUserOverride: nextMaxKeys,
       updatedAt: new Date().toISOString(),
-      updatedBy: admin.email || admin.userId,
+      updatedByUserId: admin.userId,
     };
 
     try {
       const persisted = await writeAdminRuntimeControls(updated);
-      await appendAdminAuditLog({
+      const auditRecorded = await appendAdminAuditLog({
         actorUserId: admin.userId,
-        actorEmail: admin.email,
-        action: 'controls.update',
-        target: 'admin:controls:v1',
-        detail: `magicLinkDisabled=${persisted.magicLinkDisabled}, blockedDomains=${persisted.extraBlockedEmailDomains.length}, maxKeysOverride=${persisted.maxActiveKeysPerUserOverride ?? 'default'}`,
+        action: auditAction,
+        targetType: 'controls',
+        targetId: auditTargetId,
+        count: persisted.extraBlockedEmailDomains.length,
       });
-      return adminJson({ ok: true, controls: persisted });
+      return adminJson({
+        ok: true,
+        controls: persisted,
+        ...(auditRecorded ? {} : { auditWarning: true }),
+      });
     } catch {
-      return adminJson({ error: 'GATEWAY_KV binding unavailable; controls not saved.' }, 503);
+      return adminJson({ error: 'GATEWAY_KV write failed; controls not saved.' }, 503);
     }
   }
 
@@ -133,16 +216,21 @@ export async function POST(request: Request) {
       });
 
       const ok = indexNowRes.status === 200 || indexNowRes.status === 202;
-      await appendAdminAuditLog({
+      const auditRecorded = await appendAdminAuditLog({
         actorUserId: admin.userId,
-        actorEmail: admin.email,
         action: 'ops.ping_indexnow',
-        target: INDEXNOW_HOST,
-        detail: `HTTP ${indexNowRes.status} (${urls.length} URLs)`,
+        targetType: 'ops',
+        targetId: INDEXNOW_HOST,
+        count: urls.length,
       });
 
       return adminJson(
-        { ok, status: indexNowRes.status, urlCount: urls.length },
+        {
+          ok,
+          status: indexNowRes.status,
+          urlCount: urls.length,
+          ...(auditRecorded ? {} : { auditWarning: true }),
+        },
         ok ? 200 : 502,
       );
     } catch {
@@ -172,9 +260,17 @@ export async function POST(request: Request) {
           'Content-Type': 'application/json',
         },
         body: '{}',
+        redirect: 'manual',
         signal: AbortSignal.timeout(15_000),
       }),
     );
+
+    if (res.status >= 300 && res.status < 400) {
+      return adminJson(
+        { ok: false, error: `Verifier returned unexpected redirect (HTTP ${res.status}).` },
+        502,
+      );
+    }
 
     const payload = (await res.json().catch(() => null)) as {
       readonly ok?: boolean;
@@ -184,18 +280,23 @@ export async function POST(request: Request) {
 
     const ok = res.ok && payload?.ok === true;
     const summary = payload?.summary ?? null;
-    await appendAdminAuditLog({
+    const compactedCount = Number(summary?.receiptsCompacted ?? summary?.compactedCount ?? 0);
+    const auditRecorded = await appendAdminAuditLog({
       actorUserId: admin.userId,
-      actorEmail: admin.email,
       action: 'ops.trigger_compactor',
-      target: 'wireseal-verifier',
-      detail: ok
-        ? `Compacted=${String(summary?.receiptsCompacted ?? summary?.compactedCount ?? 0)}, treeSize=${String(summary?.treeSize ?? 'n/a')}`
-        : `HTTP ${res.status}`,
+      targetType: 'ops',
+      targetId: 'wireseal-verifier',
+      ...(Number.isInteger(compactedCount) && compactedCount >= 0 ? { count: compactedCount } : {}),
     });
 
     return adminJson(
-      { ok, status: res.status, summary, ...(payload?.error ? { error: payload.error } : {}) },
+      {
+        ok,
+        status: res.status,
+        summary,
+        ...(payload?.error ? { error: payload.error } : {}),
+        ...(auditRecorded ? {} : { auditWarning: true }),
+      },
       ok ? 200 : 502,
     );
   } catch {

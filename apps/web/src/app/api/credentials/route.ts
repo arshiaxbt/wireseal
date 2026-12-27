@@ -176,7 +176,10 @@ async function handleGet(request: Request) {
     }
   }
 
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor) {
     if (optional) {
       return NextResponse.json(

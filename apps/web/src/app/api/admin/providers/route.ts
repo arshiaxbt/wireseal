@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
-import { PROVIDER_LIST, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
+import { ALL_MODELS, PROVIDER_LIST, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { adminJson, requireAdminApiRequest } from '@/lib/admin-auth';
-import { appendAdminAuditLog } from '@/lib/admin-controls';
+import { appendAdminAuditLog, KV_PROVIDER_MANUAL_PAUSES_KEY } from '@/lib/admin-controls';
 import { getCloudflareEnv, getGatewayServiceBinding } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl } from '@/lib/utils';
 import {
@@ -15,9 +16,10 @@ import {
 export const dynamic = 'force-dynamic';
 
 const KV_OBSERVATORY_TELEMETRY_KEY = 'observatory:telemetry:v1';
+const TELEMETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const VALID_PROVIDER_SET = new Set<string>(UPSTREAM_PROVIDER_IDS);
 
-interface OutageEntry {
+export interface StrictOutageEntry {
   reason: string;
   detectedAtMs: number;
   expiresAtMs: number;
@@ -26,7 +28,7 @@ interface OutageEntry {
 interface ProviderOutagesKvRecord {
   version: 1;
   updatedAtMs: number;
-  providers: Record<string, OutageEntry>;
+  providers: Record<string, StrictOutageEntry>;
 }
 
 const ProviderActionSchema = z.object({
@@ -36,12 +38,24 @@ const ProviderActionSchema = z.object({
   reason: z.string().trim().max(200).optional(),
 });
 
-function parseActiveOutagesRecord(rawJson: string | null, nowMs = Date.now()): Record<string, OutageEntry> {
-  const active: Record<string, OutageEntry> = {};
-  if (!rawJson) return active;
+/**
+ * Strict outage record parser matching Gateway `catalog-sync.ts`:
+ * requires non-empty `reason`, finite `detectedAtMs`, and finite `expiresAtMs > nowMs`.
+ * Returns `ok: false` if KV JSON is malformed so read-modify-write never wipes retained pauses.
+ */
+function parseStrictOutagesRecord(
+  rawJson: string | null,
+  nowMs = Date.now(),
+): { readonly ok: boolean; readonly entries: Record<string, StrictOutageEntry> } {
+  if (rawJson === null) {
+    return { ok: true, entries: {} };
+  }
+  const active: Record<string, StrictOutageEntry> = {};
   try {
     const parsed: unknown = JSON.parse(rawJson);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return active;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, entries: {} };
+    }
     const root = parsed as Record<string, unknown>;
     const source =
       root.providers && typeof root.providers === 'object' && !Array.isArray(root.providers)
@@ -50,28 +64,26 @@ function parseActiveOutagesRecord(rawJson: string | null, nowMs = Date.now()): R
     for (const [provider, val] of Object.entries(source)) {
       if (!VALID_PROVIDER_SET.has(provider)) continue;
       if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
-      const entry = val as Partial<OutageEntry>;
+      const entry = val as Partial<StrictOutageEntry>;
       if (
+        typeof entry.reason === 'string' &&
+        entry.reason.trim().length > 0 &&
+        typeof entry.detectedAtMs === 'number' &&
+        Number.isFinite(entry.detectedAtMs) &&
         typeof entry.expiresAtMs === 'number' &&
         Number.isFinite(entry.expiresAtMs) &&
         entry.expiresAtMs > nowMs
       ) {
         active[provider] = {
-          reason:
-            typeof entry.reason === 'string' && entry.reason.trim().length > 0
-              ? entry.reason.trim()
-              : 'maintenance',
-          detectedAtMs:
-            typeof entry.detectedAtMs === 'number' && Number.isFinite(entry.detectedAtMs)
-              ? entry.detectedAtMs
-              : nowMs,
+          reason: entry.reason.trim(),
+          detectedAtMs: entry.detectedAtMs,
           expiresAtMs: entry.expiresAtMs,
         };
       }
     }
-    return active;
+    return { ok: true, entries: active };
   } catch {
-    return active;
+    return { ok: false, entries: {} };
   }
 }
 
@@ -91,44 +103,63 @@ interface TelemetryMetrics {
   p50TtftMs: number | null;
 }
 
-function parseTelemetryFromKv(rawJson: string | null): {
+/**
+ * Validates `version === 1` and current `windowStartMs` (< 24h old) so expired
+ * observatory snapshots fall back cleanly to live Gateway `/v1/observatory`.
+ */
+function parseTelemetryFromKv(
+  rawJson: string | null,
+  nowMs = Date.now(),
+): {
+  valid: boolean;
   metrics: Map<string, TelemetryMetrics>;
   updatedAt: string | null;
 } {
   const metrics = new Map<string, TelemetryMetrics>();
-  if (!rawJson) return { metrics, updatedAt: null };
+  if (!rawJson) return { valid: false, metrics, updatedAt: null };
   try {
     const parsed = JSON.parse(rawJson) as {
+      version?: unknown;
+      windowStartMs?: unknown;
       updatedAt?: unknown;
       providers?: Record<string, Record<string, unknown>>;
     };
+    if (
+      parsed.version !== 1 ||
+      typeof parsed.windowStartMs !== 'number' ||
+      !Number.isFinite(parsed.windowStartMs) ||
+      nowMs - parsed.windowStartMs >= TELEMETRY_WINDOW_MS ||
+      parsed.windowStartMs > nowMs + 60_000
+    ) {
+      return { valid: false, metrics, updatedAt: null };
+    }
     const updatedAt = typeof parsed.updatedAt === 'string' ? parsed.updatedAt : null;
-    if (!parsed.providers || typeof parsed.providers !== 'object') {
-      return { metrics, updatedAt };
+    if (!parsed.providers || typeof parsed.providers !== 'object' || Array.isArray(parsed.providers)) {
+      return { valid: false, metrics, updatedAt };
     }
     for (const [provider, row] of Object.entries(parsed.providers)) {
       if (!row || typeof row !== 'object') continue;
       const calls = Number(row.calls24h ?? 0);
       const successes = Number(row.successes24h ?? 0);
       const rateLimited = Number(row.rateLimit429Count24h ?? 0);
-      const ttftSamples = Array.isArray(row.ttftSamplesMs)
-        ? (row.ttftSamplesMs as number[])
-        : [];
+      const ttftSamples = Array.isArray(row.ttftSamplesMs) ? (row.ttftSamplesMs as number[]) : [];
       metrics.set(provider, {
         calls24h: Number.isFinite(calls) ? calls : 0,
-        successRatePct:
-          calls > 0 ? Math.round((successes / calls) * 1000) / 10 : null,
-        rateLimit429Pct:
-          calls > 0 ? Math.round((rateLimited / calls) * 1000) / 10 : null,
+        successRatePct: calls > 0 ? Math.round((successes / calls) * 1000) / 10 : null,
+        rateLimit429Pct: calls > 0 ? Math.round((rateLimited / calls) * 1000) / 10 : null,
         p50TtftMs: computeMedian(ttftSamples),
       });
     }
-    return { metrics, updatedAt };
+    return { valid: true, metrics, updatedAt };
   } catch {
-    return { metrics, updatedAt: null };
+    return { valid: false, metrics, updatedAt: null };
   }
 }
 
+/**
+ * Counts pruned routes strictly against current catalog routes using exact
+ * `${route.provider}:${route.upstreamModelId}` keys (ignoring stale/unknown keys).
+ */
 function countPrunedRoutesByProvider(rawHealthJson: string | null): {
   counts: Map<string, number>;
   updatedAt: string | null;
@@ -137,19 +168,15 @@ function countPrunedRoutesByProvider(rawHealthJson: string | null): {
   const snapshot = parseModelsHealthSnapshot(rawHealthJson);
   if (!snapshot) return { counts, updatedAt: null };
 
-  for (const modelEntry of Object.values(snapshot.models)) {
-    for (const [routeKey, routeEntry] of Object.entries(modelEntry.routes)) {
-      if (routeEntry.state !== 'pruned') continue;
-      const separatorIdx = routeKey.indexOf(':');
-      const providerCandidate =
-        separatorIdx > 0 ? routeKey.slice(0, separatorIdx) : routeKey;
-      const matched = VALID_PROVIDER_SET.has(providerCandidate)
-        ? providerCandidate
-        : Array.from(VALID_PROVIDER_SET).find((id) =>
-            routeKey.includes(`${id}:`) || routeKey.endsWith(`@${id}`) || routeKey === id,
-          );
-      if (matched) {
-        counts.set(matched, (counts.get(matched) ?? 0) + 1);
+  const allCatalogModels = [...ALL_MODELS, ...MEDIA_MODELS];
+  for (const model of allCatalogModels) {
+    const modelHealth = snapshot.models[model.id];
+    if (!modelHealth) continue;
+    for (const route of model.routes) {
+      const exactKey = `${route.provider}:${route.upstreamModelId}`;
+      const routeEntry = modelHealth.routes[exactKey];
+      if (routeEntry?.state === 'pruned') {
+        counts.set(route.provider, (counts.get(route.provider) ?? 0) + 1);
       }
     }
   }
@@ -198,25 +225,28 @@ export async function GET(request: Request) {
   const kv = cfEnv?.GATEWAY_KV;
   const nowMs = Date.now();
 
-  const [rawOutages, rawTelemetry, rawHealth] = kv
+  const [rawManual, rawAuto, rawTelemetry, rawHealth] = kv
     ? await Promise.all([
+        kv.get(KV_PROVIDER_MANUAL_PAUSES_KEY, 'text').catch(() => null),
         kv.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null),
         kv.get(KV_OBSERVATORY_TELEMETRY_KEY, 'text').catch(() => null),
         kv.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null),
       ])
-    : [null, null, null];
+    : [null, null, null, null];
 
-  const activeOutages = parseActiveOutagesRecord(rawOutages, nowMs);
-  const kvTelemetry = parseTelemetryFromKv(rawTelemetry);
+  const manualPauses = parseStrictOutagesRecord(rawManual, nowMs).entries;
+  const autoOutages = parseStrictOutagesRecord(rawAuto, nowMs).entries;
+  const kvTelemetry = parseTelemetryFromKv(rawTelemetry, nowMs);
   const telemetryMap =
-    kvTelemetry.metrics.size > 0
+    kvTelemetry.valid && kvTelemetry.metrics.size > 0
       ? kvTelemetry.metrics
       : await fetchFallbackObservatoryMetrics();
   const prunedInfo = countPrunedRoutesByProvider(rawHealth);
 
   const providers = PROVIDER_LIST.map((provider) => {
     const telemetry = telemetryMap.get(provider.id);
-    const outage = activeOutages[provider.id] ?? null;
+    const manualPause = manualPauses[provider.id] ?? null;
+    const autoOutage = autoOutages[provider.id] ?? null;
     return {
       id: provider.id,
       name: provider.name,
@@ -228,15 +258,19 @@ export async function GET(request: Request) {
       rateLimit429Pct: telemetry?.rateLimit429Pct ?? null,
       p50TtftMs: telemetry?.p50TtftMs ?? null,
       prunedRoutes: prunedInfo.counts.get(provider.id) ?? 0,
-      outage,
+      manualPause,
+      autoOutage,
+      outage: manualPause ?? autoOutage,
     };
   });
 
   return adminJson({
     providers,
-    activeOutages,
+    manualPauses,
+    autoOutages,
+    activeOutages: { ...autoOutages, ...manualPauses },
     healthUpdatedAt: prunedInfo.updatedAt,
-    telemetryUpdatedAt: kvTelemetry.updatedAt,
+    telemetryUpdatedAt: kvTelemetry.valid ? kvTelemetry.updatedAt : null,
   });
 }
 
@@ -272,14 +306,18 @@ export async function POST(request: Request) {
     } else {
       await kv.put(KV_CATALOG_LIVE_KEY, '', { expirationTtl: 60 });
     }
-    await appendAdminAuditLog({
+    const auditRecorded = await appendAdminAuditLog({
       actorUserId: admin.userId,
-      actorEmail: admin.email,
-      action: 'provider.clear_catalog_cache',
-      target: KV_CATALOG_LIVE_KEY,
-      detail: 'Cleared live catalog cache key',
+      action: 'cache.delete_catalog_snapshot',
+      targetType: 'cache',
+      targetId: KV_CATALOG_LIVE_KEY,
     });
-    return adminJson({ ok: true, action, clearedKey: KV_CATALOG_LIVE_KEY });
+    return adminJson({
+      ok: true,
+      action,
+      clearedKey: KV_CATALOG_LIVE_KEY,
+      ...(auditRecorded ? {} : { auditWarning: true }),
+    });
   }
 
   if (!provider || !VALID_PROVIDER_SET.has(provider)) {
@@ -287,8 +325,26 @@ export async function POST(request: Request) {
   }
 
   try {
-    const rawOutages = await kv.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null);
-    const merged = parseActiveOutagesRecord(rawOutages, nowMs);
+    // Strictly isolate manual pauses in `provider:manual-pause:v1` (NEVER touch `provider:outage:v1`).
+    // Abort with 503 on KV read failure so retained manual pauses are never wiped.
+    let rawManual: string | null;
+    try {
+      rawManual = await kv.get(KV_PROVIDER_MANUAL_PAUSES_KEY, 'text');
+    } catch {
+      return adminJson(
+        { error: 'Failed to read existing manual pauses from KV; mutation aborted.' },
+        503,
+      );
+    }
+
+    const parsedManual = parseStrictOutagesRecord(rawManual, nowMs);
+    if (!parsedManual.ok) {
+      return adminJson(
+        { error: 'Existing provider:manual-pause:v1 payload is invalid; mutation aborted.' },
+        503,
+      );
+    }
+    const merged = { ...parsedManual.entries };
 
     if (action === 'set_outage') {
       const minutes = durationMinutes ?? 60;
@@ -309,31 +365,33 @@ export async function POST(request: Request) {
         updatedAtMs: nowMs,
         providers: merged,
       };
-      await kv.put(KV_PROVIDER_OUTAGES_KEY, JSON.stringify(payload), {
+      await kv.put(KV_PROVIDER_MANUAL_PAUSES_KEY, JSON.stringify(payload), {
         expirationTtl: ttlSeconds,
       });
 
-      await appendAdminAuditLog({
+      const auditRecorded = await appendAdminAuditLog({
         actorUserId: admin.userId,
-        actorEmail: admin.email,
-        action: 'provider.set_outage',
-        target: provider,
-        detail: `Paused for ${minutes}m (${entryReason})`,
+        action: 'provider.manual_pause',
+        targetType: 'provider',
+        targetId: provider,
+        count: minutes,
       });
 
       return adminJson({
         ok: true,
         action,
         provider,
+        manualPause: merged[provider],
         outage: merged[provider],
+        ...(auditRecorded ? {} : { auditWarning: true }),
       });
     }
 
-    // clear_outage
+    // clear_outage (removes ONLY from `provider:manual-pause:v1`)
     delete merged[provider];
     const remainingKeys = Object.keys(merged);
     if (remainingKeys.length === 0 && typeof kv.delete === 'function') {
-      await kv.delete(KV_PROVIDER_OUTAGES_KEY);
+      await kv.delete(KV_PROVIDER_MANUAL_PAUSES_KEY);
     } else {
       const maxExpiresAtMs = remainingKeys.reduce(
         (max, id) => Math.max(max, merged[id]!.expiresAtMs),
@@ -345,21 +403,25 @@ export async function POST(request: Request) {
         updatedAtMs: nowMs,
         providers: merged,
       };
-      await kv.put(KV_PROVIDER_OUTAGES_KEY, JSON.stringify(payload), {
+      await kv.put(KV_PROVIDER_MANUAL_PAUSES_KEY, JSON.stringify(payload), {
         expirationTtl: ttlSeconds,
       });
     }
 
-    await appendAdminAuditLog({
+    const auditRecorded = await appendAdminAuditLog({
       actorUserId: admin.userId,
-      actorEmail: admin.email,
-      action: 'provider.clear_outage',
-      target: provider,
-      detail: 'Restored provider from manual/active outage list',
+      action: 'provider.manual_restore',
+      targetType: 'provider',
+      targetId: provider,
     });
 
-    return adminJson({ ok: true, action, provider });
+    return adminJson({
+      ok: true,
+      action,
+      provider,
+      ...(auditRecorded ? {} : { auditWarning: true }),
+    });
   } catch {
-    return adminJson({ error: 'Unable to update provider outage state.' }, 500);
+    return adminJson({ error: 'Unable to update manual provider pause state.' }, 500);
   }
 }

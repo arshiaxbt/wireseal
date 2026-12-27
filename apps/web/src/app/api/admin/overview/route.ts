@@ -3,16 +3,27 @@ import { sql } from 'drizzle-orm';
 import { createNeonHttpDb } from '@wireseal/db';
 import { PROVIDER_LIST } from '@wireseal/shared/models';
 import { adminJson, requireAdminApiRequest } from '@/lib/admin-auth';
-import { readAdminAuditLog, readAdminRuntimeControls } from '@/lib/admin-controls';
-import { extractEmailDomain, isDisposableEmailDomain, MAJOR_EMAIL_PROVIDERS } from '@/lib/email-guard';
+import {
+  KV_PROVIDER_MANUAL_PAUSES_KEY,
+  readAdminAuditLogWithStatus,
+  readAdminRuntimeControlsWithStatus,
+} from '@/lib/admin-controls';
+import {
+  extractEmailDomain,
+  isDisposableEmailDomain,
+  MAJOR_EMAIL_PROVIDERS,
+} from '@/lib/email-guard';
 import { getCloudflareEnv, getGatewayServiceBinding, readRuntimeEnvVar } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl } from '@/lib/utils';
 import { KV_PROVIDER_OUTAGES_KEY } from '@/lib/wireseal-data';
 
 export const dynamic = 'force-dynamic';
 
+const VALID_PROVIDER_IDS = new Set<string>(PROVIDER_LIST.map((p) => p.id));
+
 interface OutageDetail {
   readonly provider: string;
+  readonly source: 'manual' | 'auto';
   readonly reason: string;
   readonly detectedAtMs: number;
   readonly expiresAtMs: number;
@@ -31,34 +42,39 @@ function extractRows<T extends Record<string, unknown>>(result: unknown): T[] {
   return [];
 }
 
-function parseOutageDetails(rawJson: string | null, nowMs = Date.now()): OutageDetail[] {
+function parseStrictOutageList(
+  rawJson: string | null,
+  source: 'manual' | 'auto',
+  nowMs = Date.now(),
+): OutageDetail[] {
   if (!rawJson) return [];
   try {
     const parsed: unknown = JSON.parse(rawJson);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
     const root = parsed as Record<string, unknown>;
-    const source =
+    const map =
       root.providers && typeof root.providers === 'object' && !Array.isArray(root.providers)
         ? (root.providers as Record<string, unknown>)
         : root;
-    const validIds = new Set(PROVIDER_LIST.map((p) => p.id));
     const list: OutageDetail[] = [];
-    for (const [provider, val] of Object.entries(source)) {
-      if (!validIds.has(provider as (typeof PROVIDER_LIST)[number]['id'])) continue;
+    for (const [provider, val] of Object.entries(map)) {
+      if (!VALID_PROVIDER_IDS.has(provider)) continue;
       if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
       const entry = val as Partial<OutageDetail>;
       if (
+        typeof entry.reason === 'string' &&
+        entry.reason.trim().length > 0 &&
+        typeof entry.detectedAtMs === 'number' &&
+        Number.isFinite(entry.detectedAtMs) &&
         typeof entry.expiresAtMs === 'number' &&
         Number.isFinite(entry.expiresAtMs) &&
         entry.expiresAtMs > nowMs
       ) {
         list.push({
           provider,
-          reason: typeof entry.reason === 'string' && entry.reason.trim() ? entry.reason.trim() : 'outage',
-          detectedAtMs:
-            typeof entry.detectedAtMs === 'number' && Number.isFinite(entry.detectedAtMs)
-              ? entry.detectedAtMs
-              : nowMs,
+          source,
+          reason: entry.reason.trim(),
+          detectedAtMs: entry.detectedAtMs,
           expiresAtMs: entry.expiresAtMs,
         });
       }
@@ -69,7 +85,9 @@ function parseOutageDetails(rawJson: string | null, nowMs = Date.now()): OutageD
   }
 }
 
-async function fetchGatewayJson(path: string): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | null }> {
+async function fetchGatewayJson(
+  path: string,
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | null }> {
   const apiBase = getPublicApiBaseUrl().replace(/\/+$/, '');
   const gatewayService = await getGatewayServiceBinding();
   const req = new Request(`${apiBase}${path}`, {
@@ -95,20 +113,32 @@ export async function GET(request: Request) {
   const authResult = await requireAdminApiRequest(request);
   if (!authResult.ok) return authResult.response;
 
-  const [databaseUrl, controls, recentAudit, cfEnv, healthRes, obsRes, checkpointRes] =
+  const [databaseUrl, controlsResult, auditResult, cfEnv, healthRes, obsRes, checkpointRes] =
     await Promise.all([
       readRuntimeEnvVar('DATABASE_URL'),
-      readAdminRuntimeControls(),
-      readAdminAuditLog(),
+      readAdminRuntimeControlsWithStatus({ bypassCache: true }),
+      readAdminAuditLogWithStatus(),
       getCloudflareEnv(),
       fetchGatewayJson('/health'),
       fetchGatewayJson('/v1/observatory'),
       fetchGatewayJson('/v1/transparency/checkpoint'),
     ]);
 
+  const controls = controlsResult.controls;
   const kv = cfEnv?.GATEWAY_KV;
-  const rawOutages = kv ? await kv.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null) : null;
-  const activeOutages = parseOutageDetails(rawOutages);
+  const nowMs = Date.now();
+  const [rawManual, rawAuto] = kv
+    ? await Promise.all([
+        kv.get(KV_PROVIDER_MANUAL_PAUSES_KEY, 'text').catch(() => null),
+        kv.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null),
+      ])
+    : [null, null];
+
+  const activeManualPauses = parseStrictOutageList(rawManual, 'manual', nowMs);
+  const activeAutoOutages = parseStrictOutageList(rawAuto, 'auto', nowMs);
+  const activeOutages = [...activeManualPauses, ...activeAutoOutages].sort(
+    (a, b) => b.expiresAtMs - a.expiresAtMs,
+  );
 
   let stats = {
     totalUsers: 0,
@@ -123,6 +153,7 @@ export async function GET(request: Request) {
     totalKeyRequests: 0,
     usersWithKeys: 0,
     usersWithPools: 0,
+    usersWithPoolsReal: 0,
     totalConnectedPools: 0,
   };
   let authBreakdown: Array<{ method: string; count: number }> = [];
@@ -138,7 +169,7 @@ export async function GET(request: Request) {
   if (databaseUrl) {
     try {
       const db = createNeonHttpDb(databaseUrl);
-      const [domainRes, authRes, keyRes, poolRes, poolTotalsRes] = await Promise.all([
+      const [domainRes, authRes, keyRes, poolRes, poolTotalsRes, poolDomainRes] = await Promise.all([
         db.execute(sql`
           SELECT
             lower(split_part(email, '@', 2)) AS domain,
@@ -182,6 +213,14 @@ export async function GET(request: Request) {
             count(DISTINCT user_id) FILTER (WHERE credential_type = 'oauth')::int AS oauth_pool_users
           FROM public.user_provider_credentials
         `),
+        db.execute(sql`
+          SELECT
+            lower(split_part(u.email, '@', 2)) AS domain,
+            count(DISTINCT c.user_id)::int AS pool_users
+          FROM public.user_provider_credentials c
+          JOIN public."user" u ON u.id = c.user_id
+          GROUP BY 1
+        `),
       ]);
 
       const domainRows = extractRows<{
@@ -212,7 +251,9 @@ export async function GET(request: Request) {
         const isBlocked = domain
           ? isDisposableEmailDomain(`probe@${domain}`, controls.extraBlockedEmailDomains)
           : false;
-        const normalizedDomain = domain ? (extractEmailDomain(`probe@${domain}`) ?? domain) : 'unknown';
+        const normalizedDomain = domain
+          ? (extractEmailDomain(`probe@${domain}`) ?? domain)
+          : 'unknown';
 
         if (isBlocked) {
           disposableUsers += total;
@@ -232,6 +273,18 @@ export async function GET(request: Request) {
       }
 
       topDomains = parsedDomains.slice(0, 12);
+
+      // Same cohort for activation percentage: real (non-disposable) users with >= 1 connected pool.
+      let usersWithPoolsReal = 0;
+      for (const row of extractRows<{ domain?: string; pool_users?: number | string }>(poolDomainRes)) {
+        const domain = typeof row.domain === 'string' ? row.domain.trim().toLowerCase() : '';
+        const isBlocked = domain
+          ? isDisposableEmailDomain(`probe@${domain}`, controls.extraBlockedEmailDomains)
+          : false;
+        if (!isBlocked) {
+          usersWithPoolsReal += Number(row.pool_users ?? 0);
+        }
+      }
 
       const authRows = extractRows<{ method?: string; user_count?: number | string }>(authRes);
       authBreakdown = authRows.map((row) => ({
@@ -277,6 +330,7 @@ export async function GET(request: Request) {
         totalKeyRequests: Number(keyRow?.total_requests ?? 0),
         usersWithKeys: Number(keyRow?.users_with_keys ?? 0),
         usersWithPools: Number(poolTotalRow?.users_with_pools ?? 0),
+        usersWithPoolsReal: Math.min(realUsers, usersWithPoolsReal),
         totalConnectedPools: Number(poolTotalRow?.total_pools ?? 0),
       };
     } catch {
@@ -315,10 +369,14 @@ export async function GET(request: Request) {
             : null,
       merkleOrigin: typeof checkpoint?.origin === 'string' ? checkpoint.origin : null,
     },
+    activeManualPauses,
+    activeAutoOutages,
     activeOutages,
     controls,
-    recentAudit: recentAudit.slice(0, 12),
-    auditLog: recentAudit,
+    controlsStatus: controlsResult.status,
+    recentAudit: auditResult.entries.slice(0, 20),
+    auditLog: auditResult.entries.slice(0, 50),
+    auditError: Boolean(auditResult.error),
     generatedAt: new Date().toISOString(),
   });
 }

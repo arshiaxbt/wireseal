@@ -261,6 +261,8 @@ export const DISPOSABLE_EMAIL_DOMAINS: ReadonlySet<string> = new Set([
 const DISPOSABLE_DOMAIN_PATTERN =
   /(?:^|[.-])(?:tempmail|temp-mail|tmpmail|throwaway|trashmail|guerrillamail|10minutemail|mailinator|yopmail|dispostable|burnermail|fakemail|emailfake|tempinbox|shitty\.email|addyour(?:custom)?doaminhere|pemoteusonourweb|advertisehereon)(?:[.-]|$)/i;
 
+export const DISPOSABLE_DOMAIN_PATTERN_SOURCE = DISPOSABLE_DOMAIN_PATTERN.source;
+
 /**
  * Major consumer & privacy-relay email providers exempt from the per-domain 24h signup cap
  * (still covered by Turnstile and per-IP/per-email caps).

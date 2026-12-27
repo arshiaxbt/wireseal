@@ -405,6 +405,13 @@ export type BrowserMerkleVerifyResult =
       readonly reason: string;
     }
   | {
+      readonly status: 'pending';
+      readonly leafHashB64: string;
+      readonly merkleIndex: number;
+      readonly treeSize: number;
+      readonly reason: string;
+    }
+  | {
       readonly status: 'failed';
       readonly code: 'checkpointUnavailable' | 'missingJwk' | 'checkpointFailed' | 'merkleFailed';
       readonly leafHashB64: string;
@@ -418,6 +425,8 @@ export interface LiveVerifyApiResponse {
   readonly nonce: string;
   readonly checkedAt?: string;
   readonly durationMs?: number;
+  readonly selectedProvider?: string;
+  readonly zdrEnforced?: boolean;
   readonly receipt?: WiresealReceipt;
   readonly merkleCheckpoint?: StoredCheckpoint;
   readonly merkleProof?: {
@@ -677,11 +686,32 @@ export async function verifyReceiptInBrowser(
  *
  * NEVER short-circuits on `merkleIndex !== null`.
  */
+function base64ToBytes(input: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(input.trim());
+  const out = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i]!.toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
 export async function verifyReceiptMerkleInclusionInBrowser(
   receiptToVerify: WiresealReceipt,
   hydratedJwks: WiresealJwks,
   preferredJwk?: Ed25519PublicJwk,
   apiBaseUrlOverride?: string,
+  supplied?: {
+    readonly merkleProof?: LiveVerifyApiResponse['merkleProof'];
+    readonly merkleCheckpoint?: StoredCheckpoint;
+  },
 ): Promise<BrowserMerkleVerifyResult> {
   const started = performance.now();
   const { signature: _sig, merkleIndex, merkleRoot: _root, ...core } = receiptToVerify;
@@ -690,6 +720,75 @@ export async function verifyReceiptMerkleInclusionInBrowser(
   try {
     const leafHash = await hashLeaf(canonicalReceiptPayload(core));
     leafHashB64 = bytesToBase64(leafHash);
+    const leafHashHex = bytesToHex(leafHash);
+
+    const candidates = await resolveCandidatePublicJwks(
+      hydratedJwks,
+      receiptToVerify.keyId,
+      preferredJwk,
+    );
+
+    // 1. Verify inline supplied signed checkpoint + inclusion proof first (avoids false failure
+    //    when the public /v1/transparency/checkpoint edge cache lags behind a freshly minted proof).
+    const suppliedProof = supplied?.merkleProof;
+    if (suppliedProof && suppliedProof.checkpointNote && candidates.length > 0) {
+      const origin = suppliedProof.origin || 'wireseal.dev/transparency/v1';
+      let verifiedSuppliedCp: Awaited<ReturnType<typeof verifyCheckpoint>> | null = null;
+      for (const jwk of candidates) {
+        try {
+          const res = await verifyCheckpoint(suppliedProof.checkpointNote, jwk, origin);
+          if (res.valid) {
+            verifiedSuppliedCp = res;
+            break;
+          }
+        } catch {
+          // Try next candidate JWK
+        }
+      }
+
+      if (
+        verifiedSuppliedCp &&
+        verifiedSuppliedCp.valid &&
+        verifiedSuppliedCp.treeSize !== undefined &&
+        verifiedSuppliedCp.rootHash &&
+        verifiedSuppliedCp.origin &&
+        (!suppliedProof.leafHashHex ||
+          suppliedProof.leafHashHex.toLowerCase() === leafHashHex.toLowerCase()) &&
+        suppliedProof.index >= 0 &&
+        suppliedProof.index < verifiedSuppliedCp.treeSize &&
+        (merkleIndex === null || merkleIndex === undefined || merkleIndex === suppliedProof.index)
+      ) {
+        const proofBytes = suppliedProof.hashesBase64.map((h) => base64ToBytes(h));
+        const suppliedRootBytes = suppliedProof.rootHashBase64
+          ? base64ToBytes(suppliedProof.rootHashBase64)
+          : verifiedSuppliedCp.rootHash;
+        const cpRootB64 = bytesToBase64(verifiedSuppliedCp.rootHash);
+        const matchesCheckpointRoot = bytesToBase64(suppliedRootBytes) === cpRootB64;
+
+        if (matchesCheckpointRoot) {
+          const included = await verifyInclusionProof(
+            leafHash,
+            suppliedProof.index,
+            verifiedSuppliedCp.treeSize,
+            proofBytes,
+            verifiedSuppliedCp.rootHash,
+          );
+          if (included) {
+            const durationMs = Math.max(0.1, Number((performance.now() - started).toFixed(1)));
+            return {
+              status: 'verified',
+              leafHashB64,
+              merkleIndex: suppliedProof.index,
+              treeSize: verifiedSuppliedCp.treeSize,
+              rootHashB64: cpRootB64,
+              proofDepth: proofBytes.length,
+              checkpointOrigin: verifiedSuppliedCp.origin,
+              durationMs,
+            };
+          }
+        }
+      }
+    }
 
     if (typeof merkleIndex !== 'number' || !Number.isInteger(merkleIndex) || merkleIndex < 0) {
       return {
@@ -714,11 +813,6 @@ export async function verifyReceiptMerkleInclusionInBrowser(
     }
 
     const checkpointNote = await checkpointRes.text();
-    const candidates = await resolveCandidatePublicJwks(
-      hydratedJwks,
-      receiptToVerify.keyId,
-      preferredJwk,
-    );
 
     if (candidates.length === 0) {
       return {
@@ -763,10 +857,11 @@ export async function verifyReceiptMerkleInclusionInBrowser(
 
     if (merkleIndex >= verifiedCp.treeSize) {
       return {
-        status: 'failed',
+        status: 'pending',
         leafHashB64,
-        code: 'merkleFailed',
-        reason: `Receipt merkleIndex #${merkleIndex} exceeds published checkpoint tree size (${verifiedCp.treeSize}).`,
+        merkleIndex,
+        treeSize: verifiedCp.treeSize,
+        reason: `Receipt merkleIndex #${merkleIndex} is ahead of the cached public checkpoint (tree size ${verifiedCp.treeSize}). Checkpoint propagation can lag up to 30s — retry shortly.`,
       };
     }
 

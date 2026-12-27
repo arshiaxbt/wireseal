@@ -21,6 +21,14 @@ export const dynamic = 'force-dynamic';
 
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
 const SITE_LAST_UPDATED = BUILD_UPDATED_DATE;
+const CORE_LAST_UPDATED = new Date('2026-12-27T00:00:00Z');
+const LEGAL_LAST_UPDATED = new Date('2026-12-27T00:00:00Z');
+const COMPARE_LAST_UPDATED = new Date('2026-12-27T00:00:00Z');
+const GUIDES_LAST_UPDATED = new Date('2026-12-27T00:00:00Z');
+const HUBS_LAST_UPDATED = new Date('2026-12-26T00:00:00Z');
+const PROVIDERS_LAST_UPDATED = new Date('2026-12-26T00:00:00Z');
+
+const LEGAL_PATHS = new Set(['/privacy', '/terms', '/security']);
 
 const CORE_ROUTES: ReadonlyArray<{
   readonly path: string;
@@ -96,7 +104,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   const coreEntries: MetadataRoute.Sitemap = CORE_ROUTES.map(({ path, changeFrequency, priority }) => ({
     url: `${rawAppUrl}${path === '/' ? '' : path}`,
-    lastModified: SITE_LAST_UPDATED,
+    lastModified: LEGAL_PATHS.has(path)
+      ? LEGAL_LAST_UPDATED
+      : path === '/' || path === '/models' || path === '/status' || path === '/observatory'
+        ? SITE_LAST_UPDATED
+        : CORE_LAST_UPDATED,
     changeFrequency,
     priority,
     ...(isLocalizedBaseRoute(path)
@@ -110,7 +122,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const languages = buildSitemapLanguages(route, rawAppUrl);
     return NON_DEFAULT_LOCALES.map((locale) => ({
       url: `${rawAppUrl}${localizePath(route, locale)}`,
-      lastModified: SITE_LAST_UPDATED,
+      lastModified: LEGAL_PATHS.has(route) ? LEGAL_LAST_UPDATED : CORE_LAST_UPDATED,
       changeFrequency: meta?.changeFrequency ?? 'weekly',
       priority: meta?.priority ?? 0.85,
       alternates: { languages },
@@ -119,35 +131,35 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   const comparisonEntries: MetadataRoute.Sitemap = COMPARISON_ROUTES.map((path) => ({
     url: `${rawAppUrl}${path}`,
-    lastModified: SITE_LAST_UPDATED,
+    lastModified: COMPARE_LAST_UPDATED,
     changeFrequency: 'weekly',
     priority: 0.85,
   }));
 
   const guideEntries: MetadataRoute.Sitemap = GUIDE_ROUTES.map((path) => ({
     url: `${rawAppUrl}${path}`,
-    lastModified: SITE_LAST_UPDATED,
+    lastModified: GUIDES_LAST_UPDATED,
     changeFrequency: 'weekly',
     priority: 0.85,
   }));
 
   const multimodalEntries: MetadataRoute.Sitemap = MULTIMODAL_HUB_ROUTES.map((path) => ({
     url: `${rawAppUrl}${path}`,
-    lastModified: SITE_LAST_UPDATED,
+    lastModified: HUBS_LAST_UPDATED,
     changeFrequency: 'weekly',
     priority: 0.9,
   }));
 
   const familyEntries: MetadataRoute.Sitemap = FAMILY_HUB_ROUTES.map((path) => ({
     url: `${rawAppUrl}${path}`,
-    lastModified: SITE_LAST_UPDATED,
+    lastModified: HUBS_LAST_UPDATED,
     changeFrequency: 'weekly',
     priority: 0.9,
   }));
 
   const providerEntries: MetadataRoute.Sitemap = UPSTREAM_PROVIDER_IDS.map((id) => ({
     url: `${rawAppUrl}/providers/${id}`,
-    lastModified: SITE_LAST_UPDATED,
+    lastModified: PROVIDERS_LAST_UPDATED,
     changeFrequency: 'weekly',
     priority: 0.75,
   }));

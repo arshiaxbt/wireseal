@@ -304,6 +304,10 @@ describe('V8.1 OpenAPI 3.1 Redocly Compliance & Ora.ai 100% API Readiness', () =
         let has2xx = false;
         for (const [statusCode, resp] of Object.entries(responses)) {
           if (statusCode === '202') {
+            if (pathKey === '/v1/3d/generations') {
+              expect(resp.content).toBeDefined();
+              continue;
+            }
             expect(['/mcp', '/docs/mcp']).toContain(pathKey);
             expect(resp.content).toBeUndefined();
             continue;
@@ -311,6 +315,14 @@ describe('V8.1 OpenAPI 3.1 Redocly Compliance & Ora.ai 100% API Readiness', () =
           if (statusCode === '200' || statusCode === '201') {
             has2xx = true;
             const content = resp.content as Record<string, JsonRecord> | undefined;
+            if (pathKey === '/v1/transparency/{tilePath}') {
+              const binaryMedia = content?.['application/octet-stream'];
+              expect(binaryMedia, `${label} ${statusCode} missing application/octet-stream`).toBeDefined();
+              const binSchema = resolveSchema(spec, binaryMedia?.schema);
+              expect(binSchema?.type).toBe('string');
+              expect(binSchema?.format).toBe('binary');
+              continue;
+            }
             const jsonMedia = content?.['application/json'];
             expect(jsonMedia, `${label} ${statusCode} missing application/json`).toBeDefined();
             const respSchema = resolveSchema(spec, jsonMedia?.schema);
@@ -366,7 +378,7 @@ describe('V8.1 OpenAPI 3.1 Redocly Compliance & Ora.ai 100% API Readiness', () =
     for (const path of ['/v1/3d/generations', '/v1/videos/generations', '/mcp', '/docs/mcp']) {
       const responses = spec.paths[path]?.post?.responses as Record<string, JsonRecord>;
       expect(responses['200']).toBeDefined();
-      expect('202' in responses).toBe(path.endsWith('/mcp'));
+      expect('202' in responses).toBe(path.endsWith('/mcp') || path === '/v1/3d/generations');
     }
 
     // 4. Newly documented endpoints: GET /v1/account/quotas, GET /ask, POST /ask, GET /health, GET /v1/jwks

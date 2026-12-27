@@ -49,6 +49,7 @@ const LiveProofRequestSchema = z.object({
     .max(128, 'Nonce must be at most 128 characters.')
     .regex(/^[A-Za-z0-9._:-]+$/, 'Nonce may only contain URL-safe characters.'),
   upstreamOverride: z.enum(UPSTREAM_PROVIDER_IDS).optional(),
+  zdrOnly: z.boolean().optional(),
 });
 
 function scrubSecretFromText(text: string, ...secrets: ReadonlyArray<string | null | undefined>): string {
@@ -80,6 +81,7 @@ function inferProviderForKey(
 function buildNormalizedLiveResponse(
   raw: VerifierLiveProofRpcResponse,
   mode: 'service-binding' | 'internal-http',
+  meta?: { readonly selectedProvider?: UpstreamProviderId; readonly zdrEnforced?: boolean },
 ) {
   const probeTrack = raw.telemetry?.probeTrack ?? 'track-b-behavioral';
   const isLogprob = probeTrack === 'track-a-logprob';
@@ -90,6 +92,8 @@ function buildNormalizedLiveResponse(
     nonce: raw.nonce,
     checkedAt: raw.checkedAt ?? raw.receipt.issuedAt,
     durationMs: raw.durationMs ?? raw.receipt.latencyMs ?? 0,
+    selectedProvider: meta?.selectedProvider ?? raw.receipt.upstreamProvider,
+    zdrEnforced: Boolean(meta?.zdrEnforced ?? raw.receipt.zdrEnforced),
     receipt: raw.receipt,
     ...(raw.merkleCheckpoint ? { merkleCheckpoint: raw.merkleCheckpoint } : {}),
     ...(raw.merkleProof ? { merkleProof: raw.merkleProof } : {}),
@@ -266,10 +270,26 @@ export async function POST(request: Request) {
     );
   }
 
+  const zdrOnly = Boolean(parsed.data.zdrOnly);
+  const eligibleRoutes = zdrOnly
+    ? resolved.model.routes.filter((r) => r.privacyPolicy === 'zdr')
+    : resolved.model.routes;
   const allowedProviders = new Set<UpstreamProviderId>(
-    resolved.model.routes.map((r) => r.provider),
+    eligibleRoutes.map((r) => r.provider),
   );
   const supportedProviders = Array.from(allowedProviders);
+
+  if (zdrOnly && supportedProviders.length === 0) {
+    return NextResponse.json(
+      {
+        error: `No Zero Data Retention (ZDR) route is available for model "${resolved.resolvedModelId}". Fail-closed :zdr aborted before dispatch.`,
+        code: 'zdr_unavailable',
+        zdrEnforced: true,
+        supportedProviders: [],
+      },
+      { status: 422, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
 
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
@@ -302,11 +322,13 @@ export async function POST(request: Request) {
   if (targetProvider && !allowedProviders.has(targetProvider)) {
     return NextResponse.json(
       {
-        error: `Provider "${targetProvider}" does not serve model "${resolved.resolvedModelId}".`,
-        code: 'unsupported_provider_for_model',
+        error: zdrOnly
+          ? `Provider "${targetProvider}" does not satisfy strict ZDR policy for model "${resolved.resolvedModelId}".`
+          : `Provider "${targetProvider}" does not serve model "${resolved.resolvedModelId}".`,
+        code: zdrOnly ? 'zdr_provider_disallowed' : 'unsupported_provider_for_model',
         supportedProviders,
       },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+      { status: zdrOnly ? 422 : 400, headers: { 'Cache-Control': 'no-store' } },
     );
   }
   if (headerProviderKey) {
@@ -330,13 +352,19 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             error: detected
-              ? `Provided API key belongs to "${detected}", which does not serve "${resolved.resolvedModelId}". Refusing to forward secret to another provider.`
+              ? zdrOnly
+                ? `Provided API key belongs to "${detected}", which has no ZDR route for "${resolved.resolvedModelId}". Fail-closed :zdr refused dispatch.`
+                : `Provided API key belongs to "${detected}", which does not serve "${resolved.resolvedModelId}". Refusing to forward secret to another provider.`
               : `Could not safely identify the provider for X-Provider-Key. Specify an explicit supported upstreamOverride (${supportedProviders.join(', ')}) before sending your key.`,
-            code: detected ? 'provider_key_mismatch' : 'provider_override_required',
+            code: detected
+              ? zdrOnly
+                ? 'zdr_provider_disallowed'
+                : 'provider_key_mismatch'
+              : 'provider_override_required',
             ...(detected ? { detectedProvider: detected } : {}),
             supportedProviders,
           },
-          { status: 400, headers: { 'Cache-Control': 'no-store' } },
+          { status: detected && zdrOnly ? 422 : 400, headers: { 'Cache-Control': 'no-store' } },
         );
       }
       targetProvider = matched;
@@ -346,6 +374,7 @@ export async function POST(request: Request) {
       actor,
       resolved.model,
       parsed.data.upstreamOverride,
+      { zdrOnly },
     );
     if (vaultCred) {
       providerApiKey = vaultCred.apiKey;
@@ -356,12 +385,14 @@ export async function POST(request: Request) {
   if (!providerApiKey) {
     return NextResponse.json(
       {
-        error:
-          'No free provider credential found for this model. Connect a free provider in /keys or provide a one-time X-Provider-Key header to run a real BYOK challenge ($0 operator spend).',
-        code: 'missing_user_credential',
+        error: zdrOnly
+          ? 'No connected ZDR-eligible provider credential found for this model. Connect a ZDR provider in /keys or provide a one-time X-Provider-Key for a ZDR route (fail-closed :zdr).'
+          : 'No free provider credential found for this model. Connect a free provider in /keys or provide a one-time X-Provider-Key header to run a real BYOK challenge ($0 operator spend).',
+        code: zdrOnly ? 'zdr_credential_missing' : 'missing_user_credential',
+        zdrEnforced: zdrOnly,
         supportedProviders,
       },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+      { status: zdrOnly ? 422 : 400, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 
@@ -389,7 +420,10 @@ export async function POST(request: Request) {
         { status: bindingOutcome.status, headers: { 'Cache-Control': 'no-store' } },
       );
     }
-    const payload = buildNormalizedLiveResponse(bindingOutcome.data, 'service-binding');
+    const payload = buildNormalizedLiveResponse(bindingOutcome.data, 'service-binding', {
+      selectedProvider: targetProvider,
+      zdrEnforced: zdrOnly || Boolean(bindingOutcome.data.receipt.zdrEnforced),
+    });
     return NextResponse.json(payload, {
       status: 200,
       headers: {
@@ -425,7 +459,10 @@ export async function POST(request: Request) {
         { status: httpOutcome.status, headers: { 'Cache-Control': 'no-store' } },
       );
     }
-    const payload = buildNormalizedLiveResponse(httpOutcome.data, 'internal-http');
+    const payload = buildNormalizedLiveResponse(httpOutcome.data, 'internal-http', {
+      selectedProvider: targetProvider,
+      zdrEnforced: zdrOnly || Boolean(httpOutcome.data.receipt.zdrEnforced),
+    });
     return NextResponse.json(payload, {
       status: 200,
       headers: {

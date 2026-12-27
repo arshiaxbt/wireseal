@@ -15,6 +15,7 @@
  *    headers) plus `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy`.
  */
 
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +24,36 @@ import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+function loadDefaultCspConnectOrigins() {
+  const fallback = [
+    'https://api.wireseal.dev',
+    'https://sandbox.wireseal.dev',
+    'https://challenges.cloudflare.com',
+    'https://cloudflareinsights.com',
+    'https://static.cloudflareinsights.com',
+    'https://*.clarity.ms',
+    'https://c.bing.com',
+    'https://us.i.posthog.com',
+    'https://eu.i.posthog.com',
+  ];
+  try {
+    const src = readFileSync(path.resolve(__dirname, '../src/lib/csp-config.ts'), 'utf8');
+    const apiBlock = src.match(/DEFAULT_CSP_API_ORIGINS\s*=\s*\[([\s\S]*?)\]/);
+    const analyticsBlock = src.match(/DEFAULT_CSP_ANALYTICS_ORIGINS\s*=\s*\[([\s\S]*?)\]/);
+    const extractOrigins = (text) =>
+      Array.from(text.matchAll(/'(https:\/\/[^']+)'/g), (m) => m[1]);
+    const merged = [
+      ...(apiBlock ? extractOrigins(apiBlock[1]) : []),
+      ...(analyticsBlock ? extractOrigins(analyticsBlock[1]) : []),
+    ];
+    return merged.length > 0 ? Array.from(new Set(merged)) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const CSP_DEFAULT_CONNECT_ORIGINS = loadDefaultCspConnectOrigins();
 const OPEN_NEXT_DIR = path.resolve(__dirname, '../.open-next');
 const NEXT_APP_HTML_DIR = path.resolve(__dirname, '../.next/server/app');
 const STATIC_HTML_ASSETS_DIR = path.join(OPEN_NEXT_DIR, 'assets/cdn-cgi/_ws_html');
@@ -275,6 +306,7 @@ const SPECIAL_CONTENT_TYPES = {
   '/openapi.json': 'application/json; charset=utf-8',
   '/server.json': 'application/json; charset=utf-8',
   '/.well-known/ard.json': 'application/ai-catalog+json',
+  '/.well-known/did.json': 'application/did+json; charset=utf-8',
   '/.well-known/ai-catalog.json': 'application/ai-catalog+json',
   '/.well-known/api-catalog':
     'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"',
@@ -393,6 +425,7 @@ export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from "./worker-in
 const VALID_HTML_PATHS = new Set(${JSON.stringify(ALL_CANONICAL_HTML_PATHS)});
 const PRERENDERED_HTML_PATHS = new Set(${JSON.stringify(prerenderedHtmlPaths)});
 const SPECIAL_CT = ${JSON.stringify(SPECIAL_CONTENT_TYPES)};
+const DEFAULT_CSP_CONNECT_ORIGINS = ${JSON.stringify(CSP_DEFAULT_CONNECT_ORIGINS)};
 
 const CACHEABLE_EXACT_HTML = new Set([
   "/",
@@ -811,14 +844,36 @@ function generateCspNonce() {
   return btoa(bin);
 }
 
-function buildStrictHtmlCsp(nonce) {
+function normalizeCspOrigin(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (
+      parsed.protocol === "https:" ||
+      (parsed.protocol === "http:" &&
+        (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1"))
+    ) {
+      return parsed.origin;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function buildStrictHtmlCsp(nonce, env) {
+  const origins = new Set(DEFAULT_CSP_CONNECT_ORIGINS);
+  const customApi = normalizeCspOrigin(env?.NEXT_PUBLIC_API_BASE_URL);
+  const customPostHog = normalizeCspOrigin(env?.NEXT_PUBLIC_POSTHOG_HOST);
+  if (customApi) origins.add(customApi);
+  if (customPostHog) origins.add(customPostHog);
   return (
     "default-src 'none'; " +
     "script-src 'self' 'nonce-" + nonce + "' https://challenges.cloudflare.com https://static.cloudflareinsights.com https://www.clarity.ms https://scripts.clarity.ms; " +
     "style-src 'self' 'unsafe-inline'; " +
     "img-src 'self' data: blob: https:; " +
     "font-src 'self' data:; " +
-    "connect-src 'self' https://api.wireseal.dev https://sandbox.wireseal.dev https://challenges.cloudflare.com https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.clarity.ms https://c.bing.com https://us.i.posthog.com https://eu.i.posthog.com; " +
+    "connect-src 'self' " + Array.from(origins).join(" ") + "; " +
     "frame-src 'self' https://challenges.cloudflare.com; " +
     "manifest-src 'self'; " +
     "worker-src 'self' blob:; " +
@@ -829,7 +884,7 @@ function buildStrictHtmlCsp(nonce) {
   );
 }
 
-function applyNonceCspToHtmlResponse(response, headers, pathname = "/", isPreStagedStaticHtml = false) {
+function applyNonceCspToHtmlResponse(response, headers, pathname = "/", isPreStagedStaticHtml = false, env = undefined) {
   const ct = (headers.get("content-type") || "").toLowerCase();
   if (!ct.includes("text/html")) {
     return new Response(response.body, {
@@ -839,7 +894,7 @@ function applyNonceCspToHtmlResponse(response, headers, pathname = "/", isPreSta
     });
   }
   const nonce = generateCspNonce();
-  headers.set("Content-Security-Policy", buildStrictHtmlCsp(nonce));
+  headers.set("Content-Security-Policy", buildStrictHtmlCsp(nonce, env));
   headers.delete("content-length");
   const baseResponse = new Response(response.body, {
     status: response.status,
@@ -901,7 +956,7 @@ function maybeFastHeadResponse(request, url, env) {
       privateHeadHeaders.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
       privateHeadHeaders.set("Cross-Origin-Opener-Policy", "same-origin");
       privateHeadHeaders.set("Cross-Origin-Resource-Policy", "same-site");
-      privateHeadHeaders.set("Content-Security-Policy", buildStrictHtmlCsp(generateCspNonce()));
+      privateHeadHeaders.set("Content-Security-Policy", buildStrictHtmlCsp(generateCspNonce(), env));
       const contentLang = resolveLocalizedRouteLanguage(pathname);
       if (contentLang) {
         privateHeadHeaders.set("Content-Language", contentLang);
@@ -973,7 +1028,7 @@ function maybeFastHeadResponse(request, url, env) {
       "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
       "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Resource-Policy": "same-site",
-      "Content-Security-Policy": buildStrictHtmlCsp(generateCspNonce()),
+      "Content-Security-Policy": buildStrictHtmlCsp(generateCspNonce(), env),
       "Vary": "Accept, User-Agent",
       "X-Wireseal-Edge-Cache": "HEAD-FAST",
     };
@@ -1076,7 +1131,7 @@ export default {
       ensureHtmlAgentAndSecurityHeaders(patchedHeaders, url.pathname);
       enforcePrivateResponseHeaders(patchedHeaders, url.pathname);
       enforceStagingRobotsHeader(patchedHeaders, url, env);
-      return applyNonceCspToHtmlResponse(uncachedResp, patchedHeaders, url.pathname);
+      return applyNonceCspToHtmlResponse(uncachedResp, patchedHeaders, url.pathname, false, env);
     }
 
     const acceptHeader = safeRequest.headers.get("accept");
@@ -1124,6 +1179,7 @@ export default {
             staticHeaders,
             url.pathname,
             true,
+            env,
           );
         }
         await assetResp.body?.cancel();
@@ -1155,7 +1211,7 @@ export default {
           ensureHtmlAgentAndSecurityHeaders(headers, url.pathname);
         }
         headers.set("X-Wireseal-Edge-Cache", "HIT");
-        return applyNonceCspToHtmlResponse(hit, headers, url.pathname);
+        return applyNonceCspToHtmlResponse(hit, headers, url.pathname, false, env);
       }
     } catch {
       // Cache lookup error is non-fatal; render directly
@@ -1222,6 +1278,8 @@ export default {
       }),
       headers,
       url.pathname,
+      false,
+      env,
     );
   },
 };

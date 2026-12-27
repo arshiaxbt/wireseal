@@ -47,7 +47,7 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v${GATEWAY_VERSION})
 ## Comparison Summary
 | Capability | Wireseal | OpenRouter | LiteLLM |
 | :--- | :--- | :--- | :--- |
-| Platform / BYOK Markup | 0% ($0.00) | 5% BYOK fee above 1M req/mo | Self-hosted / paid enterprise |
+| Platform / BYOK Markup | 0% ($0.00) | 5% BYOK fee above $25,000/mo inference (Standard/Business; custom Enterprise) | Self-hosted / paid enterprise |
 | Live Web Search (\`:online\`) | $0.00 included | $4 per 1,000 search results | External tool setup |
 | Cryptographic Receipts | Ed25519 + C2SP Merkle log | None | None |
 | Credit Card Required | Never | For paid / high-tier usage | Depends on upstream |

@@ -479,14 +479,17 @@ async function handlePost(request: Request) {
     const keyHash = await sha256Hex(plaintextKey);
     const idBytes = new Uint8Array(new ArrayBuffer(10));
     globalThis.crypto.getRandomValues(idBytes);
+    const autoMintZdrOnly = Boolean(parsed.data.zdrOnly || parsed.data.scopePreset === 'zdr');
     const minted = await mintFirstApiKeyIfNoKeysEverInNeon(db, {
       id: `key_${bytesToBase64Url(idBytes)}`,
-      name: 'Default Key',
+      name: autoMintZdrOnly ? 'Default Key (ZDR)' : 'Default Key',
       start: plaintextKey.slice(0, 15),
       key: keyHash,
       userId: actor.userId,
       rateLimitMax: DEFAULT_USER_API_KEY_RPM,
-      metadata: null,
+      metadata: autoMintZdrOnly
+        ? serializeApiKeyMetadata({ zdrOnly: true, scopePreset: 'zdr' })
+        : null,
       expiresAt: null,
     });
     // Always re-query after winner OR loser outcome so concurrent tabs receive the current list.

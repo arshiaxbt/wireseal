@@ -125,7 +125,7 @@ export const faPages: LocalizedPagesCopy = {
     colCapability: 'قابلیت',
     rowByokMarkup: 'کارمزد BYOK',
     rowByokWireseal: '۰٪ ($0.00)',
-    rowByokOpenRouter: '۵٪ کارمزد بالای ۱ میلیون درخواست در ماه',
+    rowByokOpenRouter: '۵٪ کارمزد بالای ۲۵٬۰۰۰ دلار استنتاج ماهانه',
     rowByokLiteLlm: 'میزبانی شخصی / نسخه سازمانی پولی',
     rowOnline: 'جستجوی زنده وب',
     rowOnlineWireseal: 'رایگان ($0.00)',

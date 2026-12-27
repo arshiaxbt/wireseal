@@ -126,7 +126,7 @@ export const frPages: LocalizedPagesCopy = {
     colCapability: 'Fonctionnalité',
     rowByokMarkup: 'Majoration BYOK',
     rowByokWireseal: '0 % ($0.00)',
-    rowByokOpenRouter: '5 % de frais au-delà d’1 M req/mois',
+    rowByokOpenRouter: '5 % de frais au-delà de 25 000 $/mois d’inférence',
     rowByokLiteLlm: 'Auto-hébergé / entreprise payante',
     rowOnline: 'Recherche web en direct',
     rowOnlineWireseal: 'Incluse ($0.00)',

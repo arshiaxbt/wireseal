@@ -210,12 +210,12 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       const rootIso = rootLastMod.toISOString();
       expect(rootIso).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
       expect(rootIso >= MIN_SITE_LAST_UPDATED_ISO, `stale sitemap lastmod ${rootIso}`).toBe(true);
-      expect((byUrl.get('https://wireseal.dev/free-ai-api')?.lastModified as Date).toISOString()).toBe(
-        rootIso,
-      );
-      expect((byUrl.get('https://wireseal.dev/providers/openrouter')?.lastModified as Date).toISOString()).toBe(
-        rootIso,
-      );
+      const freeApiIso = (byUrl.get('https://wireseal.dev/free-ai-api')?.lastModified as Date).toISOString();
+      const providerIso = (byUrl.get('https://wireseal.dev/providers/openrouter')?.lastModified as Date).toISOString();
+      expect(freeApiIso).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
+      expect(providerIso).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
+      expect(freeApiIso >= MIN_SITE_LAST_UPDATED_ISO).toBe(true);
+      expect(providerIso >= MIN_SITE_LAST_UPDATED_ISO).toBe(true);
     });
 
     it('keeps catalog SEO titles <= 70 chars (with brand) and meta descriptions <= 155 chars', () => {

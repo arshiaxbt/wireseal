@@ -31,6 +31,7 @@ import {
 } from '@/lib/verify-client';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { useWireseal } from './app-providers';
+import { trackFunnelEvent } from '@/lib/analytics';
 import { CopyButton } from './copy-button';
 import { RoutingSimulator } from './routing-simulator';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
@@ -349,7 +350,7 @@ export function VerifyLedger({
       readonly passed?: boolean;
       readonly provider?: string;
       readonly receiptId?: string;
-      readonly trustScore?: number;
+      readonly trustScore?: number | null;
       readonly latencyMs?: number;
       readonly error?: string;
     }>;
@@ -453,6 +454,11 @@ export function VerifyLedger({
         ed25519Ms: sigCheck.durationMs,
         kid: sigCheck.kid,
         merkle: merkleCheck,
+      });
+      void trackFunnelEvent('wireseal_receipt_verified', {
+        source: 'verify-ledger',
+        merkleStatus: merkleCheck.status,
+        zdrEnforced: Boolean(receipt.zdrEnforced),
       });
     },
     [directory.jwks, apiBaseUrl],
@@ -648,7 +654,9 @@ export function VerifyLedger({
             ) : (
               <Shield className="size-3 text-verified" />
             )}
-            <span>{poolProbeRunning ? 'Probing pool...' : 'Verify with my pool'}</span>
+            <span>
+              {poolProbeRunning ? t.proofDrawer.probing : t.proofDrawer.runLive}
+            </span>
           </button>
           {incidents.length === 0 ? (
             <span className="inline-flex items-center gap-1.5 font-mono text-verified">
@@ -718,7 +726,13 @@ export function VerifyLedger({
                         : 'text-failed'
                     }
                   >
-                    {item.ok ? `${item.trustScore ?? (item.passed ? 85 : 35)}/100` : 'ERR'}
+                    {item.ok
+                      ? typeof item.trustScore === 'number' && Number.isFinite(item.trustScore)
+                        ? `${item.trustScore}/100`
+                        : item.passed
+                          ? 'PASS'
+                          : 'FAIL'
+                      : 'ERR'}
                   </span>
                   <span className="text-foreground">{item.modelId}</span>
                   {item.receiptId ? (
@@ -911,6 +925,10 @@ export function VerifyLedger({
                       ) : lookupState.merkle?.status === 'uncompacted' ? (
                         <span className="font-mono text-[11px] text-muted-foreground">
                           {t.extras.verify.pendingSync}
+                        </span>
+                      ) : lookupState.merkle?.status === 'pending' ? (
+                        <span className="font-mono text-[11px] text-degraded">
+                          Checkpoint lagging · retry
                         </span>
                       ) : (
                         <span className="font-mono text-[11px] text-failed">

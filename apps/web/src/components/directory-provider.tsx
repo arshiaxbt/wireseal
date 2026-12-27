@@ -35,6 +35,7 @@ export interface DirectoryContextValue extends ResolvedDirectorySlice {
   readonly liveFetchedAt: string | null;
   readonly liveError: string | null;
   readonly isLiveLoading: boolean;
+  readonly incidentsLoaded: boolean;
   readonly retryLiveFeed: () => void;
 }
 
@@ -671,6 +672,9 @@ export function DirectoryProvider({
       ...(core.proofTargetRequest.overrideReceipt
         ? { overrideReceipt: core.proofTargetRequest.overrideReceipt }
         : {}),
+      ...(core.proofTargetRequest.expectedReceiptId
+        ? { expectedReceiptId: core.proofTargetRequest.expectedReceiptId }
+        : {}),
     };
   }, [core.proofTargetRequest, resolveEntry]);
 
@@ -699,15 +703,21 @@ export function DirectoryProvider({
     [directory, keyModalModel, proofTarget, liveModelsCount],
   );
 
+  const incidentsLoaded = Boolean(
+    liveDirectory !== null ||
+      (slimDirectory && slimDirectory.source !== 'static-catalog'),
+  );
+
   const contextValue = React.useMemo<DirectoryContextValue>(
     () => ({
       ...slice,
       liveFetchedAt,
       liveError,
       isLiveLoading,
+      incidentsLoaded,
       retryLiveFeed,
     }),
-    [slice, liveFetchedAt, liveError, isLiveLoading, retryLiveFeed],
+    [slice, liveFetchedAt, liveError, isLiveLoading, incidentsLoaded, retryLiveFeed],
   );
 
   React.useEffect(() => {
@@ -747,6 +757,7 @@ export function useDirectory(): DirectoryContextValue {
     liveFetchedAt: directory.generatedAt || null,
     liveError: null,
     isLiveLoading: false,
+    incidentsLoaded: false,
     retryLiveFeed: NOOP_RETRY,
   };
 }

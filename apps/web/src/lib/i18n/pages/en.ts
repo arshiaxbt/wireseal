@@ -126,7 +126,7 @@ export const enPages: LocalizedPagesCopy = {
     colCapability: 'Capability',
     rowByokMarkup: 'BYOK Markup',
     rowByokWireseal: '0% ($0.00)',
-    rowByokOpenRouter: '5% fee above 1M req/mo',
+    rowByokOpenRouter: '5% fee above $25,000/mo inference',
     rowByokLiteLlm: 'Self-hosted / paid enterprise',
     rowOnline: 'Live Web Search',
     rowOnlineWireseal: 'Included ($0.00)',

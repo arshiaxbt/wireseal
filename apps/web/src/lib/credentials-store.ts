@@ -1439,6 +1439,7 @@ export async function decryptUserProviderCredentialForModel(
   actor: CredentialActor,
   model: WiresealModel,
   upstreamOverride?: UpstreamProviderId,
+  options?: { readonly zdrOnly?: boolean },
 ): Promise<DecryptedUserRouteCredential | null> {
   if (actor.isDemo) return null;
 
@@ -1457,7 +1458,11 @@ export async function decryptUserProviderCredentialForModel(
 
   const nowMs = Date.now();
   const routes = [...model.routes]
-    .filter((r) => !upstreamOverride || r.provider === upstreamOverride)
+    .filter((r) => {
+      if (upstreamOverride && r.provider !== upstreamOverride) return false;
+      if (options?.zdrOnly && r.privacyPolicy !== 'zdr') return false;
+      return true;
+    })
     .sort((a, b) => a.priority - b.priority);
 
   const candidates = new Set<VaultRow>();

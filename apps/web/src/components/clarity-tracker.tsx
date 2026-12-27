@@ -4,6 +4,7 @@
 import * as React from 'react';
 import { usePathname } from 'next/navigation';
 import { stripLocalePrefix } from '@/lib/i18n/routing';
+import { isPrivacySignalEnabled } from '@/lib/routing-prefs';
 
 declare global {
   interface Window {
@@ -46,7 +47,7 @@ export function ClarityTracker({
       return;
     }
 
-    if (isClarityExcludedPathname(pathname)) {
+    if (isClarityExcludedPathname(pathname) || isPrivacySignalEnabled()) {
       try {
         window.clarity?.('consent', false);
       } catch {
@@ -76,7 +77,12 @@ export function ClarityTracker({
     }
 
     function injectClarityScript() {
-      if (cancelled || injected || isClarityExcludedPathname(window.location.pathname)) {
+      if (
+        cancelled ||
+        injected ||
+        isClarityExcludedPathname(window.location.pathname) ||
+        isPrivacySignalEnabled()
+      ) {
         return;
       }
       injected = true;

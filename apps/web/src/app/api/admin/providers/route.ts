@@ -36,6 +36,7 @@ const ProviderActionSchema = z.object({
   provider: z.string().trim().optional(),
   durationMinutes: z.number().int().min(5).max(1440).optional(),
   reason: z.string().trim().max(200).optional(),
+  expectedUpdatedAtMs: z.number().int().nonnegative().optional(),
 });
 
 /**
@@ -344,6 +345,30 @@ export async function POST(request: Request) {
         503,
       );
     }
+    const existingUpdatedAtMs = (() => {
+      if (!rawManual) return 0;
+      try {
+        const parsed = JSON.parse(rawManual) as { updatedAtMs?: unknown };
+        return typeof parsed.updatedAtMs === 'number' && Number.isFinite(parsed.updatedAtMs)
+          ? parsed.updatedAtMs
+          : 0;
+      } catch {
+        return 0;
+      }
+    })();
+    if (
+      parsed.data.expectedUpdatedAtMs !== undefined &&
+      parsed.data.expectedUpdatedAtMs !== existingUpdatedAtMs
+    ) {
+      return adminJson(
+        {
+          error: 'Provider manual pauses were updated concurrently. Refresh and retry.',
+          code: 'provider_pause_conflict',
+          currentUpdatedAtMs: existingUpdatedAtMs,
+        },
+        409,
+      );
+    }
     const merged = { ...parsedManual.entries };
 
     if (action === 'set_outage') {
@@ -381,6 +406,7 @@ export async function POST(request: Request) {
         ok: true,
         action,
         provider,
+        updatedAtMs: nowMs,
         manualPause: merged[provider],
         outage: merged[provider],
         ...(auditRecorded ? {} : { auditWarning: true }),
@@ -419,6 +445,7 @@ export async function POST(request: Request) {
       ok: true,
       action,
       provider,
+      updatedAtMs: remainingKeys.length === 0 ? 0 : nowMs,
       ...(auditRecorded ? {} : { auditWarning: true }),
     });
   } catch {

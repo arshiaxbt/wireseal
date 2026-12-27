@@ -1909,7 +1909,7 @@ console.log(res.choices[0]?.message.content);`,
       {
         label: 'BYOK Markup',
         value: '0% (Dec 2026 policy)',
-        detail: 'vs 5% OpenRouter BYOK fee above 1M req/mo (Dec 2026)',
+        detail: 'vs 5% OpenRouter BYOK fee above $25,000/mo inference (Dec 2026)',
       },
     ],
     steps: [
@@ -2010,7 +2010,7 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
       {
         question: 'Why does Wireseal charge 0% BYOK markup while OpenRouter charges 5%?',
         answer:
-          'Wireseal is open-source infrastructure built on Zero-Operator-AI-Spend (Cloudflare Workers + Neon Free), so we never touch your billing or skim a percentage off your BYOK keys (as of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change; OpenRouter charges a 5% BYOK fee above 1M req/mo as of Dec 2026).',
+          'Wireseal is open-source infrastructure built on Zero-Operator-AI-Spend (Cloudflare Workers + Neon Free), so we never touch your billing or skim a percentage off your BYOK keys (as of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change; OpenRouter charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business, custom Enterprise, as of Dec 2026).',
       },
     ] satisfies readonly SeoFaqItem[],
   },
@@ -2030,7 +2030,7 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
       'free OpenAI compatible router',
     ],
     tldr:
-      `When OpenRouter's 50 RPD free cap or 5% BYOK fee above 1M req/mo gets in the way, developers have three honest zero-card options: stack ${GUIDE_CATALOG_STATS.providerCount} recurring $0.00 pools behind Wireseal (0% BYOK markup, :never-stop failover, fail-closed :zdr, Ed25519 receipts), self-host LiteLLM or Wireseal's AGPL-3.0 Docker image, or call direct provider free tiers (Groq, Google AI Studio, Cloudflare Workers AI, NVIDIA NIM) individually.`,
+      `When OpenRouter's 50 RPD free cap or 5% BYOK fee above $25,000/mo inference gets in the way, developers have three honest zero-card options: stack ${GUIDE_CATALOG_STATS.providerCount} recurring $0.00 pools behind Wireseal (0% BYOK markup, :never-stop failover, fail-closed :zdr, Ed25519 receipts), self-host LiteLLM or Wireseal's AGPL-3.0 Docker image, or call direct provider free tiers (Groq, Google AI Studio, Cloudflare Workers AI, NVIDIA NIM) individually.`,
     matrixEndpoint: `${SEO_API_URL}/v1`,
     matrixSlug: 'wireseal/never-stop:zdr:redact',
     matrixAdvantage: '0% BYOK markup · Multi-pool failover · Ed25519 receipts',

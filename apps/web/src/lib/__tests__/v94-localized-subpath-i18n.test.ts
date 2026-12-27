@@ -408,7 +408,8 @@ describe('V94: 12-Language Subfolder Localized URLs & Complete Translation Parit
 
           const md = renderRouteMarkdown(locPath);
           expect(md.status, `expected 200 markdown for ${locPath}`).toBe(200);
-          expect(md.locale).toBe(locale);
+          expect(md.locale).toBe('en');
+          expect(md.markdown).toContain('Language Notice');
         }
       }
 

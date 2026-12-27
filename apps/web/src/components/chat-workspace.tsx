@@ -79,6 +79,13 @@ import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn, formatContextLength, truncateMiddle } from '@/lib/utils';
 import { useWireseal } from './app-providers';
+import {
+  CHAT_SESSION_KEY_STORAGE,
+  clearChatTabSessionKey,
+  readRoutingPrefs,
+  ROUTING_PREFS_CHANGE_EVENT,
+  type WiresealRoutingPreferences,
+} from '@/lib/routing-prefs';
 import { WiresealLogo } from './wireseal-logo';
 import {
   blobToDataUrl,
@@ -92,7 +99,7 @@ import {
   isCooldownExhaustedEntry,
 } from './chat/chat-turn';
 
-const SESSION_KEY_STORAGE = 'wireseal_chat_session_key';
+const SESSION_KEY_STORAGE = CHAT_SESSION_KEY_STORAGE;
 const DEFAULT_CHAT_MODEL = 'wireseal/never-stop';
 const MODEL_LISTBOX_ID = 'chat-model-listbox';
 export const SHOW_LOCKED_SENTINEL = '__wireseal_show_locked__';
@@ -736,12 +743,59 @@ export function ChatWorkspace() {
     };
   }, [isSignedIn]);
 
-  // The saved preference hydrates after mount. Explicit opt-outs stay local to chat.
+  // The saved preference hydrates after mount and reacts to WebMCP preference updates.
   React.useEffect(() => {
-    if (zdrOnly) {
-      setModifiers((prev) => ({ ...prev, zdr: true, online: false }));
+    const prefs = readRoutingPrefs();
+    setModifiers((prev) => ({
+      ...prev,
+      zdr: prefs.zdrOnly || zdrOnly,
+      redact: prefs.redact ? true : prev.redact,
+      neverStop: prefs.neverStop,
+      ...(prefs.zdrOnly || zdrOnly ? { online: false } : {}),
+    }));
+    if (!initialModelParam && prefs.defaultModel && prefs.defaultModel !== DEFAULT_CHAT_MODEL) {
+      setSelectedModelId(prefs.defaultModel);
     }
-  }, [zdrOnly]);
+
+    function onPrefsChange(event: Event) {
+      const detail = (event as CustomEvent<WiresealRoutingPreferences>).detail;
+      if (!detail) return;
+      setModifiers((prev) => ({
+        ...prev,
+        zdr: detail.zdrOnly,
+        redact: detail.redact,
+        neverStop: detail.neverStop,
+        ...(detail.zdrOnly ? { online: false } : {}),
+      }));
+      if (detail.defaultModel) {
+        setSelectedModelId(detail.defaultModel);
+      }
+    }
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener(ROUTING_PREFS_CHANGE_EVENT, onPrefsChange);
+    }
+    return () => {
+      if (typeof window.removeEventListener === 'function') {
+        window.removeEventListener(ROUTING_PREFS_CHANGE_EVENT, onPrefsChange);
+      }
+    };
+  }, [zdrOnly, initialModelParam]);
+
+  // Clear opt-in tab-scoped API key whenever signed-in user signs out or changes identity
+  const prevChatUserIdRef = React.useRef<string | null | undefined>(undefined);
+  React.useEffect(() => {
+    const currentUserId = session?.user?.id ?? null;
+    if (prevChatUserIdRef.current === undefined) {
+      prevChatUserIdRef.current = currentUserId;
+      return;
+    }
+    if (prevChatUserIdRef.current !== currentUserId) {
+      prevChatUserIdRef.current = currentUserId;
+      clearChatTabSessionKey();
+      setLocalApiKey('');
+      setRememberInTab(false);
+    }
+  }, [session?.user?.id]);
 
   // Close popovers on outside click or Escape
   React.useEffect(() => {
@@ -1172,7 +1226,7 @@ export function ChatWorkspace() {
   const handleInspectReceipt = React.useCallback(
     async (modelId: string, receiptId: string) => {
       const receipt = await fetchReceiptWithRetry(receiptId);
-      openProofForModel(modelId, receipt ?? undefined);
+      openProofForModel(modelId, receipt ?? undefined, receiptId);
     },
     [openProofForModel],
   );

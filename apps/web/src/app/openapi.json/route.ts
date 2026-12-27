@@ -1839,8 +1839,9 @@ export async function GET() {
         },
         DecisionRequest: {
           type: 'object',
-          description: 'Unified Calibrated Decision / System One evaluation request.',
+          description: 'Unified Calibrated Decision / System One evaluation request. Requires `questions` and either `input` or `state`.',
           required: ['questions'],
+          anyOf: [{ required: ['input'] }, { required: ['state'] }],
           properties: {
             model: flexibleModelSchema(
               'Calibrated Decision model ID or `wireseal/decision` router alias.',
@@ -1849,14 +1850,17 @@ export async function GET() {
             ),
             input: {
               type: 'string',
+              minLength: 1,
               description: 'Text or JSON-serialized state to evaluate (alias of `state`).',
             },
             state: {
               type: 'string',
+              minLength: 1,
               description: 'Text or JSON-serialized state to evaluate (alias of `input`).',
             },
             questions: {
               type: 'object',
+              minProperties: 1,
               description:
                 'Non-empty map of question IDs to calibrated schemas (`noul`/`predicate`, `choice`, `score`, `locate`). Wireseal translates criteria fields automatically per upstream provider.',
               additionalProperties: { $ref: '#/components/schemas/DecisionQuestionSpec' },
@@ -1867,6 +1871,11 @@ export async function GET() {
         DecisionAnswerEntry: {
           type: 'object',
           description: 'Calibrated verdict and probability score for a single decision question.',
+          anyOf: [
+            { required: ['verdict'] },
+            { required: ['probability'] },
+            { required: ['score'] },
+          ],
           properties: {
             verdict: { type: 'string', description: 'Selected boolean label, choice value, or rubric verdict.' },
             probability: {
@@ -3367,6 +3376,24 @@ export async function GET() {
                 },
               },
             },
+            '202': {
+              description: 'Asynchronous 3D generation job accepted (poll status URL / job ID until ready).',
+              headers: mediaResponseHeaders,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['status'],
+                    properties: {
+                      id: { type: 'string', description: 'Async 3D job identifier.' },
+                      status: { type: 'string', description: 'Job lifecycle status (e.g. pending, processing, queued).' },
+                      status_url: { type: 'string', format: 'uri', description: 'Optional upstream status URL.' },
+                      model: { type: 'string', description: 'Canonical 3D model ID.' },
+                    },
+                  },
+                },
+              },
+            },
           },
         },
       },
@@ -3435,6 +3462,159 @@ export async function GET() {
                 },
                 'text/plain': {
                   schema: { type: 'string', description: 'Raw C2SP tlog-checkpoint signed note.' },
+                },
+              },
+            },
+          },
+        },
+      },
+      '/v1/transparency/{tilePath}': {
+        get: {
+          tags: ['Authenticity & Transparency'],
+          summary: 'Fetch RFC 6962 C2SP tlog-tiles proof shards',
+          description:
+            'Serves immutable C2SP `tlog-tiles` binary shards (e.g. `tile/0/000` or `tile/0/x000/001.p/12`) for client-side inclusion proof verification.',
+          security: [],
+          parameters: [
+            {
+              name: 'tilePath',
+              in: 'path',
+              required: true,
+              schema: { type: 'string', pattern: '^tile/[0-9]+/[A-Za-z0-9/_.-]+$' },
+              description: 'C2SP tile shard path beneath `/v1/transparency/`.',
+            },
+          ],
+          responses: {
+            '200': {
+              description: 'Binary concatenation of 32-byte RFC 6962 SHA-256 hashes.',
+              content: {
+                'application/octet-stream': {
+                  schema: { type: 'string', format: 'binary' },
+                },
+              },
+            },
+            '404': {
+              description: 'Requested tile shard not found.',
+              content: errorContent,
+            },
+          },
+        },
+      },
+      '/v1/account/telemetry': {
+        get: {
+          tags: ['Account & Keys'],
+          summary: 'Gateway account telemetry and active cooldowns',
+          description:
+            'Returns real-time provider cooldowns, recent request counts, and quota usage telemetry scoped to the authenticated Scoped Virtual Key.',
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:read'] }],
+          responses: {
+            '200': {
+              description: 'Account telemetry snapshot JSON.',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      activeCooldowns: {
+                        type: 'array',
+                        items: {
+                          type: 'object',
+                          properties: {
+                            provider: { type: 'string' },
+                            keyLabel: { type: 'string' },
+                            reason: { type: 'string' },
+                            cooldownUntilMs: { type: 'integer' },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      '/v1/account/pool-preferences': {
+        get: {
+          tags: ['Account & Keys'],
+          summary: 'Read account pool routing preferences',
+          description:
+            'Returns saved provider ordering, opt-in non-ZDR toggles, and default routing preferences for the authenticated account.',
+          security: [{ BearerAuth: [] }, { OAuth2: ['mcp:read'] }],
+          responses: {
+            '200': {
+              description: 'Current account pool preferences JSON.',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      preferredProviders: {
+                        type: 'array',
+                        items: { type: 'string' },
+                        description: 'Ordered provider preference list.',
+                      },
+                      allowNonZdr: {
+                        type: 'boolean',
+                        description: 'Whether opt-in non-ZDR pools are enabled.',
+                      },
+                      updatedAt: {
+                        type: 'string',
+                        format: 'date-time',
+                        description: 'Timestamp of the last preference update.',
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        put: {
+          tags: ['Account & Keys'],
+          summary: 'Update account pool routing preferences',
+          description:
+            'Updates saved provider ordering and routing preferences for the authenticated account.',
+          security: [{ BearerAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    preferredProviders: {
+                      type: 'array',
+                      items: { type: 'string' },
+                      description: 'Ordered provider preference list.',
+                    },
+                    allowNonZdr: {
+                      type: 'boolean',
+                      description: 'Whether opt-in non-ZDR pools are enabled.',
+                    },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Updated pool preferences JSON.',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      ok: { type: 'boolean' },
+                      preferredProviders: {
+                        type: 'array',
+                        items: { type: 'string' },
+                      },
+                      allowNonZdr: { type: 'boolean' },
+                      updatedAt: { type: 'string', format: 'date-time' },
+                    },
+                  },
                 },
               },
             },
@@ -3809,6 +3989,10 @@ export async function GET() {
     'post /v1/3d/generations': 'create3dGeneration',
     'post /v1/videos/generations': 'createVideoGeneration',
     'get /v1/transparency/checkpoint': 'getTransparencyCheckpoint',
+    'get /v1/transparency/{tilePath}': 'getTransparencyTile',
+    'get /v1/account/telemetry': 'getGatewayAccountTelemetry',
+    'get /v1/account/pool-preferences': 'getGatewayPoolPreferences',
+    'put /v1/account/pool-preferences': 'updateGatewayPoolPreferences',
     'get /oauth/kilo-client.json': 'getKiloCimdMetadata',
     'get /api/status': 'getPortalStatus',
     'get /api/incidents': 'listPortalIncidents',

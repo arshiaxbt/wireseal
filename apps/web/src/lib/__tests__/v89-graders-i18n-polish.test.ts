@@ -17,8 +17,9 @@ const WEB_ROOT = resolve(import.meta.dirname, '../../..');
 describe('V8.9 Web Graders A+, Persian RTL Polish & Anti-Slop', () => {
   it('sets strict non-HTML CSP, functional HTML fallback CSP, and tightened Permissions-Policy across config and edge wrapper', () => {
     const nextConfig = readFileSync(resolve(WEB_ROOT, 'next.config.ts'), 'utf8');
+    const cspConfig = readFileSync(resolve(WEB_ROOT, 'src/lib/csp-config.ts'), 'utf8');
     expect(nextConfig).toContain('NON_HTML_CSP_HEADER');
-    expect(nextConfig).toContain(
+    expect(cspConfig).toContain(
       "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
     );
     expect(nextConfig).toContain('HTML_CSP_HEADER');

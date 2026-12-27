@@ -99,7 +99,7 @@ async function sendViaLoops(
       body = null;
     }
 
-    if (res.ok && body?.success !== false) {
+    if (res.ok && body?.success === true) {
       return { ok: true, provider: 'loops' };
     }
 

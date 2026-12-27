@@ -121,7 +121,7 @@ export function renderHomeMarkdown(): string {
 ## Comparison vs Alternatives
 | Feature | Wireseal | OpenRouter | LiteLLM |
 | :--- | :--- | :--- | :--- |
-| BYOK Markup | 0% (Dec 2026 policy; $0.00) | 5% above 1M req/mo (Dec 2026) | Self-hosted / enterprise |
+| BYOK Markup | 0% (Dec 2026 policy; $0.00) | 5% above $25,000/mo inference (Dec 2026) | Self-hosted / enterprise |
 | Zero-Card Providers | ${PROVIDER_LIST.length} recurring (${totalModels} models) | 1 aggregator | DIY credentials |
 | Cryptographic Receipts | Ed25519 + C2SP Merkle log | None | None |
 | Secret Redaction (\`:redact\`) | Built-in RAM-only reversible shield | None | Custom guardrails |
@@ -254,8 +254,8 @@ export function renderRouteMarkdown(rawPath: string): {
       const localizedUrl = `${APP_URL}${localizePath(parsedLocale.basePath, parsedLocale.locale)}`;
       return {
         status: 200,
-        locale: parsedLocale.locale,
-        markdown: `${baseResult.markdown.trimEnd()}\n\n- **Localized Web UI (${parsedLocale.locale}):** ${localizedUrl}`,
+        locale: 'en',
+        markdown: `> **Language Notice:** This Markdown mirror is currently published in English (\`en\`). Localized web UI (${parsedLocale.locale}): ${localizedUrl}\n\n${baseResult.markdown.trimEnd()}\n\n- **Localized Web UI (${parsedLocale.locale}):** ${localizedUrl}`,
       };
     }
     return baseResult;
@@ -614,7 +614,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
 - **Machine-Readable Pricing (Markdown):** ${APP_URL}/pricing.md
 - **Model Catalog:** ${totalModels} verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision models) across ${PROVIDER_LIST.length} recurring zero-card providers.
 - **Included at $0.00 (Dec 2026 Policy):** OpenAI Chat/Responses, Anthropic \`/v1/messages\`, Calibrated Decisions (\`/v1/decisions\`), Streamable HTTP MCP (\`/mcp\`), Ed25519 receipts + 15-minute C2SP Merkle compaction, Scoped Virtual Keys, and all 8 modifiers (\`:zdr\`, \`:redact\`, \`:compact\`, \`:cache\`, \`:online\`, \`:never-stop\`, \`:fast\`, \`:fallback\`).
-- **Comparison Note:** OpenRouter charges a 5% BYOK fee above 1M req/mo as of Dec 2026 and $4 per 1,000 search results for \`:online\`; Wireseal provides \`:online\` at $0.00 on your connected pools.
+- **Comparison Note:** OpenRouter charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) as of Dec 2026 and $4 per 1,000 search results for \`:online\`; Wireseal provides \`:online\` at $0.00 on your connected pools.
 - **Commercial AGPL-3.0 License & Hosting Support:** Commercial licensing or Enterprise SLA via \`support@wireseal.dev\`. Optional crypto support for hosting (ETH / USDC): \`0xarshia.eth\` (\`0xcd0b67a61e5e8f4616c19e421e929813b6d947df\`). See ${APP_URL}/pricing#support.
 - **Get Started:** ${APP_URL}/keys`,
     };
@@ -654,7 +654,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
       '/privacy': {
         title: 'Wireseal Privacy Policy',
         summary:
-          'Effective December 25, 2026. Zero server-side prompt logging, ciphertext-only credential caching, optional :cache (bypassed on :zdr/:redact), local IndexedDB /chat storage, Microsoft Clarity analytics disclosure, 7-day digest-only receipts, and privacy@wireseal.dev contact.',
+          'Effective December 27, 2026. Zero server-side prompt logging, ciphertext-only credential caching, optional :cache (bypassed on :zdr/:redact/stream), local IndexedDB /chat storage, DNT/GPC-honoring Clarity & cookieless PostHog EU/US analytics disclosure, separate 7-day receipt vs public cache vs transparency-log metadata retention, session IP/user-agent disclosure, and privacy@wireseal.dev contact.',
       },
       '/terms': {
         title: 'Wireseal Terms of Service',

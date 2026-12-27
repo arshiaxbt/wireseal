@@ -126,7 +126,7 @@ export const ruPages: LocalizedPagesCopy = {
     colCapability: 'Возможность',
     rowByokMarkup: 'Наценка на BYOK',
     rowByokWireseal: '0% ($0.00)',
-    rowByokOpenRouter: 'Комиссия 5% свыше 1M запр./мес',
+    rowByokOpenRouter: 'Комиссия 5% свыше $25 000/мес инференса',
     rowByokLiteLlm: 'Self-hosted / платный enterprise',
     rowOnline: 'Живой поиск в сети',
     rowOnlineWireseal: 'Включён ($0.00)',

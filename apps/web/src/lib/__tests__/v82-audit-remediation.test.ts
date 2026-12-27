@@ -686,7 +686,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
   describe('R4: Privacy & Clarity Disclosures, Real Sample Assets, Claim Hygiene & Receipt Copy', () => {
     it('discloses Microsoft Clarity, :cache, IndexedDB, Dec 25 2026 effective date, privacy@wireseal.dev & deletion steps on /privacy', () => {
       const html = renderToStaticMarkup(React.createElement(PrivacyPage));
-      expect(html).toContain('December 25, 2026');
+      expect(html).toContain('December 27, 2026');
       expect(html).toContain('Microsoft Clarity');
       expect(html).toContain('/keys');
       expect(html).toContain('/chat');
@@ -1037,9 +1037,15 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
         resolve(WEB_ROOT, 'src/components/app-providers.tsx'),
         'utf8',
       );
-      expect(providersSrc).toContain("const ZDR_STORAGE_KEY = 'wireseal:zdr-only'");
-      expect(providersSrc).toContain("params.get('zdr')");
-      expect(providersSrc).toContain('localStorage.setItem(ZDR_STORAGE_KEY');
+      const routingPrefsSrc = readFileSync(
+        resolve(WEB_ROOT, 'src/lib/routing-prefs.ts'),
+        'utf8',
+      );
+      expect(providersSrc).toContain('readRoutingPrefs');
+      expect(providersSrc).toContain('writeRoutingPrefs');
+      expect(routingPrefsSrc).toContain("LEGACY_ZDR_STORAGE_KEY = 'wireseal:zdr-only'");
+      expect(routingPrefsSrc).toContain("params.get('zdr')");
+      expect(routingPrefsSrc).toContain('storage.setItem(ROUTING_PREFS_STORAGE_KEY');
 
       const modalSrc = readFileSync(resolve(WEB_ROOT, 'src/components/get-key-modal.tsx'), 'utf8');
       expect(modalSrc).toContain('zdrBlockedOnModel');

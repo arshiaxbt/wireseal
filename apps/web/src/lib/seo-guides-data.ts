@@ -353,7 +353,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     competitorCategory: 'Hosted Paid & Free AI Model Marketplace',
     title: 'Wireseal vs OpenRouter — 0% BYOK Fee',
     metaDescription:
-      'Wireseal vs OpenRouter: 0% vs 5% BYOK fee above 1M req/mo (Dec 2026), stacking zero-card free providers, Ed25519 Merkle receipts & :redact.',
+      'Wireseal vs OpenRouter: 0% vs 5% BYOK fee above $25,000/mo inference (Dec 2026), stacking zero-card free providers, Ed25519 receipts & :redact.',
     headline: 'Wireseal vs OpenRouter',
     targetKeywords: [
       'OpenRouter alternative',
@@ -361,12 +361,12 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
       'OpenRouter 50 RPD free limit',
       'free OpenRouter alternative',
     ],
-    verdictSummary: `Wireseal is an open-source, $0.00 recurring AI gateway (As of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change) stacking ${LIVE_STATS.providerCount} truly free zero-card providers (${LIVE_STATS.totalModels} verified models), including OpenRouter Free via 1-Click OAuth PKCE. OpenRouter caps $0-balance free usage at 50 RPD and charges a 5% BYOK fee above 1M req/mo as of Dec 2026 (plus $4 per 1,000 search results for :online), whereas Wireseal adds cross-provider :never-stop failover, Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose OpenRouter if you want prepaid credit billing for hundreds of paid proprietary models under one invoice; choose Wireseal to stack $0.00 recurring pools at 0% markup with cryptographic authenticity.`,
+    verdictSummary: `Wireseal is an open-source, $0.00 recurring AI gateway (As of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change) stacking ${LIVE_STATS.providerCount} truly free zero-card providers (${LIVE_STATS.totalModels} verified models), including OpenRouter Free via 1-Click OAuth PKCE. OpenRouter caps $0-balance free usage at 50 RPD and charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) as of Dec 2026 (plus $4 per 1,000 search results for :online), whereas Wireseal adds cross-provider :never-stop failover, Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose OpenRouter if you want prepaid credit billing for hundreds of paid proprietary models under one invoice; choose Wireseal to stack $0.00 recurring pools at 0% markup with cryptographic authenticity.`,
     tldrStats: [
       {
         label: 'BYOK Markup Fee',
         wiresealValue: '0% (Dec 2026 policy)',
-        competitorValue: '5% BYOK fee above 1M req/mo (Dec 2026)',
+        competitorValue: '5% BYOK fee above $25,000/mo inference (Dec 2026)',
       },
       {
         label: '$0.00 Free Daily Pool',
@@ -386,7 +386,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     ],
     masterSummary: {
       pricingModel: 'Prepaid credits + 50 RPD free tier',
-      byokFee: '5% BYOK fee above 1M req/mo (Dec 2026)',
+      byokFee: '5% BYOK fee above $25,000/mo inference (Dec 2026)',
       freeTierCeiling: '50 RPD ($0) / 1,000 RPD (≥$10)',
       cryptoReceipts: 'No',
       privacyModifiers: 'ZDR toggle & :online ($4 / 1,000 search results)',
@@ -396,7 +396,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
       {
         feature: 'Platform & BYOK Markup',
         wireseal: 'As of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change',
-        competitor: 'Credit purchase fee + 5% BYOK fee above 1M req/mo as of Dec 2026',
+        competitor: 'Credit purchase fee + 5% BYOK fee above $25,000/mo in list-price inference (Standard/Business; custom Enterprise) as of Dec 2026',
         note: 'Wireseal enforces 100% Zero-Operator-AI-Spend — you never deposit funds.',
       },
       {
@@ -440,7 +440,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     ],
     whenChooseWireseal: [
       `You want truly $0.00 recurring AI capacity without a credit card by stacking ${LIVE_STATS.providerCount} providers (OpenRouter, Groq, Google AI Studio, Cloudflare Workers AI, NVIDIA NIM, Kado, Munito, and more) behind a single wsl_live_ key.`,
-      'You refuse to pay a 5% BYOK fee above 1M req/mo (as of Dec 2026) on your own upstream provider credentials or hit OpenRouter’s 50 RPD free wall mid-session.',
+      'You refuse to pay a 5% BYOK fee above $25,000/mo in list-price inference (as of Dec 2026) on your own upstream provider credentials or hit OpenRouter’s 50 RPD free wall mid-session.',
       'You need cryptographic proof against silent quantization or model swaps via Ed25519 signed receipts and 15-minute RFC 6962 C2SP Merkle compaction.',
       'You want reversible RAM-only secret scrubbing (:redact), prompt compaction (:compact), $0 edge caching (:cache), and fail-closed :zdr (HTTP 422) out of the box.',
       'You want native Anthropic /v1/messages for Claude Code, Streamable HTTP MCP (/mcp), and an open-source Cloudflare Workers deployment.',
@@ -454,7 +454,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     migrationTitle: 'Drop-In Migration from OpenRouter to Wireseal (30 Seconds)',
     migrationNote:
       'Keep your existing OpenAI SDK code. Swap baseURL to https://api.wireseal.dev/v1, link OpenRouter Free via 1-Click OAuth plus 2–3 extra zero-card pools in /keys, and append :never-stop:redact.',
-    migrationBeforeLabel: 'Before (OpenRouter — 50 RPD $0 cap, 5% BYOK fee above 1M req/mo)',
+    migrationBeforeLabel: 'Before (OpenRouter — 50 RPD $0 cap, 5% BYOK fee above $25,000/mo inference)',
     migrationBeforeCode: `import OpenAI from "openai";
 
 const client = new OpenAI({
@@ -482,7 +482,7 @@ const res = await client.chat.completions.create({
       {
         question: 'Does Wireseal charge a 5% BYOK fee like OpenRouter?',
         answer:
-          'No. As of Dec 2026, Wireseal is $0.00 with 0% BYOK markup (advance notice provided before any fee policy change), whereas OpenRouter charges a 5% BYOK fee above 1M req/mo as of Dec 2026. Every Wireseal request executes directly on your own 1-Click OAuth or zero-card BYOK credentials encrypted with AES-256-GCM in your vault (up to 100 slots) or passed statelessly via X-Provider-Key.',
+          'No. As of Dec 2026, Wireseal is $0.00 with 0% BYOK markup (advance notice provided before any fee policy change), whereas OpenRouter charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) as of Dec 2026. Every Wireseal request executes directly on your own 1-Click OAuth or zero-card BYOK credentials encrypted with AES-256-GCM in your vault (up to 100 slots) or passed statelessly via X-Provider-Key.',
       },
       {
         question: 'Can I keep using my OpenRouter Free account inside Wireseal?',
@@ -1025,15 +1025,15 @@ claude --model "wireseal/auto-code:redact:zdr"`,
     categoryBadge: 'IDE Setup',
     title: 'Free Cursor IDE API — Zero-Card BYOK',
     metaDescription:
-      'Use free AI models in Cursor IDE with Wireseal: OpenAI Base URL setup, wireseal/never-stop:redact failover, Scoped Virtual Keys & 0% markup.',
+      'Use free AI models in Cursor IDE with Wireseal: OpenAI Base URL, wireseal/never-stop:zdr:redact failover, Scoped Virtual Keys & 0% markup.',
     headline: 'How to Use Free AI Models in Cursor IDE (Zero-Card BYOK Guide)',
     targetKeywords: [
       'free API for Cursor IDE',
       'Cursor BYOK free models',
       'Cursor OpenAI Base URL free',
-      'wireseal/never-stop:redact Cursor',
+      'wireseal/never-stop:zdr:redact Cursor',
     ],
-    tldr: `Point Cursor IDE’s OpenAI Base URL to ${SEO_API_URL}/v1 with a $0.00 Wireseal Scoped Virtual Key to unlock ${LIVE_STATS.totalModels} verified models across ${LIVE_STATS.providerCount} zero-card providers at 0% BYOK markup. Using model slug wireseal/never-stop:redact gives Cursor automatic multi-provider failover on HTTP 429, RAM-only secret redaction before code leaves the edge, fail-closed :zdr (HTTP 422) for private repos, and Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log.`,
+    tldr: `Point Cursor IDE’s OpenAI Base URL to ${SEO_API_URL}/v1 with a $0.00 Wireseal Scoped Virtual Key to unlock ${LIVE_STATS.totalModels} verified models across ${LIVE_STATS.providerCount} zero-card providers at 0% BYOK markup. Using model slug wireseal/never-stop:zdr:redact combines independent modifiers: :never-stop enables multi-provider failover on HTTP 429, :redact runs RAM-only secret scrubbing (it does NOT imply Zero Data Retention), and :zdr explicitly enforces fail-closed Zero Data Retention (HTTP 422) for private repos — all sealed with Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log.`,
     quickSpecs: [
       {
         label: 'OpenAI Base URL',
@@ -1043,8 +1043,8 @@ claude --model "wireseal/auto-code:redact:zdr"`,
       },
       {
         label: 'Recommended Slug',
-        value: 'wireseal/never-stop:redact',
-        detail: 'Auto-failover + RAM secret shield',
+        value: 'wireseal/never-stop:zdr:redact',
+        detail: 'Failover + ZDR (422) + RAM secret shield',
         mono: true,
       },
       {
@@ -1076,8 +1076,9 @@ claude --model "wireseal/auto-code:redact:zdr"`,
 OpenAI API Key:            wsl_live_YOUR_SCOPED_KEY
 
 # Add any of these custom model slugs in Cursor → Models → + Add model:
-wireseal/never-stop:redact
-deepseek/deepseek-v4.1-flash-1214:never-stop:redact
+# Modifiers are independent: :redact scrubs secrets, :zdr enforces retention, :never-stop fails over.
+wireseal/never-stop:zdr:redact
+deepseek/deepseek-v4.1-flash-1214:never-stop:zdr:redact
 z-ai/glm-5.3:free:zdr:redact`,
       },
       {

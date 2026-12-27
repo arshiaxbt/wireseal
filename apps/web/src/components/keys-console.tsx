@@ -51,6 +51,8 @@ import {
 import { MEDIA_MODELS, type MediaModality } from '@wireseal/shared/media-models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
+import { trackFunnelEvent } from '@/lib/analytics';
+import { clearChatTabSessionKey, readRoutingPrefs } from '@/lib/routing-prefs';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
 import type { CredentialBalancesPayload } from '@/app/api/credentials/balances/route';
 import { useWireseal } from './app-providers';
@@ -663,6 +665,7 @@ export function KeysConsole({
     openProofForModel,
     lastMintedKey,
     setLastMintedKey,
+    zdrOnly,
   } = useWireseal();
   const { t, locale } = useI18n();
   const [uiByLocale, setUiByLocale] = React.useState<Partial<Record<Locale, KeysUiStrings>>>(
@@ -698,6 +701,9 @@ export function KeysConsole({
   const noticeParam = searchParams.get('notice')?.trim() ?? null;
   const focusedProviderParam = searchParams.get('provider')?.trim() ?? null;
   const autoKeyParam = searchParams.get('auto_key')?.trim() ?? null;
+  const zdrParamRaw = searchParams.get('zdr')?.trim().toLowerCase() ?? null;
+  const requestedZdrOnly = zdrParamRaw === '1' || zdrParamRaw === 'true';
+  const authCallbackUrl = requestedZdrOnly ? '/keys?zdr=1' : '/keys';
   const modelParam = searchParams.get('model')?.trim() ?? null;
   const [noticeDismissed, setNoticeDismissed] = React.useState(false);
   const [linkBannerDismissed, setLinkBannerDismissed] = React.useState(false);
@@ -1002,13 +1008,18 @@ export function KeysConsole({
         ) {
           autoMintAttemptedRef.current = true;
           try {
+            const effectiveAutoMintZdr =
+              requestedZdrOnly || zdrOnly || readRoutingPrefs().zdrOnly;
             const mintRes = await fetch('/api/keys', {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
                 ...authHeaders(),
               },
-              body: JSON.stringify({ action: 'auto_mint_first' }),
+              body: JSON.stringify({
+                action: 'auto_mint_first',
+                ...(effectiveAutoMintZdr ? { zdrOnly: true, scopePreset: 'zdr' } : {}),
+              }),
             });
             if (mintRes.ok) {
               const mintData = (await mintRes.json()) as {
@@ -1239,8 +1250,20 @@ export function KeysConsole({
     }
     setAuthBusy(true);
     setAuthBusyProvider(provider);
+    void trackFunnelEvent('wireseal_oauth_started', {
+      provider,
+      zdrOnly: requestedZdrOnly || zdrOnly,
+    });
     try {
-      await signIn.social({ provider, callbackURL: '/keys' });
+      const result = (await signIn.social({
+        provider,
+        callbackURL: authCallbackUrl,
+      })) as { error?: { message?: string } | null } | undefined;
+      if (result?.error) {
+        setAuthError(result.error.message || failedMsg);
+        setAuthBusy(false);
+        setAuthBusyProvider(null);
+      }
     } catch {
       setAuthError(failedMsg);
       setAuthBusy(false);
@@ -1257,10 +1280,14 @@ export function KeysConsole({
       return;
     }
     setAuthBusy(true);
+    void trackFunnelEvent('wireseal_oauth_started', {
+      provider: 'magic-link',
+      zdrOnly: requestedZdrOnly || zdrOnly,
+    });
     try {
       const result = await authClient.signIn.magicLink({
         email: email.trim(),
-        callbackURL: '/keys',
+        callbackURL: authCallbackUrl,
         ...(magicTurnstileToken
           ? {
               fetchOptions: {
@@ -1405,6 +1432,10 @@ export function KeysConsole({
         setAutoMintedBanner(false);
         setRevealedKey(created.plaintextKey);
         setLastMintedKey(created.plaintextKey);
+        void trackFunnelEvent('wireseal_key_minted', {
+          zdrOnly: Boolean(created.zdrOnly ?? effectiveZdrOnly),
+          scopePreset: created.scopePreset ?? newKeyScopePreset,
+        });
         setCreateBarOpen(false);
         setKeyRulesOpen(false);
         setKeys((prev) => [
@@ -1443,6 +1474,7 @@ export function KeysConsole({
 
   async function handleRevokeKey(id: string) {
     setRevokingId(id);
+    setMintError(null);
     try {
       const revokedTarget = keys.find((k) => k.id === id);
       const res = await fetch('/api/keys', {
@@ -1458,9 +1490,17 @@ export function KeysConsole({
           }
           if (lastMintedKey?.startsWith(revokedTarget.start)) {
             setLastMintedKey(null);
+            clearChatTabSessionKey();
           }
         }
+      } else {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        setMintError(
+          errData.error ?? `Failed to revoke API key (HTTP ${res.status}). Please retry.`,
+        );
       }
+    } catch {
+      setMintError('Network error while revoking API key. Key remains active until confirmed.');
     } finally {
       setRevokingId(null);
     }
@@ -1948,6 +1988,7 @@ export function KeysConsole({
       }).catch(() => {});
     }
     setDemoSignedIn(false);
+    clearChatTabSessionKey();
     resetAccountQuotas();
     setKeys([]);
     setHasLoadedKeys(false);

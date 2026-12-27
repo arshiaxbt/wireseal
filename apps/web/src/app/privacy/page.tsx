@@ -65,7 +65,7 @@ export default function PrivacyPage() {
             Privacy Policy
           </h1>
           <span className="font-mono text-[11px] text-muted-foreground">
-            Effective Date: December 25, 2026
+            Effective Date: December 27, 2026
           </span>
         </div>
         <p className="text-xs text-muted-foreground">
@@ -88,7 +88,7 @@ export default function PrivacyPage() {
           </p>
           <ul className="max-w-[68ch] list-disc space-y-1.5 ps-5 text-xs leading-relaxed text-secondary-foreground">
             <li>
-              <strong className="font-medium text-foreground">Optional <code className="font-mono">:cache</code> Edge Caching:</strong> When you explicitly enable <code className="font-mono text-foreground">:cache</code> or <code className="font-mono text-foreground">X-Wireseal-Cache: true|auto</code>, exact-match deterministic non-streaming responses are cached in the Cloudflare Edge Cache (30s–3600s TTL, default 300s), keyed per user. Caching is strictly bypassed (<code className="font-mono text-foreground">X-Wireseal-Cache: BYPASS</code>) whenever <code className="font-mono text-foreground">:zdr</code>, <code className="font-mono text-foreground">:redact</code>, <code className="font-mono text-foreground">stream: true</code>, <code className="font-mono text-foreground">no-store</code>, or active redactions are present.
+              <strong className="font-medium text-foreground">Optional <code className="font-mono">:cache</code> Edge Caching:</strong> When you explicitly enable <code className="font-mono text-foreground">:cache</code> or <code className="font-mono text-foreground">X-Wireseal-Cache: true|auto</code>, exact-match deterministic non-streaming responses may be cached in the Cloudflare Edge Cache (30s–3600s TTL, default 300s), keyed per user. Caching is intended to be bypassed (<code className="font-mono text-foreground">X-Wireseal-Cache: BYPASS</code>) whenever <code className="font-mono text-foreground">:zdr</code>, <code className="font-mono text-foreground">:redact</code>, <code className="font-mono text-foreground">stream: true</code>, <code className="font-mono text-foreground">no-store</code>, or active redactions are present.
             </li>
             <li>
               <strong className="font-medium text-foreground">Browser-Local IndexedDB Chat History (<code className="font-mono">/chat</code>):</strong> Conversations, system prompts, and uploaded image/OCR attachments in the <Link href="/chat" className="text-foreground underline underline-offset-4">/chat</Link> workspace are stored locally inside your browser&apos;s IndexedDB (<code className="font-mono text-foreground">wireseal_chat_v1</code>) on your device and are never uploaded to Wireseal&apos;s database.
@@ -104,10 +104,15 @@ export default function PrivacyPage() {
         </section>
 
         <section className="space-y-1.5 py-5">
-          <h2 className="text-sm font-semibold text-foreground">Digest-Only Receipts (7-Day TTL)</h2>
+          <h2 className="text-sm font-semibold text-foreground">Digest-Only Receipts, Edge Cache &amp; Transparency Log Retention</h2>
           <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
-            Persisted receipts store only SHA-256 request/response hashes, model/origin metadata, latency, and an Ed25519 signature — zero plaintext — and expire after 7 days.
+            Persisted receipts store only SHA-256 request/response hashes, model/origin metadata, latency, and an Ed25519 signature — zero plaintext prompts or completions. Separate retention tiers apply:
           </p>
+          <ul className="max-w-[68ch] list-disc space-y-1.5 ps-5 text-xs leading-relaxed text-secondary-foreground">
+            <li><strong className="font-medium text-foreground">Primary receipt records (7-day TTL):</strong> Individual lookup records in D1 expire and are pruned after 7 days.</li>
+            <li><strong className="font-medium text-foreground">Public HTTP edge cache:</strong> Successfully retrieved receipts may remain cached briefly in CDN/browser caches beyond expiry according to their <code className="font-mono text-foreground">Cache-Control</code> header.</li>
+            <li><strong className="font-medium text-foreground">Append-only C2SP Merkle transparency log:</strong> Compacted leaf entries retain canonical receipt digests and public verification metadata (no prompt or completion text) so historical inclusion proofs remain mathematically verifiable.</li>
+          </ul>
         </section>
 
         <section className="space-y-1.5 py-5">
@@ -127,16 +132,19 @@ export default function PrivacyPage() {
         </section>
 
         <section className="space-y-2 py-5">
-          <h2 className="text-sm font-semibold text-foreground">Microsoft Clarity Analytics, Retention &amp; Opt-Out Controls</h2>
+          <h2 className="text-sm font-semibold text-foreground">Analytics (Microsoft Clarity &amp; Cookieless PostHog), Retention &amp; Opt-Out Controls</h2>
           <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
-            On public production documentation and catalog pages, Wireseal uses Microsoft Clarity strictly for aggregate UX and performance analytics (page navigation, interaction heatmaps, and Core Web Vitals diagnostics).
+            On public production documentation and catalog pages, Wireseal uses two privacy-bounded analytics systems strictly for aggregate UX, onboarding funnel, and performance diagnostics:
           </p>
           <ul className="max-w-[68ch] list-disc space-y-1.5 ps-5 text-xs leading-relaxed text-secondary-foreground">
             <li>
-              <strong className="font-medium text-foreground">Scope &amp; Sensitive Route Exclusion/Masking:</strong> Sensitive inputs, virtual keys, BYOK secrets, and interactive workspaces on <Link href="/keys" className="text-foreground underline underline-offset-4">/keys</Link> and <Link href="/chat" className="text-foreground underline underline-offset-4">/chat</Link> are masked/excluded from Clarity capture; prompts and API keys are never intentionally collected.
+              <strong className="font-medium text-foreground">Microsoft Clarity (pre-injection DNT/GPC opt-out &amp; sensitive-route isolation):</strong> The Clarity tag is never injected on <Link href="/keys" className="text-foreground underline underline-offset-4">/keys</Link>, <Link href="/chat" className="text-foreground underline underline-offset-4">/chat</Link>, or <code className="font-mono text-foreground">/admin</code>, and is skipped entirely before script injection whenever your browser signals Do Not Track (<code className="font-mono text-foreground">DNT: 1</code>) or Global Privacy Control (<code className="font-mono text-foreground">GPC</code>). Note that if Clarity loads on a public marketing page and you subsequently navigate to an excluded route in the same SPA session, Microsoft&apos;s script remains loaded in the tab with consent revoked until a full page reload.
             </li>
             <li>
-              <strong className="font-medium text-foreground">Retention &amp; Opt-Out:</strong> Clarity session data is governed by Microsoft&apos;s retention schedule (up to 13 months for aggregated telemetry, 30 days for session replays). You may opt out via browser Do Not Track (DNT) / Global Privacy Control (GPC) preferences, third-party script/cookie blockers, or{' '}
+              <strong className="font-medium text-foreground">Cookieless PostHog Funnel Analytics (US / EU endpoints):</strong> When configured in production, Wireseal emits query-stripped, cookieless events (<code className="font-mono text-foreground">$pageview</code>, <code className="font-mono text-foreground">wireseal_oauth_started</code>, <code className="font-mono text-foreground">wireseal_key_minted</code>, <code className="font-mono text-foreground">wireseal_connect_copied</code>, <code className="font-mono text-foreground">wireseal_receipt_verified</code>) directly to PostHog (<code className="font-mono text-foreground">us.i.posthog.com</code> or <code className="font-mono text-foreground">eu.i.posthog.com</code>) using RAM-only ephemeral IDs, <code className="font-mono text-foreground">$process_person_profile: false</code>, <code className="font-mono text-foreground">$ip: null</code>, and <code className="font-mono text-foreground">credentials: &apos;omit&apos;</code>.
+            </li>
+            <li>
+              <strong className="font-medium text-foreground">Retention &amp; Opt-Out:</strong> Clarity session data is governed by Microsoft&apos;s retention schedule (up to 13 months for aggregated telemetry, 30 days for session replays). You may opt out via DNT/GPC headers, script/cookie blockers, or{' '}
               <a
                 href="https://clarity.microsoft.com/terms"
                 target="_blank"
@@ -150,9 +158,9 @@ export default function PrivacyPage() {
         </section>
 
         <section className="space-y-1.5 py-5">
-          <h2 className="text-sm font-semibold text-foreground">Account &amp; Error Telemetry</h2>
+          <h2 className="text-sm font-semibold text-foreground">Account, Session &amp; Error Telemetry</h2>
           <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
-            Sign-in stores only your email/OAuth subject and SHA-256 key hashes. Uncaught UI crashes send sanitized stack traces only — never keys, cookies, or prompts.
+            Sign-in stores your email / OAuth subject identifier, SHA-256 virtual key hashes, and active Better Auth session security metadata — specifically session expiry timestamps, client <strong className="font-medium text-foreground">IP address</strong>, and <strong className="font-medium text-foreground">User-Agent</strong> string — to protect against session hijacking and abuse. Uncaught UI crashes send sanitized stack traces only — never keys, cookies, or prompts.
           </p>
         </section>
 

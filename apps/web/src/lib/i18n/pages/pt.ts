@@ -126,7 +126,7 @@ export const ptPages: LocalizedPagesCopy = {
     colCapability: 'Recurso',
     rowByokMarkup: 'Taxa BYOK',
     rowByokWireseal: '0% ($0.00)',
-    rowByokOpenRouter: 'Taxa de 5% acima de 1M req/mês',
+    rowByokOpenRouter: 'Taxa de 5% acima de US$ 25.000/mês em inferência',
     rowByokLiteLlm: 'Auto-hospedado / enterprise pago',
     rowOnline: 'Busca na web ao vivo',
     rowOnlineWireseal: 'Inclusa ($0.00)',

@@ -1,29 +1,12 @@
 import type { NextConfig } from 'next';
+import { buildHtmlCspHeader, NON_HTML_CSP_HEADER } from './src/lib/csp-config';
 
-const API_ORIGIN = (() => {
-  try {
-    return new URL(process.env.NEXT_PUBLIC_API_BASE_URL || 'https://api.wireseal.dev').origin;
-  } catch {
-    return 'https://api.wireseal.dev';
-  }
-})();
-
-const NON_HTML_CSP_HEADER =
-  "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
-
-const HTML_CSP_HEADER = [
-  "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://static.cloudflareinsights.com https://www.clarity.ms https://scripts.clarity.ms",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https:",
-  "font-src 'self' data:",
-  `connect-src 'self' ${Array.from(new Set(['https://api.wireseal.dev', 'https://sandbox.wireseal.dev', API_ORIGIN])).join(' ')} https://challenges.cloudflare.com https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.clarity.ms https://c.bing.com https://us.i.posthog.com https://eu.i.posthog.com`,
-  "frame-src 'self' https://challenges.cloudflare.com",
-  "frame-ancestors 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "object-src 'none'",
-].join('; ');
+const HTML_CSP_HEADER = buildHtmlCspHeader({
+  env: {
+    NEXT_PUBLIC_API_BASE_URL: process.env.NEXT_PUBLIC_API_BASE_URL,
+    NEXT_PUBLIC_POSTHOG_HOST: process.env.NEXT_PUBLIC_POSTHOG_HOST,
+  },
+});
 
 const BUILD_DATE_ISO = (() => {
   const override = process.env.NEXT_PUBLIC_BUILD_DATE?.trim();

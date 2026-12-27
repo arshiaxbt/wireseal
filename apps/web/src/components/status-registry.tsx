@@ -28,6 +28,7 @@ import {
   toOfflineProviderSet,
 } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
+import { useDirectory } from './directory-provider';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { Sparkline24h } from './sparkline-24h';
 import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CONTROL } from '@/lib/motion';
@@ -174,6 +175,7 @@ function formatCompactLimitSummary(
 
 export function StatusRegistry() {
   const { directory, openKeyModal, openProofForModel } = useWireseal();
+  const { incidentsLoaded, isLiveLoading, liveError } = useDirectory();
   const { t } = useI18n();
   const reduceMotion = useReducedMotion();
 
@@ -395,23 +397,36 @@ export function StatusRegistry() {
         >
           <div className="text-xs text-muted-foreground">24h Incidents</div>
           <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
-            <span
-              dir="ltr"
-              className={
-                incidentCount === 0
-                  ? 'text-verified'
-                  : hasCriticalIncident
-                    ? 'text-failed'
-                    : 'text-degraded'
-              }
-            >
-              {incidentCount} {incidentCount === 1 ? 'incident' : 'incidents'}
-            </span>
-            <span className="text-xs font-normal text-muted-foreground">
-              {silentSwapCount === 0
-                ? '0 silent swaps'
-                : `${silentSwapCount} ${silentSwapCount === 1 ? 'silent swap' : 'silent swaps'}`}
-            </span>
+            {!incidentsLoaded ? (
+              <>
+                <span className="text-muted-foreground">
+                  {liveError ? 'Unavailable' : isLiveLoading ? 'Loading…' : '—'}
+                </span>
+                <span className="text-xs font-normal text-muted-foreground">
+                  {liveError ? 'feed error' : 'checking live feed'}
+                </span>
+              </>
+            ) : (
+              <>
+                <span
+                  dir="ltr"
+                  className={
+                    incidentCount === 0
+                      ? 'text-verified'
+                      : hasCriticalIncident
+                        ? 'text-failed'
+                        : 'text-degraded'
+                  }
+                >
+                  {incidentCount} {incidentCount === 1 ? 'incident' : 'incidents'}
+                </span>
+                <span className="text-xs font-normal text-muted-foreground">
+                  {silentSwapCount === 0
+                    ? '0 silent swaps'
+                    : `${silentSwapCount} ${silentSwapCount === 1 ? 'silent swap' : 'silent swaps'}`}
+                </span>
+              </>
+            )}
           </div>
         </motion.div>
       </section>

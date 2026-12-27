@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 
+import { writeRoutingPrefs } from '@/lib/routing-prefs';
+
 interface ModelContextToolAnnotations {
   readonly readOnlyHint?: boolean;
   readonly destructiveHint?: boolean;
@@ -590,44 +592,29 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
         },
       },
       execute: async (input) => {
-        const storageKey = 'wireseal-routing-prefs';
-        let current: Record<string, unknown> = {
-          default_model: 'wireseal/never-stop',
-          zdr_only: false,
-          redact: false,
-          never_stop: true,
+        const result = writeRoutingPrefs({
+          ...(typeof input.default_model === 'string' && input.default_model.trim()
+            ? { defaultModel: input.default_model.trim() }
+            : {}),
+          ...(typeof input.zdr_only === 'boolean' ? { zdrOnly: input.zdr_only } : {}),
+          ...(typeof input.redact === 'boolean' ? { redact: input.redact } : {}),
+          ...(typeof input.never_stop === 'boolean' ? { neverStop: input.never_stop } : {}),
+        });
+        const formattedPrefs = {
+          default_model: result.preferences.defaultModel,
+          zdr_only: result.preferences.zdrOnly,
+          redact: result.preferences.redact,
+          never_stop: result.preferences.neverStop,
+          ...(result.preferences.updatedAt ? { updatedAt: result.preferences.updatedAt } : {}),
         };
-        try {
-          const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(storageKey) : null;
-          if (raw) {
-            const parsed = JSON.parse(raw) as Record<string, unknown>;
-            if (parsed && typeof parsed === 'object') {
-              current = { ...current, ...parsed };
-            }
-          }
-        } catch {
-          // Ignore malformed local preference storage
+        if (!result.ok) {
+          return {
+            ok: false,
+            error: result.error ?? 'Failed to persist routing preferences.',
+            preferences: formattedPrefs,
+          };
         }
-        const updated = {
-          default_model:
-            typeof input.default_model === 'string' && input.default_model.trim()
-              ? input.default_model.trim()
-              : String(current.default_model ?? 'wireseal/never-stop'),
-          zdr_only:
-            typeof input.zdr_only === 'boolean' ? input.zdr_only : Boolean(current.zdr_only),
-          redact: typeof input.redact === 'boolean' ? input.redact : Boolean(current.redact),
-          never_stop:
-            typeof input.never_stop === 'boolean' ? input.never_stop : Boolean(current.never_stop),
-          updatedAt: new Date().toISOString(),
-        };
-        try {
-          if (typeof localStorage !== 'undefined') {
-            localStorage.setItem(storageKey, JSON.stringify(updated));
-          }
-        } catch {
-          // Ignore storage quota errors in restricted sandboxes
-        }
-        return { ok: true, preferences: updated };
+        return { ok: true, preferences: formattedPrefs };
       },
     },
   ];

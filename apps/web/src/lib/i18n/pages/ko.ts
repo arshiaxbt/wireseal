@@ -126,7 +126,7 @@ export const koPages: LocalizedPagesCopy = {
     colCapability: '항목',
     rowByokMarkup: 'BYOK 수수료',
     rowByokWireseal: '0% ($0.00)',
-    rowByokOpenRouter: '월 100만 req 초과 시 5% 수수료',
+    rowByokOpenRouter: '월 $25,000 추론 초과 시 5% 수수료',
     rowByokLiteLlm: '셀프 호스팅 / 유료 엔터프라이즈',
     rowOnline: '실시간 웹 검색',
     rowOnlineWireseal: '기본 포함 ($0.00)',

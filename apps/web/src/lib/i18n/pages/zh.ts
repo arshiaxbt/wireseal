@@ -124,7 +124,7 @@ export const zhPages: LocalizedPagesCopy = {
     colCapability: '能力项',
     rowByokMarkup: 'BYOK 加价',
     rowByokWireseal: '0% ($0.00)',
-    rowByokOpenRouter: '超过 100 万次/月收取 5% 费用',
+    rowByokOpenRouter: '每月推理金额超过 25,000 美元收取 5% 费用',
     rowByokLiteLlm: '自托管 / 企业版付费',
     rowOnline: '实时联网搜索',
     rowOnlineWireseal: '免费包含 ($0.00)',

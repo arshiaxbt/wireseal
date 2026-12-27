@@ -126,7 +126,7 @@ export const jaPages: LocalizedPagesCopy = {
     colCapability: '機能・項目',
     rowByokMarkup: 'BYOK手数料',
     rowByokWireseal: '0% ($0.00)',
-    rowByokOpenRouter: '月間100万req超過で5%手数料',
+    rowByokOpenRouter: '月間推論25,000ドル超過で5%手数料',
     rowByokLiteLlm: 'セルフホスト / 有償エンタープライズ',
     rowOnline: 'ライブWeb検索',
     rowOnlineWireseal: '標準付属 ($0.00)',

@@ -223,10 +223,14 @@ export function McpOAuthConsent({
     }
     setAuthBusyProvider(provider);
     try {
-      await signIn.social({
+      const result = (await signIn.social({
         provider,
         callbackURL: currentAuthorizePath,
-      });
+      })) as { error?: { message?: string } | null } | undefined;
+      if (result?.error) {
+        setAuthError(result.error.message || failedMsg);
+        setAuthBusyProvider(null);
+      }
     } catch {
       setAuthError(failedMsg);
       setAuthBusyProvider(null);

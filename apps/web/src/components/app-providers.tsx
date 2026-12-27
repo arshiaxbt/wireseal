@@ -11,6 +11,12 @@ import { DEFAULT_LOCALE, type Locale, type Messages } from '@/lib/i18n';
 import { I18nProvider } from '@/lib/i18n/context';
 import { stripLocalePrefix } from '@/lib/i18n/routing';
 import { getPublicApiBaseUrl } from '@/lib/public-env';
+import {
+  readRoutingPrefs,
+  ROUTING_PREFS_CHANGE_EVENT,
+  writeRoutingPrefs,
+  type WiresealRoutingPreferences,
+} from '@/lib/routing-prefs';
 
 export type ThemePreference = 'system' | 'dark' | 'light';
 export type ThemeMode = 'dark' | 'light';
@@ -18,6 +24,7 @@ export type ThemeMode = 'dark' | 'light';
 export interface ProofDrawerTarget {
   readonly modelEntry: EnrichedModelEntry;
   readonly overrideReceipt?: WiresealReceipt;
+  readonly expectedReceiptId?: string;
 }
 
 export interface KeyModalRequest {
@@ -27,6 +34,7 @@ export interface KeyModalRequest {
 export interface ProofTargetRequest {
   readonly modelId: string;
   readonly overrideReceipt?: WiresealReceipt;
+  readonly expectedReceiptId?: string;
 }
 
 export interface ResolvedDirectorySlice {
@@ -74,7 +82,11 @@ interface WiresealCoreContextValue {
   readonly openKeyModal: (modelId?: string) => void;
   readonly closeKeyModal: () => void;
   readonly proofTargetRequest: ProofTargetRequest | null;
-  readonly openProofForModel: (modelId: string, overrideReceipt?: WiresealReceipt) => void;
+  readonly openProofForModel: (
+    modelId: string,
+    overrideReceipt?: WiresealReceipt,
+    expectedReceiptId?: string,
+  ) => void;
   readonly closeProof: () => void;
   readonly mintedReceiptsByModel: Readonly<Record<string, WiresealReceipt>>;
   readonly onReceiptMinted: (modelId: string, receipt: WiresealReceipt) => void;
@@ -114,7 +126,11 @@ export interface WiresealContextValue {
   readonly closeKeyModal: () => void;
   readonly proofTarget: ProofDrawerTarget | null;
   readonly proofTargetOpen: boolean;
-  readonly openProofForModel: (modelId: string, overrideReceipt?: WiresealReceipt) => void;
+  readonly openProofForModel: (
+    modelId: string,
+    overrideReceipt?: WiresealReceipt,
+    expectedReceiptId?: string,
+  ) => void;
   readonly closeProof: () => void;
   /** Updates in-memory model receipts immediately across `/verify`, `/status`, and `/models` after a live BYOK proof. */
   readonly onReceiptMinted: (modelId: string, receipt: WiresealReceipt) => void;
@@ -151,24 +167,6 @@ function applyThemeToDocument(pref: ThemePreference, resolved: ThemeMode, persis
   }
 }
 
-const ZDR_STORAGE_KEY = 'wireseal:zdr-only';
-
-function readPersistedZdrPreference(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const zdrParam = params.get('zdr')?.trim().toLowerCase();
-    if (zdrParam === '1' || zdrParam === 'true') {
-      window.localStorage.setItem(ZDR_STORAGE_KEY, 'true');
-      return true;
-    }
-    const stored = window.localStorage.getItem(ZDR_STORAGE_KEY);
-    return stored === 'true' || stored === '1';
-  } catch {
-    return false;
-  }
-}
-
 export function AppProviders({
   initialLocale = DEFAULT_LOCALE,
   initialMessages,
@@ -196,7 +194,21 @@ export function AppProviders({
   const [zdrOnly, setZdrOnlyState] = React.useState(false);
 
   React.useEffect(() => {
-    setZdrOnlyState(readPersistedZdrPreference());
+    setZdrOnlyState(readRoutingPrefs().zdrOnly);
+    function onPrefsChange(event: Event) {
+      const detail = (event as CustomEvent<WiresealRoutingPreferences>).detail;
+      if (detail && typeof detail.zdrOnly === 'boolean') {
+        setZdrOnlyState(detail.zdrOnly);
+      }
+    }
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener(ROUTING_PREFS_CHANGE_EVENT, onPrefsChange);
+    }
+    return () => {
+      if (typeof window.removeEventListener === 'function') {
+        window.removeEventListener(ROUTING_PREFS_CHANGE_EVENT, onPrefsChange);
+      }
+    };
   }, []);
 
   const setZdrOnly = React.useCallback<React.Dispatch<React.SetStateAction<boolean>>>(
@@ -204,11 +216,7 @@ export function AppProviders({
       setZdrOnlyState((prev) => {
         const next = typeof action === 'function' ? action(prev) : action;
         if (typeof window !== 'undefined') {
-          try {
-            window.localStorage.setItem(ZDR_STORAGE_KEY, next ? 'true' : 'false');
-          } catch {
-            // Ignore storage errors in restricted environments
-          }
+          writeRoutingPrefs({ zdrOnly: next });
         }
         return next;
       });
@@ -331,10 +339,11 @@ export function AppProviders({
   }, []);
 
   const openProofForModel = React.useCallback(
-    (modelId: string, overrideReceipt?: WiresealReceipt) => {
+    (modelId: string, overrideReceipt?: WiresealReceipt, expectedReceiptId?: string) => {
       setProofTargetRequest({
         modelId,
         ...(overrideReceipt ? { overrideReceipt } : {}),
+        ...(expectedReceiptId ? { expectedReceiptId } : {}),
       });
     },
     [],

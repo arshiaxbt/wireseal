@@ -126,7 +126,7 @@ export const arPages: LocalizedPagesCopy = {
     colCapability: 'الميزة',
     rowByokMarkup: 'عمولة BYOK',
     rowByokWireseal: '0% ($0.00)',
-    rowByokOpenRouter: 'عمولة 5% فوق مليون طلب/شهر',
+    rowByokOpenRouter: 'عمولة 5% فوق 25,000 دولار/شهر من الاستدلال',
     rowByokLiteLlm: 'استضافة ذاتية / نسخة مؤسسية مدفوعة',
     rowOnline: 'بحث حي على الويب',
     rowOnlineWireseal: 'مشمول ($0.00)',

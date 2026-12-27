@@ -45,7 +45,7 @@ interface BatchVerifyResultItem {
   readonly passed?: boolean;
   readonly provider?: string;
   readonly receiptId?: string;
-  readonly trustScore?: number;
+  readonly trustScore?: number | null;
   readonly latencyMs?: number;
   readonly error?: string;
 }
@@ -189,7 +189,11 @@ export async function POST(request: Request) {
           passed,
           provider: out.receipt.upstreamProvider,
           receiptId: out.receipt.receiptId,
-          trustScore: out.telemetry?.trustScore ?? (passed ? 85 : 35),
+          trustScore:
+            typeof out.telemetry?.trustScore === 'number' &&
+            Number.isFinite(out.telemetry.trustScore)
+              ? out.telemetry.trustScore
+              : null,
           latencyMs: out.durationMs ?? out.receipt.latencyMs ?? 0,
         });
         continue;
@@ -247,7 +251,11 @@ export async function POST(request: Request) {
           passed,
           provider: data.receipt.upstreamProvider ?? cred.provider,
           receiptId: data.receipt.receiptId,
-          trustScore: data.telemetry?.trustScore ?? (passed ? 85 : 35),
+          trustScore:
+            typeof data.telemetry?.trustScore === 'number' &&
+            Number.isFinite(data.telemetry.trustScore)
+              ? data.telemetry.trustScore
+              : null,
           latencyMs: data.durationMs ?? data.receipt.latencyMs ?? 0,
         });
         continue;

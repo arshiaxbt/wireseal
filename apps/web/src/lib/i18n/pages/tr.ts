@@ -126,7 +126,7 @@ export const trPages: LocalizedPagesCopy = {
     colCapability: 'Özellik',
     rowByokMarkup: 'BYOK Komisyonu',
     rowByokWireseal: '%0 ($0.00)',
-    rowByokOpenRouter: 'Aylık 1M istek üzerinde %5 ücret',
+    rowByokOpenRouter: 'Aylık 25.000 $ çıkarım üzerinde %5 ücret',
     rowByokLiteLlm: 'Kendi sunucunuzda / ücretli kurumsal',
     rowOnline: 'Canlı Web Araması',
     rowOnlineWireseal: 'Dahil ($0.00)',

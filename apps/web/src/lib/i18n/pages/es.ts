@@ -125,7 +125,7 @@ export const esPages: LocalizedPagesCopy = {
     colCapability: 'Capacidad',
     rowByokMarkup: 'Comisión BYOK',
     rowByokWireseal: '0% ($0.00)',
-    rowByokOpenRouter: '5% por encima de 1M pet./mes',
+    rowByokOpenRouter: '5% por encima de $25,000/mes en inferencia',
     rowByokLiteLlm: 'Autoalojado / empresa de pago',
     rowOnline: 'Búsqueda Web en Vivo',
     rowOnlineWireseal: 'Incluida ($0.00)',

@@ -444,9 +444,13 @@ export async function appendAdminAuditLog(entry: {
 
     const idBytes = new Uint8Array(new ArrayBuffer(8));
     globalThis.crypto.getRandomValues(idBytes);
+    const id =
+      typeof globalThis.crypto?.randomUUID === 'function'
+        ? `aud_${globalThis.crypto.randomUUID()}`
+        : `aud_${bytesToBase64Url(idBytes)}`;
     const nowMs = Date.now();
     const nextEntry: AdminAuditEntry = {
-      id: `aud_${bytesToBase64Url(idBytes)}`,
+      id,
       at: new Date(nowMs).toISOString(),
       actorUserId: entry.actorUserId.slice(0, 128),
       action: entry.action.slice(0, 80),

@@ -13,6 +13,7 @@ export interface CopyButtonProps {
   readonly iconOnly?: boolean;
   readonly ariaLabel?: string;
   readonly variant?: 'default' | 'primary';
+  readonly onCopied?: () => void;
 }
 
 export function CopyButton({
@@ -23,6 +24,7 @@ export function CopyButton({
   iconOnly = false,
   ariaLabel,
   variant = 'default',
+  onCopied,
 }: CopyButtonProps) {
   const [copied, setCopied] = React.useState(false);
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -38,6 +40,7 @@ export function CopyButton({
     try {
       await navigator.clipboard.writeText(value);
       setCopied(true);
+      onCopied?.();
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -51,6 +54,7 @@ export function CopyButton({
       document.execCommand('copy');
       document.body.removeChild(textarea);
       setCopied(true);
+      onCopied?.();
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => setCopied(false), 1500);
     }

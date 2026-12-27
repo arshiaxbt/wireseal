@@ -30,6 +30,7 @@ import {
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
+import { trackFunnelEvent } from '@/lib/analytics';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { CopyButton } from './copy-button';
@@ -51,7 +52,8 @@ type LocalVerifyState =
   | { status: 'invalid'; code: Extract<BrowserVerifyResult, { ok: false }>['code'] };
 
 export function ProofDrawer() {
-  const { proofTarget, closeProof, directory, apiBaseUrl, onReceiptMinted } = useWireseal();
+  const { proofTarget, closeProof, directory, apiBaseUrl, onReceiptMinted, zdrOnly } =
+    useWireseal();
   const { isRtl, locale, dir, t } = useI18n();
   const copy = t.proofDrawer;
   const privacyLabels = {
@@ -71,6 +73,14 @@ export function ProofDrawer() {
   const [activePublicJwk, setActivePublicJwk] = React.useState<Ed25519PublicJwk | undefined>(
     undefined,
   );
+  const [activeMerkleBundle, setActiveMerkleBundle] = React.useState<{
+    readonly merkleProof?: LiveVerifyApiResponse['merkleProof'];
+    readonly merkleCheckpoint?: LiveVerifyApiResponse['merkleCheckpoint'];
+  } | null>(null);
+  const [liveSelectedMeta, setLiveSelectedMeta] = React.useState<{
+    readonly provider: string;
+    readonly zdrEnforced: boolean;
+  } | null>(null);
   const [verifyState, setVerifyState] = React.useState<LocalVerifyState>({ status: 'idle' });
   const [nonce, setNonce] = React.useState<string>(() => createClientNonce());
   const [customPrompt, setCustomPrompt] = React.useState<string | null>(null);
@@ -95,8 +105,13 @@ export function ProofDrawer() {
     liveSeqRef.current += 1;
     setRunningLive(false);
     if (!proofTarget) return;
-    setActiveReceipt(proofTarget.overrideReceipt ?? proofTarget.modelEntry.latestReceipt);
+    setActiveReceipt(
+      proofTarget.overrideReceipt ??
+        (proofTarget.expectedReceiptId ? null : proofTarget.modelEntry.latestReceipt),
+    );
     setActivePublicJwk(undefined);
+    setActiveMerkleBundle(null);
+    setLiveSelectedMeta(null);
     setVerifyState({ status: 'idle' });
     setLiveError(null);
     setLiveOutput(null);
@@ -110,7 +125,14 @@ export function ProofDrawer() {
   }, [proofTarget]);
 
   const runBrowserEd25519Verify = React.useCallback(
-    async (receiptToVerify: WiresealReceipt, preferredJwk?: Ed25519PublicJwk) => {
+    async (
+      receiptToVerify: WiresealReceipt,
+      preferredJwk?: Ed25519PublicJwk,
+      supplied?: {
+        readonly merkleProof?: LiveVerifyApiResponse['merkleProof'];
+        readonly merkleCheckpoint?: LiveVerifyApiResponse['merkleCheckpoint'];
+      } | null,
+    ) => {
       const seq = ++verifySeqRef.current;
       setVerifyState({ status: 'verifying' });
       try {
@@ -121,6 +143,7 @@ export function ProofDrawer() {
             directory.jwks,
             preferredJwk,
             apiBaseUrl,
+            supplied ?? undefined,
           ),
         ]);
         if (verifySeqRef.current !== seq) return;
@@ -130,6 +153,11 @@ export function ProofDrawer() {
             durationMs: sigResult.durationMs,
             kid: sigResult.kid,
             merkle: merkleResult,
+          });
+          void trackFunnelEvent('wireseal_receipt_verified', {
+            source: 'proof-drawer',
+            merkleStatus: merkleResult.status,
+            zdrEnforced: Boolean(receiptToVerify.zdrEnforced),
           });
         } else {
           setVerifyState({ status: 'invalid', code: sigResult.code });
@@ -167,6 +195,7 @@ export function ProofDrawer() {
           modelId: targetModelId,
           prompt: prompt.trim() || undefined,
           nonce,
+          zdrOnly,
         }),
       });
 
@@ -182,11 +211,20 @@ export function ProofDrawer() {
         return;
       }
 
+      const merkleBundle =
+        data.merkleProof || data.merkleCheckpoint
+          ? { merkleProof: data.merkleProof, merkleCheckpoint: data.merkleCheckpoint }
+          : null;
       setActiveReceipt(data.receipt);
       setActivePublicJwk(data.publicJwk);
+      setActiveMerkleBundle(merkleBundle);
+      setLiveSelectedMeta({
+        provider: data.selectedProvider ?? data.receipt.upstreamProvider,
+        zdrEnforced: Boolean(data.zdrEnforced ?? data.receipt.zdrEnforced),
+      });
       onReceiptMinted(targetModelId, data.receipt);
       setLiveOutput(data.outputPreview || JSON.stringify(data.telemetry ?? { passed: data.passed }, null, 2));
-      await runBrowserEd25519Verify(data.receipt, data.publicJwk);
+      await runBrowserEd25519Verify(data.receipt, data.publicJwk, merkleBundle);
     } catch {
       if (controller.signal.aborted || liveSeqRef.current !== seq) return;
       setLiveError('networkError');
@@ -202,13 +240,21 @@ export function ProofDrawer() {
     () => toOfflineProviderSet(directory.offlineProviders),
     [directory.offlineProviders],
   );
-  const receipt = activeReceipt ?? entry?.latestReceipt ?? null;
+  const expectedReceiptId = proofTarget?.expectedReceiptId;
+  const hasMissingExpectedReceipt = Boolean(
+    expectedReceiptId && !activeReceipt && !proofTarget?.overrideReceipt,
+  );
+  const receipt = hasMissingExpectedReceipt
+    ? null
+    : (activeReceipt ?? (expectedReceiptId ? null : entry?.latestReceipt ?? null));
   const failovers = receipt?.failoverCount ?? 0;
   const cliCmd = receipt
     ? `npx wireseal-verify receipt ${receipt.receiptId}`
-    : entry
-      ? `npx wireseal-verify diff ${entry.model.id} --provider ${entry.activeProvider} --byok $OFFICIAL_KEY`
-      : 'npx wireseal-verify log-verify';
+    : expectedReceiptId
+      ? `npx wireseal-verify receipt ${expectedReceiptId}`
+      : entry
+        ? `npx wireseal-verify diff ${entry.model.id} --provider ${entry.activeProvider} --byok $OFFICIAL_KEY`
+        : 'npx wireseal-verify log-verify';
 
   const directOAuth = entry ? getModelDirectOAuthStart(entry.model) : null;
   const primaryProvider = entry?.activeProvider ?? 'openrouter';
@@ -386,7 +432,13 @@ export function ProofDrawer() {
                         <Button
                           variant="primary"
                           size="xs"
-                          onClick={() => void runBrowserEd25519Verify(receipt, activePublicJwk)}
+                          onClick={() =>
+                            void runBrowserEd25519Verify(
+                              receipt,
+                              activePublicJwk,
+                              activeMerkleBundle,
+                            )
+                          }
                           disabled={verifyState.status === 'verifying'}
                         >
                           {verifyState.status === 'verifying' ? (
@@ -405,7 +457,9 @@ export function ProofDrawer() {
                       data-receipt-lifecycle="true"
                       className="text-xs leading-relaxed text-muted-foreground"
                     >
-                      {copy.noSavedBody}
+                      {hasMissingExpectedReceipt && expectedReceiptId
+                        ? `Receipt ${expectedReceiptId} is not yet persisted, expired past the 7-day retention window, or still propagating. Wireseal intentionally does not substitute another turn's receipt.`
+                        : copy.noSavedBody}
                     </p>
                   ) : (
                     <>
@@ -466,7 +520,9 @@ export function ProofDrawer() {
                                     })
                                   : verifyState.merkle.status === 'uncompacted'
                                     ? copy.pending
-                                    : copy[verifyState.merkle.code]}
+                                    : verifyState.merkle.status === 'pending'
+                                      ? verifyState.merkle.reason
+                                      : copy[verifyState.merkle.code]}
                               </div>
                             </div>
                           </motion.div>
@@ -817,8 +873,23 @@ export function ProofDrawer() {
                     <span className="font-mono text-[10.5px] text-muted-foreground">
                       {copy.routes}:{' '}
                       <bdi dir="ltr">
-                        {entry.model.routes.map((r) => formatProviderShort(r.provider)).join(' · ')}
+                        {(zdrOnly
+                          ? entry.model.routes.filter((r) => r.privacyPolicy === 'zdr')
+                          : entry.model.routes
+                        )
+                          .map((r) => formatProviderShort(r.provider))
+                          .join(' · ') || 'None (ZDR)'}
                       </bdi>
+                      {' · '}
+                      <span className={zdrOnly ? 'text-verified' : ''}>
+                        {zdrOnly ? 'ZDR enforced (fail-closed)' : 'Standard routing'}
+                      </span>
+                      {liveSelectedMeta ? (
+                        <bdi dir="ltr">
+                          {' '}· last: {formatProviderShort(liveSelectedMeta.provider)} (
+                          {liveSelectedMeta.zdrEnforced ? 'ZDR' : 'non-ZDR'})
+                        </bdi>
+                      ) : null}
                     </span>
                     <button
                       type="button"

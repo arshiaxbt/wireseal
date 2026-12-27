@@ -60,7 +60,7 @@ export function buildSearchCorpus(): readonly SearchDoc[] {
       url: `${SITE_SEARCH_ORIGIN}/compare`,
       category: 'Comparison',
       summary:
-        'Side-by-side comparisons of Wireseal against OpenRouter (5% BYOK fee above 1M req/mo as of Dec 2026; $4 per 1,000 search results), LiteLLM, Requesty, Portkey, Cloudflare AI Gateway, Vercel AI Gateway, Helicone, Kilo Gateway, One API / New API, and Bifrost across BYOK markup (0% as of Dec 2026), zero-card free-tier stacking, Ed25519 cryptographic receipts, fail-closed :zdr, and RAM-only :redact secret scrubbing.',
+        'Side-by-side comparisons of Wireseal against OpenRouter (5% BYOK fee above $25,000/mo in list-price inference for Standard/Business as of Dec 2026; $4 per 1,000 search results), LiteLLM, Requesty, Portkey, Cloudflare AI Gateway, Vercel AI Gateway, Helicone, Kilo Gateway, One API / New API, and Bifrost across BYOK markup (0% as of Dec 2026), zero-card free-tier stacking, Ed25519 cryptographic receipts, fail-closed :zdr, and RAM-only :redact secret scrubbing.',
       keywords:
         'compare openrouter litellm requesty portkey cloudflare ai gateway vercel ai gateway helicone kilo gateway one api new api bifrost alternative byok fee markup comparison benchmark',
     },

@@ -126,7 +126,7 @@ export const dePages: LocalizedPagesCopy = {
     colCapability: 'Funktion',
     rowByokMarkup: 'BYOK-Aufschlag',
     rowByokWireseal: '0 % ($0.00)',
-    rowByokOpenRouter: '5 % Gebühr ab 1 Mio. Anfr./Monat',
+    rowByokOpenRouter: '5 % Gebühr ab 25.000 $/Monat Inferenz',
     rowByokLiteLlm: 'Self-Hosted / kostenpflichtige Enterprise-Lizenz',
     rowOnline: 'Live-Websuche',
     rowOnlineWireseal: 'Inklusive ($0.00)',

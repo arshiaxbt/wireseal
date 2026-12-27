@@ -42,6 +42,7 @@ import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
+import { trackFunnelEvent } from '@/lib/analytics';
 import { useI18n } from '@/lib/i18n/context';
 import { formatMessage, type Locale } from '@/lib/i18n';
 import { CopyButton } from './copy-button';
@@ -304,10 +305,11 @@ function buildSdkShowcaseSnippet(options: {
   readonly apiBase: string;
   readonly apiKey: string;
   readonly zdrHeader: boolean;
+  readonly requiresByokHeader: boolean;
   readonly modifiers: readonly ComposableSlugModifier[];
   readonly advanced: boolean;
 }): string {
-  const { tab, baseModelId, apiBase, apiKey, zdrHeader, modifiers, advanced } = options;
+  const { tab, baseModelId, apiBase, apiKey, zdrHeader, requiresByokHeader, modifiers, advanced } = options;
 
   const hasZdr = zdrHeader || modifiers.includes(':zdr');
   const hasFast = modifiers.includes(':fast');
@@ -349,7 +351,7 @@ function buildSdkShowcaseSnippet(options: {
 
 const client = createWiresealClient({
   apiKey: "${apiKey}",
-  baseUrl: "${apiBase}/v1",${simpleTsModsLine}
+  baseUrl: "${apiBase}/v1",${simpleTsModsLine}${requiresByokHeader ? '\n  headers: { "X-Provider-Key": process.env.UPSTREAM_FREE_KEY ?? "" },' : ''}
 });
 
 const { data, meta } = await client.chat.completions.create({
@@ -364,7 +366,7 @@ import { createWiresealProvider } from "@wireseal/ai-sdk-provider";
 
 const wireseal = createWiresealProvider({
   apiKey: "${apiKey}",
-  baseURL: "${apiBase}/v1",${simpleTsModsLine}
+  baseURL: "${apiBase}/v1",${simpleTsModsLine}${requiresByokHeader ? '\n  headers: { "X-Provider-Key": process.env.UPSTREAM_FREE_KEY ?? "" },' : ''}
 });
 
 const { text, providerMetadata } = await generateText({
@@ -379,63 +381,53 @@ console.log(text, providerMetadata?.wireseal);`;
 client = Wireseal(api_key="${apiKey}", base_url="${apiBase}/v1")
 res = client.chat_completions(
     model="${baseModelId}",
-    messages=[{"role": "user", "content": "Hello!"}],${simplePyModsLines}
+    messages=[{"role": "user", "content": "Hello!"}],${simplePyModsLines}${requiresByokHeader ? '\n    extra_headers={"X-Provider-Key": "YOUR_FREE_BYOK_KEY"},' : ''}
 )
 print(res.data["choices"][0]["message"]["content"])`;
     }
   }
 
-  const advTsDefaultMods = [
-    ...(hasZdr ? ['zdr: true'] : []),
-    ...(hasFast ? ['fast: true'] : []),
-    'neverStop: true',
-    'redact: true',
-    'compact: true',
-    'cache: true',
-    ...(hasFallback ? ['fallback: true'] : []),
-  ];
-  const advAiDefaultMods = [
-    ...(hasZdr ? ['zdr: true'] : []),
-    ...(hasFast ? ['fast: true'] : []),
-    'neverStop: true',
-    'redact: true',
-    'compact: true',
-    ...(!hasZdr ? ['online: true'] : []),
-    'cache: true',
-    ...(hasFallback ? ['fallback: true'] : []),
-  ];
-  const advPyCallMods = [
-    'never_stop=True',
-    ...(hasZdr ? ['zdr=True'] : []),
-    ...(hasFast ? ['fast=True'] : []),
-    'redact=True',
-    'compact=True',
-    ...(!hasZdr ? ['online=True'] : []),
-    'cache=True',
-    ...(hasFallback ? ['fallback=True'] : []),
-  ];
-  const advPyOaiMods = [
-    ...(hasZdr ? ['zdr=True'] : []),
-    ...(hasFast ? ['fast=True'] : []),
-    'redact=True',
-    ...(!hasZdr ? ['online=True'] : []),
-    'cache=True',
-  ];
+  const selectedTsMods = [...simpleTsMods];
+  const selectedAiMods = [...simpleTsMods];
+  const selectedPyMods = [...simplePyMods];
+  const advTsDefaultMods = selectedTsMods;
+  const advAiDefaultMods = selectedAiMods;
+  const advPyCallMods = selectedPyMods;
+  const advPyOaiMods = selectedPyMods;
+  const tsByokHeadersBlock = requiresByokHeader
+    ? '\n  headers: { "X-Provider-Key": process.env.UPSTREAM_FREE_KEY ?? "" },'
+    : '';
+  const pyByokExtraHeadersArg = requiresByokHeader
+    ? '\n    extra_headers={"X-Provider-Key": process.env.UPSTREAM_FREE_KEY or ""},'
+    : '';
+  const tsModsLineAdv =
+    advTsDefaultMods.length > 0 ? `\n  defaultModifiers: { ${advTsDefaultMods.join(', ')} },` : '';
+  const aiModsLineAdv =
+    advAiDefaultMods.length > 0 ? `\n  defaultModifiers: { ${advAiDefaultMods.join(', ')} },` : '';
+  const pyModsBlockAdv =
+    advPyCallMods.length > 0 ? `\n    ${advPyCallMods.join(',\n    ')},` : '';
+  const pyOaiModsSuffix = advPyOaiMods.length > 0 ? `, ${advPyOaiMods.join(', ')}` : '';
+  const pyOaiHeadersArg = requiresByokHeader
+    ? ', default_headers={"X-Provider-Key": os.environ.get("UPSTREAM_FREE_KEY", "")}'
+    : '';
+  const buildModelExpr =
+    hasZdr || hasOnline
+      ? `buildWiresealModelId("${baseModelId}", { ${hasZdr ? 'zdr: true' : 'online: true'} })`
+      : `"${baseModelId}"`;
 
   switch (tab) {
     case 'ts-sdk':
-      return `import { createWiresealClient, buildWiresealModelId } from "@wireseal/sdk";
+      return `import { createWiresealClient${hasZdr || hasOnline ? ', buildWiresealModelId' : ''} } from "@wireseal/sdk";
 
 const client = createWiresealClient({
   apiKey: "${apiKey}",
-  baseUrl: "${apiBase}/v1",
-  defaultModifiers: { ${advTsDefaultMods.join(', ')} },
+  baseUrl: "${apiBase}/v1",${tsModsLineAdv}${tsByokHeadersBlock}
   defaultProviderRouting: { order: ["groq", "google-ai-studio"], sort: "latency" },
   sessionId: "agent_session_01",
 });
 
 const { data, meta } = await client.chat.completions.create({
-  model: buildWiresealModelId("${baseModelId}", { ${hasZdr ? 'zdr: true' : 'online: true'} }),
+  model: ${buildModelExpr},
   messages: [{ role: "user", content: "Summarize today's release notes." }],
   provider: { order: ["groq", "openrouter"], sort: "latency" },
 });
@@ -449,36 +441,34 @@ import { createWiresealProvider } from "@wireseal/ai-sdk-provider";
 
 const wireseal = createWiresealProvider({
   apiKey: "${apiKey}",
-  baseURL: "${apiBase}/v1",
-  defaultModifiers: { ${advAiDefaultMods.join(', ')} },
+  baseURL: "${apiBase}/v1",${aiModsLineAdv}${tsByokHeadersBlock}
   defaultProviderRouting: { order: ["groq", "google-ai-studio"], sort: "latency" },
   sessionId: "nextjs_agent_01",
 });
 
 const { text, providerMetadata } = await generateText({
   model: wireseal("${baseModelId}"),
-  prompt: "Audit this diff safely with reversible secret redaction.",
+  prompt: "Audit this diff safely.",
 });
 
 console.log(text);
 console.log(providerMetadata?.wireseal);`;
 
     case 'py-sdk':
-      return `from wireseal import Wireseal, create_openai_client
+      return `${requiresByokHeader ? 'import os\n' : ''}from wireseal import Wireseal, create_openai_client
 
 # 1. Zero-dependency Python SDK (stdlib only)
 client = Wireseal(api_key="${apiKey}", base_url="${apiBase}/v1", session_id="py_agent_01")
 res = client.chat_completions(
     model="${baseModelId}",
-    messages=[{"role": "user", "content": "Check the latest RFC 6962 status."}],
-    ${advPyCallMods.join(',\n    ')},
+    messages=[{"role": "user", "content": "Check the latest RFC 6962 status."}],${pyModsBlockAdv}${pyByokExtraHeadersArg}
     provider_routing={"order": ["groq", "google-ai-studio"], "sort": "latency"},
 )
 print(res.data["choices"][0]["message"]["content"])
 print(res.meta.receipt_id, res.meta.served_provider, res.meta.redacted_count)
 
 # 2. Drop-in openai.OpenAI helper (pip install "wireseal[openai]")
-oai = create_openai_client(api_key="${apiKey}", base_url="${apiBase}/v1", ${advPyOaiMods.join(', ')})`;
+oai = create_openai_client(api_key="${apiKey}", base_url="${apiBase}/v1"${pyOaiModsSuffix}${pyOaiHeadersArg})`;
   }
 }
 
@@ -801,7 +791,7 @@ const audio = await client.audio.speech.create({
 });
 console.log(await audio.arrayBuffer());`;
       }
-      return `curl -i ${fullEndpoint} \\
+      return `curl -fSL ${fullEndpoint} \\
 ${curlHeaders.join(' \\\n')} \\
   -H "Content-Type: application/json" \\
   -d '{"model":"${modelId}","voice":"${voice}","input":"Hello from Wireseal verified free TTS."}' \\
@@ -850,7 +840,9 @@ with open("speech-sample.wav", "rb") as audio_file:
 print(res.text)`;
       }
       if (target === 'javascript') {
-        return `const form = new FormData();
+        return `const audioRes = await fetch("speech-sample.wav");
+const audioBlob = await audioRes.blob();
+const form = new FormData();
 form.append("model", "${modelId}");
 form.append("file", audioBlob, "speech-sample.wav");
 const res = await fetch("${fullEndpoint}", {
@@ -1242,6 +1234,7 @@ function buildCodeSnippet(options: {
         apiBase,
         apiKey,
         zdrHeader,
+        requiresByokHeader,
         modifiers,
         advanced: advancedSdk,
       });
@@ -3182,6 +3175,13 @@ export function ConnectGuide() {
                 value={snippet}
                 label={t.connect.copyCode}
                 copiedLabel={t.common.copied}
+                onCopied={() =>
+                  void trackFunnelEvent('wireseal_connect_copied', {
+                    target,
+                    kind: 'snippet',
+                    zdrOnly: zdrEnforcedInSnippet,
+                  })
+                }
                 className="h-7 rounded-full border-transparent bg-primary px-3 text-primary-foreground hover:border-transparent hover:bg-primary hover:text-primary-foreground hover:opacity-90"
               />
             </div>
@@ -3197,6 +3197,12 @@ export function ConnectGuide() {
                 value={effectiveInstallCmd}
                 label={t.common.copy}
                 copiedLabel={t.common.copied}
+                onCopied={() =>
+                  void trackFunnelEvent('wireseal_connect_copied', {
+                    target,
+                    kind: 'install',
+                  })
+                }
                 className="h-6 shrink-0 rounded-full border-border bg-surface px-2.5 text-[10.5px]"
               />
             </div>

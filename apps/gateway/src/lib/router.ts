@@ -812,14 +812,20 @@ function cooldownKey(provider: string, keyLabel: string): string {
  * Ordered multi-pool / high-headroom fast models preferred for `trivial` boilerplate turns
  * on `wireseal/never-stop`, `wireseal/auto-code`, and `wireseal/auto` so scarce daily RPD
  * on flagship models is reserved for `standard` / `frontier` turns.
+ * Faster non-OpenRouter-primary models precede `nvidia/nemotron-3.5-lightning:free`.
  */
 const NEVER_STOP_TRIVIAL_OFFLOAD_MODELS: readonly string[] = [
   'qwen/qwen3.8-27b',
+  'deepseek/deepseek-v4.1-flash-1017',
+  'google/gemini-3.8-flash',
   'google/gemma-4-31b-it:free',
   'nvidia/nemotron-3.5-lightning:free',
-  'google/gemini-3.8-flash',
-  'deepseek/deepseek-v4.1-flash-1017',
 ];
+
+/** Fast-failover TTFB cap for non-final trivial / fast non-reasoning hops when another candidate is ready. */
+export const FAILOVER_FAST_HOP_TTFB_TIMEOUT_MS = 8_000;
+/** Fast-failover TTFB cap for non-final standard / reasoning / frontier hops when another candidate is ready. */
+export const FAILOVER_STANDARD_HOP_TTFB_TIMEOUT_MS = 12_000;
 
 function deprioritizeProviders(
   candidates: readonly RouteCandidate[],
@@ -983,14 +989,35 @@ function sortProviderRoutesByFastest(
   candidates: readonly RouteCandidate[],
   nowMs: number,
   liveSpeedMapOverride?: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null,
+  options?: {
+    readonly preferredProvider?: UpstreamProviderId;
+    readonly stickyProvider?: UpstreamProviderId;
+    readonly offloadModelOrder?: readonly string[];
+  },
 ): RouteCandidate[] {
   if (candidates.length <= 1) return [...candidates];
   const liveSpeedMap = liveSpeedMapOverride ?? getWarmLiveProviderSpeedMapSync(nowMs);
+  const preferred = options?.preferredProvider;
+  const sticky = options?.stickyProvider;
+  const offloadOrder = options?.offloadModelOrder;
   return [...candidates].sort((a, b) => {
+    if (preferred) {
+      if (a.route.provider === preferred && b.route.provider !== preferred) return -1;
+      if (b.route.provider === preferred && a.route.provider !== preferred) return 1;
+    }
+    if (sticky) {
+      if (a.route.provider === sticky && b.route.provider !== sticky) return -1;
+      if (b.route.provider === sticky && a.route.provider !== sticky) return 1;
+    }
     const aScore = getEffectiveProviderSpeedScore(a.route.provider, 'latency', liveSpeedMap);
     const bScore = getEffectiveProviderSpeedScore(b.route.provider, 'latency', liveSpeedMap);
     if (aScore !== bScore) {
       return aScore - bScore;
+    }
+    if (offloadOrder) {
+      const aIdx = offloadOrder.indexOf(a.model.id);
+      const bIdx = offloadOrder.indexOf(b.model.id);
+      if (aIdx !== -1 && bIdx !== -1 && aIdx !== bIdx) return aIdx - bIdx;
     }
     return a.route.priority - b.route.priority;
   });
@@ -1008,7 +1035,8 @@ function computeLiveLatencyBonus(
     aliasId !== 'wireseal/fast' &&
     aliasId !== 'wireseal/subagent' &&
     aliasId !== 'wireseal/auto' &&
-    aliasId !== 'wireseal/auto-code'
+    aliasId !== 'wireseal/auto-code' &&
+    aliasId !== 'wireseal/never-stop'
   ) {
     return 0;
   }
@@ -1753,7 +1781,10 @@ export async function planRouteExecution(options: {
           runtimeResolver: options.resolveUserCombos,
         })
       : Promise.resolve(null),
-    preferFast || providerPrefs?.sort === 'latency' || providerPrefs?.sort === 'throughput'
+    preferFast ||
+    alias?.id === 'wireseal/never-stop' ||
+    providerPrefs?.sort === 'latency' ||
+    providerPrefs?.sort === 'throughput'
       ? getLiveProviderSpeedMap(options.env, nowMs).catch(() => null)
       : Promise.resolve(getWarmLiveProviderSpeedMapSync(nowMs)),
     readModelHealthSnapshot(options.env, nowMs),
@@ -2296,6 +2327,12 @@ export async function planRouteExecution(options: {
     let minCooldownSeconds: number | null = null;
     let anyConnectedRouteFound = false;
 
+    const hasExplicitRouteOrdering = Boolean(
+      (providerPrefs?.order && providerPrefs.order.length > 0) || providerPrefs?.sort,
+    );
+    const sortNeverStopByLiveSpeed =
+      alias.id === 'wireseal/never-stop' && !hasExplicitRouteOrdering;
+
     const expandAliasCandidates = (ignoreCooldowns: boolean): RouteCandidate[] => {
       const list: RouteCandidate[] = [];
       for (const model of eligibleModels) {
@@ -2340,10 +2377,16 @@ export async function planRouteExecution(options: {
             }
           }
         }
-        // Sort provider routes within each model when :fast is active, preserving complexity tiering & semantic alias ranking.
+        // Sort provider routes within each model when :fast or live-speed wireseal/never-stop is active,
+        // preserving complexity tiering, semantic alias ranking, preferredProvider, and stickyProvider.
         const modelCandidates = preferFast
           ? sortProviderRoutesByFastest(res.candidates, nowMs, liveSpeedMap)
-          : res.candidates;
+          : sortNeverStopByLiveSpeed
+            ? sortProviderRoutesByFastest(res.candidates, nowMs, liveSpeedMap, {
+                preferredProvider: options.principal.preferredProvider,
+                stickyProvider,
+              })
+            : res.candidates;
         list.push(...modelCandidates);
       }
 
@@ -2366,7 +2409,19 @@ export async function planRouteExecution(options: {
           }
         }
 
-        const prioritizedOffload = offloadBuckets.flat();
+        let prioritizedOffload = offloadBuckets.flat();
+        if (sortNeverStopByLiveSpeed && prioritizedOffload.length > 1) {
+          prioritizedOffload = sortProviderRoutesByFastest(
+            prioritizedOffload,
+            nowMs,
+            liveSpeedMap,
+            {
+              preferredProvider: options.principal.preferredProvider,
+              stickyProvider,
+              offloadModelOrder: NEVER_STOP_TRIVIAL_OFFLOAD_MODELS,
+            },
+          );
+        }
         if (prioritizedOffload.length > 0) {
           return [...prioritizedOffload, ...otherCandidates];
         }
@@ -2977,6 +3032,22 @@ export async function executeRoutedInference(options: {
     }
 
     try {
+      let hasNextEligibleCandidate = false;
+      if (upstreamAttempts < MAX_FAILOVER_ATTEMPTS) {
+        for (let j = i + 1; j < plan.candidates.length; j++) {
+          const next = plan.candidates[j]!;
+          const nextKeyId = `${next.route.provider}:${next.keyLabel}`;
+          if (failedProviderKeys.has(nextKeyId)) continue;
+          if (
+            plan.isSemanticAlias ||
+            (!next.isFallbackModel && next.model.id === plan.targetModel.id) ||
+            plan.allowFallback
+          ) {
+            hasNextEligibleCandidate = true;
+            break;
+          }
+        }
+      }
       const slowTtfbMs =
         candidate.model.id === 'nvidia/nemotron-3.5-super-vl:free'
           ? 45_000
@@ -2990,15 +3061,20 @@ export async function executeRoutedInference(options: {
         candidate.model.id === 'google/gemini-4-hydrogen';
       const candidateTtfbTimeoutMs =
         ttfbTimeoutMs ??
-        (candidate.route.provider === 'google-ai-studio'
-          ? isHeavyGemini
-            ? REASONING_GEMINI_TTFB_TIMEOUT_MS
-            : DEFAULT_GEMINI_TTFB_TIMEOUT_MS
-          : slowTtfbMs !== undefined
-            ? slowTtfbMs
-            : candidate.model.category === 'reasoning' || Boolean(request.reasoning_effort)
-              ? REASONING_UPSTREAM_TTFB_TIMEOUT_MS
-              : DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS);
+        (hasNextEligibleCandidate
+          ? plan.routeTier === 'trivial' ||
+            (candidate.model.category === 'fast' && !request.reasoning_effort)
+            ? FAILOVER_FAST_HOP_TTFB_TIMEOUT_MS
+            : FAILOVER_STANDARD_HOP_TTFB_TIMEOUT_MS
+          : candidate.route.provider === 'google-ai-studio'
+            ? isHeavyGemini
+              ? REASONING_GEMINI_TTFB_TIMEOUT_MS
+              : DEFAULT_GEMINI_TTFB_TIMEOUT_MS
+            : slowTtfbMs !== undefined
+              ? slowTtfbMs
+              : candidate.model.category === 'reasoning' || Boolean(request.reasoning_effort)
+                ? REASONING_UPSTREAM_TTFB_TIMEOUT_MS
+                : DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS);
       const upstream = await dispatchToUpstream({
         route: candidate.route,
         servedModelId: candidate.model.id,

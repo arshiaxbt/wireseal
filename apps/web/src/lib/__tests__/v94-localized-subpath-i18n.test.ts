@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextRequest } from 'next/server';
@@ -316,6 +318,33 @@ describe('V94: Subfolder Localized URLs (en unprefixed + /fa, /zh, /es)', () => 
 
       // Unknown /fa/* path still returns 404 from markdown renderer
       expect(renderRouteMarkdown('/fa/does-not-exist').status).toBe(404);
+    });
+
+    it('sets Content-Language and private no-store headers for localized routes in wrap-open-next-edge-cache', async () => {
+      const mod = await import(
+        pathToFileURL(resolve(import.meta.dirname, '../../../scripts/wrap-open-next-edge-cache.mjs'))
+          .href
+      );
+
+      expect(mod.resolveLocalizedRouteLanguage('/')).toBe('en');
+      expect(mod.resolveLocalizedRouteLanguage('/models')).toBe('en');
+      expect(mod.resolveLocalizedRouteLanguage('/fa')).toBe('fa');
+      expect(mod.resolveLocalizedRouteLanguage('/fa/models')).toBe('fa');
+      expect(mod.resolveLocalizedRouteLanguage('/zh/chat')).toBe('zh');
+      expect(mod.resolveLocalizedRouteLanguage('/es/keys')).toBe('es');
+      expect(mod.resolveLocalizedRouteLanguage('/guides/free-claude-code-api')).toBeNull();
+
+      const hEn = new Headers({ 'content-type': 'text/html; charset=utf-8' });
+      mod.ensureHtmlAgentAndSecurityHeaders(hEn, '/');
+      expect(hEn.get('content-language')).toBe('en');
+
+      const hFa = new Headers({ 'content-type': 'text/html; charset=utf-8' });
+      mod.ensureHtmlAgentAndSecurityHeaders(hFa, '/fa/models');
+      expect(hFa.get('content-language')).toBe('fa');
+
+      const src = mod.buildWrapperSource('v5-test', ['/fa', '/fa/models']);
+      expect(src).toContain('"/fa/models"');
+      expect(src).toContain('stripLocalePrefixInWorker');
     });
   });
 });

@@ -31,8 +31,14 @@ const INNER_WORKER_PATH = path.join(OPEN_NEXT_DIR, 'worker-inner.js');
 const BUILD_ID_PATH = path.join(OPEN_NEXT_DIR, 'assets/BUILD_ID');
 
 // Routes that require live KV availability/JSON-LD at SSR time or private session isolation
+function stripLocalePrefixForAssetCheck(routePath) {
+  const m = /^\/(?:fa|zh|es)(\/.*)?$/i.exec(routePath);
+  if (!m) return routePath;
+  return m[1] || '/';
+}
+
 function isExcludedFromStaticAssetHtml(routePath) {
-  const p = routePath.toLowerCase();
+  const p = stripLocalePrefixForAssetCheck(routePath).toLowerCase();
   return (
     p === '/keys' ||
     p.startsWith('/keys/') ||
@@ -96,8 +102,15 @@ async function stagePrerenderedStaticHtml() {
   return stagedRoutes;
 }
 
+const LOCALIZED_PUBLIC_SUBPATHS = ['/', '/models', '/connect', '/status', '/verify'];
+const NON_DEFAULT_LOCALES = ['fa', 'zh', 'es'];
+const LOCALIZED_STATIC_HTML_PATHS = NON_DEFAULT_LOCALES.flatMap((locale) =>
+  LOCALIZED_PUBLIC_SUBPATHS.map((p) => (p === '/' ? `/${locale}` : `/${locale}${p}`)),
+);
+
 const STATIC_HTML_PATHS = [
   '/',
+  ...LOCALIZED_STATIC_HTML_PATHS,
   '/about',
   '/compare',
   '/compare/bifrost-vs-wireseal',
@@ -244,9 +257,30 @@ export function appendVaryTokens(headers, requiredTokens) {
   }
 }
 
+export function resolveLocalizedRouteLanguage(pathname) {
+  const clean = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname || "/";
+  if (
+    clean === "/" ||
+    clean === "/models" ||
+    clean === "/chat" ||
+    clean === "/keys" ||
+    clean === "/verify" ||
+    clean === "/connect" ||
+    clean === "/status"
+  ) {
+    return "en";
+  }
+  const match = /^\/(fa|zh|es)(?:\/(models|chat|keys|verify|connect|status))?$/.exec(clean);
+  return match ? match[1] : null;
+}
+
 export function ensureHtmlAgentAndSecurityHeaders(headers, pathname) {
   const ct = (headers.get("content-type") || "").toLowerCase();
   if (!ct.includes("text/html")) return;
+  const contentLang = resolveLocalizedRouteLanguage(pathname);
+  if (contentLang && !headers.has("content-language")) {
+    headers.set("Content-Language", contentLang);
+  }
   const existingLink = headers.get("link") || "";
   if (!existingLink.includes('rel="api-catalog"')) {
     headers.append("Link", buildAgentDiscoveryLinkHeader(pathname));
@@ -275,6 +309,21 @@ const SPECIAL_CT = ${JSON.stringify(SPECIAL_CONTENT_TYPES)};
 
 const CACHEABLE_EXACT_HTML = new Set([
   "/",
+  "/fa",
+  "/fa/models",
+  "/fa/connect",
+  "/fa/status",
+  "/fa/verify",
+  "/zh",
+  "/zh/models",
+  "/zh/connect",
+  "/zh/status",
+  "/zh/verify",
+  "/es",
+  "/es/models",
+  "/es/connect",
+  "/es/status",
+  "/es/verify",
   "/about",
   "/contact",
   "/connect",
@@ -373,8 +422,31 @@ function isStagingRequest(url, env) {
   return envName === "staging" || host.endsWith(".workers.dev") || host.includes("staging");
 }
 
+function stripLocalePrefixInWorker(pathname) {
+  const clean = (pathname || "").toLowerCase();
+  const match = /^\\/(?:fa|zh|es)(\\/.*)?$/.exec(clean);
+  return match ? match[1] || "/" : clean;
+}
+
+function resolveLocalizedRouteLanguage(pathname) {
+  const clean = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname || "/";
+  if (
+    clean === "/" ||
+    clean === "/models" ||
+    clean === "/chat" ||
+    clean === "/keys" ||
+    clean === "/verify" ||
+    clean === "/connect" ||
+    clean === "/status"
+  ) {
+    return "en";
+  }
+  const match = /^\\/(fa|zh|es)(?:\\/(models|chat|keys|verify|connect|status))?$/.exec(clean);
+  return match ? match[1] : null;
+}
+
 function isPrivateHtmlPath(pathname) {
-  const p = (pathname || "").toLowerCase();
+  const p = stripLocalePrefixInWorker(pathname);
   return (
     p === "/keys" ||
     p.startsWith("/keys/") ||
@@ -452,6 +524,10 @@ function appendVaryTokens(headers, requiredTokens) {
 function ensureHtmlAgentAndSecurityHeaders(headers, pathname) {
   const ct = (headers.get("content-type") || "").toLowerCase();
   if (!ct.includes("text/html")) return;
+  const contentLang = resolveLocalizedRouteLanguage(pathname);
+  if (contentLang && !headers.has("content-language")) {
+    headers.set("Content-Language", contentLang);
+  }
   const existingLink = headers.get("link") || "";
   if (!existingLink.includes('rel="api-catalog"')) {
     headers.append("Link", buildAgentDiscoveryLinkHeader(pathname));
@@ -724,6 +800,10 @@ function maybeFastHeadResponse(request, url, env) {
       privateHeadHeaders.set("Cross-Origin-Opener-Policy", "same-origin");
       privateHeadHeaders.set("Cross-Origin-Resource-Policy", "same-site");
       privateHeadHeaders.set("Content-Security-Policy", buildStrictHtmlCsp(generateCspNonce()));
+      const contentLang = resolveLocalizedRouteLanguage(pathname);
+      if (contentLang) {
+        privateHeadHeaders.set("Content-Language", contentLang);
+      }
     }
     enforceStagingRobotsHeader(privateHeadHeaders, url, env);
     return new Response(null, {
@@ -797,6 +877,10 @@ function maybeFastHeadResponse(request, url, env) {
     };
     if (!wantsMd) {
       headHeaders["Link"] = buildAgentDiscoveryLinkHeader(pathname);
+    }
+    const contentLang = resolveLocalizedRouteLanguage(pathname);
+    if (contentLang) {
+      headHeaders["Content-Language"] = contentLang;
     }
     return new Response(null, {
       status: 200,

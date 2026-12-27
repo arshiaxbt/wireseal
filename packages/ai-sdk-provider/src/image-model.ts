@@ -9,11 +9,11 @@ import {
   mergeProviderRouting,
 } from './metadata.js';
 import type {
-  ImageModelV2,
-  ImageModelV2CallOptions,
-  ImageModelV2CallWarning,
-  ImageModelV2GenerateResult,
+  ImageModelV3,
+  ImageModelV3CallOptions,
+  ImageModelV3GenerateResult,
   JSONValue,
+  SharedV3Warning,
   WiresealImageModelSettings,
   WiresealModelModifiers,
   WiresealProviderRouting,
@@ -331,12 +331,12 @@ export function isSafeImageUrl(raw: string): boolean {
 }
 
 /**
- * Native Vercel AI SDK v2 `ImageModelV2` implementation for Wireseal AI Gateway
+ * Native Vercel AI SDK v6 (`ImageModelV3`) implementation for Wireseal AI Gateway
  * (`POST /v1/images/generations`) supporting base64 (`b64_json`), URL download fallback,
  * raw binary responses, and per-call Ed25519 receipt metadata (`providerMetadata.wireseal`).
  */
-export class WiresealImageModel implements ImageModelV2 {
-  readonly specificationVersion = 'v2' as const;
+export class WiresealImageModel implements ImageModelV3 {
+  readonly specificationVersion = 'v3' as const;
   readonly provider: string;
   readonly modelId: string;
   readonly maxImagesPerCall: number;
@@ -468,14 +468,30 @@ export class WiresealImageModel implements ImageModelV2 {
     });
   }
 
-  async doGenerate(options: ImageModelV2CallOptions): Promise<ImageModelV2GenerateResult> {
-    const warnings: ImageModelV2CallWarning[] = [];
+  async doGenerate(options: ImageModelV3CallOptions): Promise<ImageModelV3GenerateResult> {
+    const warnings: SharedV3Warning[] = [];
     if (options.aspectRatio !== undefined) {
       warnings.push({
-        type: 'unsupported-setting',
-        setting: 'aspectRatio',
+        type: 'unsupported',
+        feature: 'aspectRatio',
         details:
           'Wireseal /v1/images/generations uses `size` (e.g. "1024x1024") instead of `aspectRatio`.',
+      });
+    }
+    if (options.files && options.files.length > 0) {
+      warnings.push({
+        type: 'unsupported',
+        feature: 'files',
+        details:
+          'Wireseal /v1/images/generations does not support input image editing files.',
+      });
+    }
+    if (options.mask !== undefined) {
+      warnings.push({
+        type: 'unsupported',
+        feature: 'mask',
+        details:
+          'Wireseal /v1/images/generations does not support inpainting masks.',
       });
     }
 
@@ -496,7 +512,7 @@ export class WiresealImageModel implements ImageModelV2 {
 
     const body: Record<string, unknown> = {
       model: effectiveModelId,
-      prompt: options.prompt,
+      prompt: options.prompt ?? '',
       n: options.n,
       response_format:
         callOverrides?.responseFormat ?? this.settings.responseFormat ?? 'b64_json',

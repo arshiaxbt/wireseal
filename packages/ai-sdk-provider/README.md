@@ -1,23 +1,23 @@
 # @wireseal/ai-sdk-provider
 
-Zero-dependency native Vercel AI SDK v2 (`ProviderV2` / `LanguageModelV2`) provider for the [Wireseal AI Gateway](https://wireseal.dev).
+Zero-dependency native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `EmbeddingModelV3` / `ImageModelV3`) provider for the [Wireseal AI Gateway](https://wireseal.dev).
 
-- **Native AI SDK v2 (`specificationVersion: 'v2'`)** — works directly with `generateText`, `streamText`, and `generateObject` from `ai`.
+- **Native AI SDK v6 (`specificationVersion: 'v3'`)** — works directly with `generateText`, `streamText`, `embed`, `embedMany`, `generateImage`, and `ToolLoopAgent` from `ai@^6.0.0` (compatible with `@ai-sdk/provider@^3.0.0`).
 - **Zero mandatory runtime dependencies** — pure Fetch + Web Streams, Node >= 20 and Edge ready.
-- **Concurrency-safe `providerMetadata.wireseal`** — zero shared mutable state between overlapping calls; every `doGenerate` result and every `doStream` terminal `finish` chunk carries its own isolated `receiptId`, `modelServed`, `servedProvider`, `redactedCount`, `cacheStatus`, `zdrEnforced`, `failoverCount`, and Ed25519 `signature`.
-- **SSE `: wireseal-receipt` trailer extraction** — streams tokens immediately and attaches the signed Ed25519 receipt trailer to the final `finish` chunk.
+- **Concurrency-safe `providerMetadata.wireseal`** — zero shared mutable state between overlapping calls; every `doGenerate` / `doEmbed` result and every `doStream` terminal `finish` chunk carries its own isolated `receiptId`, `modelServed`, `servedProvider`, `redactedCount`, `cacheStatus`, `zdrEnforced`, `failoverCount`, and Ed25519 `signature`.
+- **SSE `: wireseal-receipt` trailer extraction** — streams tokens immediately and attaches the signed Ed25519 receipt trailer to the final `finish` chunk alongside V3 structured `usage` (`inputTokens` / `outputTokens`) and `finishReason` (`{ unified, raw }`).
 - **Apache-2.0 licensed**.
 
 ## Install
 
 ```bash
-npm install @wireseal/ai-sdk-provider ai
+npm install @wireseal/ai-sdk-provider ai@^6.0.0
 ```
 
 ## Quickstart
 
 ```ts
-import { generateText, streamText } from 'ai';
+import { generateText, streamText, embed } from 'ai';
 import { createWiresealProvider, wireseal } from '@wireseal/ai-sdk-provider';
 
 // 1. Default instance (reads WIRESEAL_API_KEY from env)
@@ -55,6 +55,13 @@ for await (const delta of result.textStream) {
   process.stdout.write(delta);
 }
 console.log('\nStream receipt:', (await result.providerMetadata)?.wireseal);
+
+// 3. Embeddings (ProviderV3 embeddingModel)
+const { embedding } = await embed({
+  model: custom.embeddingModel('wireseal/embed'),
+  value: 'Ed25519 receipt transparency log',
+});
+console.log('Dimensions:', embedding.length);
 ```
 
 ## Routing and errors

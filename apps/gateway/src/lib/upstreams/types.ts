@@ -52,7 +52,7 @@ export interface NormalizedMessage {
   readonly reasoning_content?: string;
 }
 
-export interface NormalizedToolDefinition {
+export interface NormalizedFunctionToolDefinition {
   readonly type: 'function';
   readonly function: {
     readonly name: string;
@@ -60,7 +60,35 @@ export interface NormalizedToolDefinition {
     readonly parameters?: Record<string, unknown>;
     readonly strict?: boolean;
   };
+  readonly defer_loading?: boolean;
   readonly cache_control?: NormalizedCacheControl;
+}
+
+export interface NormalizedToolSearchDefinition {
+  readonly type: string;
+  readonly name?: string;
+  readonly execution?: string;
+  readonly description?: string;
+  readonly parameters?: Record<string, unknown>;
+  readonly cache_control?: NormalizedCacheControl;
+  readonly [key: string]: unknown;
+}
+
+export type NormalizedToolDefinition =
+  | NormalizedFunctionToolDefinition
+  | NormalizedToolSearchDefinition;
+
+export function isToolSearchToolType(type: unknown): type is string {
+  return (
+    typeof type === 'string' &&
+    (type === 'tool_search' || type.startsWith('tool_search_tool_'))
+  );
+}
+
+export function isNormalizedFunctionTool(
+  tool: NormalizedToolDefinition,
+): tool is NormalizedFunctionToolDefinition {
+  return tool.type === 'function' && 'function' in tool && tool.function !== undefined;
 }
 
 export interface NormalizedChatRequest {

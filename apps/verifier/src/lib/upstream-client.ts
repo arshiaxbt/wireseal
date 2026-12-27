@@ -15,6 +15,8 @@ import type {
   UpstreamToolCall,
   VerifierEnv,
 } from '../types.js';
+import { resolveSigningKeyMaterial } from './crypto-keys.js';
+import { signRfc9421Request } from './rfc9421.js';
 
 export type FetchLike = (
   input: string | URL,
@@ -229,7 +231,33 @@ function parseOpenAiToolCalls(raw: unknown): UpstreamToolCall[] {
   return toolCalls;
 }
 
+async function attachOptionalRfc9421Headers(
+  env: VerifierEnv,
+  endpoint: string,
+  method: string,
+  headers: Record<string, string>,
+): Promise<void> {
+  if (!env.WIRESEAL_ED25519_PRIVATE_KEY?.trim()) {
+    return;
+  }
+  try {
+    const signingMaterial = await resolveSigningKeyMaterial(env);
+    const signed = await signRfc9421Request({
+      url: endpoint,
+      method,
+      privateKey: signingMaterial.privateKey,
+      keyId: signingMaterial.keyId,
+    });
+    headers['Signature-Agent'] = signed['Signature-Agent'];
+    headers['Signature-Input'] = signed['Signature-Input'];
+    headers.Signature = signed.Signature;
+  } catch {
+    // Outbound RFC 9421 probe signing is strictly optional and non-fatal
+  }
+}
+
 async function invokeGoogleAiStudio(
+  env: VerifierEnv,
   providerKeys: CallerProviderKeys | undefined,
   request: UpstreamCompletionRequest,
   fetchFn: FetchLike,
@@ -288,14 +316,17 @@ async function invokeGoogleAiStudio(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), request.timeoutMs ?? 20_000);
 
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    'x-goog-api-key': apiKey,
+    'cache-control': 'no-store',
+  };
+  await attachOptionalRfc9421Headers(env, endpoint, 'POST', headers);
+
   try {
     const response = await fetchFn(endpoint, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-goog-api-key': apiKey,
-        'cache-control': 'no-store',
-      },
+      headers,
       body: wireBody,
       redirect: 'manual',
       signal: controller.signal,
@@ -377,6 +408,7 @@ async function invokeGoogleAiStudio(
 }
 
 async function invokeOpenAiCompatible(
+  env: VerifierEnv,
   providerKeys: CallerProviderKeys | undefined,
   request: UpstreamCompletionRequest,
   fetchFn: FetchLike,
@@ -480,6 +512,7 @@ async function invokeOpenAiCompatible(
   } else if (request.provider === 'inpherio') {
     headers['X-Inpherio-Free-Only'] = '1';
   }
+  await attachOptionalRfc9421Headers(env, endpoint, 'POST', headers);
 
   const startedAt = Date.now();
   const controller = new AbortController();
@@ -561,16 +594,16 @@ async function invokeOpenAiCompatible(
 }
 
 export function createUpstreamInvoker(
-  _env: VerifierEnv,
+  env: VerifierEnv,
   fetchFn: FetchLike = (input, init) => globalThis.fetch(input, init),
   providerKeys?: CallerProviderKeys,
 ): UpstreamInvoker {
   return {
     async invoke(request: UpstreamCompletionRequest): Promise<UpstreamCompletionResponse> {
       if (request.provider === 'google-ai-studio') {
-        return invokeGoogleAiStudio(providerKeys, request, fetchFn);
+        return invokeGoogleAiStudio(env, providerKeys, request, fetchFn);
       }
-      return invokeOpenAiCompatible(providerKeys, request, fetchFn);
+      return invokeOpenAiCompatible(env, providerKeys, request, fetchFn);
     },
   };
 }

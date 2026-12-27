@@ -85,6 +85,7 @@ import {
 import {
   ClientAbortedError,
   extractCachedReadTokens,
+  isToolSearchToolType,
   SecurityPolicyError,
   UpstreamHttpError,
   type NormalizedCacheControl,
@@ -201,8 +202,10 @@ const OpenAiToolSchema = z.union([
           description: z.string().nullable().optional(),
           parameters: z.record(z.string(), z.unknown()).nullable().optional(),
           strict: z.boolean().nullable().optional(),
+          defer_loading: z.boolean().nullable().optional(),
         })
         .passthrough(),
+      defer_loading: z.boolean().nullable().optional(),
       cache_control: OpenAiCacheControlSchema.nullable().optional(),
     })
     .passthrough(),
@@ -373,16 +376,41 @@ function normalizeChatTools(
   if (!rawTools || rawTools.length === 0) return undefined;
   const tools: NormalizedToolDefinition[] = [];
   for (const t of rawTools) {
+    if (isToolSearchToolType(t.type)) {
+      const rec = t as Record<string, unknown>;
+      const rawCc = rec.cache_control;
+      const parsedCc =
+        rawCc &&
+        typeof rawCc === 'object' &&
+        !Array.isArray(rawCc) &&
+        typeof (rawCc as { type?: unknown }).type === 'string'
+          ? normalizeCacheControl(rawCc as z.infer<typeof OpenAiCacheControlSchema>)
+          : undefined;
+      const { cache_control: _rawCc, ...rest } = rec;
+      tools.push({
+        ...rest,
+        type: String(rec.type),
+        ...(parsedCc ? { cache_control: parsedCc } : {}),
+      });
+      continue;
+    }
     if (t.type !== 'function' || !('function' in t) || !t.function) continue;
     const fn = t.function as {
       name: string;
       description?: string | null;
       parameters?: Record<string, unknown> | null;
       strict?: boolean | null;
+      defer_loading?: boolean | null;
     };
     const cc = normalizeCacheControl(
       (t as { cache_control?: z.infer<typeof OpenAiCacheControlSchema> | null }).cache_control,
     );
+    const deferLoading =
+      typeof (t as { defer_loading?: unknown }).defer_loading === 'boolean'
+        ? (t as { defer_loading: boolean }).defer_loading
+        : typeof fn.defer_loading === 'boolean'
+          ? fn.defer_loading
+          : undefined;
     tools.push({
       type: 'function',
       function: {
@@ -391,6 +419,7 @@ function normalizeChatTools(
         ...(fn.parameters ? { parameters: fn.parameters } : {}),
         ...(typeof fn.strict === 'boolean' ? { strict: fn.strict } : {}),
       },
+      ...(deferLoading !== undefined ? { defer_loading: deferLoading } : {}),
       ...(cc ? { cache_control: cc } : {}),
     });
   }
@@ -1529,6 +1558,10 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           status: isBlockedToolCall ? 502 : 200,
           promptTokens: promptTokens ?? 0,
           completionTokens: completionTokens ?? 0,
+          ...(cacheReadTokens > 0 ? { cacheReadInputTokens: cacheReadTokens } : {}),
+          ...(processedCompletion.choices[0]?.finish_reason
+            ? { finishReason: processedCompletion.choices[0].finish_reason }
+            : {}),
           ttftMs: latencyMs,
           latencyMs,
           failoverCount: routed.failoverCount,

@@ -17,17 +17,18 @@ import {
   mergeProviderRouting,
 } from './metadata.js';
 import type {
-  LanguageModelV2,
-  LanguageModelV2CallOptions,
-  LanguageModelV2CallWarning,
-  LanguageModelV2Content,
-  LanguageModelV2FinishReason,
-  LanguageModelV2GenerateResult,
-  LanguageModelV2Prompt,
-  LanguageModelV2StreamPart,
-  LanguageModelV2StreamResult,
-  LanguageModelV2ToolResultOutput,
-  LanguageModelV2Usage,
+  JSONObject,
+  LanguageModelV3,
+  LanguageModelV3CallOptions,
+  LanguageModelV3Content,
+  LanguageModelV3FinishReason,
+  LanguageModelV3GenerateResult,
+  LanguageModelV3Prompt,
+  LanguageModelV3StreamPart,
+  LanguageModelV3StreamResult,
+  LanguageModelV3ToolResultOutput,
+  LanguageModelV3Usage,
+  SharedV3Warning,
   WiresealModelModifiers,
   WiresealModelSettings,
   WiresealProviderMetadata,
@@ -166,11 +167,13 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function serializeToolResultOutput(output: LanguageModelV2ToolResultOutput): string {
+function serializeToolResultOutput(output: LanguageModelV3ToolResultOutput): string {
   switch (output.type) {
     case 'text':
     case 'error-text':
       return output.value;
+    case 'execution-denied':
+      return output.reason ? `Tool execution denied: ${output.reason}` : 'Tool execution denied.';
     case 'json':
     case 'error-json':
       return JSON.stringify(output.value);
@@ -182,7 +185,7 @@ function serializeToolResultOutput(output: LanguageModelV2ToolResultOutput): str
 }
 
 function convertPromptToOpenAiMessages(
-  prompt: LanguageModelV2Prompt,
+  prompt: LanguageModelV3Prompt,
 ): Array<Record<string, unknown>> {
   const messages: Array<Record<string, unknown>> = [];
 
@@ -259,6 +262,7 @@ function convertPromptToOpenAiMessages(
 
     if (msg.role === 'tool') {
       for (const part of msg.content) {
+        if (part.type !== 'tool-result') continue;
         messages.push({
           role: 'tool',
           tool_call_id: part.toolCallId,
@@ -271,42 +275,48 @@ function convertPromptToOpenAiMessages(
   return messages;
 }
 
-function mapFinishReason(raw: string | null | undefined): LanguageModelV2FinishReason {
+function mapFinishReason(raw: string | null | undefined): LanguageModelV3FinishReason {
   switch (raw) {
     case 'stop':
-      return 'stop';
+      return { unified: 'stop', raw: 'stop' };
     case 'length':
-      return 'length';
+      return { unified: 'length', raw: 'length' };
     case 'content_filter':
-      return 'content-filter';
+      return { unified: 'content-filter', raw: 'content_filter' };
     case 'tool_calls':
     case 'function_call':
-      return 'tool-calls';
+      return { unified: 'tool-calls', raw };
     case null:
     case undefined:
-      return 'unknown';
+      return { unified: 'other', raw: undefined };
     default:
-      return 'other';
+      return { unified: 'other', raw };
   }
 }
 
-function parseUsage(raw: unknown): LanguageModelV2Usage {
-  if (!raw || typeof raw !== 'object') {
-    return {
-      inputTokens: undefined,
-      outputTokens: undefined,
-      totalTokens: undefined,
-    };
+function emptyUsage(): LanguageModelV3Usage {
+  return {
+    inputTokens: {
+      total: undefined,
+      noCache: undefined,
+      cacheRead: undefined,
+      cacheWrite: undefined,
+    },
+    outputTokens: {
+      total: undefined,
+      text: undefined,
+      reasoning: undefined,
+    },
+  };
+}
+
+function parseUsage(raw: unknown): LanguageModelV3Usage {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return emptyUsage();
   }
   const u = raw as Record<string, unknown>;
-  const inputTokens = typeof u.prompt_tokens === 'number' ? u.prompt_tokens : undefined;
-  const outputTokens = typeof u.completion_tokens === 'number' ? u.completion_tokens : undefined;
-  const totalTokens =
-    typeof u.total_tokens === 'number'
-      ? u.total_tokens
-      : inputTokens !== undefined && outputTokens !== undefined
-        ? inputTokens + outputTokens
-        : undefined;
+  const inputTotal = typeof u.prompt_tokens === 'number' ? u.prompt_tokens : undefined;
+  const outputTotal = typeof u.completion_tokens === 'number' ? u.completion_tokens : undefined;
 
   const promptDetails =
     u.prompt_tokens_details && typeof u.prompt_tokens_details === 'object'
@@ -317,19 +327,43 @@ function parseUsage(raw: unknown): LanguageModelV2Usage {
       ? (u.completion_tokens_details as Record<string, unknown>)
       : undefined;
 
-  const cachedInputTokens =
-    typeof promptDetails?.cached_tokens === 'number' ? promptDetails.cached_tokens : undefined;
+  const cacheRead =
+    typeof promptDetails?.cached_tokens === 'number'
+      ? promptDetails.cached_tokens
+      : typeof u.cache_read_input_tokens === 'number'
+        ? u.cache_read_input_tokens
+        : undefined;
+  const cacheWrite =
+    typeof u.cache_creation_input_tokens === 'number'
+      ? u.cache_creation_input_tokens
+      : undefined;
+  const noCache =
+    inputTotal !== undefined
+      ? Math.max(0, inputTotal - (cacheRead ?? 0) - (cacheWrite ?? 0))
+      : undefined;
+
   const reasoningTokens =
     typeof completionDetails?.reasoning_tokens === 'number'
       ? completionDetails.reasoning_tokens
       : undefined;
+  const textTokens =
+    outputTotal !== undefined
+      ? Math.max(0, outputTotal - (reasoningTokens ?? 0))
+      : undefined;
 
   return {
-    inputTokens,
-    outputTokens,
-    totalTokens,
-    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
-    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+    inputTokens: {
+      total: inputTotal,
+      noCache,
+      cacheRead,
+      cacheWrite,
+    },
+    outputTokens: {
+      total: outputTotal,
+      text: textTokens,
+      reasoning: reasoningTokens,
+    },
+    raw: u as JSONObject,
   };
 }
 
@@ -445,13 +479,13 @@ function parseCompletion(responseBody: string, context: CompletionContext): Chat
 }
 
 /**
- * Native Vercel AI SDK v2 `LanguageModelV2` implementation for Wireseal AI Gateway.
+ * Native Vercel AI SDK v6 (`LanguageModelV3`) implementation for Wireseal AI Gateway.
  *
  * Strictly stateless across calls: all request headers, SSE buffers, and `providerMetadata.wireseal`
  * objects are scoped exclusively to each `doGenerate` / `doStream` invocation.
  */
-export class WiresealLanguageModel implements LanguageModelV2 {
-  readonly specificationVersion = 'v2' as const;
+export class WiresealLanguageModel implements LanguageModelV3 {
+  readonly specificationVersion = 'v3' as const;
   readonly provider: string;
   readonly modelId: string;
   readonly supportedUrls: Record<string, RegExp[]> = {
@@ -473,15 +507,15 @@ export class WiresealLanguageModel implements LanguageModelV2 {
   }
 
   private buildRequest(
-    options: LanguageModelV2CallOptions,
+    options: LanguageModelV3CallOptions,
     stream: boolean,
   ): {
     readonly url: string;
     readonly headers: Headers;
     readonly body: Record<string, unknown>;
-    readonly warnings: LanguageModelV2CallWarning[];
+    readonly warnings: SharedV3Warning[];
   } {
-    const warnings: LanguageModelV2CallWarning[] = [];
+    const warnings: SharedV3Warning[] = [];
     const callOverrides = extractCallProviderOverrides(options.providerOptions);
 
     const effectiveModifiers = mergeModifiers(
@@ -520,8 +554,8 @@ export class WiresealLanguageModel implements LanguageModelV2 {
     }
     if (options.topK !== undefined) {
       warnings.push({
-        type: 'unsupported-setting',
-        setting: 'topK',
+        type: 'unsupported',
+        feature: 'topK',
         details: 'OpenAI-compatible Wireseal chat completions ignore topK.',
       });
     }
@@ -566,13 +600,14 @@ export class WiresealLanguageModel implements LanguageModelV2 {
               name: tool.name,
               ...(tool.description ? { description: tool.description } : {}),
               parameters: tool.inputSchema,
+              ...(typeof tool.strict === 'boolean' ? { strict: tool.strict } : {}),
             },
           });
         } else {
           warnings.push({
-            type: 'unsupported-tool',
-            tool,
-            details: 'Provider-defined tools are not supported on OpenAI-compatible chat route.',
+            type: 'unsupported',
+            feature: `tool:${tool.id}`,
+            details: 'Provider tools are not supported on OpenAI-compatible chat route.',
           });
         }
       }
@@ -640,7 +675,7 @@ export class WiresealLanguageModel implements LanguageModelV2 {
     };
   }
 
-  async doGenerate(options: LanguageModelV2CallOptions): Promise<LanguageModelV2GenerateResult> {
+  async doGenerate(options: LanguageModelV3CallOptions): Promise<LanguageModelV3GenerateResult> {
     const { url, headers, body, warnings } = this.buildRequest(options, false);
 
     const response = await this.config.fetchImpl(url, {
@@ -661,7 +696,7 @@ export class WiresealLanguageModel implements LanguageModelV2 {
     });
     const choice = json.choices[0]!;
     const { message } = choice;
-    const content: LanguageModelV2Content[] = [];
+    const content: LanguageModelV3Content[] = [];
 
     const reasoningText = message.reasoning_content || message.reasoning;
     if (reasoningText) {
@@ -710,7 +745,7 @@ export class WiresealLanguageModel implements LanguageModelV2 {
     };
   }
 
-  async doStream(options: LanguageModelV2CallOptions): Promise<LanguageModelV2StreamResult> {
+  async doStream(options: LanguageModelV3CallOptions): Promise<LanguageModelV3StreamResult> {
     const { url, headers, body, warnings } = this.buildRequest(options, true);
     const abort = new AbortController();
     const signal = options.abortSignal && typeof AbortSignal.any === 'function'
@@ -744,15 +779,11 @@ export class WiresealLanguageModel implements LanguageModelV2 {
       return cancellation;
     };
 
-    async function* readParts(): AsyncGenerator<LanguageModelV2StreamPart> {
+    async function* readParts(): AsyncGenerator<LanguageModelV3StreamPart> {
       // Strictly per-stream local state — zero shared mutable state across concurrent streams
       let currentMeta: WiresealProviderMetadata = initialMeta;
-      let finishReason: LanguageModelV2FinishReason = 'unknown';
-      let usage: LanguageModelV2Usage = {
-        inputTokens: undefined,
-        outputTokens: undefined,
-        totalTokens: undefined,
-      };
+      let finishReason: LanguageModelV3FinishReason = { unified: 'other', raw: undefined };
+      let usage: LanguageModelV3Usage = emptyUsage();
       let metadataSent = false;
       let streamErrored = false;
       let sawChoice = false;
@@ -768,7 +799,7 @@ export class WiresealLanguageModel implements LanguageModelV2 {
 
       // Only queue the parts produced by one SSE event. A transport
       // chunk may contain many more events than the consumer has requested.
-      const pending: LanguageModelV2StreamPart[] = [];
+      const pending: LanguageModelV3StreamPart[] = [];
       yield { type: 'stream-start', warnings };
 
       const closeActiveText = () => {
@@ -829,7 +860,7 @@ export class WiresealLanguageModel implements LanguageModelV2 {
           closeActiveText();
           toolCalls.clear();
           streamErrored = true;
-          finishReason = 'error';
+          finishReason = { unified: 'error', raw: undefined };
           pending.push({ type: 'error', error });
           return false;
         }
@@ -1030,7 +1061,7 @@ export class WiresealLanguageModel implements LanguageModelV2 {
       } catch (error) {
         if (cancelled) return;
         if (!streamErrored) pending.push({ type: 'error', error });
-        finishReason = 'error';
+        finishReason = { unified: 'error', raw: undefined };
       } finally {
         void releaseReader();
       }
@@ -1045,7 +1076,7 @@ export class WiresealLanguageModel implements LanguageModelV2 {
     }
 
     const parts = readParts();
-    const stream = new ReadableStream<LanguageModelV2StreamPart>({
+    const stream = new ReadableStream<LanguageModelV3StreamPart>({
       async pull(controller) {
         const part = await parts.next();
         if (cancelled) return;

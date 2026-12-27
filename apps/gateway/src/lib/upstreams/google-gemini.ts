@@ -8,6 +8,7 @@ import {
   DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS,
   ERROR_BODY_READ_TIMEOUT_MS,
   extractUpstreamRequestId,
+  isNormalizedFunctionTool,
   MAX_UPSTREAM_ERROR_BODY_BYTES,
   MAX_UPSTREAM_RESPONSE_BYTES,
   parseRetryAfterSeconds,
@@ -1249,29 +1250,32 @@ export function toGeminiPayload(
   }
 
   if (request.tools && request.tools.length > 0) {
-    payload.tools = [
-      {
-        functionDeclarations: request.tools.map((t) => {
-          const decl: Record<string, unknown> = {
-            name: t.function.name,
-          };
-          if (t.function.description) {
-            decl.description = t.function.description;
-          }
-          if (t.function.parameters && typeof t.function.parameters === 'object') {
-            const normalizedParams = normalizeGeminiSchema(t.function.parameters);
-            if (!isEmptyGeminiObjectSchema(normalizedParams)) {
-              decl.parameters = normalizedParams;
+    const functionTools = request.tools.filter(isNormalizedFunctionTool);
+    if (functionTools.length > 0) {
+      payload.tools = [
+        {
+          functionDeclarations: functionTools.map((t) => {
+            const decl: Record<string, unknown> = {
+              name: t.function.name,
+            };
+            if (t.function.description) {
+              decl.description = t.function.description;
             }
-          }
-          return decl;
-        }),
-      },
-    ];
+            if (t.function.parameters && typeof t.function.parameters === 'object') {
+              const normalizedParams = normalizeGeminiSchema(t.function.parameters);
+              if (!isEmptyGeminiObjectSchema(normalizedParams)) {
+                decl.parameters = normalizedParams;
+              }
+            }
+            return decl;
+          }),
+        },
+      ];
 
-    const toolConfig = mapToolChoiceToGeminiToolConfig(request.tool_choice);
-    if (toolConfig) {
-      payload.toolConfig = toolConfig;
+      const toolConfig = mapToolChoiceToGeminiToolConfig(request.tool_choice);
+      if (toolConfig) {
+        payload.toolConfig = toolConfig;
+      }
     }
   }
 

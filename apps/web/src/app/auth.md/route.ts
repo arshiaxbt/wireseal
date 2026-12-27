@@ -7,6 +7,7 @@ export const dynamic = 'force-dynamic';
 
 const AUTH_MD_HEADERS = {
   'Content-Type': 'text/markdown; charset=utf-8',
+  'Content-Signal': 'ai-train=yes, search=yes, ai-input=yes',
   'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
@@ -156,15 +157,24 @@ ${EXHAUSTION_HELP}
 
 export async function GET() {
   const { appUrl, apiBase } = await resolvePublicPortalUrls();
-  return new NextResponse(buildAuthMarkdown(appUrl, apiBase), {
+  const body = buildAuthMarkdown(appUrl, apiBase);
+  return new NextResponse(body, {
     status: 200,
-    headers: AUTH_MD_HEADERS,
+    headers: {
+      ...AUTH_MD_HEADERS,
+      'x-markdown-tokens': String(Math.ceil(body.length / 4)),
+    },
   });
 }
 
 export async function HEAD() {
+  const { appUrl, apiBase } = await resolvePublicPortalUrls();
+  const body = buildAuthMarkdown(appUrl, apiBase);
   return new NextResponse(null, {
     status: 200,
-    headers: AUTH_MD_HEADERS,
+    headers: {
+      ...AUTH_MD_HEADERS,
+      'x-markdown-tokens': String(Math.ceil(body.length / 4)),
+    },
   });
 }

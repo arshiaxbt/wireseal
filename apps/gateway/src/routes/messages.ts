@@ -1107,6 +1107,10 @@ export const messagesRoute = new Hono<AppEnv>()
             status: isBlockedToolCall ? 502 : 200,
             promptTokens,
             completionTokens,
+            ...(cacheReadTokens > 0 ? { cacheReadInputTokens: cacheReadTokens } : {}),
+            ...(processedCompletion.choices[0]?.finish_reason
+              ? { finishReason: processedCompletion.choices[0].finish_reason }
+              : {}),
             ttftMs: latencyMs,
             latencyMs,
             failoverCount: routed.failoverCount,

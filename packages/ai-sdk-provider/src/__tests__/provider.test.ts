@@ -3,11 +3,12 @@ import {
   AISDKError,
   APICallError,
   NoSuchModelError,
-  type EmbeddingModelV2 as OfficialEmbeddingModelV2,
-  type ImageModelV2 as OfficialImageModelV2,
-  type LanguageModelV2 as OfficialLanguageModelV2,
-  type ProviderV2 as OfficialProviderV2,
+  type EmbeddingModelV3 as OfficialEmbeddingModelV3,
+  type ImageModelV3 as OfficialImageModelV3,
+  type LanguageModelV3 as OfficialLanguageModelV3,
+  type ProviderV3 as OfficialProviderV3,
 } from '@ai-sdk/provider';
+import { embed, generateText, streamText } from 'ai';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   createWiresealProvider,
@@ -17,7 +18,7 @@ import {
   WiresealImageModel,
   WiresealNoSuchModelError,
   WiresealProviderError,
-  type LanguageModelV2StreamPart,
+  type LanguageModelV3StreamPart,
   parseWiresealErrorContext,
   type WiresealExhaustedProviderInfo,
   type WiresealModelRoute,
@@ -61,10 +62,10 @@ function createSseResponse(
 }
 
 async function readAllStreamParts(
-  stream: ReadableStream<LanguageModelV2StreamPart>,
-): Promise<LanguageModelV2StreamPart[]> {
+  stream: ReadableStream<LanguageModelV3StreamPart>,
+): Promise<LanguageModelV3StreamPart[]> {
   const reader = stream.getReader();
-  const parts: LanguageModelV2StreamPart[] = [];
+  const parts: LanguageModelV3StreamPart[] = [];
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -73,27 +74,30 @@ async function readAllStreamParts(
   return parts;
 }
 
-describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
-  it('exposes specificationVersion v2 on provider and language models and satisfies @ai-sdk/provider@2.0.5 types', () => {
-    // Compile-time strict assignability assertions against @ai-sdk/provider@2.0.5
-    const officialProvider: OfficialProviderV2 = wireseal;
-    const officialCallableModel: OfficialLanguageModelV2 = wireseal('wireseal/never-stop');
-    const officialLangModel: OfficialLanguageModelV2 =
+describe('@wireseal/ai-sdk-provider (AI SDK v6 / ProviderV3 / LanguageModelV3)', () => {
+  it('exposes specificationVersion v3 on provider and models and satisfies @ai-sdk/provider@3 types', () => {
+    // Compile-time strict assignability assertions against @ai-sdk/provider@^3.0.0
+    const officialProvider: OfficialProviderV3 = wireseal;
+    const officialCallableModel: OfficialLanguageModelV3 = wireseal('wireseal/never-stop');
+    const officialLangModel: OfficialLanguageModelV3 =
       wireseal.languageModel('wireseal/never-stop');
-    const officialEmbedModel: OfficialEmbeddingModelV2<string> =
+    const officialEmbedModel: OfficialEmbeddingModelV3 =
+      wireseal.embeddingModel('wireseal/embed');
+    const officialLegacyEmbedModel: OfficialEmbeddingModelV3 =
       wireseal.textEmbeddingModel('wireseal/embed');
-    const officialImageModel: OfficialImageModelV2 = wireseal.imageModel(
+    const officialImageModel: OfficialImageModelV3 = wireseal.imageModel(
       'black-forest-labs/flux-2-dev',
     );
     expect(officialProvider).toBe(wireseal);
-    expect(officialCallableModel.specificationVersion).toBe('v2');
-    expect(officialLangModel.specificationVersion).toBe('v2');
-    expect(officialEmbedModel.specificationVersion).toBe('v2');
-    expect(officialImageModel.specificationVersion).toBe('v2');
+    expect(officialCallableModel.specificationVersion).toBe('v3');
+    expect(officialLangModel.specificationVersion).toBe('v3');
+    expect(officialEmbedModel.specificationVersion).toBe('v3');
+    expect(officialLegacyEmbedModel.specificationVersion).toBe('v3');
+    expect(officialImageModel.specificationVersion).toBe('v3');
 
-    expect(wireseal.specificationVersion).toBe('v2');
+    expect(wireseal.specificationVersion).toBe('v3');
     const model = wireseal('wireseal/never-stop');
-    expect(model.specificationVersion).toBe('v2');
+    expect(model.specificationVersion).toBe('v3');
     expect(model.provider).toBe('wireseal');
     expect(model.modelId).toBe('wireseal/never-stop');
     expect(wireseal.languageModel('wireseal/fast').modelId).toBe('wireseal/fast');
@@ -207,6 +211,7 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
             completion_tokens: 18,
             total_tokens: 58,
             prompt_tokens_details: { cached_tokens: 12 },
+            completion_tokens_details: { reasoning_tokens: 5 },
           },
         }),
         {
@@ -274,7 +279,7 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     });
     expect(sentBody.tool_choice).toBe('auto');
 
-    expect(result.finishReason).toBe('tool-calls');
+    expect(result.finishReason).toEqual({ unified: 'tool-calls', raw: 'tool_calls' });
     expect(result.content).toEqual([
       { type: 'reasoning', text: 'Checking tool schema first.' },
       { type: 'text', text: 'Calling weather tool.' },
@@ -286,10 +291,24 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
       },
     ]);
     expect(result.usage).toEqual({
-      inputTokens: 40,
-      outputTokens: 18,
-      totalTokens: 58,
-      cachedInputTokens: 12,
+      inputTokens: {
+        total: 40,
+        noCache: 28,
+        cacheRead: 12,
+        cacheWrite: undefined,
+      },
+      outputTokens: {
+        total: 18,
+        text: 13,
+        reasoning: 5,
+      },
+      raw: {
+        prompt_tokens: 40,
+        completion_tokens: 18,
+        total_tokens: 58,
+        prompt_tokens_details: { cached_tokens: 12 },
+        completion_tokens_details: { reasoning_tokens: 5 },
+      },
     });
     expect(result.providerMetadata.wireseal).toMatchObject({
       receiptId: 'rcpt_v2_gen_0001',
@@ -358,8 +377,12 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     const finishPart = parts[parts.length - 1];
     expect(finishPart?.type).toBe('finish');
     if (finishPart?.type === 'finish') {
-      expect(finishPart.finishReason).toBe('tool-calls');
-      expect(finishPart.usage).toEqual({ inputTokens: 10, outputTokens: 7, totalTokens: 17 });
+      expect(finishPart.finishReason).toEqual({ unified: 'tool-calls', raw: 'tool_calls' });
+      expect(finishPart.usage).toEqual({
+        inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+        outputTokens: { total: 7, text: 7, reasoning: undefined },
+        raw: { prompt_tokens: 10, completion_tokens: 7, total_tokens: 17 },
+      });
       expect(finishPart.providerMetadata.wireseal).toMatchObject({
         receiptId: 'rcpt_stream_final_99',
         modelServed: 'deepseek/deepseek-v3',
@@ -575,7 +598,7 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     const finishPart = parts.find((p) => p.type === 'finish');
     expect(finishPart?.type).toBe('finish');
     if (finishPart?.type === 'finish') {
-      expect(finishPart.finishReason).toBe('error');
+      expect(finishPart.finishReason).toEqual({ unified: 'error', raw: undefined });
     }
   });
 
@@ -631,17 +654,17 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     const parts = await readAllStreamParts(stream);
 
     const reasoningStarts = parts
-      .filter((p): p is Extract<LanguageModelV2StreamPart, { type: 'reasoning-start' }> => p.type === 'reasoning-start')
+      .filter((p): p is Extract<LanguageModelV3StreamPart, { type: 'reasoning-start' }> => p.type === 'reasoning-start')
       .map((p) => p.id);
     const textStarts = parts
-      .filter((p): p is Extract<LanguageModelV2StreamPart, { type: 'text-start' }> => p.type === 'text-start')
+      .filter((p): p is Extract<LanguageModelV3StreamPart, { type: 'text-start' }> => p.type === 'text-start')
       .map((p) => p.id);
 
     expect(reasoningStarts).toEqual(['reasoning-0', 'reasoning-1']);
     expect(textStarts).toEqual(['text-0', 'text-1']);
 
     const toolDeltas = parts
-      .filter((p): p is Extract<LanguageModelV2StreamPart, { type: 'tool-input-delta' }> => p.type === 'tool-input-delta')
+      .filter((p): p is Extract<LanguageModelV3StreamPart, { type: 'tool-input-delta' }> => p.type === 'tool-input-delta')
       .map((p) => p.delta);
     expect(toolDeltas).toEqual(['{"a":', '42}']);
 
@@ -750,7 +773,7 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     expect(falsyParts.filter((p) => p.type === 'error')).toEqual([]);
     expect(
       falsyParts
-        .filter((p): p is Extract<LanguageModelV2StreamPart, { type: 'text-delta' }> => p.type === 'text-delta')
+        .filter((p): p is Extract<LanguageModelV3StreamPart, { type: 'text-delta' }> => p.type === 'text-delta')
         .map((p) => p.delta)
         .join(''),
     ).toBe('ABCD');
@@ -767,14 +790,15 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     }
   });
 
-  it('implements native EmbeddingModelV2 (doEmbed, index ordering, batching, metadata, and error handling)', async () => {
-    const defaultEmbed = wireseal.textEmbeddingModel('wireseal/embed');
+  it('implements native EmbeddingModelV3 (doEmbed, warnings, index ordering, batching, metadata, and error handling)', async () => {
+    const defaultEmbed = wireseal.embeddingModel('wireseal/embed');
     expect(defaultEmbed).toBeInstanceOf(WiresealEmbeddingModel);
-    expect(defaultEmbed.specificationVersion).toBe('v2');
+    expect(defaultEmbed.specificationVersion).toBe('v3');
     expect(defaultEmbed.provider).toBe('wireseal');
     expect(defaultEmbed.modelId).toBe('wireseal/embed');
     expect(defaultEmbed.maxEmbeddingsPerCall).toBe(96);
     expect(defaultEmbed.supportsParallelCalls).toBe(true);
+    expect(wireseal.textEmbeddingModel('wireseal/embed').specificationVersion).toBe('v3');
 
     const requests: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = [];
     let callIdx = 0;
@@ -841,6 +865,7 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     const emptyRes = await model.doEmbed({ values: [] });
     expect(emptyRes.embeddings).toEqual([]);
     expect(emptyRes.usage).toEqual({ tokens: 0 });
+    expect(emptyRes.warnings).toEqual([]);
     expect(mockFetch).toHaveBeenCalledTimes(0);
 
     // 5 inputs with maxEmbeddingsPerCall=2 -> 3 batched calls ([2], [2], [1])
@@ -884,6 +909,7 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
       [3, 0, 3],
     ]);
     expect(res.usage).toEqual({ tokens: 25 });
+    expect(res.warnings).toEqual([]);
     expect(res.providerMetadata.wireseal).toMatchObject({
       receiptId: 'rcpt_embed_batch_3',
       signature: 'sig_embed_3',
@@ -948,10 +974,10 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     expect(b64Res.usage).toEqual({ tokens: 8 });
   });
 
-  it('implements native ImageModelV2 (doGenerate, b64_json, URL binary fallback, warnings, metadata, and errors)', async () => {
+  it('implements native ImageModelV3 (doGenerate, b64_json, URL binary fallback, V3 warnings, metadata, and errors)', async () => {
     const defaultImg = wireseal.imageModel('black-forest-labs/flux-2-dev');
     expect(defaultImg).toBeInstanceOf(WiresealImageModel);
-    expect(defaultImg.specificationVersion).toBe('v2');
+    expect(defaultImg.specificationVersion).toBe('v3');
     expect(defaultImg.provider).toBe('wireseal');
     expect(defaultImg.modelId).toBe('black-forest-labs/flux-2-dev');
     expect(defaultImg.maxImagesPerCall).toBe(4);
@@ -1064,8 +1090,8 @@ describe('@wireseal/ai-sdk-provider (ProviderV2 / LanguageModelV2)', () => {
     expect(genRes.images).toEqual(['iVBORw0KGgo=', 'AAAA']);
     expect(genRes.warnings).toHaveLength(1);
     expect(genRes.warnings[0]).toMatchObject({
-      type: 'unsupported-setting',
-      setting: 'aspectRatio',
+      type: 'unsupported',
+      feature: 'aspectRatio',
     });
     expect(genRes.response.modelId).toBe('black-forest-labs/flux-2-dev');
     expect(genRes.response.timestamp.getTime()).toBe(1766600200 * 1000);
@@ -1376,7 +1402,10 @@ describe('gateway routing contract', () => {
       wireseal: context,
       exhaustedProviders: [exhausted],
     });
-    expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: 'error' });
+    expect(parts.at(-1)).toMatchObject({
+      type: 'finish',
+      finishReason: { unified: 'error', raw: undefined },
+    });
   });
 });
 
@@ -1395,4 +1424,209 @@ it('does not retry or remove ZDR on a 422 response', async () => {
     exhaustedProviders: [],
   });
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+describe('Vercel AI SDK v6 runtime integration (generateText, streamText, embed)', () => {
+  it('works seamlessly with ai@6 generateText, streamText, and embed end-to-end', async () => {
+    const mockFetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input, init) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      if (url.endsWith('/embeddings')) {
+        return Response.json(
+          {
+            object: 'list',
+            data: [{ object: 'embedding', index: 0, embedding: [0.25, 0.5, 0.75] }],
+            usage: { prompt_tokens: 4, total_tokens: 4 },
+          },
+          {
+            headers: {
+              'X-Wireseal-Receipt-Id': 'rcpt_ai6_embed',
+              'X-Wireseal-Signature': 'sig_ai6_embed',
+            },
+          },
+        );
+      }
+      if (body.stream === true) {
+        return createSseResponse(
+          [
+            'data: {"id":"chatcmpl_ai6_s","choices":[{"index":0,"delta":{"content":"Streamed "},"finish_reason":null}]}\n\n',
+            'data: {"id":"chatcmpl_ai6_s","choices":[{"index":0,"delta":{"content":"v6!"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16,"prompt_tokens_details":{"cached_tokens":6}}}\n\n',
+            ': wireseal-receipt {"id":"rcpt_ai6_stream","sig":"sig_ai6_stream"}\n\n',
+            'data: [DONE]\n\n',
+          ],
+          {
+            'X-Wireseal-Receipt-Id': 'rcpt_ai6_stream',
+            'X-Wireseal-Upstream-Provider': 'groq',
+          },
+        );
+      }
+      return Response.json(
+        {
+          id: 'chatcmpl_ai6_gen',
+          created: 1766600500,
+          model: 'wireseal/never-stop',
+          choices: [
+            {
+              index: 0,
+              message: { role: 'assistant', content: 'Hello from AI SDK v6!' },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: {
+            prompt_tokens: 20,
+            completion_tokens: 10,
+            total_tokens: 30,
+            prompt_tokens_details: { cached_tokens: 8 },
+            completion_tokens_details: { reasoning_tokens: 3 },
+          },
+        },
+        {
+          headers: {
+            'X-Wireseal-Receipt-Id': 'rcpt_ai6_gen',
+            'X-Wireseal-Signature': 'sig_ai6_gen',
+            'X-Wireseal-Model-Served': 'openai/gpt-6.2-sol',
+            'X-Wireseal-Upstream-Provider': 'openrouter',
+            'X-Wireseal-Zdr-Enforced': 'true',
+          },
+        },
+      );
+    });
+
+    const provider = createWiresealProvider({ apiKey: 'wsl_live_ai6', fetch: mockFetch });
+
+    const gen = await generateText({
+      model: provider('wireseal/never-stop', { modifiers: { zdr: true } }),
+      prompt: 'Say hi',
+    });
+    expect(gen.text).toBe('Hello from AI SDK v6!');
+    expect(gen.finishReason).toBe('stop');
+    expect(gen.usage.inputTokens).toBe(20);
+    expect(gen.usage.outputTokens).toBe(10);
+    expect(gen.usage.inputTokenDetails.cacheReadTokens).toBe(8);
+    expect(gen.usage.outputTokenDetails.reasoningTokens).toBe(3);
+    expect(gen.providerMetadata?.wireseal).toMatchObject({
+      receiptId: 'rcpt_ai6_gen',
+      signature: 'sig_ai6_gen',
+      zdrEnforced: true,
+    });
+
+    const streamed = streamText({
+      model: provider('wireseal/never-stop'),
+      prompt: 'Stream hi',
+    });
+    let streamedText = '';
+    for await (const delta of streamed.textStream) {
+      streamedText += delta;
+    }
+    expect(streamedText).toBe('Streamed v6!');
+    expect((await streamed.providerMetadata)?.wireseal).toMatchObject({
+      receiptId: 'rcpt_ai6_stream',
+      signature: 'sig_ai6_stream',
+      servedProvider: 'groq',
+    });
+
+    const embedded = await embed({
+      model: provider.embeddingModel('wireseal/embed'),
+      value: 'hello v6',
+    });
+    expect(embedded.embedding).toEqual([0.25, 0.5, 0.75]);
+    expect(embedded.usage.tokens).toBe(4);
+    expect(embedded.providerMetadata?.wireseal).toMatchObject({
+      receiptId: 'rcpt_ai6_embed',
+      signature: 'sig_ai6_embed',
+    });
+  });
+
+  it('emits V3 SharedV3Warning for unsupported topK, provider tools, and image files/mask, and handles V3 tool outputs', async () => {
+    const sentBodies: Record<string, unknown>[] = [];
+    const mockFetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      sentBodies.push(body);
+      if (String(input).endsWith('/images/generations')) {
+        return Response.json({
+          created: 1766600600,
+          data: [{ b64_json: 'AAAA' }],
+        });
+      }
+      return Response.json({
+        id: 'chatcmpl_v3_warn',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+      });
+    });
+
+    const provider = createWiresealProvider({ apiKey: 'wsl_live_v3', fetch: mockFetch });
+    const res = await provider('wireseal/auto').doGenerate({
+      prompt: [
+        { role: 'user', content: [{ type: 'text', text: 'Run' }] },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'call_denied',
+              toolName: 'rm_rf',
+              output: { type: 'execution-denied', reason: 'User rejected' },
+            },
+            {
+              type: 'tool-approval-response',
+              approvalId: 'appr_1',
+              approved: false,
+              reason: 'User rejected',
+            },
+          ],
+        },
+      ],
+      topK: 40,
+      tools: [
+        {
+          type: 'function',
+          name: 'search',
+          inputSchema: { type: 'object', properties: {} },
+          strict: true,
+        },
+        {
+          type: 'provider',
+          id: 'openai.web_search',
+          name: 'web_search',
+          args: {},
+        },
+      ],
+    });
+
+    expect(res.warnings).toEqual([
+      {
+        type: 'unsupported',
+        feature: 'topK',
+        details: 'OpenAI-compatible Wireseal chat completions ignore topK.',
+      },
+      {
+        type: 'unsupported',
+        feature: 'tool:openai.web_search',
+        details: 'Provider tools are not supported on OpenAI-compatible chat route.',
+      },
+    ]);
+    expect(sentBodies[0]?.messages).toEqual([
+      { role: 'user', content: 'Run' },
+      { role: 'tool', tool_call_id: 'call_denied', content: 'Tool execution denied: User rejected' },
+    ]);
+    expect(sentBodies[0]?.tools).toEqual([
+      { type: 'function', function: { name: 'search', parameters: { type: 'object', properties: {} }, strict: true } },
+    ]);
+
+    const imgRes = await provider.imageModel('black-forest-labs/flux-2-dev').doGenerate({
+      prompt: undefined,
+      n: 1,
+      size: undefined,
+      aspectRatio: '16:9',
+      seed: undefined,
+      files: [{ type: 'url', url: 'https://example.com/in.png' }],
+      mask: { type: 'url', url: 'https://example.com/mask.png' },
+      providerOptions: {},
+    });
+    expect(imgRes.warnings.map((w) => w.type === 'unsupported' ? w.feature : w.type)).toEqual([
+      'aspectRatio',
+      'files',
+      'mask',
+    ]);
+  });
 });

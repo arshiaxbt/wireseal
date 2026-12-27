@@ -42,6 +42,8 @@ export function extractDeclaredToolNamesFromOpenAi(
       names.add(fnName);
     } else if (typeof tool?.name === 'string' && tool.name.trim()) {
       names.add(tool.name.trim());
+    } else if (tool?.type === 'tool_search') {
+      names.add('tool_search');
     }
   }
   return names;

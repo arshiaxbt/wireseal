@@ -10,6 +10,7 @@ import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { AppProviders } from '@/components/app-providers';
 import { AppShell } from '@/components/app-shell';
 import { ClarityTracker } from '@/components/clarity-tracker';
+import { PostHogTracker } from '@/components/posthog-tracker';
 import { LazyOverlays } from '@/components/lazy-overlays';
 import { WebMcpBridge } from '@/components/webmcp-loader';
 
@@ -393,6 +394,7 @@ export default function RootLayout({
           <LazyOverlays />
           <WebMcpBridge apiBaseUrl={effectiveApiBaseUrl} />
           <ClarityTracker isProdPublicHost={isProdPublicHost} projectId={CLARITY_PROJECT_ID} />
+          {isProdPublicHost ? <PostHogTracker /> : null}
         </AppProviders>
       </body>
     </html>

@@ -17,7 +17,7 @@ const HTML_CSP_HEADER = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  `connect-src 'self' ${Array.from(new Set(['https://api.wireseal.dev', API_ORIGIN])).join(' ')} https://challenges.cloudflare.com https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.clarity.ms https://c.bing.com https://us.i.posthog.com https://eu.i.posthog.com`,
+  `connect-src 'self' ${Array.from(new Set(['https://api.wireseal.dev', 'https://sandbox.wireseal.dev', API_ORIGIN])).join(' ')} https://challenges.cloudflare.com https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.clarity.ms https://c.bing.com https://us.i.posthog.com https://eu.i.posthog.com`,
   "frame-src 'self' https://challenges.cloudflare.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",

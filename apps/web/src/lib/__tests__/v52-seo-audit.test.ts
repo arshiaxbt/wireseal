@@ -74,6 +74,7 @@ const EXPECTED_CORE_PATHS = [
   '/models',
   '/chat',
   '/developers',
+  '/developers/reference',
   '/sandbox',
   '/providers',
   '/compare',

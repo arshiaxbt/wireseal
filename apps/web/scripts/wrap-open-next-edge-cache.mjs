@@ -185,6 +185,7 @@ const STATIC_HTML_PATHS = [
   '/connect',
   '/contact',
   '/developers',
+  '/developers/reference',
   '/free-ai-api',
   '/free-embeddings-rerank-api',
   '/free-image-api',
@@ -199,6 +200,7 @@ const STATIC_HTML_PATHS = [
   '/guides',
   '/guides/fix-openai-429-insufficient-quota-free',
   '/guides/free-aider-api',
+  '/guides/free-anythingllm-api',
   '/guides/free-cherry-studio-api',
   '/guides/free-claude-code-api',
   '/guides/free-cline-opencode-api',
@@ -207,11 +209,20 @@ const STATIC_HTML_PATHS = [
   '/guides/free-continue-dev-api',
   '/guides/free-crush-api',
   '/guides/free-cursor-api',
+  '/guides/free-factory-droid-api',
   '/guides/free-goose-api',
   '/guides/free-langchain-api',
   '/guides/free-librechat-api',
+  '/guides/free-lobechat-api',
+  '/guides/free-mastra-api',
   '/guides/free-open-webui-api',
+  '/guides/free-openai-claude-agent-sdk-api',
+  '/guides/free-openclaw-api',
   '/guides/free-opencode-api',
+  '/guides/free-pi-agent-api',
+  '/guides/free-qwen-code-api',
+  '/guides/free-raycast-ai-api',
+  '/guides/free-sillytavern-api',
   '/guides/free-vercel-ai-sdk-api',
   '/guides/free-windsurf-api',
   '/guides/openrouter-50-requests-per-day-limit',
@@ -389,6 +400,7 @@ const CACHEABLE_EXACT_HTML = new Set([
   "/contact",
   "/connect",
   "/developers",
+  "/developers/reference",
   "/free-ai-api",
   "/free-tts-api",
   "/free-stt-whisper-api",
@@ -415,6 +427,7 @@ const STATIC_SEO_LONG_TTL_PATHS = new Set([
   "/contact",
   "/connect",
   "/developers",
+  "/developers/reference",
   "/free-ai-api",
   "/free-tts-api",
   "/free-stt-whisper-api",
@@ -804,7 +817,7 @@ function buildStrictHtmlCsp(nonce) {
     "style-src 'self' 'unsafe-inline'; " +
     "img-src 'self' data: blob: https:; " +
     "font-src 'self' data:; " +
-    "connect-src 'self' https://api.wireseal.dev https://challenges.cloudflare.com https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.clarity.ms https://c.bing.com https://us.i.posthog.com https://eu.i.posthog.com; " +
+    "connect-src 'self' https://api.wireseal.dev https://sandbox.wireseal.dev https://challenges.cloudflare.com https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.clarity.ms https://c.bing.com https://us.i.posthog.com https://eu.i.posthog.com; " +
     "frame-src 'self' https://challenges.cloudflare.com; " +
     "manifest-src 'self'; " +
     "worker-src 'self' blob:; " +

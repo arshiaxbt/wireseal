@@ -2,9 +2,9 @@
 import {
   ACCOUNT_HELP, CATALOG_SUMMARY, EXHAUSTION_HELP, GATEWAY_VERSION, ROUTING_HELP,
 } from '@wireseal/shared/discovery';
-import { signAgentCardJws } from '@/lib/agent-card-jws';
+import { signAgentCardJws, type AgentCardJwsSignature } from '@/lib/agent-card-jws';
 import { mcpAuthorizationCode, resolvePublicPortalUrls } from '@/lib/ard-catalog';
-import { readRuntimeEnvVar } from '@/lib/runtime-env';
+import { getCloudflareEnv, readRuntimeEnvVar } from '@/lib/runtime-env';
 
 export const dynamic = 'force-dynamic';
 
@@ -109,8 +109,38 @@ export async function GET() {
       const sig = await signAgentCardJws(card, privateKey, keyId);
       return Response.json({ ...card, signatures: [sig] }, { headers });
     } catch {
-      // Fall back cleanly to unsigned card if runtime key is malformed
+      // Fall back cleanly if local runtime key is malformed
     }
+  }
+
+  // Zero-hop Cloudflare VERIFIER service binding: keeps private signing keys isolated in verifier
+  try {
+    const cfEnv = await getCloudflareEnv();
+    const internalSecret = await readRuntimeEnvVar('INTERNAL_VERIFIER_SECRET');
+    if (cfEnv?.VERIFIER && typeof cfEnv.VERIFIER.fetch === 'function' && internalSecret) {
+      const signRes = await cfEnv.VERIFIER.fetch(
+        new Request('https://verifier.internal/internal/sign-agent-card', {
+          method: 'POST',
+          redirect: 'manual',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Wireseal-Internal-Secret': internalSecret,
+          },
+          body: JSON.stringify({ card }),
+        }),
+      );
+      if (signRes.ok) {
+        const body = (await signRes.json()) as Partial<AgentCardJwsSignature>;
+        if (typeof body.protected === 'string' && typeof body.signature === 'string') {
+          return Response.json(
+            { ...card, signatures: [{ protected: body.protected, signature: body.signature }] },
+            { headers },
+          );
+        }
+      }
+    }
+  } catch {
+    // Fall back cleanly to unsigned card if verifier service binding is unavailable
   }
 
   return Response.json(card, { headers });

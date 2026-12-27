@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createReceiptStore } from '@wireseal/db';
-import { buildJwks, type IncidentRecord, type ReceiptStore } from '@wireseal/shared';
+import {
+  buildJwks,
+  bytesToBase64Url,
+  utf8ToBytes,
+  type IncidentRecord,
+  type ReceiptStore,
+} from '@wireseal/shared';
 import { captureSentryException } from '@wireseal/shared/telemetry/sentry';
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
@@ -81,6 +87,43 @@ const CompactRequestBodySchema = z
     retentionDays: z.number().int().min(1).max(30).optional(),
   })
   .strict();
+
+const AgentCardSignBodySchema = z
+  .object({
+    card: z
+      .object({
+        name: z.string().trim().min(1).max(200),
+        version: z.string().trim().min(1).max(64),
+        provider: z
+          .object({
+            organization: z.literal('Wireseal'),
+            url: z.string().url(),
+          })
+          .passthrough(),
+        supportedInterfaces: z.array(z.record(z.string(), z.unknown())).min(1),
+      })
+      .passthrough(),
+  })
+  .strict();
+
+function canonicalizeJsonValue(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeJsonValue);
+  }
+  const sorted: Record<string, unknown> = {};
+  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  for (const [k, v] of entries) {
+    if (v !== undefined) {
+      sorted[k] = canonicalizeJsonValue(v);
+    }
+  }
+  return sorted;
+}
 
 export function createVerifierApp(deps: VerifierAppDependencies = {}) {
   const app = new Hono<VerifierAppEnv>();
@@ -258,6 +301,47 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
       fetchFn: deps.fetchFn,
     });
     return c.json({ ok: true, summary });
+  });
+
+  app.post('/internal/sign-agent-card', requireInternalSecret, async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = AgentCardSignBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid agent card payload', issues: parsed.error.issues }, 400);
+    }
+
+    const { signatures: _ignored, ...unsignedCard } = parsed.data.card as Record<string, unknown>;
+    const canonicalPayload = JSON.stringify(canonicalizeJsonValue(unsignedCard));
+    if (canonicalPayload.length > 65_536) {
+      return c.json({ error: 'Agent card payload too large' }, 413);
+    }
+
+    const keyMaterial = await resolveSigningKeyMaterial(c.env);
+    const protectedHeader = JSON.stringify({ alg: 'EdDSA', kid: keyMaterial.keyId });
+    const protectedB64u = bytesToBase64Url(utf8ToBytes(protectedHeader));
+    const payloadB64u = bytesToBase64Url(utf8ToBytes(canonicalPayload));
+    const signingInput = utf8ToBytes(`${protectedB64u}.${payloadB64u}`);
+    const sigBuffer = await crypto.subtle.sign(
+      { name: 'Ed25519' },
+      keyMaterial.privateKey,
+      signingInput,
+    );
+
+    return c.json(
+      {
+        protected: protectedB64u,
+        signature: bytesToBase64Url(new Uint8Array(sigBuffer)),
+        kid: keyMaterial.keyId,
+      },
+      200,
+      { 'Cache-Control': 'no-store' },
+    );
   });
 
   app.notFound((c) => c.json({ error: 'Not Found' }, 404));

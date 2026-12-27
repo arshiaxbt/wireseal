@@ -31,6 +31,7 @@ import {
 import { WiresealLogo } from './wireseal-logo';
 import { formatMessage, LOCALE_META, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath, stripLocalePrefix } from '@/lib/i18n/routing';
 import { cn } from '@/lib/utils';
 
 export function AppShellFrame({
@@ -199,12 +200,14 @@ export function AppShellFrame({
     [t.nav],
   );
 
+  const basePath = React.useMemo(() => stripLocalePrefix(pathname), [pathname]);
+
   const isMoreActive = React.useMemo(
     () =>
-      moreItems.some((item) => pathname === item.href || pathname.startsWith(`${item.href}/`)) ||
-      pathname.startsWith('/free/') ||
-      pathname.startsWith('/free-'),
-    [moreItems, pathname],
+      moreItems.some((item) => basePath === item.href || basePath.startsWith(`${item.href}/`)) ||
+      basePath.startsWith('/free/') ||
+      basePath.startsWith('/free-'),
+    [moreItems, basePath],
   );
 
   const themeLabel =
@@ -228,12 +231,12 @@ export function AppShellFrame({
 
   const activeNavIndex = React.useMemo(() => {
     return navItems.findIndex(
-      (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
+      (item) => basePath === item.href || basePath.startsWith(`${item.href}/`),
     );
-  }, [navItems, pathname]);
+  }, [navItems, basePath]);
 
-  const isStatusActive = pathname === '/status' || pathname.startsWith('/status/');
-  const isChatRoute = pathname === '/chat' || pathname.startsWith('/chat/');
+  const isStatusActive = basePath === '/status' || basePath.startsWith('/status/');
+  const isChatRoute = basePath === '/chat' || basePath.startsWith('/chat/');
 
   const handleThemeClick = React.useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -282,7 +285,7 @@ export function AppShellFrame({
         <div className="flex flex-col gap-3.5">
           {/* Brand Logo + Wordmark */}
           <Link
-            href="/"
+            href={localizePath('/', locale)}
             prefetch={false}
             aria-label={t.nav.homeAriaLabel}
             className="flex h-10 w-full items-center gap-2.5 overflow-hidden rounded-xl px-2 text-foreground instrument-press"
@@ -356,7 +359,7 @@ export function AppShellFrame({
                     />
                   )}
                   <Link
-                    href={item.href}
+                    href={localizePath(item.href, locale)}
                     prefetch={false}
                     aria-current={isActive ? 'page' : undefined}
                     aria-label={item.label}
@@ -438,7 +441,7 @@ export function AppShellFrame({
                 >
                   {moreItems.map((item) => {
                     const Icon = item.icon;
-                    const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                    const active = basePath === item.href || basePath.startsWith(`${item.href}/`);
                     return (
                       <Link
                         key={item.href}
@@ -474,7 +477,7 @@ export function AppShellFrame({
               />
             )}
             <Link
-              href="/status"
+              href={localizePath('/status', locale)}
               prefetch={false}
               aria-current={isStatusActive ? 'page' : undefined}
               aria-label={t.nav.status}
@@ -628,7 +631,7 @@ export function AppShellFrame({
         className="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-rail/90 px-3 backdrop-blur-xl md:hidden"
       >
         <Link
-          href="/"
+          href={localizePath('/', locale)}
           prefetch={false}
           aria-label="Wireseal Home"
           className="flex min-w-0 items-center gap-1.5 text-foreground instrument-press"
@@ -665,7 +668,7 @@ export function AppShellFrame({
               >
                 {moreItems.map((item) => {
                   const Icon = item.icon;
-                  const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                  const active = basePath === item.href || basePath.startsWith(`${item.href}/`);
                   return (
                     <Link
                       key={item.href}
@@ -687,7 +690,7 @@ export function AppShellFrame({
                 })}
                 <div className="my-1 border-t border-border/70" />
                 <Link
-                  href="/status"
+                  href={localizePath('/status', locale)}
                   prefetch={false}
                   role="menuitem"
                   onClick={() => setMobileMoreOpen(false)}
@@ -767,22 +770,22 @@ export function AppShellFrame({
               aria-label="Legal and security links"
               className={cn(
                 'mx-auto flex w-full flex-wrap items-center justify-between gap-2 border-t border-border/60 px-5 py-4 text-[11px] text-muted-foreground sm:px-8',
-                pathname === '/privacy' ||
-                pathname === '/terms' ||
-                pathname === '/security' ||
-                pathname === '/about' ||
-                pathname === '/contact' ||
-                pathname.startsWith('/guides/')
+                basePath === '/privacy' ||
+                basePath === '/terms' ||
+                basePath === '/security' ||
+                basePath === '/about' ||
+                basePath === '/contact' ||
+                basePath.startsWith('/guides/')
                   ? 'max-w-4xl'
-                  : pathname === '/guides' ||
-                      pathname === '/compare' ||
-                      pathname.startsWith('/compare/') ||
-                      pathname === '/providers' ||
-                      pathname.startsWith('/providers/') ||
-                      pathname === '/free-ai-api' ||
-                      pathname.startsWith('/free/') ||
-                      pathname.startsWith('/free-') ||
-                      pathname === '/developers'
+                  : basePath === '/guides' ||
+                      basePath === '/compare' ||
+                      basePath.startsWith('/compare/') ||
+                      basePath === '/providers' ||
+                      basePath.startsWith('/providers/') ||
+                      basePath === '/free-ai-api' ||
+                      basePath.startsWith('/free/') ||
+                      basePath.startsWith('/free-') ||
+                      basePath === '/developers'
                     ? 'max-w-5xl'
                     : 'max-w-[1360px] lg:px-10',
               )}
@@ -876,7 +879,7 @@ export function AppShellFrame({
           return (
             <Link
               key={item.href}
-              href={item.href}
+              href={localizePath(item.href, locale)}
               prefetch={false}
               aria-current={isActive ? 'page' : undefined}
               className={cn(

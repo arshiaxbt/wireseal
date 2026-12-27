@@ -8,6 +8,7 @@ import { Monitor, Moon, Star, Sun } from 'lucide-react';
 import { useWireseal } from './app-providers';
 import { formatMessage, LOCALE_META, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
 import './landing-lusion-flow.css';
 
 interface PolySeg {
@@ -378,9 +379,9 @@ export function LandingLusionFlow() {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     if (params.has('tab') || params.has('model') || params.has('compare')) {
-      router.replace(`/models${window.location.search}${window.location.hash}`);
+      router.replace(`${localizePath('/models', locale)}${window.location.search}${window.location.hash}`);
     }
-  }, [router]);
+  }, [router, locale]);
 
   // Synchronously snap canvas palette on theme change so radial View Transitions capture the new theme cleanly
   useIsomorphicLayoutEffect(() => {
@@ -1747,7 +1748,7 @@ export function LandingLusionFlow() {
         {ORBITAL_MODALITIES.map((mod, idx) => (
           <Link
             key={mod.href}
-            href={mod.href}
+            href={localizePath(mod.href, locale)}
             prefetch={false}
             ref={(el) => {
               orbitLabelRefs.current[idx] = el;
@@ -1856,7 +1857,7 @@ export function LandingLusionFlow() {
             <Star className="lusion-star-pill-star size-3.5 shrink-0" aria-hidden="true" />
           </a>
 
-          <Link href="/models" prefetch={false} className="lusion-cta-pill">
+          <Link href={localizePath('/models', locale)} prefetch={false} className="lusion-cta-pill">
             <span>{t.landing.openModels}</span>
             <span className="lusion-cta-arrow" aria-hidden="true">
               &rarr;
@@ -1914,7 +1915,7 @@ export function LandingLusionFlow() {
             </h1>
             <p className="lusion-subtitle">{t.landing.ch1Subtitle}</p>
             <div className="lusion-hero-actions">
-              <Link href="/models" prefetch={false} className="lusion-cta-pill lusion-cta-pill-lg">
+              <Link href={localizePath('/models', locale)} prefetch={false} className="lusion-cta-pill lusion-cta-pill-lg">
                 <span>{t.landing.openModels}</span>
                 <span className="lusion-cta-arrow" aria-hidden="true">
                   &rarr;
@@ -2003,7 +2004,7 @@ export function LandingLusionFlow() {
               <span className="lusion-emerald-dot">.</span>
             </h2>
             <p className="lusion-subtitle">{t.landing.ch4Subtitle}</p>
-            <Link href="/models" prefetch={false} className="lusion-cta-pill lusion-cta-pill-portal">
+            <Link href={localizePath('/models', locale)} prefetch={false} className="lusion-cta-pill lusion-cta-pill-portal">
               <span>{t.landing.openModels}</span>
               <span className="lusion-cta-arrow" aria-hidden="true">
                 &rarr;
@@ -2036,11 +2037,11 @@ export function LandingLusionFlow() {
                   {footerCopy.colPlatform}
                 </h3>
                 <ul className="space-y-1 text-secondary-foreground">
-                  <li><Link href="/models" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.models}</Link></li>
-                  <li><Link href="/chat" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.chat}</Link></li>
-                  <li><Link href="/keys" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.keys}</Link></li>
-                  <li><Link href="/verify" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.verify}</Link></li>
-                  <li><Link href="/connect" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.connect}</Link></li>
+                  <li><Link href={localizePath('/models', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.models}</Link></li>
+                  <li><Link href={localizePath('/chat', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.chat}</Link></li>
+                  <li><Link href={localizePath('/keys', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.keys}</Link></li>
+                  <li><Link href={localizePath('/verify', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.verify}</Link></li>
+                  <li><Link href={localizePath('/connect', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.connect}</Link></li>
                 </ul>
               </div>
 
@@ -2097,7 +2098,7 @@ export function LandingLusionFlow() {
                   {footerCopy.colResources}
                 </h3>
                 <ul className="space-y-1 text-secondary-foreground">
-                  <li><Link href="/status" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.status}</Link></li>
+                  <li><Link href={localizePath('/status', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.status}</Link></li>
                   <li><a href="/openapi.json" className="inline-flex min-h-6 items-center hover:text-foreground">OpenAPI 3.1</a></li>
                   <li><a href="/llms.txt" className="inline-flex min-h-6 items-center hover:text-foreground">llms.txt</a></li>
                   <li><Link href="/security" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.security}</Link></li>

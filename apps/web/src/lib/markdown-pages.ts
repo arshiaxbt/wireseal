@@ -34,6 +34,8 @@ import {
   getProviderModels,
   isValidUpstreamProviderId,
 } from '@/lib/seo-providers';
+import { localizePath, parseLocalizedPathname } from '@/lib/i18n/routing';
+import type { Locale } from '@/lib/i18n/types';
 
 const APP_URL = 'https://wireseal.dev';
 const API_URL = 'https://api.wireseal.dev';
@@ -223,9 +225,29 @@ The requested route \`${path}\` does not exist on **Wireseal** (\`${APP_URL}\`).
 - [OpenAPI 3.1 Specification](${APP_URL}/openapi.json)`;
 }
 
-export function renderRouteMarkdown(rawPath: string): { status: 200 | 404; markdown: string } {
-  const normalized =
+export function renderRouteMarkdown(rawPath: string): {
+  status: 200 | 404;
+  markdown: string;
+  locale?: Locale;
+} {
+  const initialNormalized =
     rawPath.length > 1 && rawPath.endsWith('/') ? rawPath.slice(0, -1) : rawPath || '/';
+  const parsedLocale = parseLocalizedPathname(initialNormalized);
+
+  if (parsedLocale.hasPrefix && !parsedLocale.hasEnglishPrefix && parsedLocale.isLocalizedRoute) {
+    const baseResult = renderRouteMarkdown(parsedLocale.basePath);
+    if (baseResult.status === 200) {
+      const localizedUrl = `${APP_URL}${localizePath(parsedLocale.basePath, parsedLocale.locale)}`;
+      return {
+        status: 200,
+        locale: parsedLocale.locale,
+        markdown: `${baseResult.markdown.trimEnd()}\n\n- **Localized Web UI (${parsedLocale.locale}):** ${localizedUrl}`,
+      };
+    }
+    return baseResult;
+  }
+
+  const normalized = initialNormalized;
 
   if (normalized === '/') {
     return { status: 200, markdown: renderHomeMarkdown() };

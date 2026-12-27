@@ -4,9 +4,9 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
-import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { DirectoryProvider } from '@/components/directory-provider';
 import { VerifyLedger } from '@/components/verify-ledger';
+import { buildLocalizedRouteMetadata } from '@/lib/i18n/route-metadata';
 
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 
@@ -27,36 +27,7 @@ const BREADCRUMB_JSON_LD = JSON.stringify({
   ],
 }).replace(/</g, '\\u003c');
 
-export const metadata: Metadata = {
-  title: VERIFY_TITLE,
-  description: VERIFY_DESCRIPTION,
-  alternates: {
-    canonical: '/verify',
-  },
-  openGraph: {
-    type: 'website',
-    url: '/verify',
-    siteName: 'Wireseal',
-    title: `${VERIFY_TITLE} · Wireseal`,
-    description: VERIFY_DESCRIPTION,
-    images: [
-      {
-        url: OG_IMAGE_URL,
-        width: 1200,
-        height: 630,
-        alt: 'Wireseal Authenticity Center & Ed25519 Receipt Verifier',
-      },
-    ],
-  },
-  twitter: {
-    card: 'summary_large_image',
-    site: '@Wireseal',
-    creator: '@Wireseal',
-    title: `${VERIFY_TITLE} · Wireseal`,
-    description: VERIFY_DESCRIPTION,
-    images: [OG_IMAGE_URL],
-  },
-};
+export const metadata: Metadata = buildLocalizedRouteMetadata('/verify', 'en');
 
 export default function VerifyPage() {
   return (

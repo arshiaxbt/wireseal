@@ -9,6 +9,7 @@ import type {
 } from '@/lib/wireseal-data';
 import { DEFAULT_LOCALE, type Locale, type Messages } from '@/lib/i18n';
 import { I18nProvider } from '@/lib/i18n/context';
+import { stripLocalePrefix } from '@/lib/i18n/routing';
 import { getPublicApiBaseUrl } from '@/lib/public-env';
 
 export type ThemePreference = 'system' | 'dark' | 'light';
@@ -355,11 +356,10 @@ export function AppProviders({
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
+    const basePath = stripLocalePrefix(window.location.pathname);
     if (
       params.has('calc') &&
-      (window.location.pathname === '/' ||
-        window.location.pathname === '/models' ||
-        window.location.pathname === '/keys')
+      (basePath === '/' || basePath === '/models' || basePath === '/keys')
     ) {
       setCalculatorOpen(true);
     }

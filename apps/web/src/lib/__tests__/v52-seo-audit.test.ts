@@ -54,6 +54,7 @@ import PricingPage, { metadata as pricingMetadata } from '@/app/pricing/page';
 import { proxy } from '@/proxy';
 import { LandingLusionFlow } from '@/components/landing-lusion-flow';
 import { getLocaleDirection, isRtlLocale, LOCALE_META } from '@/lib/i18n';
+import { NON_DEFAULT_LOCALES, SITEMAP_LOCALIZED_ROUTES } from '@/lib/i18n/routing';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { AppProviders } from '@/components/app-providers';
 import nextConfig from '../../../next.config';
@@ -304,6 +305,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
 
       expect(entries).toHaveLength(
         EXPECTED_CORE_PATHS.length +
+          SITEMAP_LOCALIZED_ROUTES.length * NON_DEFAULT_LOCALES.length +
           EXPECTED_COMPARISON_PATHS.length +
           EXPECTED_GUIDE_PATHS.length +
           PROVIDER_LIST.length +

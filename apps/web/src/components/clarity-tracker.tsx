@@ -3,6 +3,7 @@
 
 import * as React from 'react';
 import { usePathname } from 'next/navigation';
+import { stripLocalePrefix } from '@/lib/i18n/routing';
 
 declare global {
   interface Window {
@@ -12,8 +13,9 @@ declare global {
 
 const DEFAULT_CLARITY_PROJECT_ID = 'zxsqx9ilvs';
 
-function isClarityExcludedPathname(pathname: string | null): boolean {
-  if (!pathname) return false;
+function isClarityExcludedPathname(rawPathname: string | null): boolean {
+  if (!rawPathname) return false;
+  const pathname = stripLocalePrefix(rawPathname);
   return (
     pathname === '/keys' ||
     pathname.startsWith('/keys/') ||

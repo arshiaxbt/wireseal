@@ -24,6 +24,7 @@ import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { useWireseal } from './app-providers';
 import { LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath, stripLocalePrefix } from '@/lib/i18n/routing';
 import { EASE_OUT } from '@/lib/motion';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn, formatModelMaker } from '@/lib/utils';
@@ -110,67 +111,67 @@ export function CommandPalette() {
         id: 'nav-models',
         group: 'Navigate',
         label: t.nav.models,
-        hint: '/models',
+        hint: localizePath('/models', locale),
         keywords: `directory models catalog compare beam split free ${totalModelsCount} frontier flagship decision image audio 3d rag`,
         icon: ArrowRight,
-        run: () => router.push('/models'),
+        run: () => router.push(localizePath('/models', locale)),
       },
       {
         id: 'nav-chat',
         group: 'Navigate',
         label: t.nav.chat,
-        hint: '/chat',
+        hint: localizePath('/chat', locale),
         keywords: 'chat workspace streaming playground vision ocr imagine ed25519 local indexeddb',
         icon: MessageSquare,
-        run: () => router.push('/chat'),
+        run: () => router.push(localizePath('/chat', locale)),
       },
       {
         id: 'nav-home',
         group: 'Navigate',
         label: 'Wireseal Home',
-        hint: '/',
+        hint: localizePath('/', locale),
         keywords: 'home landing l5 harness overview wireseal start',
         icon: ArrowRight,
-        run: () => router.push('/'),
+        run: () => router.push(localizePath('/', locale)),
       },
       {
         id: 'nav-keys',
         group: 'Navigate',
         label: t.nav.keys,
-        hint: '/keys',
+        hint: localizePath('/keys', locale),
         keywords:
           'api keys wsl_live auth github magic link oauth pkce byok openrouter nim google groq kilo cloudflare requesty cohere vaaya clod freeinference harvard orcarouter bazaarlink nous amd rocm modelscope elevenlabs cartesia inworld fish-audio coarena gpt-6 kado aihorde blockrun munito tokenrouter dl-new kitani tokenharbor zro waterfall llmtr gonka runcrate routeway merkium charon neptune opentyphoon typhoon plugsky malibu synap402 moondream mimo',
         icon: KeyRound,
-        run: () => router.push('/keys'),
+        run: () => router.push(localizePath('/keys', locale)),
       },
       {
         id: 'nav-verify',
         group: 'Navigate',
         label: t.nav.verify,
-        hint: '/verify',
+        hint: localizePath('/verify', locale),
         keywords: 'verify merkle audit jwks ed25519 receipt lookup cli',
         icon: ShieldCheck,
-        run: () => router.push('/verify'),
+        run: () => router.push(localizePath('/verify', locale)),
       },
       {
         id: 'nav-connect',
         group: 'Navigate',
         label: t.nav.connect,
-        hint: '/connect',
+        hint: localizePath('/connect', locale),
         keywords:
           'connect setup python javascript cursor claude code cline kilo openwebui n8n anthropic curl test key init',
         icon: Code2,
-        run: () => router.push('/connect'),
+        run: () => router.push(localizePath('/connect', locale)),
       },
       {
         id: 'nav-status',
         group: 'Navigate',
         label: t.nav.status,
-        hint: '/status',
+        hint: localizePath('/status', locale),
         keywords:
           'status registry live uptime quantization zdr limits reset schedule table sparkline',
         icon: Activity,
-        run: () => router.push('/status'),
+        run: () => router.push(localizePath('/status', locale)),
       },
       {
         id: 'nav-developers',
@@ -316,8 +317,14 @@ export function CommandPalette() {
         keywords: `${media.id} ${media.name} ${media.family} ${media.bestFor} ${media.modality} ${media.tabGroup} ${media.endpoint} ${providersText} decision multimodal media key`,
         icon: ArrowRight,
         run: () => {
-          const targetUrl = `/models?tab=${encodeURIComponent(media.tabGroup)}&model=${encodeURIComponent(media.id)}`;
-          if (typeof window !== 'undefined' && window.location.pathname === '/models') {
+          const targetUrl = localizePath(
+            `/models?tab=${encodeURIComponent(media.tabGroup)}&model=${encodeURIComponent(media.id)}`,
+            locale,
+          );
+          if (
+            typeof window !== 'undefined' &&
+            stripLocalePrefix(window.location.pathname) === '/models'
+          ) {
             window.dispatchEvent(
               new CustomEvent('wireseal:select-model', {
                 detail: { modelId: media.id, tabGroup: media.tabGroup },

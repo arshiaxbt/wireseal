@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse, type NextRequest } from 'next/server';
+import { LOCALE_COOKIE_NAME } from '@/lib/i18n/types';
+import { parseLocalizedPathname } from '@/lib/i18n/routing';
 
 const SKIP_EXACT_PATHS = new Set([
   '/robots.txt',
@@ -64,6 +66,10 @@ export function isAgentBotUserAgent(userAgent: string | null): boolean {
 
 export function isPublicContentPath(pathname: string): boolean {
   const clean = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  const parsed = parseLocalizedPathname(clean);
+  if (parsed.hasPrefix && !parsed.hasEnglishPrefix && parsed.isLocalizedRoute) {
+    return PUBLIC_CONTENT_EXACT_PATHS.has(parsed.basePath);
+  }
   return (
     PUBLIC_CONTENT_EXACT_PATHS.has(clean) ||
     PUBLIC_CONTENT_PREFIXES.some((prefix) => clean.startsWith(prefix))
@@ -201,9 +207,48 @@ export function proxy(request: NextRequest) {
 
   const isGetOrHead = request.method === 'GET' || request.method === 'HEAD';
 
-  // 1. Markdown URL Twins (e.g. /models.md -> /api/markdown/models, /guides/foo.md -> /api/markdown/guides/foo)
+  // 0. Subfolder i18n canonicalization:
+  //    - /en and /en/... -> 308 to unprefixed canonical English route
+  //    - /(fa|zh|es)/<non-localized-route> -> 308 to unprefixed English route (preserving UI locale cookie)
+  //    - Never auto-redirect by IP or Accept-Language (Google Search Central guidance)
+  if (isGetOrHead) {
+    const isMdRequest = pathname.endsWith('.md') && pathname.length > 3;
+    const probePath = isMdRequest ? pathname.slice(0, -3) : pathname;
+    const parsedPath = parseLocalizedPathname(probePath);
+
+    if (parsedPath.hasEnglishPrefix) {
+      const redirectUrl = request.nextUrl.clone();
+      redirectUrl.pathname = isMdRequest
+        ? parsedPath.basePath === '/'
+          ? '/index.md'
+          : `${parsedPath.basePath}.md`
+        : parsedPath.basePath;
+      return withStagingRobotsTag(NextResponse.redirect(redirectUrl, 308), isStaging);
+    }
+
+    if (parsedPath.hasPrefix && !parsedPath.isLocalizedRoute) {
+      const redirectUrl = request.nextUrl.clone();
+      redirectUrl.pathname = isMdRequest
+        ? parsedPath.basePath === '/'
+          ? '/index.md'
+          : `${parsedPath.basePath}.md`
+        : parsedPath.basePath;
+      const redirectRes = NextResponse.redirect(redirectUrl, 308);
+      redirectRes.cookies.set(LOCALE_COOKIE_NAME, parsedPath.locale, {
+        path: '/',
+        maxAge: 31536000,
+        sameSite: 'lax',
+      });
+      return withStagingRobotsTag(redirectRes, isStaging);
+    }
+  }
+
+  const parsedCurrent = parseLocalizedPathname(pathname);
+
+  // 1. Markdown URL Twins (e.g. /models.md -> /api/markdown/models, /fa/models.md -> /api/markdown/fa/models)
   if (isGetOrHead && pathname.endsWith('.md') && pathname.length > 3) {
     const targetSlug = pathname.slice(0, -3);
+    const parsedMd = parseLocalizedPathname(targetSlug);
     const rewriteUrl = request.nextUrl.clone();
     rewriteUrl.pathname =
       targetSlug === '' || targetSlug === '/index' ? '/api/markdown' : `/api/markdown${targetSlug}`;
@@ -214,6 +259,9 @@ export function proxy(request: NextRequest) {
       isStaging ? 'noindex, nofollow, noarchive' : 'noindex, follow',
     );
     response.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+    if (parsedMd.isLocalizedRoute) {
+      response.headers.set('Content-Language', parsedMd.locale);
+    }
     appendVaryTokens(response.headers, ['Accept', 'User-Agent']);
     return response;
   }
@@ -239,11 +287,18 @@ export function proxy(request: NextRequest) {
           : `/api/markdown${cleanPath}`;
     rewriteUrl.search = '';
     const response = NextResponse.rewrite(rewriteUrl);
+    if (parsedCurrent.isLocalizedRoute) {
+      response.headers.set('Content-Language', parsedCurrent.locale);
+    }
     appendVaryTokens(response.headers, ['Accept', 'User-Agent']);
     return withStagingRobotsTag(response, isStaging);
   }
 
-  return withStagingRobotsTag(NextResponse.next(), isStaging);
+  const response = NextResponse.next();
+  if (parsedCurrent.isLocalizedRoute) {
+    response.headers.set('Content-Language', parsedCurrent.locale);
+  }
+  return withStagingRobotsTag(response, isStaging);
 }
 
 export const config = {

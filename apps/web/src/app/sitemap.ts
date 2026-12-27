@@ -5,6 +5,13 @@ import { UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
 import { getAllCanonicalModelPaths } from '@/lib/model-slugs';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
 import { BUILD_UPDATED_DATE } from '@/lib/seo-constants';
+import {
+  buildSitemapLanguages,
+  isLocalizedBaseRoute,
+  localizePath,
+  NON_DEFAULT_LOCALES,
+  SITEMAP_LOCALIZED_ROUTES,
+} from '@/lib/i18n/routing';
 import { ALL_COMPARE_PAGES } from './compare/compare-catalog';
 import { ALL_GUIDE_PAGES } from './guides/guides-catalog';
 import { MULTIMODAL_HUB_LIST } from './free/modality-hub';
@@ -91,7 +98,23 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     lastModified: SITE_LAST_UPDATED,
     changeFrequency,
     priority,
+    ...(isLocalizedBaseRoute(path)
+      ? { alternates: { languages: buildSitemapLanguages(path, rawAppUrl) } }
+      : {}),
   }));
+
+  const coreRouteMap = new Map(CORE_ROUTES.map((r) => [r.path, r]));
+  const localizedEntries: MetadataRoute.Sitemap = SITEMAP_LOCALIZED_ROUTES.flatMap((route) => {
+    const meta = coreRouteMap.get(route);
+    const languages = buildSitemapLanguages(route, rawAppUrl);
+    return NON_DEFAULT_LOCALES.map((locale) => ({
+      url: `${rawAppUrl}${localizePath(route, locale)}`,
+      lastModified: SITE_LAST_UPDATED,
+      changeFrequency: meta?.changeFrequency ?? 'weekly',
+      priority: meta?.priority ?? 0.85,
+      alternates: { languages },
+    }));
+  });
 
   const comparisonEntries: MetadataRoute.Sitemap = COMPARISON_ROUTES.map((path) => ({
     url: `${rawAppUrl}${path}`,
@@ -137,6 +160,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   return [
     ...coreEntries,
+    ...localizedEntries,
     ...multimodalEntries,
     ...familyEntries,
     ...comparisonEntries,

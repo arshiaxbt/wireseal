@@ -14,18 +14,31 @@ import {
   type Locale,
   type Messages,
 } from './index';
+import {
+  localizePath,
+  normalizeRoutePath,
+  parseLocalizedPathname,
+} from './routing';
+
+interface I18nNavigator {
+  readonly pathname: string;
+  readonly push: (href: string) => void;
+}
 
 interface I18nContextValue {
   readonly locale: Locale;
   readonly dir: 'ltr' | 'rtl';
   readonly isRtl: boolean;
   readonly setLocale: (next: Locale) => void;
+  readonly syncRouteLocale: (next: Locale, preloadedMessages?: Messages) => void;
+  readonly syncNavigator: (nav: I18nNavigator) => void;
   readonly t: Messages;
 }
 
 const I18nContext = React.createContext<I18nContextValue | null>(null);
 
 function persistLocaleToBrowser(next: Locale): void {
+  if (typeof document === 'undefined') return;
   const dir = getLocaleDirection(next);
   document.documentElement.lang = next;
   document.documentElement.dir = dir;
@@ -42,6 +55,7 @@ function persistLocaleToBrowser(next: Locale): void {
 }
 
 function readLocaleCookieFromBrowser(): Locale | null {
+  if (typeof document === 'undefined') return null;
   try {
     const match = document.cookie.match(
       new RegExp(`(?:^|;\\s*)${LOCALE_COOKIE_NAME}=(en|fa|zh|es)(?:;|$)`),
@@ -70,38 +84,88 @@ export function I18nProvider({
     }),
   );
   const switchSeqRef = React.useRef(0);
+  const navigatorRef = React.useRef<I18nNavigator | null>(null);
+  const [routePathname, setRoutePathname] = React.useState<string | null>(null);
 
-  const applyLocale = React.useCallback((next: Locale, persist: boolean) => {
-    if (!isValidLocale(next)) return;
-    const dir = getLocaleDirection(next);
-    document.documentElement.lang = next;
-    document.documentElement.dir = dir;
-    if (persist) {
-      persistLocaleToBrowser(next);
-    }
-    const seq = ++switchSeqRef.current;
-    void loadLocaleMessages(next).then((loaded) => {
-      if (switchSeqRef.current !== seq) return;
-      setMessagesByLocale((prev) =>
-        prev[next] === loaded ? prev : { ...prev, [next]: loaded },
-      );
-      setLocaleState(next);
-    });
+  const applyLocale = React.useCallback(
+    (next: Locale, persist: boolean, preloadedMessages?: Messages) => {
+      if (!isValidLocale(next)) return;
+      const dir = getLocaleDirection(next);
+      if (typeof document !== 'undefined') {
+        document.documentElement.lang = next;
+        document.documentElement.dir = dir;
+        if (persist) {
+          persistLocaleToBrowser(next);
+        }
+      }
+      if (preloadedMessages) {
+        switchSeqRef.current += 1;
+        setMessagesByLocale((prev) =>
+          prev[next] === preloadedMessages ? prev : { ...prev, [next]: preloadedMessages },
+        );
+        setLocaleState(next);
+        return;
+      }
+      const seq = ++switchSeqRef.current;
+      void loadLocaleMessages(next).then((loaded) => {
+        if (switchSeqRef.current !== seq) return;
+        setMessagesByLocale((prev) =>
+          prev[next] === loaded ? prev : { ...prev, [next]: loaded },
+        );
+        setLocaleState(next);
+      });
+    },
+    [],
+  );
+
+  const syncRouteLocale = React.useCallback(
+    (next: Locale, preloadedMessages?: Messages) => {
+      applyLocale(next, true, preloadedMessages);
+    },
+    [applyLocale],
+  );
+
+  const syncNavigator = React.useCallback((nav: I18nNavigator) => {
+    navigatorRef.current = nav;
+    setRoutePathname((prev) => (prev === nav.pathname ? prev : nav.pathname));
   }, []);
 
-  // Sync cookie/html/localStorage preference on mount (after static shell hydration)
+  // Sync URL locale on localized routes, or fall back to cookie/localStorage on English-only routes
   React.useEffect(() => {
+    if (routePathname !== null) {
+      const parsed = parseLocalizedPathname(routePathname);
+      if (parsed.hasPrefix && !parsed.hasEnglishPrefix && parsed.isLocalizedRoute) {
+        if (parsed.locale !== locale) {
+          applyLocale(parsed.locale, true);
+        } else {
+          persistLocaleToBrowser(parsed.locale);
+        }
+        return;
+      }
+      if (!parsed.hasPrefix && parsed.isLocalizedRoute) {
+        if (locale !== DEFAULT_LOCALE) {
+          applyLocale(DEFAULT_LOCALE, false);
+        } else if (typeof document !== 'undefined') {
+          document.documentElement.lang = DEFAULT_LOCALE;
+          document.documentElement.dir = 'ltr';
+        }
+        return;
+      }
+    }
+
     const cookieLocale = readLocaleCookieFromBrowser();
     if (cookieLocale && cookieLocale !== locale) {
       applyLocale(cookieLocale, false);
       return;
     }
-    const htmlLang = document.documentElement.lang;
-    if (isValidLocale(htmlLang) && htmlLang !== locale) {
-      applyLocale(htmlLang, false);
-      return;
+    if (typeof document !== 'undefined') {
+      const htmlLang = document.documentElement.lang;
+      if (isValidLocale(htmlLang) && htmlLang !== locale) {
+        applyLocale(htmlLang, false);
+        return;
+      }
     }
-    if (!cookieLocale) {
+    if (!cookieLocale && typeof localStorage !== 'undefined') {
       try {
         const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
         if (isValidLocale(stored) && stored !== locale) {
@@ -111,11 +175,24 @@ export function I18nProvider({
         // Ignore storage access errors
       }
     }
-  }, [locale, applyLocale]);
+  }, [routePathname, locale, applyLocale]);
 
   const setLocale = React.useCallback(
     (next: Locale) => {
       applyLocale(next, true);
+
+      const nav = navigatorRef.current;
+      if (!nav) return;
+
+      const parsed = parseLocalizedPathname(nav.pathname);
+      if (!parsed.isLocalizedRoute) return;
+
+      const targetPath = localizePath(parsed.basePath, next);
+      if (targetPath === normalizeRoutePath(nav.pathname)) return;
+
+      const search = typeof window !== 'undefined' ? window.location.search : '';
+      const hash = typeof window !== 'undefined' ? window.location.hash : '';
+      nav.push(`${targetPath}${search}${hash}`);
     },
     [applyLocale],
   );
@@ -129,9 +206,51 @@ export function I18nProvider({
       dir: getLocaleDirection(locale),
       isRtl: isRtlLocale(locale),
       setLocale,
+      syncRouteLocale,
+      syncNavigator,
       t: activeMessages,
     }),
-    [locale, setLocale, activeMessages],
+    [locale, setLocale, syncRouteLocale, syncNavigator, activeMessages],
+  );
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+/**
+ * Mounted inside `app/[locale]/layout.tsx` so non-default localized URLs
+ * (`/fa/...`, `/zh/...`, `/es/...`) SSR-render real translated HTML immediately
+ * without bundling non-English dictionaries into the root English layout, while
+ * syncing the preloaded dictionary up to the outer AppShell on hydration.
+ */
+export function LocaleRouteProvider({
+  locale,
+  initialMessages,
+  children,
+}: {
+  readonly locale: Locale;
+  readonly initialMessages: Messages;
+  readonly children: React.ReactNode;
+}) {
+  const parent = React.useContext(I18nContext);
+  const parentSyncRouteLocale = parent?.syncRouteLocale;
+  const parentSetLocale = parent?.setLocale;
+  const parentSyncNavigator = parent?.syncNavigator;
+
+  React.useEffect(() => {
+    parentSyncRouteLocale?.(locale, initialMessages);
+  }, [parentSyncRouteLocale, locale, initialMessages]);
+
+  const value = React.useMemo<I18nContextValue>(
+    () => ({
+      locale,
+      dir: getLocaleDirection(locale),
+      isRtl: isRtlLocale(locale),
+      setLocale: parentSetLocale ?? (() => {}),
+      syncRouteLocale: parentSyncRouteLocale ?? (() => {}),
+      syncNavigator: parentSyncNavigator ?? (() => {}),
+      t: initialMessages,
+    }),
+    [locale, initialMessages, parentSetLocale, parentSyncRouteLocale, parentSyncNavigator],
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
@@ -145,6 +264,8 @@ export function useI18n(): I18nContextValue {
       dir: 'ltr',
       isRtl: false,
       setLocale: () => {},
+      syncRouteLocale: () => {},
+      syncNavigator: () => {},
       t: getDefaultMessages(),
     };
   }

@@ -3,7 +3,9 @@
 
 import * as React from 'react';
 import dynamic from 'next/dynamic';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
+import { useI18n } from '@/lib/i18n/context';
+import { stripLocalePrefix } from '@/lib/i18n/routing';
 
 const AppShellFrame = dynamic(
   () => import('./app-shell-frame').then((mod) => ({ default: mod.AppShellFrame })),
@@ -12,7 +14,19 @@ const AppShellFrame = dynamic(
 
 export function AppShell({ children }: { readonly children: React.ReactNode }) {
   const pathname = usePathname();
-  if (pathname === '/' || pathname === '/oauth/authorize') {
+  const router = useRouter();
+  const { syncNavigator } = useI18n();
+
+  React.useEffect(() => {
+    if (!pathname) return;
+    syncNavigator({
+      pathname,
+      push: (href) => router.push(href),
+    });
+  }, [pathname, router, syncNavigator]);
+
+  const basePath = stripLocalePrefix(pathname);
+  if (basePath === '/' || basePath === '/oauth/authorize') {
     return <>{children}</>;
   }
   return <AppShellFrame pathname={pathname}>{children}</AppShellFrame>;

@@ -11,5 +11,9 @@ export async function GET(
     Array.isArray(slug) && slug.length > 0 ? `/${slug.join('/')}` : null;
   const path = pathFromSlug ?? request.nextUrl.searchParams.get('path') ?? '/';
   const result = renderRouteMarkdown(path);
-  return buildMarkdownHttpResponse(result.markdown, result.status);
+  return buildMarkdownHttpResponse(
+    result.markdown,
+    result.status,
+    result.locale ? { 'Content-Language': result.locale } : undefined,
+  );
 }

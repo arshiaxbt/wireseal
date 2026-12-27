@@ -4,9 +4,9 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
-import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { ConnectGuide } from '@/components/connect-guide';
 import { ServerDirectoryProvider } from '@/components/server-directory-provider';
+import { buildLocalizedRouteMetadata } from '@/lib/i18n/route-metadata';
 
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 
@@ -22,36 +22,7 @@ const BREADCRUMB_JSON_LD = JSON.stringify({
   ],
 }).replace(/</g, '\\u003c');
 
-export const metadata: Metadata = {
-  title: CONNECT_TITLE,
-  description: CONNECT_DESCRIPTION,
-  alternates: {
-    canonical: '/connect',
-  },
-  openGraph: {
-    type: 'website',
-    url: '/connect',
-    siteName: 'Wireseal',
-    title: `${CONNECT_TITLE} · Wireseal`,
-    description: CONNECT_DESCRIPTION,
-    images: [
-      {
-        url: OG_IMAGE_URL,
-        width: 1200,
-        height: 630,
-        alt: 'Wireseal Connect Guide for OpenAI, Anthropic, Claude Code & MCP',
-      },
-    ],
-  },
-  twitter: {
-    card: 'summary_large_image',
-    site: '@Wireseal',
-    creator: '@Wireseal',
-    title: `${CONNECT_TITLE} · Wireseal`,
-    description: CONNECT_DESCRIPTION,
-    images: [OG_IMAGE_URL],
-  },
-};
+export const metadata: Metadata = buildLocalizedRouteMetadata('/connect', 'en');
 
 export default function ConnectPage() {
   return (

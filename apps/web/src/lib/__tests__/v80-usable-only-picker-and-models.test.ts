@@ -168,18 +168,18 @@ describe('V8.0 Usable-Only /chat Model Picker Default, /models Ready Now Filter 
         }),
       ).toBe(false);
 
-      // Connect a ZDR provider (Groq + OpenRouter) while non-ZDR Google AI Studio is also connected
+      // Connect strict ZDR providers (Cloudflare Workers AI + Munito) while non-ZDR Google AI Studio is also connected
       const zdrConnectedSnap: AccountQuotaSnapshot = {
         ...signedOutSnap,
         signedIn: true,
         credentialCounts: {
-          groq: 1,
-          openrouter: 1,
+          'cloudflare-workers-ai': 1,
+          munito: 1,
           'google-ai-studio': 1,
         },
         credentialModes: {
-          groq: 'byok',
-          openrouter: 'oauth',
+          'cloudflare-workers-ai': 'oauth',
+          munito: 'byok',
           'google-ai-studio': 'byok',
         },
       };
@@ -195,7 +195,7 @@ describe('V8.0 Usable-Only /chat Model Picker Default, /models Ready Now Filter 
           model.routes.some(
             (r) =>
               r.privacyPolicy === 'zdr' &&
-              (r.provider === 'groq' || r.provider === 'openrouter'),
+              (r.provider === 'cloudflare-workers-ai' || r.provider === 'munito'),
           ),
           `Expected ${model.id} to have an active connected ZDR route`,
         ).toBe(true);
@@ -569,11 +569,11 @@ describe('V8.0 Usable-Only /chat Model Picker Default, /models Ready Now Filter 
       expect(zdrUsableUnlockedLlms).toHaveLength(0);
       expect(zdrUsableUnlockedMedia).toHaveLength(0);
 
-      // Connecting a ZDR provider (Groq) lets ZDR-accessible unlocked models pass the My Access ZDR filter while keeping non-ZDR-only unlocked models out
+      // Connecting a strict ZDR provider (Cloudflare Workers AI) lets ZDR-accessible unlocked models pass the My Access ZDR filter while keeping non-ZDR-only unlocked models out
       const mixedZdrSnap: AccountQuotaSnapshot = {
         ...nonZdrSignedInSnap,
-        credentialCounts: { 'google-ai-studio': 1, groq: 1 },
-        credentialModes: { 'google-ai-studio': 'byok', groq: 'byok' },
+        credentialCounts: { 'google-ai-studio': 1, 'cloudflare-workers-ai': 1 },
+        credentialModes: { 'google-ai-studio': 'byok', 'cloudflare-workers-ai': 'oauth' },
       };
       const mixedZdrVault = computeModelsAccountAccess({
         allModels: enrichedCatalog,

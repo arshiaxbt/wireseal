@@ -53,13 +53,7 @@ const ENDPOINT_INDEX: ReadonlyArray<{
 ];
 
 const LazyApiReferenceReact = dynamic(
-  async () => {
-    const [mod] = await Promise.all([
-      import('@scalar/api-reference-react'),
-      import('@scalar/api-reference-react/style.css'),
-    ]);
-    return mod.ApiReferenceReact;
-  },
+  () => import('./scalar-api-reference-client'),
   {
     ssr: false,
     loading: () => (

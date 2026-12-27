@@ -17,18 +17,14 @@ import {
   type ToolCallSafety,
   type UpstreamProviderId,
 } from '@wireseal/shared';
-import { KV_MODELS_STATUS_TTL_SECONDS, loadModelStatusRecords } from '../cron/compactor.js';
+import { loadModelStatusSnapshotWithMeta, publishModelStatus } from '../cron/compactor.js';
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from './crypto-keys.js';
 import {
   createUpstreamInvoker,
   resolveQuotaSourceForProvider,
   type FetchLike,
 } from './upstream-client.js';
-import {
-  appendReceiptToMerkleLog,
-  DEFAULT_TLOG_ORIGIN,
-  KV_MODELS_STATUS_KEY,
-} from '../merkle-publisher.js';
+import { appendReceiptToMerkleLog, DEFAULT_TLOG_ORIGIN } from '../merkle-publisher.js';
 import {
   detectSilentModelFallback,
   getModelFingerprintProfile,
@@ -433,107 +429,109 @@ export async function executeLiveProof(
       ? Number(((completionTokens / response.latencyMs) * 1000).toFixed(2))
       : null;
 
-  // Refresh `models:status:latest` for this model in KV unless caller marked this probe non-mutating
-  // (e.g., custom user prompts or unauthenticated ephemeral-key probes via public /api/verify/live).
-  if (
-    options.env.GATEWAY_KV &&
-    !options.skipGlobalStatusMutation &&
-    !parsed.skipGlobalStatusMutation
-  ) {
-    try {
-      // Read KV_MODELS_STATUS_KEY exactly once and abort optional KV update on read/parse failure
-      // so transient KV glitches never overwrite other models' status records.
-      const rawExistingKv = await options.env.GATEWAY_KV.get(KV_MODELS_STATUS_KEY, 'text');
-      let existingRootUpdatedAt: string | null = null;
-      const existingMap: Record<string, ModelStatusRecord> = {};
-      if (rawExistingKv !== null) {
-        const parsedRoot = JSON.parse(rawExistingKv) as unknown;
-        if (!parsedRoot || typeof parsedRoot !== 'object' || Array.isArray(parsedRoot)) {
-          throw new Error('Malformed models:status:latest KV payload');
-        }
-        const rootObj = parsedRoot as Record<string, unknown>;
-        if (typeof rootObj.updatedAt === 'string' && rootObj.updatedAt.trim().length > 0) {
-          existingRootUpdatedAt = rootObj.updatedAt;
-        }
-        for (const [mId, value] of Object.entries(rootObj)) {
-          if (mId === 'updatedAt') continue;
-          const checked = ModelStatusRecordSchema.safeParse(value);
-          if (checked.success) {
-            existingMap[mId] = checked.data;
+  // Private challenges may produce receipts but must never become public evidence.
+  if (!options.skipGlobalStatusMutation && !parsed.skipGlobalStatusMutation) {
+    const trustScore = computeTrustScore({
+      proofTier: 'T1-Audited',
+      passRate7d: passed ? 1 : 0,
+      toolCallF1:
+        toolCallSafety === 'schema-valid'
+          ? 1
+          : toolCallSafety === 'no-tools'
+            ? passed
+              ? 1
+              : 0
+            : 0,
+      needleRecallScore: passed ? 1 : 0,
+      zeroSilentFallbackClean: !silentSwapDetected,
+      stalenessMinutes: 0,
+      merkleLogConsistent: true,
+      latestProbeFailed: !passed,
+      quarantined: false,
+    });
+
+    const challenge = {
+      modelId: model.id,
+      receiptId,
+      issuedAt: checkedAt,
+      version: merkle.merkleIndex,
+      trustScore,
+      evaluatedAtMs: Date.parse(checkedAt),
+    };
+    const accepted = await store.putModelChallengeState(challenge);
+    const kv = options.env.GATEWAY_KV;
+    if (accepted && kv) {
+      const snapshot = await loadModelStatusSnapshotWithMeta(kv);
+      const prev = snapshot.records[model.id];
+      const previousAt =
+        prev?.challengeReceiptAt ??
+        (prev?.verificationState === 'challenge-verified' ? prev.latestReceiptAt : null);
+      if (
+        !snapshot.readFailed &&
+        (!previousAt || Date.parse(previousAt) <= Date.parse(checkedAt))
+      ) {
+        const basePassive = prev?.passive ?? createEmptyPassiveModelMetrics();
+        const observedCalls24h = basePassive.observedCalls24h + 1;
+        const silentSwapCount24h = basePassive.silentSwapCount24h + (silentSwapDetected ? 1 : 0);
+        const toolBlockCount24h =
+          basePassive.toolBlockCount24h + (toolCallSafety === 'blocked-undeclared' ? 1 : 0);
+
+        const updatedRecord: ModelStatusRecord = ModelStatusRecordSchema.parse({
+          modelId: model.id,
+          liveAvailable: true,
+          verificationState: 'challenge-verified',
+          trustScore,
+          passive: {
+            ...basePassive,
+            observedCalls24h,
+            successCount24h: basePassive.successCount24h + 1,
+            p50TtftMs: response.ttftMs ?? basePassive.p50TtftMs,
+            p50TokPerSec: tokensPerSec ?? basePassive.p50TokPerSec,
+            modelMatchPct: Number(
+              (((observedCalls24h - silentSwapCount24h) / observedCalls24h) * 100).toFixed(1),
+            ),
+            toolSafetyPct:
+              toolCallSafety === 'schema-valid'
+                ? 100
+                : toolCallSafety === 'blocked-undeclared' || toolCallSafety === 'malformed-json'
+                  ? 0
+                  : basePassive.toolSafetyPct,
+            silentSwapCount24h,
+            toolBlockCount24h,
+            lastObservedAt: checkedAt,
+          },
+          hourly24h: prev?.hourly24h ?? [],
+          quantization: prev?.quantization ?? null,
+          latestReceiptId: merkle.updatedReceipt.receiptId,
+          latestReceiptAt: checkedAt,
+          challengeReceiptId: merkle.updatedReceipt.receiptId,
+          challengeReceiptAt: checkedAt,
+          activeProvider: route.provider,
+        });
+
+        try {
+          // A second proof may have won while the KV snapshot was in flight.
+          const current = await store.getModelChallengeStates(checkedAt);
+          if (
+            current.some((state) => state.modelId === model.id && state.receiptId === receiptId)
+          ) {
+            const updatedAt =
+              snapshot.updatedAtMs === undefined
+                ? checkedAt
+                : new Date(snapshot.updatedAtMs).toISOString();
+            await publishModelStatus(
+              kv,
+              store,
+              { ...snapshot.records, [model.id]: updatedRecord },
+              new Map([[model.id, challenge]]),
+              updatedAt,
+              Date.parse(checkedAt),
+            );
           }
+        } catch {
+          // The signed receipt, checkpoint and challenge remain durable if refresh fails.
         }
       }
-      const prev = existingMap[model.id];
-      const basePassive = prev?.passive ?? createEmptyPassiveModelMetrics();
-      const observedCalls24h = basePassive.observedCalls24h + 1;
-      const silentSwapCount24h = basePassive.silentSwapCount24h + (silentSwapDetected ? 1 : 0);
-      const toolBlockCount24h =
-        basePassive.toolBlockCount24h + (toolCallSafety === 'blocked-undeclared' ? 1 : 0);
-
-      const trustScore = computeTrustScore({
-        proofTier: 'T1-Audited',
-        passRate7d: passed ? 1 : 0,
-        toolCallF1:
-          toolCallSafety === 'schema-valid'
-            ? 1
-            : toolCallSafety === 'no-tools'
-              ? passed
-                ? 1
-                : 0
-              : 0,
-        needleRecallScore: passed ? 1 : 0,
-        zeroSilentFallbackClean: !silentSwapDetected,
-        stalenessMinutes: 0,
-        merkleLogConsistent: true,
-        latestProbeFailed: !passed,
-        quarantined: false,
-      });
-
-      const updatedRecord: ModelStatusRecord = ModelStatusRecordSchema.parse({
-        modelId: model.id,
-        liveAvailable: true,
-        verificationState: 'challenge-verified',
-        trustScore,
-        passive: {
-          ...basePassive,
-          observedCalls24h,
-          successCount24h: basePassive.successCount24h + 1,
-          p50TtftMs: response.ttftMs ?? basePassive.p50TtftMs,
-          p50TokPerSec: tokensPerSec ?? basePassive.p50TokPerSec,
-          modelMatchPct: Number(
-            (((observedCalls24h - silentSwapCount24h) / observedCalls24h) * 100).toFixed(1),
-          ),
-          toolSafetyPct:
-            toolCallSafety === 'schema-valid'
-              ? 100
-              : toolCallSafety === 'blocked-undeclared' || toolCallSafety === 'malformed-json'
-                ? 0
-                : basePassive.toolSafetyPct,
-          silentSwapCount24h,
-          toolBlockCount24h,
-          lastObservedAt: checkedAt,
-        },
-        hourly24h: prev?.hourly24h ?? [],
-        quantization: prev?.quantization ?? null,
-        latestReceiptId: merkle.updatedReceipt.receiptId,
-        latestReceiptAt: checkedAt,
-        challengeReceiptId: merkle.updatedReceipt.receiptId,
-        challengeReceiptAt: checkedAt,
-        activeProvider: route.provider,
-      });
-
-      existingMap[model.id] = updatedRecord;
-      const preservedUpdatedAt = existingRootUpdatedAt ?? checkedAt;
-      await options.env.GATEWAY_KV.put(
-        KV_MODELS_STATUS_KEY,
-        JSON.stringify({ updatedAt: preservedUpdatedAt, ...existingMap }),
-        {
-          expirationTtl: KV_MODELS_STATUS_TTL_SECONDS,
-          metadata: { updatedAt: preservedUpdatedAt },
-        },
-      );
-    } catch {
-      // Non-fatal KV refresh failure — signed receipt & Merkle checkpoint are already persisted
     }
   }
 

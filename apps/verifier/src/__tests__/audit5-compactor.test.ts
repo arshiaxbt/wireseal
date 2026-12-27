@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {
+  bytesToBase64,
+  bytesToHex,
+  computeMerkleRoot,
+  hashLeaf,
+  ModelStatusRecordSchema,
+  signReceipt,
+  verifyCheckpoint,
+} from '@wireseal/shared';
+import { describe, expect, it, vi } from 'vitest';
+import { runBatchCompaction } from '../cron/compactor.js';
+import { executeLiveProof } from '../lib/live-proof.js';
+import { LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT } from '../probes/baselines.js';
+import { DEFAULT_TLOG_ORIGIN, KV_MODELS_STATUS_KEY } from '../merkle-publisher.js';
+import {
+  createInstrumentedKV,
+  createTestD1ReceiptStore,
+  createTestEd25519Fixture,
+  makeMockResponse,
+} from './test-helpers.js';
+
+const NOW = Date.parse('2026-07-14T12:30:00Z');
+const iso = (ms: number) => new Date(ms).toISOString();
+const modelId = 'prime-intellect/intellect-4:free';
+
+async function fixture() {
+  const { d1, store } = createTestD1ReceiptStore();
+  const signingKeys = { ...(await createTestEd25519Fixture()), ephemeral: false };
+  const env = { ENVIRONMENT: 'test', RECEIPTS_D1: d1, GATEWAY_KV: createInstrumentedKV() } as const;
+  return { d1, store, signingKeys, env, nowMs: NOW };
+}
+
+describe('Audit #5 interrupted checkpoints', () => {
+  it('#37 publishes bounded pages before appending fresh traffic, without point reads', async () => {
+    const options = await fixture();
+    const { store, signingKeys, d1 } = options;
+    const leaves = await Promise.all(Array.from({ length: 80 }, (_, i) => hashLeaf(String(i))));
+    await store.appendLogEntriesBatch(
+      leaves.map((leaf, i) => ({
+        receiptId: 'rcpt_' + String(i).padStart(16, '0'),
+        leafHashHex: bytesToHex(leaf),
+        payloadJson: String(i),
+      })),
+    );
+    const fresh = await signReceipt(
+      {
+        version: '1',
+        receiptId: 'rcpt_fresh_000000000001',
+        issuedAt: iso(NOW),
+        keyId: signingKeys.keyId,
+        modelRequested: modelId,
+        modelServed: modelId,
+        upstreamProvider: 'openrouter',
+        upstreamRequestId: null,
+        proofTier: 'T1-Audited',
+        quotaSource: 'byok',
+        stream: false,
+        requestSha256: 'a'.repeat(64),
+        responseSha256: 'b'.repeat(64),
+        promptTokens: 10,
+        completionTokens: 5,
+        ttftMs: 40,
+        latencyMs: 100,
+      },
+      signingKeys.privateKey,
+    );
+    await store.putReceipt(fresh);
+    const reads = vi.spyOn(d1, 'prepare');
+    const pending = vi.spyOn(store, 'listUnmerklizedReceipts');
+    const publish = vi.spyOn(store, 'putCheckpoint');
+    const append = vi.spyOn(store, 'appendLogEntriesBatch');
+    for (const size of [25, 50, 75]) {
+      const result = await runBatchCompaction({ ...options, batchLimit: 25 });
+      expect(result.receiptsCompacted).toBe(25);
+      expect(result.treeSize).toBe(size);
+      expect(result.checkpoint?.rootHashBase64).toBe(
+        bytesToBase64(await computeMerkleRoot(leaves.slice(0, size))),
+      );
+      expect(
+        (
+          await verifyCheckpoint(
+            result.checkpoint!.note,
+            signingKeys.publicKey,
+            DEFAULT_TLOG_ORIGIN,
+          )
+        ).valid,
+      ).toBe(true);
+      expect(append).not.toHaveBeenCalled();
+      expect(pending).not.toHaveBeenCalled();
+    }
+    await runBatchCompaction({ ...options, batchLimit: 25 });
+    expect(publish.mock.calls[3]![0].treeSize).toBe(80);
+    expect(pending).toHaveBeenCalledWith(20);
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(publish.mock.invocationCallOrder[3]).toBeLessThan(append.mock.invocationCallOrder[0]!);
+    expect((await store.getReceipt(fresh.receiptId))?.merkleIndex).toBe(80);
+    const sql = reads.mock.calls.map(([query]) => query);
+    expect(sql.filter((q) => /FROM tlog_entries\s+WHERE merkle_index >= \?/.test(q))).toHaveLength(
+      4,
+    );
+    expect(sql.filter((q) => /FROM tlog_entries\s+WHERE merkle_index = \?/.test(q))).toHaveLength(
+      0,
+    );
+  });
+
+  it('#37 refuses a gap even when SQLite returns another row at the requested offset', async () => {
+    const options = await fixture();
+    await options.store.appendLogEntriesBatch(
+      [0, 1, 2].map((i) => ({
+        receiptId: String(i),
+        leafHashHex: 'a'.repeat(64),
+        payloadJson: '{}',
+      })),
+    );
+    await options.d1.prepare('DELETE FROM tlog_entries WHERE merkle_index = 1').run();
+    await expect(runBatchCompaction({ ...options, batchLimit: 2 })).rejects.toThrow(/index 1/);
+    expect(await options.store.getCheckpoint()).toBeNull();
+  });
+});
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+function prove(options: Fixture, ms: number, skipGlobalStatusMutation = false) {
+  const ref = LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT.referenceTopLogprobs;
+  return executeLiveProof({
+    ...options,
+    checkedAt: iso(ms),
+    request: {
+      modelId,
+      nonce: 'audit5-proof-nonce',
+      providerApiKey: 'fixture',
+      skipGlobalStatusMutation,
+    },
+    invoker: {
+      async invoke(req) {
+        return makeMockResponse({
+          modelServed: req.upstreamModelId,
+          text: ref[0]!.token,
+          logprobs: [{ token: ref[0]!.token, logprob: ref[0]!.logprob, topLogprobs: ref }],
+        });
+      },
+    },
+  });
+}
+
+function published({ env }: Fixture) {
+  const raw = env.GATEWAY_KV.store.get(KV_MODELS_STATUS_KEY);
+  return ModelStatusRecordSchema.parse(JSON.parse(raw!)[modelId]);
+}
+
+describe('Audit #5 public challenge state', () => {
+  it('#33 persists public proofs before KV, rejecting late older proofs and ignoring private ones', async () => {
+    const options = await fixture();
+    const latest = await prove(options, NOW);
+    await prove(options, NOW - 60_000);
+    await prove(options, NOW + 60_000, true);
+    expect(published(options).challengeReceiptId).toBe(latest.receipt.receiptId);
+    expect(await options.store.getModelChallengeStates(iso(NOW - 60_000))).toMatchObject([
+      {
+        modelId,
+        receiptId: latest.receipt.receiptId,
+        trustScore: { total: 85 },
+      },
+    ]);
+  });
+
+  it('#32 restores the original score and reference when KV reads and writes fail', async () => {
+    const options = await fixture();
+    const kv = options.env.GATEWAY_KV;
+    const get = vi.spyOn(kv, 'get').mockImplementation(async (key) => {
+      if (key === KV_MODELS_STATUS_KEY) throw new Error('KV unavailable');
+      return null;
+    });
+    const proof = await prove(options, NOW - 30 * 60_000);
+    expect(kv.store.has(KV_MODELS_STATUS_KEY)).toBe(false);
+    await runBatchCompaction(options);
+    expect(published(options)).toMatchObject({
+      verificationState: 'challenge-verified',
+      challengeReceiptId: proof.receipt.receiptId,
+      trustScore: { total: 80 },
+    });
+    get.mockRestore();
+    kv.store.delete(KV_MODELS_STATUS_KEY);
+    vi.spyOn(kv, 'put').mockRejectedValueOnce(new Error('KV write unavailable'));
+    expect((await runBatchCompaction(options)).kvWrites).toBe(0);
+    await runBatchCompaction(options);
+    expect(published(options).challengeReceiptId).toBe(proof.receipt.receiptId);
+  });
+
+  it('#32 handles synchronous KV failures and leaves unreadable cache entries alone', async () => {
+    const options = await fixture();
+    const kv = options.env.GATEWAY_KV;
+    await prove(options, NOW);
+    const original = kv.store.get(KV_MODELS_STATUS_KEY);
+    vi.spyOn(kv, 'get').mockImplementation(() => {
+      throw new Error('KV read failure');
+    });
+    const write = vi.spyOn(kv, 'put').mockImplementation(() => {
+      throw new Error('KV write failure');
+    });
+    const result = await runBatchCompaction(options);
+    expect(result.kvWrites).toBe(0);
+    expect(result.stateCounts['challenge-verified']).toBe(1);
+    expect(write.mock.calls.map(([key]) => key)).toEqual([KV_MODELS_STATUS_KEY]);
+    expect(kv.store.get(KV_MODELS_STATUS_KEY)).toBe(original);
+  });
+
+  it('#32 preserves KV on simultaneous read failure while Merkle compaction continues', async () => {
+    const options = await fixture();
+    const kv = options.env.GATEWAY_KV;
+    const proof = await prove(options, NOW - 60_000);
+    const original = kv.store.get(KV_MODELS_STATUS_KEY);
+    const { merkleIndex, merkleRoot, ...payload } = proof.receipt;
+    await options.store.putReceipt({ ...payload, receiptId: 'rcpt_pending_000000000001' });
+    vi.spyOn(kv, 'get').mockImplementation((key) => {
+      if (key === KV_MODELS_STATUS_KEY) throw new Error('KV read failure');
+      return Promise.resolve(null);
+    });
+    vi.spyOn(options.store, 'getModelChallengeStates').mockRejectedValue(
+      new Error('D1 reader down'),
+    );
+    kv.putCounts.clear();
+    const result = await runBatchCompaction(options);
+    expect(result.receiptsCompacted).toBe(1);
+    expect(result.checkpoint?.treeSize).toBe(2);
+    expect(result.modelsPublished).toBe(0);
+    expect(kv.putCounts.has(KV_MODELS_STATUS_KEY)).toBe(false);
+    expect(kv.store.get(KV_MODELS_STATUS_KEY)).toBe(original);
+  });
+
+  it.each(['store', 'KV'] as const)(
+    '#33 merges a concurrent newer proof visible only in %s',
+    async (source) => {
+      const options = await fixture();
+      const kv = options.env.GATEWAY_KV;
+      const first = await prove(options, NOW - 60_000);
+      const original = kv.store.get(KV_MODELS_STATUS_KEY)!;
+      const load = options.store.getReceiptsByIds.bind(options.store);
+      let nextId = '';
+      vi.spyOn(options.store, 'getReceiptsByIds').mockImplementationOnce(async (ids) => {
+        const earlier = await load(ids);
+        const next = await prove(options, NOW);
+        nextId = next.receipt.receiptId;
+        if (source === 'store') {
+          kv.store.set(KV_MODELS_STATUS_KEY, original);
+        } else {
+          // Simulate a writer from before the challenge table rollout.
+          await options.d1.prepare('DELETE FROM model_challenge_states').run();
+        }
+        return earlier;
+      });
+      const result = await runBatchCompaction(options);
+      expect(nextId).not.toBe(first.receipt.receiptId);
+      expect(published(options)).toMatchObject({
+        verificationState: 'challenge-verified',
+        challengeReceiptId: nextId,
+        latestReceiptId: nextId,
+      });
+      expect(result.stateCounts['challenge-verified']).toBe(1);
+      expect((await options.store.getModelChallengeStates(iso(NOW)))[0]?.receiptId).toBe(nextId);
+    },
+  );
+
+  it('#33 repairs a write that was already in flight when the next proof was published', async () => {
+    const options = await fixture();
+    const kv = options.env.GATEWAY_KV;
+    await prove(options, NOW - 60_000);
+    const put = kv.put.bind(kv);
+    let nextId = '';
+    vi.spyOn(kv, 'put').mockImplementationOnce(async (key, value, metadata) => {
+      const newer = await prove(options, NOW);
+      nextId = newer.receipt.receiptId;
+      return put(key, value, metadata);
+    });
+    await runBatchCompaction(options);
+    expect(published(options).challengeReceiptId).toBe(nextId);
+  });
+
+  it.each(['offline', 'traffic-observed'] as const)(
+    '#34 checks explicit evidence from %s even without a durable row',
+    async (verificationState) => {
+      const options = await fixture();
+      const proof = await prove(options, NOW);
+      const record = published(options);
+      await options.d1.prepare('DELETE FROM model_challenge_states').run();
+      options.env.GATEWAY_KV.store.set(
+        KV_MODELS_STATUS_KEY,
+        JSON.stringify({
+          [modelId]: {
+            ...record,
+            verificationState,
+            liveAvailable: verificationState !== 'offline',
+            trustScore: null,
+          },
+        }),
+      );
+      await runBatchCompaction(options);
+      expect(published(options)).toMatchObject({
+        verificationState: 'challenge-verified',
+        challengeReceiptId: proof.receipt.receiptId,
+      });
+      await options.store.deleteExpiredReceipts('2999-01-01T00:00:00.000Z');
+      await runBatchCompaction(options);
+      expect(published(options).challengeReceiptId).toBeUndefined();
+    },
+  );
+
+  it('#34 migrates a KV-only proof, keeps score inputs offline, and rechecks the exact 24h cutoff', async () => {
+    const options = await fixture();
+    const proof = await prove(options, NOW);
+    await options.d1.prepare('DELETE FROM model_challenge_states').run();
+    const run = (nowMs: number, live: boolean) =>
+      runBatchCompaction({
+        ...options,
+        nowMs,
+        preloadedCatalog: {
+          providers: new Map(),
+          modelLiveOverrides: new Map([[modelId, live]]),
+          quantizations: new Map(),
+        },
+      });
+    await run(NOW, false);
+    expect(published(options)).toMatchObject({
+      verificationState: 'offline',
+      trustScore: null,
+      challengeReceiptId: proof.receipt.receiptId,
+    });
+    const traffic = await prove(options, NOW + 60_000, true);
+    await run(NOW + 60_000, true);
+    expect(published(options)).toMatchObject({
+      verificationState: 'challenge-verified',
+      trustScore: { total: 85 },
+      challengeReceiptId: proof.receipt.receiptId,
+      latestReceiptId: traffic.receipt.receiptId,
+    });
+    const cutoff = NOW + 86_400_000;
+    await run(cutoff, true);
+    expect(published(options).trustScore?.capReason).toBe('stale-over-60m');
+    await run(cutoff + 1, true);
+    expect(published(options).verificationState).toBe('traffic-observed');
+    expect(published(options).challengeReceiptId).toBeUndefined();
+  });
+});

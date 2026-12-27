@@ -13,11 +13,14 @@ import {
   extractLiveOpenRouterFreeIds,
   extractLiveRequestyFreeIds,
   extractLiveRuncrateFreeIds,
+  isNewerChallenge,
   ModelStatusRecordSchema,
   QuantizationSummarySchema,
+  resolveModelOrAlias,
   UPSTREAM_PROVIDER_IDS,
   type HourlyMetricBucket,
   type IncidentRecord,
+  type ModelChallengeState,
   type ModelHealthEntry,
   type ModelHealthSnapshotV1,
   type ModelStatusRecord,
@@ -29,6 +32,7 @@ import {
   type UpstreamProviderId,
   type VerificationState,
   type WiresealModel,
+  type WiresealReceipt,
 } from '@wireseal/shared';
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from '../lib/crypto-keys.js';
 import type { FetchLike } from '../lib/upstream-client.js';
@@ -95,7 +99,6 @@ const LIGHTWEIGHT_CATALOG_TIMEOUT_MS = 2000;
 const LIGHTWEIGHT_CATALOG_CONCURRENCY = 5;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const STALENESS_CAP_MINUTES = 60;
 
 const KNOWN_UPSTREAM_PROVIDER_IDS = new Set<string>(UPSTREAM_PROVIDER_IDS);
 
@@ -682,26 +685,39 @@ function resolveModelCatalogState(
   };
 }
 
+/** null is a cache miss. An unavailable binding read is a distinct result. */
+async function readKvText(
+  kv: KVNamespaceLike | undefined,
+  key: string,
+): Promise<string | null | undefined> {
+  if (!kv) return null;
+  try {
+    return await kv.get(key, 'text');
+  } catch {
+    return undefined;
+  }
+}
+
+interface StatusSnapshot {
+  readonly records: Record<string, ModelStatusRecord>;
+  readonly updatedAtMs?: number;
+  readonly readFailed?: true;
+}
+
 /**
  * Loads existing V3.0 `ModelStatusRecord` entries from `models:status:latest` defensively.
  * Legacy V2 `ModelStatusSnapshot` entries that do not match `ModelStatusRecordSchema` are skipped.
  */
 export async function loadModelStatusSnapshotWithMeta(
   kv: KVNamespaceLike | undefined,
-): Promise<{ readonly records: Record<string, ModelStatusRecord>; readonly updatedAtMs?: number }> {
-  if (!kv) return { records: {} };
-  let raw: string | null = null;
-  try {
-    raw = await kv.get(KV_MODELS_STATUS_KEY, 'text');
-  } catch {
-    return { records: {} };
-  }
-  if (!raw) return { records: {} };
-
+): Promise<StatusSnapshot> {
+  const raw = await readKvText(kv, KV_MODELS_STATUS_KEY);
+  if (raw === null) return { records: {} };
+  if (raw === undefined) return { records: {}, readFailed: true };
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { records: {} };
+      return { records: {}, readFailed: true };
     }
     const rootObj = parsed as Record<string, unknown>;
     const updatedAtMs =
@@ -717,7 +733,7 @@ export async function loadModelStatusSnapshotWithMeta(
     }
     return updatedAtMs !== undefined ? { records, updatedAtMs } : { records };
   } catch {
-    return { records: {} };
+    return { records: {}, readFailed: true };
   }
 }
 
@@ -794,6 +810,195 @@ function applyHonestStalenessToChallengeScore(
   });
 }
 
+function snapshotChallenges(snapshot: StatusSnapshot): ModelChallengeState[] {
+  const candidates: ModelChallengeState[] = [];
+  for (const { id } of ALL_MODELS) {
+    const record = snapshot.records[id];
+    if (!record || record.modelId !== id) continue;
+    // Only legacy verified records may use the passive pointer as evidence.
+    const legacy =
+      record.verificationState === 'challenge-verified' &&
+      record.challengeReceiptId === undefined &&
+      record.challengeReceiptAt === undefined;
+    const receiptId = legacy ? record.latestReceiptId : record.challengeReceiptId;
+    const issuedAt = legacy ? record.latestReceiptAt : record.challengeReceiptAt;
+    if (!receiptId || !issuedAt) continue;
+    candidates.push({
+      modelId: id,
+      receiptId,
+      issuedAt,
+      version: -1, // Replaced by the persisted receipt's Merkle index below.
+      trustScore: record.trustScore,
+      evaluatedAtMs: snapshot.updatedAtMs ?? Date.parse(issuedAt),
+    });
+  }
+  return candidates;
+}
+
+function flaggedChallenge(receipt: WiresealReceipt): ModelChallengeState {
+  const passed =
+    !receipt.silentSwapDetected &&
+    receipt.toolCallSafety !== 'blocked-undeclared' &&
+    receipt.toolCallSafety !== 'malformed-json';
+  return {
+    modelId: receipt.modelServed,
+    receiptId: receipt.receiptId,
+    issuedAt: receipt.issuedAt,
+    version: receipt.merkleIndex ?? -1,
+    evaluatedAtMs: Date.parse(receipt.issuedAt),
+    trustScore: computeTrustScore({
+      proofTier: receipt.proofTier,
+      passRate7d: passed ? 1 : 0,
+      toolCallF1: receipt.toolCallSafety === 'schema-valid' || passed ? 1 : 0,
+      needleRecallScore: passed ? 1 : 0,
+      zeroSilentFallbackClean: !receipt.silentSwapDetected,
+      stalenessMinutes: 0,
+      merkleLogConsistent: true,
+      latestProbeFailed: !passed,
+      quarantined: false,
+    }),
+  };
+}
+
+function matchesChallenge(state: ModelChallengeState, receipt?: WiresealReceipt): boolean {
+  if (
+    !receipt ||
+    receipt.receiptId !== state.receiptId ||
+    Date.parse(receipt.issuedAt) !== Date.parse(state.issuedAt)
+  )
+    return false;
+  // A failed silent-swap probe records the actual upstream response as modelServed.
+  return (
+    receipt.modelServed === state.modelId ||
+    (receipt.silentSwapDetected === true &&
+      resolveModelOrAlias(receipt.modelRequested)?.model.id === state.modelId)
+  );
+}
+
+/** Validate references in batches and migrate pre-existing KV-only proofs before publication. */
+async function loadCompactionChallenges(
+  store: ReceiptStore,
+  kv: KVNamespaceLike | undefined,
+  snapshot: StatusSnapshot,
+  flaggedIds: readonly string[],
+  sinceIso: string,
+): Promise<Map<string, ModelChallengeState> | null> {
+  const cutoff = Date.parse(sinceIso);
+  const receipts = new Map<string, WiresealReceipt>();
+  const challenges = new Map<string, ModelChallengeState>();
+
+  async function merge(candidates: readonly ModelChallengeState[]) {
+    const recent = candidates.filter((state) => Date.parse(state.issuedAt) >= cutoff);
+    const missing = new Set(
+      recent.map((state) => state.receiptId).filter((id) => !receipts.has(id)),
+    );
+    if (missing.size) {
+      for (const [id, receipt] of await store.getReceiptsByIds([...missing]))
+        receipts.set(id, receipt);
+    }
+    for (const candidate of recent) {
+      const receipt = receipts.get(candidate.receiptId);
+      if (!receipt || !matchesChallenge(candidate, receipt)) continue;
+      const state = { ...candidate, version: receipt.merkleIndex ?? candidate.version };
+      if (isNewerChallenge(state, challenges.get(state.modelId)))
+        challenges.set(state.modelId, state);
+    }
+  }
+
+  const persisted = await store.getModelChallengeStates(sinceIso);
+  if (flaggedIds.length) {
+    for (const [id, receipt] of await store.getReceiptsByIds(flaggedIds)) receipts.set(id, receipt);
+  }
+  const flagged = Array.from(receipts.values(), flaggedChallenge);
+  await merge([...persisted, ...flagged, ...snapshotChallenges(snapshot)]);
+
+  // Catalog queries, receipt validation and quarantine refresh can all overlap a live proof.
+  const latest = await loadModelStatusSnapshotWithMeta(kv);
+  await merge(snapshotChallenges(latest));
+  const previous = new Map(persisted.map((state) => [state.modelId, state]));
+  for (const state of challenges.values()) {
+    if (isNewerChallenge(state, previous.get(state.modelId))) {
+      await store.putModelChallengeState(state);
+    }
+  }
+
+  // Read after any conditional writes, including lost races. Usually no new receipts are needed.
+  await merge(await store.getModelChallengeStates(sinceIso));
+  // During rollout a KV-only proof may still exist even if the table is empty.
+  if (snapshot.readFailed && latest.readFailed && !challenges.size) return null;
+  return challenges;
+}
+
+/**
+ * KV has no conditional put. Check for a proof committed while the write was
+ * in flight, repairing only a superseded snapshot. Bound retries on a hot key.
+ * The next compaction can always rebuild from the durable challenge records.
+ */
+export async function publishModelStatus(
+  kv: KVNamespaceLike,
+  store: ReceiptStore,
+  records: Record<string, ModelStatusRecord>,
+  challenges: Map<string, ModelChallengeState>,
+  updatedAt: string,
+  nowMs: number,
+): Promise<number> {
+  let writes = 0;
+  try {
+    const sinceIso = new Date(nowMs - DAY_MS).toISOString();
+    for (;;) {
+      await kv.put(KV_MODELS_STATUS_KEY, JSON.stringify({ updatedAt, ...records }), {
+        expirationTtl: KV_MODELS_STATUS_TTL_SECONDS,
+        metadata: { updatedAt },
+      });
+      if (++writes >= 3) break;
+
+      const newer = (await store.getModelChallengeStates(sinceIso)).filter((state) => {
+        const record = records[state.modelId];
+        if (!record || record.challengeReceiptId === state.receiptId) return false;
+        if (
+          record.challengeReceiptAt &&
+          Date.parse(record.challengeReceiptAt) > Date.parse(state.issuedAt)
+        )
+          return false;
+        return isNewerChallenge(state, challenges.get(state.modelId));
+      });
+      if (!newer.length) break;
+      const receipts = await store.getReceiptsByIds(newer.map((state) => state.receiptId));
+      let changed = false;
+      for (const state of newer) {
+        const receipt = receipts.get(state.receiptId);
+        if (!matchesChallenge(state, receipt)) continue;
+        const record = records[state.modelId]!;
+        const latest =
+          !record.latestReceiptAt ||
+          Date.parse(state.issuedAt) >= Date.parse(record.latestReceiptAt);
+        records[state.modelId] = {
+          ...record,
+          verificationState: record.liveAvailable ? 'challenge-verified' : 'offline',
+          trustScore:
+            record.liveAvailable && state.trustScore
+              ? applyHonestStalenessToChallengeScore(
+                  state.trustScore,
+                  state.issuedAt,
+                  nowMs,
+                  state.evaluatedAtMs,
+                )
+              : null,
+          challengeReceiptId: state.receiptId,
+          challengeReceiptAt: state.issuedAt,
+          ...(latest ? { latestReceiptId: state.receiptId, latestReceiptAt: state.issuedAt } : {}),
+        };
+        challenges.set(state.modelId, state);
+        changed = true;
+      }
+      if (!changed) break;
+    }
+  } catch {
+    // The durable checkpoint and challenge state do not depend on the KV mirror.
+  }
+  return writes;
+}
+
 async function loadQuarantineIncidentsForCompaction(
   options: RunBatchCompactionOptions,
 ): Promise<
@@ -852,7 +1057,7 @@ async function loadQuarantineIncidentsForCompaction(
  * 3. Prunes receipts older than 7 days (`pruneExpiredReceipts`) to stay well under D1 Free 5GB.
  * 4. Aggregates real 24h passive telemetry (`getPassiveMetrics24h`) + real incidents (`listIncidents(50)`).
  * 5. Reads Gateway's consolidated `catalog:live:v2` from `GATEWAY_KV` and constructs an honest
- *    `Record<string, ModelStatusRecord>` across all 46 curated models (`trustScore: null` when
+ *    `Record<string, ModelStatusRecord>` across all curated models (`trustScore: null` when
  *    `'catalog-live'`, `'traffic-observed'`, or `'offline'` — NEVER fabricates `85/100`!).
  * 6. Writes ONE consolidated KV key `models:status:latest` (`96` writes/day << KV Free 1,000/day).
  */
@@ -861,7 +1066,9 @@ export async function runBatchCompaction(
 ): Promise<CompactionSummary> {
   const nowMs = options.nowMs ?? Date.now();
   const startedAt = new Date(nowMs).toISOString();
-  const batchLimit = Math.max(1, Math.min(500, options.batchLimit ?? DEFAULT_COMPACT_BATCH_LIMIT));
+  const batchLimit = Number.isFinite(options.batchLimit)
+    ? Math.max(1, Math.min(500, Math.floor(options.batchLimit!)))
+    : DEFAULT_COMPACT_BATCH_LIMIT;
   const retentionDays = Math.max(1, options.retentionDays ?? DEFAULT_RECEIPT_RETENTION_DAYS);
   const origin = options.env.TLOG_ORIGIN?.trim() || DEFAULT_TLOG_ORIGIN;
 
@@ -877,7 +1084,6 @@ export async function runBatchCompaction(
   //      real C2SP tlog-tiles, sign Ed25519 checkpoint, & mark merklized. Retry bounded times if
   //      a concurrent compaction/live-proof commits an overlapping `tlog_entries.receipt_id`.
   let unmerklized: StoredReceiptRecord[] = [];
-  let receiptsCompacted = 0;
   let treeSize = 0;
   let checkpoint: StoredCheckpoint | null = null;
   let checkpointUpdated = false;
@@ -893,59 +1099,52 @@ export async function runBatchCompaction(
         }
       : undefined;
 
+  const compactedIds = new Set<string>();
+  let signingKeys = options.signingKeys;
+  async function publish(receipts: readonly WiresealReceipt[]) {
+    signingKeys ??= await resolveSigningKeyMaterial(options.env);
+    const result = await appendReceiptsBatchToMerkleLog({
+      store,
+      receipts,
+      signingKeys,
+      origin,
+      githubMirror,
+      batchLimit: batchLimit - compactedIds.size,
+    });
+    treeSize = result.treeSize;
+    checkpoint = result.checkpoint;
+    checkpointUpdated ||= result.appendedCount > 0;
+    for (const update of result.updates) compactedIds.add(update.receiptId);
+  }
+
   for (let attempt = 0; attempt < MAX_COMPACTION_LOG_ATTEMPTS; attempt++) {
-    unmerklized = await store.listUnmerklizedReceipts(batchLimit);
     try {
-      if (unmerklized.length > 0) {
-        const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
-        const batchResult = await appendReceiptsBatchToMerkleLog({
+      [treeSize, checkpoint] = await Promise.all([
+        store.getTreeSize(),
+        store.getCheckpoint(origin),
+      ]);
+      // An interrupted batch gets first claim on this tick's budget. Do not even
+      // load fresh envelopes until the recovered prefix has a durable checkpoint.
+      if (treeSize > (checkpoint?.treeSize ?? 0)) {
+        await publish([]);
+        if (compactedIds.size >= batchLimit) break;
+      }
+      unmerklized = await store.listUnmerklizedReceipts(batchLimit - compactedIds.size);
+      if (unmerklized.length) {
+        await publish(unmerklized.map((item) => item.receipt));
+      } else if (treeSize === 0 && checkpoint === null) {
+        signingKeys ??= await resolveSigningKeyMaterial(options.env);
+        checkpoint = await publishGenesisCheckpoint({
           store,
-          receipts: unmerklized.map((item) => item.receipt),
           signingKeys,
           origin,
-          githubMirror,
+          nowIso: startedAt,
         });
-        receiptsCompacted = batchResult.appendedCount;
-        treeSize = batchResult.treeSize;
-        checkpoint = batchResult.checkpoint;
-        checkpointUpdated = batchResult.appendedCount > 0;
-      } else {
-        [treeSize, checkpoint] = await Promise.all([
-          store.getTreeSize(),
-          store.getCheckpoint(origin),
-        ]);
-        const prevCheckpointTreeSize = checkpoint?.treeSize ?? 0;
-        if (treeSize === 0 && checkpoint === null) {
-          const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
-          checkpoint = await publishGenesisCheckpoint({
-            store,
-            signingKeys,
-            origin,
-            nowIso: startedAt,
-          });
-          checkpointUpdated = true;
-        } else if (treeSize > prevCheckpointTreeSize) {
-          const signingKeys = options.signingKeys ?? (await resolveSigningKeyMaterial(options.env));
-          const batchResult = await appendReceiptsBatchToMerkleLog({
-            store,
-            receipts: [],
-            signingKeys,
-            origin,
-            githubMirror,
-          });
-          receiptsCompacted = batchResult.appendedCount;
-          treeSize = batchResult.treeSize;
-          checkpoint = batchResult.checkpoint;
-          checkpointUpdated =
-            batchResult.appendedCount > 0 || (batchResult.checkpoint?.treeSize ?? 0) > prevCheckpointTreeSize;
-        }
+        checkpointUpdated = true;
       }
       break;
     } catch (err) {
-      if (
-        !isConcurrentDuplicateLogEntryError(err) ||
-        attempt === MAX_COMPACTION_LOG_ATTEMPTS - 1
-      ) {
+      if (!isConcurrentDuplicateLogEntryError(err) || attempt === MAX_COMPACTION_LOG_ATTEMPTS - 1) {
         throw err;
       }
     }
@@ -955,9 +1154,8 @@ export async function runBatchCompaction(
   const retentionCutoffIso = new Date(nowMs - retentionDays * DAY_MS).toISOString();
   const receiptsPruned = await store.pruneExpiredReceipts(retentionCutoffIso);
 
-  // 4. Aggregate real 24h passive telemetry, 24h hourly sparkline buckets & latest receipt refs
-  //    in ONE single-pass D1 scan (`getCompactionWindowSummary24h`) when supported (~67% fewer D1 rows read),
-  //    with graceful fallback only for custom test mocks that do not implement `getCompactionWindowSummary24h`.
+  // 4. Read the full window independently of the Merkle budget. Custom stores
+  //    without a consolidated summary can still supply the individual metrics.
   const since24hIso = new Date(nowMs - DAY_MS).toISOString();
   const [
     windowSummary,
@@ -983,26 +1181,18 @@ export async function runBatchCompaction(
           hourlyByModel: hourly,
           latestByModel: Object.fromEntries(latestMap.entries()),
         })),
-    store.listIncidents(50),
+    store.listIncidents(50, since24hIso),
     loadModelStatusSnapshotWithMeta(options.env.GATEWAY_KV),
-    options.preloadedCatalog !== undefined
-      ? Promise.resolve(null)
-      : options.env.GATEWAY_KV
-        ? options.env.GATEWAY_KV.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null)
-        : Promise.resolve(null),
-    options.preloadedOutageProviders !== undefined
-      ? Promise.resolve(null)
-      : options.env.GATEWAY_KV
-        ? options.env.GATEWAY_KV.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null)
-        : Promise.resolve(null),
-    options.env.GATEWAY_KV
-      ? options.env.GATEWAY_KV.get(KV_QUARANTINE_INCIDENTS_KEY, 'text').catch(() => null)
-      : Promise.resolve(null),
-    options.preloadedHealthSnapshot !== undefined
-      ? Promise.resolve(null)
-      : options.env.GATEWAY_KV
-        ? options.env.GATEWAY_KV.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null)
-        : Promise.resolve(null),
+    options.preloadedCatalog === undefined
+      ? readKvText(options.env.GATEWAY_KV, KV_CATALOG_LIVE_KEY)
+      : null,
+    options.preloadedOutageProviders === undefined
+      ? readKvText(options.env.GATEWAY_KV, KV_PROVIDER_OUTAGES_KEY)
+      : null,
+    readKvText(options.env.GATEWAY_KV, KV_QUARANTINE_INCIDENTS_KEY),
+    options.preloadedHealthSnapshot === undefined
+      ? readKvText(options.env.GATEWAY_KV, KV_MODELS_HEALTH_KEY)
+      : null,
   ]);
   const existingRecords = existingStatusMeta.records;
 
@@ -1011,9 +1201,14 @@ export async function runBatchCompaction(
   // or when an explicit test `quarantineIncidentsLoader` is injected.
   const shouldQueryNeonQuarantine =
     Boolean(options.env.GATEWAY_KV) &&
+    existingQuarantineJson !== undefined &&
     (typeof options.quarantineIncidentsLoader === 'function' || existingQuarantineJson === null);
   const quarantineResult:
-    | { readonly ok: true; readonly incidents: readonly IncidentRecord[]; readonly skipped?: boolean }
+    | {
+        readonly ok: true;
+        readonly incidents: readonly IncidentRecord[];
+        readonly skipped?: boolean;
+      }
     | { readonly ok: false } = shouldQueryNeonQuarantine
     ? await loadQuarantineIncidentsForCompaction(options)
     : { ok: true, incidents: [], skipped: true };
@@ -1029,7 +1224,7 @@ export async function runBatchCompaction(
     const issuedMs = Date.parse(r.issuedAt);
     if (Number.isFinite(issuedMs) && issuedMs < nowMs - DAY_MS) continue;
     const prev = latestByModel.get(r.modelServed);
-    if (!prev || Date.parse(r.issuedAt) >= Date.parse(prev.issuedAt)) {
+    if (!prev || Date.parse(r.issuedAt) > Date.parse(prev.issuedAt)) {
       latestByModel.set(r.modelServed, {
         receiptId: r.receiptId,
         issuedAt: r.issuedAt,
@@ -1040,7 +1235,7 @@ export async function runBatchCompaction(
   // 5. Build honest Record<string, ModelStatusRecord> across all curated models.
   //    Read `catalog:live:v2` when fresh before re-fetching external `/models` endpoints so we
   //    respect Cloudflare Workers Free's 50-subrequest limit and preserve filtered counts.
-  let catalog = options.preloadedCatalog ?? parseCatalogLiveV2(rawCatalogJson);
+  let catalog = options.preloadedCatalog ?? parseCatalogLiveV2(rawCatalogJson ?? null);
   const catalogIsFresh = isCatalogLiveV2Fresh(catalog, nowMs);
   if (!catalogIsFresh) {
     const fallbackFetch: FetchLike | undefined =
@@ -1056,11 +1251,12 @@ export async function runBatchCompaction(
   const healthSnapshot: ModelHealthSnapshotV1 | null =
     options.preloadedHealthSnapshot !== undefined
       ? options.preloadedHealthSnapshot
-      : parseModelsHealthSnapshot(rawHealthSnapshotJson);
+      : parseModelsHealthSnapshot(rawHealthSnapshotJson ?? null);
 
   // Merge active unexpired passive maintenance outages (`provider:outage:v1`) into catalog providers
   const activeOutageProviders =
-    options.preloadedOutageProviders ?? parseActiveProviderOutagesV1(rawProviderOutagesJson, nowMs);
+    options.preloadedOutageProviders ??
+    parseActiveProviderOutagesV1(rawProviderOutagesJson ?? null, nowMs);
   if (activeOutageProviders.size > 0) {
     const mergedProviders = new Map(catalog.providers);
     for (const outageProvider of activeOutageProviders) {
@@ -1083,31 +1279,14 @@ export async function runBatchCompaction(
     offline: 0,
   };
 
-  const challengeCutoffMs = nowMs - DAY_MS;
-
-  // Batch-load all candidate persisted challenge receipts in ONE query instead of up to 26 sequential getReceipt calls!
-  const candidateChallengeIds: string[] = [];
-  for (const model of ALL_MODELS) {
-    const existing = existingRecords[model.id];
-    const chalId =
-      existing?.challengeReceiptId !== undefined
-        ? existing.challengeReceiptId
-        : existing?.latestReceiptId;
-    const chalAt =
-      existing?.challengeReceiptAt !== undefined
-        ? existing.challengeReceiptAt
-        : existing?.latestReceiptAt;
-    if (existing && existing.verificationState === 'challenge-verified' && chalId && chalAt) {
-      const challengeMs = Date.parse(chalAt);
-      if (Number.isFinite(challengeMs) && challengeMs >= challengeCutoffMs) {
-        candidateChallengeIds.push(chalId);
-      }
-    }
-  }
-  const challengeReceiptsById =
-    candidateChallengeIds.length > 0
-      ? await store.getReceiptsByIds(candidateChallengeIds)
-      : new Map();
+  const flaggedIds = [...compactedIds].filter((id) => options.challengeReceiptIds?.has(id));
+  const challenges = await loadCompactionChallenges(
+    store,
+    options.env.GATEWAY_KV,
+    existingStatusMeta,
+    flaggedIds,
+    since24hIso,
+  ).catch(() => null);
 
   for (const model of ALL_MODELS) {
     const { liveAvailable, activeProvider, quantization } = resolveModelCatalogState(
@@ -1119,97 +1298,11 @@ export async function runBatchCompaction(
     const existing = existingRecords[model.id];
     const latestFromStore = latestByModel.get(model.id);
 
-    // Verify if a real persisted challenge probe receipt exists within 24h
-    let validChallengeRecord: {
-      readonly receiptId: string;
-      readonly receiptAt: string;
-      readonly trustScore: TrustScoreBreakdown | null;
-    } | null = null;
-
-    const existingChalId =
-      existing?.challengeReceiptId !== undefined
-        ? existing.challengeReceiptId
-        : existing?.latestReceiptId;
-    const existingChalAt =
-      existing?.challengeReceiptAt !== undefined
-        ? existing.challengeReceiptAt
-        : existing?.latestReceiptAt;
-    if (
-      existing &&
-      existing.verificationState === 'challenge-verified' &&
-      existingChalId &&
-      existingChalAt
-    ) {
-      const challengeMs = Date.parse(existingChalAt);
-      if (Number.isFinite(challengeMs) && challengeMs >= challengeCutoffMs) {
-        const persistedChallenge = challengeReceiptsById.get(existingChalId);
-        if (persistedChallenge) {
-          validChallengeRecord = {
-            receiptId: persistedChallenge.receiptId,
-            receiptAt: persistedChallenge.issuedAt,
-            trustScore: existing.trustScore
-              ? applyHonestStalenessToChallengeScore(
-                  existing.trustScore,
-                  persistedChallenge.issuedAt,
-                  nowMs,
-                  existingStatusMeta.updatedAtMs,
-                )
-              : null,
-          };
-        }
-      }
-    }
-
-    // Also detect newly compacted receipts explicitly flagged as challenge receipts
-    if (!validChallengeRecord && options.challengeReceiptIds && options.challengeReceiptIds.size > 0) {
-      const matchingChallenge = unmerklized
-        .filter(
-          (item) =>
-            item.receipt.modelServed === model.id &&
-            options.challengeReceiptIds!.has(item.receiptId) &&
-            Date.parse(item.receipt.issuedAt) >= challengeCutoffMs,
-        )
-        .sort((a, b) => Date.parse(b.receipt.issuedAt) - Date.parse(a.receipt.issuedAt))[0];
-
-      if (matchingChallenge) {
-        const stalenessMinutes = Math.max(
-          0,
-          (nowMs - Date.parse(matchingChallenge.receipt.issuedAt)) / 60_000,
-        );
-        const passed =
-          matchingChallenge.receipt.silentSwapDetected !== true &&
-          matchingChallenge.receipt.toolCallSafety !== 'blocked-undeclared' &&
-          matchingChallenge.receipt.toolCallSafety !== 'malformed-json';
-        validChallengeRecord = {
-          receiptId: matchingChallenge.receiptId,
-          receiptAt: matchingChallenge.receipt.issuedAt,
-          trustScore: computeTrustScore({
-            proofTier: matchingChallenge.receipt.proofTier,
-            passRate7d: passed ? 1 : 0,
-            toolCallF1:
-              matchingChallenge.receipt.toolCallSafety === 'schema-valid'
-                ? 1
-                : matchingChallenge.receipt.toolCallSafety === 'no-tools' ||
-                    matchingChallenge.receipt.toolCallSafety === undefined
-                  ? passed
-                    ? 1
-                    : 0
-                  : 0,
-            needleRecallScore: passed ? 1 : 0,
-            zeroSilentFallbackClean: matchingChallenge.receipt.silentSwapDetected !== true,
-            stalenessMinutes,
-            merkleLogConsistent: true,
-            latestProbeFailed: !passed,
-            quarantined: false,
-          }),
-        };
-      }
-    }
-
+    const challenge = challenges?.get(model.id);
     let verificationState: VerificationState;
     if (!liveAvailable) {
       verificationState = 'offline';
-    } else if (validChallengeRecord !== null) {
+    } else if (challenge) {
       verificationState = 'challenge-verified';
     } else if (passive.observedCalls24h > 0) {
       verificationState = 'traffic-observed';
@@ -1219,7 +1312,14 @@ export async function runBatchCompaction(
 
     // NEVER fabricate 85/100: only genuine active challenge-verified models carry a TrustScore!
     const trustScore: TrustScoreBreakdown | null =
-      verificationState === 'challenge-verified' ? (validChallengeRecord?.trustScore ?? null) : null;
+      liveAvailable && challenge?.trustScore
+        ? applyHonestStalenessToChallengeScore(
+            challenge.trustScore,
+            challenge.issuedAt,
+            nowMs,
+            challenge.evaluatedAtMs,
+          )
+        : null;
 
     let latestReceiptId: string | null = null;
     let latestReceiptAt: string | null = null;
@@ -1229,12 +1329,11 @@ export async function runBatchCompaction(
       latestReceiptAt = latestFromStore.issuedAt;
     }
     if (
-      validChallengeRecord &&
-      (!latestReceiptAt ||
-        Date.parse(validChallengeRecord.receiptAt) >= Date.parse(latestReceiptAt))
+      challenge &&
+      (!latestReceiptAt || Date.parse(challenge.issuedAt) >= Date.parse(latestReceiptAt))
     ) {
-      latestReceiptId = validChallengeRecord.receiptId;
-      latestReceiptAt = validChallengeRecord.receiptAt;
+      latestReceiptId = challenge.receiptId;
+      latestReceiptAt = challenge.issuedAt;
     }
     if (!latestReceiptId && existing?.latestReceiptId && passive.observedCalls24h > 0) {
       latestReceiptId = existing.latestReceiptId;
@@ -1255,10 +1354,10 @@ export async function runBatchCompaction(
       quantization,
       latestReceiptId,
       latestReceiptAt,
-      ...(validChallengeRecord
+      ...(challenge
         ? {
-            challengeReceiptId: validChallengeRecord.receiptId,
-            challengeReceiptAt: validChallengeRecord.receiptAt,
+            challengeReceiptId: challenge.receiptId,
+            challengeReceiptAt: challenge.issuedAt,
           }
         : {}),
       activeProvider,
@@ -1266,26 +1365,16 @@ export async function runBatchCompaction(
     });
 
     records[model.id] = record;
-    stateCounts[verificationState]++;
   }
 
-  // 6. Write consolidated `models:status:latest` (24h TTL) AND publish `quarantine:incidents:v1`
-  //    (1h TTL, written ONLY when missing or changed to preserve KV free-tier write budget so
-  //    `apps/web` RootLayout can skip cold Neon Postgres wakeups completely!).
+  // 6. Refresh the two caches independently. Unavailable proof data must never
+  //    cause a degraded snapshot to replace the last known status.
   let kvWrites = 0;
   if (options.env.GATEWAY_KV) {
-    const payload = {
-      updatedAt: startedAt,
-      ...records,
-    };
-    const kvPuts: Promise<boolean>[] = [
-      options.env.GATEWAY_KV.put(KV_MODELS_STATUS_KEY, JSON.stringify(payload), {
-        expirationTtl: KV_MODELS_STATUS_TTL_SECONDS,
-        metadata: { updatedAt: startedAt },
-      })
-        .then(() => true)
-        .catch(() => false),
-    ];
+    const statusWrites =
+      challenges === null
+        ? Promise.resolve(0)
+        : publishModelStatus(options.env.GATEWAY_KV, store, records, challenges, startedAt, nowMs);
 
     const nextQuarantineJson =
       quarantineResult.ok && !quarantineResult.skipped
@@ -1293,29 +1382,29 @@ export async function runBatchCompaction(
         : null;
 
     if (nextQuarantineJson !== null && existingQuarantineJson !== nextQuarantineJson) {
-      kvPuts.push(
-        options.env.GATEWAY_KV.put(KV_QUARANTINE_INCIDENTS_KEY, nextQuarantineJson, {
+      try {
+        await options.env.GATEWAY_KV.put(KV_QUARANTINE_INCIDENTS_KEY, nextQuarantineJson, {
           expirationTtl: KV_QUARANTINE_INCIDENTS_TTL_SECONDS,
           metadata: { updatedAt: startedAt },
-        })
-          .then(() => true)
-          .catch(() => false),
-      );
+        });
+        kvWrites++;
+      } catch {
+        // A failed cache refresh must not stall Merkle compaction.
+      }
     }
-
-    const kvResults = await Promise.all(kvPuts);
-    kvWrites = kvResults.filter(Boolean).length;
+    kvWrites += await statusWrites;
   }
 
+  for (const record of Object.values(records)) stateCounts[record.verificationState]++;
   return {
     startedAt,
     finishedAt: new Date().toISOString(),
-    receiptsCompacted,
+    receiptsCompacted: compactedIds.size,
     receiptsPruned,
     treeSize,
     checkpointUpdated,
     checkpoint,
-    modelsPublished: Object.keys(records).length,
+    modelsPublished: challenges === null ? 0 : Object.keys(records).length,
     incidentsObserved: incidents.length,
     kvWrites,
     stateCounts,

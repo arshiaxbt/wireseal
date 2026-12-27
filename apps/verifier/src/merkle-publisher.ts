@@ -27,6 +27,7 @@ import {
   type ModelStatusSnapshot,
   type ReceiptStore,
   type StoredCheckpoint,
+  type StoredLogEntry,
   type WiresealReceipt,
 } from '@wireseal/shared';
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from './lib/crypto-keys.js';
@@ -126,6 +127,31 @@ function tilePathForTreeSize(
   return tilePathFor(level, tileIndex, partialWidth);
 }
 
+/** A range query can skip a missing index. Never sign a non-contiguous prefix. */
+async function readCommittedEntries(
+  store: ReceiptStore,
+  start: number,
+  count: number,
+  pageSize: number,
+): Promise<StoredLogEntry[]> {
+  const entries: StoredLogEntry[] = [];
+  while (entries.length < count) {
+    const limit = Math.min(pageSize, count - entries.length);
+    const page = await store.getLogEntriesRange(start + entries.length, limit);
+    for (let i = 0; i < limit; i++) {
+      const expectedIndex = start + entries.length;
+      const entry = page[i];
+      if (!entry || entry.merkleIndex !== expectedIndex) {
+        throw new Error(
+          `Cannot roll forward C2SP Merkle log: missing committed tlog_entry at index ${expectedIndex}`,
+        );
+      }
+      entries.push(entry);
+    }
+  }
+  return entries;
+}
+
 /**
  * Reads or recursively reconstructs an exact C2SP `tlog-tiles` hash slice `(level, tileIndex, width)`:
  * - Checks `cache` and `store.getTile(...)` first.
@@ -139,6 +165,7 @@ async function reconstructTileHashes(
   level: number,
   tileIndex: number,
   width: number,
+  pageSize = TILE_WIDTH,
 ): Promise<Uint8Array<ArrayBuffer>[]> {
   if (!Number.isInteger(width) || width < 1 || width > TILE_WIDTH) {
     throw new RangeError(`Invalid C2SP tile width ${width} at level=${level}, tileIndex=${tileIndex}`);
@@ -180,15 +207,8 @@ async function reconstructTileHashes(
 
   if (level === 0) {
     const startIdx = tileIndex * TILE_WIDTH;
-    const endIdx = startIdx + width;
-    const hashes: Uint8Array<ArrayBuffer>[] = [];
-    for (let i = startIdx; i < endIdx; i++) {
-      const entry = await store.getLogEntry(i);
-      if (!entry) {
-        throw new Error(`Missing Merkle log entry at index ${i} while reconstructing ${path}`);
-      }
-      hashes.push(hexToBytes(entry.leafHashHex));
-    }
+    const entries = await readCommittedEntries(store, startIdx, width, pageSize);
+    const hashes = entries.map((entry) => hexToBytes(entry.leafHashHex));
     cache.set(path, hashes);
     return [...hashes];
   }
@@ -202,6 +222,7 @@ async function reconstructTileHashes(
       level - 1,
       childTileIndex,
       TILE_WIDTH,
+      pageSize,
     );
     upperHashes.push(await computeMerkleRoot(childHashes));
   }
@@ -215,6 +236,7 @@ async function readTileHashesCached(
   level: number,
   tileIndex: number,
   treeSize: number,
+  pageSize: number,
 ): Promise<Uint8Array<ArrayBuffer>[]> {
   const stride = TILE_WIDTH ** level;
   const entriesAtLevel = Math.floor(treeSize / stride);
@@ -230,7 +252,7 @@ async function readTileHashesCached(
       );
     }
   }
-  return reconstructTileHashes(store, cache, level, tileIndex, width);
+  return reconstructTileHashes(store, cache, level, tileIndex, width, pageSize);
 }
 
 /**
@@ -243,6 +265,7 @@ async function computeSubtreeHashFromTiles(
   treeSize: number,
   start: number,
   end: number,
+  pageSize = TILE_WIDTH,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const length = end - start;
   if (length <= 0) {
@@ -260,7 +283,14 @@ async function computeSubtreeHashFromTiles(
     const tileIndex = Math.floor(globalLevelOffset / TILE_WIDTH);
     const offsetInTile = globalLevelOffset % TILE_WIDTH;
 
-    const tileHashes = await readTileHashesCached(store, cache, level, tileIndex, treeSize);
+    const tileHashes = await readTileHashesCached(
+      store,
+      cache,
+      level,
+      tileIndex,
+      treeSize,
+      pageSize,
+    );
     const slice = tileHashes.slice(offsetInTile, offsetInTile + widthInLevel);
     if (slice.length !== widthInLevel) {
       throw new Error(
@@ -272,8 +302,8 @@ async function computeSubtreeHashFromTiles(
 
   const split = largestPowerOfTwoLessThan(length);
   const [left, right] = await Promise.all([
-    computeSubtreeHashFromTiles(store, cache, treeSize, start, start + split),
-    computeSubtreeHashFromTiles(store, cache, treeSize, start + split, end),
+    computeSubtreeHashFromTiles(store, cache, treeSize, start, start + split, pageSize),
+    computeSubtreeHashFromTiles(store, cache, treeSize, start + split, end, pageSize),
   ]);
   return hashNode(left, right);
 }
@@ -320,6 +350,8 @@ export async function buildInclusionProofFromTiles(
 }
 
 export interface BatchMerkleAppendOptions {
+  /** Maximum recovered plus fresh entries in a compactor invocation. */
+  readonly batchLimit?: number;
   readonly store: ReceiptStore;
   readonly receipts: readonly WiresealReceipt[];
   readonly signingKeys: VerifierSigningKeyMaterial;
@@ -353,6 +385,7 @@ async function stageC2spTilesForAppend(
   leafHash: Uint8Array<ArrayBuffer>,
   tileCache: Map<string, Uint8Array<ArrayBuffer>[]>,
   dirtyTiles: Map<string, { readonly path: string; readonly hashes: Uint8Array<ArrayBuffer>[] }>,
+  pageSize: number,
 ): Promise<void> {
   let currentLevel = 0;
   let entryIndexAtLevel = merkleIndex;
@@ -370,6 +403,7 @@ async function stageC2spTilesForAppend(
         currentLevel,
         tileIndex,
         offsetInTile,
+        pageSize,
       );
       if (existingHashes.length !== offsetInTile) {
         throw new Error(
@@ -433,9 +467,8 @@ export async function publishGenesisCheckpoint(options: {
 }
 
 /**
- * Batch-appends up to 500 persisted un-merklized receipts into the real C2SP `tlog-tiles`
- * Merkle transparency log, flushes only the final state of affected tiles, signs ONE
- * Ed25519 `StoredCheckpoint`, and marks all compacted receipts via `markReceiptsMerklized(...)`.
+ * Recover committed leaves before appending fresh receipts. Each published prefix
+ * flushes its affected tiles once, signs a checkpoint and marks the included receipts.
  */
 export async function appendReceiptsBatchToMerkleLog(
   options: BatchMerkleAppendOptions,
@@ -465,39 +498,40 @@ export async function appendReceiptsBatchToMerkleLog(
   >();
 
   const appended: Array<{ readonly receiptId: string; readonly merkleIndex: number }> = [];
-  const recoveredIndexByReceiptId = new Map<string, number>();
-  let finalTreeSize = Math.max(committedTreeSize, checkpointTreeSize);
+  const budget = options.batchLimit ?? Math.max(500, options.receipts.length);
+  if (!Number.isSafeInteger(budget) || budget <= 0) throw new RangeError('Invalid batchLimit');
+  const pageSize = Math.min(500, budget);
+  let finalTreeSize = checkpointTreeSize;
 
-  // 0. Recover / roll forward any committed tlog_entries ahead of the last published checkpoint
-  //    before allocating new indices (healing crashes between appendLogEntriesBatch and putCheckpoint).
+  // Commit a contiguous prefix before attempting any fresh writes. A later
+  // collision or failure must not discard the recovered checkpoint.
   if (committedTreeSize > checkpointTreeSize) {
-    for (let idx = checkpointTreeSize; idx < committedTreeSize; idx++) {
-      const orphanEntry = await options.store.getLogEntry(idx);
-      if (!orphanEntry) {
-        throw new Error(
-          `Cannot roll forward C2SP Merkle log: missing committed tlog_entry at index ${idx}`,
-        );
-      }
+    const count = Math.min(committedTreeSize - checkpointTreeSize, budget);
+    const entries = await readCommittedEntries(options.store, checkpointTreeSize, count, pageSize);
+    for (const entry of entries) {
       await stageC2spTilesForAppend(
         options.store,
-        idx,
-        hexToBytes(orphanEntry.leafHashHex),
+        entry.merkleIndex,
+        hexToBytes(entry.leafHashHex),
         tileCache,
         dirtyTiles,
+        pageSize,
       );
-      recoveredIndexByReceiptId.set(orphanEntry.receiptId, idx);
-      appended.push({
-        receiptId: orphanEntry.receiptId,
-        merkleIndex: idx,
-      });
-      finalTreeSize = idx + 1;
+      appended.push({ receiptId: entry.receiptId, merkleIndex: entry.merkleIndex });
     }
+    finalTreeSize += count;
   }
 
-  // 1. Compute canonical leaf preimages and SHA-256 leaf hashes in parallel for unrecovered receipts
-  const unrecoveredReceipts = options.receipts.filter(
-    (r) => !recoveredIndexByReceiptId.has(r.receiptId),
-  );
+  const recoveredIds = new Set(appended.map((entry) => entry.receiptId));
+  const unrecoveredReceipts = options.receipts
+    .filter((r) => !recoveredIds.has(r.receiptId))
+    .slice(0, budget - appended.length);
+  if (appended.length && unrecoveredReceipts.length) {
+    await publishStagedBatch();
+    dirtyTiles.clear();
+  }
+
+  // Compute canonical leaf preimages only after recovery.
   const prepared = await Promise.all(
     unrecoveredReceipts.map(async (receipt) => {
       const {
@@ -539,6 +573,7 @@ export async function appendReceiptsBatchToMerkleLog(
         item.leafHashBytes,
         tileCache,
         dirtyTiles,
+        pageSize,
       );
 
       appended.push({
@@ -549,74 +584,79 @@ export async function appendReceiptsBatchToMerkleLog(
     }
   }
 
-  // 3. Flush all dirty C2SP tiles in a single batched write
-  await options.store.putTilesBatch(
-    Array.from(dirtyTiles.values(), (tile) => ({
-      tilePath: tile.path,
-      tileData: buildTileBytes(tile.hashes),
-    })),
-  );
+  return publishStagedBatch();
 
-  const rootHash = await computeSubtreeHashFromTiles(
-    options.store,
-    tileCache,
-    finalTreeSize,
-    0,
-    finalTreeSize,
-  );
-  const rootHashBase64 = bytesToBase64(rootHash);
+  async function publishStagedBatch(): Promise<BatchMerkleAppendResult> {
+    // 3. Flush all dirty C2SP tiles in a single batched write
+    await options.store.putTilesBatch(
+      Array.from(dirtyTiles.values(), (tile) => ({
+        tilePath: tile.path,
+        tileData: buildTileBytes(tile.hashes),
+      })),
+    );
 
-  const signedCheckpoint = await signCheckpoint(
-    {
-      origin,
-      treeSize: finalTreeSize,
-      rootHash,
-    },
-    options.signingKeys.privateKey,
-    options.signingKeys.keyId,
-    options.signingKeys.publicJwk,
-  );
+    const rootHash = await computeSubtreeHashFromTiles(
+      options.store,
+      tileCache,
+      finalTreeSize,
+      0,
+      finalTreeSize,
+      pageSize,
+    );
+    const rootHashBase64 = bytesToBase64(rootHash);
 
-  const storedCheckpoint: StoredCheckpoint = {
-    origin: signedCheckpoint.origin,
-    treeSize: signedCheckpoint.treeSize,
-    rootHashBase64: signedCheckpoint.rootHashBase64,
-    note: signedCheckpoint.note,
-    updatedAt: new Date().toISOString(),
-  };
-  await options.store.putCheckpoint(storedCheckpoint);
+    const signedCheckpoint = await signCheckpoint(
+      {
+        origin,
+        treeSize: finalTreeSize,
+        rootHash,
+      },
+      options.signingKeys.privateKey,
+      options.signingKeys.keyId,
+      options.signingKeys.publicJwk,
+    );
 
-  const updates: MerkleReceiptUpdate[] = appended.map((item) => ({
-    receiptId: item.receiptId,
-    merkleIndex: item.merkleIndex,
-    merkleRoot: rootHashBase64,
-  }));
-  await options.store.markReceiptsMerklized(updates);
+    const storedCheckpoint: StoredCheckpoint = {
+      origin: signedCheckpoint.origin,
+      treeSize: signedCheckpoint.treeSize,
+      rootHashBase64: signedCheckpoint.rootHashBase64,
+      note: signedCheckpoint.note,
+      updatedAt: new Date().toISOString(),
+    };
+    await options.store.putCheckpoint(storedCheckpoint);
 
-  let githubMirrored = false;
-  if (options.githubMirror?.token && options.githubMirror?.repo) {
-    try {
-      githubMirrored = await mirrorCheckpointToGitHub({
-        token: options.githubMirror.token,
-        repo: options.githubMirror.repo,
-        branch: options.githubMirror.branch,
-        path: options.githubMirror.path,
-        checkpoint: storedCheckpoint,
-        fetchFn: options.githubMirror.fetchFn,
-      });
-    } catch {
-      githubMirrored = false;
+    const updates: MerkleReceiptUpdate[] = appended.map((item) => ({
+      receiptId: item.receiptId,
+      merkleIndex: item.merkleIndex,
+      merkleRoot: rootHashBase64,
+    }));
+    await options.store.markReceiptsMerklized(updates);
+
+    let githubMirrored = false;
+    if (options.githubMirror?.token && options.githubMirror?.repo) {
+      try {
+        githubMirrored = await mirrorCheckpointToGitHub({
+          token: options.githubMirror.token,
+          repo: options.githubMirror.repo,
+          branch: options.githubMirror.branch,
+          path: options.githubMirror.path,
+          checkpoint: storedCheckpoint,
+          fetchFn: options.githubMirror.fetchFn,
+        });
+      } catch {
+        githubMirrored = false;
+      }
     }
-  }
 
-  return {
-    appendedCount: appended.length,
-    treeSize: finalTreeSize,
-    rootHashBase64,
-    checkpoint: storedCheckpoint,
-    updates,
-    githubMirrored,
-  };
+    return {
+      appendedCount: appended.length,
+      treeSize: finalTreeSize,
+      rootHashBase64,
+      checkpoint: storedCheckpoint,
+      updates,
+      githubMirrored,
+    };
+  }
 }
 
 /**
@@ -783,36 +823,27 @@ export async function appendReceiptToMerkleLog(
   // so a failed putReceipt() can never permanently leave an unsigned-only orphan log entry.
   await options.store.putReceipt(options.receipt, options.ttlSeconds);
   const tileCache = new Map<string, Uint8Array<ArrayBuffer>[]>();
-  const recoveredSiblings: Array<{ readonly receiptId: string; readonly merkleIndex: number }> = [];
   let recoveredTargetIndex: number | null = null;
-
-  if (committedTreeSize > checkpointTreeSize) {
-    for (let idx = checkpointTreeSize; idx < committedTreeSize; idx++) {
-      const orphanEntry = await options.store.getLogEntry(idx);
-      if (!orphanEntry) {
-        throw new Error(
-          `Cannot roll forward C2SP Merkle log: missing committed tlog_entry at index ${idx}`,
-        );
-      }
-      await updateC2spTilesForAppend(
-        options.store,
-        idx,
-        hexToBytes(orphanEntry.leafHashHex),
-        tileCache,
-      );
-      if (orphanEntry.receiptId === options.receipt.receiptId) {
-        recoveredTargetIndex = idx;
-      } else {
-        recoveredSiblings.push({ receiptId: orphanEntry.receiptId, merkleIndex: idx });
-      }
-    }
+  let recoveredSize = checkpointTreeSize;
+  while (recoveredSize < committedTreeSize) {
+    const recovered = await appendReceiptsBatchToMerkleLog({
+      store: options.store,
+      signingKeys: options.signingKeys,
+      origin,
+      receipts: [],
+      batchLimit: Math.min(500, committedTreeSize - recoveredSize),
+    });
+    if (recovered.treeSize <= recoveredSize) throw new Error('Merkle checkpoint recovery stalled');
+    recoveredSize = recovered.treeSize;
+    const target = recovered.updates.find((item) => item.receiptId === options.receipt.receiptId);
+    if (target) recoveredTargetIndex = target.merkleIndex;
   }
 
   let targetMerkleIndex: number;
   let treeSize: number;
   if (recoveredTargetIndex !== null) {
     targetMerkleIndex = recoveredTargetIndex;
-    treeSize = committedTreeSize;
+    treeSize = recoveredSize;
   } else {
     const storedEntry = await options.store.appendLogEntry({
       receiptId: options.receipt.receiptId,
@@ -865,11 +896,6 @@ export async function appendReceiptToMerkleLog(
       merkleIndex: targetMerkleIndex,
       merkleRoot: rootHashBase64,
     },
-    ...recoveredSiblings.map((item) => ({
-      receiptId: item.receiptId,
-      merkleIndex: item.merkleIndex,
-      merkleRoot: rootHashBase64,
-    })),
   ]);
 
   const proofHashes = await buildInclusionProofFromTiles(

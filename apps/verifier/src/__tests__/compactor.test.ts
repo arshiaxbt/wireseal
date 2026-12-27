@@ -941,11 +941,10 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     };
 
     const dsn = 'https://pub123456@o999.ingest.sentry.io/424242';
-    const throwingStore = {
-      listUnmerklizedReceipts: async () => {
-        throw new Error('D1 read timeout during scheduled compaction');
-      },
-    } as unknown as ReturnType<typeof createTestD1ReceiptStore>['store'];
+    const { store: throwingStore } = createTestD1ReceiptStore();
+    throwingStore.listUnmerklizedReceipts = async () => {
+      throw new Error('D1 read timeout during scheduled compaction');
+    };
 
     // 1. scheduled() with SENTRY_DSN set reports error and rethrows
     const waitUntilPromises: Promise<unknown>[] = [];

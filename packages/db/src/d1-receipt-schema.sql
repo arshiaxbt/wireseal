@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- Zero-Card Cloudflare D1 (SQLite) Receipt & C2SP tlog-tiles Schema
 -- Default V1/V3 driver: RECEIPT_STORE_DRIVER=d1
 
@@ -24,6 +25,15 @@ CREATE INDEX IF NOT EXISTS idx_receipts_expires_at ON receipts (expires_at);
 CREATE INDEX IF NOT EXISTS idx_receipts_issued_at ON receipts (issued_at DESC, expires_at);
 CREATE INDEX IF NOT EXISTS idx_receipts_merkle_null ON receipts (issued_at ASC, created_at ASC) WHERE merkle_index IS NULL;
 CREATE INDEX IF NOT EXISTS idx_receipts_incidents ON receipts (issued_at DESC) WHERE silent_swap_detected = 1 OR tool_call_safety IN ('blocked-undeclared', 'malformed-json');
+
+-- Latest public proof per model. The log index breaks equal-time ties.
+CREATE TABLE IF NOT EXISTS model_challenge_states (
+  model_id TEXT PRIMARY KEY,
+  issued_at_ms INTEGER NOT NULL,
+  version INTEGER NOT NULL,
+  state_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_model_challenge_states_issued ON model_challenge_states (issued_at_ms DESC);
 
 CREATE TABLE IF NOT EXISTS tlog_entries (
   merkle_index INTEGER PRIMARY KEY,

@@ -1235,7 +1235,7 @@ describe('D1ReceiptStore V3.1 SQL-side metrics & batch performance guarantees', 
     const sql = prepareSpy.mock.calls[0]?.[0] ?? '';
     expect(sql).not.toContain('receipt_json');
     expect(sql).toContain('receipt_id');
-    expect(sql).toContain('upstream_provider');
+    expect(sql).toContain('GROUP BY model_id, hour_utc');
     expect(sql).toContain("strftime('%Y-%m-%dT%H:00:00Z', issued_at) AS hour_utc");
     expect(sql).toContain('tok_per_sec');
     expect(sql).toContain('silent_swap_detected');

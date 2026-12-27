@@ -2,6 +2,7 @@
 import {
   WiresealReceiptSchema,
   type HourlyMetricBucket,
+  type TrustScoreBreakdown,
   type WiresealReceipt,
 } from '../headers.js';
 import type {
@@ -35,6 +36,28 @@ export interface StoredLogEntry {
   readonly leafHashHex: string;
   readonly payloadJson: string;
   readonly createdAt: string;
+}
+
+export type TransparencyLogEntry = StoredLogEntry;
+
+/** The original score survives offline periods and is aged only when presented. */
+export interface ModelChallengeState {
+  readonly modelId: string;
+  readonly receiptId: string;
+  readonly issuedAt: string;
+  /** Merkle index breaks ties between challenges issued in the same millisecond. */
+  readonly version: number;
+  readonly trustScore: TrustScoreBreakdown | null;
+  readonly evaluatedAtMs: number;
+}
+
+export function isNewerChallenge(
+  next: ModelChallengeState,
+  current: ModelChallengeState | undefined,
+): boolean {
+  if (!current) return true;
+  const delta = Date.parse(next.issuedAt) - Date.parse(current.issuedAt);
+  return delta > 0 || (delta === 0 && next.version > current.version);
 }
 
 export interface StoredReceiptRecord {
@@ -104,7 +127,7 @@ export interface CompactionWindowSummary24h {
 
 /**
  * Minimal scalar projection of a receipt required for single-pass 24h compaction aggregation.
- * Allows D1 to query scalar columns once without reading `receipt_json` or Zod-parsing payloads.
+ * R2 and in-memory stores use these projections to match the D1 aggregates.
  */
 export interface CompactionWindowSample {
   readonly receiptId: string;
@@ -131,6 +154,10 @@ export interface ReceiptStore {
   getReceiptsByIds(receiptIds: readonly string[]): Promise<Map<string, WiresealReceipt>>;
   deleteExpiredReceipts(nowIso?: string): Promise<number>;
 
+  /** Atomically accept a newer public challenge. False means a replay or an older proof. */
+  putModelChallengeState(state: ModelChallengeState): Promise<boolean>;
+  getModelChallengeStates(sinceIso: string): Promise<readonly ModelChallengeState[]>;
+
   /** Returns persisted receipts where `merkleIndex IS NULL`, ordered oldest first for batch compaction. */
   listUnmerklizedReceipts(limit: number): Promise<StoredReceiptRecord[]>;
   /** Attaches C2SP Merkle coordinates to persisted receipts after batch compaction. */
@@ -147,7 +174,7 @@ export interface ReceiptStore {
    */
   getCompactionWindowSummary24h?(sinceIso: string): Promise<CompactionWindowSummary24h>;
   /** Returns real incident records derived from receipts with silent swaps or unsafe tool calls. */
-  listIncidents(limit?: number): Promise<IncidentRecord[]>;
+  listIncidents(limit?: number, sinceIso?: string): Promise<IncidentRecord[]>;
 
   putTile(tilePath: string, data: Uint8Array): Promise<void>;
   /** Batch-writes C2SP Merkle tiles in a single batched round-trip where supported. */
@@ -161,6 +188,8 @@ export interface ReceiptStore {
   /** Batch-appends Merkle log entries sequentially from the current tree size using batched DB ops. */
   appendLogEntriesBatch(entries: ReadonlyArray<NewLogEntry>): Promise<StoredLogEntry[]>;
   getLogEntry(merkleIndex: number): Promise<StoredLogEntry | null>;
+  /** Inclusive start, ascending Merkle index. Callers must check for gaps before publishing. */
+  getLogEntriesRange(startIndex: number, limit: number): Promise<readonly TransparencyLogEntry[]>;
   getTreeSize(): Promise<number>;
 }
 
@@ -415,15 +444,17 @@ export function aggregateHourlyMetricsFromReceipts(
   return aggregateHourlyMetrics24h(samples);
 }
 
-/**
- * Pure single-pass deterministic aggregator computing `passiveByModel`, `hourlyByModel`
- * (capped at the most recent 24 UTC hours), and `latestByModel` in ONE linear pass.
- * Shared across D1, R2, and InMemory ReceiptStore implementations for 100% numerical parity.
- */
+/** Aggregate an iterable, or use the same accumulator incrementally for paginated stores. */
 export function aggregateCompactionWindowSummary24h(
   samples: Iterable<CompactionWindowSample>,
   sinceIso: string,
 ): CompactionWindowSummary24h {
+  const window = createCompactionWindowAccumulator(sinceIso);
+  for (const sample of samples) window.add(sample);
+  return window.finish();
+}
+
+export function createCompactionWindowAccumulator(sinceIso: string) {
   const sinceMs = Date.parse(sinceIso);
 
   interface HourlyAcc {
@@ -450,12 +481,12 @@ export function aggregateCompactionWindowSummary24h(
 
   const byModel = new Map<string, ModelAcc>();
 
-  for (const sample of samples) {
-    if (!sample.modelId) continue;
+  function add(sample: CompactionWindowSample): void {
+    if (!sample.modelId) return;
 
     const issuedMs = Date.parse(sample.issuedAt);
     if (Number.isFinite(sinceMs) && Number.isFinite(issuedMs) && issuedMs < sinceMs) {
-      continue;
+      return;
     }
 
     let acc = byModel.get(sample.modelId);
@@ -578,65 +609,68 @@ export function aggregateCompactionWindowSummary24h(
     }
   }
 
-  const passiveByModel: Record<string, PassiveModelMetrics24h> = {};
-  const hourlyByModel: Record<string, readonly HourlyMetricBucket[]> = {};
-  const latestByModel: Record<string, CompactionLatestReceiptRef> = {};
+  function finish(): CompactionWindowSummary24h {
+    const passiveByModel: Record<string, PassiveModelMetrics24h> = {};
+    const hourlyByModel: Record<string, readonly HourlyMetricBucket[]> = {};
+    const latestByModel: Record<string, CompactionLatestReceiptRef> = {};
 
-  for (const [modelId, acc] of byModel.entries()) {
-    const medianTtft = computeMedian(acc.ttfts);
-    const medianTps = computeMedian(acc.tokPerSec);
+    for (const [modelId, acc] of byModel.entries()) {
+      const medianTtft = computeMedian(acc.ttfts);
+      const medianTps = computeMedian(acc.tokPerSec);
 
-    passiveByModel[modelId] = {
-      observedCalls24h: acc.observedCalls,
-      successCount24h: acc.observedCalls,
-      rateLimit429Count24h: 0,
-      p50TtftMs: medianTtft === null ? null : Number(medianTtft.toFixed(1)),
-      p50TokPerSec: medianTps === null ? null : Number(medianTps.toFixed(1)),
-      modelMatchPct:
-        acc.observedCalls > 0
-          ? Number((((acc.observedCalls - acc.silentSwapCount) / acc.observedCalls) * 100).toFixed(1))
-          : null,
-      toolSafetyPct:
-        acc.toolCheckedCount > 0
-          ? Number(((acc.toolSafeCount / acc.toolCheckedCount) * 100).toFixed(1))
-          : null,
-      silentSwapCount24h: acc.silentSwapCount,
-      toolBlockCount24h: acc.toolBlockCount,
-      lastObservedAt: acc.lastObservedAt,
-    };
-
-    const sortedHours = [...acc.hours.keys()].sort();
-    const recentHours =
-      sortedHours.length > MAX_HOURLY_BUCKETS
-        ? sortedHours.slice(sortedHours.length - MAX_HOURLY_BUCKETS)
-        : sortedHours;
-
-    if (recentHours.length > 0) {
-      hourlyByModel[modelId] = recentHours.map((hourUtc) => {
-        const stats = acc.hours.get(hourUtc)!;
-        const hMedianTtft = computeMedian(stats.ttfts);
-        const hMedianTps = computeMedian(stats.tokPerSec);
-        const okRate = stats.calls > 0 ? Number((stats.okCalls / stats.calls).toFixed(4)) : 1;
-        return {
-          hourUtc,
-          calls: stats.calls,
-          okCalls: stats.okCalls,
-          okRate,
-          p50TtftMs: hMedianTtft === null ? null : Number(hMedianTtft.toFixed(1)),
-          p50TokPerSec: hMedianTps === null ? null : Number(hMedianTps.toFixed(1)),
-        };
-      });
-    }
-
-    if (acc.latestReceiptId && acc.latestReceiptAt) {
-      latestByModel[modelId] = {
-        receiptId: acc.latestReceiptId,
-        issuedAt: acc.latestReceiptAt,
+      passiveByModel[modelId] = {
+        observedCalls24h: acc.observedCalls,
+        successCount24h: acc.observedCalls,
+        rateLimit429Count24h: 0,
+        p50TtftMs: medianTtft === null ? null : Number(medianTtft.toFixed(1)),
+        p50TokPerSec: medianTps === null ? null : Number(medianTps.toFixed(1)),
+        modelMatchPct:
+          acc.observedCalls > 0
+            ? Number((((acc.observedCalls - acc.silentSwapCount) / acc.observedCalls) * 100).toFixed(1))
+            : null,
+        toolSafetyPct:
+          acc.toolCheckedCount > 0
+            ? Number(((acc.toolSafeCount / acc.toolCheckedCount) * 100).toFixed(1))
+            : null,
+        silentSwapCount24h: acc.silentSwapCount,
+        toolBlockCount24h: acc.toolBlockCount,
+        lastObservedAt: acc.lastObservedAt,
       };
-    }
-  }
 
-  return { passiveByModel, hourlyByModel, latestByModel };
+      const sortedHours = [...acc.hours.keys()].sort();
+      const recentHours =
+        sortedHours.length > MAX_HOURLY_BUCKETS
+          ? sortedHours.slice(sortedHours.length - MAX_HOURLY_BUCKETS)
+          : sortedHours;
+
+      if (recentHours.length > 0) {
+        hourlyByModel[modelId] = recentHours.map((hourUtc) => {
+          const stats = acc.hours.get(hourUtc)!;
+          const hMedianTtft = computeMedian(stats.ttfts);
+          const hMedianTps = computeMedian(stats.tokPerSec);
+          const okRate = stats.calls > 0 ? Number((stats.okCalls / stats.calls).toFixed(4)) : 1;
+          return {
+            hourUtc,
+            calls: stats.calls,
+            okCalls: stats.okCalls,
+            okRate,
+            p50TtftMs: hMedianTtft === null ? null : Number(hMedianTtft.toFixed(1)),
+            p50TokPerSec: hMedianTps === null ? null : Number(hMedianTps.toFixed(1)),
+          };
+        });
+      }
+
+      if (acc.latestReceiptId && acc.latestReceiptAt) {
+        latestByModel[modelId] = {
+          receiptId: acc.latestReceiptId,
+          issuedAt: acc.latestReceiptAt,
+        };
+      }
+    }
+
+    return { passiveByModel, hourlyByModel, latestByModel };
+  }
+  return { add, finish };
 }
 
 /**
@@ -708,6 +742,7 @@ interface InMemoryReceiptRecord {
 
 export class InMemoryReceiptStore implements ReceiptStore {
   private readonly receipts = new Map<string, InMemoryReceiptRecord>();
+  private readonly challenges = new Map<string, ModelChallengeState>();
   private readonly tiles = new Map<string, Uint8Array>();
   private readonly checkpoints = new Map<string, StoredCheckpoint>();
   private readonly logEntries: StoredLogEntry[] = [];
@@ -771,6 +806,19 @@ export class InMemoryReceiptStore implements ReceiptStore {
       }
     }
     return result;
+  }
+
+  async putModelChallengeState(state: ModelChallengeState): Promise<boolean> {
+    if (!isNewerChallenge(state, this.challenges.get(state.modelId))) return false;
+    this.challenges.set(state.modelId, structuredClone(state));
+    return true;
+  }
+
+  async getModelChallengeStates(sinceIso: string): Promise<readonly ModelChallengeState[]> {
+    const since = Date.parse(sinceIso);
+    return Array.from(this.challenges.values())
+      .filter((state) => Date.parse(state.issuedAt) >= since)
+      .map((state) => structuredClone(state));
   }
 
   async deleteExpiredReceipts(nowIso?: string): Promise<number> {
@@ -915,11 +963,12 @@ export class InMemoryReceiptStore implements ReceiptStore {
     return aggregateCompactionWindowSummary24h(activeSamples(), sinceIso);
   }
 
-  async listIncidents(limit = 50): Promise<IncidentRecord[]> {
+  async listIncidents(limit = 50, sinceIso?: string): Promise<IncidentRecord[]> {
     const nowMs = Date.now();
+    const since = sinceIso ? Date.parse(sinceIso) : -Infinity;
     const active: WiresealReceipt[] = [];
     for (const record of this.receipts.values()) {
-      if (record.expiresAtMs > nowMs) {
+      if (record.expiresAtMs > nowMs && Date.parse(record.receipt.issuedAt) >= since) {
         active.push(record.receipt);
       }
     }
@@ -1004,11 +1053,27 @@ export class InMemoryReceiptStore implements ReceiptStore {
   }
 
   async getLogEntry(merkleIndex: number): Promise<StoredLogEntry | null> {
-    if (!Number.isInteger(merkleIndex) || merkleIndex < 0 || merkleIndex >= this.logEntries.length) {
+    if (
+      !Number.isInteger(merkleIndex) ||
+      merkleIndex < 0 ||
+      merkleIndex >= this.logEntries.length
+    ) {
       return null;
     }
     const found = this.logEntries[merkleIndex];
     return found ? { ...found } : null;
+  }
+
+  async getLogEntriesRange(startIndex: number, limit: number): Promise<readonly StoredLogEntry[]> {
+    if (
+      !Number.isSafeInteger(startIndex) ||
+      startIndex < 0 ||
+      !Number.isSafeInteger(limit) ||
+      limit <= 0
+    ) {
+      return [];
+    }
+    return this.logEntries.slice(startIndex, startIndex + limit).map((entry) => ({ ...entry }));
   }
 
   async getTreeSize(): Promise<number> {

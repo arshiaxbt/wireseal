@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
-  aggregateCompactionWindowSummary24h,
-  aggregateHourlyMetrics24h,
-  aggregatePassiveMetrics24h,
   DEFAULT_RECEIPT_TTL_SECONDS,
   extractIncidentsFromReceipts,
   WiresealReceiptSchema,
-  type CompactionWindowSample,
   type CompactionWindowSummary24h,
   type HourlyMetricBucket,
-  type HourlyMetricSample,
   type IncidentRecord,
   type MerkleReceiptUpdate,
+  type ModelChallengeState,
   type NewLogEntry,
-  type PassiveMetricSample,
   type PassiveModelMetrics,
   type ReceiptStore,
   type StoredCheckpoint,
@@ -24,11 +19,20 @@ import {
 } from '@wireseal/shared';
 import { isCheckpointRetry } from './checkpoint.js';
 
+const CHALLENGE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS model_challenge_states (
+  model_id TEXT PRIMARY KEY,
+  issued_at_ms INTEGER NOT NULL,
+  version INTEGER NOT NULL,
+  state_json TEXT NOT NULL
+)`;
+const CHALLENGE_INDEX_SQL = `CREATE INDEX IF NOT EXISTS idx_model_challenge_states_issued ON model_challenge_states (issued_at_ms DESC)`;
+
 /**
  * Canonical idempotent Cloudflare D1 (SQLite) schema for receipts and C2SP tlog-tiles.
  * Kept byte-identical to `packages/db/src/d1-receipt-schema.sql`.
  */
-export const D1_RECEIPTS_SCHEMA_SQL = `-- Zero-Card Cloudflare D1 (SQLite) Receipt & C2SP tlog-tiles Schema
+export const D1_RECEIPTS_SCHEMA_SQL = `-- SPDX-License-Identifier: AGPL-3.0-only
+-- Zero-Card Cloudflare D1 (SQLite) Receipt & C2SP tlog-tiles Schema
 -- Default V1/V3 driver: RECEIPT_STORE_DRIVER=d1
 
 CREATE TABLE IF NOT EXISTS receipts (
@@ -54,6 +58,10 @@ CREATE INDEX IF NOT EXISTS idx_receipts_expires_at ON receipts (expires_at);
 CREATE INDEX IF NOT EXISTS idx_receipts_issued_at ON receipts (issued_at DESC, expires_at);
 CREATE INDEX IF NOT EXISTS idx_receipts_merkle_null ON receipts (issued_at ASC, created_at ASC) WHERE merkle_index IS NULL;
 CREATE INDEX IF NOT EXISTS idx_receipts_incidents ON receipts (issued_at DESC) WHERE silent_swap_detected = 1 OR tool_call_safety IN ('blocked-undeclared', 'malformed-json');
+
+-- Latest public proof per model. The log index breaks equal-time ties.
+${CHALLENGE_TABLE_SQL};
+${CHALLENGE_INDEX_SQL};
 
 CREATE TABLE IF NOT EXISTS tlog_entries (
   merkle_index INTEGER PRIMARY KEY,
@@ -146,34 +154,18 @@ interface TreeSizeRow {
   readonly tree_size: number;
 }
 
-interface PassiveMetricColumnRow {
-  readonly model_served: string;
-  readonly ttft_ms: number | null;
-  readonly latency_ms: number | null;
-  readonly completion_tokens: number | null;
-  readonly silent_swap_detected: number | boolean | null;
-  readonly tool_call_safety: string | null;
-  readonly issued_at: string;
-}
-
-interface HourlyMetricColumnRow {
+interface CompactionAggregateRow {
   readonly model_id: string;
-  readonly hour_utc: string;
-  readonly ttft_ms: number | null;
-  readonly tok_per_sec: number | null;
-  readonly silent_swap_detected: number | boolean | null;
-}
-
-interface CompactionWindowColumnRow {
-  readonly receipt_id: string;
-  readonly model_id: string;
-  readonly upstream_provider: string;
-  readonly issued_at: string;
-  readonly hour_utc: string;
-  readonly ttft_ms: number | null;
-  readonly tok_per_sec: number | null;
-  readonly silent_swap_detected: number | boolean | null;
-  readonly tool_call_safety: string | null;
+  readonly hour_utc: string | null;
+  readonly calls: number;
+  readonly swaps: number;
+  readonly blocked: number;
+  readonly checked: number;
+  readonly safe: number;
+  readonly median_ttft: number | null;
+  readonly median_tps: number | null;
+  readonly latest_id: string;
+  readonly latest_at: string;
 }
 
 const D1_MAX_IN_PARAMS = 90;
@@ -207,6 +199,16 @@ function toUint8Array(value: unknown): Uint8Array {
   throw new Error('Unexpected BLOB column value returned from D1');
 }
 
+function parseLogEntryRow(row: LogEntryRow): StoredLogEntry {
+  return {
+    merkleIndex: Number(row.merkle_index),
+    receiptId: row.receipt_id,
+    leafHashHex: row.leaf_hash_hex,
+    payloadJson: row.payload_json,
+    createdAt: row.created_at,
+  };
+}
+
 function parseReceiptRow(row: ReceiptRow): WiresealReceipt {
   const parsed = WiresealReceiptSchema.parse(JSON.parse(row.receipt_json) as unknown);
   if (row.merkle_index !== undefined && row.merkle_index !== null) {
@@ -227,6 +229,47 @@ function parseReceiptRow(row: ReceiptRow): WiresealReceipt {
  */
 export class D1ReceiptStore implements ReceiptStore {
   constructor(private readonly db: D1DatabaseLike) {}
+
+  private challengeSchemaReady = false;
+
+  // Existing deployments may predate the challenge table. Avoid caching an
+  // unresolved Promise on the instance so Cloudflare Workers never hits
+  // cross-request promise resolution errors if a store is ever reused.
+  private async ensureChallengeSchema(): Promise<void> {
+    if (this.challengeSchemaReady) return;
+    await this.db.prepare(CHALLENGE_TABLE_SQL).run();
+    await this.db.prepare(CHALLENGE_INDEX_SQL).run();
+    this.challengeSchemaReady = true;
+  }
+
+  async putModelChallengeState(state: ModelChallengeState): Promise<boolean> {
+    await this.ensureChallengeSchema();
+    const written = await this.db
+      .prepare(
+        `INSERT INTO model_challenge_states (model_id, issued_at_ms, version, state_json)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(model_id) DO UPDATE SET
+           issued_at_ms = excluded.issued_at_ms,
+           version = excluded.version,
+           state_json = excluded.state_json
+         WHERE (excluded.issued_at_ms, excluded.version) >
+               (model_challenge_states.issued_at_ms, model_challenge_states.version)
+         RETURNING model_id`,
+      )
+      .bind(state.modelId, Date.parse(state.issuedAt), state.version, JSON.stringify(state))
+      .first();
+    return written !== null;
+  }
+
+  async getModelChallengeStates(sinceIso: string): Promise<readonly ModelChallengeState[]> {
+    await this.ensureChallengeSchema();
+    const result = await this.db
+      .prepare('SELECT state_json FROM model_challenge_states WHERE issued_at_ms >= ?')
+      .bind(Date.parse(sinceIso))
+      .all<{ state_json: string }>();
+    if (!result.success) throw new Error('D1 challenge state read failed');
+    return (result.results ?? []).map((row) => JSON.parse(row.state_json) as ModelChallengeState);
+  }
 
   async putReceipt(
     receipt: WiresealReceipt,
@@ -342,6 +385,7 @@ export class D1ReceiptStore implements ReceiptStore {
         .bind(...chunk, nowIso)
         .all<ReceiptRow>();
 
+      if (!res.success) throw new Error('D1 receipt batch read failed');
       for (const row of res.results ?? []) {
         const parsed = parseReceiptRow(row);
         result.set(parsed.receiptId, parsed);
@@ -388,7 +432,7 @@ export class D1ReceiptStore implements ReceiptStore {
 
     const nowIso = new Date().toISOString();
     const records: StoredReceiptRecord[] = [];
-    const pageSize = Math.max(safeLimit, 50);
+    const pageSize = Math.min(safeLimit, 500);
     let cursor: { issuedAt: string; createdAt: string; receiptId: string } | null = null;
 
     while (records.length < safeLimit) {
@@ -490,155 +534,125 @@ export class D1ReceiptStore implements ReceiptStore {
   async pruneExpiredReceipts(olderThanIso: string): Promise<number> {
     const nowIso = new Date().toISOString();
     const result = await this.db
-      .prepare(`DELETE FROM receipts WHERE (issued_at < ? AND merkle_index IS NOT NULL) OR expires_at <= ?`)
+      .prepare(
+        `DELETE FROM receipts WHERE (issued_at < ? AND merkle_index IS NOT NULL) OR expires_at <= ?`,
+      )
       .bind(olderThanIso, nowIso)
       .run();
     return result.meta?.changes ?? 0;
   }
 
   async getPassiveMetrics24h(sinceIso: string): Promise<Record<string, PassiveModelMetrics>> {
-    const nowIso = new Date().toISOString();
-    const res = await this.db
-      .prepare(
-        `SELECT model_served, ttft_ms, latency_ms, completion_tokens, silent_swap_detected, tool_call_safety, issued_at
-         FROM receipts
-         WHERE issued_at >= ? AND expires_at > ?
-         ORDER BY issued_at DESC`,
-      )
-      .bind(sinceIso, nowIso)
-      .all<PassiveMetricColumnRow>();
-
-    const samples: PassiveMetricSample[] = (res.results ?? []).map((row) => ({
-      modelServed: row.model_served,
-      issuedAt: row.issued_at,
-      ttftMs: row.ttft_ms === null || row.ttft_ms === undefined ? null : Number(row.ttft_ms),
-      latencyMs:
-        row.latency_ms === null || row.latency_ms === undefined ? null : Number(row.latency_ms),
-      completionTokens:
-        row.completion_tokens === null || row.completion_tokens === undefined
-          ? null
-          : Number(row.completion_tokens),
-      silentSwapDetected:
-        row.silent_swap_detected === true || Number(row.silent_swap_detected) === 1,
-      toolCallSafety: row.tool_call_safety ?? undefined,
-    }));
-    return aggregatePassiveMetrics24h(samples, sinceIso);
+    return (await this.getCompactionWindowSummary24h(sinceIso)).passiveByModel;
   }
 
   async getHourlyMetrics24h(
     sinceIso: string,
   ): Promise<Record<string, readonly HourlyMetricBucket[]>> {
-    const nowIso = new Date().toISOString();
-    const parsedSinceMs = Date.parse(sinceIso);
-    const normalizedSinceIso = Number.isFinite(parsedSinceMs)
-      ? new Date(parsedSinceMs).toISOString()
-      : sinceIso;
-
-    const res = await this.db
-      .prepare(
-        `SELECT
-           model_served AS model_id,
-           strftime('%Y-%m-%dT%H:00:00Z', issued_at) AS hour_utc,
-           ttft_ms,
-           CASE
-             WHEN completion_tokens > 0 AND latency_ms > 0 THEN
-               (CAST(completion_tokens AS REAL) /
-                 CASE
-                   WHEN ttft_ms IS NOT NULL AND latency_ms > ttft_ms THEN (latency_ms - ttft_ms)
-                   ELSE latency_ms
-                 END
-               ) * 1000.0
-             ELSE NULL
-           END AS tok_per_sec,
-           silent_swap_detected
-         FROM receipts
-         WHERE issued_at >= ? AND expires_at > ?
-         ORDER BY issued_at ASC`,
-      )
-      .bind(normalizedSinceIso, nowIso)
-      .all<HourlyMetricColumnRow>();
-
-    const samples: HourlyMetricSample[] = (res.results ?? []).map((row) => ({
-      modelId: row.model_id,
-      hourUtc: row.hour_utc,
-      ttftMs: row.ttft_ms === null || row.ttft_ms === undefined ? null : Number(row.ttft_ms),
-      tokPerSec:
-        row.tok_per_sec === null || row.tok_per_sec === undefined
-          ? null
-          : Number(row.tok_per_sec),
-      silentSwapDetected:
-        row.silent_swap_detected === true || Number(row.silent_swap_detected) === 1,
-    }));
-    return aggregateHourlyMetrics24h(samples);
+    return (await this.getCompactionWindowSummary24h(sinceIso)).hourlyByModel;
   }
 
   async getCompactionWindowSummary24h(sinceIso: string): Promise<CompactionWindowSummary24h> {
-    const nowIso = new Date().toISOString();
-    const parsedSinceMs = Date.parse(sinceIso);
-    const normalizedSinceIso = Number.isFinite(parsedSinceMs)
-      ? new Date(parsedSinceMs).toISOString()
-      : sinceIso;
+    const sinceMs = Date.parse(sinceIso);
+    const normalizedSince = Number.isFinite(sinceMs) ? new Date(sinceMs).toISOString() : sinceIso;
 
-    const res = await this.db
+    // Each indexed sample participates in two partitions: its UTC hour and the
+    // whole model (NULL hour). Rank non-null samples first so each metric uses
+    // its own denominator. An even sample count selects both middle ranks.
+    const result = await this.db
       .prepare(
-        `SELECT
-           receipt_id,
-           model_served AS model_id,
-           upstream_provider,
-           issued_at,
-           strftime('%Y-%m-%dT%H:00:00Z', issued_at) AS hour_utc,
-           ttft_ms,
-           CASE
-             WHEN completion_tokens > 0 AND latency_ms > 0 THEN
-               (CAST(completion_tokens AS REAL) /
-                 CASE
-                   WHEN ttft_ms IS NOT NULL AND latency_ms > ttft_ms THEN (latency_ms - ttft_ms)
-                   ELSE latency_ms
-                 END
-               ) * 1000.0
-             ELSE NULL
-           END AS tok_per_sec,
-           silent_swap_detected,
-           tool_call_safety
-         FROM receipts
-         WHERE issued_at >= ?1 AND expires_at > ?2
-         ORDER BY issued_at ASC, created_at ASC`,
+        `WITH samples AS (
+           SELECT model_served AS model_id, receipt_id, issued_at, created_at, rowid AS seq,
+                  strftime('%Y-%m-%dT%H:00:00Z', issued_at) AS hour_utc,
+                  CASE WHEN ttft_ms >= 0 THEN ttft_ms END AS ttft,
+                  CASE WHEN completion_tokens > 0 AND latency_ms > 0 THEN
+                    CAST(completion_tokens AS REAL) /
+                    CASE WHEN latency_ms > ttft_ms THEN latency_ms - ttft_ms ELSE latency_ms END
+                    * 1000.0
+                  END AS tok_per_sec,
+                  silent_swap_detected, tool_call_safety
+           FROM receipts INDEXED BY idx_receipts_issued_at
+           WHERE issued_at >= ? AND expires_at > ?
+         ), buckets AS (
+           SELECT model_id, receipt_id, issued_at, created_at, seq,
+                  CASE WHEN hourly THEN hour_utc END AS hour_utc,
+                  ttft, tok_per_sec, silent_swap_detected, tool_call_safety
+           FROM samples CROSS JOIN (SELECT 0 AS hourly UNION ALL SELECT 1)
+         ), ranked AS (
+           SELECT *,
+                  COUNT(*) OVER (PARTITION BY model_id, hour_utc) AS calls,
+                  COUNT(ttft) OVER bucket AS n_ttft,
+                  COUNT(tok_per_sec) OVER bucket AS n_tps,
+                  ROW_NUMBER() OVER (bucket ORDER BY ttft NULLS LAST) AS ttft_rank,
+                  ROW_NUMBER() OVER (bucket ORDER BY tok_per_sec NULLS LAST) AS tps_rank,
+                  ROW_NUMBER() OVER (bucket ORDER BY issued_at DESC, created_at DESC, seq DESC) AS newest
+           FROM buckets
+           WINDOW bucket AS (PARTITION BY model_id, hour_utc)
+         ), totals AS (
+           SELECT model_id, hour_utc, MAX(calls) AS calls,
+                  SUM(silent_swap_detected = 1) AS swaps,
+                  COUNT(*) FILTER (WHERE tool_call_safety = 'blocked-undeclared') AS blocked,
+                  COUNT(*) FILTER (WHERE tool_call_safety IN ('schema-valid', 'blocked-undeclared', 'malformed-json')) AS checked,
+                  COUNT(*) FILTER (WHERE tool_call_safety = 'schema-valid') AS safe,
+                  AVG(ttft) FILTER (WHERE ttft_rank IN ((n_ttft + 1) / 2, (n_ttft + 2) / 2)) AS median_ttft,
+                  AVG(tok_per_sec) FILTER (WHERE tps_rank IN ((n_tps + 1) / 2, (n_tps + 2) / 2)) AS median_tps,
+                  MAX(receipt_id) FILTER (WHERE newest = 1) AS latest_id,
+                  MAX(issued_at) AS latest_at,
+                  ROW_NUMBER() OVER (PARTITION BY model_id ORDER BY hour_utc DESC) AS recency
+           FROM ranked
+           GROUP BY model_id, hour_utc
+         )
+         SELECT * FROM totals WHERE hour_utc IS NULL OR recency <= 24
+         ORDER BY model_id, hour_utc`,
       )
-      .bind(normalizedSinceIso, nowIso)
-      .all<CompactionWindowColumnRow>();
+      .bind(normalizedSince, new Date().toISOString())
+      .all<CompactionAggregateRow>();
 
-    const rows = res.results ?? [];
-    function* rowSamples(): Generator<CompactionWindowSample> {
-      for (const row of rows) {
-        yield {
-          receiptId: row.receipt_id,
-          modelId: row.model_id,
-          upstreamProvider: row.upstream_provider,
-          issuedAt: row.issued_at,
+    if (!result.success) throw new Error('D1 compaction summary read failed');
+    // Keep the shared aggregator's JS rounding semantics, including midpoint ties.
+    const passiveByModel: Record<string, PassiveModelMetrics> = {};
+    const hourlyByModel: Record<string, HourlyMetricBucket[]> = Object.create(null);
+    const latestByModel: CompactionWindowSummary24h['latestByModel'] = {};
+    for (const row of result.results ?? []) {
+      const okCalls = row.calls - row.swaps;
+      const p50TtftMs = row.median_ttft === null ? null : Number(row.median_ttft.toFixed(1));
+      const p50TokPerSec = row.median_tps === null ? null : Number(row.median_tps.toFixed(1));
+      if (row.hour_utc !== null) {
+        (hourlyByModel[row.model_id] ??= []).push({
           hourUtc: row.hour_utc,
-          ttftMs: row.ttft_ms === null || row.ttft_ms === undefined ? null : Number(row.ttft_ms),
-          tokPerSec:
-            row.tok_per_sec === null || row.tok_per_sec === undefined
-              ? null
-              : Number(row.tok_per_sec),
-          silentSwapDetected:
-            row.silent_swap_detected === true || Number(row.silent_swap_detected) === 1,
-          toolCallSafety: row.tool_call_safety ?? null,
-        };
+          calls: row.calls,
+          okCalls,
+          okRate: Number((okCalls / row.calls).toFixed(4)),
+          p50TtftMs,
+          p50TokPerSec,
+        });
+        continue;
       }
+      passiveByModel[row.model_id] = {
+        observedCalls24h: row.calls,
+        successCount24h: row.calls,
+        rateLimit429Count24h: 0,
+        p50TtftMs,
+        p50TokPerSec,
+        modelMatchPct: Number(((okCalls / row.calls) * 100).toFixed(1)),
+        toolSafetyPct: row.checked ? Number(((row.safe / row.checked) * 100).toFixed(1)) : null,
+        silentSwapCount24h: row.swaps,
+        toolBlockCount24h: row.blocked,
+        lastObservedAt: row.latest_at,
+      };
+      latestByModel[row.model_id] = { receiptId: row.latest_id, issuedAt: row.latest_at };
     }
-
-    return aggregateCompactionWindowSummary24h(rowSamples(), sinceIso);
+    return { passiveByModel, hourlyByModel, latestByModel };
   }
 
-  async listIncidents(limit = 50): Promise<IncidentRecord[]> {
+  async listIncidents(limit = 50, sinceIso?: string): Promise<IncidentRecord[]> {
     const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 50;
     const nowIso = new Date().toISOString();
     const res = await this.db
       .prepare(
         `SELECT receipt_json, merkle_index, merkle_root
          FROM receipts
-         WHERE expires_at > ?
+         WHERE expires_at > ? AND issued_at >= ?
            AND (
              silent_swap_detected = 1
              OR tool_call_safety IN ('blocked-undeclared', 'malformed-json')
@@ -646,7 +660,7 @@ export class D1ReceiptStore implements ReceiptStore {
          ORDER BY issued_at DESC
          LIMIT ?`,
       )
-      .bind(nowIso, safeLimit)
+      .bind(nowIso, sinceIso ?? '', safeLimit)
       .all<ReceiptRow>();
 
     const receipts: WiresealReceipt[] = [];
@@ -804,13 +818,7 @@ export class D1ReceiptStore implements ReceiptStore {
       throw new Error('Failed to append Merkle log entry to D1');
     }
 
-    return {
-      merkleIndex: Number(row.merkle_index),
-      receiptId: row.receipt_id,
-      leafHashHex: row.leaf_hash_hex,
-      payloadJson: row.payload_json,
-      createdAt: row.created_at,
-    };
+    return parseLogEntryRow(row);
   }
 
   async appendLogEntriesBatch(entries: ReadonlyArray<NewLogEntry>): Promise<StoredLogEntry[]> {
@@ -899,13 +907,29 @@ export class D1ReceiptStore implements ReceiptStore {
       .first<LogEntryRow>();
 
     if (!row) return null;
-    return {
-      merkleIndex: Number(row.merkle_index),
-      receiptId: row.receipt_id,
-      leafHashHex: row.leaf_hash_hex,
-      payloadJson: row.payload_json,
-      createdAt: row.created_at,
-    };
+    return parseLogEntryRow(row);
+  }
+
+  async getLogEntriesRange(startIndex: number, limit: number): Promise<readonly StoredLogEntry[]> {
+    if (
+      !Number.isSafeInteger(startIndex) ||
+      startIndex < 0 ||
+      !Number.isSafeInteger(limit) ||
+      limit <= 0
+    ) {
+      return [];
+    }
+    const result = await this.db
+      .prepare(
+        `SELECT merkle_index, receipt_id, leaf_hash_hex, payload_json, created_at
+         FROM tlog_entries
+         WHERE merkle_index >= ?
+         ORDER BY merkle_index ASC
+         LIMIT ?`,
+      )
+      .bind(startIndex, limit)
+      .all<LogEntryRow>();
+    return (result.results ?? []).map(parseLogEntryRow);
   }
 
   async getTreeSize(): Promise<number> {

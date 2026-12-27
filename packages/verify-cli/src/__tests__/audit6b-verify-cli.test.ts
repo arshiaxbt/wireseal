@@ -346,14 +346,19 @@ describe('init model and config editing (#3, #7, #8, #10)', () => {
       files('.codex/config.toml', '[profiles.other]\nmodel = "foreign-private-value"\n'),
       files('.continue/config.yaml', 'models:\n  - name: Other\n    apiKey: foreign-private-value\n'),
       files('.aider.conf.yml', 'other: foreign-private-value\n'),
+      files('.pi/agent/models.json', '{"providers":{"other":{"apiKey":"foreign-private-value"}}}'),
+      files('.qwen/settings.json', '{"modelProviders":{"openai":[{"id":"foreign-private-value","baseUrl":"https://other.test/v1","envKey":"OTHER_KEY"}]}}'),
+      files('.nanobot/config.json', '{"providers":{"other":{"apiKey":"foreign-private-value"}}}'),
+      files('.factory/settings.json', '{"customModels":[{"id":"custom:other","displayName":"Other","apiKey":"foreign-private-value"}]}'),
+      files('.config/raycast/ai/providers.yaml', 'providers:\n  - id: other\n    name: Other\n    api_keys:\n      other: foreign-private-value\n'),
     ]);
     for (const extra of [['--dry-run'], []]) {
       const result = await invoke(['init', '--client', 'all', '--key', key, ...extra], { ...options, fetchFn });
       expect(result.code).toBe(0);
       expect(result.raw).not.toContain(key);
       expect(result.raw).not.toMatch(/OTHER_SECRET|foreign-private-value|profiles\.other/);
-      expect(result.json.files).toHaveLength(9);
-      expect(result.json.instructions).toHaveLength(6);
+      expect(result.json.files).toHaveLength(14);
+      expect(result.json.instructions).toHaveLength(8);
     }
     for (const path of paths) expect(await readFile(path, 'utf8')).toContain('foreign-private-value');
     const short = await runInit({ ...options, client: 'all', apiKey: 'tiny', dryRun: true });

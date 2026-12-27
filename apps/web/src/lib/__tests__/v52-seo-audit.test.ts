@@ -138,6 +138,16 @@ const EXPECTED_GUIDE_PATHS = [
   '/guides/fix-openai-429-insufficient-quota-free',
   '/guides/openrouter-50-requests-per-day-limit',
   '/guides/openrouter-alternatives-free',
+  '/guides/free-openclaw-api',
+  '/guides/free-pi-agent-api',
+  '/guides/free-qwen-code-api',
+  '/guides/free-raycast-ai-api',
+  '/guides/free-factory-droid-api',
+  '/guides/free-lobechat-api',
+  '/guides/free-sillytavern-api',
+  '/guides/free-anythingllm-api',
+  '/guides/free-mastra-api',
+  '/guides/free-openai-claude-agent-sdk-api',
 ] as const;
 
 const EXCLUDED_SITEMAP_PATHS = [

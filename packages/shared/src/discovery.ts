@@ -39,6 +39,16 @@ export const GUIDE_SLUGS = [
   'free-goose-api',
   'free-crush-api',
   'free-cherry-studio-api',
+  'free-openclaw-api',
+  'free-pi-agent-api',
+  'free-qwen-code-api',
+  'free-raycast-ai-api',
+  'free-factory-droid-api',
+  'free-lobechat-api',
+  'free-sillytavern-api',
+  'free-anythingllm-api',
+  'free-mastra-api',
+  'free-openai-claude-agent-sdk-api',
 ] as const;
 
 export const CATALOG = {

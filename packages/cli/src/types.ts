@@ -35,6 +35,13 @@ export type InitClientTarget =
   | 'cherry-studio'
   | 'roo-code'
   | 'openwebui'
+  | 'pi'
+  | 'openclaw'
+  | 'qwen-code'
+  | 'nanobot'
+  | 'factory-droid'
+  | 'raycast'
+  | 'librechat'
   | 'env'
   | 'all';
 
@@ -75,7 +82,15 @@ export interface InitFileAction {
 }
 
 export interface InitInstructionSnippet {
-  readonly client: 'cursor' | 'cline' | 'windsurf' | 'roo-code' | 'openwebui' | 'cherry-studio';
+  readonly client:
+    | 'cursor'
+    | 'cline'
+    | 'windsurf'
+    | 'roo-code'
+    | 'openwebui'
+    | 'cherry-studio'
+    | 'openclaw'
+    | 'librechat';
   readonly title: string;
   readonly steps: readonly string[];
   readonly snippet: string;

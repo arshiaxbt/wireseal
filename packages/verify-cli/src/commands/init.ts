@@ -38,6 +38,13 @@ export const SUPPORTED_INIT_CLIENTS = [
   'cherry-studio',
   'roo-code',
   'openwebui',
+  'pi',
+  'openclaw',
+  'qwen-code',
+  'nanobot',
+  'factory-droid',
+  'raycast',
+  'librechat',
   'env',
   'all',
 ] as const;
@@ -89,7 +96,15 @@ export interface InitFileAction {
 }
 
 export interface InitInstructionSnippet {
-  readonly client: 'cursor' | 'cline' | 'windsurf' | 'roo-code' | 'openwebui' | 'cherry-studio';
+  readonly client:
+    | 'cursor'
+    | 'cline'
+    | 'windsurf'
+    | 'roo-code'
+    | 'openwebui'
+    | 'cherry-studio'
+    | 'openclaw'
+    | 'librechat';
   readonly title: string;
   readonly steps: readonly string[];
   readonly snippet: string;
@@ -184,6 +199,12 @@ export async function detectInstalledClients(
     hasCline,
     hasWindsurf,
     hasRoo,
+    hasPi,
+    hasOpenclaw,
+    hasQwen,
+    hasNanobot,
+    hasFactory,
+    hasRaycast,
   ] = await Promise.all([
     pathExists(path.join(homeDir, '.claude')),
     pathExists(path.join(cwd, 'opencode.json')),
@@ -203,6 +224,12 @@ export async function detectInstalledClients(
     pathExists(path.join(cwd, '.clinerules')),
     pathExists(path.join(homeDir, '.codeium', 'windsurf')),
     pathExists(path.join(cwd, '.roo')),
+    pathExists(path.join(homeDir, '.pi')),
+    pathExists(path.join(homeDir, '.openclaw')),
+    pathExists(path.join(homeDir, '.qwen')),
+    pathExists(path.join(homeDir, '.nanobot')),
+    pathExists(path.join(homeDir, '.factory')),
+    pathExists(path.join(homeDir, '.config', 'raycast')),
   ]);
 
   if (hasClaude) detected.push('claude-code');
@@ -218,6 +245,12 @@ export async function detectInstalledClients(
   if (hasCline) detected.push('cline');
   if (hasWindsurf) detected.push('windsurf');
   if (hasRoo) detected.push('roo-code');
+  if (hasPi) detected.push('pi');
+  if (hasOpenclaw) detected.push('openclaw');
+  if (hasQwen) detected.push('qwen-code');
+  if (hasNanobot) detected.push('nanobot');
+  if (hasFactory) detected.push('factory-droid');
+  if (hasRaycast) detected.push('raycast');
   detected.push('env');
 
   return detected;
@@ -846,6 +879,524 @@ function buildOpenWebUiInstruction(
   };
 }
 
+function buildPiModelsConfig(
+  existing: Record<string, unknown>,
+  apiBase: string,
+  model: string,
+  zdrOnly: boolean,
+  neverStop: boolean,
+): Record<string, unknown> {
+  const existingProviders =
+    existing['providers'] &&
+    typeof existing['providers'] === 'object' &&
+    !Array.isArray(existing['providers'])
+      ? (existing['providers'] as Record<string, unknown>)
+      : {};
+  const effectiveModel = applyZdrSuffix(model, zdrOnly);
+  const headers: Record<string, string> = {};
+  if (zdrOnly) headers[HEADER_WIRESEAL_ZDR_ONLY] = 'true';
+  if (neverStop) headers[HEADER_WIRESEAL_NEVER_STOP] = 'true';
+  const headerField = Object.keys(headers).length > 0 ? { headers } : {};
+
+  const zeroCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const makeModel = (
+    id: string,
+    api: 'openai-completions' | 'openai-responses' | 'anthropic-messages',
+  ) => ({
+    id,
+    name: `Wireseal (${id})`,
+    api,
+    reasoning: !id.startsWith('wireseal/fast'),
+    input: ['text'],
+    cost: zeroCost,
+    contextWindow: 128000,
+    maxTokens: 8192,
+  });
+
+  const completionsIds = Array.from(
+    new Set(
+      [effectiveModel, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/fast'].map((id) =>
+        applyZdrSuffix(id, zdrOnly),
+      ),
+    ),
+  );
+  const responsesIds = Array.from(
+    new Set(
+      [effectiveModel, 'wireseal/reasoning'].map((id) => applyZdrSuffix(id, zdrOnly)),
+    ),
+  );
+  const anthropicIds = Array.from(
+    new Set(
+      [effectiveModel, 'wireseal/auto-code'].map((id) => applyZdrSuffix(id, zdrOnly)),
+    ),
+  );
+
+  return {
+    ...existing,
+    providers: {
+      ...existingProviders,
+      wireseal: {
+        baseUrl: `${apiBase}/v1`,
+        api: 'openai-completions',
+        apiKey: 'WIRESEAL_API_KEY',
+        ...headerField,
+        models: completionsIds.map((id) => makeModel(id, 'openai-completions')),
+      },
+      'wireseal-responses': {
+        baseUrl: `${apiBase}/v1`,
+        api: 'openai-responses',
+        apiKey: 'WIRESEAL_API_KEY',
+        ...headerField,
+        models: responsesIds.map((id) => makeModel(id, 'openai-responses')),
+      },
+      'wireseal-anthropic': {
+        baseUrl: apiBase,
+        api: 'anthropic-messages',
+        apiKey: 'WIRESEAL_API_KEY',
+        ...headerField,
+        models: anthropicIds.map((id) => makeModel(id, 'anthropic-messages')),
+      },
+    },
+  };
+}
+
+function buildQwenCodeConfig(
+  existing: Record<string, unknown>,
+  apiBase: string,
+  model: string,
+  zdrOnly: boolean,
+): Record<string, unknown> {
+  const existingModelProviders =
+    existing['modelProviders'] &&
+    typeof existing['modelProviders'] === 'object' &&
+    !Array.isArray(existing['modelProviders'])
+      ? (existing['modelProviders'] as Record<string, unknown>)
+      : {};
+  const existingOpenAi = Array.isArray(existingModelProviders['openai'])
+    ? existingModelProviders['openai']
+    : [];
+  const baseUrl = `${apiBase}/v1`;
+  const foreignOpenAi = existingOpenAi.filter((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return true;
+    const rec = entry as Record<string, unknown>;
+    if (rec['envKey'] === 'WIRESEAL_API_KEY') return false;
+    if (typeof rec['baseUrl'] === 'string' && (rec['baseUrl'] === baseUrl || rec['baseUrl'].includes('wireseal.dev'))) {
+      return false;
+    }
+    if (typeof rec['id'] === 'string' && rec['id'].startsWith('wireseal/')) return false;
+    return true;
+  });
+
+  const effectiveModel = applyZdrSuffix(model, zdrOnly);
+  const modelIds = Array.from(
+    new Set(
+      [effectiveModel, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/fast'].map((id) =>
+        applyZdrSuffix(id, zdrOnly),
+      ),
+    ),
+  );
+  const wiresealEntries = modelIds.map((id) => ({
+    id,
+    name: `Wireseal (${id})`,
+    envKey: 'WIRESEAL_API_KEY',
+    baseUrl,
+  }));
+
+  const existingSecurity =
+    existing['security'] &&
+    typeof existing['security'] === 'object' &&
+    !Array.isArray(existing['security'])
+      ? (existing['security'] as Record<string, unknown>)
+      : {};
+  const existingAuth =
+    existingSecurity['auth'] &&
+    typeof existingSecurity['auth'] === 'object' &&
+    !Array.isArray(existingSecurity['auth'])
+      ? (existingSecurity['auth'] as Record<string, unknown>)
+      : {};
+  const existingModel =
+    existing['model'] && typeof existing['model'] === 'object' && !Array.isArray(existing['model'])
+      ? (existing['model'] as Record<string, unknown>)
+      : {};
+
+  return {
+    ...existing,
+    modelProviders: {
+      ...existingModelProviders,
+      openai: [...foreignOpenAi, ...wiresealEntries],
+    },
+    security: {
+      ...existingSecurity,
+      auth: {
+        ...existingAuth,
+        selectedType:
+          typeof existingAuth['selectedType'] === 'string'
+            ? existingAuth['selectedType']
+            : 'openai',
+      },
+    },
+    model:
+      typeof existingModel['name'] === 'string'
+        ? existingModel
+        : { ...existingModel, name: effectiveModel },
+  };
+}
+
+function buildNanobotConfig(
+  existing: Record<string, unknown>,
+  apiBase: string,
+  apiKey: string,
+  model: string,
+  zdrOnly: boolean,
+  neverStop: boolean,
+): Record<string, unknown> {
+  const existingProviders =
+    existing['providers'] &&
+    typeof existing['providers'] === 'object' &&
+    !Array.isArray(existing['providers'])
+      ? (existing['providers'] as Record<string, unknown>)
+      : {};
+  const existingCustom =
+    existingProviders['custom'] &&
+    typeof existingProviders['custom'] === 'object' &&
+    !Array.isArray(existingProviders['custom'])
+      ? { ...(existingProviders['custom'] as Record<string, unknown>) }
+      : {};
+  const existingExtraHeaders =
+    existingCustom['extraHeaders'] &&
+    typeof existingCustom['extraHeaders'] === 'object' &&
+    !Array.isArray(existingCustom['extraHeaders'])
+      ? { ...(existingCustom['extraHeaders'] as Record<string, unknown>) }
+      : {};
+
+  if (zdrOnly) {
+    existingExtraHeaders[HEADER_WIRESEAL_ZDR_ONLY] = 'true';
+  } else {
+    delete existingExtraHeaders[HEADER_WIRESEAL_ZDR_ONLY];
+  }
+  if (neverStop) {
+    existingExtraHeaders[HEADER_WIRESEAL_NEVER_STOP] = 'true';
+  } else {
+    delete existingExtraHeaders[HEADER_WIRESEAL_NEVER_STOP];
+  }
+
+  delete existingCustom['extraHeaders'];
+  const customProvider: Record<string, unknown> = {
+    ...existingCustom,
+    apiKey,
+    apiBase: `${apiBase}/v1`,
+    ...(Object.keys(existingExtraHeaders).length > 0 ? { extraHeaders: existingExtraHeaders } : {}),
+  };
+
+  const existingAgents =
+    existing['agents'] &&
+    typeof existing['agents'] === 'object' &&
+    !Array.isArray(existing['agents'])
+      ? (existing['agents'] as Record<string, unknown>)
+      : {};
+  const existingDefaults =
+    existingAgents['defaults'] &&
+    typeof existingAgents['defaults'] === 'object' &&
+    !Array.isArray(existingAgents['defaults'])
+      ? (existingAgents['defaults'] as Record<string, unknown>)
+      : {};
+  const effectiveModel = applyZdrSuffix(model, zdrOnly);
+
+  return {
+    ...existing,
+    providers: {
+      ...existingProviders,
+      custom: customProvider,
+    },
+    agents: {
+      ...existingAgents,
+      defaults: {
+        ...existingDefaults,
+        provider:
+          typeof existingDefaults['provider'] === 'string'
+            ? existingDefaults['provider']
+            : 'custom',
+        model:
+          typeof existingDefaults['model'] === 'string'
+            ? existingDefaults['model']
+            : effectiveModel,
+      },
+    },
+  };
+}
+
+function buildFactoryDroidConfig(
+  existing: Record<string, unknown>,
+  apiBase: string,
+  apiKey: string,
+  model: string,
+  zdrOnly: boolean,
+  neverStop: boolean,
+): Record<string, unknown> {
+  const effectiveModel = applyZdrSuffix(model, zdrOnly);
+  const existingCustomModels = Array.isArray(existing['customModels'])
+    ? existing['customModels']
+    : [];
+  const foreignModels = existingCustomModels.filter((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return true;
+    const rec = entry as Record<string, unknown>;
+    if (rec['id'] === 'custom:wireseal') return false;
+    if (typeof rec['displayName'] === 'string' && /^Wireseal\b/i.test(rec['displayName'])) {
+      return false;
+    }
+    return true;
+  });
+
+  const extraHeaders: Record<string, string> = {};
+  if (zdrOnly) extraHeaders[HEADER_WIRESEAL_ZDR_ONLY] = 'true';
+  if (neverStop) extraHeaders[HEADER_WIRESEAL_NEVER_STOP] = 'true';
+
+  const wiresealModel: Record<string, unknown> = {
+    model: effectiveModel,
+    id: 'custom:wireseal',
+    displayName: `Wireseal (${effectiveModel})`,
+    baseUrl: `${apiBase}/v1`,
+    apiKey,
+    provider: 'generic-chat-completion-api',
+    maxOutputTokens: 8192,
+    noImageSupport: false,
+    ...(Object.keys(extraHeaders).length > 0 ? { extraHeaders } : {}),
+  };
+
+  return {
+    ...existing,
+    customModels: [...foreignModels, wiresealModel],
+  };
+}
+
+function raycastYamlScalar(value: string): string {
+  return /^[a-zA-Z0-9_][a-zA-Z0-9_./,:()+… -]*$/.test(value) && !value.includes(': ')
+    ? value
+    : JSON.stringify(value);
+}
+
+function buildRaycastProvidersYaml(
+  existingRaw: string | null,
+  apiBase: string,
+  apiKey: string,
+  model: string,
+  zdrOnly: boolean,
+): string {
+  const newline = existingRaw?.includes('\r\n') ? '\r\n' : '\n';
+  const effectiveModel = applyZdrSuffix(model, zdrOnly);
+  const modelIds = Array.from(
+    new Set(
+      [effectiveModel, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/fast'].map((id) =>
+        applyZdrSuffix(id, zdrOnly),
+      ),
+    ),
+  );
+
+  const renderWiresealItem = (indentWidth: number): string[] => {
+    const p = ' '.repeat(indentWidth);
+    const c = ' '.repeat(indentWidth + 2);
+    const itemLines = [
+      `${p}- id: wireseal`,
+      `${c}name: Wireseal`,
+      `${c}base_url: ${raycastYamlScalar(`${apiBase}/v1`)}`,
+      `${c}api_keys:`,
+      `${c}  wireseal: ${raycastYamlScalar(apiKey)}`,
+      `${c}models:`,
+    ];
+    for (const id of modelIds) {
+      itemLines.push(
+        `${c}  - id: ${raycastYamlScalar(id)}`,
+        `${c}    name: ${raycastYamlScalar(`Wireseal (${id})`)}`,
+        `${c}    provider: wireseal`,
+        `${c}    context: 128000`,
+        `${c}    abilities:`,
+        `${c}      tools:`,
+        `${c}        supported: true`,
+      );
+    }
+    return itemLines;
+  };
+
+  if (!existingRaw?.trim()) {
+    return `${['providers:', ...renderWiresealItem(2)].join(newline)}${newline}`;
+  }
+
+  const lines = existingRaw.split(/\r?\n/);
+  if (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+
+  const headerIdx = lines.findIndex((line) => /^providers\s*:/.test(line));
+  if (headerIdx < 0) {
+    if (lines.length > 0 && lines[lines.length - 1] !== '') lines.push('');
+    lines.push('providers:', ...renderWiresealItem(2));
+    return `${lines.join(newline)}${newline}`;
+  }
+
+  const headerRest = lines[headerIdx]!.replace(/^providers\s*:/, '').trim();
+  if (headerRest === '[]') {
+    lines[headerIdx] = 'providers:';
+    lines.splice(headerIdx + 1, 0, ...renderWiresealItem(2));
+    return `${lines.join(newline)}${newline}`;
+  }
+
+  let sectionEnd = headerIdx + 1;
+  let listIndent: number | undefined;
+  const itemStarts: number[] = [];
+
+  for (; sectionEnd < lines.length; sectionEnd++) {
+    const line = lines[sectionEnd]!;
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const width = line.length - line.trimStart().length;
+    if (width === 0 && !trimmed.startsWith('-')) break;
+    if (/^\s*-(?:\s|$)/.test(line)) {
+      if (listIndent === undefined) listIndent = width;
+      if (width === listIndent) itemStarts.push(sectionEnd);
+    }
+  }
+
+  const targetIndent = listIndent ?? 2;
+  const newItem = renderWiresealItem(targetIndent);
+  let replaced = false;
+
+  for (let idx = itemStarts.length - 1; idx >= 0; idx--) {
+    const start = itemStarts[idx]!;
+    let stop = itemStarts[idx + 1] ?? sectionEnd;
+    while (stop > start + 1 && !lines[stop - 1]!.trim()) stop--;
+    const isWireseal = lines.slice(start, stop).some((line, offset) => {
+      const normalized = offset === 0 ? line.replace(/^(\s*)-\s*/, '$1  ') : line;
+      const width = normalized.length - normalized.trimStart().length;
+      return (
+        width === targetIndent + 2 &&
+        /^\s*id\s*:\s*["']?wireseal["']?\s*(?:#.*)?$/i.test(normalized)
+      );
+    });
+    if (isWireseal) {
+      lines.splice(start, stop - start, ...newItem);
+      replaced = true;
+    }
+  }
+
+  if (!replaced) {
+    let insertAt = sectionEnd;
+    while (insertAt > headerIdx + 1 && !lines[insertAt - 1]!.trim()) insertAt--;
+    lines.splice(insertAt, 0, ...newItem);
+  }
+
+  return `${lines.join(newline)}${newline}`;
+}
+
+function buildOpenClawInstruction(
+  apiBase: string,
+  apiKey: string,
+  zdrOnly: boolean,
+  neverStop: boolean,
+  model: string,
+): InitInstructionSnippet {
+  const displayKey = apiKey === PLACEHOLDER_API_KEY ? PLACEHOLDER_API_KEY : maskKey(apiKey);
+  const baseEffective = applyZdrSuffix(model, zdrOnly);
+  const recommendedModel = baseEffective.includes(':redact')
+    ? baseEffective
+    : `${baseEffective}:redact`;
+  const providerConfig = {
+    baseUrl: `${apiBase}/v1`,
+    apiKey: '${WIRESEAL_API_KEY}',
+    api: 'openai-completions',
+    models: [
+      {
+        id: recommendedModel,
+        name: 'Wireseal Never-Stop (ZDR + Redact)',
+        contextWindow: 128000,
+        maxTokens: 8192,
+      },
+      {
+        id: applyZdrSuffix('wireseal/auto-code', zdrOnly),
+        name: 'Wireseal Auto-Code',
+        contextWindow: 128000,
+        maxTokens: 8192,
+      },
+    ],
+  };
+
+  const snippet = [
+    `export WIRESEAL_API_KEY="${displayKey}"`,
+    `openclaw config set models.providers.wireseal --strict-json '${JSON.stringify(providerConfig, null, 2)}'`,
+    `openclaw config set agents.defaults.model.primary "wireseal/${recommendedModel}"`,
+  ].join('\n');
+
+  const steps = [
+    `Export WIRESEAL_API_KEY (${displayKey}) in your shell or OpenClaw service environment.`,
+    `Register Wireseal as a custom provider with baseUrl ${apiBase}/v1 via openclaw config set.`,
+    `Set agents.defaults.model.primary to wireseal/${recommendedModel}.`,
+    ...(neverStop
+      ? ['Never-Stop Mode active: automatic cross-provider 402/429 failover across connected zero-card pools.']
+      : []),
+    ...(zdrOnly
+      ? ['ZDR + :redact active: fail-closed Zero Data Retention (HTTP 422) with reversible RAM-only secret scrubbing.']
+      : []),
+  ];
+
+  return {
+    client: 'openclaw',
+    title: 'OpenClaw Configuration',
+    steps,
+    snippet,
+  };
+}
+
+function buildLibreChatInstruction(
+  apiBase: string,
+  apiKey: string,
+  zdrOnly: boolean,
+  neverStop: boolean,
+  model: string,
+): InitInstructionSnippet {
+  const displayKey = apiKey === PLACEHOLDER_API_KEY ? PLACEHOLDER_API_KEY : maskKey(apiKey);
+  const effectiveModel = applyZdrSuffix(model, zdrOnly);
+  const fastModel = applyZdrSuffix('wireseal/fast', zdrOnly);
+  const headerLines = [
+    '        X-Wireseal-Redact: "true"',
+    ...(zdrOnly ? [`        ${HEADER_WIRESEAL_ZDR_ONLY}: "true"`] : []),
+    ...(neverStop ? [`        ${HEADER_WIRESEAL_NEVER_STOP}: "true"`] : []),
+  ];
+  const snippet = [
+    `# Add to LibreChat .env:`,
+    `# WIRESEAL_API_KEY=${displayKey}`,
+    ``,
+    `# Paste into librechat.yaml:`,
+    `version: 1.2.1`,
+    `cache: true`,
+    `endpoints:`,
+    `  custom:`,
+    `    - name: "Wireseal"`,
+    `      apiKey: "\${WIRESEAL_API_KEY}"`,
+    `      baseURL: "${apiBase}/v1"`,
+    `      models:`,
+    `        default:`,
+    `          - "${effectiveModel}"`,
+    `          - "${applyZdrSuffix('wireseal/auto-code', zdrOnly)}"`,
+    `          - "${fastModel}"`,
+    `        fetch: true`,
+    `      headers:`,
+    ...headerLines,
+    `      titleConvo: true`,
+    `      titleModel: "${fastModel}"`,
+    `      summarize: false`,
+  ].join('\n');
+
+  return {
+    client: 'librechat',
+    title: 'LibreChat Configuration (librechat.yaml)',
+    steps: [
+      `Add WIRESEAL_API_KEY=${displayKey} to LibreChat’s .env file.`,
+      'Paste the endpoints.custom block below into librechat.yaml (fetch: true auto-loads connected models).',
+      'Restart LibreChat and choose Wireseal from the endpoint dropdown.',
+    ],
+    snippet,
+  };
+}
+
 async function runLiveSmokeTest(options: {
   readonly apiBase: string;
   readonly webBase: string;
@@ -1022,12 +1573,19 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
       'aider',
       'goose',
       'crush',
+      'pi',
+      'qwen-code',
+      'nanobot',
+      'factory-droid',
+      'raycast',
       'cursor',
       'cline',
       'windsurf',
       'roo-code',
       'openwebui',
       'cherry-studio',
+      'openclaw',
+      'librechat',
       'env',
     ];
   } else if (options.client) {
@@ -1158,6 +1716,25 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
     } else if (client === 'crush') {
       await configure(client, path.join(cwd, 'crush.json'), 0o644, (raw) =>
         json(buildCrushConfig(jsonObject(raw), apiBaseUrl, effectiveModel, zdrOnly, neverStop)));
+    } else if (client === 'pi') {
+      await configure(client, path.join(homeDir, '.pi', 'agent', 'models.json'), 0o644, (raw) =>
+        json(buildPiModelsConfig(jsonObject(raw), apiBaseUrl, effectiveModel, zdrOnly, neverStop)));
+    } else if (client === 'qwen-code') {
+      await configure(client, path.join(homeDir, '.qwen', 'settings.json'), 0o644, (raw) =>
+        json(buildQwenCodeConfig(jsonObject(raw), apiBaseUrl, effectiveModel, zdrOnly)));
+    } else if (client === 'nanobot') {
+      await configure(client, path.join(homeDir, '.nanobot', 'config.json'), 0o600, (raw, key) =>
+        json(buildNanobotConfig(jsonObject(raw), apiBaseUrl, key, effectiveModel, zdrOnly, neverStop)));
+    } else if (client === 'factory-droid') {
+      await configure(client, path.join(homeDir, '.factory', 'settings.json'), 0o600, (raw, key) =>
+        json(buildFactoryDroidConfig(jsonObject(raw), apiBaseUrl, key, effectiveModel, zdrOnly, neverStop)));
+    } else if (client === 'raycast') {
+      await configure(
+        client,
+        path.join(homeDir, '.config', 'raycast', 'ai', 'providers.yaml'),
+        0o600,
+        (raw, key) => buildRaycastProvidersYaml(raw, apiBaseUrl, key, effectiveModel, zdrOnly),
+      );
     } else if (client === 'cursor') {
       instructions.push(
         buildCursorInstruction(apiBaseUrl, effectiveKey, zdrOnly, neverStop, effectiveModel),
@@ -1181,6 +1758,14 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
     } else if (client === 'cherry-studio') {
       instructions.push(
         buildCherryStudioInstruction(apiBaseUrl, effectiveKey, effectiveModel, zdrOnly),
+      );
+    } else if (client === 'openclaw') {
+      instructions.push(
+        buildOpenClawInstruction(apiBaseUrl, effectiveKey, zdrOnly, neverStop, effectiveModel),
+      );
+    } else if (client === 'librechat') {
+      instructions.push(
+        buildLibreChatInstruction(apiBaseUrl, effectiveKey, zdrOnly, neverStop, effectiveModel),
       );
     }
   }

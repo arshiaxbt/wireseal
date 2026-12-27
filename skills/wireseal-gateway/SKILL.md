@@ -12,7 +12,7 @@ Use this skill when configuring an IDE, coding agent, SDK, or script to route th
 
 ## Choose a route
 
-105 models (57 LLMs and 48 media and decision models) across 45 providers, with 22 guides. [Browse the guides](https://wireseal.dev/guides) or read [auth.md](https://wireseal.dev/auth.md).
+105 models (57 LLMs and 48 media and decision models) across 45 providers, with 32 guides. [Browse the guides](https://wireseal.dev/guides) or read [auth.md](https://wireseal.dev/auth.md).
 Sign in with GitHub, Google, or X OAuth. Email magic links are also available. The limits are 10 active keys per account, up to 5 new keys per hour. BYOK options include llm-kiwi and z-ai (regional opt-in for z-ai). Create a key at https://wireseal.dev/keys and store it in `WIRESEAL_API_KEY`. Keep secrets out of prompts and source control.
 
 Check routes[].live_available for each provider on GET /v1/models. Model availability alone does not establish access to a route. Add `include_media=true` for media and decisions. Authenticated requests default to usable models. Pass `include_unconnected=true` to see other live routes and `include_offline=true` to diagnose outages.

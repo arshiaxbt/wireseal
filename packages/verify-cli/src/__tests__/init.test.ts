@@ -19,7 +19,12 @@ import {
   type WiresealReceipt,
 } from '@wireseal/shared';
 import { CLI_VERSION, runCli } from '../cli.js';
-import { deriveWebBaseUrl, formatInitResult, runInit } from '../commands/init.js';
+import {
+  deriveWebBaseUrl,
+  detectInstalledClients,
+  formatInitResult,
+  runInit,
+} from '../commands/init.js';
 import type { FetchLike } from '../lib/http.js';
 
 const tempDirs: string[] = [];
@@ -119,6 +124,11 @@ describe('wireseal init', () => {
       'aider',
       'goose',
       'crush',
+      'pi',
+      'qwen-code',
+      'nanobot',
+      'factory-droid',
+      'raycast',
       'env',
     ]);
     expect(parsed.instructions.map((i) => i.client)).toEqual([
@@ -128,7 +138,90 @@ describe('wireseal init', () => {
       'roo-code',
       'openwebui',
       'cherry-studio',
+      'openclaw',
+      'librechat',
     ]);
+
+    const piPreview = JSON.parse(
+      parsed.files.find((f) => f.client === 'pi')!.content,
+    ) as {
+      providers: Record<
+        string,
+        { baseUrl: string; api: string; apiKey: string; models: Array<{ id: string; api: string }> }
+      >;
+    };
+    expect(piPreview.providers['wireseal']?.api).toBe('openai-completions');
+    expect(piPreview.providers['wireseal']?.baseUrl).toBe('https://api.wireseal.dev/v1');
+    expect(piPreview.providers['wireseal']?.apiKey).toBe('WIRESEAL_API_KEY');
+    expect(piPreview.providers['wireseal-responses']?.api).toBe('openai-responses');
+    expect(piPreview.providers['wireseal-responses']?.baseUrl).toBe('https://api.wireseal.dev/v1');
+    expect(piPreview.providers['wireseal-responses']?.apiKey).toBe('WIRESEAL_API_KEY');
+    expect(piPreview.providers['wireseal-anthropic']?.api).toBe('anthropic-messages');
+    expect(piPreview.providers['wireseal-anthropic']?.baseUrl).toBe('https://api.wireseal.dev');
+    expect(piPreview.providers['wireseal-anthropic']?.apiKey).toBe('WIRESEAL_API_KEY');
+
+    const qwenPreview = JSON.parse(
+      parsed.files.find((f) => f.client === 'qwen-code')!.content,
+    ) as {
+      modelProviders: { openai: Array<{ id: string; envKey: string; baseUrl: string }> };
+      security: { auth: { selectedType: string } };
+      model: { name: string };
+    };
+    expect(qwenPreview.modelProviders.openai[0]?.baseUrl).toBe('https://api.wireseal.dev/v1');
+    expect(qwenPreview.modelProviders.openai[0]?.envKey).toBe('WIRESEAL_API_KEY');
+    expect(qwenPreview.modelProviders.openai.map((m) => m.id)).toContain('wireseal/never-stop:zdr');
+    expect(qwenPreview.security.auth.selectedType).toBe('openai');
+    expect(qwenPreview.model.name).toBe('wireseal/never-stop:zdr');
+
+    const nanobotPreview = JSON.parse(
+      parsed.files.find((f) => f.client === 'nanobot')!.content,
+    ) as {
+      providers: { custom: { apiBase: string; apiKey: string; extraHeaders?: Record<string, string> } };
+      agents: { defaults: { provider: string; model: string } };
+    };
+    expect(nanobotPreview.providers.custom.apiBase).toBe('https://api.wireseal.dev/v1');
+    expect(nanobotPreview.providers.custom.apiKey).toBe('wsl_live_dry…3456');
+    expect(nanobotPreview.providers.custom.extraHeaders?.[HEADER_WIRESEAL_ZDR_ONLY]).toBe('true');
+    expect(nanobotPreview.agents.defaults.provider).toBe('custom');
+    expect(nanobotPreview.agents.defaults.model).toBe('wireseal/never-stop:zdr');
+
+    const droidPreview = JSON.parse(
+      parsed.files.find((f) => f.client === 'factory-droid')!.content,
+    ) as {
+      customModels: Array<{
+        id: string;
+        model: string;
+        baseUrl: string;
+        apiKey: string;
+        provider: string;
+      }>;
+    };
+    expect(droidPreview.customModels).toHaveLength(1);
+    expect(droidPreview.customModels[0]?.id).toBe('custom:wireseal');
+    expect(droidPreview.customModels[0]?.baseUrl).toBe('https://api.wireseal.dev/v1');
+    expect(droidPreview.customModels[0]?.apiKey).toBe('wsl_live_dry…3456');
+    expect(droidPreview.customModels[0]?.provider).toBe('generic-chat-completion-api');
+    expect(droidPreview.customModels[0]?.model).toBe('wireseal/never-stop:zdr');
+
+    const raycastPreview = parsed.files.find((f) => f.client === 'raycast')!.content;
+    expect(raycastPreview).toContain('providers:');
+    expect(raycastPreview).toContain('- id: wireseal');
+    expect(raycastPreview).toContain('base_url: https://api.wireseal.dev/v1');
+    expect(raycastPreview).toContain('wireseal: wsl_live_dry…3456');
+    expect(raycastPreview).toContain('id: wireseal/never-stop:zdr');
+
+    const openclawSnippet = parsed.instructions.find((i) => i.client === 'openclaw')!.snippet;
+    expect(openclawSnippet).toContain('openclaw config set');
+    expect(openclawSnippet).toContain('https://api.wireseal.dev/v1');
+    expect(openclawSnippet).toContain('wireseal/never-stop:zdr:redact');
+    expect(openclawSnippet).not.toContain('wsl_live_dryrun_key_123456');
+
+    const librechatSnippet = parsed.instructions.find((i) => i.client === 'librechat')!.snippet;
+    expect(librechatSnippet).toContain('endpoints:');
+    expect(librechatSnippet).toContain('custom:');
+    expect(librechatSnippet).toContain('baseURL: "https://api.wireseal.dev/v1"');
+    expect(librechatSnippet).toContain('fetch: true');
+    expect(librechatSnippet).not.toContain('wsl_live_dryrun_key_123456');
 
     const goosePreview = JSON.parse(
       parsed.files.find((f) => f.client === 'goose')!.content,
@@ -653,5 +746,130 @@ describe('wireseal init', () => {
 
     const failedFormatted = formatInitResult({ ...okResult, ok: false }, true);
     expect(failedFormatted).not.toContain('Star Wireseal');
+  });
+
+  it('auto-detects pi, openclaw, qwen-code, nanobot, factory-droid, and raycast and merges existing configs safely', async () => {
+    const { cwd, homeDir } = await makeTempSandbox({ withGit: true });
+
+    await Promise.all([
+      fs.mkdir(path.join(homeDir, '.pi', 'agent'), { recursive: true }),
+      fs.mkdir(path.join(homeDir, '.openclaw'), { recursive: true }),
+      fs.mkdir(path.join(homeDir, '.qwen'), { recursive: true }),
+      fs.mkdir(path.join(homeDir, '.nanobot'), { recursive: true }),
+      fs.mkdir(path.join(homeDir, '.factory'), { recursive: true }),
+      fs.mkdir(path.join(homeDir, '.config', 'raycast', 'ai'), { recursive: true }),
+    ]);
+
+    const detected = await detectInstalledClients(cwd, homeDir);
+    expect(detected).toEqual(
+      expect.arrayContaining([
+        'pi',
+        'openclaw',
+        'qwen-code',
+        'nanobot',
+        'factory-droid',
+        'raycast',
+        'env',
+      ]),
+    );
+
+    // Pre-populate existing foreign configs to ensure non-destructive merging
+    const piPath = path.join(homeDir, '.pi', 'agent', 'models.json');
+    const qwenPath = path.join(homeDir, '.qwen', 'settings.json');
+    const nanobotPath = path.join(homeDir, '.nanobot', 'config.json');
+    const factoryPath = path.join(homeDir, '.factory', 'settings.json');
+    const raycastPath = path.join(homeDir, '.config', 'raycast', 'ai', 'providers.yaml');
+
+    await Promise.all([
+      fs.writeFile(piPath, JSON.stringify({ providers: { local: { baseUrl: 'http://127.0.0.1:11434/v1' } } }), 'utf8'),
+      fs.writeFile(
+        qwenPath,
+        JSON.stringify({
+          modelProviders: {
+            openai: [{ id: 'my-local-qwen', baseUrl: 'http://127.0.0.1:11434/v1', envKey: 'LOCAL_KEY' }],
+          },
+        }),
+        'utf8',
+      ),
+      fs.writeFile(nanobotPath, JSON.stringify({ providers: { ollama: { apiBase: 'http://127.0.0.1:11434/v1' } } }), 'utf8'),
+      fs.writeFile(
+        factoryPath,
+        JSON.stringify({ customModels: [{ id: 'custom:local', model: 'llama3', displayName: 'Local' }] }),
+        'utf8',
+      ),
+      fs.writeFile(
+        raycastPath,
+        'providers:\n  - id: ollama\n    name: Ollama\n    base_url: http://127.0.0.1:11434/v1\n    models:\n      - id: llama3\n        name: Llama 3\n',
+        'utf8',
+      ),
+    ]);
+
+    const secretKey = 'wsl_live_2026_agents_merge_key_77777';
+    const mockFetch: FetchLike = async () => Response.json({ ok: true });
+
+    const first = await runInit({
+      apiKey: secretKey,
+      nonInteractive: true,
+      cwd,
+      homeDir,
+      fetchFn: mockFetch,
+      env: { NO_COLOR: '1' },
+    });
+    expect(first.ok).toBe(true);
+    expect(first.instructions.map((i) => i.client)).toContain('openclaw');
+
+    const piSaved = JSON.parse(await fs.readFile(piPath, 'utf8')) as {
+      providers: Record<string, { api: string; apiKey?: string; baseUrl: string }>;
+    };
+    expect(piSaved.providers['local']?.baseUrl).toBe('http://127.0.0.1:11434/v1');
+    expect(piSaved.providers['wireseal']?.api).toBe('openai-completions');
+    expect(piSaved.providers['wireseal-responses']?.api).toBe('openai-responses');
+    expect(piSaved.providers['wireseal-anthropic']?.api).toBe('anthropic-messages');
+    expect(piSaved.providers['wireseal']?.apiKey).toBe('WIRESEAL_API_KEY');
+
+    const qwenSaved = JSON.parse(await fs.readFile(qwenPath, 'utf8')) as {
+      modelProviders: { openai: Array<{ id: string; envKey: string }> };
+    };
+    expect(qwenSaved.modelProviders.openai.some((m) => m.id === 'my-local-qwen')).toBe(true);
+    expect(qwenSaved.modelProviders.openai.some((m) => m.envKey === 'WIRESEAL_API_KEY')).toBe(true);
+
+    const nanobotSaved = JSON.parse(await fs.readFile(nanobotPath, 'utf8')) as {
+      providers: { ollama?: { apiBase: string }; custom: { apiBase: string; apiKey: string } };
+    };
+    expect(nanobotSaved.providers.ollama?.apiBase).toBe('http://127.0.0.1:11434/v1');
+    expect(nanobotSaved.providers.custom.apiBase).toBe('https://api.wireseal.dev/v1');
+    expect(nanobotSaved.providers.custom.apiKey).toBe(secretKey);
+
+    const factorySaved = JSON.parse(await fs.readFile(factoryPath, 'utf8')) as {
+      customModels: Array<{ id: string; apiKey?: string }>;
+    };
+    expect(factorySaved.customModels.some((m) => m.id === 'custom:local')).toBe(true);
+    expect(factorySaved.customModels.find((m) => m.id === 'custom:wireseal')?.apiKey).toBe(secretKey);
+
+    const raycastSaved = await fs.readFile(raycastPath, 'utf8');
+    expect(raycastSaved).toContain('- id: ollama');
+    expect(raycastSaved).toContain('- id: wireseal');
+    expect(raycastSaved).toContain(`wireseal: ${secretKey}`);
+
+    // Secret-bearing files enforce 0600 permissions
+    for (const secretFile of [nanobotPath, factoryPath, raycastPath]) {
+      const st = await fs.stat(secretFile);
+      expect(st.mode & 0o777).toBe(0o600);
+    }
+
+    // Re-running init is completely idempotent (unchanged on all 5 files)
+    const second = await runInit({
+      apiKey: secretKey,
+      nonInteractive: true,
+      cwd,
+      homeDir,
+      fetchFn: mockFetch,
+      env: { NO_COLOR: '1' },
+    });
+    expect(second.ok).toBe(true);
+    for (const client of ['pi', 'qwen-code', 'nanobot', 'factory-droid', 'raycast']) {
+      expect(second.files.find((f) => f.client === client)?.action).toBe('unchanged');
+      expect(second.files.find((f) => f.client === client)?.written).toBe(false);
+    }
   });
 });

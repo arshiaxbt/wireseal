@@ -1162,7 +1162,13 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       const url = String(input);
       if (url.includes('coarena.ai')) {
         return new Response(
-          JSON.stringify({ data: [{ id: 'gpt-6-2-sol' }, { id: 'gpt-6-1-sol' }] }),
+          JSON.stringify({
+            data: [
+              { id: 'gpt-6-2-sol' },
+              { id: 'gpt-6-1-sol' },
+              { id: 'deepseek-v4-1-flash-1017' },
+            ],
+          }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }

@@ -16,7 +16,7 @@ import { renderRouteMarkdown } from '@/lib/markdown-pages';
 const WEB_ROOT = resolve(import.meta.dirname, '../../..');
 
 describe('V82 External Graders 100/100: Poppy OAuth, Revocation, Nonce CSP, Sandbox & CSS Hygiene', () => {
-  it('publishes Poppy-compliant revocation_endpoint and all 3 OAuth grant types and enforces invalid_grant on refresh_token', async () => {
+  it('publishes the revocation endpoint and rejects unsupported OAuth grants', async () => {
     const asRes = await getOAuthAs(
       new Request('https://wireseal.dev/.well-known/oauth-authorization-server'),
     );
@@ -26,13 +26,8 @@ describe('V82 External Graders 100/100: Poppy OAuth, Revocation, Nonce CSP, Sand
       grant_types_supported: string[];
     };
     expect(meta.revocation_endpoint).toBe('https://wireseal.dev/api/oauth/mcp/revoke');
-    expect(meta.grant_types_supported).toEqual([
-      'authorization_code',
-      'refresh_token',
-      'urn:workos:agent-auth:grant-type:claim',
-    ]);
+    expect(meta.grant_types_supported).toEqual(['authorization_code']);
 
-    // PAP active probe: refresh_token with unknown token MUST return invalid_grant (never unsupported_grant_type)
     const refreshRes = await postOAuthToken(
       new Request('https://wireseal.dev/api/oauth/mcp/token', {
         method: 'POST',
@@ -42,9 +37,8 @@ describe('V82 External Graders 100/100: Poppy OAuth, Revocation, Nonce CSP, Sand
     );
     expect(refreshRes.status).toBe(400);
     const refreshJson = (await refreshRes.json()) as { error: string };
-    expect(refreshJson.error).toBe('invalid_grant');
+    expect(refreshJson.error).toBe('unsupported_grant_type');
 
-    // PAP claim grant with unknown token MUST return invalid_grant
     const claimRes = await postOAuthToken(
       new Request('https://wireseal.dev/api/oauth/mcp/token', {
         method: 'POST',
@@ -54,7 +48,7 @@ describe('V82 External Graders 100/100: Poppy OAuth, Revocation, Nonce CSP, Sand
     );
     expect(claimRes.status).toBe(400);
     const claimJson = (await claimRes.json()) as { error: string };
-    expect(claimJson.error).toBe('invalid_grant');
+    expect(claimJson.error).toBe('unsupported_grant_type');
 
     // RFC 7009 revocation endpoint validates missing token (400) and returns 200 on unknown token
     expect((await optionsOAuthRevoke()).status).toBe(204);

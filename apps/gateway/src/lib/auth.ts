@@ -98,6 +98,7 @@ export function hasInferenceScope(principal: AuthenticatedPrincipal): boolean {
 }
 
 export interface CachedApiKeyRecord {
+  readonly generation?: string;
   readonly id: string;
   readonly userId: string;
   readonly enabled: boolean;
@@ -139,10 +140,6 @@ const ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES = 256;
 const API_KEY_KV_WRITE_LOCK_TTL_MS = 60_000;
 const API_KEY_KV_WRITE_FAILURE_BACKOFF_MS = 10_000;
 
-export const API_KEY_USAGE_FLUSH_INTERVAL_MS = 60 * 1000;
-export const API_KEY_USAGE_FLUSH_BATCH_THRESHOLD = 10;
-const API_KEY_USAGE_MAX_BUFFER_ENTRIES = 1024;
-
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const TURNSTILE_DEV_DUMMY_PASS_TOKEN = '1x00000000000000000000AA';
 
@@ -159,6 +156,7 @@ const OAUTH_REFRESH_TIMEOUT_MS = 10_000;
  * and isolate RAM cache. ZERO plaintext credentials are EVER stored in KV or isolate Maps!
  */
 export interface EncryptedCredentialCacheRow {
+  readonly id: string;
   readonly provider: string;
   readonly keyLabel: string;
   readonly credentialType: string;
@@ -171,6 +169,7 @@ export interface EncryptedCredentialCacheRow {
 }
 
 interface EncryptedCredentialsKvEnvelope {
+  readonly generation: string;
   readonly version: 1;
   readonly rows: readonly EncryptedCredentialCacheRow[];
 }
@@ -181,6 +180,7 @@ interface IsolateApiKeyEntry {
 }
 
 interface IsolateEncryptedCredsEntry {
+  readonly generation: string;
   readonly rows: readonly EncryptedCredentialCacheRow[];
   readonly cachedAtMs: number;
 }
@@ -189,20 +189,17 @@ interface PendingApiKeyUsageEntry {
   readonly apiKeyId: string;
   readonly userId: string;
   delta: number;
-  firstPendingAtMs: number;
   lastRequestMs: number;
 }
 
+const keyFences = new Map<string, { value: string; at: number }>();
 const apiKeyIsolateCache = new Map<string, IsolateApiKeyEntry>();
 const invalidApiKeyIsolateCache = new Map<string, number>();
 const apiKeyKvWriteScheduledAt = new Map<string, number>();
 let failedApiKeyKvWriteCount = 0;
 const encryptedCredsIsolateCache = new Map<string, IsolateEncryptedCredsEntry>();
+const observedVaultVersions = new Map<string, { value: number; at: number }>();
 const pendingApiKeyUsage = new Map<string, PendingApiKeyUsageEntry>();
-const lastFlushedApiKeyUsageAt = new Map<string, number>();
-/** In-isolate single-flight refresh map keyed by `${userId}:${provider}:${keyLabel}` to protect single-use rotating refresh tokens (e.g. Kilo). */
-const inFlightOAuthRefreshes = new Map<string, Promise<StoredOAuthEnvelope | null>>();
-
 function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
   if (map.has(key)) {
     map.delete(key);
@@ -249,7 +246,6 @@ export function invalidateEncryptedCredsIsolateCache(userId?: string): void {
 
 export function resetApiKeyUsageBufferForTests(): void {
   pendingApiKeyUsage.clear();
-  lastFlushedApiKeyUsageAt.clear();
 }
 
 export function getPendingApiKeyUsageCountForTests(apiKeyId: string): number {
@@ -357,12 +353,13 @@ export function invalidatePoolPreferencesCache(userId?: string): void {
 export function resetAuthCachesForTests(): void {
   apiKeyIsolateCache.clear();
   invalidApiKeyIsolateCache.clear();
+  apiKeyKvWriteScheduledAt.clear();
+  keyFences.clear();
+  observedVaultVersions.clear();
   encryptedCredsIsolateCache.clear();
   poolPreferencesIsolateCache.clear();
   memoryAdminPausedUsersEntry = null;
   pendingApiKeyUsage.clear();
-  lastFlushedApiKeyUsageAt.clear();
-  inFlightOAuthRefreshes.clear();
 }
 
 function extractBearerToken(authHeader: string | undefined): string | null {
@@ -477,12 +474,12 @@ async function lookupApiKeyInPostgres(
   env: GatewayBindings,
   keyHash: string,
 ): Promise<PostgresApiKeyLookupResult> {
-  const db = openPostgresDb(env);
-  if (!db || typeof db.query?.apikey?.findFirst !== 'function') {
-    return { status: 'unavailable' };
-  }
-
+  let db: ReturnType<typeof openPostgresDb> = null;
   try {
+    db = openPostgresDb(env);
+    if (!db || typeof db.query?.apikey?.findFirst !== 'function') {
+      return { status: 'unavailable' };
+    }
     const row = await db.query.apikey.findFirst({
       where: (table, { eq }) => eq(table.key, keyHash),
     });
@@ -525,6 +522,115 @@ async function lookupApiKeyInPostgres(
   } finally {
     await closeWiresealDb(db);
   }
+}
+
+export class AuthBackendUnavailableError extends Error {
+  readonly code = 'auth_backend_unavailable';
+  constructor() {
+    super('Authentication backend temporarily unavailable. Please retry shortly.');
+  }
+}
+
+// A miss after observing a tombstone may be a stale KV replica. Retain the
+// last observed fence locally for longer than any cached positive record.
+async function keyFence(env: GatewayBindings, hash: string): Promise<string> {
+  const marker = await env.GATEWAY_KV?.get(`apikey:revoked:sha256:${hash}`, 'text');
+  const previous = keyFences.get(hash);
+  const now = Date.now();
+  if (previous && now - previous.at < 86_400_000) {
+    if (!marker || Number(marker.split(':')[1]) < Number(previous.value.split(':')[1])) {
+      return previous.value;
+    }
+  }
+  if (marker && marker !== previous?.value) {
+    setBoundedMapEntry(keyFences, hash, { value: marker, at: now }, API_KEY_ISOLATE_MAX_ENTRIES);
+    invalidateApiKeyIsolateCache(hash);
+  }
+  return marker ?? '';
+}
+
+function isRevoked(fence: string): boolean {
+  return fence !== '' && !fence.startsWith('active:');
+}
+
+function publishApiKey(c: Context<AppEnv>, hash: string, record: CachedApiKeyRecord, now: number) {
+  const kv = c.env.GATEWAY_KV;
+  if (!kv) return;
+  const last = apiKeyKvWriteScheduledAt.get(hash);
+  if (last !== undefined && now >= last && now - last < API_KEY_KV_WRITE_LOCK_TTL_MS) return;
+  setBoundedMapEntry(apiKeyKvWriteScheduledAt, hash, now, API_KEY_ISOLATE_MAX_ENTRIES);
+  const key = `${KV_API_KEY_PREFIX}${hash}`;
+  const publish = async () => {
+    if (await keyFence(c.env, hash) !== record.generation) return;
+    await kv.put(key, JSON.stringify(record), { expirationTtl: API_KEY_KV_CACHE_TTL_SECONDS });
+    // The PUT itself can have been delayed past a revoke/delete.
+    if (await keyFence(c.env, hash) !== record.generation) await kv.delete(key);
+  };
+  safeWaitUntil(c, publish().catch((err) => {
+    failedApiKeyKvWriteCount++;
+    setBoundedMapEntry(apiKeyKvWriteScheduledAt, hash,
+      now - (API_KEY_KV_WRITE_LOCK_TTL_MS - API_KEY_KV_WRITE_FAILURE_BACKOFF_MS), API_KEY_ISOLATE_MAX_ENTRIES);
+    console.error('[wireseal-gateway] apikey KV cache write failed:', err instanceof Error ? err.message : String(err));
+  }));
+}
+
+async function loadApiKey(
+  c: Context<AppEnv>, hash: string, now: number,
+): Promise<CachedApiKeyRecord | null | 'unavailable'> {
+  const { env } = c;
+  const kv = env.GATEWAY_KV;
+  const key = `${KV_API_KEY_PREFIX}${hash}`;
+  const missing = invalidApiKeyIsolateCache.get(hash);
+  if (missing !== undefined && now >= missing && now - missing < INVALID_API_KEY_ISOLATE_TTL_MS) {
+    return null;
+  }
+  invalidApiKeyIsolateCache.delete(hash);
+
+  const local = apiKeyIsolateCache.get(hash);
+  const hit = kv && local && now >= local.cachedAtMs && now - local.cachedAtMs < API_KEY_ISOLATE_TTL_MS
+    && isApiKeyRecordActive(local.record, now) ? local.record : null;
+  let generation: string | null = null;
+  try {
+    const record = hit ?? await kv?.get<CachedApiKeyRecord>(key, 'json');
+    generation = await keyFence(env, hash);
+    if (record && !isRevoked(generation) && (record.generation ?? '') === generation) {
+      if (!hit && isApiKeyRecordActive(record, now)) {
+        setBoundedMapEntry(apiKeyIsolateCache, hash, { record, cachedAtMs: now }, API_KEY_ISOLATE_MAX_ENTRIES);
+      }
+      return record;
+    }
+    if (record) {
+      apiKeyIsolateCache.delete(hash);
+      if (kv) safeWaitUntil(c, kv.delete(key).catch(() => {}));
+    }
+    if (isRevoked(generation)) return null;
+  } catch {
+    // A KV failure invalidates the cache path only. Never publish an unfenced value.
+    apiKeyIsolateCache.delete(hash);
+  }
+
+  // A standalone dev vault can be backed solely by KV. A failed KV read
+  // or an unavailable configured database must still surface as a 503.
+  if (kv && generation !== null && !env.DATABASE_URL && !env.NEON_HD && isDevOrTestEnvironment(env)) {
+    return null;
+  }
+  const result = await lookupApiKeyInPostgres(env, hash);
+  if (result.status === 'unavailable' || result.status === 'error') return 'unavailable';
+  if (result.status === 'not_found') {
+    setBoundedMapEntry(invalidApiKeyIsolateCache, hash, now, INVALID_API_KEY_ISOLATE_MAX_ENTRIES);
+    return null;
+  }
+  if (!kv || generation === null || !isApiKeyRecordActive(result.record, now)) return result.record;
+  try {
+    const current = await keyFence(env, hash);
+    if (current !== generation || isRevoked(current)) return null;
+  } catch {
+    return result.record;
+  }
+  const record = { ...result.record, generation };
+  setBoundedMapEntry(apiKeyIsolateCache, hash, { record, cachedAtMs: now }, API_KEY_ISOLATE_MAX_ENTRIES);
+  publishApiKey(c, hash, record, now);
+  return record;
 }
 
 type TaggedSqlClient = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
@@ -585,111 +691,67 @@ function logApiKeyUsageFlushError(
   );
 }
 
-async function flushApiKeyUsageEntryToNeon(
-  env: GatewayBindings,
-  entry: PendingApiKeyUsageEntry,
-): Promise<'flushed' | 'skipped' | 'failed'> {
-  if (entry.delta <= 0) return 'skipped';
+// Seal each DO batch before delivery. A lost acknowledgement can replay
+// the same batch, so claim its ID and increment in one statement.
+export async function flushDurableApiKeyUsage(
+  env: GatewayBindings, entry: PendingApiKeyUsageEntry & { batchId: string },
+): Promise<void> {
   const db = openPostgresDb(env);
-  const sqlClient = getSqlClientFromDb(db);
-  if (!sqlClient) return 'skipped';
-
   try {
-    await executeApiKeyUsageUpdate(sqlClient, entry);
-    return 'flushed';
-  } catch (err) {
-    logApiKeyUsageFlushError(env, entry, err);
-    return 'failed';
+    const sql = getSqlClientFromDb(db);
+    if (!sql) throw new Error('API key usage backend unavailable');
+    const last = new Date(entry.lastRequestMs).toISOString();
+    const id = `apikey-usage:${entry.batchId}`;
+    await sql`WITH accepted AS (
+      INSERT INTO verification (id, identifier, value, expires_at)
+      VALUES (${id}, ${id}, '1', now() + interval '7 days')
+      ON CONFLICT (id) DO NOTHING RETURNING id
+    )
+    UPDATE apikey SET request_count = request_count + ${entry.delta},
+      last_request = GREATEST(last_request, ${last}::timestamptz),
+      updated_at = GREATEST(updated_at, ${last}::timestamptz)
+    WHERE id = ${entry.apiKeyId} AND user_id = ${entry.userId}
+      AND EXISTS (SELECT 1 FROM accepted)`;
   } finally {
     await closeWiresealDb(db);
   }
 }
 
-function restorePendingApiKeyUsageEntry(
-  entry: PendingApiKeyUsageEntry,
-  retryAnchorMs: number,
-): void {
-  if (entry.delta <= 0) return;
-  const current = pendingApiKeyUsage.get(entry.apiKeyId);
-  if (current) {
-    current.delta += entry.delta;
-    if (entry.lastRequestMs > current.lastRequestMs) {
-      current.lastRequestMs = entry.lastRequestMs;
-    }
-    return;
+// Without a DO, the route's waitUntil owns the entire SQL update. Only failed
+// writes remain in RAM, and are included in the next flush.
+async function flushUsage(env: GatewayBindings, entry: PendingApiKeyUsageEntry): Promise<boolean> {
+  let db: ReturnType<typeof openPostgresDb> = null;
+  try {
+    db = openPostgresDb(env);
+    const sql = getSqlClientFromDb(db);
+    if (!sql) throw new Error('API key usage backend unavailable');
+    await executeApiKeyUsageUpdate(sql, entry);
+    return true;
+  } catch (error) {
+    logApiKeyUsageFlushError(env, entry, error);
+    const other = pendingApiKeyUsage.get(entry.apiKeyId);
+    pendingApiKeyUsage.set(entry.apiKeyId, {
+      ...entry,
+      delta: entry.delta + (other?.delta ?? 0),
+      lastRequestMs: Math.max(entry.lastRequestMs, other?.lastRequestMs ?? 0),
+    });
+    return false;
+  } finally {
+    await closeWiresealDb(db);
   }
-  if (pendingApiKeyUsage.size >= API_KEY_USAGE_MAX_BUFFER_ENTRIES) {
-    // Bounded drop under pressure to prevent unbounded isolate RAM growth.
-    return;
-  }
-  pendingApiKeyUsage.set(entry.apiKeyId, {
-    apiKeyId: entry.apiKeyId,
-    userId: entry.userId,
-    delta: entry.delta,
-    firstPendingAtMs: retryAnchorMs,
-    lastRequestMs: entry.lastRequestMs,
-  });
 }
 
-/**
- * Flushes all buffered isolate-level API key usage deltas to Neon Postgres in one pass.
- * Returns the number of API key rows successfully updated in Neon.
- */
 export async function flushPendingApiKeyUsage(env: GatewayBindings): Promise<number> {
-  if (pendingApiKeyUsage.size === 0) return 0;
-
-  const entries = Array.from(pendingApiKeyUsage.values());
-  pendingApiKeyUsage.clear();
-
-  const db = openPostgresDb(env);
-  if (!db) {
-    for (const entry of entries) {
-      restorePendingApiKeyUsageEntry(entry, entry.lastRequestMs);
-    }
-    return 0;
-  }
-
   let flushed = 0;
-  try {
-    const sqlClient = getSqlClientFromDb(db);
-    if (!sqlClient) {
-      for (const entry of entries) {
-        restorePendingApiKeyUsageEntry(entry, entry.lastRequestMs);
-      }
-      return 0;
-    }
-    for (const entry of entries) {
-      if (entry.delta <= 0) continue;
-      try {
-        await executeApiKeyUsageUpdate(sqlClient, entry);
-        setBoundedMapEntry(
-          lastFlushedApiKeyUsageAt,
-          entry.apiKeyId,
-          entry.lastRequestMs,
-          API_KEY_USAGE_MAX_BUFFER_ENTRIES,
-        );
-        flushed++;
-      } catch (err) {
-        logApiKeyUsageFlushError(env, entry, err);
-        restorePendingApiKeyUsageEntry(entry, entry.lastRequestMs);
-      }
-    }
-  } finally {
-    await closeWiresealDb(db);
+  for (const id of [...pendingApiKeyUsage.keys()]) {
+    const entry = pendingApiKeyUsage.get(id);
+    if (!entry) continue;
+    pendingApiKeyUsage.delete(id);
+    if (await flushUsage(env, entry)) flushed++;
   }
   return flushed;
 }
 
-/**
- * Debounced/batched API key usage tracker executed inside `safeWaitUntil(...)`:
- * - Fires `options.onApiKeyUsed(...)` immediately on every call.
- * - Immediately flushes on the VERY FIRST call for an `apiKeyId` in an isolate (or once
- *   `API_KEY_USAGE_FLUSH_INTERVAL_MS` (60s) has elapsed since its last flush) so low-traffic
- *   Cloudflare Worker isolates never lose `request_count` / `last_request` on recycle/redeploy.
- * - Accumulates subsequent burst `request_count` deltas in a bounded isolate Map (max 1024 keys)
- *   and flushes to Neon when `delta >= API_KEY_USAGE_FLUSH_BATCH_THRESHOLD` (10),
- *   `nowMs - firstPendingAtMs >= API_KEY_USAGE_FLUSH_INTERVAL_MS` (60s), or an entry is evicted.
- */
 export async function incrementApiKeyUsageAsync(options: {
   readonly env: GatewayBindings;
   readonly apiKeyId: string | null;
@@ -713,90 +775,33 @@ export async function incrementApiKeyUsageAsync(options: {
     }
   }
 
-  let entry = pendingApiKeyUsage.get(options.apiKeyId);
-  const hadPendingEntry = entry !== undefined;
-  const lastFlushedAtMs = lastFlushedApiKeyUsageAt.get(options.apiKeyId);
-  const shouldImmediateFlushFirstHit =
-    !hadPendingEntry &&
-    (lastFlushedAtMs === undefined ||
-      (options.nowMs >= lastFlushedAtMs &&
-        options.nowMs - lastFlushedAtMs >= API_KEY_USAGE_FLUSH_INTERVAL_MS));
-
-  let evictedToFlush: PendingApiKeyUsageEntry | null = null;
-  if (entry) {
-    entry.delta += 1;
-    if (options.nowMs > entry.lastRequestMs) {
-      entry.lastRequestMs = options.nowMs;
-    }
-    // Refresh insertion order for LRU eviction.
-    pendingApiKeyUsage.delete(options.apiKeyId);
-    pendingApiKeyUsage.set(options.apiKeyId, entry);
-  } else {
-    // Evict & insert synchronously BEFORE any await so concurrent misses cannot race or exceed max size.
-    if (pendingApiKeyUsage.size >= API_KEY_USAGE_MAX_BUFFER_ENTRIES) {
-      const oldestKey = pendingApiKeyUsage.keys().next().value;
-      if (oldestKey !== undefined) {
-        const evicted = pendingApiKeyUsage.get(oldestKey);
-        pendingApiKeyUsage.delete(oldestKey);
-        if (evicted && evicted.delta > 0) {
-          evictedToFlush = { ...evicted };
+  const { env, apiKeyId, userId, nowMs } = options;
+  if (!env.NEON_HD?.connectionString && !env.DATABASE_URL) return;
+  if (env.QUOTA_DO) {
+    try {
+      const stub = env.QUOTA_DO.get(env.QUOTA_DO.idFromName(userId));
+      const response = await stub.fetch('https://quota-do/api-key-usage', {
+        method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKeyId, userId, nowMs }),
+      });
+      if (response.ok) {
+        const failed = pendingApiKeyUsage.get(apiKeyId);
+        if (failed) {
+          pendingApiKeyUsage.delete(apiKeyId);
+          await flushUsage(env, failed);
         }
+        return;
       }
-    }
-    entry = {
-      apiKeyId: options.apiKeyId,
-      userId: options.userId,
-      delta: 1,
-      firstPendingAtMs: options.nowMs,
-      lastRequestMs: options.nowMs,
-    };
-    pendingApiKeyUsage.set(options.apiKeyId, entry);
-  }
-
-  if (shouldImmediateFlushFirstHit) {
-    // Anchor synchronously before any await so concurrent first-hit requests batch cleanly
-    // instead of firing duplicate immediate Neon UPDATEs.
-    setBoundedMapEntry(
-      lastFlushedApiKeyUsageAt,
-      options.apiKeyId,
-      options.nowMs,
-      API_KEY_USAGE_MAX_BUFFER_ENTRIES,
-    );
-  }
-
-  if (evictedToFlush) {
-    // Best-effort flush of evicted entry; drop safely on error.
-    await flushApiKeyUsageEntryToNeon(options.env, evictedToFlush);
-    // Re-read current entry in case concurrent increments arrived during eviction await.
-    entry = pendingApiKeyUsage.get(options.apiKeyId);
-    if (!entry) {
-      return;
+    } catch {
+      // If the coordinator is unavailable, persist directly in this request.
     }
   }
-
-  const reachedBatchThreshold = entry.delta >= API_KEY_USAGE_FLUSH_BATCH_THRESHOLD;
-  const reachedTimeInterval =
-    options.nowMs >= entry.firstPendingAtMs &&
-    options.nowMs - entry.firstPendingAtMs >= API_KEY_USAGE_FLUSH_INTERVAL_MS;
-
-  if (!shouldImmediateFlushFirstHit && !reachedBatchThreshold && !reachedTimeInterval) {
-    return;
-  }
-
-  const snapshot: PendingApiKeyUsageEntry = { ...entry };
-  pendingApiKeyUsage.delete(options.apiKeyId);
-  setBoundedMapEntry(
-    lastFlushedApiKeyUsageAt,
-    options.apiKeyId,
-    options.nowMs,
-    API_KEY_USAGE_MAX_BUFFER_ENTRIES,
-  );
-
-  const outcome = await flushApiKeyUsageEntryToNeon(options.env, snapshot);
-  if (outcome === 'failed') {
-    // Non-fatal: restore safely with refreshed window anchor so Neon errors never spam retries or fail inference.
-    restorePendingApiKeyUsageEntry(snapshot, options.nowMs);
-  }
+  const pending = pendingApiKeyUsage.get(apiKeyId);
+  pendingApiKeyUsage.delete(apiKeyId);
+  await flushUsage(env, {
+    apiKeyId, userId, delta: (pending?.delta ?? 0) + 1,
+    lastRequestMs: Math.max(nowMs, pending?.lastRequestMs ?? 0),
+  });
 }
 
 async function verifyTurnstileToken(options: {
@@ -830,6 +835,7 @@ async function verifyTurnstileToken(options: {
   try {
     const res = await options.fetchImpl(TURNSTILE_VERIFY_URL, {
       method: 'POST',
+      redirect: 'manual',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
     });
@@ -982,128 +988,13 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
   }
   if (apiKey) {
     const keyHash = await sha256Hex(apiKey);
-    const kvKey = `${KV_API_KEY_PREFIX}${keyHash}`;
-
-    let record: CachedApiKeyRecord | null = null;
-    const isolateHit = apiKeyIsolateCache.get(keyHash);
-    if (
-      isolateHit &&
-      nowMs >= isolateHit.cachedAtMs &&
-      nowMs - isolateHit.cachedAtMs < API_KEY_ISOLATE_TTL_MS &&
-      isApiKeyRecordActive(isolateHit.record, nowMs)
-    ) {
-      record = isolateHit.record;
-    } else {
-      if (isolateHit) {
-        apiKeyIsolateCache.delete(keyHash);
-      }
-
-      const negativeCachedAtMs = invalidApiKeyIsolateCache.get(keyHash);
-      if (
-        negativeCachedAtMs !== undefined &&
-        nowMs >= negativeCachedAtMs &&
-        nowMs - negativeCachedAtMs < INVALID_API_KEY_ISOLATE_TTL_MS
-      ) {
-        return {
-          ok: false,
-          status: 401,
-          code: 'invalid_api_key',
-          message: 'Invalid, expired, or revoked Wireseal API key.',
-        };
-      }
-      if (negativeCachedAtMs !== undefined) {
-        invalidApiKeyIsolateCache.delete(keyHash);
-      }
-
-      if (env.GATEWAY_KV) {
-        record = await env.GATEWAY_KV.get<CachedApiKeyRecord>(kvKey, 'json');
-      }
-
-      // Recheck isolate cache after async KV lookup so concurrent cold misses adopt the winner immediately.
-      if (!record) {
-        const refreshedHit = apiKeyIsolateCache.get(keyHash);
-        if (
-          refreshedHit &&
-          nowMs >= refreshedHit.cachedAtMs &&
-          nowMs - refreshedHit.cachedAtMs < API_KEY_ISOLATE_TTL_MS &&
-          isApiKeyRecordActive(refreshedHit.record, nowMs)
-        ) {
-          record = refreshedHit.record;
-        }
-      }
-
-      if (!record) {
-        const pgResult = await lookupApiKeyInPostgres(env, keyHash);
-        if (pgResult.status === 'error') {
-          // Transient DB outage: NEVER poison invalidApiKeyIsolateCache!
-          return {
-            ok: false,
-            status: 503,
-            code: 'auth_backend_unavailable',
-            message: 'Authentication backend temporarily unavailable. Please retry shortly.',
-          };
-        }
-        if (pgResult.status === 'not_found') {
-          setBoundedMapEntry(
-            invalidApiKeyIsolateCache,
-            keyHash,
-            nowMs,
-            INVALID_API_KEY_ISOLATE_MAX_ENTRIES,
-          );
-        } else if (pgResult.status === 'found') {
-          record = pgResult.record;
-          // Populate read-mostly KV cache ONLY on cold miss, reserving one per-key write slot synchronously
-          // so concurrent cold misses never breach Workers KV's 1 write/sec per-key limit.
-          if (isApiKeyRecordActive(record, nowMs) && env.GATEWAY_KV) {
-            const lastWriteMs = apiKeyKvWriteScheduledAt.get(keyHash);
-            const canScheduleWrite =
-              lastWriteMs === undefined ||
-              nowMs < lastWriteMs ||
-              nowMs - lastWriteMs >= API_KEY_KV_WRITE_LOCK_TTL_MS;
-            if (canScheduleWrite) {
-              setBoundedMapEntry(
-                apiKeyKvWriteScheduledAt,
-                keyHash,
-                nowMs,
-                API_KEY_ISOLATE_MAX_ENTRIES,
-              );
-              const kvPut = Promise.resolve()
-                .then(() =>
-                  env.GATEWAY_KV!.put(kvKey, JSON.stringify(record), {
-                    expirationTtl: API_KEY_KV_CACHE_TTL_SECONDS,
-                  }),
-                )
-                .catch((err) => {
-                  failedApiKeyKvWriteCount++;
-                  // Keep the slot reserved briefly after failure to avoid hammering KV's 1 write/sec limit.
-                  setBoundedMapEntry(
-                    apiKeyKvWriteScheduledAt,
-                    keyHash,
-                    nowMs - (API_KEY_KV_WRITE_LOCK_TTL_MS - API_KEY_KV_WRITE_FAILURE_BACKOFF_MS),
-                    API_KEY_ISOLATE_MAX_ENTRIES,
-                  );
-                  console.error(
-                    '[wireseal-gateway] apikey KV cache write failed:',
-                    err instanceof Error ? err.message : String(err),
-                  );
-                });
-              safeWaitUntil(c, kvPut);
-            }
-          }
-        }
-      }
-
-      if (record && isApiKeyRecordActive(record, nowMs)) {
-        invalidApiKeyIsolateCache.delete(keyHash);
-        setBoundedMapEntry(
-          apiKeyIsolateCache,
-          keyHash,
-          { record, cachedAtMs: nowMs },
-          API_KEY_ISOLATE_MAX_ENTRIES,
-        );
-      } else {
-        apiKeyIsolateCache.delete(keyHash);
-      }
+    const record = await loadApiKey(c, keyHash, nowMs);
+    if (record === 'unavailable') {
+      const error = new AuthBackendUnavailableError();
+      // The MCP unauthorized responder only supports 401/403. Let the app
+      // return an infrastructure error without issuing an OAuth challenge.
+      if (c.req.path === '/mcp') throw error;
+      return { ok: false, status: 503, code: error.code, message: error.message };
     }
 
     if (!record) {
@@ -1337,7 +1228,7 @@ export function parseStoredOAuthEnvelope(plaintext: string): StoredOAuthEnvelope
   if (typeof obj.accessToken !== 'string' || !obj.accessToken.trim()) {
     return null;
   }
-  if (typeof obj.expiresAtMs !== 'number' || !Number.isFinite(obj.expiresAtMs)) {
+  if (typeof obj.expiresAtMs !== 'number' || !Number.isFinite(new Date(obj.expiresAtMs).getTime())) {
     return null;
   }
   const refreshToken =
@@ -1383,19 +1274,10 @@ interface RawOAuthRefreshResponse {
   }>;
 }
 
-async function performOAuthTokenRefresh(options: {
-  readonly userId: string;
-  readonly keyLabel: string;
-  readonly envelope: StoredOAuthEnvelope;
-  readonly rowExpiresAt: string | null;
-  readonly aad: string;
-  readonly masterKey: string;
-  readonly env: GatewayBindings;
-  readonly fetchImpl: typeof globalThis.fetch;
-  readonly nowMs: number;
-}): Promise<StoredOAuthEnvelope | null> {
-  const { userId, keyLabel, envelope, rowExpiresAt, aad, masterKey, env, fetchImpl, nowMs } =
-    options;
+async function performOAuthTokenRefresh(
+  envelope: StoredOAuthEnvelope, env: GatewayBindings, fetchImpl: typeof globalThis.fetch,
+): Promise<StoredOAuthEnvelope | null> {
+  const nowMs = Date.now();
   const refreshToken = envelope.refreshToken?.trim();
   if (!refreshToken) {
     return null;
@@ -1441,6 +1323,7 @@ async function performOAuthTokenRefresh(options: {
   try {
     res = await fetchImpl(tokenUrl, {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         Accept: 'application/json',
@@ -1543,127 +1426,291 @@ async function performOAuthTokenRefresh(options: {
     ...(envelope.accountId ? { accountId: envelope.accountId } : {}),
   };
 
-  // Atomically re-encrypt and persist the rotated envelope BEFORE returning so single-use refresh tokens are never lost!
-  const reEncrypted = await encryptSecret(JSON.stringify(refreshedEnvelope), masterKey, aad);
-  const updatedAtIso = new Date(nowMs).toISOString();
-  const nextExpiresAtIso = rowExpiresAt ? new Date(refreshedEnvelope.expiresAtMs).toISOString() : null;
-
-  let pgPersisted = false;
-  for (let attempt = 0; attempt < 2 && !pgPersisted; attempt++) {
-    const db = openPostgresDb(env);
-    if (!db) break;
-    try {
-      const sqlClient = getSqlClientFromDb(db);
-      if (!sqlClient) break;
-      await sqlClient`UPDATE user_provider_credentials SET ciphertext = ${reEncrypted.ciphertext}, iv = ${reEncrypted.iv}, auth_tag = ${reEncrypted.authTag}, expires_at = ${nextExpiresAtIso}::timestamptz, updated_at = ${updatedAtIso}::timestamptz WHERE user_id = ${userId} AND provider = ${envelope.provider} AND key_label = ${keyLabel}`;
-      pgPersisted = true;
-    } catch (err) {
-      if (attempt === 1) {
-        console.error(
-          '[wireseal-gateway] OAuth refresh Postgres persistence failed after retry; preserving rotated ciphertext in cache/KV:',
-          err instanceof Error ? err.message : String(err),
-        );
-      }
-    } finally {
-      await closeWiresealDb(db);
-    }
-  }
-
-  const credsKvKey = `${KV_ENCRYPTED_CREDS_PREFIX}${userId}`;
-  if (pgPersisted) {
-    // Invalidate isolate RAM cache and KV `creds:v1:<userId>` so subsequent requests read the freshly rotated ciphertext.
-    invalidateEncryptedCredsIsolateCache(userId);
-    if (env.GATEWAY_KV) {
-      await env.GATEWAY_KV.delete(credsKvKey).catch(() => {
-        // Non-fatal KV invalidation error
-      });
-    }
-  } else {
-    // Preserve the rotated single-use refresh token ciphertext in isolate RAM + KV so it survives transient Postgres outages!
-    const existingRows =
-      encryptedCredsIsolateCache.get(userId)?.rows ??
-      (env.GATEWAY_KV
-        ? await env.GATEWAY_KV
-            .get<EncryptedCredentialsKvEnvelope>(credsKvKey, 'json')
-            .then((v) => (v && v.version === 1 && Array.isArray(v.rows) ? v.rows : null))
-            .catch(() => null)
-        : null);
-    if (existingRows) {
-      const patchedRows = existingRows.map((r) =>
-        r.provider === envelope.provider && r.keyLabel === keyLabel
-          ? {
-              ...r,
-              ciphertext: reEncrypted.ciphertext,
-              iv: reEncrypted.iv,
-              authTag: reEncrypted.authTag,
-              expiresAt: nextExpiresAtIso,
-            }
-          : r,
-      );
-      setBoundedMapEntry(
-        encryptedCredsIsolateCache,
-        userId,
-        { rows: patchedRows, cachedAtMs: nowMs },
-        ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES,
-      );
-      if (env.GATEWAY_KV) {
-        await env.GATEWAY_KV
-          .put(
-            credsKvKey,
-            JSON.stringify({ version: 1, rows: patchedRows } satisfies EncryptedCredentialsKvEnvelope),
-            { expirationTtl: ENCRYPTED_CREDS_KV_TTL_SECONDS },
-          )
-          .catch(() => {});
-      }
-    }
-  }
-
   return refreshedEnvelope;
 }
 
-async function resolveOAuthEnvelopeToken(options: {
-  readonly userId: string;
-  readonly keyLabel: string;
-  readonly envelope: StoredOAuthEnvelope;
-  readonly rowExpiresAt: string | null;
-  readonly aad: string;
-  readonly masterKey: string;
-  readonly env: GatewayBindings;
-  readonly fetchImpl: typeof globalThis.fetch;
-  readonly nowMs: number;
-}): Promise<string | null> {
-  const { userId, keyLabel, envelope, nowMs } = options;
+type VaultDb = NonNullable<ReturnType<typeof openPostgresDb>>;
 
-  if (nowMs < envelope.expiresAtMs - OAUTH_REFRESH_SKEW_MS) {
-    return formatOAuthEnvelopeApiKey(envelope);
+function sqlRows<Row = { id: string }>(result: unknown): Row[] {
+  return Array.isArray(result) ? result : (result as { rows: Row[] }).rows;
+}
+
+// Once this isolate has observed a rotation, a lagging KV replica must
+// never authorize an earlier version (including a cached marker miss).
+function rememberVaultVersion(userId: string, value: number): boolean {
+  const prior = observedVaultVersions.get(userId);
+  const now = Date.now();
+  if (prior && now - prior.at < 86_400_000 && value < prior.value) return false;
+  if (value > 0 && value !== prior?.value) {
+    setBoundedMapEntry(observedVaultVersions, userId, { value, at: now }, ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES);
   }
+  return true;
+}
 
-  if (!envelope.refreshToken?.trim()) {
-    return nowMs < envelope.expiresAtMs ? formatOAuthEnvelopeApiKey(envelope) : null;
+async function readCredentialGeneration(env: GatewayBindings, userId: string): Promise<string> {
+  const generation = (await env.GATEWAY_KV?.get(`creds:gen:v1:${userId}`, 'text')) ?? '0';
+  if (!rememberVaultVersion(userId, Number(generation))) throw new Error('Stale vault generation');
+  return generation;
+}
+
+async function invalidateRotatedCredentials(env: GatewayBindings, userId: string, generation: string) {
+  invalidateEncryptedCredsIsolateCache(userId);
+  const kv = env.GATEWAY_KV;
+  if (!kv || !rememberVaultVersion(userId, Number(generation))) return;
+  const key = `creds:gen:v1:${userId}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const current = await kv.get(key, 'text').catch(() => null);
+      if (Number(current) >= Number(generation)) break;
+      await kv.put(key, generation, { expirationTtl: 86_400 });
+      break;
+    } catch {
+      if (!attempt) await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
   }
+  await kv.delete(`${KV_ENCRYPTED_CREDS_PREFIX}${userId}`).catch(() => {});
+}
 
-  const flightKey = `${userId}:${envelope.provider}:${keyLabel}`;
-  let refreshPromise = inFlightOAuthRefreshes.get(flightKey);
-  if (!refreshPromise) {
-    const created = performOAuthTokenRefresh(options).finally(() => {
-      if (inFlightOAuthRefreshes.get(flightKey) === created) {
-        inFlightOAuthRefreshes.delete(flightKey);
+async function readVaultRows(db: VaultDb, userId: string): Promise<EncryptedCredentialCacheRow[]> {
+  const rows = await db.query.userProviderCredentials.findMany({
+    where: (table, { eq }) => eq(table.userId, userId),
+  });
+  return rows.filter((row) => VALID_PROVIDERS.has(row.provider))
+    .map((row) => ({
+      id: row.id,
+      provider: row.provider,
+      keyLabel: row.keyLabel?.trim() || 'primary',
+      credentialType: row.credentialType,
+      complianceGate: row.complianceAttestedAt ? row.complianceGate : null,
+      ciphertext: row.ciphertext,
+      iv: row.iv,
+      authTag: row.authTag,
+      expiresAt: row.expiresAt?.toISOString() ?? null,
+      createdAtMs: row.createdAt.getTime(),
+    }))
+    .sort((a, b) => Number(b.keyLabel === 'primary') - Number(a.keyLabel === 'primary')
+      || a.createdAtMs - b.createdAtMs);
+}
+
+async function cachedVaultRows(
+  env: GatewayBindings, userId: string, nowMs: number, getDb: () => VaultDb | null,
+  onBackgroundWrite?: (promise: Promise<unknown>) => void,
+): Promise<readonly EncryptedCredentialCacheRow[]> {
+  const kv = env.GATEWAY_KV;
+  const key = `${KV_ENCRYPTED_CREDS_PREFIX}${userId}`;
+  const local = encryptedCredsIsolateCache.get(userId);
+  const ttl = local?.rows.length === 0 ? EMPTY_ENCRYPTED_CREDS_ISOLATE_TTL_MS : ENCRYPTED_CREDS_ISOLATE_TTL_MS;
+  const hit = local && nowMs >= local.cachedAtMs && nowMs - local.cachedAtMs < ttl ? local : null;
+  let generation: string | null = null;
+  try {
+    const cached = hit ?? await kv?.get<EncryptedCredentialsKvEnvelope>(key, 'json');
+    generation = kv ? await readCredentialGeneration(env, userId) : 'standalone-empty';
+    // Standalone KV-only deployments may have legacy, non-refreshable snapshots.
+    const legacy = !env.DATABASE_URL && !env.NEON_HD && generation === '0';
+    if (cached && (hit || ('version' in cached && cached.version === 1)) && Array.isArray(cached.rows)
+        && (cached.generation === generation || (legacy && !cached.generation))) {
+      if (!hit) {
+        setBoundedMapEntry(encryptedCredsIsolateCache, userId,
+          { generation, rows: cached.rows, cachedAtMs: nowMs }, ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES);
       }
-    });
-    inFlightOAuthRefreshes.set(flightKey, created);
-    refreshPromise = created;
+      return cached.rows;
+    }
+  } catch {
+    // Without a trustworthy generation, read only from Postgres.
   }
-
-  const refreshed = await refreshPromise;
-  if (refreshed) {
-    return formatOAuthEnvelopeApiKey(refreshed);
+  invalidateEncryptedCredsIsolateCache(userId);
+  const db = getDb();
+  if (!db) return [];
+  const rows = await readVaultRows(db, userId);
+  // Without a shared generation only cache confirmed empty lookups in RAM.
+  if (generation === null || (!kv && rows.length)) return rows;
+  const current = kv ? await readCredentialGeneration(env, userId).catch(() => null) : generation;
+  if (current === null) return rows;
+  if (current !== generation) return readVaultRows(db, userId);
+  setBoundedMapEntry(encryptedCredsIsolateCache, userId,
+    { generation, rows, cachedAtMs: nowMs }, ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES);
+  if (kv && rows.length) {
+    const snapshot: EncryptedCredentialsKvEnvelope = { version: 1, generation, rows };
+    const publish = async () => {
+      if (await readCredentialGeneration(env, userId) !== snapshot.generation) return;
+      await kv.put(key, JSON.stringify(snapshot), { expirationTtl: ENCRYPTED_CREDS_KV_TTL_SECONDS });
+      if (await readCredentialGeneration(env, userId) !== snapshot.generation) await kv.delete(key);
+    };
+    const write = publish().catch(() => {});
+    if (onBackgroundWrite) onBackgroundWrite(write);
+    else await write;
   }
+  return rows;
+}
 
-  // If refresh transiently failed within the 60s skew window before hard expiry, allow the still-valid access token.
-  if (nowMs < envelope.expiresAtMs) {
-    return formatOAuthEnvelopeApiKey(envelope);
+interface VaultSlot {
+  row: EncryptedCredentialCacheRow;
+  aad: string;
+  secret: string;
+  oauth: StoredOAuthEnvelope | null;
+}
+
+async function decryptVaultSlot(
+  row: EncryptedCredentialCacheRow, userId: string, masterKey: string,
+): Promise<VaultSlot | null> {
+  if (!row || !VALID_PROVIDERS.has(row.provider)) return null;
+  if (row.provider === 'z-ai' && row.complianceGate !== PROVIDER_METADATA['z-ai'].complianceGate) return null;
+  const base = `${userId}:${row.provider}`;
+  const labeled = `${base}:${row.keyLabel}`;
+  for (const aad of row.keyLabel === 'primary' ? [base, labeled] : [labeled, base]) {
+    try {
+      const secret = (await decryptSecret({ ...row, algorithm: 'AES-256-GCM' }, masterKey, aad)).trim();
+      if (!secret) return null;
+      const oauth = parseStoredOAuthEnvelope(secret);
+      if (oauth) {
+        const expected = row.provider === 'kilo-gateway' ? 'oauth-kilo'
+          : row.provider === 'cloudflare-workers-ai' ? 'oauth-cloudflare' : 'oauth-kado';
+        if (oauth.provider !== row.provider ||
+            (row.credentialType !== 'oauth' && row.credentialType.replace('_', '-') !== expected)) return null;
+      } else if (secret.includes('"__wiresealOAuth"')) return null;
+      return { row, aad, secret, oauth };
+    } catch {
+      // Older slots used only the provider in the AAD.
+    }
   }
   return null;
+}
+
+function isCurrentSlot({ row, oauth }: VaultSlot, now: number): boolean {
+  return oauth ? oauth.expiresAtMs > now : !isCredentialExpired(row.expiresAt, now);
+}
+
+function usableCredential(slot: VaultSlot, now: number): ResolvedProviderCredential | null {
+  if (!isCurrentSlot(slot, now)) return null;
+  const { row, oauth } = slot;
+  return {
+    provider: row.provider as UpstreamProviderId,
+    keyLabel: row.keyLabel,
+    apiKey: oauth ? formatOAuthEnvelopeApiKey(oauth) : slot.secret,
+    quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
+    expiresAt: oauth ? new Date(oauth.expiresAtMs).toISOString() : row.expiresAt,
+  };
+}
+
+async function refreshVaultSlots(
+  pending: VaultSlot[], db: VaultDb, userId: string, masterKey: string,
+  env: GatewayBindings, fetchImpl: typeof globalThis.fetch,
+): Promise<VaultSlot[]> {
+  const sql = getSqlClientFromDb(db);
+  if (!sql) return [];
+  const owner = crypto.randomUUID();
+  const waiting: string[] = [];
+  const attempted = new Set<string>();
+  const saved = new Map<string, VaultSlot>();
+  const generationKey = `creds:gen:v1:${userId}`;
+  let generation: string | undefined;
+  for (let i = 0; i < pending.length; i += 2) {
+    const group = pending.slice(i, i + 2);
+    const requested = group.map(({ row }) => ({
+      id: row.id, iv: row.iv, provider: row.provider, kind: row.credentialType,
+    }));
+    try {
+      // Same primary key and lease duration as the portal. A stale snapshot
+      // cannot claim a rotating token after the original IV has changed.
+      const leases = sqlRows(await sql`
+        INSERT INTO verification (id, identifier, value, expires_at)
+        SELECT 'oauth-refresh-lease:' || c.id, 'oauth-refresh-lease:' || c.id, ${owner}, now() + interval '15 seconds'
+        FROM user_provider_credentials c
+        JOIN jsonb_to_recordset(${JSON.stringify(requested)}::jsonb)
+          AS r(id text, iv text, provider text, kind text)
+          ON c.id = r.id AND c.iv = r.iv AND c.provider = r.provider AND c.credential_type = r.kind
+        WHERE c.user_id = ${userId} ORDER BY c.id
+        ON CONFLICT (id) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at, updated_at = now()
+          WHERE verification.expires_at <= now()
+        RETURNING id`);
+      const owned = new Set(leases.map((lease) => lease.id));
+      const acquired = group.filter(({ row }) => {
+        const id = `oauth-refresh-lease:${row.id}`;
+        if (owned.has(id)) return true;
+        waiting.push(id);
+        return false;
+      });
+      if (!acquired.length) continue;
+      const rotated = await Promise.all(acquired.map(async (slot) => {
+        const { row, aad, oauth } = slot;
+        if (!oauth || row.provider !== oauth.provider) return null;
+        try {
+          const refreshed = await performOAuthTokenRefresh(oauth, env, fetchImpl);
+          if (!refreshed || refreshed.provider !== row.provider) return null;
+          attempted.add(row.iv);
+          const encrypted = await encryptSecret(JSON.stringify(refreshed), masterKey, aad);
+          return {
+            slot: { ...slot, oauth: refreshed },
+            update: {
+              id: row.id, provider: row.provider, kind: row.credentialType, original_iv: row.iv,
+              ciphertext: encrypted.ciphertext, iv: encrypted.iv, tag: encrypted.authTag,
+              expiry: row.expiresAt ? new Date(refreshed.expiresAtMs).toISOString() : null,
+            },
+          };
+        } catch {
+          return null;
+        }
+      }));
+      const updates = rotated.flatMap((item) => item ? [item.update] : []);
+      const result = sqlRows<{ id: string; generation: string }>(await sql`
+        WITH saved AS (
+          UPDATE user_provider_credentials c
+          SET ciphertext = r.ciphertext, iv = r.iv, auth_tag = r.tag,
+              expires_at = r.expiry, updated_at = now()
+          FROM jsonb_to_recordset(${JSON.stringify(updates)}::jsonb)
+            AS r(id text, provider text, kind text, original_iv text, ciphertext text, iv text,
+                 tag text, expiry timestamptz), verification v
+          WHERE c.id = r.id AND c.iv = r.original_iv AND c.credential_type = r.kind
+            AND c.user_id = ${userId} AND c.provider = r.provider
+            AND v.id = 'oauth-refresh-lease:' || c.id AND v.value = ${owner} AND v.expires_at > now()
+          RETURNING c.id
+        ), released AS (
+          DELETE FROM verification WHERE value = ${owner}
+            AND id IN (SELECT jsonb_array_elements_text(${JSON.stringify([...owned])}::jsonb))
+        ), bumped AS (
+          INSERT INTO verification (id, identifier, value, expires_at)
+          SELECT ${generationKey}, ${generationKey}, floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint::text,
+                 now() + interval '1 day'
+          WHERE EXISTS (SELECT 1 FROM saved)
+          ON CONFLICT (id) DO UPDATE SET
+            value = greatest(verification.value::bigint + 1, excluded.value::bigint)::text,
+            expires_at = excluded.expires_at, updated_at = now()
+          RETURNING value AS generation
+        )
+        SELECT id, generation FROM saved CROSS JOIN bumped`);
+      if (result[0]) generation = result[0].generation;
+      for (const item of rotated) {
+        if (item && result.some((r) => r.id === item.update.id)) saved.set(item.update.id, item.slot);
+      }
+    } catch {
+      // A network failure may have happened after the commit. Resolve from the DB.
+      break;
+    }
+  }
+  if (generation) await invalidateRotatedCredentials(env, userId, generation);
+  if (saved.size === pending.length) return [...saved.values()];
+
+  // Wait on leases only, then reload all failed or conflicting slots in one query.
+  invalidateEncryptedCredsIsolateCache(userId);
+  try {
+    for (let n = 0; waiting.length && n < 33; n++) {
+      const active = sqlRows(await sql`
+        SELECT id FROM verification WHERE expires_at > now()
+          AND id IN (SELECT jsonb_array_elements_text(${JSON.stringify(waiting)}::jsonb)) LIMIT 1`);
+      if (!active.length) break;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(20 * 2 ** n, 500)));
+    }
+    const current = await readVaultRows(db, userId);
+    const winners = current.filter((row) => !attempted.has(row.iv) && pending.some((slot) =>
+      !saved.has(slot.row.id) && slot.row.provider === row.provider && slot.row.keyLabel === row.keyLabel));
+    for (const row of winners) {
+      const slot = await decryptVaultSlot(row, userId, masterKey);
+      if (slot) saved.set(row.id, slot);
+    }
+  } catch {
+    // Only confirmed committed versions may be returned.
+  }
+  return [...saved.values()];
 }
 
 function resolveStatelessQuotaSource(
@@ -1925,216 +1972,58 @@ export async function resolveAllUserProviderCredentials(options: {
     }
   }
 
-  // 4. Ciphertext-only cached encrypted vault (`creds:v1:${userId}` KV TTL 3600s + 30s isolate RAM)
-  //    backed by Neon Postgres `user_provider_credentials` with parallel AES-256-GCM decryption.
-  //    Skipped completely when stateless `X-Provider-Key` already satisfies a pinned model!
-  if (!skipVaultLookup && !principal.isPlayground && env.WIRESEAL_BYOK_MASTER_KEY?.trim()) {
-    let encryptedRows: readonly EncryptedCredentialCacheRow[] | null = null;
-
-    const isolateEntry = encryptedCredsIsolateCache.get(principal.userId);
-    const isolateTtlMs =
-      isolateEntry && isolateEntry.rows.length === 0
-        ? EMPTY_ENCRYPTED_CREDS_ISOLATE_TTL_MS
-        : ENCRYPTED_CREDS_ISOLATE_TTL_MS;
-    if (
-      isolateEntry &&
-      nowMs >= isolateEntry.cachedAtMs &&
-      nowMs - isolateEntry.cachedAtMs < isolateTtlMs
-    ) {
-      encryptedRows = isolateEntry.rows;
-    } else {
-      if (isolateEntry) {
-        encryptedCredsIsolateCache.delete(principal.userId);
-      }
-
-      const credsKvKey = `${KV_ENCRYPTED_CREDS_PREFIX}${principal.userId}`;
-      if (env.GATEWAY_KV) {
-        try {
-          const kvCached = await env.GATEWAY_KV.get<EncryptedCredentialsKvEnvelope>(
-            credsKvKey,
-            'json',
-          );
-          if (kvCached && kvCached.version === 1 && Array.isArray(kvCached.rows)) {
-            encryptedRows = kvCached.rows;
-            setBoundedMapEntry(
-              encryptedCredsIsolateCache,
-              principal.userId,
-              { rows: encryptedRows, cachedAtMs: nowMs },
-              ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES,
-            );
-          }
-        } catch {
-          // Non-fatal KV read error — fall through to Postgres
+  // 4. Reuse one request-scoped client for cold loads, refreshes and reconciliation.
+  const masterKey = env.WIRESEAL_BYOK_MASTER_KEY?.trim();
+  if (!skipVaultLookup && !principal.isPlayground && masterKey) {
+    const userId = principal.userId;
+    let db: VaultDb | null = null;
+    const getDb = () => db ??= openPostgresDb(env);
+    try {
+      const rows = await cachedVaultRows(env, userId, nowMs, getDb, onBackgroundWrite);
+      const eligible = rows.filter((row) => row &&
+        (!candidateProviders?.size || candidateProviders.has(row.provider as UpstreamProviderId)) &&
+        !ignoredProviders?.has(row.provider as UpstreamProviderId));
+      const slots = await Promise.all(eligible.map((row) => decryptVaultSlot(row, userId, masterKey)));
+      const pending: (VaultSlot & { oauth: StoredOAuthEnvelope })[] = [];
+      const usable = new Set(byProvider.keys());
+      const selected: VaultSlot[] = [];
+      for (const slot of slots) {
+        if (!slot) continue;
+        const { oauth } = slot;
+        if (oauth?.refreshToken && nowMs >= oauth.expiresAtMs - OAUTH_REFRESH_SKEW_MS) {
+          pending.push({ ...slot, oauth });
+          continue;
+        }
+        if (isCurrentSlot(slot, nowMs)) {
+          usable.add(slot.row.provider as UpstreamProviderId);
+          selected.push(slot);
         }
       }
-
-      if (encryptedRows === null) {
-        const db = openPostgresDb(env);
-        if (db) {
-          let rows: Awaited<ReturnType<typeof db.query.userProviderCredentials.findMany>>;
-          try {
-            rows = await db.query.userProviderCredentials.findMany({
-              where: (table, { eq }) => eq(table.userId, principal.userId),
-            });
-          } finally {
-            await closeWiresealDb(db);
-          }
-
-          // Silently skip any legacy/retired provider rows (e.g. pollinations-byop, sambanova,
-          // tripo3d, assemblyai, jina) so existing Neon rows never break credential loading.
-          const activeRows = rows.filter(
-            (row) => typeof row.provider === 'string' && VALID_PROVIDERS.has(row.provider),
-          );
-
-          // Order 'primary' first, then by createdAt ascending
-          const sortedRows = [...activeRows].sort((a, b) => {
-            const aPrimary = (a.keyLabel ?? 'primary') === 'primary' ? 0 : 1;
-            const bPrimary = (b.keyLabel ?? 'primary') === 'primary' ? 0 : 1;
-            if (aPrimary !== bPrimary) return aPrimary - bPrimary;
-            return a.createdAt.getTime() - b.createdAt.getTime();
-          });
-
-          // Strictly AES-256-GCM ciphertext envelopes ONLY — ZERO plaintext ever stored in KV!
-          encryptedRows = sortedRows.map((row) => ({
-            provider: row.provider,
-            keyLabel: row.keyLabel?.trim() || 'primary',
-            credentialType: row.credentialType,
-            complianceGate: row.complianceAttestedAt ? row.complianceGate : null,
-            ciphertext: row.ciphertext,
-            iv: row.iv,
-            authTag: row.authTag,
-            expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
-            createdAtMs: row.createdAt.getTime(),
-          }));
-
-          setBoundedMapEntry(
-            encryptedCredsIsolateCache,
-            principal.userId,
-            { rows: encryptedRows, cachedAtMs: nowMs },
-            ENCRYPTED_CREDS_ISOLATE_MAX_ENTRIES,
-          );
-
-          // Skip KV writes for zero-BYOK accounts; isolate RAM caches [] for 2m so KV Free put budget is preserved.
-          if (env.GATEWAY_KV && encryptedRows.length > 0) {
-            const envelope: EncryptedCredentialsKvEnvelope = {
-              version: 1,
-              rows: encryptedRows,
-            };
-            const kvWrite = env.GATEWAY_KV
-              .put(credsKvKey, JSON.stringify(envelope), {
-                expirationTtl: ENCRYPTED_CREDS_KV_TTL_SECONDS,
-              })
-              .catch(() => {
-                // Non-fatal cache write failure
-              });
-            if (onBackgroundWrite) {
-              onBackgroundWrite(kvWrite);
-            } else {
-              await kvWrite;
-            }
-          }
+      const renewable = new Set(pending.filter((slot) => slot.oauth.expiresAtMs > nowMs)
+        .map((slot) => slot.row.provider));
+      const refresh = pending.filter(({ row, oauth }) =>
+        !usable.has(row.provider as UpstreamProviderId) &&
+        (!renewable.has(row.provider) || oauth.expiresAtMs > nowMs));
+      for (const slot of pending) {
+        if (usable.has(slot.row.provider as UpstreamProviderId)) {
+          selected.push(slot);
         }
       }
-    }
-
-    if (encryptedRows && encryptedRows.length > 0) {
-      const masterKey = env.WIRESEAL_BYOK_MASTER_KEY.trim();
-      const eligibleRows = encryptedRows.filter((row) => {
-        if (!row || typeof row.provider !== 'string' || !VALID_PROVIDERS.has(row.provider)) {
-          return false;
-        }
-        // Pre-retirement Z AI keys must be re-saved with explicit regional consent.
-        if (row.provider === 'z-ai' && row.complianceGate !== PROVIDER_METADATA['z-ai'].complianceGate) {
-          return false;
-        }
-        if (candidateProviders && candidateProviders.size > 0 && !candidateProviders.has(row.provider as UpstreamProviderId)) {
-          return false;
-        }
-        // Refreshable OAuth providers may store a short-lived access-token expiresAt on the DB row
-        // alongside a rotating refreshToken inside the encrypted StoredOAuthEnvelope; defer expiry check until after decrypt!
-        if (isRefreshableOAuthProvider(row.provider)) {
-          return true;
-        }
-        return !isCredentialExpired(row.expiresAt, nowMs);
-      });
-
-      // Parallelize AES-256-GCM decryption across all user credentials (uses cached CryptoKey in @wireseal/shared!)
-      const decryptedList = await Promise.all(
-        eligibleRows.map(async (row): Promise<ResolvedProviderCredential | null> => {
-          const provider = row.provider as UpstreamProviderId;
-          const keyLabel = row.keyLabel?.trim() || 'primary';
-          const envelope = {
-            algorithm: 'AES-256-GCM' as const,
-            ciphertext: row.ciphertext,
-            iv: row.iv,
-            authTag: row.authTag,
-          };
-
-          let decrypted: string | null = null;
-          let matchedAad = `${principal.userId}:${provider}`;
-          try {
-            decrypted = await decryptSecret(envelope, masterKey, matchedAad);
-          } catch {
-            try {
-              matchedAad = `${principal.userId}:${provider}:${keyLabel}`;
-              decrypted = await decryptSecret(envelope, masterKey, matchedAad);
-            } catch {
-              decrypted = null;
-            }
-          }
-
-          if (!decrypted?.trim()) return null;
-          const trimmedPlaintext = decrypted.trim();
-
-          const oauthEnvelope = parseStoredOAuthEnvelope(trimmedPlaintext);
-          if (oauthEnvelope) {
-            // Isolate per-row OAuth refresh failures so one unhealthy provider never aborts the entire vault load!
-            let effectiveToken: string | null = null;
-            try {
-              effectiveToken = await resolveOAuthEnvelopeToken({
-                userId: principal.userId,
-                keyLabel,
-                envelope: oauthEnvelope,
-                rowExpiresAt: row.expiresAt,
-                aad: matchedAad,
-                masterKey,
-                env,
-                fetchImpl,
-                nowMs,
-              });
-            } catch {
-              effectiveToken = null;
-            }
-            if (!effectiveToken) return null;
-            return {
-              provider,
-              keyLabel,
-              apiKey: effectiveToken,
-              quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
-              expiresAt: null,
-            };
-          }
-
-          // Non-envelope credential on a refreshable provider still obeys row.expiresAt
-          if (isCredentialExpired(row.expiresAt, nowMs)) {
-            return null;
-          }
-
-          return {
-            provider,
-            keyLabel,
-            apiKey: trimmedPlaintext,
-            quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
-            expiresAt: row.expiresAt,
-          };
-        }),
-      );
-
-      for (const cred of decryptedList) {
-        if (cred) {
-          pushUnique(cred);
-        }
+      if (refresh.length) {
+        const client = getDb();
+        const results = client
+          ? await refreshVaultSlots(refresh, client, userId, masterKey, env, fetchImpl)
+          : refresh;
+        selected.push(...results);
       }
+      // Renewing another slot can take the originally usable tokens past expiry.
+      const current = refresh.length ? Math.max(nowMs, Date.now()) : nowMs;
+      for (const slot of selected) {
+        const cred = usableCredential(slot, current);
+        if (cred) pushUnique(cred);
+      }
+    } finally {
+      await closeWiresealDb(db);
     }
   }
 
@@ -2208,6 +2097,7 @@ export async function resolveUserProviderCredential(options: {
   const all = await resolveAllUserProviderCredentials({
     principal: options.principal,
     env: options.env,
+    candidateProviders: new Set([options.provider]),
     nowMs: options.nowMs,
     fetchImpl: options.fetchImpl,
     defaultStatelessProvider: options.defaultStatelessProvider,

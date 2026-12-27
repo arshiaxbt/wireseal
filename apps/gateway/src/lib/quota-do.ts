@@ -7,6 +7,7 @@ import {
   type ProviderRateWindowDefault,
   type QuotaSource,
 } from '@wireseal/shared';
+import { flushDurableApiKeyUsage } from './auth.js';
 import { parsePositiveInt, type GatewayBindings } from '../env.js';
 
 export {
@@ -1857,8 +1858,56 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     return this.flushDirtyState();
   }
 
+  private usageTableReady = false;
+
+  private ensureApiKeyUsageTable(): void {
+    if (this.usageTableReady) return;
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS pending_api_key_usage (
+      batch_id TEXT PRIMARY KEY, key_id TEXT NOT NULL, user_id TEXT NOT NULL,
+      delta INTEGER NOT NULL, last_ms INTEGER NOT NULL, sealed INTEGER NOT NULL DEFAULT 0
+    )`);
+    this.sql.exec(`CREATE UNIQUE INDEX IF NOT EXISTS open_api_key_usage
+      ON pending_api_key_usage (key_id, user_id) WHERE sealed = 0`);
+    this.usageTableReady = true;
+  }
+
+  private async enqueueApiKeyUsage(apiKeyId: string, userId: string, nowMs: number) {
+    this.ensureApiKeyUsageTable();
+    if (!this.alarmScheduled) {
+      // Preserve an alarm that was scheduled by a previous instance.
+      if (!(await this.ctx.storage.getAlarm?.())) {
+        await this.ctx.storage.setAlarm(Date.now() + DO_FLUSH_ALARM_INTERVAL_MS);
+      }
+      this.alarmScheduled = true;
+    }
+    this.sql.exec(`INSERT INTO pending_api_key_usage (batch_id, key_id, user_id, delta, last_ms)
+      VALUES (?, ?, ?, 1, ?)
+      ON CONFLICT (key_id, user_id) WHERE sealed = 0 DO UPDATE SET
+        delta = delta + 1, last_ms = MAX(last_ms, excluded.last_ms)`,
+      crypto.randomUUID(), apiKeyId, userId, nowMs);
+  }
+
   override async alarm(): Promise<void> {
     this.flushDirtyState();
+    if (!this.env.DATABASE_URL && !this.env.NEON_HD?.connectionString) return;
+    this.ensureApiKeyUsageTable();
+    // Seal before yielding. Concurrent increments go into a fresh open batch.
+    this.sql.exec('UPDATE pending_api_key_usage SET sealed = 1 WHERE sealed = 0');
+    const batches = this.sql.exec<{
+      batchId: string; apiKeyId: string; userId: string; delta: number; lastRequestMs: number;
+    }>(`SELECT batch_id AS batchId, key_id AS apiKeyId, user_id AS userId,
+        delta, last_ms AS lastRequestMs FROM pending_api_key_usage WHERE sealed = 1 LIMIT 32`).toArray();
+    try {
+      for (const batch of batches) {
+        await flushDurableApiKeyUsage(this.env, batch);
+        this.sql.exec('DELETE FROM pending_api_key_usage WHERE batch_id = ?', batch.batchId);
+      }
+    } finally {
+      if (this.sql.exec('SELECT 1 FROM pending_api_key_usage LIMIT 1').toArray().length) {
+        await this.ctx.storage.setAlarm(Date.now() + DO_FLUSH_ALARM_INTERVAL_MS);
+        this.alarmScheduled = true;
+      }
+    }
   }
 
   private ensureSchema(): void {
@@ -3580,6 +3629,14 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (request.method === 'POST' && url.pathname === '/api-key-usage') {
+      const { apiKeyId, userId, nowMs } = await request.json() as {
+        apiKeyId: string; userId: string; nowMs: number;
+      };
+      if (!apiKeyId || !userId || !Number.isSafeInteger(nowMs)) return new Response(null, { status: 400 });
+      await this.enqueueApiKeyUsage(apiKeyId, userId, nowMs);
+      return new Response(null, { status: 204 });
+    }
     if (request.method === 'POST' && url.pathname === '/acquire') {
       const payload = (await request.json()) as AcquireQuotaInput;
       return Response.json(await this.acquire(payload));

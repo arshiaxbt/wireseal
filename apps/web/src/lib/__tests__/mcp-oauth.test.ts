@@ -80,11 +80,7 @@ describe('MCP OAuth 2.1 Core Engine', () => {
         revocation_endpoint: 'https://wireseal.dev/api/oauth/mcp/revoke',
         revocation_endpoint_auth_methods_supported: ['none'],
         response_types_supported: ['code'],
-        grant_types_supported: [
-          'authorization_code',
-          'refresh_token',
-          'urn:workos:agent-auth:grant-type:claim',
-        ],
+        grant_types_supported: ['authorization_code'],
         code_challenge_methods_supported: ['S256'],
         token_endpoint_auth_methods_supported: ['none'],
         scopes_supported: ['mcp:read', 'mcp:inference'],

@@ -16,10 +16,9 @@ import {
   serializeApiKeyMetadata,
   user as userTable,
 } from '@wireseal/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { checkDemoKeyMintQuota, mintFirstApiKeyInNeon, recordDemoKeyMint } from './api-key-limits';
 import { getAuth } from './auth';
-import { lockOAuthIdentity, readCommitted } from './user-mutation';
 import {
   DEMO_SESSION_COOKIE_NAME,
   getDemoKeysStore,
@@ -339,6 +338,7 @@ export async function resolveOpenRouterIdentity(
     try {
       const keyInfoRes = await fetch('https://openrouter.ai/api/v1/key', {
         method: 'GET',
+        redirect: 'manual',
         headers: {
           Authorization: `Bearer ${exchangedKey}`,
           'HTTP-Referer': 'https://wireseal.dev',
@@ -549,66 +549,40 @@ async function synthesizeScopedCollisionEmail(
   return `${prefix}_${hash}@oauth.wireseal.dev`;
 }
 
-/** Resolve a login under the same identity lock as explicit account links. */
-async function resolveOrProvisionPostgresUser(
-  databaseUrl: string,
-  identity: ExternalOAuthIdentity,
-  requestUrl: URL,
-): Promise<string | null> {
+// AES-GCM binds the credential to the user ID. This is only a prediction for
+// encryption. The write transaction rechecks it after taking both locks.
+async function predictLoginOwner(
+  databaseUrl: string, identity: ExternalOAuthIdentity, requestUrl: URL,
+) {
   const db = createNeonHttpDb(databaseUrl);
-  const authInstance = await getAuth(requestUrl);
-  const authCtx = await authInstance.$context;
-  const accountId = authCtx.generateId({ model: 'account' }) || randomId('acc_');
-  const newId = authCtx.generateId({ model: 'user' }) || randomId('usr_');
+  const authCtx = await (await getAuth(requestUrl)).$context;
   const email = identity.email.toLowerCase();
-  const collisionEmail = await synthesizeScopedCollisionEmail(identity);
-  const match = and(
-    eq(account.providerId, identity.providerId),
-    eq(account.accountId, identity.accountId),
-  );
-
-  // Prefer the persisted account, then a mutually verified email, then a
-  // fresh user. Never grant ownership via an unverified email collision.
-  const [, , intended, owners] = await db.batch([
-    readCommitted(db),
-    lockOAuthIdentity(db, identity.providerId, identity.accountId),
-    db.execute<{ id: string }>(sql`
-      WITH linked AS (
-        SELECT DISTINCT user_id FROM ${account} WHERE ${match} LIMIT 2
-      ), email_owner AS (
-        SELECT id, email_verified FROM ${userTable}
-        WHERE email = ${email} AND NOT EXISTS (SELECT 1 FROM linked)
-        FOR NO KEY UPDATE
-      ), verified AS (
-        SELECT id FROM email_owner WHERE email_verified AND ${identity.emailVerified}
-      ), created AS (
-        INSERT INTO ${userTable} (id, name, email, email_verified, image, created_at, updated_at)
-        SELECT ${newId}, ${identity.name},
-               CASE WHEN EXISTS (SELECT 1 FROM email_owner) THEN ${collisionEmail} ELSE ${email} END,
-               ${identity.emailVerified} AND NOT EXISTS (SELECT 1 FROM email_owner),
-               ${identity.image}, statement_timestamp(), statement_timestamp()
-        WHERE NOT EXISTS (SELECT 1 FROM linked) AND NOT EXISTS (SELECT 1 FROM verified)
-        RETURNING id
-      ), candidate AS (
-        SELECT user_id AS id FROM linked
-        UNION ALL SELECT id FROM verified
-        UNION ALL SELECT id FROM created
-      ), attached AS (
-        INSERT INTO ${account} (id, account_id, provider_id, user_id, scope, created_at, updated_at)
-        SELECT ${accountId}, ${identity.accountId}, ${identity.providerId}, id, ${identity.scope},
-               statement_timestamp(), statement_timestamp()
-        FROM candidate WHERE NOT EXISTS (SELECT 1 FROM linked)
-      )
-      SELECT id FROM candidate
-    `),
-    db.selectDistinct({ userId: account.userId }).from(account).where(match).limit(2),
-  ]);
-
-  const expected = intended.rows[0]?.id;
-  if (!expected || intended.rows.length !== 1 || owners.length !== 1 || owners[0]?.userId !== expected) {
-    return null;
-  }
-  return expected;
+  const result = await db.execute<{ id: string; linked: boolean }>(sql`
+    WITH linked AS (
+      SELECT DISTINCT user_id FROM ${account}
+      WHERE provider_id = ${identity.providerId} AND account_id = ${identity.accountId} LIMIT 2
+    )
+    SELECT user_id AS id, true AS linked FROM linked
+    UNION ALL SELECT id, false FROM ${userTable}
+    WHERE email = ${email} AND email_verified AND ${identity.emailVerified}
+      AND NOT EXISTS (SELECT 1 FROM linked)
+  `);
+  if (result.rows.length > 1) return null;
+  const owner = result.rows[0];
+  const userId = owner?.id ?? (authCtx.generateId({ model: 'user' }) || randomId('usr_'));
+  return {
+    actor: { userId, isDemo: false },
+    accountLink: {
+      newLinkId: owner?.linked ? null : authCtx.generateId({ model: 'account' }) || randomId('acc_'),
+      accountId: identity.accountId,
+      scope: identity.scope,
+      login: {
+        create: !owner, email, emailVerified: identity.emailVerified,
+        name: identity.name, image: identity.image,
+        collisionEmail: await synthesizeScopedCollisionEmail(identity),
+      },
+    },
+  };
 }
 
 async function createBetterAuthSessionForUser(
@@ -767,6 +741,7 @@ export async function completeOAuthLoginAndProvision(
   const setCookies: string[] = [];
   let actor: CredentialActor;
   let accountLink: UpsertCredentialInput['accountLink'];
+  let loginIdentity: ExternalOAuthIdentity | undefined;
 
   try {
     if (input.cookieUserId !== null) {
@@ -790,10 +765,10 @@ export async function completeOAuthLoginAndProvision(
     } else if (databaseUrl) {
       const identity = await input.resolveIdentity();
       if (identity.providerId !== input.provider) return oauthFailure('session_failed');
-      const userId = await resolveOrProvisionPostgresUser(databaseUrl, identity, input.requestUrl);
-      if (!userId) return oauthFailure('session_failed');
-      actor = { userId, isDemo: false };
-      accountLink = { newLinkId: null, accountId: identity.accountId, scope: identity.scope };
+      loginIdentity = identity;
+      const prediction = await predictLoginOwner(databaseUrl, identity, input.requestUrl);
+      if (!prediction) return oauthFailure('session_failed');
+      ({ actor, accountLink } = prediction);
     } else if (demoAllowed) {
       actor = { userId: 'demo-user-local', isDemo: true };
       setCookies.push(buildDemoSessionSetCookie(input.requestUrl));
@@ -801,7 +776,7 @@ export async function completeOAuthLoginAndProvision(
       return oauthFailure('session_failed');
     }
 
-    const saved = await upsertEncryptedCredential({
+    const save = () => upsertEncryptedCredential({
       actor,
       accountLink,
       provider: input.provider,
@@ -811,6 +786,14 @@ export async function completeOAuthLoginAndProvision(
       complianceGate: input.complianceGate,
       expiresAt: input.expiresAt ?? null,
     });
+    let saved = await save();
+    if (!saved.ok && saved.status === 409 && accountLink?.login?.create && loginIdentity && databaseUrl) {
+      // Another login may have provisioned the identity while we were encrypting.
+      const prediction = await predictLoginOwner(databaseUrl, loginIdentity, input.requestUrl);
+      if (!prediction || prediction.actor.userId === actor.userId) return oauthFailure('session_failed');
+      ({ actor, accountLink } = prediction);
+      saved = await save();
+    }
     if (!saved.ok) {
       if (saved.status === 409) {
         return oauthFailure(input.cookieUserId === null ? 'session_failed' : 'account_already_linked');

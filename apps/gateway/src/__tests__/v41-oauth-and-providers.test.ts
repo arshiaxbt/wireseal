@@ -5,7 +5,7 @@ import {
   WIRESEAL_HEADERS,
   type QuotaSource,
 } from '@wireseal/shared';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGatewayApp } from '../index.js';
 import {
   CLOUDFLARE_OAUTH_TOKEN_URL,
@@ -39,26 +39,45 @@ import {
 } from './helpers.js';
 
 interface RecordedSqlUpdate {
-  readonly query: string;
-  readonly values: readonly unknown[];
+  id: string;
+  provider: string;
+  kind: string;
+  ciphertext: string;
+  iv: string;
+  tag: string;
+  original_iv: string;
 }
 
 const recordedSqlUpdates: RecordedSqlUpdate[] = [];
+const leases = new Set<string>();
 
 vi.mock('@wireseal/db', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@wireseal/db')>();
   const fakeSqlClient = async (strings: TemplateStringsArray, ...values: unknown[]) => {
-    recordedSqlUpdates.push({
-      query: strings.join('?').replace(/\s+/g, ' ').trim(),
-      values,
-    });
-    return [];
+    const query = strings.join('?');
+    if (query.trimStart().startsWith('INSERT INTO verification')) {
+      const requested = JSON.parse(String(values[1])) as { id: string }[];
+      return requested.flatMap(({ id }) => {
+        if (leases.has(id) || recordedSqlUpdates.some((row) => row.id === id)) return [];
+        leases.add(id);
+        return [{ id: `oauth-refresh-lease:${id}` }];
+      });
+    }
+    if (query.includes('UPDATE user_provider_credentials')) {
+      const updates = JSON.parse(String(values[0])) as RecordedSqlUpdate[];
+      for (const update of updates) leases.delete(update.id);
+      recordedSqlUpdates.push(...updates);
+      return updates.map((update) => ({ ...update, generation: String(recordedSqlUpdates.length) }));
+    }
+    return [...leases].map((id) => ({ id }));
   };
-  return {
-    ...actual,
-    createNeonHttpDb: () => ({ $client: fakeSqlClient }),
-    createHyperdriveDb: () => ({ $client: fakeSqlClient }),
-  };
+  const db = () => ({
+    $client: fakeSqlClient,
+    query: { userProviderCredentials: { findMany: async () => recordedSqlUpdates.map((row) => ({
+      ...row, credentialType: row.kind, authTag: row.tag, keyLabel: 'primary', createdAt: new Date(),
+    })) } },
+  });
+  return { ...actual, createNeonHttpDb: db, createHyperdriveDb: db };
 });
 
 function makeOkCompletion(model: string, content = 'ok'): Response {
@@ -82,7 +101,9 @@ function makeOkCompletion(model: string, content = 'ok'): Response {
 }
 
 describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating Refresh, Strict ZDR & Media Endpoints', () => {
+  afterEach(() => { vi.useRealTimers(); });
   beforeEach(() => {
+    leases.clear();
     recordedSqlUpdates.length = 0;
     resetAuthCachesForTests();
     resetCatalogSyncCacheForTests();
@@ -446,6 +467,8 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     const masterKey = Buffer.alloc(32, 0x4b).toString('base64');
     const userId = 'user_kilo_oauth_1';
     const nowMs = Date.parse('2026-12-23T12:30:00.000Z');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(nowMs);
     const aad = `${userId}:kilo-gateway`;
 
     // 1. Fresh non-expired envelope returns accessToken directly with 0 token endpoint calls
@@ -464,8 +487,10 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
       `${KV_ENCRYPTED_CREDS_PREFIX}${userId}`,
       JSON.stringify({
         version: 1,
+        generation: '0',
         rows: [
           {
+            id: 'cred_kilo-gateway',
             provider: 'kilo-gateway',
             keyLabel: 'primary',
             credentialType: 'oauth-kilo',
@@ -525,8 +550,10 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
       `${KV_ENCRYPTED_CREDS_PREFIX}${userId}`,
       JSON.stringify({
         version: 1,
+        generation: '0',
         rows: [
           {
+            id: 'cred_kilo-gateway',
             provider: 'kilo-gateway',
             keyLabel: 'primary',
             credentialType: 'oauth-kilo',
@@ -549,7 +576,7 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
       capturedTokenUrl = String(input);
       capturedForm = new URLSearchParams(String(init?.body ?? ''));
       capturedAuthHeader = new Headers(init?.headers).get('authorization');
-      // Yield a tick so all 4 concurrent callers coalesce onto the same single-flight Promise!
+      // Yield a tick so all 4 concurrent callers contend for the same database lease.
       await new Promise((r) => setTimeout(r, 15));
       return new Response(
         JSON.stringify({
@@ -590,12 +617,10 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
 
     // Atomically persisted re-encrypted envelope to Neon DB + invalidated KV cache!
     expect(recordedSqlUpdates).toHaveLength(1);
-    expect(recordedSqlUpdates[0]!.query).toContain('UPDATE user_provider_credentials SET ciphertext =');
-    const [newCiphertext, newIv, newAuthTag, _newExp, _updatedAt, persistedUserId, persistedProv, persistedLabel] =
-      recordedSqlUpdates[0]!.values as [string, string, string, Date | null, Date, string, string, string];
-    expect(persistedUserId).toBe(userId);
-    expect(persistedProv).toBe('kilo-gateway');
-    expect(persistedLabel).toBe('primary');
+    const { ciphertext: newCiphertext, iv: newIv, tag: newAuthTag } = recordedSqlUpdates[0]!;
+    expect(recordedSqlUpdates[0]).toMatchObject({
+      id: 'cred_kilo-gateway', provider: 'kilo-gateway', original_iv: encExpired.iv, kind: 'oauth-kilo',
+    });
 
     const persistedPlaintext = await decryptSecret(
       { algorithm: 'AES-256-GCM', ciphertext: newCiphertext, iv: newIv, authTag: newAuthTag },
@@ -619,6 +644,8 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     const userId = 'user_cf_kado_oauth_1';
     const cfAccountId = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
     const nowMs = Date.parse('2026-12-23T12:40:00.000Z');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(nowMs);
 
     const cfEnv: StoredOAuthEnvelope = {
       __wiresealOAuth: 1,
@@ -647,8 +674,10 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
       `${KV_ENCRYPTED_CREDS_PREFIX}${userId}`,
       JSON.stringify({
         version: 1,
+        generation: '0',
         rows: [
           {
+            id: 'cred_cloudflare-workers-ai',
             provider: 'cloudflare-workers-ai',
             keyLabel: 'primary',
             credentialType: 'oauth-cloudflare',
@@ -659,6 +688,7 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
             createdAtMs: nowMs - 10_000,
           },
           {
+            id: 'cred_kado',
             provider: 'kado',
             keyLabel: 'primary',
             credentialType: 'oauth-kado',
@@ -723,15 +753,15 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     expect(seenRefreshForms.get(KADO_OAUTH_TOKEN_URL)?.get('client_id')).toBe('kado_client_id_456');
 
     // Verify Cloudflare persisted envelope kept original refreshToken + accountId
-    const cfUpdate = recordedSqlUpdates.find((u) => u.values[6] === 'cloudflare-workers-ai');
+    const cfUpdate = recordedSqlUpdates.find((u) => u.provider === 'cloudflare-workers-ai');
     expect(cfUpdate).toBeDefined();
     const cfDecrypted = JSON.parse(
       await decryptSecret(
         {
           algorithm: 'AES-256-GCM',
-          ciphertext: String(cfUpdate!.values[0]),
-          iv: String(cfUpdate!.values[1]),
-          authTag: String(cfUpdate!.values[2]),
+          ciphertext: cfUpdate!.ciphertext,
+          iv: cfUpdate!.iv,
+          authTag: cfUpdate!.tag,
         },
         masterKey,
         `${userId}:cloudflare-workers-ai`,

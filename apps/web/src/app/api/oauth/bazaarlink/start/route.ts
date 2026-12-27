@@ -10,7 +10,7 @@ import {
   buildPkceSetCookieHeader,
   generatePkceMaterial,
   redirectToKeys,
-  sanitizeOAuthReturnTo,
+  prepareOAuthStart,
   sanitizeReturnModel,
   sealPkceStateCookie,
 } from '@/lib/oauth-pkce';
@@ -31,7 +31,8 @@ export async function GET(request: Request) {
 
   const isDemo = actor ? actor.isDemo : demoAllowed;
   const returnModel = sanitizeReturnModel(requestUrl.searchParams.get('model'));
-  const returnTo = sanitizeOAuthReturnTo(requestUrl.searchParams.get('return_to'));
+  const returnTo = await prepareOAuthStart(request, canonicalUrl, isDemo);
+  if (returnTo instanceof NextResponse) return returnTo;
   const zdrParam = requestUrl.searchParams.get('zdr')?.trim().toLowerCase();
   const zdrOnly = zdrParam === '1' || zdrParam === 'true';
 
@@ -63,6 +64,6 @@ export async function GET(request: Request) {
 
   const response = NextResponse.redirect(authUrl, { status: 303 });
   response.headers.set('Cache-Control', 'no-store');
-  response.headers.append('Set-Cookie', buildPkceSetCookieHeader(canonicalUrl, sealedCookie));
+  response.headers.append('Set-Cookie', buildPkceSetCookieHeader(canonicalUrl, sealedCookie, state));
   return response;
 }

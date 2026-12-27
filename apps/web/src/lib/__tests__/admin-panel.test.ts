@@ -293,7 +293,7 @@ describe('Wireseal Owner Admin Panel security & audit remediation', () => {
     expect(json.users[0]?.adminPausedKeys).toBe(1);
   });
 
-  it('H1/H2/M1/M8: disables keys atomically in batch, writes admin:paused-users:v1, avoids raw key hashes, and records PII-free audit', async () => {
+  it('H1/H2/M1/M8: disables keys atomically in batch, writes admin:paused-users:v1, fences changed keys, and records PII-free audit', async () => {
     mockEnv.ADMIN_USER_IDS = 'usr_owner';
     mockSessionUser.current = {
       id: 'usr_owner',
@@ -305,7 +305,7 @@ describe('Wireseal Owner Admin Panel security & audit remediation', () => {
     mockDbBatch.mockResolvedValueOnce([
       { rows: [] }, // readCommitted
       [{ id: 'usr_bad' }], // lockUser
-      { rows: [{ id: 'k1' }] }, // updateKeys (active eligible only)
+      { rows: [{ id: 'k1', key_hash: 'test-hash' }] }, // updateKeys (active eligible only)
       { rows: [{ id: 's1' }, { id: 's2' }] }, // deleteSessions
     ]);
 
@@ -318,7 +318,10 @@ describe('Wireseal Owner Admin Panel security & audit remediation', () => {
     );
     expect(res.status).toBe(200);
     expect(mockDbBatch).toHaveBeenCalledTimes(1);
-    expect(mockKv.delete).not.toHaveBeenCalled();
+    expect(kvStore.get('apikey:revoked:sha256:test-hash')).toMatch(/^revoked:/);
+    expect(mockKv.delete).toHaveBeenCalledWith('apikey:sha256:test-hash');
+    expect(await res.text()).not.toContain('test-hash');
+    expect(kvStore.get(KV_ADMIN_AUDIT_KEY)).not.toContain('test-hash');
 
     const pausedRaw = kvStore.get(KV_ADMIN_PAUSED_USERS_KEY);
     expect(pausedRaw).toBeDefined();
@@ -362,7 +365,7 @@ describe('Wireseal Owner Admin Panel security & audit remediation', () => {
     mockDbBatch.mockResolvedValueOnce([
       { rows: [] }, // readCommitted
       [{ id: 'usr_capped' }], // lockUser
-      { rows: [{ id: 'k1' }] }, // restored
+      { rows: [{ id: 'k1', key_hash: 'test-hash' }] }, // restored
       { rows: [{ id: 'k2' }] }, // remaining admin-paused
     ]);
 
@@ -374,6 +377,7 @@ describe('Wireseal Owner Admin Panel security & audit remediation', () => {
       }),
     );
     expect(partialRes.status).toBe(200);
+    expect(kvStore.get('apikey:revoked:sha256:test-hash')).toMatch(/^active:/);
     const partialJson = (await partialRes.json()) as {
       affectedKeys: number;
       remainingPausedKeyCount: number;

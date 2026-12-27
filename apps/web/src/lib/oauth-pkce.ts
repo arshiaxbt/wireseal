@@ -11,6 +11,7 @@ import {
   utf8ToBytes,
   type EncryptedEnvelope,
 } from '@wireseal/shared';
+import { MAX_MCP_RETURN_BYTES, saveMcpAuthorizeRequest } from './mcp-oauth';
 import { getVaultMasterKey } from './credentials-store';
 
 export const OAUTH_PKCE_PROVIDERS = [
@@ -78,13 +79,14 @@ export function sanitizeReturnModel(raw: string | null | undefined): string | nu
 
 /**
  * Strictly validates an optional same-origin relative `return_to` path for OAuth login callbacks.
- * Only permits `/oauth/authorize` paths (e.g. preserving MCP OAuth 2.1 consent query params)
+ * Only permits the consent page and its opaque, same-origin resume handle
  * so this parameter can never become an open redirect.
  */
 export function sanitizeOAuthReturnTo(raw: string | null | undefined): string | null {
   if (!raw || typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2048) return null;
+  if (!trimmed || utf8ToBytes(trimmed).length > MAX_MCP_RETURN_BYTES) return null;
+  if (/^\/api\/oauth\/mcp\/authorize\?req=[A-Za-z0-9_-]{32}$/.test(trimmed)) return trimmed;
   if (!trimmed.startsWith('/oauth/authorize')) return null;
   if (trimmed.startsWith('//') || trimmed.includes('\\') || /[\u0000-\u001f\u007f]/.test(trimmed)) {
     return null;
@@ -97,6 +99,28 @@ export function sanitizeOAuthReturnTo(raw: string | null | undefined): string | 
     return `${parsed.pathname}${parsed.search}`;
   } catch {
     return null;
+  }
+}
+
+export async function prepareOAuthStart(request: Request, canonicalUrl: URL, isDemo: boolean) {
+  const prefix = `${getOAuthPkceCookieName(canonicalUrl)}_`;
+  const cookies = request.headers.get('cookie')?.split(';') ?? [];
+  const error = (code: string, status: number) =>
+    NextResponse.json({ error: code }, { status, headers: { 'Cache-Control': 'no-store' } });
+  if (cookies.filter((pair) => pair.trim().startsWith(prefix)).length >= 8) {
+    return error('too_many_pending_flows', 429);
+  }
+  const raw = canonicalUrl.searchParams.get('return_to');
+  if (!raw) return null;
+  if (utf8ToBytes(raw).length > MAX_MCP_RETURN_BYTES) return error('invalid_request', 413);
+  const path = sanitizeOAuthReturnTo(raw);
+  if (!path) return error('invalid_request', 400);
+  if (path.startsWith('/api/oauth/mcp/authorize?')) return path;
+  try {
+    return await saveMcpAuthorizeRequest(path, canonicalUrl, { allowDemoFallback: isDemo })
+      ?? error('invalid_request', 400);
+  } catch {
+    return error('temporarily_unavailable', 503);
   }
 }
 
@@ -123,13 +147,15 @@ export async function generatePkceMaterial(): Promise<PkceMaterial> {
  * - On HTTPS: `__Host-wireseal_oauth_pkce` (requires `Secure`, `Path=/`, and NO `Domain`).
  * - On `http://localhost`: `wireseal_oauth_pkce` (`Path=/`).
  */
-export function getOAuthPkceCookieName(requestUrl: URL): string {
-  return requestUrl.protocol === 'https:' ? HOST_COOKIE_NAME : LOCAL_COOKIE_NAME;
+export function getOAuthPkceCookieName(requestUrl: URL, state?: string): string {
+  const base = requestUrl.protocol === 'https:' ? HOST_COOKIE_NAME : LOCAL_COOKIE_NAME;
+  // Generated states are exactly 32 base64url characters. Never reflect arbitrary query text.
+  return state && /^[A-Za-z0-9_-]{32}$/.test(state) ? `${base}_${state}` : base;
 }
 
-export function buildPkceSetCookieHeader(requestUrl: URL, value: string): string {
+export function buildPkceSetCookieHeader(requestUrl: URL, value: string, state: string): string {
   const isHttps = requestUrl.protocol === 'https:';
-  const name = getOAuthPkceCookieName(requestUrl);
+  const name = getOAuthPkceCookieName(requestUrl, state);
   const parts = [
     `${name}=${value}`,
     'HttpOnly',
@@ -141,9 +167,9 @@ export function buildPkceSetCookieHeader(requestUrl: URL, value: string): string
   return parts.join('; ');
 }
 
-export function buildPkceClearCookieHeader(requestUrl: URL): string {
+export function buildPkceClearCookieHeader(requestUrl: URL, state: string): string {
   const isHttps = requestUrl.protocol === 'https:';
-  const name = getOAuthPkceCookieName(requestUrl);
+  const name = getOAuthPkceCookieName(requestUrl, state);
   const parts = [
     `${name}=`,
     'HttpOnly',
@@ -251,8 +277,9 @@ export async function verifyPkceStateCookie(input: {
     return { ok: false, reason: 'state_mismatch' };
   }
 
-  const cookieName = getOAuthPkceCookieName(input.requestUrl);
-  const rawCookie = readCookieFromHeader(input.cookieHeader, cookieName);
+  const cookieName = getOAuthPkceCookieName(input.requestUrl, candidateStates[0]);
+  const rawCookie = readCookieFromHeader(input.cookieHeader, cookieName)
+    ?? readCookieFromHeader(input.cookieHeader, getOAuthPkceCookieName(input.requestUrl));
   if (!rawCookie) {
     return { ok: false, reason: 'missing_cookie' };
   }
@@ -321,6 +348,13 @@ export async function verifyPkceStateCookie(input: {
   }
 }
 
+function clearCallbackCookie(response: NextResponse, requestUrl: URL) {
+  const states = requestUrl.searchParams.getAll('state').map((s) => s.trim()).filter(Boolean);
+  const state = states[0];
+  if (!state || !/^[A-Za-z0-9_-]{32}$/.test(state) || states.some((s) => s !== state)) return;
+  response.headers.append('Set-Cookie', buildPkceClearCookieHeader(requestUrl, state));
+}
+
 /**
  * Builds a canonical 303 redirect to `/keys` with query parameters, optional single-use
  * PKCE cookie expiration, and optional extra Set-Cookie headers (session + one-time key reveal).
@@ -340,7 +374,7 @@ export function redirectToKeys(
   const response = NextResponse.redirect(target, { status: 303 });
   response.headers.set('Cache-Control', 'no-store');
   if (options?.clearPkceCookie) {
-    response.headers.append('Set-Cookie', buildPkceClearCookieHeader(requestUrl));
+    clearCallbackCookie(response, requestUrl);
   }
   if (options?.extraSetCookies) {
     for (const cookieHeader of options.extraSetCookies) {
@@ -367,7 +401,7 @@ export function redirectToValidatedPath(
   const response = NextResponse.redirect(target, { status: 303 });
   response.headers.set('Cache-Control', 'no-store');
   if (options?.clearPkceCookie) {
-    response.headers.append('Set-Cookie', buildPkceClearCookieHeader(requestUrl));
+    clearCallbackCookie(response, requestUrl);
   }
   if (options?.extraSetCookies) {
     for (const cookieHeader of options.extraSetCookies) {

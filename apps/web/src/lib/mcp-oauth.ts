@@ -10,7 +10,14 @@ import {
   utf8ToBytes,
   type EncryptedEnvelope,
 } from '@wireseal/shared';
-import { createNeonHttpDb, serializeApiKeyMetadata } from '@wireseal/db';
+import { sql } from 'drizzle-orm';
+import {
+  closeWiresealDb,
+  createHyperdriveDb,
+  createNeonHttpDb,
+  serializeApiKeyMetadata,
+  verification,
+} from '@wireseal/db';
 import {
   mintApiKeyInNeon,
   checkDemoKeyMintQuota,
@@ -42,7 +49,6 @@ const MCP_CLIENT_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 const MCP_CLIENT_TTL_MS = MCP_CLIENT_TTL_SECONDS * 1000;
 const MCP_CODE_TTL_SECONDS = 300; // 5 minutes
 const MCP_CODE_TTL_MS = MCP_CODE_TTL_SECONDS * 1000;
-const API_KEY_KV_CACHE_TTL_SECONDS = 3600;
 const MAX_REDIRECT_URIS_PER_CLIENT = 8;
 const MAX_CIMD_REDIRECT_URIS = 16;
 const MAX_CIMD_BODY_BYTES = 64 * 1024; // 64KB strict cap
@@ -58,7 +64,9 @@ const ALLOWED_DESKTOP_SCHEMES = new Set<string>([
   'chatgpt:',
 ]);
 
-const PKCE_CODE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
+// 32 bytes encode to 42 full sextets and one sextet with two zero padding bits.
+const PKCE_CODE_CHALLENGE_RE = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+const RESERVED_REDIRECT_PARAMS = ['code', 'state', 'error', 'error_description', 'error_uri', 'iss'];
 const PKCE_CODE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
 const MCP_CODE_RE = /^mcp_code_[A-Za-z0-9_-]{20,128}$/;
 const MCP_CLIENT_ID_RE = /^mcp_client_[A-Za-z0-9_-]{16,128}$/;
@@ -79,11 +87,7 @@ export interface McpAuthorizationServerMetadata {
   readonly revocation_endpoint: string;
   readonly revocation_endpoint_auth_methods_supported: readonly ['none'];
   readonly response_types_supported: readonly ['code'];
-  readonly grant_types_supported: readonly [
-    'authorization_code',
-    'refresh_token',
-    'urn:workos:agent-auth:grant-type:claim',
-  ];
+  readonly grant_types_supported: readonly ['authorization_code'];
   readonly code_challenge_methods_supported: readonly ['S256'];
   readonly token_endpoint_auth_methods_supported: readonly ['none'];
   readonly scopes_supported: readonly McpOAuthScope[];
@@ -128,6 +132,7 @@ export interface StoredMcpClientRecord {
 export interface ResolvedMcpClient {
   readonly clientId: string;
   readonly clientName: string;
+  readonly scope?: string;
   readonly source: 'cimd' | 'dcr' | 'dcr-sealed';
   readonly redirectUri: string;
   readonly redirectDisplayHost: string;
@@ -269,11 +274,7 @@ export function buildAuthorizationServerMetadata(
     revocation_endpoint: `${origin}/api/oauth/mcp/revoke`,
     revocation_endpoint_auth_methods_supported: ['none'],
     response_types_supported: ['code'],
-    grant_types_supported: [
-      'authorization_code',
-      'refresh_token',
-      'urn:workos:agent-auth:grant-type:claim',
-    ],
+    grant_types_supported: ['authorization_code'],
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
     scopes_supported: [...MCP_OAUTH_SCOPES],
@@ -507,6 +508,10 @@ export function validateMcpRedirectUri(rawUri: string): RedirectUriValidationRes
     return { ok: false, error: 'redirect_uri is not a valid URL.' };
   }
 
+  if (RESERVED_REDIRECT_PARAMS.some((name) => parsed.searchParams.has(name))) {
+    return { ok: false, error: 'redirect_uri contains a reserved OAuth response parameter.' };
+  }
+
   if (parsed.hash) {
     return { ok: false, error: 'redirect_uri must not include a URL fragment.' };
   }
@@ -671,22 +676,17 @@ export function validateMcpResource(
   return { ok: true, resource: expected };
 }
 
-export function normalizeMcpScopes(rawScope: string | null | undefined): {
+export function normalizeMcpScopes(rawScope: unknown): {
   readonly scope: string;
   readonly scopes: readonly McpOAuthScope[];
-} {
-  if (!rawScope || typeof rawScope !== 'string') {
+} | null {
+  if (rawScope === undefined || rawScope === null) {
     return { scope: MCP_OAUTH_DEFAULT_SCOPE, scopes: [...MCP_OAUTH_SCOPES] };
   }
-  const tokens = rawScope
-    .trim()
-    .split(/\s+/)
-    .filter((token): token is McpOAuthScope => MCP_OAUTH_SCOPE_SET.has(token));
-  const unique = Array.from(new Set(tokens));
-  if (unique.length === 0) {
-    return { scope: MCP_OAUTH_DEFAULT_SCOPE, scopes: [...MCP_OAUTH_SCOPES] };
-  }
-  return { scope: unique.join(' '), scopes: unique };
+  if (typeof rawScope !== 'string' || rawScope.length > 512) return null;
+  const tokens = [...new Set(rawScope.trim().split(/\s+/))];
+  if (!tokens.every((token): token is McpOAuthScope => MCP_OAUTH_SCOPE_SET.has(token))) return null;
+  return { scope: tokens.join(' '), scopes: tokens };
 }
 
 function sanitizeClientName(raw: unknown, fallback = 'MCP Client'): string | null {
@@ -809,13 +809,13 @@ export async function registerDynamicMcpClient(
   if (input.grant_types !== undefined) {
     if (
       !Array.isArray(input.grant_types) ||
-      !input.grant_types.includes('authorization_code')
+      input.grant_types.length !== 1 || input.grant_types[0] !== 'authorization_code'
     ) {
       return {
         ok: false,
         status: 400,
         error: 'invalid_client_metadata',
-        error_description: 'grant_types must include "authorization_code".',
+        error_description: 'grant_types must contain only "authorization_code".',
       };
     }
   }
@@ -841,7 +841,11 @@ export async function registerDynamicMcpClient(
     };
   }
 
-  const { scope } = normalizeMcpScopes(typeof input.scope === 'string' ? input.scope : null);
+  const registered = normalizeMcpScopes(input.scope);
+  if (!registered) {
+    return { ok: false, status: 400, error: 'invalid_scope', error_description: 'Unknown MCP scope.' };
+  }
+  const { scope } = registered;
   const nowMs = Date.now();
   const issuedAt = Math.floor(nowMs / 1000);
   const exp = nowMs + MCP_CLIENT_TTL_MS;
@@ -1121,6 +1125,7 @@ export async function resolveMcpClient(
         clientId,
         clientName,
         source: 'cimd',
+        scope: normalizeMcpScopes(record.scope)?.scope ?? '',
         redirectUri: redirectChecked.uri,
         redirectDisplayHost: redirectChecked.displayHost,
         isDesktopScheme: redirectChecked.isDesktopScheme,
@@ -1169,6 +1174,7 @@ export async function resolveMcpClient(
         clientId: stored.clientId,
         clientName: stored.clientName,
         source: 'dcr',
+        scope: stored.scope,
         redirectUri: redirectChecked.uri,
         redirectDisplayHost: redirectChecked.displayHost,
         isDesktopScheme: redirectChecked.isDesktopScheme,
@@ -1197,6 +1203,7 @@ export async function resolveMcpClient(
         readonly v?: unknown;
         readonly n?: unknown;
         readonly r?: unknown;
+        readonly s?: unknown;
         readonly e?: unknown;
       };
       if (
@@ -1226,6 +1233,7 @@ export async function resolveMcpClient(
           clientId,
           clientName: sanitizeClientName(parsed.n, 'MCP Client') ?? 'MCP Client',
           source: 'dcr-sealed',
+          scope: normalizeMcpScopes(parsed.s)?.scope ?? '',
           redirectUri: redirectChecked.uri,
           redirectDisplayHost: redirectChecked.displayHost,
           isDesktopScheme: redirectChecked.isDesktopScheme,
@@ -1270,6 +1278,7 @@ export type ValidateAuthorizeResult =
       readonly ok: false;
       readonly error:
         | 'invalid_request'
+        | 'invalid_scope'
         | 'unsupported_response_type'
         | 'invalid_client'
         | 'invalid_redirect_uri'
@@ -1332,12 +1341,12 @@ export async function validateMcpAuthorizeRequest(
     };
   }
 
-  const codeChallenge = params.code_challenge?.trim() ?? '';
+  const codeChallenge = params.code_challenge ?? '';
   if (!isValidPkceCodeChallenge(codeChallenge)) {
     return {
       ok: false,
       error: 'invalid_request',
-      error_description: 'Missing or invalid PKCE code_challenge (expected 43–128 base64url chars).',
+      error_description: 'Missing or invalid PKCE code_challenge (expected a canonical 43-character S256 challenge).',
     };
   }
 
@@ -1359,7 +1368,12 @@ export async function validateMcpAuthorizeRequest(
     };
   }
 
-  const { scope, scopes } = normalizeMcpScopes(params.scope);
+  const registered = normalizeMcpScopes(resolvedClient.client.scope);
+  const requested = params.scope == null ? registered : normalizeMcpScopes(params.scope);
+  if (!registered || !requested || requested.scopes.some((scope) => !registered.scopes.includes(scope))) {
+    return { ok: false, error: 'invalid_scope', error_description: 'Scope is unknown or not registered for this client.' };
+  }
+  const { scope, scopes } = requested;
 
   return {
     ok: true,
@@ -1392,6 +1406,100 @@ export function buildVerifiedOAuthRedirectUrl(
 // ---------------------------------------------------------------------------
 // Single-Use Authorization Code Issuance & Token Exchange
 // ---------------------------------------------------------------------------
+
+async function openVerificationDb() {
+  const url = await readRuntimeEnvVar('DATABASE_URL');
+  if (url) return createNeonHttpDb(url);
+  const binding = (await getCloudflareEnv())?.NEON_HD as { connectionString?: string } | undefined;
+  if (binding?.connectionString) return createHyperdriveDb(binding.connectionString, { maxConnections: 1 });
+  const mode = await readRuntimeEnvVar('ENVIRONMENT');
+  if (mode === 'production' || mode === 'staging') throw new Error('Missing OAuth database');
+  return null;
+}
+
+// identifier is indexed but not unique. Reuse it as the primary key as well.
+// Never switch to a weaker store on a database error.
+async function storeSingleUse(
+  identifier: string, fallbackKey: string, value: string, exp: number, options?: McpOAuthStorageOptions,
+): Promise<void> {
+  const db = await openVerificationDb();
+  if (db) {
+    try {
+      await db.insert(verification).values({ id: identifier, identifier, value, expiresAt: new Date(exp) });
+      return;
+    } finally {
+      await closeWiresealDb(db);
+    }
+  }
+  const kv = await resolveKv(options);
+  if (kv) {
+    await kv.put(fallbackKey, value, { expirationTtl: Math.ceil((exp - Date.now()) / 1000) });
+  } else {
+    setBoundedMap(getLocalCodesMap(), fallbackKey, { envelopeJson: value, exp });
+  }
+}
+
+async function consumeSingleUse(
+  identifier: string, fallbackKey: string, options?: McpOAuthStorageOptions,
+): Promise<string | null> {
+  const db = await openVerificationDb();
+  if (db) {
+    try {
+      const deleted = await db.execute<{ value: string }>(sql`
+        DELETE FROM ${verification} WHERE identifier = ${identifier} AND expires_at > NOW() RETURNING value
+      `);
+      const rows = 'rows' in deleted ? deleted.rows : deleted;
+      return rows.length === 1 ? rows[0]!.value : null;
+    } finally {
+      await closeWiresealDb(db);
+    }
+  }
+
+  // Local demo/test storage only. No await between checking and claiming the entry.
+  const kv = await resolveKv(options);
+  const local = getLocalCodesMap();
+  const entry = local.get(fallbackKey);
+  const value = kv ? await kv.get(fallbackKey, 'text') : entry?.envelopeJson;
+  const now = Date.now();
+  if (!value || (entry && entry.exp <= now)) return null;
+  pruneExpiredConsumedCodes(now);
+  const consumed = getConsumedCodesMap();
+  if (consumed.has(fallbackKey)) return null;
+  setBoundedMap(consumed, fallbackKey, now + 600_000);
+  local.delete(fallbackKey);
+  await kv?.delete?.(fallbackKey);
+  return value;
+}
+
+export const MAX_MCP_RETURN_BYTES = 16 * 1024;
+const RESUME_ID = /^[A-Za-z0-9_-]{32}$/;
+
+export async function saveMcpAuthorizeRequest(
+  path: string, requestUrl: URL, options?: McpOAuthStorageOptions,
+): Promise<string | null> {
+  if (utf8ToBytes(path).length > MAX_MCP_RETURN_BYTES) return null;
+  const url = new URL(path, requestUrl);
+  if (url.origin !== requestUrl.origin || url.pathname !== '/oauth/authorize') return null;
+  const { mcpResource } = await resolveMcpOAuthOrigins(requestUrl);
+  const params = url.searchParams;
+  const validated = await validateMcpAuthorizeRequest({
+    client_id: params.get('client_id'), redirect_uri: params.get('redirect_uri'),
+    response_type: params.get('response_type'), state: params.get('state'),
+    code_challenge: params.get('code_challenge'), code_challenge_method: params.get('code_challenge_method'),
+    scope: params.get('scope'), resource: params.get('resource'),
+  }, mcpResource, options);
+  if (!validated.ok) return null;
+  const id = randomBase64Url(24);
+  const identifier = `mcp-oauth-req:${id}`;
+  await storeSingleUse(identifier, identifier, path, Date.now() + 600_000, options);
+  return `/api/oauth/mcp/authorize?req=${id}`;
+}
+
+export async function consumeMcpAuthorizeRequest(id: string): Promise<string | null> {
+  if (!RESUME_ID.test(id)) return null;
+  const identifier = `mcp-oauth-req:${id}`;
+  return consumeSingleUse(identifier, identifier);
+}
 
 export async function issueMcpAuthorizationCode(
   input: {
@@ -1440,13 +1548,13 @@ export async function issueMcpAuthorizationCode(
   );
   const envelopeJson = JSON.stringify(envelope);
 
-  const kv = await resolveKv(options);
-  if (kv) {
-    await kv.put(`${MCP_CODE_KV_PREFIX}${codeId}`, envelopeJson, {
-      expirationTtl: MCP_CODE_TTL_SECONDS,
-    });
-  } else {
-    setBoundedMap(getLocalCodesMap(), codeId, { envelopeJson, exp });
+  try {
+    await storeSingleUse(
+      `mcp-oauth-code:${await sha256Hex(code)}`, `${MCP_CODE_KV_PREFIX}${codeId}`,
+      envelopeJson, exp, options,
+    );
+  } catch {
+    return { ok: false, error: 'Authorization code storage is unavailable.' };
   }
 
   return { ok: true, code, expiresIn: MCP_CODE_TTL_SECONDS };
@@ -1524,28 +1632,7 @@ async function mintScopedMcpApiKey(input: MintMcpApiKeyInput): Promise<MintMcpAp
       };
     }
 
-    // Immediately warm Gateway KV cache so first MCP tool call authenticates with 0ms DB cold start
-    if (input.kv) {
-      await input.kv
-        .put(
-          `apikey:sha256:${keyHash}`,
-          JSON.stringify({
-            id: keyId,
-            userId: input.userId,
-            enabled: true,
-            revokedAt: null,
-            expiresAt: null,
-            rateLimitMax: 120,
-            zdrOnly: input.zdrOnly,
-            ...(oauthScopes.length > 0 ? { oauthScopes } : {}),
-          }),
-          { expirationTtl: API_KEY_KV_CACHE_TTL_SECONDS },
-        )
-        .catch(() => {
-          // Non-fatal: Gateway falls back cleanly to Neon Postgres on KV miss
-        });
-    }
-
+    // Gateway populates its cache after checking the revocation fence.
     return { ok: true, plaintextKey, keyId };
   }
 
@@ -1632,55 +1719,20 @@ export async function exchangeMcpAuthorizationCode(
   },
 ): Promise<ExchangeMcpTokenResult> {
   const grantType = input.grant_type?.trim() ?? '';
-  if (grantType === 'refresh_token') {
-    const refreshToken = input.refresh_token?.trim() ?? '';
-    if (!refreshToken) {
-      return {
-        ok: false,
-        status: 400,
-        error: 'invalid_request',
-        error_description: 'Missing required parameter: refresh_token.',
-      };
-    }
-    return {
-      ok: false,
-      status: 400,
-      error: 'invalid_grant',
-      error_description: 'The refresh token is invalid, expired, or has been revoked.',
-    };
-  }
-  if (grantType === 'urn:workos:agent-auth:grant-type:claim') {
-    const claimCredential =
-      input.claim_token?.trim() || input.code?.trim() || input.subject_token?.trim() || '';
-    if (!claimCredential) {
-      return {
-        ok: false,
-        status: 400,
-        error: 'invalid_request',
-        error_description: 'Missing required claim grant credential.',
-      };
-    }
-    return {
-      ok: false,
-      status: 400,
-      error: 'invalid_grant',
-      error_description: 'The claim grant token is invalid, expired, or already redeemed.',
-    };
-  }
   if (grantType !== 'authorization_code') {
     return {
       ok: false,
       status: 400,
       error: 'unsupported_grant_type',
       error_description:
-        'Supported grant_type values are authorization_code, refresh_token, and urn:workos:agent-auth:grant-type:claim.',
+        'Only grant_type=authorization_code is supported.',
     };
   }
 
   const code = input.code?.trim() ?? '';
   const redirectUri = input.redirect_uri?.trim() ?? '';
   const clientId = input.client_id?.trim() ?? '';
-  const codeVerifier = input.code_verifier?.trim() ?? '';
+  const codeVerifier = input.code_verifier ?? '';
 
   if (!code || !redirectUri || !clientId || !codeVerifier) {
     return {
@@ -1720,55 +1772,21 @@ export async function exchangeMcpAuthorizationCode(
   }
 
   const codeId = code.slice('mcp_code_'.length);
-  const nowMs = Date.now();
-  pruneExpiredConsumedCodes(nowMs);
-
-  // Defense-in-depth in-isolate replay lock BEFORE reading/deleting KV
-  const consumed = getConsumedCodesMap();
-  const prevConsumedExp = consumed.get(codeId);
-  if (prevConsumedExp !== undefined && prevConsumedExp > nowMs) {
+  let envelopeJson: string | null;
+  try {
+    envelopeJson = await consumeSingleUse(
+      `mcp-oauth-code:${await sha256Hex(code)}`, `${MCP_CODE_KV_PREFIX}${codeId}`, options,
+    );
+  } catch {
+    return { ok: false, status: 503, error: 'server_error', error_description: 'Authorization code storage is unavailable.' };
+  }
+  if (!envelopeJson) {
     return {
       ok: false,
       status: 400,
       error: 'invalid_grant',
-      error_description: 'Authorization code has already been used.',
+      error_description: 'Invalid, expired, or already used authorization code.',
     };
-  }
-
-  const kv = await resolveKv(options);
-  let envelopeJson: string | null = null;
-
-  if (kv) {
-    const kvKey = `${MCP_CODE_KV_PREFIX}${codeId}`;
-    envelopeJson = await kv.get(kvKey, 'text');
-    if (!envelopeJson) {
-      return {
-        ok: false,
-        status: 400,
-        error: 'invalid_grant',
-        error_description: 'Invalid, expired, or already used authorization code.',
-      };
-    }
-    // Atomically mark consumed & delete from KV BEFORE verifying/minting (single-use code guarantee)
-    setBoundedMap(consumed, codeId, nowMs + MCP_CODE_TTL_MS);
-    if (typeof kv.delete === 'function') {
-      await kv.delete(kvKey);
-    }
-  } else {
-    const localCodes = getLocalCodesMap();
-    const localEntry = localCodes.get(codeId);
-    if (!localEntry) {
-      return {
-        ok: false,
-        status: 400,
-        error: 'invalid_grant',
-        error_description: 'Invalid, expired, or already used authorization code.',
-      };
-    }
-    // Atomically delete from memory & record in consumed set BEFORE verifying/minting
-    localCodes.delete(codeId);
-    setBoundedMap(consumed, codeId, nowMs + MCP_CODE_TTL_MS);
-    envelopeJson = localEntry.envelopeJson;
   }
 
   const allowDemo = Boolean(options?.allowDemoFallback);
@@ -1831,7 +1849,7 @@ export async function exchangeMcpAuthorizationCode(
     };
   }
 
-  if (nowMs > ticket.exp) {
+  if (Date.now() >= ticket.exp) {
     return {
       ok: false,
       status: 400,
@@ -1885,7 +1903,7 @@ export async function exchangeMcpAuthorizationCode(
     clientName: ticket.clientName,
     zdrOnly: ticket.zdrOnly,
     scope: ticket.scope,
-    kv,
+    kv: await resolveKv(options),
     allowDemo,
   });
 

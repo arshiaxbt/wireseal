@@ -3,7 +3,6 @@ import { resolveBaseUrl } from '@/lib/auth';
 import {
   clearGatewayCredentialCooldown,
   isLocalDemoAllowed,
-  purgeUserCredentialCache,
   resolveCredentialActor,
 } from '@/lib/credentials-store';
 import {
@@ -75,6 +74,7 @@ export async function GET(request: Request) {
   try {
     const exchangeRes = await fetch('https://openrouter.ai/api/v1/auth/keys', {
       method: 'POST',
+      redirect: 'manual',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         code,
@@ -136,7 +136,6 @@ export async function GET(request: Request) {
   }
 
   if (!provisioned.actor.isDemo) {
-    await purgeUserCredentialCache(provisioned.actor.userId);
     await clearGatewayCredentialCooldown(provisioned.actor.userId, 'openrouter', 'primary');
   }
 

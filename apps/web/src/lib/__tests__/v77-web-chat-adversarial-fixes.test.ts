@@ -325,7 +325,7 @@ describe('V7.7 Adversarial Cross-Review Fixes (B1, B3, B4-web, B5, B6, B7, B10, 
             'https://wireseal.dev/oauth/kilo-client.json',
           );
         }
-        expect(res.headers.get('set-cookie')).toContain('__Host-wireseal_oauth_pkce=');
+        expect(res.headers.get('set-cookie')).toMatch(/__Host-wireseal_oauth_pkce_[A-Za-z0-9_-]{32}=/);
       }
     });
 

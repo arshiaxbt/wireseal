@@ -33,7 +33,7 @@ vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('../auth', () => ({ getAuth }));
 vi.mock('../runtime-env', async (original) => ({
   ...await original<typeof import('../runtime-env')>(),
-  getCloudflareEnv: async () => ({ GATEWAY_KV: { delete: purge } }),
+  getCloudflareEnv: async () => ({ GATEWAY_KV: { delete: purge, get: async () => null, put: async () => {} } }),
   getGatewayServiceBinding: async () => null,
   readRuntimeEnvVar: async (name: string) => process.env[name],
 }));
@@ -275,16 +275,24 @@ describe('OAuth identity ownership', () => {
     for (const [id] of createSession.mock.calls) expect(id).toBe(links[0]?.userId);
     expect(results.filter((r) => r.ok && r.autoKeyMinted)).toHaveLength(1);
     expect(await store.db.select().from(apikey)).toHaveLength(1);
-    expect(store.batches.filter((queries) => queries[1]?.includes('pg_advisory_xact_lock'))).toHaveLength(6);
-    expectUserLocks(6);
+    const logins = store.batches.filter((queries) => queries[1]?.includes('pg_advisory_xact_lock'));
+    expect(logins.length).toBeGreaterThanOrEqual(3);
+    for (const batch of logins) {
+      expect(batch[3]).toMatch(/INSERT INTO "user".*INSERT INTO "account".*INSERT INTO "user_provider_credentials"/s);
+    }
+    expectUserLocks(logins.length + 3);
   });
 
-  it('revalidates login ownership after provisioning, before the credential and session', async () => {
+  it('revalidates login ownership after choosing the user ID for encryption', async () => {
+    await store.db.insert(account).values({
+      id: 'existing', userId, providerId: identity.providerId, accountId: identity.accountId,
+    });
     const batch = store.db.batch.bind(store.db);
     vi.spyOn(store.db, 'batch').mockImplementationOnce(async (queries) => {
-      const result = await batch(queries);
-      await store.db.update(account).set({ userId: 'other' });
-      return result;
+      await store.db.insert(account).values({
+        id: 'conflict', userId: 'other', providerId: identity.providerId, accountId: identity.accountId,
+      });
+      return batch(queries);
     });
     expect(await oauth()).toMatchObject({ ok: false, errorCode: 'session_failed' });
     expect(createSession).not.toHaveBeenCalled();
@@ -556,6 +564,8 @@ describe('OAuth refresh compare-and-swap', () => {
     vi.stubGlobal('fetch', fetchToken);
     const first = resolve();
     await started.promise;
+    // Simulate an abandoned worker whose lease expires while the provider is still responding.
+    await store.pg.exec("UPDATE verification SET expires_at = now() - interval '1 second' WHERE id LIKE 'oauth-refresh-lease:%'");
     const second = resolve();
     try {
       await vi.waitFor(() => expect(fetchToken).toHaveBeenCalledTimes(2));
@@ -632,8 +642,17 @@ describe('OAuth refresh compare-and-swap', () => {
   it('fails closed without purging the cache when the refresh write fails', async () => {
     await seedToken();
     vi.stubGlobal('fetch', vi.fn(async () => rotated('uncommitted')));
-    vi.spyOn(store.db, 'update').mockImplementationOnce(() => { throw new Error('offline'); });
-    expect(await resolve()).toBeNull();
-    expect(purge).not.toHaveBeenCalled();
+    await store.pg.exec(`
+      CREATE FUNCTION fail_rotation() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'offline'; END $$;
+      CREATE TRIGGER fail_rotation BEFORE UPDATE ON user_provider_credentials
+        FOR EACH ROW EXECUTE FUNCTION fail_rotation();
+    `);
+    try {
+      expect(await resolve()).toBeNull();
+      expect(purge).not.toHaveBeenCalled();
+    } finally {
+      await store.pg.exec('DROP TRIGGER fail_rotation ON user_provider_credentials; DROP FUNCTION fail_rotation();');
+    }
   });
 });

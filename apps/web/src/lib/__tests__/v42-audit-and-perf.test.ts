@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { PgDialect } from 'drizzle-orm/pg-core';
+import type { SQL } from 'drizzle-orm';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -315,10 +317,13 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
       const encrypted = await encryptSecret(expiredEnvelope, masterKey, `${userId}:kilo-gateway`);
 
       let persistedSetPayload: Record<string, unknown> | null = null;
-      const updateWhereMock = vi.fn(() => ({ returning: async () => [{ id: 'cred_kilo_1' }] }));
-      const updateSetMock = vi.fn((vals: Record<string, unknown>) => {
-        persistedSetPayload = vals;
-        return { where: updateWhereMock };
+      const execute = vi.fn(async (query: SQL) => {
+        const { sql, params } = new PgDialect().sqlToQuery(query);
+        if (sql.trimStart().startsWith('INSERT INTO verification')) {
+          return { rows: [{ id: 'oauth-refresh-lease:cred_kilo_1' }] };
+        }
+        persistedSetPayload = JSON.parse(String(params[0]))[0];
+        return { rows: [{ id: 'cred_kilo_1', generation: '1' }] };
       });
       mockCreateNeonHttpDb.mockReturnValue({
         query: {
@@ -339,7 +344,7 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
             ]),
           },
         },
-        update: vi.fn(() => ({ set: updateSetMock })),
+        execute,
       });
 
       const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
@@ -394,8 +399,7 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
         quotaSource: 'oauth-kilo',
       });
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(updateSetMock).toHaveBeenCalledTimes(1);
-      expect(updateWhereMock).toHaveBeenCalledTimes(1);
+      expect(execute).toHaveBeenCalledTimes(2);
       expect(kv.deletedKeys).toContain(`creds:v1:${userId}`);
 
       // Verify rotated refresh token was encrypted & persisted into Neon DB
@@ -405,7 +409,7 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
           algorithm: 'AES-256-GCM',
           ciphertext: String(persistedSetPayload!.ciphertext),
           iv: String(persistedSetPayload!.iv),
-          authTag: String(persistedSetPayload!.authTag),
+          authTag: String(persistedSetPayload!.tag),
         },
         masterKey,
         `${userId}:kilo-gateway`,
@@ -506,7 +510,9 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
             ]),
           },
         },
-        update: vi.fn(),
+        execute: vi.fn()
+          .mockResolvedValueOnce({ rows: [{ id: 'oauth-refresh-lease:cred_kado_dead' }] })
+          .mockResolvedValueOnce({ rows: [] }),
       });
       vi.stubGlobal('fetch', vi.fn(async () => new Response('invalid_grant', { status: 400 })));
 

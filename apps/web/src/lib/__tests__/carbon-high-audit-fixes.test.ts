@@ -603,6 +603,7 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
           from: vi.fn(() => ({
             where: vi.fn(async () => [
               {
+                credentialType: 'oauth-kilo',
                 id: 'cred_kilo',
                 provider: 'kilo-gateway',
                 keyLabel: 'primary',
@@ -633,11 +634,9 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
             ]),
           })),
         })),
-        update: vi.fn(() => ({
-          set: vi.fn(() => ({
-            where: vi.fn(() => ({ returning: async () => [{ id: 'cred_kilo' }] })),
-          })),
-        })),
+        execute: vi.fn()
+          .mockResolvedValueOnce({ rows: [{ id: 'oauth-refresh-lease:cred_kilo' }] })
+          .mockResolvedValueOnce({ rows: [{ id: 'cred_kilo' }] }),
       });
 
       const seenRequests: Array<{ url: string; headers: Record<string, string> }> = [];

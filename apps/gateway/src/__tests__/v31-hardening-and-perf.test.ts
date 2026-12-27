@@ -1313,7 +1313,7 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
       WIRESEAL_BYOK_MASTER_KEY: masterKey,
     });
 
-    // First call reads KV once & decrypts both credentials via Promise.all
+    // First call reads the snapshot, its generation and pool preferences.
     const kvGetsBeforeCreds = kv.getCount;
     const creds1 = await resolveAllUserProviderCredentials({
       principal: {
@@ -1328,9 +1328,9 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
     });
     expect(creds1.get('openrouter')?.[0]?.apiKey).toBe(secretOr);
     expect(creds1.get('groq')?.[0]?.apiKey).toBe(secretGroq);
-    expect(kv.getCount - kvGetsBeforeCreds).toBe(2);
+    expect(kv.getCount - kvGetsBeforeCreds).toBe(3);
 
-    // Second call within 15s hits isolate RAM cache (0 extra KV reads!)
+    // A RAM hit still checks the credential generation.
     const creds2 = await resolveAllUserProviderCredentials({
       principal: {
         userId: 'user_perf_1',
@@ -1343,7 +1343,7 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
       nowMs: t0 + 5_000,
     });
     expect(creds2.get('openrouter')?.[0]?.apiKey).toBe(secretOr);
-    expect(kv.getCount - kvGetsBeforeCreds).toBe(2);
+    expect(kv.getCount - kvGetsBeforeCreds).toBe(4);
 
     // Stateless X-Provider-Key on pinned model skips vault/KV creds lookup completely!
     resetAuthCachesForTests();
@@ -1541,6 +1541,7 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
     await ctx2.flushWaitUntil();
 
     // Revoke key in KV & advance past 15s API key isolate TTL -> MUST return 401!
+    await kv.put(`apikey:revoked:sha256:${keyHash}`, 'revoked');
     await kv.delete(`apikey:sha256:${keyHash}`);
     currentNow += API_KEY_ISOLATE_TTL_MS + 1_000;
     const req3 = await app.request(

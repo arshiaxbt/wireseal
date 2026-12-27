@@ -3,7 +3,6 @@ import { resolveBaseUrl } from '@/lib/auth';
 import {
   clearGatewayCredentialCooldown,
   isLocalDemoAllowed,
-  purgeUserCredentialCache,
   resolveCredentialActor,
 } from '@/lib/credentials-store';
 import {
@@ -125,6 +124,7 @@ export async function GET(request: Request) {
     // Public OAuth 2.1 CIMD client (`token_endpoint_auth_method: "none"`): NEVER send Authorization header
     const tokenRes = await fetch(KILO_TOKEN_URL, {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         Accept: 'application/json',
@@ -235,7 +235,6 @@ export async function GET(request: Request) {
   }
 
   if (!provisioned.actor.isDemo) {
-    await purgeUserCredentialCache(provisioned.actor.userId);
     await clearGatewayCredentialCooldown(provisioned.actor.userId, 'kilo-gateway', 'primary');
   }
 

@@ -16,7 +16,8 @@ import {
   isDisposableEmailDomain,
   MAJOR_EMAIL_PROVIDERS,
 } from '@/lib/email-guard';
-import { readRuntimeEnvVar } from '@/lib/runtime-env';
+import { invalidateGatewayApiKey } from '@/lib/credentials-store';
+import { getCloudflareEnv, readRuntimeEnvVar } from '@/lib/runtime-env';
 import { lockUser, readCommitted } from '@/lib/user-mutation';
 
 export const dynamic = 'force-dynamic';
@@ -46,6 +47,12 @@ function extractRows<T extends Record<string, unknown>>(result: unknown): T[] {
     return (result as { rows: T[] }).rows;
   }
   return [];
+}
+
+async function invalidateChangedKeys(result: unknown, enabled: boolean) {
+  const kv = (await getCloudflareEnv())?.GATEWAY_KV;
+  await Promise.all(extractRows<{ key_hash: string }>(result).map(({ key_hash }) =>
+    invalidateGatewayApiKey(kv, key_hash, enabled)));
 }
 
 function toStringArray(value: unknown): string[] {
@@ -303,7 +310,7 @@ export async function POST(request: Request) {
       }
 
       // Single atomic READ COMMITTED batch: lock user, pause ONLY active eligible keys with `adminPaused: true`, delete sessions.
-      // Never reads or touches raw `apikey.key` hashes!
+      // Hashes returned by the mutation stay server-side and are only used to invalidate the cache.
       const [, owners, updatedKeysRes, deletedSessionsRes] = await db.batch([
         readCommitted(db),
         lockUser(db, userId),
@@ -321,7 +328,7 @@ export async function POST(request: Request) {
             AND revoked_at IS NULL
             AND enabled = true
             AND (expires_at IS NULL OR expires_at > statement_timestamp())
-          RETURNING id
+          RETURNING id, key AS key_hash
         `),
         db.execute(sql`
           DELETE FROM public.session WHERE user_id = ${userId} RETURNING id
@@ -341,7 +348,7 @@ export async function POST(request: Request) {
           ...pausedState.users,
           [userId]: { pausedAtMs: Date.now() },
         };
-        await writeAdminPausedUsers(nextPaused);
+        await Promise.all([writeAdminPausedUsers(nextPaused), invalidateChangedKeys(updatedKeysRes, false)]);
       } catch {
         kvSyncPending = true;
       }
@@ -431,7 +438,7 @@ export async function POST(request: Request) {
               updated_at = NOW()
           FROM to_restore r
           WHERE k.id = r.id
-          RETURNING k.id
+          RETURNING k.id, k.key AS key_hash
         `),
         db.execute(sql`
           SELECT id
@@ -465,7 +472,7 @@ export async function POST(request: Request) {
           // Keep capped keys blocked across Gateway isolates without marking the whole user paused in the portal.
           nextPaused[userId] = { pausedKeyIds: remainingPausedKeyIds };
         }
-        await writeAdminPausedUsers(nextPaused);
+        await Promise.all([writeAdminPausedUsers(nextPaused), invalidateChangedKeys(restoredKeysRes, true)]);
       } catch {
         kvSyncPending = true;
       }

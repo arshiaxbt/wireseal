@@ -13,7 +13,7 @@ import {
   type UserCombosResolver,
   type UserCredentialsListResolver,
 } from './env.js';
-import { hasAuthHeader, verifySelfHostApiKey } from './lib/auth.js';
+import { AuthBackendUnavailableError, hasAuthHeader, verifySelfHostApiKey } from './lib/auth.js';
 import { DEFAULT_WEB_ORIGIN, getRequestOrigin, resolveWebOriginForOAuth } from './lib/origin.js';
 import { QuotaCoordinatorDO } from './lib/quota-do.js';
 import { HEADER_WIRESEAL_COMPAT_FALLBACK } from './lib/receipt-stream.js';
@@ -476,6 +476,13 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
   });
 
   app.onError((err, c) => {
+    if (err instanceof AuthBackendUnavailableError) {
+      return c.json(
+        { error: { type: 'authentication_error', code: err.code, message: err.message } },
+        503,
+        { 'Cache-Control': 'no-store', 'Retry-After': '1', ...GATEWAY_SECURITY_HEADERS },
+      );
+    }
     console.error('[wireseal-gateway] unhandled error:', err);
     const dsn = c.env?.SENTRY_DSN?.trim();
     if (dsn) {

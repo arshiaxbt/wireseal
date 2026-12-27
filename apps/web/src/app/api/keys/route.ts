@@ -12,6 +12,7 @@ import {
 } from '@wireseal/shared';
 import {
   getDemoKeysStore,
+  invalidateGatewayApiKey,
   isLocalDemoAllowed,
   listUserCredentials,
   readRuntimeEnvVar,
@@ -80,17 +81,8 @@ function scrubSecretFromText(
   return sanitized.replace(ECHOED_API_KEY_PATTERN, '[REDACTED]');
 }
 
-async function purgeKeyHashFromKv(keyHash: string): Promise<boolean> {
-  const cfEnv = await getCloudflareEnv();
-  const kv = cfEnv?.GATEWAY_KV;
-  if (kv && typeof kv.delete === 'function') {
-    await Promise.all([
-      kv.delete(`apikey:sha256:${keyHash}`),
-      kv.delete(`apikey:${keyHash}`),
-    ]);
-    return true;
-  }
-  return false;
+async function purgeKeyHashFromKv(keyHash: string, enabled = false): Promise<boolean> {
+  return invalidateGatewayApiKey((await getCloudflareEnv())?.GATEWAY_KV, keyHash, enabled);
 }
 
 const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
@@ -662,7 +654,7 @@ async function handlePost(request: Request) {
     const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
 
     let bearerKey = parsed.data.apiKey?.trim() || null;
-    let ephemeralKvKey: string | null = null;
+    let ephemeralKvHash: string | null = null;
     let ephemeralNeonKeyId: string | null = null;
 
     try {
@@ -705,7 +697,7 @@ async function handlePost(request: Request) {
             }),
             { expirationTtl: 60 },
           );
-          ephemeralKvKey = kvKey;
+          ephemeralKvHash = ephemeralHash;
           bearerKey = ephemeralToken;
         } else if (databaseUrl) {
           const db = createNeonHttpDb(databaseUrl);
@@ -886,8 +878,8 @@ async function handlePost(request: Request) {
         { status: 502, headers: { 'Cache-Control': 'no-store' } },
       );
     } finally {
-      if (ephemeralKvKey && cfEnv?.GATEWAY_KV?.delete) {
-        await cfEnv.GATEWAY_KV.delete(ephemeralKvKey).catch(() => {});
+      if (ephemeralKvHash) {
+        await invalidateGatewayApiKey(cfEnv?.GATEWAY_KV, ephemeralKvHash).catch(() => {});
       }
       if (ephemeralNeonKeyId && databaseUrl) {
         const db = createNeonHttpDb(databaseUrl);
@@ -1269,7 +1261,7 @@ async function handlePatch(request: Request) {
       );
     }
 
-    await purgeKeyHashFromKv(existing.key);
+    await purgeKeyHashFromKv(existing.key, nextEnabled);
 
     return NextResponse.json(
       {

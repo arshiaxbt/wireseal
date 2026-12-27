@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { account, apikey, user, userProviderCredentials, verification } from '@wireseal/db';
+import { ALL_MODELS, sha256Hex } from '@wireseal/shared';
+import { createTestNeon } from '../lib/__tests__/neon-test-db';
+import {
+  buildAuthorizationServerMetadata, buildVerifiedOAuthRedirectUrl, computePkceS256Challenge,
+  exchangeMcpAuthorizationCode, issueMcpAuthorizationCode, isValidPkceCodeChallenge,
+  isValidPkceCodeVerifier, MAX_MCP_RETURN_BYTES, registerDynamicMcpClient,
+  resetMcpOAuthMemoryStoresForTests, resolveMcpClient, validateMcpAuthorizeRequest,
+} from '../lib/mcp-oauth';
+import { completeOAuthLoginAndProvision } from '../lib/oauth-session';
+import {
+  decryptUserProviderCredentialForModel, deleteUserCredential, serializeStoredOAuthEnvelope,
+  upsertEncryptedCredential, invalidateGatewayApiKey,
+} from '../lib/credentials-store';
+import { verifyPkceStateCookie } from '../lib/oauth-pkce';
+import { GET as start } from '../app/api/oauth/openrouter/start/route';
+import { GET as callback } from '../app/api/oauth/openrouter/callback/route';
+import { GET as resume } from '../app/api/oauth/mcp/authorize/route';
+import { POST as token } from '../app/api/oauth/mcp/token/route';
+import { POST as revoke } from '../app/api/oauth/mcp/revoke/route';
+import { PATCH as patchKey, DELETE as deleteKey } from '../app/api/keys/route';
+
+const { getDb, getSession, createSession, cache, put } = vi.hoisted(() => {
+  const cache = new Map<string, string>();
+  return {
+    cache, getDb: vi.fn(), getSession: vi.fn(), createSession: vi.fn(),
+    put: vi.fn(async (key: string, value: string, _options: { expirationTtl: number }) => {
+      cache.set(key, value);
+    }),
+  };
+});
+vi.mock('@wireseal/db', async (original) => ({
+  ...await original<typeof import('@wireseal/db')>(), createNeonHttpDb: getDb, createHyperdriveDb: getDb,
+}));
+vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
+vi.mock('@/lib/auth', () => ({
+  resolveBaseUrl: async () => 'https://wireseal.dev',
+  getAuth: async () => ({
+    api: { getSession },
+    $context: {
+      generateId: () => crypto.randomUUID(), adapter: { id: 'drizzle' }, internalAdapter: { createSession },
+      secret: 'unit-test-only', sessionConfig: { expiresIn: 100 },
+      authCookies: {
+        sessionToken: { name: 'session_token', attributes: {} },
+        sessionData: { name: 'session_data', attributes: {} },
+      },
+    },
+  }),
+}));
+vi.mock('@/lib/runtime-env', async (original) => ({
+  ...await original<typeof import('@/lib/runtime-env')>(),
+  getCloudflareEnv: async () => ({
+    NEON_HD: process.env.TEST_HYPERDRIVE ? { connectionString: 'postgres://unit.invalid/hd' } : undefined,
+    GATEWAY_KV: {
+      get: async (key: string) => cache.get(key) ?? null,
+      put, delete: async (key: string) => { cache.delete(key); },
+    },
+  }),
+  getGatewayServiceBinding: async () => null,
+  readRuntimeEnvVar: async (name: string) => process.env[name],
+}));
+
+const origin = 'https://wireseal.dev';
+const resource = 'https://api.wireseal.dev/mcp';
+const actor = { userId: 'owner', isDemo: false };
+const verifier = 'z'.repeat(64);
+const redirect = 'https://client.example/callback?application=demo';
+const provider = 'kilo-gateway';
+const model = ALL_MODELS.find((m) => m.routes.some((r) => r.provider === provider))!;
+const master = Buffer.alloc(32, 121).toString('base64');
+let store: Awaited<ReturnType<typeof createTestNeon>>;
+
+beforeAll(async () => { store = await createTestNeon(); }, 30_000);
+afterAll(async () => { await store.pg.close(); });
+beforeEach(async () => {
+  await store.reset();
+  await store.db.insert(user).values({ id: actor.userId, email: 'owner@example.test', name: 'Owner' });
+  getDb.mockReturnValue(store.db);
+  getSession.mockResolvedValue({ user: { id: actor.userId } });
+  createSession.mockResolvedValue({ token: 'test-session' });
+  vi.stubEnv('DATABASE_URL', 'postgres://unit.invalid/unused');
+  vi.stubEnv('WIRESEAL_BYOK_MASTER_KEY', master);
+  vi.stubEnv('NEXT_PUBLIC_API_BASE_URL', 'https://api.wireseal.dev');
+  cache.clear();
+  resetMcpOAuthMemoryStoresForTests();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+});
+
+async function authorizeParams(uri = redirect) {
+  const result = await registerDynamicMcpClient({ redirect_uris: [uri], scope: 'mcp:read' });
+  if (!result.ok) throw new Error(result.error_description);
+  return {
+    response_type: 'code', client_id: result.client.client_id, redirect_uri: uri,
+    code_challenge_method: 'S256', code_challenge: await computePkceS256Challenge(verifier),
+    state: 'test-state', resource,
+  };
+}
+
+describe('MCP authorization and single-use storage', () => {
+  it.each(['postgres', 'hyperdrive', 'kv', 'memory'])('#1 claims a code exactly once with simultaneous exchanges using %s', async (backend) => {
+    if (backend !== 'postgres') vi.stubEnv('DATABASE_URL', '');
+    if (backend === 'hyperdrive') {
+      vi.stubEnv('TEST_HYPERDRIVE', 'true');
+      getDb.mockReturnValue({
+        insert: store.db.insert.bind(store.db),
+        execute: async (query: Parameters<typeof store.db.execute>[0]) => (await store.db.execute(query)).rows,
+      });
+    }
+    const options = backend === 'memory' ? { kv: null } : {};
+    const params = await authorizeParams();
+    const validated = await validateMcpAuthorizeRequest(params, resource);
+    if (!validated.ok) throw new Error(validated.error);
+    const issued = await issueMcpAuthorizationCode({ actor, request: validated.request, zdrOnly: false }, options);
+    if (!issued.ok) throw new Error(issued.error);
+    if (backend === 'postgres' || backend === 'hyperdrive') {
+      const [row] = await store.db.select().from(verification);
+      expect(row?.identifier).toBe(`mcp-oauth-code:${await sha256Hex(issued.code)}`);
+      expect(row?.value).not.toContain(params.client_id);
+      expect([...cache.keys()].some((key) => key.startsWith('mcp_oauth_code:'))).toBe(false);
+    }
+    const mintApiKeyImpl = vi.fn(async () => ({ ok: true as const, keyId: 'one', plaintextKey: 'one' }));
+    const outcomes = await Promise.all(Array.from({ length: 6 }, () => exchangeMcpAuthorizationCode({
+      ...params, grant_type: 'authorization_code', code: issued.code, code_verifier: verifier,
+    }, resource, { ...options, mintApiKeyImpl })));
+    expect(mintApiKeyImpl).toHaveBeenCalledTimes(1);
+    expect(outcomes.filter((r) => r.ok)).toHaveLength(1);
+    expect(outcomes.filter((r) => !r.ok && r.error === 'invalid_grant')).toHaveLength(5);
+    expect(await store.db.select().from(verification)).toHaveLength(0);
+  });
+
+  it('#1 rejects expired codes and never downgrades to KV on database failure', async () => {
+    const params = await authorizeParams();
+    const valid = await validateMcpAuthorizeRequest(params, resource);
+    if (!valid.ok) throw new Error(valid.error);
+    const issued = await issueMcpAuthorizationCode({ actor, request: valid.request, zdrOnly: false });
+    if (!issued.ok) throw new Error(issued.error);
+    const input = { ...params, code: issued.code, grant_type: 'authorization_code', code_verifier: verifier };
+    const [row] = await store.db.select().from(verification);
+    cache.set(`mcp_oauth_code:${issued.code.slice('mcp_code_'.length)}`, row!.value);
+    getDb.mockImplementationOnce(() => { throw new Error('offline'); });
+    expect(await exchangeMcpAuthorizationCode(input, resource)).toMatchObject({ status: 503 });
+    await store.db.update(verification).set({ expiresAt: new Date(0) });
+    expect(await exchangeMcpAuthorizationCode(input, resource)).toMatchObject({ error: 'invalid_grant' });
+    expect(await store.db.select().from(apikey)).toHaveLength(0);
+  });
+
+  it.each(['sealed', 'kv', 'cimd'])('#25 restricts omitted and explicit scopes on %s clients', async (kind) => {
+    if (kind === 'kv') vi.stubEnv('WIRESEAL_BYOK_MASTER_KEY', '');
+    const params = await authorizeParams();
+    if (kind === 'cimd') params.client_id = 'https://client.example/client.json';
+    const options = { fetchImpl: async () => Response.json({
+      client_id: params.client_id, redirect_uris: [redirect], scope: 'mcp:read',
+    }) };
+    expect(await validateMcpAuthorizeRequest(params, resource, options)).toMatchObject({
+      ok: true, request: { scope: 'mcp:read', client: { scope: 'mcp:read' } },
+    });
+    for (const scope of ['read', 'mcp:read unknown', 'mcp:inference', '']) {
+      expect(await validateMcpAuthorizeRequest({ ...params, scope }, resource, options))
+        .toMatchObject({ ok: false, error: 'invalid_scope' });
+    }
+    expect(await registerDynamicMcpClient({ redirect_uris: [redirect], scope: 'read' }))
+      .toMatchObject({ error: 'invalid_scope' });
+  });
+
+  it('#26 rejects reserved redirect queries even for existing clients and preserves app queries', async () => {
+    const params = await authorizeParams();
+    for (const name of ['code', 'state', 'error', 'error_description', 'error_uri', 'iss', '%63ode']) {
+      const uri = `${redirect}&${name}=1`;
+      expect(await registerDynamicMcpClient({ redirect_uris: [uri] })).toMatchObject({ error: 'invalid_redirect_uri' });
+      expect(await resolveMcpClient(params.client_id, uri)).toMatchObject({ error: 'invalid_redirect_uri' });
+    }
+    expect(new URL(buildVerifiedOAuthRedirectUrl(redirect, { code: 'ok' })).search)
+      .toBe('?application=demo&code=ok');
+  });
+
+  it('#27 advertises only redeemable grants and rejects unsupported token requests', async () => {
+    expect(buildAuthorizationServerMetadata(origin).grant_types_supported).toEqual(['authorization_code']);
+    for (const grant_type of ['refresh_token', 'urn:workos:agent-auth:grant-type:claim', 'other']) {
+      const response = await token(new Request(`${origin}/api/oauth/mcp/token`, {
+        method: 'POST', body: new URLSearchParams({ grant_type }),
+      }));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: 'unsupported_grant_type' });
+    }
+  });
+
+  it('#38 checks the SHA-256 digest width and canonical padding bits separately from verifier length', async () => {
+    expect(isValidPkceCodeChallenge(await computePkceS256Challenge(verifier))).toBe(true);
+    for (const n of [42, 44, 128]) expect(isValidPkceCodeChallenge('A'.repeat(n))).toBe(false);
+    for (const last of ['B', '_', '=']) expect(isValidPkceCodeChallenge('A'.repeat(42) + last)).toBe(false);
+    for (const n of [42, 43, 128, 129]) expect(isValidPkceCodeVerifier('~'.repeat(n))).toBe(n === 43 || n === 128);
+  });
+});
+
+async function beginFlow(path = '') {
+  const url = new URL('/api/oauth/openrouter/start', origin);
+  if (path) url.searchParams.set('return_to', path);
+  const response = await start(new Request(url));
+  expect(response.status).toBe(303);
+  const state = new URL(response.headers.get('location')!).searchParams.get('state')!;
+  const cookie = response.headers.get('set-cookie')!.split(';')[0]!;
+  return { state, cookie, name: cookie.split('=')[0]! };
+}
+
+describe('Provider login', () => {
+  it('#23 keeps simultaneous PKCE flows independent and never clears an unrelated cookie', async () => {
+    const [a, b] = await Promise.all([beginFlow(), beginFlow()]);
+    expect(a.name).not.toBe(b.name);
+    const cookieHeader = `${a.cookie}; ${b.cookie}`;
+    const requestUrl = new URL('/api/oauth/openrouter/callback', origin);
+    const verify = (receivedState: string) => verifyPkceStateCookie({
+      requestUrl, cookieHeader, receivedState, provider: 'openrouter', currentUserId: actor.userId, isDemo: false,
+    });
+    expect((await verify(a.state)).ok).toBe(true);
+    expect((await verify(b.state)).ok).toBe(true);
+    const failed = await callback(new Request(`${requestUrl}?error=denied&state=${a.state}`));
+    expect(failed.headers.get('set-cookie')).toContain(`${a.name}=;`);
+    expect(failed.headers.get('set-cookie')).not.toContain(b.name);
+    const missing = await callback(new Request(`${requestUrl}?error=denied`));
+    expect(missing.headers.has('set-cookie')).toBe(false);
+    const excess = await start(new Request(`${origin}/api/oauth/openrouter/start`, {
+      headers: { cookie: Array.from({ length: 8 }, (_, i) => `${a.name}${i}=value`).join('; ') },
+    }));
+    expect(excess.status).toBe(429);
+  });
+
+  it('#24 resumes a large consent request after login through a short single-use handle', async () => {
+    getSession.mockResolvedValue(null);
+    const params = await authorizeParams(`https://client.example/${'a'.repeat(570)}`);
+    const path = `/oauth/authorize?${new URLSearchParams(params)}`;
+    expect(path.length).toBeGreaterThan(2048);
+    const { state, cookie } = await beginFlow(path);
+    expect(cookie.length).toBeLessThan(1500);
+    const [row] = await store.db.select().from(verification);
+    expect(row?.identifier).toMatch(/^mcp-oauth-req:/);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ key: 'secret', user_id: 'external' })));
+    const signedIn = await callback(new Request(`${origin}/api/oauth/openrouter/callback?state=${state}&code=ok`, {
+      headers: { cookie },
+    }));
+    const target = signedIn.headers.get('location')!;
+    expect(target).toMatch(/^https:\/\/wireseal\.dev\/api\/oauth\/mcp\/authorize\?req=[\w-]{32}$/);
+    const response = await resume(new Request(target));
+    expect(response.headers.get('location')).toBe(origin + path);
+    expect((await resume(new Request(target))).status).toBe(400);
+    expect(getSession).toHaveBeenCalledWith(expect.objectContaining({ query: { disableCookieCache: true } }));
+  });
+
+  it('#24 rejects invalid or oversized return paths before starting provider login', async () => {
+    const url = new URL('/api/oauth/openrouter/start', origin);
+    url.searchParams.set('return_to', '/oauth/authorize?state=' + 'a'.repeat(MAX_MCP_RETURN_BYTES));
+    expect((await start(new Request(url))).status).toBe(413);
+    url.searchParams.set('return_to', '/oauth/authorize?client_id=bad');
+    expect((await start(new Request(url))).status).toBe(400);
+    expect(await store.db.select().from(verification)).toHaveLength(0);
+  });
+
+  it('#5 rolls back the user and account on vault failure and allows a later signed-in link', async () => {
+    const login = (link: boolean) => completeOAuthLoginAndProvision({
+      requestUrl: new URL('/api/oauth/openrouter/callback', origin), requestHeaders: new Headers(),
+      provider: 'openrouter', credentialType: 'oauth-openrouter', upstreamSecret: 'test-key',
+      complianceGate: null, returnModel: null, cookieUserId: link ? actor.userId : null,
+      currentActor: link ? actor : null,
+      resolveIdentity: async () => ({
+        providerId: 'openrouter', accountId: 'external', email: 'ext@example.test',
+        emailVerified: false, name: 'External', image: null, scope: null,
+      }),
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await store.pg.exec(`
+      CREATE FUNCTION fail_save() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'test write failure'; END $$;
+      CREATE TRIGGER fail_save BEFORE INSERT ON user_provider_credentials
+        FOR EACH ROW EXECUTE FUNCTION fail_save();
+    `);
+    try {
+      expect((await login(false)).ok).toBe(false);
+      expect(await store.db.select().from(user)).toHaveLength(1);
+      expect(await store.db.select().from(account)).toHaveLength(0);
+      expect(createSession).not.toHaveBeenCalled();
+    } finally {
+      await store.pg.exec('DROP TRIGGER fail_save ON user_provider_credentials; DROP FUNCTION fail_save();');
+    }
+    expect((await login(true)).ok).toBe(true);
+    expect(await store.db.select().from(account)).toMatchObject([{ userId: actor.userId }]);
+  });
+});
+
+describe('Vault versions and revocation', () => {
+  it.each(['disable', 'rotate', 'delete', 'revoke'])('#2 writes a long-lived tombstone on %s', async (action) => {
+    const raw = 'wsl_live_test_token_for_revocation';
+    const hash = await sha256Hex(raw);
+    const id = 'key_test';
+    await store.db.insert(apikey).values({ id, key: hash, userId: actor.userId, enabled: true });
+    cache.set(`apikey:sha256:${hash}`, 'stale');
+    const req = new Request(`${origin}/api/keys`, {
+      method: action === 'delete' ? 'DELETE' : 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(action === 'rotate' ? { action, id } : { id, enabled: false }),
+    });
+    const res = action === 'revoke' ? await revoke(new Request(`${origin}/api/oauth/mcp/revoke`, {
+      method: 'POST', body: new URLSearchParams({ token: raw }),
+    })) : action === 'delete' ? await deleteKey(req) : await patchKey(req);
+    expect(res.status).toBe(200);
+    expect(cache.has(`apikey:sha256:${hash}`)).toBe(false);
+    expect(put).toHaveBeenCalledWith(`apikey:revoked:sha256:${hash}`, expect.stringMatching(/^revoked:/),
+      { expirationTtl: 86_400 });
+    if (action === 'disable') {
+      const restored = await patchKey(new Request(`${origin}/api/keys`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, enabled: true }),
+      }));
+      expect(restored.status).toBe(200);
+      expect(cache.get(`apikey:revoked:sha256:${hash}`)).toMatch(/^active:/);
+    }
+  });
+
+  it('#2 retries a throttled tombstone write before finishing revocation', async () => {
+    const kv = {
+      get: vi.fn(async () => null),
+      put: vi.fn(async () => {}).mockRejectedValueOnce(new Error('throttled')),
+      delete: vi.fn(async () => {}),
+    };
+    vi.useFakeTimers();
+    try {
+      const pending = invalidateGatewayApiKey(kv, 'hash');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await pending).toBe(true);
+      expect(kv.put).toHaveBeenCalledTimes(2);
+      expect(kv.put).toHaveBeenLastCalledWith('apikey:revoked:sha256:hash', expect.stringMatching(/^revoked:/),
+        { expirationTtl: 86_400 });
+      expect(kv.delete).toHaveBeenCalledWith('apikey:sha256:hash');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  function save(keyLabel: string, ttl: number) {
+    return upsertEncryptedCredential({
+      actor, provider, keyLabel, credentialType: 'oauth-kilo', complianceGate: null,
+      secret: serializeStoredOAuthEnvelope({
+        __wiresealOAuth: 1, provider, accessToken: keyLabel, refreshToken: 'rotating',
+        expiresAtMs: Date.now() + ttl,
+      }),
+    });
+  }
+  const lookup = () => decryptUserProviderCredentialForModel(actor, model, provider);
+
+  it('#4 rejects provider mismatches before persistence', async () => {
+    const result = await upsertEncryptedCredential({
+      actor, provider, credentialType: 'oauth-kilo', complianceGate: null,
+      secret: serializeStoredOAuthEnvelope({
+        __wiresealOAuth: 1, provider: 'kado', accessToken: 'other', expiresAtMs: Date.now() + 100_000,
+      }),
+    });
+    expect(result).toMatchObject({ ok: false, status: 400 });
+    expect(await store.db.select().from(userProviderCredentials)).toHaveLength(0);
+  });
+
+  it('#3 #21 #28 shares one rotating token between portal requests and advances the generation on every mutation', async () => {
+    const key = `creds:gen:v1:${actor.userId}`;
+    await save('primary', -1000);
+    const first = cache.get(key)!;
+    const pending = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const fetchToken = vi.fn(async () => { started.resolve(); return pending.promise; });
+    vi.stubGlobal('fetch', fetchToken);
+    const a = lookup();
+    await started.promise;
+    const execute = vi.spyOn(store.db, 'execute');
+    const b = lookup();
+    await vi.waitFor(() => expect(execute.mock.calls.length).toBeGreaterThanOrEqual(2));
+    pending.resolve(Response.json({ access_token: 'winner', expires_in: 3600 }));
+    expect(await Promise.all([a, b])).toMatchObject([{ apiKey: 'winner' }, { apiKey: 'winner' }]);
+    expect(fetchToken).toHaveBeenCalledTimes(1);
+    const rotated = cache.get(key)!;
+    expect(await store.db.select().from(verification)).toMatchObject([{ identifier: key, value: rotated }]);
+    expect(parseInt(rotated)).toBeGreaterThan(parseInt(first));
+    await deleteUserCredential(actor, provider);
+    expect(parseInt(cache.get(key)!)).toBeGreaterThan(parseInt(rotated));
+    expect(put).toHaveBeenCalledWith(key, expect.any(String), { expirationTtl: 86_400 });
+  });
+
+  it('#28 allocates increasing versions for concurrent writers even with a stale KV clock', async () => {
+    const key = `creds:gen:v1:${actor.userId}`;
+    const initial = 8_000_000_000_000;
+    await store.db.insert(verification).values({
+      id: key, identifier: key, value: String(initial), expiresAt: new Date(initial),
+    });
+    const results = await Promise.all([save('one', 300_000), save('two', 300_000)]);
+    expect(results.every((result) => result.ok)).toBe(true);
+    expect(cache.get(key)).toBe(String(initial + 2));
+    expect(await store.db.select().from(verification)).toMatchObject([{ id: key, value: String(initial + 2) }]);
+  });
+
+  it('#30 finds a valid secondary slot before submitting any of five expired refresh tokens', async () => {
+    for (let i = 0; i < 5; i++) await save(`expired-${i}`, -1000);
+    await save('usable', 300_000);
+    const fetchToken = vi.fn();
+    vi.stubGlobal('fetch', fetchToken);
+    const reads = vi.spyOn(store.db.query.userProviderCredentials, 'findMany');
+    const execute = vi.spyOn(store.db, 'execute');
+    getDb.mockClear();
+    expect(await lookup()).toMatchObject({ apiKey: 'usable' });
+    expect(fetchToken).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(getDb).toHaveBeenCalledTimes(1);
+  });
+});

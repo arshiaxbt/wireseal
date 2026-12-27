@@ -3,7 +3,6 @@ import { resolveBaseUrl } from '@/lib/auth';
 import {
   clearGatewayCredentialCooldown,
   isLocalDemoAllowed,
-  purgeUserCredentialCache,
   readRuntimeEnvVar,
   resolveCredentialActor,
 } from '@/lib/credentials-store';
@@ -111,6 +110,7 @@ export async function GET(request: Request) {
 
     const tokenRes = await fetch(KADO_TOKEN_URL, {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         Accept: 'application/json',
@@ -205,7 +205,6 @@ export async function GET(request: Request) {
   }
 
   if (!provisioned.actor.isDemo) {
-    await purgeUserCredentialCache(provisioned.actor.userId);
     await clearGatewayCredentialCooldown(provisioned.actor.userId, 'kado', 'primary');
   }
 

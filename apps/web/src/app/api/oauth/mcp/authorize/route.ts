@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { resolveCredentialActor } from '@/lib/credentials-store';
 import {
   buildVerifiedOAuthRedirectUrl,
+  consumeMcpAuthorizeRequest,
   isMcpOAuthDemoFallbackAllowed,
   isSameOriginRequest,
   issueMcpAuthorizationCode,
@@ -24,6 +25,23 @@ const AuthorizeDecisionSchema = z.object({
   resource: z.string().max(2048).nullable().optional(),
   zdrOnly: z.boolean().optional(),
 });
+
+// Resume only the consent page. It revalidates the client and the signed-in actor.
+export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' };
+  try {
+    const path = await consumeMcpAuthorizeRequest(url.searchParams.get('req') ?? '');
+    const { webOrigin } = await resolveMcpOAuthOrigins(url);
+    const target = path && new URL(path, webOrigin);
+    if (!target || target.origin !== webOrigin || target.pathname !== '/oauth/authorize') {
+      return NextResponse.json({ error: 'invalid_request' }, { status: 400, headers });
+    }
+    return NextResponse.redirect(target, { status: 303, headers });
+  } catch {
+    return NextResponse.json({ error: 'temporarily_unavailable' }, { status: 503, headers });
+  }
+}
 
 export async function POST(request: Request) {
   const requestUrl = new URL(request.url);

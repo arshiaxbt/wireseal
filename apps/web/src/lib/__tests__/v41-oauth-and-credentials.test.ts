@@ -33,11 +33,11 @@ import { POST as postCredentialsTest } from '@/app/api/credentials/test/route';
 
 function extractCookiePair(response: Response, cookieName: string): string {
   const setCookie = response.headers.get('set-cookie') ?? '';
-  const match = new RegExp(`${cookieName}=([^;]+)`).exec(setCookie);
+  const match = new RegExp(`${cookieName}_[A-Za-z0-9_-]{32}=([^;]+)`).exec(setCookie);
   if (!match?.[1]) {
     throw new Error(`Expected cookie ${cookieName} in Set-Cookie: ${setCookie}`);
   }
-  return `${cookieName}=${match[1]}`;
+  return match[0];
 }
 
 describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', () => {

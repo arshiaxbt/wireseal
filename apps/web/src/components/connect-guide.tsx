@@ -75,7 +75,19 @@ type ConnectTarget =
   | 'roocode'
   | 'kilo'
   | 'openwebui'
-  | 'n8n';
+  | 'n8n'
+  | 'pi'
+  | 'openclaw'
+  | 'qwencode'
+  | 'nanobot'
+  | 'factorydroid'
+  | 'raycast'
+  | 'lobechat'
+  | 'sillytavern'
+  | 'anythingllm'
+  | 'mastra'
+  | 'openai-agents'
+  | 'claude-agent';
 
 type SdkShowcaseTab = 'ts-sdk' | 'ai-sdk' | 'py-sdk';
 
@@ -134,6 +146,27 @@ const CODE_CLI_TARGETS: readonly TargetDef[] = [
   { id: 'python', label: 'OpenAI Python', icon: 'python', hint: 'openai SDK · /v1' },
   { id: 'javascript', label: 'OpenAI JS', icon: 'javascript', hint: 'openai SDK · /v1' },
   { id: 'cli', label: 'CLI (npx)', icon: 'cli', hint: 'wireseal init' },
+  {
+    id: 'mastra',
+    label: 'Mastra',
+    icon: 'javascript',
+    hint: '@mastra/core · TypeScript Agent',
+    installCmd: 'npm i @mastra/core',
+  },
+  {
+    id: 'openai-agents',
+    label: 'OpenAI Agents SDK',
+    icon: 'python',
+    hint: 'openai-agents · /v1/responses',
+    installCmd: 'pip install openai-agents',
+  },
+  {
+    id: 'claude-agent',
+    label: 'Claude Agent SDK',
+    icon: 'claudecode',
+    hint: '@anthropic-ai/claude-agent-sdk · /v1/messages',
+    installCmd: 'npm i @anthropic-ai/claude-agent-sdk',
+  },
 ];
 
 const IDE_APP_TARGETS: readonly TargetDef[] = [
@@ -146,7 +179,16 @@ const IDE_APP_TARGETS: readonly TargetDef[] = [
   { id: 'aider', label: 'Aider', icon: 'cli', hint: 'OPENAI_API_BASE · terminal' },
   { id: 'goose', label: 'Goose', icon: 'cli', hint: '~/.config/goose/custom_providers' },
   { id: 'crush', label: 'Crush', icon: 'cli', hint: 'crush.json · Charmbracelet' },
+  { id: 'pi', label: 'Pi / Oh-My-Pi', icon: 'cli', hint: '~/.pi/agent/models.json · 3 protocols' },
+  { id: 'openclaw', label: 'OpenClaw', icon: 'cli', hint: 'openclaw config set · /v1' },
+  { id: 'qwencode', label: 'Qwen Code', icon: 'cli', hint: '~/.qwen/settings.json' },
+  { id: 'nanobot', label: 'Nanobot', icon: 'cli', hint: '~/.nanobot/config.json' },
+  { id: 'factorydroid', label: 'Factory Droid', icon: 'cli', hint: '~/.factory/settings.json · BYOK' },
+  { id: 'raycast', label: 'Raycast AI', icon: 'openwebui', hint: '~/.config/raycast/ai/providers.yaml' },
   { id: 'cherrystudio', label: 'Cherry Studio', icon: 'openwebui', hint: 'Desktop + MCP' },
+  { id: 'lobechat', label: 'LobeChat', icon: 'openwebui', hint: 'OPENAI_PROXY_URL · LobeHub' },
+  { id: 'sillytavern', label: 'SillyTavern', icon: 'openwebui', hint: 'Chat Completion · Custom OpenAI' },
+  { id: 'anythingllm', label: 'AnythingLLM', icon: 'openwebui', hint: 'Generic OpenAI · Desktop & Docker' },
   { id: 'cline', label: 'Cline', icon: 'cline', hint: 'OpenAI Compatible' },
   { id: 'roocode', label: 'Roo Code', icon: 'cline', hint: 'OpenAI Compatible' },
   { id: 'kilo', label: 'Kilo Code', icon: 'kilo', hint: 'OpenAI Compatible' },
@@ -1387,6 +1429,241 @@ Model ID:        ${modelId}
 # Optional Streamable HTTP MCP (Settings → MCP Servers):
 # Type: Streamable HTTP · URL: ${apiBase}/mcp
 # Header: Authorization: Bearer ${apiKey}`;
+
+    case 'pi':
+      return `// ~/.pi/agent/models.json (Pi / Oh-My-Pi — all 3 Wireseal protocols)
+// Or run: npx @wireseal/cli init --client pi
+{
+  "providers": {
+    "wireseal": {
+      "baseUrl": "${apiBase}/v1",
+      "api": "openai-completions",
+      "apiKey": "WIRESEAL_API_KEY",
+      "models": [{ "id": "${modelId}", "name": "Wireseal Chat", "contextWindow": 128000, "maxTokens": 8192 }]
+    },
+    "wireseal-responses": {
+      "baseUrl": "${apiBase}/v1",
+      "api": "openai-responses",
+      "apiKey": "WIRESEAL_API_KEY",
+      "models": [{ "id": "${modelId}", "name": "Wireseal Responses", "contextWindow": 128000, "maxTokens": 8192 }]
+    },
+    "wireseal-anthropic": {
+      "baseUrl": "${apiBase}",
+      "api": "anthropic-messages",
+      "apiKey": "WIRESEAL_API_KEY",
+      "models": [{ "id": "${modelId}", "name": "Wireseal Messages", "contextWindow": 128000, "maxTokens": 8192 }]
+    }
+  }
+}
+// Export in shell: export WIRESEAL_API_KEY="${apiKey}"`;
+
+    case 'openclaw': {
+      const openclawModel = modelId.includes(':redact') ? modelId : `${modelId}:redact`;
+      return `# OpenClaw CLI (or run: npx @wireseal/cli init --client openclaw)
+export WIRESEAL_API_KEY="${apiKey}"
+
+openclaw config set models.providers.wireseal --strict-json '{
+  "baseUrl": "${apiBase}/v1",
+  "apiKey": "\${WIRESEAL_API_KEY}",
+  "api": "openai-completions",
+  "models": [
+    { "id": "${openclawModel}", "name": "Wireseal Never-Stop", "contextWindow": 128000, "maxTokens": 8192 }
+  ]
+}'
+openclaw config set agents.defaults.model.primary "wireseal/${openclawModel}"`;
+    }
+
+    case 'qwencode':
+      return `// ~/.qwen/settings.json (Qwen Code CLI)
+// Or run: npx @wireseal/cli init --client qwen-code
+{
+  "modelProviders": {
+    "openai": [
+      {
+        "id": "${modelId}",
+        "name": "Wireseal (${modelId})",
+        "envKey": "WIRESEAL_API_KEY",
+        "baseUrl": "${apiBase}/v1"
+      }
+    ]
+  },
+  "security": { "auth": { "selectedType": "openai" } },
+  "model": { "name": "${modelId}" }
+}
+// Export in shell: export WIRESEAL_API_KEY="${apiKey}"`;
+
+    case 'nanobot':
+      return `// ~/.nanobot/config.json (Nanobot)
+// Or run: npx @wireseal/cli init --client nanobot
+{
+  "providers": {
+    "custom": {
+      "apiKey": "${apiKey}",
+      "apiBase": "${apiBase}/v1"
+    }
+  },
+  "agents": {
+    "defaults": {
+      "provider": "custom",
+      "model": "${modelId}"
+    }
+  }
+}`;
+
+    case 'factorydroid':
+      return `// ~/.factory/settings.json (Factory Droid BYOK)
+// Or run: npx @wireseal/cli init --client factory-droid
+{
+  "customModels": [
+    {
+      "model": "${modelId}",
+      "id": "custom:wireseal",
+      "displayName": "Wireseal (${modelId})",
+      "baseUrl": "${apiBase}/v1",
+      "apiKey": "\${WIRESEAL_API_KEY}",
+      "provider": "generic-chat-completion-api",
+      "maxOutputTokens": 8192
+    }
+  ]
+}
+// Export in shell: export WIRESEAL_API_KEY="${apiKey}"`;
+
+    case 'raycast':
+      return `# ~/.config/raycast/ai/providers.yaml (macOS & Windows)
+# Or run: npx @wireseal/cli init --client raycast
+providers:
+  - id: wireseal
+    name: Wireseal
+    base_url: ${apiBase}/v1
+    api_keys:
+      wireseal: ${apiKey}
+    models:
+      - id: ${modelId}
+        name: Wireseal (${modelId})
+        provider: wireseal
+        context: 128000
+        abilities:
+          tools:
+            supported: true`;
+
+    case 'lobechat':
+      return `# LobeChat / LobeHub → Settings → Language Model → OpenAI (or + Custom Provider)
+API Proxy Address:  ${apiBase}/v1
+API Key:            ${apiKey}
+Model ID:           ${modelId}
+
+# Self-Hosted Docker (.env):
+OPENAI_PROXY_URL=${apiBase}/v1
+OPENAI_API_KEY=${apiKey}
+OPENAI_MODEL_LIST=+${modelId}`;
+
+    case 'sillytavern':
+      return `# SillyTavern → API Connections (Plug Icon)
+API:                     Chat Completion
+Chat Completion Source:  Custom (OpenAI-compatible)
+Custom Endpoint:         ${apiBase}/v1
+Custom API Key:          ${apiKey}
+Model ID:                ${modelId}
+
+# Click Connect to fetch ready models from GET /v1/models automatically.`;
+
+    case 'anythingllm':
+      return `# AnythingLLM Desktop → Settings → LLM Preference → Generic OpenAI
+Base URL:            ${apiBase}/v1
+API Key:             ${apiKey}
+Chat Model Name:     ${modelId}
+Token Context Window: 128000
+
+# Docker RAG (.env):
+LLM_PROVIDER=generic-openai
+GENERIC_OPEN_AI_BASE_PATH=${apiBase}/v1
+GENERIC_OPEN_AI_API_KEY=${apiKey}
+GENERIC_OPEN_AI_MODEL_PREF=${modelId}
+EMBEDDING_ENGINE=generic-openai
+EMBEDDING_BASE_PATH=${apiBase}/v1
+EMBEDDING_MODEL_PREF=wireseal/embed`;
+
+    case 'mastra': {
+      const mastraHeaders =
+        extraHeadersList.length > 0
+          ? `\n    headers: { ${extraHeadersList
+              .map(([k, v]) =>
+                k === 'X-Provider-Key'
+                  ? `"${k}": process.env.UPSTREAM_FREE_KEY ?? ""`
+                  : `"${k}": "${v}"`,
+              )
+              .join(', ')} },`
+          : '';
+      return `import { Agent } from "@mastra/core/agent";
+
+export const wiresealAgent = new Agent({
+  id: "wireseal-agent",
+  name: "Wireseal Agent",
+  instructions: "You are a precise coding assistant.",
+  model: {
+    providerId: "wireseal",
+    modelId: "${modelId}",
+    url: "${apiBase}/v1",
+    apiKey: "${apiKey}",${mastraHeaders}
+  },
+});
+
+const result = await wiresealAgent.generate("Summarize Ed25519 receipt proofs.");
+console.log(result.text);`;
+    }
+
+    case 'openai-agents': {
+      const pyHeaders =
+        extraHeadersList.length > 0
+          ? `\n    default_headers={${extraHeadersList
+              .map(([k, v]) => `"${k}": "${v}"`)
+              .join(', ')}},`
+          : '';
+      return `import asyncio
+from openai import AsyncOpenAI
+from agents import Agent, Runner, set_tracing_disabled
+from agents.models.openai_responses import OpenAIResponsesModel
+
+set_tracing_disabled(disabled=True)
+
+client = AsyncOpenAI(
+    base_url="${apiBase}/v1",
+    api_key="${apiKey}",${pyHeaders}
+)
+
+agent = Agent(
+    name="Wireseal Agent",
+    instructions="Answer concisely.",
+    model=OpenAIResponsesModel(model="${modelId}", openai_client=client),
+)
+
+async def main():
+    result = await Runner.run(agent, "Verify routing with /v1/responses.")
+    print(result.final_output)
+
+asyncio.run(main())`;
+    }
+
+    case 'claude-agent':
+      return `import { query } from "@anthropic-ai/claude-agent-sdk";
+
+// Uses Wireseal's native Anthropic Messages endpoint (POST /v1/messages)
+// Do NOT append /v1 to ANTHROPIC_BASE_URL.
+for await (const message of query({
+  prompt: "Inspect this repository and summarize test coverage.",
+  options: {
+    model: "${modelId}",
+    env: {
+      ...process.env,
+      ANTHROPIC_BASE_URL: "${apiBase}",
+      ANTHROPIC_AUTH_TOKEN: "${apiKey}",${
+        zdrHeader ? `\n      WIRESEAL_ZDR_ONLY: "true",` : ''
+      }
+    },
+  },
+})) {
+  console.log(message);
+}`;
 
     case 'cline': {
       const clineHeaders =
@@ -2838,7 +3115,7 @@ export function ConnectGuide() {
               <div
                 role="menu"
                 aria-label={copy.moreTargets(MORE_TARGETS.length)}
-                className="panel-enter absolute start-0 top-[calc(100%+6px)] z-40 grid w-72 max-w-[calc(100vw-2.5rem)] grid-cols-1 gap-0.5 rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl sm:w-80 sm:grid-cols-2"
+                className="panel-enter absolute start-0 top-[calc(100%+6px)] z-40 grid max-h-80 w-72 max-w-[calc(100vw-2.5rem)] grid-cols-1 gap-0.5 overflow-y-auto rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl sm:w-96 sm:grid-cols-2"
               >
                 {MORE_TARGETS.map((item) => {
                   const active = target === item.id;

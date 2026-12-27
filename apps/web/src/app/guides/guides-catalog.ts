@@ -69,6 +69,30 @@ export const GUIDE_CLI_QUICKSTARTS: Readonly<Record<string, GuideCliQuickstart>>
     command: 'npx @wireseal/cli init --client cherry-studio',
     note: 'Prints ready-to-paste Cherry Studio OpenAI host, model ID, and Streamable HTTP MCP settings.',
   },
+  'free-librechat-api': {
+    command: 'npx @wireseal/cli init --client librechat',
+    note: 'Outputs a ready-to-paste librechat.yaml endpoints.custom block with fetch: true and redaction headers.',
+  },
+  'free-openclaw-api': {
+    command: 'npx @wireseal/cli init --client openclaw',
+    note: 'Prints ready-to-run openclaw config set commands wired to wireseal/never-stop:zdr:redact.',
+  },
+  'free-pi-agent-api': {
+    command: 'npx @wireseal/cli init --client pi',
+    note: 'Writes or merges ~/.pi/agent/models.json across openai-completions, openai-responses, and anthropic-messages using WIRESEAL_API_KEY.',
+  },
+  'free-qwen-code-api': {
+    command: 'npx @wireseal/cli init --client qwen-code',
+    note: 'Merges modelProviders.openai into ~/.qwen/settings.json referencing envKey WIRESEAL_API_KEY without touching other providers.',
+  },
+  'free-raycast-ai-api': {
+    command: 'npx @wireseal/cli init --client raycast',
+    note: 'Writes or merges ~/.config/raycast/ai/providers.yaml on macOS and Windows with 0600 permissions.',
+  },
+  'free-factory-droid-api': {
+    command: 'npx @wireseal/cli init --client factory-droid',
+    note: 'Merges a Wireseal entry into ~/.factory/settings.json customModels without overwriting your existing models.',
+  },
   'verify-ai-model-authenticity-ed25519': {
     command: 'npx wireseal-verify receipt <RECEIPT_ID>',
     note: 'Verifies Ed25519 signatures and RFC 6962 C2SP Merkle inclusion proofs offline.',
@@ -2723,6 +2747,1510 @@ Headers:   Authorization: Bearer wsl_live_YOUR_API_KEY`,
         question: 'Can I use Cherry Studio’s Knowledge Base embeddings through Wireseal too?',
         answer:
           'Yes. Add wireseal/embed as an embedding model under the same Wireseal provider to route POST /v1/embeddings through your connected free embedding pools.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-openclaw-api',
+    group: 'setup',
+    shortTitle: 'Free OpenClaw API',
+    categoryBadge: 'Autonomous Agent',
+    title: 'Free OpenClaw API — Zero-Card Gateway Setup',
+    metaDescription:
+      'Connect OpenClaw to recurring $0.00 AI pools via Wireseal using openclaw config set, wireseal/never-stop:zdr:redact failover, and Ed25519 receipts.',
+    headline: 'Run OpenClaw on recurring $0.00 AI pools with fail-closed ZDR',
+    targetKeywords: [
+      'free OpenClaw API',
+      'OpenClaw custom provider baseUrl',
+      'openclaw config set models.providers',
+      'OpenClaw zero data retention free API',
+    ],
+    tldr:
+      'Register Wireseal under models.providers.wireseal with openclaw config set (baseUrl https://api.wireseal.dev/v1) and set agents.defaults.model.primary to wireseal/wireseal/never-stop:zdr:redact for cross-provider 429 failover, reversible RAM-only secret scrubbing, and Ed25519 receipts at $0.00.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:zdr:redact',
+    matrixAdvantage: 'Never-Stop failover + fail-closed :zdr + :redact for autonomous runs',
+    quickSpecs: [
+      {
+        label: 'Base URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'api: "openai-completions"',
+        mono: true,
+      },
+      {
+        label: 'Recommended Model',
+        value: 'wireseal/never-stop:zdr:redact',
+        detail: 'Cross-provider failover + ZDR + secret shield',
+        mono: true,
+      },
+      {
+        label: 'Config Path',
+        value: '~/.openclaw/openclaw.json',
+        detail: 'Managed via openclaw config set',
+        mono: true,
+      },
+      {
+        label: 'CLI Helper',
+        value: 'wireseal init --client openclaw',
+        detail: 'Outputs ready-to-run config commands',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Connect ZDR zero-card pools and mint a scoped Wireseal key',
+        description:
+          'Open /keys, link at least two independent zero-card ZDR providers (such as Groq, Cloudflare Workers AI, OpenRouter Free, or Munito), and mint a scoped Wireseal key. Export it as WIRESEAL_API_KEY in the environment that launches OpenClaw.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Register Wireseal with openclaw config set',
+        description:
+          'Point models.providers.wireseal at https://api.wireseal.dev/v1 using ${WIRESEAL_API_KEY} interpolation so raw credentials stay out of ~/.openclaw/openclaw.json.',
+        codeTitle: 'Shell — configure OpenClaw provider and default model',
+        code: `export WIRESEAL_API_KEY="wsl_live_YOUR_API_KEY"
+
+openclaw config set models.providers.wireseal --strict-json '{
+  "baseUrl": "${SEO_API_URL}/v1",
+  "apiKey": "\${WIRESEAL_API_KEY}",
+  "api": "openai-completions",
+  "models": [
+    {
+      "id": "wireseal/never-stop:zdr:redact",
+      "name": "Wireseal Never-Stop (ZDR + Redact)",
+      "contextWindow": 128000,
+      "maxTokens": 8192
+    },
+    {
+      "id": "wireseal/auto-code:zdr:redact",
+      "name": "Wireseal Auto-Code (ZDR + Redact)",
+      "contextWindow": 128000,
+      "maxTokens": 8192
+    }
+  ]
+}'
+
+openclaw config set agents.defaults.model.primary "wireseal/wireseal/never-stop:zdr:redact"`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Verify live routing and Ed25519 receipts',
+        description:
+          'Run an OpenClaw task or inspect a single non-streaming probe with curl. Confirm X-Wireseal-Zdr-Enforced: true and verify any persisted receipt offline with npx wireseal-verify receipt <ID>.',
+        codeTitle: 'Shell — verify OpenClaw gateway route',
+        code: `curl -sS -D - -o /dev/null ${SEO_API_URL}/v1/chat/completions \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"wireseal/never-stop:zdr:redact","messages":[{"role":"user","content":"Reply OK."}],"max_tokens":8}' | grep -i '^x-wireseal-'`,
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+      'google/gemma-4-31b-it:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':redact',
+        title: 'Scrub local tokens during long-running agent tasks',
+        detail:
+          'OpenClaw tools read shell output, config files, and webhook payloads. :redact masks secrets in edge RAM before upstream egress and restores them on the way back.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Enforce fail-closed Zero Data Retention',
+        detail:
+          'Private skills and messages stay off upstream training pools. If every connected ZDR route is cooling down, Wireseal returns HTTP 422 rather than silently downgrading.',
+      },
+      {
+        modifier: ':compact',
+        title: 'Shrink repetitive tool logs inside autonomous loops',
+        detail:
+          'Append :compact (wireseal/never-stop:zdr:redact:compact) to trim duplicated logs before hitting upstream tokens-per-minute caps.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Can OpenClaw use Wireseal’s Anthropic Messages endpoint instead?',
+        answer:
+          'Yes. Define a provider with "api": "anthropic-messages" and "baseUrl": "https://api.wireseal.dev" (without /v1) to route OpenClaw through POST /v1/messages.',
+      },
+      {
+        question: 'Does Wireseal protect OpenClaw from malicious tool-call injection?',
+        answer:
+          'Yes. Every tool call returned through Wireseal passes through the Anti-StealC egress scanner before reaching your local machine.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-pi-agent-api',
+    group: 'setup',
+    shortTitle: 'Pi & Oh-My-Pi',
+    categoryBadge: 'Terminal Coding',
+    title: 'Free Pi & Oh-My-Pi API — All 3 Protocols Setup',
+    metaDescription:
+      'Configure Pi and Oh-My-Pi (~/.pi/agent/models.json) with Wireseal across openai-completions, openai-responses, and anthropic-messages at $0.00.',
+    headline: 'Configure Pi and Oh-My-Pi across all 3 Wireseal API protocols',
+    targetKeywords: [
+      'free Pi coding agent API',
+      'Oh-My-Pi models.json Wireseal',
+      'Pi openai-responses anthropic-messages',
+      'Pi agent free LLM gateway',
+    ],
+    tldr:
+      'Merge Wireseal into ~/.pi/agent/models.json (or run npx @wireseal/cli init --client pi) to expose openai-completions (/v1/chat/completions), openai-responses (/v1/responses), and anthropic-messages (/v1/messages) behind one WIRESEAL_API_KEY env var reference at $0.00.',
+    matrixEndpoint: `${SEO_API_URL}/v1 + /v1/messages`,
+    matrixSlug: 'wireseal/never-stop:zdr',
+    matrixAdvantage: 'All 3 Wireseal protocols in one models.json with WIRESEAL_API_KEY',
+    quickSpecs: [
+      {
+        label: 'Config File',
+        value: '~/.pi/agent/models.json',
+        detail: 'Shared by Pi and Oh-My-Pi',
+        mono: true,
+      },
+      {
+        label: 'API Key Field',
+        value: 'WIRESEAL_API_KEY',
+        detail: 'Env var reference — zero plaintext secrets',
+        mono: true,
+      },
+      {
+        label: 'OpenAI Protocols',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'openai-completions & openai-responses',
+        mono: true,
+      },
+      {
+        label: 'Anthropic Protocol',
+        value: SEO_API_URL,
+        detail: 'anthropic-messages (omit /v1 suffix)',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Auto-merge ~/.pi/agent/models.json in one command',
+        description:
+          'The Wireseal CLI writes or merges all three provider blocks into ~/.pi/agent/models.json without touching your other providers and without storing plaintext keys in the file.',
+        codeTitle: 'One-command setup',
+        code: `export WIRESEAL_API_KEY="wsl_live_YOUR_API_KEY"
+npx @wireseal/cli init --client pi`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Or configure any of the 3 Wireseal protocols manually',
+        description:
+          'Notice the baseUrl rule: openai-completions and openai-responses use https://api.wireseal.dev/v1, whereas anthropic-messages uses https://api.wireseal.dev without /v1 so the Anthropic client does not double the path.',
+        codeBlocks: [
+          {
+            title: 'All 3 Protocols (~/.pi/agent/models.json)',
+            code: `{
+  "providers": {
+    "wireseal": {
+      "baseUrl": "${SEO_API_URL}/v1",
+      "api": "openai-completions",
+      "apiKey": "WIRESEAL_API_KEY",
+      "models": [
+        { "id": "wireseal/never-stop:zdr", "name": "Wireseal Never-Stop (ZDR)", "api": "openai-completions", "reasoning": true, "input": ["text"], "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }, "contextWindow": 128000, "maxTokens": 8192 },
+        { "id": "wireseal/auto-code:zdr", "name": "Wireseal Auto-Code (ZDR)", "api": "openai-completions", "reasoning": true, "input": ["text"], "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }, "contextWindow": 128000, "maxTokens": 8192 }
+      ]
+    },
+    "wireseal-responses": {
+      "baseUrl": "${SEO_API_URL}/v1",
+      "api": "openai-responses",
+      "apiKey": "WIRESEAL_API_KEY",
+      "models": [
+        { "id": "wireseal/never-stop:zdr", "name": "Wireseal Responses (ZDR)", "api": "openai-responses", "reasoning": true, "input": ["text"], "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }, "contextWindow": 128000, "maxTokens": 8192 }
+      ]
+    },
+    "wireseal-anthropic": {
+      "baseUrl": "${SEO_API_URL}",
+      "api": "anthropic-messages",
+      "apiKey": "WIRESEAL_API_KEY",
+      "models": [
+        { "id": "wireseal/never-stop:zdr", "name": "Wireseal Messages (ZDR)", "api": "anthropic-messages", "reasoning": true, "input": ["text"], "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }, "contextWindow": 128000, "maxTokens": 8192 }
+      ]
+    }
+  }
+}`,
+          },
+          {
+            title: 'openai-completions only',
+            code: `{
+  "providers": {
+    "wireseal": {
+      "baseUrl": "${SEO_API_URL}/v1",
+      "api": "openai-completions",
+      "apiKey": "WIRESEAL_API_KEY",
+      "models": [
+        { "id": "wireseal/never-stop:zdr", "name": "Wireseal Never-Stop", "contextWindow": 128000, "maxTokens": 8192 }
+      ]
+    }
+  }
+}`,
+          },
+          {
+            title: 'openai-responses only',
+            code: `{
+  "providers": {
+    "wireseal-responses": {
+      "baseUrl": "${SEO_API_URL}/v1",
+      "api": "openai-responses",
+      "apiKey": "WIRESEAL_API_KEY",
+      "models": [
+        { "id": "wireseal/reasoning:zdr", "name": "Wireseal Reasoning", "contextWindow": 128000, "maxTokens": 8192 }
+      ]
+    }
+  }
+}`,
+          },
+          {
+            title: 'anthropic-messages only',
+            code: `{
+  "providers": {
+    "wireseal-anthropic": {
+      "baseUrl": "${SEO_API_URL}",
+      "api": "anthropic-messages",
+      "apiKey": "WIRESEAL_API_KEY",
+      "models": [
+        { "id": "wireseal/auto-code:zdr", "name": "Wireseal Auto-Code", "contextWindow": 128000, "maxTokens": 8192 }
+      ]
+    }
+  }
+}`,
+          },
+        ],
+      },
+      {
+        stepNumber: 3,
+        title: 'Export WIRESEAL_API_KEY and switch models inside Pi',
+        description:
+          'Launch Pi (or Oh-My-Pi) in any repository and run /model to reload ~/.pi/agent/models.json and pick wireseal, wireseal-responses, or wireseal-anthropic.',
+        codeTitle: 'Shell — launch Pi with Wireseal',
+        code: `export WIRESEAL_API_KEY="wsl_live_YOUR_API_KEY"
+pi --provider wireseal --model "wireseal/never-stop:zdr"`,
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'openai/gpt-6.2-sol',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Keep private repositories on ZDR routes',
+        detail:
+          'Include :zdr on model IDs in models.json (or pass X-Wireseal-Zdr-Only: true in provider headers) so Wireseal fails closed with HTTP 422 if zero ZDR routes are healthy.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Reversible secret shielding in terminal edits',
+        detail:
+          'Append :redact when working on projects with local .env files or fixture credentials so tokens are scrubbed in RAM before upstream delivery.',
+      },
+      {
+        modifier: ':compact',
+        title: 'Stretch free TPM caps across multi-turn sessions',
+        detail:
+          'Combine :compact on long Pi coding loops to trim redundant tool output without losing file diffs.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Why does wireseal-anthropic omit /v1 from baseUrl in models.json?',
+        answer:
+          'Pi’s anthropic-messages transport appends /v1/messages automatically. Passing https://api.wireseal.dev/v1 would request /v1/v1/messages and return HTTP 404.',
+      },
+      {
+        question: 'Does Pi resolve "apiKey": "WIRESEAL_API_KEY" from my shell environment?',
+        answer:
+          'Yes. Pi reads environment variable names set in apiKey at runtime so ~/.pi/agent/models.json never holds raw API tokens.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-qwen-code-api',
+    group: 'setup',
+    shortTitle: 'Qwen Code CLI',
+    categoryBadge: 'Terminal Coding',
+    title: 'Free Qwen Code CLI API — Zero-Card Setup Guide',
+    metaDescription:
+      'Run Qwen Code CLI on recurring $0.00 models by merging modelProviders.openai in ~/.qwen/settings.json with envKey WIRESEAL_API_KEY and :zdr routing.',
+    headline: 'Run Qwen Code CLI on recurring $0.00 AI pools via Wireseal',
+    targetKeywords: [
+      'free Qwen Code API',
+      'Qwen Code ~/.qwen/settings.json',
+      'Qwen Code modelProviders openai',
+      'Qwen Code CLI free custom endpoint',
+    ],
+    tldr:
+      'Add Wireseal entries under modelProviders.openai in ~/.qwen/settings.json pointing at https://api.wireseal.dev/v1 with envKey: "WIRESEAL_API_KEY" (or run npx @wireseal/cli init --client qwen-code) to avoid single-provider 429 walls at $0.00.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:zdr',
+    matrixAdvantage: 'Safe envKey reference in ~/.qwen/settings.json + multi-pool failover',
+    quickSpecs: [
+      {
+        label: 'Config File',
+        value: '~/.qwen/settings.json',
+        detail: 'modelProviders.openai array',
+        mono: true,
+      },
+      {
+        label: 'Base URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'OpenAI-compatible endpoint',
+        mono: true,
+      },
+      {
+        label: 'Credential',
+        value: 'envKey: "WIRESEAL_API_KEY"',
+        detail: 'Read from shell or ~/.qwen/.env',
+        mono: true,
+      },
+      {
+        label: 'CLI Helper',
+        value: 'wireseal init --client qwen-code',
+        detail: 'Merges without removing existing models',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Merge Wireseal into ~/.qwen/settings.json with one command',
+        description:
+          'Export your Wireseal API key and run the CLI initializer. It appends Wireseal models to modelProviders.openai while preserving any existing providers in ~/.qwen/settings.json.',
+        codeTitle: 'One-command setup',
+        code: `export WIRESEAL_API_KEY="wsl_live_YOUR_API_KEY"
+npx @wireseal/cli init --client qwen-code`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Or edit ~/.qwen/settings.json manually',
+        description:
+          'Define Wireseal models under modelProviders.openai with envKey set to WIRESEAL_API_KEY and security.auth.selectedType set to openai.',
+        codeTitle: '~/.qwen/settings.json',
+        code: `{
+  "modelProviders": {
+    "openai": [
+      {
+        "id": "wireseal/never-stop:zdr",
+        "name": "Wireseal Never-Stop (ZDR)",
+        "envKey": "WIRESEAL_API_KEY",
+        "baseUrl": "${SEO_API_URL}/v1"
+      },
+      {
+        "id": "wireseal/auto-code:zdr",
+        "name": "Wireseal Auto-Code (ZDR)",
+        "envKey": "WIRESEAL_API_KEY",
+        "baseUrl": "${SEO_API_URL}/v1"
+      },
+      {
+        "id": "wireseal/fast:zdr",
+        "name": "Wireseal Fast (ZDR)",
+        "envKey": "WIRESEAL_API_KEY",
+        "baseUrl": "${SEO_API_URL}/v1"
+      }
+    ]
+  },
+  "security": {
+    "auth": {
+      "selectedType": "openai"
+    }
+  },
+  "model": {
+    "name": "wireseal/never-stop:zdr"
+  }
+}`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Provide WIRESEAL_API_KEY and launch Qwen Code',
+        description:
+          'Export WIRESEAL_API_KEY in your shell (or place WIRESEAL_API_KEY=... inside ~/.qwen/.env with chmod 600), then start Qwen Code and switch models anytime with /model.',
+        codeTitle: 'Shell — launch Qwen Code',
+        code: `export WIRESEAL_API_KEY="wsl_live_YOUR_API_KEY"
+qwen`,
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'qwen/qwen3.8-27b',
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'google/gemma-4-31b-it:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Fail-closed privacy on private git repos',
+        detail:
+          'Using :zdr guarantees Qwen Code sessions never route to providers that train on prompt data, returning HTTP 422 if no ZDR pool is available.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Scrub secrets in command outputs',
+        detail:
+          'Add a wireseal/never-stop:zdr:redact entry to modelProviders.openai so shell tokens and keys are redacted in edge RAM before egress.',
+      },
+      {
+        modifier: ':compact',
+        title: 'Keep long codebase refactors under TPM caps',
+        detail:
+          'Use :compact during large test-fix loops to trim duplicate tracebacks before upstream token accounting.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Does Qwen Code store my Wireseal API key inside settings.json?',
+        answer:
+          'No. Setting "envKey": "WIRESEAL_API_KEY" tells Qwen Code to read the secret at runtime from your shell environment or ~/.qwen/.env.',
+      },
+      {
+        question: 'Can I keep Qwen models alongside DeepSeek and GLM in Qwen Code?',
+        answer:
+          'Yes. Add any canonical Wireseal model ID (such as qwen/qwen3.8-27b:zdr or deepseek/deepseek-v4.1-flash-1214:zdr) to modelProviders.openai and switch live via /model.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-raycast-ai-api',
+    group: 'setup',
+    shortTitle: 'Raycast AI',
+    categoryBadge: 'Desktop Launcher',
+    title: 'Free Raycast AI API — providers.yaml Setup',
+    metaDescription:
+      'Add Wireseal to Raycast AI via ~/.config/raycast/ai/providers.yaml on macOS and Windows for recurring $0.00 models, Never-Stop failover, and :zdr.',
+    headline: 'Connect Raycast AI to recurring $0.00 models via providers.yaml',
+    targetKeywords: [
+      'free Raycast AI API',
+      'Raycast providers.yaml custom provider',
+      'Raycast AI OpenAI compatible free',
+      'Raycast Windows macOS custom LLM',
+    ],
+    tldr:
+      'Add Wireseal to ~/.config/raycast/ai/providers.yaml on macOS or %USERPROFILE%\\.config\\raycast\\ai\\providers.yaml on Windows (or run npx @wireseal/cli init --client raycast). Raycast hot-reloads the file automatically with zero restart.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:zdr',
+    matrixAdvantage: 'Hot-reloading providers.yaml works on macOS & Windows at $0.00',
+    quickSpecs: [
+      {
+        label: 'macOS Path',
+        value: '~/.config/raycast/ai/providers.yaml',
+        detail: 'Watched automatically by Raycast',
+        mono: true,
+      },
+      {
+        label: 'Windows Path',
+        value: '%USERPROFILE%\\.config\\raycast\\ai\\providers.yaml',
+        detail: 'Same YAML schema on Windows',
+        mono: true,
+      },
+      {
+        label: 'Base URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'OpenAI-compatible chat completions',
+        mono: true,
+      },
+      {
+        label: 'CLI Helper',
+        value: 'wireseal init --client raycast',
+        detail: 'Merges safely with 0600 permissions',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Write or merge providers.yaml with one command',
+        description:
+          'Mint a Wireseal key at /keys, connect one or more free pools, and run the Wireseal CLI to merge a wireseal provider block without overwriting Ollama or other entries.',
+        codeTitle: 'One-command setup (macOS & Windows)',
+        code: `npx @wireseal/cli init --client raycast --key wsl_live_YOUR_API_KEY`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Or edit providers.yaml manually',
+        description:
+          'Open Raycast Settings → AI → Models & Providers → Custom Providers → Reveal Providers Config, then add Wireseal to providers.yaml. Keep each model’s provider field matched to the wireseal alias under api_keys.',
+        codeTitle: '~/.config/raycast/ai/providers.yaml',
+        code: `providers:
+  - id: wireseal
+    name: Wireseal
+    base_url: ${SEO_API_URL}/v1
+    api_keys:
+      wireseal: wsl_live_YOUR_API_KEY
+    models:
+      - id: wireseal/never-stop:zdr
+        name: Wireseal Never-Stop (ZDR)
+        provider: wireseal
+        context: 128000
+        abilities:
+          tools:
+            supported: true
+      - id: wireseal/auto-code:zdr
+        name: Wireseal Auto-Code (ZDR)
+        provider: wireseal
+        context: 128000
+        abilities:
+          tools:
+            supported: true
+      - id: wireseal/fast:zdr
+        name: Wireseal Fast (ZDR)
+        provider: wireseal
+        context: 128000
+        abilities:
+          tools:
+            supported: true`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Select Wireseal in Quick AI or AI Chat',
+        description:
+          'Save providers.yaml — Raycast watches the file and adds your Wireseal models to the model picker immediately. Use wireseal/fast:zdr for instant Quick AI lookups and wireseal/never-stop:zdr for longer AI Chat threads.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'qwen/qwen3.8-27b',
+      'google/gemini-helium',
+      'z-ai/glm-5.3:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Protect clipboard snippets in Quick AI',
+        detail:
+          'Raycast often sends selected text or clipboard contents. Appending :zdr ensures prompts never hit training free tiers.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Scrub pasted secrets automatically',
+        detail:
+          'Add wireseal/never-stop:zdr:redact in providers.yaml so copied API tokens, emails, or stack traces are masked in RAM before upstream egress.',
+      },
+      {
+        modifier: ':online',
+        title: 'Live web grounding from your launcher',
+        detail:
+          'Add wireseal/never-stop:online as a separate model entry in providers.yaml for live web answers (note :online cannot be combined with :zdr).',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Do I need to restart Raycast after editing providers.yaml?',
+        answer:
+          'No. Raycast watches ~/.config/raycast/ai/providers.yaml and reloads custom providers and model lists automatically on save.',
+      },
+      {
+        question: 'Why does wireseal init write providers.yaml with 0600 permissions?',
+        answer:
+          'GUI launchers on macOS and Windows do not always inherit shell environment variables from ~/.zshrc, so writing the scoped key directly with owner-only 0600 permissions makes Raycast work immediately while limiting local file access.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-factory-droid-api',
+    group: 'setup',
+    shortTitle: 'Factory Droid',
+    categoryBadge: 'Terminal Coding',
+    title: 'Free Factory Droid API — Custom Models BYOK',
+    metaDescription:
+      'Connect Factory Droid CLI to recurring $0.00 free models via ~/.factory/settings.json customModels with Never-Stop failover, :redact, and :zdr.',
+    headline: 'Configure Factory Droid BYOK with recurring $0.00 Wireseal pools',
+    targetKeywords: [
+      'free Factory Droid API',
+      'Factory Droid customModels settings.json',
+      'Factory Droid BYOK OpenAI compatible',
+      'Factory Droid free models Wireseal',
+    ],
+    tldr:
+      'Add a Wireseal entry to customModels inside ~/.factory/settings.json (or run npx @wireseal/cli init --client factory-droid), then run /model inside Droid to use recurring $0.00 free pools with Never-Stop failover, :redact, and Ed25519 receipts.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:zdr',
+    matrixAdvantage: 'Works with both OpenAI Chat Completions and Anthropic Messages BYOK',
+    quickSpecs: [
+      {
+        label: 'Settings File',
+        value: '~/.factory/settings.json',
+        detail: 'Windows: %USERPROFILE%\\.factory\\settings.json',
+        mono: true,
+      },
+      {
+        label: 'OpenAI Provider',
+        value: 'generic-chat-completion-api',
+        detail: `baseUrl: ${SEO_API_URL}/v1`,
+        mono: true,
+      },
+      {
+        label: 'Anthropic Provider',
+        value: 'anthropic',
+        detail: `baseUrl: ${SEO_API_URL} (no /v1)`,
+        mono: true,
+      },
+      {
+        label: 'CLI Helper',
+        value: 'wireseal init --client factory-droid',
+        detail: 'Merges customModels safely (0600)',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Merge Wireseal into ~/.factory/settings.json in one command',
+        description:
+          'Run the Wireseal CLI to add a custom:wireseal entry into customModels without disturbing any existing Factory Droid settings or custom models.',
+        codeTitle: 'One-command setup',
+        code: `npx @wireseal/cli init --client factory-droid --key wsl_live_YOUR_API_KEY`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Or add customModels manually (OpenAI-compatible or Anthropic)',
+        description:
+          'Factory Droid expands ${WIRESEAL_API_KEY} from your shell environment when you prefer env-var references. Include /v1 for generic-chat-completion-api and omit /v1 for anthropic.',
+        codeBlocks: [
+          {
+            title: 'OpenAI-Compatible (generic-chat-completion-api)',
+            code: `{
+  "customModels": [
+    {
+      "model": "wireseal/never-stop:zdr:redact",
+      "id": "custom:wireseal",
+      "displayName": "Wireseal Never-Stop (ZDR)",
+      "baseUrl": "${SEO_API_URL}/v1",
+      "apiKey": "\${WIRESEAL_API_KEY}",
+      "provider": "generic-chat-completion-api",
+      "maxOutputTokens": 8192,
+      "noImageSupport": false
+    }
+  ]
+}`,
+          },
+          {
+            title: 'Anthropic Messages (/v1/messages)',
+            code: `{
+  "customModels": [
+    {
+      "model": "wireseal/auto-code:zdr:redact",
+      "id": "custom:wireseal-anthropic",
+      "displayName": "Wireseal Messages (ZDR)",
+      "baseUrl": "${SEO_API_URL}",
+      "apiKey": "\${WIRESEAL_API_KEY}",
+      "provider": "anthropic",
+      "maxOutputTokens": 8192
+    }
+  ]
+}`,
+          },
+        ],
+      },
+      {
+        stepNumber: 3,
+        title: 'Restart Droid and switch with /model',
+        description:
+          'Export WIRESEAL_API_KEY if using ${WIRESEAL_API_KEY}, start droid in your project directory, and run /model to select Wireseal Never-Stop (ZDR).',
+        codeTitle: 'Shell — start Factory Droid',
+        code: `export WIRESEAL_API_KEY="wsl_live_YOUR_API_KEY"
+droid`,
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'openai/gpt-6.2-sol',
+      'qwen/qwen3.8-27b',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Fail-closed repository privacy',
+        detail:
+          'With :zdr active, Factory Droid code reviews and patches only traverse ZDR-verified pools (HTTP 422 if none are live).',
+      },
+      {
+        modifier: ':redact',
+        title: 'In-RAM secret scrubbing on tool outputs',
+        detail:
+          'Combine :redact so environment secrets printed by test runners are masked before upstream egress.',
+      },
+      {
+        modifier: ':compact',
+        title: 'Compress long CI and build logs',
+        detail:
+          'Append :compact on large multi-file tasks to stay comfortably inside free upstream TPM caps.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Should I edit ~/.factory/settings.json or legacy config.json?',
+        answer:
+          'Edit ~/.factory/settings.json. Modern Factory Droid releases read customModels and environment variable expansion (${WIRESEAL_API_KEY}) from settings.json.',
+      },
+      {
+        question: 'Does Wireseal charge any BYOK fee on top of Factory Droid?',
+        answer:
+          'No. Wireseal runs with 0% BYOK markup on your connected zero-card free pools and signs every completion with an Ed25519 receipt.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-lobechat-api',
+    group: 'setup',
+    shortTitle: 'LobeChat / LobeHub',
+    categoryBadge: 'Chat Workspace',
+    title: 'Free LobeChat API — LobeHub Custom Provider',
+    metaDescription:
+      'Connect LobeChat and LobeHub to recurring $0.00 AI pools via OPENAI_PROXY_URL or UI provider settings with 0% BYOK markup and Ed25519 receipts.',
+    headline: 'Connect LobeChat and LobeHub to recurring $0.00 AI models',
+    targetKeywords: [
+      'free LobeChat API',
+      'LobeHub OPENAI_PROXY_URL',
+      'LobeChat custom OpenAI provider free',
+      'LobeChat Wireseal setup',
+    ],
+    tldr:
+      'Point LobeChat / LobeHub at https://api.wireseal.dev/v1 via Settings → Language Model → OpenAI (or + Add Custom Provider) or set OPENAI_PROXY_URL in Docker to unify recurring zero-card free pools with automatic failover at $0.00.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:redact',
+    matrixAdvantage: 'One OPENAI_PROXY_URL unlocks all connected free pools + MCP',
+    quickSpecs: [
+      {
+        label: 'API Proxy Address',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Include the /v1 suffix',
+        mono: true,
+      },
+      {
+        label: 'Docker Env Var',
+        value: 'OPENAI_PROXY_URL',
+        detail: 'Pairs with OPENAI_API_KEY & OPENAI_MODEL_LIST',
+        mono: true,
+      },
+      {
+        label: 'Recommended Slug',
+        value: 'wireseal/never-stop:redact',
+        detail: 'Cross-provider failover + secret shield',
+        mono: true,
+      },
+      {
+        label: 'Cost & Markup',
+        value: '$0.00 · 0% BYOK',
+        detail: 'Zero credit card · Ed25519 receipts',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Create a scoped Wireseal key and connect free pools',
+        description:
+          'Sign in at /keys, link 1-Click OAuth providers (such as OpenRouter Free, Cloudflare Workers AI, or Kilo Gateway) plus zero-card BYOK pools (Groq, Google AI Studio, NVIDIA NIM), and mint a scoped wsl_live_ key.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Configure LobeChat via UI or self-hosted Docker env',
+        description:
+          'In the LobeChat / LobeHub web UI, enable OpenAI (or click + Add Custom Provider → OpenAI format) and enter the proxy URL and key. For Docker deployments, pass OPENAI_PROXY_URL and OPENAI_MODEL_LIST.',
+        codeBlocks: [
+          {
+            title: 'LobeChat / LobeHub UI Settings',
+            code: `Settings → Language Model → OpenAI (or + Add Custom Provider)
+API Proxy Address: ${SEO_API_URL}/v1
+API Key:           wsl_live_YOUR_API_KEY
+Custom Models:     wireseal/never-stop:redact, wireseal/never-stop:zdr, wireseal/fast:zdr`,
+          },
+          {
+            title: 'Self-Hosted Docker (.env)',
+            code: `OPENAI_PROXY_URL=${SEO_API_URL}/v1
+OPENAI_API_KEY=wsl_live_YOUR_API_KEY
+OPENAI_MODEL_LIST=+wireseal/never-stop:redact,+wireseal/never-stop:zdr,+wireseal/auto-code:zdr,+wireseal/fast:zdr`,
+          },
+        ],
+      },
+      {
+        stepNumber: 3,
+        title: 'Click Check Connectivity and optionally enable model fetch',
+        description:
+          'Use LobeChat’s Fetch Models / Check button to pull your live connected models from GET /v1/models and verify completions end to end.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'google/gemini-helium',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Dedicated Zero Data Retention preset',
+        detail:
+          'Add wireseal/never-stop:zdr to OPENAI_MODEL_LIST so team members can switch to fail-closed ZDR (HTTP 422 if unavailable) for sensitive chats.',
+      },
+      {
+        modifier: ':online',
+        title: 'Web-grounded chat preset',
+        detail:
+          'Add wireseal/never-stop:online when you want fresh citations inside LobeChat without paid search plugins.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Mask PII & tokens before upstream delivery',
+        detail:
+          'Append :redact to default models or enable auto-redaction on your Scoped Virtual Key in /keys.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Does LobeChat require /v1 at the end of OPENAI_PROXY_URL?',
+        answer:
+          'Yes. Set OPENAI_PROXY_URL to https://api.wireseal.dev/v1 so LobeChat posts cleanly to /v1/chat/completions and discovers models via /v1/models.',
+      },
+      {
+        question: 'Can LobeChat fetch only the models my Wireseal account has connected?',
+        answer:
+          'Yes. Authenticated GET /v1/models requests automatically filter to routes backed by your connected free pools so every listed model works on the first click.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-sillytavern-api',
+    group: 'setup',
+    shortTitle: 'SillyTavern',
+    categoryBadge: 'Chat Frontend',
+    title: 'Free SillyTavern API — Custom OpenAI Setup',
+    metaDescription:
+      'Run SillyTavern with recurring $0.00 models via Chat Completion Custom (OpenAI-compatible), automatic /v1/models discovery, and Never-Stop failover.',
+    headline: 'Connect SillyTavern to recurring $0.00 models via Custom OpenAI',
+    targetKeywords: [
+      'free SillyTavern API',
+      'SillyTavern Custom OpenAI-compatible',
+      'SillyTavern free LLM no credit card',
+      'SillyTavern Wireseal base URL',
+    ],
+    tldr:
+      'In SillyTavern API Connections, pick Chat Completion → Custom (OpenAI-compatible), set Custom Endpoint to https://api.wireseal.dev/v1 (stopping at /v1), paste your wsl_live_ key, and click Connect to load your connected free models automatically.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop',
+    matrixAdvantage: 'Auto-populates /v1/models + rotates around 429 cooldowns mid-session',
+    quickSpecs: [
+      {
+        label: 'API Mode',
+        value: 'Chat Completion',
+        detail: 'Source: Custom (OpenAI-compatible)',
+      },
+      {
+        label: 'Custom Endpoint',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Stop at /v1 — do not add /chat/completions',
+        mono: true,
+      },
+      {
+        label: 'Starter Model',
+        value: 'wireseal/never-stop',
+        detail: 'Or pin any high-context model ID',
+        mono: true,
+      },
+      {
+        label: 'Prompt Privacy',
+        value: 'Zero prompt logs',
+        detail: 'Append :zdr for strict no-training routes',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Connect high-context zero-card pools at /keys',
+        description:
+          'Sign in at /keys and connect free pools with generous context windows (OpenRouter Free, Google AI Studio, NVIDIA NIM, Groq, Cloudflare Workers AI, or Munito), then create a wsl_live_ API key.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Configure Custom (OpenAI-compatible) in API Connections',
+        description:
+          'Click the plug icon (API Connections) in SillyTavern’s top bar, choose Chat Completion and Custom (OpenAI-compatible), then enter the Base URL and key below.',
+        codeTitle: 'SillyTavern API Connections',
+        code: `API:                    Chat Completion
+Chat Completion Source: Custom (OpenAI-compatible)
+Custom Endpoint:        ${SEO_API_URL}/v1
+Custom API Key:         wsl_live_YOUR_API_KEY
+Model ID:               wireseal/never-stop`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Click Connect and pick your model',
+        description:
+          'Clicking Connect queries GET /v1/models and fills the Available Models dropdown with every model ready on your connected pools. For a pinned model that never swaps mid-story, select a canonical ID (such as deepseek/deepseek-v4.1-flash-1214 or moonshotai/kimi-k3.1-pro) or append :never-stop for peer failover on 429s.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'moonshotai/kimi-k3.1-pro',
+      'google/gemma-4-31b-it:free',
+      'z-ai/glm-5.3:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Prevent upstream training on creative writing',
+        detail:
+          'Append :zdr (or toggle ZDR-Only on your Wireseal key) so SillyTavern chats only route to Zero Data Retention providers.',
+      },
+      {
+        modifier: ':never-stop',
+        title: 'Keep long sessions running through 429 bursts',
+        detail:
+          'Append :never-stop to a pinned model (e.g. deepseek/deepseek-v4.1-flash-1214:never-stop) to fail over across distinct free pools automatically.',
+      },
+      {
+        modifier: ':compact',
+        title: 'Trim oversized system context cleanly',
+        detail:
+          'Use :compact when lorebooks and long histories push against free-tier tokens-per-minute ceilings.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Why did SillyTavern return HTTP 404 on my Custom Endpoint?',
+        answer:
+          'SillyTavern appends /chat/completions automatically. Make sure Custom Endpoint is set to https://api.wireseal.dev/v1 without /chat/completions at the end.',
+      },
+      {
+        question: 'Will Wireseal silently downgrade my chosen model in SillyTavern?',
+        answer:
+          'Never on pinned model IDs. Wireseal enforces Zero-Silent-Fallback and signs every response with an Ed25519 receipt recording the exact modelServed and upstreamProvider.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-anythingllm-api',
+    group: 'setup',
+    shortTitle: 'AnythingLLM RAG',
+    categoryBadge: 'Desktop & Docker RAG',
+    title: 'Free AnythingLLM API — Desktop & Docker RAG',
+    metaDescription:
+      'Configure AnythingLLM Desktop and Docker RAG with Generic OpenAI on Wireseal for $0.00 chat models, free /v1/embeddings, and fail-closed :zdr.',
+    headline: 'Run AnythingLLM Desktop and Docker RAG on $0.00 Wireseal pools',
+    targetKeywords: [
+      'free AnythingLLM API',
+      'AnythingLLM Generic OpenAI base path',
+      'AnythingLLM Docker LLM_PROVIDER generic-openai',
+      'AnythingLLM free embeddings API',
+    ],
+    tldr:
+      'Select Generic OpenAI in AnythingLLM Desktop or set LLM_PROVIDER=generic-openai and GENERIC_OPEN_AI_BASE_PATH=https://api.wireseal.dev/v1 in Docker. Route both chat completions and workspace embeddings (wireseal/embed) through Wireseal at $0.00 with fail-closed :zdr.',
+    matrixEndpoint: `${SEO_API_URL}/v1 (+ /v1/embeddings)`,
+    matrixSlug: 'wireseal/never-stop:zdr:redact',
+    matrixAdvantage: 'Chat + /v1/embeddings + fail-closed :zdr for private RAG docs',
+    quickSpecs: [
+      {
+        label: 'LLM Provider',
+        value: 'Generic OpenAI',
+        detail: 'Docker: LLM_PROVIDER=generic-openai',
+        mono: true,
+      },
+      {
+        label: 'Base Path',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Must end with /v1',
+        mono: true,
+      },
+      {
+        label: 'Chat Model Pref',
+        value: 'wireseal/never-stop:zdr:redact',
+        detail: 'Context window: 128000',
+        mono: true,
+      },
+      {
+        label: 'Free Embeddings',
+        value: 'wireseal/embed',
+        detail: 'Via POST /v1/embeddings',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Connect ZDR chat and embedding pools at /keys',
+        description:
+          'Link free ZDR providers (such as Cloudflare Workers AI, Groq, OpenRouter Free, NVIDIA NIM, or Google AI Studio) in /keys and mint a scoped Wireseal key for your AnythingLLM workspace.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Configure AnythingLLM Desktop or Docker',
+        description:
+          'Use Generic OpenAI for both the chat LLM and optional workspace embeddings. Always include /v1 in GENERIC_OPEN_AI_BASE_PATH and set GENERIC_OPEN_AI_MODEL_TOKEN_LIMIT so AnythingLLM does not clamp context to 4096 tokens.',
+        codeBlocks: [
+          {
+            title: 'AnythingLLM Desktop UI',
+            code: `Settings → LLM Preference → Generic OpenAI
+Base URL:              ${SEO_API_URL}/v1
+API Key:               wsl_live_YOUR_API_KEY
+Chat Model Name:       wireseal/never-stop:zdr:redact
+Token Context Window:  128000
+Max Tokens:            4096
+
+# Optional — Settings → Embedder Preference → Generic OpenAI:
+# Base URL: ${SEO_API_URL}/v1 · Model: wireseal/embed`,
+          },
+          {
+            title: 'Docker Compose (docker-compose.yml)',
+            code: `services:
+  anythingllm:
+    image: mintplexlabs/anythingllm:latest
+    ports:
+      - "3001:3001"
+    cap_add:
+      - SYS_ADMIN
+    environment:
+      - STORAGE_DIR=/app/server/storage
+      - LLM_PROVIDER=generic-openai
+      - GENERIC_OPEN_AI_BASE_PATH=${SEO_API_URL}/v1
+      - GENERIC_OPEN_AI_API_KEY=\${WIRESEAL_API_KEY}
+      - GENERIC_OPEN_AI_MODEL_PREF=wireseal/never-stop:zdr:redact
+      - GENERIC_OPEN_AI_MODEL_TOKEN_LIMIT=128000
+      - GENERIC_OPEN_AI_MAX_TOKENS=4096
+      - EMBEDDING_ENGINE=generic-openai
+      - EMBEDDING_BASE_PATH=${SEO_API_URL}/v1
+      - EMBEDDING_MODEL_PREF=wireseal/embed
+      - EMBEDDING_MODEL_MAX_CHUNK_LENGTH=8192
+    volumes:
+      - anythingllm-storage:/app/server/storage`,
+          },
+        ],
+      },
+      {
+        stepNumber: 3,
+        title: 'Upload a test document and confirm ZDR routing',
+        description:
+          'Embed a sample PDF or Markdown note in a workspace and ask a question. Because :zdr:redact is set on the model slug, private document chunks fail closed with HTTP 422 if zero ZDR pools are reachable.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'qwen/qwen3.8-27b',
+      'z-ai/glm-5.3:free',
+      'google/gemma-4-31b-it:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Keep internal RAG documents off training pools',
+        detail:
+          'Always use :zdr (or a ZDR-Only Scoped Virtual Key) when querying private PDFs, wikis, or source code in AnythingLLM.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Scrub PII inside retrieved RAG chunks',
+        detail:
+          'RAG snippets frequently contain emails, account numbers, or API keys. :redact scrubs them in edge RAM before upstream inference and restores them in the reply.',
+      },
+      {
+        modifier: ':compact',
+        title: 'Fit more retrieved chunks into free TPM limits',
+        detail:
+          'Add :compact when retrieving many workspace chunks per turn to avoid upstream token-rate 429s.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Why did AnythingLLM truncate my RAG context to 4096 tokens?',
+        answer:
+          'AnythingLLM’s Generic OpenAI provider defaults GENERIC_OPEN_AI_MODEL_TOKEN_LIMIT to 4096 unless set explicitly. Set it to 128000 (or your pinned model’s context length) in UI settings or Docker env.',
+      },
+      {
+        question: 'Can AnythingLLM use Wireseal for both chat and vector embeddings?',
+        answer:
+          'Yes. Point Embedder Preference → Generic OpenAI at https://api.wireseal.dev/v1 with model wireseal/embed to route POST /v1/embeddings across your free embedding pools.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-mastra-api',
+    group: 'setup',
+    shortTitle: 'Mastra TypeScript',
+    categoryBadge: 'Agent Framework',
+    title: 'Free Mastra API — TypeScript Agent Setup',
+    metaDescription:
+      'Connect Mastra TypeScript agents to Wireseal using custom OpenAI-compatible url routing, @wireseal/ai-sdk-provider, :never-stop failover, and :zdr.',
+    headline: 'Build Mastra TypeScript agents on recurring $0.00 Wireseal pools',
+    targetKeywords: [
+      'free Mastra AI API',
+      'Mastra custom OpenAI compatible provider',
+      'Mastra Agent baseURL Wireseal',
+      'Mastra TypeScript free LLM',
+    ],
+    tldr:
+      'Pass a custom OpenAI-compatible model config ({ providerId: "wireseal", modelId, url: "https://api.wireseal.dev/v1", apiKey }) or @wireseal/ai-sdk-provider directly into Mastra’s Agent constructor for $0.00 recurring routing, Never-Stop failover, and Ed25519 receipts.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:zdr:redact',
+    matrixAdvantage: 'Native Mastra custom url config or @wireseal/ai-sdk-provider',
+    quickSpecs: [
+      {
+        label: 'Package',
+        value: '@mastra/core',
+        detail: 'Optional: @wireseal/ai-sdk-provider',
+        mono: true,
+      },
+      {
+        label: 'Gateway URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Pass explicitly in model.url',
+        mono: true,
+      },
+      {
+        label: 'Recommended Slug',
+        value: 'wireseal/never-stop:zdr:redact',
+        detail: 'Automatic cross-provider failover',
+        mono: true,
+      },
+      {
+        label: 'Cost & Markup',
+        value: '$0.00 · 0% BYOK',
+        detail: 'Ed25519 signed receipts',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Install Mastra and export WIRESEAL_API_KEY',
+        description:
+          'Install @mastra/core (and optionally @wireseal/ai-sdk-provider if you want typed Wireseal providerMetadata including receiptId and servedProvider).',
+        codeTitle: 'Shell — install dependencies',
+        code: `npm install @mastra/core
+# Optional for typed Wireseal receipt metadata:
+npm install @wireseal/ai-sdk-provider
+export WIRESEAL_API_KEY="wsl_live_YOUR_API_KEY"`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Wire a Mastra Agent to Wireseal',
+        description:
+          'Mastra does not auto-read environment variables for raw custom url configs, so pass apiKey explicitly from process.env.WIRESEAL_API_KEY. Or pass a @wireseal/ai-sdk-provider model instance directly.',
+        codeBlocks: [
+          {
+            title: 'Mastra Custom URL Config',
+            code: `import { Agent } from "@mastra/core/agent";
+
+export const triageAgent = new Agent({
+  id: "wireseal-triage",
+  name: "Wireseal Triage Agent",
+  instructions: "Classify incoming issues and output concise JSON.",
+  model: {
+    providerId: "wireseal",
+    modelId: "wireseal/never-stop:zdr:redact",
+    url: "${SEO_API_URL}/v1",
+    apiKey: process.env.WIRESEAL_API_KEY,
+  },
+});
+
+const res = await triageAgent.generate("Summarize why Ed25519 receipts prevent silent swaps.");
+console.log(res.text);`,
+          },
+          {
+            title: 'With @wireseal/ai-sdk-provider',
+            code: `import { Agent } from "@mastra/core/agent";
+import { createWiresealProvider } from "@wireseal/ai-sdk-provider";
+
+const wireseal = createWiresealProvider({
+  apiKey: process.env.WIRESEAL_API_KEY!,
+  baseURL: "${SEO_API_URL}/v1",
+  defaultModifiers: { neverStop: true, zdr: true, redact: true, compact: true },
+});
+
+export const triageAgent = new Agent({
+  id: "wireseal-triage",
+  name: "Wireseal Triage Agent",
+  instructions: "Inspect diffs and propose safe patches.",
+  model: wireseal("deepseek/deepseek-v4.1-flash-1214"),
+});`,
+          },
+        ],
+      },
+      {
+        stepNumber: 3,
+        title: 'Add Wireseal MCP tools to Mastra workflows (optional)',
+        description:
+          'Connect https://api.wireseal.dev/mcp as a Streamable HTTP MCP server to let Mastra agents check live pool health, run OCR/embeddings, or verify receipts inline.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+      'openai/gpt-6.2-sol',
+    ],
+    safetyTips: [
+      {
+        modifier: ':compact',
+        title: 'Prevent multi-step workflow token bloat',
+        detail:
+          'Mastra agent loops accumulate tool results rapidly. Enabling :compact shrinks redundant tool outputs before hitting upstream TPM limits.',
+      },
+      {
+        modifier: ':cache',
+        title: 'Zero-cost edge response caching for evals',
+        detail:
+          'Add :cache during Mastra eval runs to serve deterministic repeated prompts from Cloudflare edge cache without burning free-tier quota.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Fail-closed privacy in production workflows',
+        detail:
+          'Require :zdr on agents handling user data so Wireseal returns HTTP 422 rather than falling back to non-ZDR pools.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Why pass providerId and modelId separately in Mastra’s custom model object?',
+        answer:
+          'Wireseal model IDs already include a slash (such as deepseek/deepseek-v4.1-flash-1214 or wireseal/never-stop). Setting providerId and modelId explicitly guarantees Mastra sends the exact canonical model slug to Wireseal.',
+      },
+      {
+        question: 'Can I attach Wireseal’s calibrated /v1/decisions or embeddings inside a Mastra tool?',
+        answer:
+          'Yes. Use @wireseal/sdk inside any Mastra createTool() execute handler for calibrated decisions, OCR, reranking, or embeddings with Ed25519 receipts.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-openai-claude-agent-sdk-api',
+    group: 'setup',
+    shortTitle: 'OpenAI & Claude Agent SDKs',
+    categoryBadge: 'Agent SDKs',
+    title: 'Free OpenAI & Claude Agent SDK API Setup',
+    metaDescription:
+      'Run OpenAI Agents SDK (/v1/responses), Claude Agent SDK (/v1/messages), Agno, CrewAI, and Strands on Wireseal at $0.00 with :redact and :zdr.',
+    headline: 'Run OpenAI Agents SDK, Claude Agent SDK, Agno, CrewAI & Strands Free',
+    targetKeywords: [
+      'free OpenAI Agents SDK API',
+      'free Claude Agent SDK API',
+      'OpenAIResponsesModel custom base_url',
+      'Agno CrewAI Strands free LLM API',
+    ],
+    tldr:
+      'Wireseal natively serves both POST /v1/responses (for OpenAI Agents SDK) and POST /v1/messages (for Claude Agent SDK) alongside /v1/chat/completions (for Agno, CrewAI, and AWS Strands) on your recurring $0.00 zero-card pools with 0% BYOK markup and Ed25519 receipts.',
+    matrixEndpoint: `${SEO_API_URL}/v1/responses + /v1/messages`,
+    matrixSlug: 'wireseal/never-stop:zdr:redact',
+    matrixAdvantage: 'Native /v1/responses & /v1/messages plus multi-framework snippets',
+    quickSpecs: [
+      {
+        label: 'OpenAI Agents SDK',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Native POST /v1/responses support',
+        mono: true,
+      },
+      {
+        label: 'Claude Agent SDK',
+        value: SEO_API_URL,
+        detail: 'Native POST /v1/messages (omit /v1)',
+        mono: true,
+      },
+      {
+        label: 'Python Frameworks',
+        value: 'Agno · CrewAI · Strands',
+        detail: 'Drop-in OpenAI-compatible /v1',
+      },
+      {
+        label: 'Receipt Proofs',
+        value: 'Ed25519 + Merkle',
+        detail: 'Zero-Silent-Fallback · 0% BYOK markup',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Create a scoped Wireseal key and connect zero-card pools',
+        description:
+          'Open /keys, link at least two independent zero-card free pools (1-Click OAuth or BYOK), mint a scoped wsl_live_ key, and export it as WIRESEAL_API_KEY.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Connect OpenAI Agents SDK (/v1/responses) or Claude Agent SDK (/v1/messages)',
+        description:
+          'For OpenAI Agents SDK, disable OpenAI tracing and pass a custom AsyncOpenAI client into OpenAIResponsesModel. For Claude Agent SDK, set ANTHROPIC_BASE_URL to https://api.wireseal.dev (without /v1) and pass ANTHROPIC_AUTH_TOKEN while preserving process.env.',
+        codeBlocks: [
+          {
+            title: 'OpenAI Agents SDK (Python · /v1/responses)',
+            code: `import asyncio, os
+from openai import AsyncOpenAI
+from agents import Agent, Runner, set_tracing_disabled
+from agents.models.openai_responses import OpenAIResponsesModel
+
+set_tracing_disabled(disabled=True)
+
+client = AsyncOpenAI(
+    base_url="${SEO_API_URL}/v1",
+    api_key=os.environ["WIRESEAL_API_KEY"],
+)
+
+agent = Agent(
+    name="Wireseal Researcher",
+    instructions="Answer clearly and concisely.",
+    model=OpenAIResponsesModel(
+        model="wireseal/never-stop:zdr:redact",
+        openai_client=client,
+    ),
+)
+
+async def main():
+    result = await Runner.run(agent, "Explain RFC 6962 Merkle consistency proofs in 3 bullets.")
+    print(result.final_output)
+
+asyncio.run(main())`,
+          },
+          {
+            title: 'Claude Agent SDK (TypeScript · /v1/messages)',
+            code: `import { query } from "@anthropic-ai/claude-agent-sdk";
+
+// Do NOT append /v1 to ANTHROPIC_BASE_URL — the SDK appends /v1/messages.
+for await (const message of query({
+  prompt: "Audit src/ for missing error handling and summarize findings.",
+  options: {
+    model: "wireseal/auto-code:zdr:redact",
+    env: {
+      ...process.env,
+      ANTHROPIC_BASE_URL: "${SEO_API_URL}",
+      ANTHROPIC_AUTH_TOKEN: process.env.WIRESEAL_API_KEY!,
+    },
+  },
+})) {
+  console.log(message);
+}`,
+          },
+          {
+            title: 'Claude Agent SDK (Python · /v1/messages)',
+            code: `import asyncio, os
+from claude_agent_sdk import query, ClaudeAgentOptions
+
+async def main():
+    options = ClaudeAgentOptions(
+        model="wireseal/auto-code:zdr:redact",
+        env={
+            "ANTHROPIC_BASE_URL": "${SEO_API_URL}",
+            "ANTHROPIC_AUTH_TOKEN": os.environ["WIRESEAL_API_KEY"],
+        },
+        max_turns=8,
+    )
+    async for message in query(prompt="List untested edge cases in this repo.", options=options):
+        print(message)
+
+asyncio.run(main())`,
+          },
+        ],
+      },
+      {
+        stepNumber: 3,
+        title: 'Quick tabs for Agno, CrewAI, and AWS Strands Agents',
+        description:
+          'All three Python agent frameworks connect directly to https://api.wireseal.dev/v1 with your WIRESEAL_API_KEY and full support for :never-stop, :zdr, :redact, and :compact.',
+        codeBlocks: [
+          {
+            title: 'Agno (OpenAIChat)',
+            code: `import os
+from agno.agent import Agent
+from agno.models.openai import OpenAIChat
+
+agent = Agent(
+    model=OpenAIChat(
+        id="wireseal/never-stop:zdr:redact",
+        base_url="${SEO_API_URL}/v1",
+        api_key=os.environ["WIRESEAL_API_KEY"],
+    ),
+    markdown=True,
+)
+agent.print_response("Compare Ed25519 signatures and HMACs in 2 sentences.")`,
+          },
+          {
+            title: 'CrewAI (LLM)',
+            code: `import os
+from crewai import Agent, LLM
+
+wireseal_llm = LLM(
+    model="openai/wireseal/never-stop:zdr:redact",
+    base_url="${SEO_API_URL}/v1",
+    api_key=os.environ["WIRESEAL_API_KEY"],
+)
+
+analyst = Agent(
+    role="Security Auditor",
+    goal="Review diffs for secret leaks and unsafe redirects.",
+    backstory="Focuses on verifiable runtime invariants.",
+    llm=wireseal_llm,
+)`,
+          },
+          {
+            title: 'AWS Strands Agents (OpenAIModel)',
+            code: `import os
+from strands import Agent
+from strands.models.openai import OpenAIModel
+
+model = OpenAIModel(
+    model_id="wireseal/never-stop:zdr:redact",
+    client_args={
+        "base_url": "${SEO_API_URL}/v1",
+        "api_key": os.environ["WIRESEAL_API_KEY"],
+    },
+)
+
+agent = Agent(model=model)
+print(agent("Draft a minimal TypeScript retry helper with exponential backoff."))`,
+          },
+        ],
+      },
+      {
+        stepNumber: 4,
+        title: 'Harden autonomous loops with :compact and receipt auditing',
+        description:
+          'Append :compact on multi-turn tool agents to keep long tool histories inside free upstream TPM limits, and pass X-Wireseal-Persist-Receipt: true when you need offline Ed25519 + RFC 6962 audit trails.',
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'openai/gpt-6.2-sol',
+      'deepseek/deepseek-v4.1-flash-1214',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+      'z-ai/glm-5.3:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':redact',
+        title: 'Protect environment tokens in agent tool calls',
+        detail:
+          'Autonomous agents inspect local files and logs. :redact masks secrets in RAM before upstream egress and restores them cleanly.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Fail-closed privacy across every SDK hop',
+        detail:
+          'Guarantees multi-agent handoffs never spill private prompts onto training free tiers (HTTP 422 if no ZDR route is live).',
+      },
+      {
+        modifier: ':never-stop',
+        title: 'Prevent mid-run crashes on upstream 429s',
+        detail:
+          'Rotates across distinct connected free pools automatically before failing a multi-step agent turn.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Why call set_tracing_disabled(True) with the OpenAI Agents SDK?',
+        answer:
+          'OpenAI Agents SDK tries to export traces to OpenAI’s hosted tracing API using OPENAI_API_KEY by default. Disabling built-in tracing prevents 401 warnings when authenticating solely with WIRESEAL_API_KEY.',
+      },
+      {
+        question: 'Why does CrewAI require the openai/ prefix before Wireseal model IDs?',
+        answer:
+          'CrewAI delegates custom endpoints through LiteLLM, which uses the leading openai/ prefix to route requests to base_url (https://api.wireseal.dev/v1) rather than looking up a direct vendor adapter.',
+      },
+      {
+        question: 'Do OpenAI Agents SDK and Claude Agent SDK both emit Ed25519 receipts on Wireseal?',
+        answer:
+          'Yes. POST /v1/responses, POST /v1/messages, and POST /v1/chat/completions all emit X-Wireseal-Receipt-Id and X-Wireseal-Signature headers verifiable offline with npx wireseal-verify.',
       },
     ] satisfies readonly SeoFaqItem[],
   },

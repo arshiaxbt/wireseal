@@ -68,6 +68,13 @@ describe('V93: More Navigation Menu, 1-Command CLI Guides & Secondary Page Declu
       'cherry-studio',
       'roo-code',
       'openwebui',
+      'pi',
+      'openclaw',
+      'qwen-code',
+      'nanobot',
+      'factory-droid',
+      'raycast',
+      'librechat',
       'env',
       'all',
     ]);

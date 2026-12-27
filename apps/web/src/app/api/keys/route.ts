@@ -24,6 +24,7 @@ import {
   getGatewayServiceBinding,
   type GatewayServiceBinding,
 } from '@/lib/runtime-env';
+import { readAdminRuntimeControls } from '@/lib/admin-controls';
 import {
   mintApiKeyInNeon,
   mintFirstApiKeyIfNoKeysEverInNeon,
@@ -948,21 +949,28 @@ async function handlePost(request: Request) {
   };
   const serializedMetadata = serializeApiKeyMetadata(keyMetadata);
 
+  const adminControls = await readAdminRuntimeControls();
+  const activeKeyLimitOverride = adminControls.maxActiveKeysPerUserOverride;
+
   if (!actor.isDemo) {
     if (!databaseUrl) {
       return NextResponse.json({ error: 'Database unavailable.' }, { status: 503 });
     }
     const db = createNeonHttpDb(databaseUrl);
-    const quotaCheck = await mintApiKeyInNeon(db, {
-      id: keyId,
-      name: keyName,
-      start: visibleStart,
-      key: keyHash,
-      userId: actor.userId,
-      rateLimitMax,
-      expiresAt,
-      metadata: serializedMetadata,
-    });
+    const quotaCheck = await mintApiKeyInNeon(
+      db,
+      {
+        id: keyId,
+        name: keyName,
+        start: visibleStart,
+        key: keyHash,
+        userId: actor.userId,
+        rateLimitMax,
+        expiresAt,
+        metadata: serializedMetadata,
+      },
+      { activeKeyLimit: activeKeyLimitOverride },
+    );
     if (!quotaCheck.ok) {
       return NextResponse.json(
         {
@@ -987,7 +995,12 @@ async function handlePost(request: Request) {
     }
   } else {
     const existing = getDemoKeysStore().get(actor.userId) ?? [];
-    const quotaCheck = checkDemoKeyMintQuota(actor.userId, existing, now.getTime());
+    const quotaCheck = checkDemoKeyMintQuota(
+      actor.userId,
+      existing,
+      now.getTime(),
+      activeKeyLimitOverride,
+    );
     if (!quotaCheck.ok) {
       return NextResponse.json(
         {
@@ -1226,13 +1239,19 @@ async function handlePatch(request: Request) {
     const nextEnabled = parsed.data.enabled ?? existing.enabled;
     const nextRpm = parsed.data.rateLimitMax ?? existing.rateLimitMax ?? DEFAULT_USER_API_KEY_RPM;
 
-    const update = await updateApiKeyInNeon(db, existing, {
-      name: nextName,
-      enabled: nextEnabled,
-      rateLimitMax: nextRpm,
-      metadata: serializeApiKeyMetadata(nextMetadata),
-      updatedAt: now,
-    });
+    const adminControls = await readAdminRuntimeControls();
+    const update = await updateApiKeyInNeon(
+      db,
+      existing,
+      {
+        name: nextName,
+        enabled: nextEnabled,
+        rateLimitMax: nextRpm,
+        metadata: serializeApiKeyMetadata(nextMetadata),
+        updatedAt: now,
+      },
+      { activeKeyLimit: adminControls.maxActiveKeysPerUserOverride },
+    );
     if (!update.ok) {
       return NextResponse.json(
         { error: update.error, code: update.code, limit: update.limit },
@@ -1315,7 +1334,12 @@ async function handlePatch(request: Request) {
         : current.allowedModels;
   const nextDemoEnabled = parsed.data.enabled ?? current.enabled;
   if (!current.enabled && nextDemoEnabled === true) {
-    const capCheck = checkDemoActiveKeyCap(demoList, now.getTime());
+    const adminControls = await readAdminRuntimeControls();
+    const capCheck = checkDemoActiveKeyCap(
+      demoList,
+      now.getTime(),
+      adminControls.maxActiveKeysPerUserOverride,
+    );
     if (!capCheck.ok) {
       return NextResponse.json(
         { error: capCheck.error, code: capCheck.code, limit: capCheck.limit },

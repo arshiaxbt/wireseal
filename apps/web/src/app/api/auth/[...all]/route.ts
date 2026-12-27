@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { toNextJsHandler } from 'better-auth/next-js';
 import { getAuth } from '@/lib/auth';
+import { readAdminRuntimeControls } from '@/lib/admin-controls';
 import { checkMagicLinkEmailGuard, isDisposableEmailDomain } from '@/lib/email-guard';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
 import { verifyTurnstileToken } from '@/lib/turnstile';
@@ -81,8 +82,23 @@ async function handleAuthRequest(request: Request): Promise<Response> {
         // Ignore non-JSON bodies
       }
 
+      const controls = await readAdminRuntimeControls();
+      if (controls.magicLinkDisabled) {
+        const msg =
+          'Email sign-in is temporarily paused. Please sign in instantly with GitHub, Google, or X.';
+        return withPrivateCacheHeaders(
+          NextResponse.json(
+            { code: 'magic_link_disabled', error: msg, message: msg },
+            { status: 503 },
+          ),
+        );
+      }
+
       // Fast-reject known disposable/burner email domains BEFORE external Turnstile subrequest
-      if (emailFromBody && isDisposableEmailDomain(emailFromBody)) {
+      if (
+        emailFromBody &&
+        isDisposableEmailDomain(emailFromBody, controls.extraBlockedEmailDomains)
+      ) {
         const msg =
           'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub, Google, or X.';
         return withPrivateCacheHeaders(
@@ -111,6 +127,7 @@ async function handleAuthRequest(request: Request): Promise<Response> {
           email: emailFromBody,
           clientIp,
           databaseUrl,
+          extraBlockedDomains: controls.extraBlockedEmailDomains,
         });
         if (!guard.ok) {
           const msg =

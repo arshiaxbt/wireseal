@@ -339,16 +339,24 @@ export function extractEmailDomain(email: string): string | null {
   return domain.length > 0 && domain.includes('.') ? domain : null;
 }
 
-export function isDisposableEmailDomain(email: string): boolean {
+export function isDisposableEmailDomain(
+  email: string,
+  extraBlockedDomains?: readonly string[],
+): boolean {
   const domain = extractEmailDomain(email);
   if (!domain) return false;
   if (MAJOR_EMAIL_PROVIDERS.has(domain)) return false;
+
+  const extraSet =
+    extraBlockedDomains && extraBlockedDomains.length > 0
+      ? new Set(extraBlockedDomains.map((d) => d.trim().toLowerCase().replace(/\.+$/, '')).filter(Boolean))
+      : null;
 
   // Check exact domain and any parent domain (e.g. sub.shitty.email -> shitty.email)
   const parts = domain.split('.');
   for (let i = 0; i <= parts.length - 2; i++) {
     const candidate = parts.slice(i).join('.');
-    if (DISPOSABLE_EMAIL_DOMAINS.has(candidate)) {
+    if (DISPOSABLE_EMAIL_DOMAINS.has(candidate) || extraSet?.has(candidate)) {
       return true;
     }
   }
@@ -392,6 +400,7 @@ export async function checkMagicLinkEmailGuard(options: {
   readonly email: string;
   readonly clientIp?: string | null;
   readonly databaseUrl?: string | null;
+  readonly extraBlockedDomains?: readonly string[];
   readonly nowMs?: number;
 }): Promise<MagicLinkGuardResult> {
   const normalizedEmail = options.email.trim().toLowerCase();
@@ -405,7 +414,7 @@ export async function checkMagicLinkEmailGuard(options: {
     };
   }
 
-  if (isDisposableEmailDomain(normalizedEmail)) {
+  if (isDisposableEmailDomain(normalizedEmail, options.extraBlockedDomains)) {
     return {
       ok: false,
       status: 403,

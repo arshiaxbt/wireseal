@@ -22,13 +22,20 @@ export type ApiKeyMintQuotaResult =
       readonly retryAfterSeconds?: number;
     };
 
-function buildActiveCapError(): ApiKeyMintQuotaResult {
+function resolveEffectiveActiveLimit(activeKeyLimit?: number | null): number {
+  if (typeof activeKeyLimit === 'number' && Number.isInteger(activeKeyLimit)) {
+    return Math.min(100, Math.max(1, activeKeyLimit));
+  }
+  return MAX_ACTIVE_KEYS_PER_USER;
+}
+
+function buildActiveCapError(limit = MAX_ACTIVE_KEYS_PER_USER): ApiKeyMintQuotaResult {
   return {
     ok: false,
     status: 400,
     code: 'max_active_keys_reached',
-    error: `Maximum of ${MAX_ACTIVE_KEYS_PER_USER} active API keys per account reached. Revoke or pause an unused key before enabling or minting another.`,
-    limit: MAX_ACTIVE_KEYS_PER_USER,
+    error: `Maximum of ${limit} active API keys per account reached. Revoke or pause an unused key before enabling or minting another.`,
+    limit,
   };
 }
 
@@ -62,15 +69,17 @@ export async function checkActiveKeyCapInNeon(
   db: NeonHttpDb,
   userId: string,
   now: Date,
+  activeKeyLimit?: number | null,
 ): Promise<ApiKeyMintQuotaResult> {
+  const limit = resolveEffectiveActiveLimit(activeKeyLimit);
   const activeRows = await db
     .select({ id: apikey.id })
     .from(apikey)
     .where(activeKeys(userId, now))
-    .limit(MAX_ACTIVE_KEYS_PER_USER);
+    .limit(limit);
 
-  if (activeRows.length >= MAX_ACTIVE_KEYS_PER_USER) {
-    return buildActiveCapError();
+  if (activeRows.length >= limit) {
+    return buildActiveCapError(limit);
   }
   return { ok: true };
 }
@@ -108,12 +117,13 @@ export async function checkApiKeyMintQuotaInNeon(
   db: NeonHttpDb,
   userId: string,
   now: Date,
+  activeKeyLimit?: number | null,
 ): Promise<ApiKeyMintQuotaResult> {
   const rateLimit = await checkMintRateLimitInNeon(db, userId, now);
   if (!rateLimit.ok) {
     return rateLimit;
   }
-  return checkActiveKeyCapInNeon(db, userId, now);
+  return checkActiveKeyCapInNeon(db, userId, now, activeKeyLimit);
 }
 
 function hasActiveKeySlot(userId: string, limit: number) {
@@ -183,20 +193,27 @@ export async function mintFirstApiKeyIfNoKeysEverInNeon(
   return rows.length === 1 && rows[0]?.id === key.id;
 }
 
-export async function mintApiKeyInNeon(db: NeonHttpDb, key: NewKey): Promise<ApiKeyMintQuotaResult> {
-  if (await insertKeyIfAllowed(db, key, MAX_ACTIVE_KEYS_PER_USER)) return { ok: true };
+export async function mintApiKeyInNeon(
+  db: NeonHttpDb,
+  key: NewKey,
+  options?: { readonly activeKeyLimit?: number | null },
+): Promise<ApiKeyMintQuotaResult> {
+  const limit = resolveEffectiveActiveLimit(options?.activeKeyLimit);
+  if (await insertKeyIfAllowed(db, key, limit)) return { ok: true };
 
   // A concurrent pause or window rollover can change the diagnostic, never
   // turn a rejected INSERT into a successful issuance.
-  const quota = await checkApiKeyMintQuotaInNeon(db, key.userId, new Date());
-  return quota.ok ? buildActiveCapError() : quota;
+  const quota = await checkApiKeyMintQuotaInNeon(db, key.userId, new Date(), limit);
+  return quota.ok ? buildActiveCapError(limit) : quota;
 }
 
 export async function updateApiKeyInNeon(
   db: NeonHttpDb,
   existing: Pick<KeyRow, 'id' | 'userId' | 'key' | 'enabled'>,
   patch: Pick<KeyRow, 'name' | 'enabled' | 'rateLimitMax' | 'metadata' | 'updatedAt'>,
+  options?: { readonly activeKeyLimit?: number | null },
 ): Promise<{ ok: true; rows: { id: string }[] } | Extract<ApiKeyMintQuotaResult, { ok: false }>> {
+  const limit = resolveEffectiveActiveLimit(options?.activeKeyLimit);
   const reactivating = !existing.enabled && patch.enabled;
   const update = db
     .update(apikey)
@@ -212,7 +229,7 @@ export async function updateApiKeyInNeon(
         reactivating
           ? or(
               sql`${apikey.expiresAt} <= statement_timestamp()`,
-              hasActiveKeySlot(existing.userId, MAX_ACTIVE_KEYS_PER_USER),
+              hasActiveKeySlot(existing.userId, limit),
             )
           : undefined,
       ),
@@ -222,7 +239,7 @@ export async function updateApiKeyInNeon(
   if (!reactivating) return { ok: true, rows: await update };
   const rows = await mutateForUser(db, existing.userId, update.getSQL());
   if (rows.length === 0) {
-    const cap = await checkActiveKeyCapInNeon(db, existing.userId, new Date());
+    const cap = await checkActiveKeyCapInNeon(db, existing.userId, new Date(), limit);
     if (!cap.ok) return cap;
   }
   return { ok: true, rows };
@@ -262,14 +279,16 @@ export function recordDemoKeyMint(userId: string, nowMs: number): void {
 export function checkDemoActiveKeyCap(
   existing: readonly MaskedApiKeyRecord[],
   nowMs: number,
+  activeKeyLimit?: number | null,
 ): ApiKeyMintQuotaResult {
+  const limit = resolveEffectiveActiveLimit(activeKeyLimit);
   const activeCount = existing.filter((item) => {
     if (!item.enabled) return false;
     if (item.expiresAt && Date.parse(item.expiresAt) <= nowMs) return false;
     return true;
   }).length;
-  if (activeCount >= MAX_ACTIVE_KEYS_PER_USER) {
-    return buildActiveCapError();
+  if (activeCount >= limit) {
+    return buildActiveCapError(limit);
   }
   return { ok: true };
 }
@@ -278,6 +297,7 @@ export function checkDemoKeyMintQuota(
   userId: string,
   existing: readonly MaskedApiKeyRecord[],
   nowMs: number,
+  activeKeyLimit?: number | null,
 ): ApiKeyMintQuotaResult {
   const cutoff = nowMs - KEY_MINT_RATE_WINDOW_MS;
   const history = getDemoMintHistoryMap();
@@ -291,5 +311,5 @@ export function checkDemoKeyMintQuota(
     const oldestMs = recent[recent.length - MAX_KEYS_MINTED_PER_HOUR] ?? recent[0]!;
     return buildRateLimitError(oldestMs, nowMs);
   }
-  return checkDemoActiveKeyCap(existing, nowMs);
+  return checkDemoActiveKeyCap(existing, nowMs, activeKeyLimit);
 }

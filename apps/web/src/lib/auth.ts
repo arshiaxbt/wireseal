@@ -6,6 +6,7 @@ import { magicLink } from 'better-auth/plugins/magic-link';
 import { createNeonHttpDb, schema } from '@wireseal/db';
 import { Resend } from 'resend';
 import { bytesToBase64Url } from '@wireseal/shared';
+import { readAdminRuntimeControls } from './admin-controls';
 import { isDisposableEmailDomain } from './email-guard';
 import { readRuntimeEnvVar } from './runtime-env';
 import { getPublicAppUrl } from './utils';
@@ -255,7 +256,14 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
         expiresIn: 60 * 10, // 10 minutes
         storeToken: 'hashed',
         sendMagicLink: async ({ email, url }) => {
-          if (isDisposableEmailDomain(email)) {
+          const controls = await readAdminRuntimeControls();
+          if (controls.magicLinkDisabled) {
+            throw new APIError('SERVICE_UNAVAILABLE', {
+              message:
+                'Email sign-in is temporarily paused. Please sign in instantly with GitHub, Google, or X.',
+            });
+          }
+          if (isDisposableEmailDomain(email, controls.extraBlockedEmailDomains)) {
             throw new APIError('FORBIDDEN', {
               message:
                 'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub, Google, or X.',

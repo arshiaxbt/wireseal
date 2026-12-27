@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+const read = (file) => readFileSync(file, 'utf8');
+const release = read('.github/workflows/release.yml');
+
+function scratch(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'wireseal-ci-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('manual and push releases resolve lightweight and annotated tags, never branch HEAD', (t) => {
+  const root = scratch(t);
+  const cwd = join(root, 'fixture.git');
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'user.name=CI', '-c', 'user.email=ci@example.org', ...args], {
+      cwd,
+      encoding: 'utf8',
+    }).trim();
+  execFileSync('git', ['init', '-q', cwd]);
+  git('commit', '-qm', 'release', '--allow-empty');
+  const sha = git('rev-parse', 'HEAD');
+  git('tag', 'v1.0.0');
+  git('tag', '-a', 'v1.0.1-rc.1', '-m', 'candidate');
+  git('commit', '-qm', 'later', '--allow-empty');
+
+  // Run the actual resolver against local refs without contacting GitHub.
+  const script = release.match(/id: resolve[\s\S]*?run: \|\n((?: {10}.*\n)+)/)[1];
+  function resolve(tag, ref = 'refs/heads/main', eventSha = git('rev-parse', 'HEAD')) {
+    const outputs = join(root, 'outputs');
+    const result = spawnSync('bash', ['-c', script], {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        INPUT_TAG: tag,
+        GITHUB_REF: ref,
+        GITHUB_SHA: eventSha,
+        GITHUB_SERVER_URL: root,
+        GITHUB_REPOSITORY: 'fixture',
+        GITHUB_OUTPUT: outputs,
+        GITHUB_STEP_SUMMARY: '/dev/null',
+      },
+    });
+    if (result.status === 0) {
+      assert.equal(read(outputs), `tag=${tag || ref.slice('refs/tags/'.length)}\nsha=${sha}\n`);
+      rmSync(outputs);
+    }
+    return result;
+  }
+  for (const tag of ['v1.0.0', 'v1.0.1-rc.1']) {
+    for (const result of [resolve(tag), resolve('', 'refs/tags/' + tag, sha)]) {
+      assert.equal(result.status, 0, result.stderr);
+    }
+  }
+  for (const result of [
+    resolve(''),
+    resolve('main'),
+    resolve('v9.9.9'),
+    resolve('', 'refs/tags/v1.0.0'),
+  ]) {
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /::error::/);
+  }
+});
+
+test('release jobs use the resolved commit, including the reusable Docker build', () => {
+  for (const job of ['verify', 'publish-npm', 'publish-pypi', 'github-release']) {
+    const body = release.split(`\n  ${job}:\n`)[1].split(/\n  [a-z-]+:\n/)[0];
+    assert.ok(body.includes('ref: ${{ needs.resolve.outputs.sha }}'), job);
+  }
+  assert.ok(release.includes('uses: ./.github/workflows/docker.yml'));
+  assert.ok(release.includes('release_sha: ${{ needs.resolve.outputs.sha }}'));
+  assert.ok(release.includes('release_tag: ${{ needs.resolve.outputs.tag }}'));
+  const docker = read('.github/workflows/docker.yml');
+  assert.ok(docker.includes('workflow_call:'));
+  assert.ok(docker.includes('ref: ${{ inputs.release_sha || github.sha }}'));
+  assert.ok(docker.includes('value=${{ env.RELEASE_TAG }}'));
+});
+
+test('community summary counts attempts, flags incomplete setup and warns on empty schedules', (t) => {
+  const dir = scratch(t);
+  function run(gateway, groq, extra = {}) {
+    return spawnSync('bash', ['.github/scripts/report-community-probes.sh'], {
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_OUTPUT: join(dir, 'counts'),
+        GITHUB_STEP_SUMMARY: join(dir, 'summary'),
+        GITHUB_EVENT_NAME: 'schedule',
+        HAS_CANARY: 'false',
+        HAS_GROQ: 'false',
+        HAS_VERIFIER: 'false',
+        GATEWAY_OUTCOME: gateway,
+        GROQ_OUTCOME: groq,
+        ...extra,
+      },
+    });
+  }
+  const empty = run('skipped', 'skipped');
+  assert.equal(empty.status, 0);
+  assert.match(empty.stdout, /::warning::/);
+  assert.equal(read(join(dir, 'counts')), 'executed=0\nskipped=2\nfailed=0\n');
+  assert.equal(run('skipped', 'skipped', { GITHUB_EVENT_NAME: 'workflow_dispatch' }).status, 1);
+  assert.equal(run('success', 'skipped', { HAS_GROQ: 'true' }).status, 1);
+  assert.equal(run('skipped', 'success').status, 0);
+  assert.match(run('success', 'skipped').stdout, /executed=1 skipped=1 failed=0/);
+  const failed = run('failure', 'success');
+  assert.equal(failed.status, 1);
+  assert.match(failed.stdout, /executed=2 skipped=0 failed=1/);
+});
+
+test('self-hosting defaults and contribution links stay usable', () => {
+  const docker = read('docker/README.md');
+  assert.ok(docker.includes('docker pull ghcr.io/arshiaxbt/wireseal:latest'));
+  assert.doesNotMatch(docker, /docker\.io\/arshiaxbt\/wireseal:latest/);
+  assert.match(read('render.yaml'), /healthCheckPath: \/ready\s/);
+  assert.ok(
+    read('.github/PULL_REQUEST_TEMPLATE.md').includes(
+      '[CLA.md](https://github.com/arshiaxbt/wireseal/blob/main/CLA.md)',
+    ),
+  );
+});

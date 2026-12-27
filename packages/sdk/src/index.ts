@@ -640,6 +640,21 @@ export interface ThreeDGenerateResponse {
   readonly [key: string]: unknown;
 }
 
+/** HTTP 202 is an acknowledgement. The SDK never follows the polling URL. */
+export interface WiresealPendingJob extends WiresealResult<Record<string, unknown>> {
+  readonly status: 202;
+  readonly job: {
+    readonly requestId: string | null;
+    readonly location: string | null;
+    readonly retryAfter: string | null;
+  };
+}
+
+export type ThreeDGenerateResult =
+  | WiresealResult<ThreeDGenerateResponse>
+  | WiresealBinaryResult
+  | WiresealPendingJob;
+
 export interface VideoGenerateParams extends WiresealRequestOptions {
   readonly prompt: string;
   readonly model?: string;
@@ -1679,6 +1694,38 @@ async function parseErrorResponse(response: Response, meta: WiresealResponseMeta
   });
 }
 
+async function readPendingJob(
+  response: Response,
+  meta: WiresealResponseMeta,
+): Promise<WiresealPendingJob> {
+  const text = (await response.text()).trim();
+  let data: Record<string, unknown> = { status: 'pending' };
+  if (text) {
+    try {
+      const body: unknown = JSON.parse(text);
+      if (body && typeof body === 'object' && !Array.isArray(body)) {
+        data = body as Record<string, unknown>;
+      }
+    } catch {
+      // A provider can acknowledge a job with plain text and polling headers alone.
+      data.text = text;
+    }
+  }
+  const bodyId = data['nvcf-reqid'];
+  return {
+    status: 202,
+    data,
+    meta,
+    job: {
+      requestId:
+        response.headers.get('nvcf-reqid') ??
+        (typeof bodyId === 'string' ? bodyId : meta.upstreamRequestId),
+      location: response.headers.get('location'),
+      retryAfter: response.headers.get('retry-after'),
+    },
+  };
+}
+
 function stripSdkOnlyKeys<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(obj)) {
@@ -1764,7 +1811,9 @@ export class Wireseal {
   };
 
   readonly images: {
-    generate(params: ImageGenerateParams): Promise<WiresealResult<ImageGenerationResponse>>;
+    generate(
+      params: ImageGenerateParams,
+    ): Promise<WiresealResult<ImageGenerationResponse> | WiresealPendingJob>;
   };
 
   readonly audio: {
@@ -1783,11 +1832,13 @@ export class Wireseal {
   };
 
   readonly threeD: {
-    generate(params: ThreeDGenerateParams): Promise<WiresealResult<ThreeDGenerateResponse>>;
+    generate(params: ThreeDGenerateParams): Promise<ThreeDGenerateResult>;
   };
 
   readonly videos: {
-    generate(params: VideoGenerateParams): Promise<WiresealResult<VideoGenerateResponse>>;
+    generate(
+      params: VideoGenerateParams,
+    ): Promise<WiresealResult<VideoGenerateResponse> | WiresealPendingJob>;
   };
 
   readonly models: {
@@ -2324,7 +2375,7 @@ export class Wireseal {
 
   private async generateImage(
     params: ImageGenerateParams,
-  ): Promise<WiresealResult<ImageGenerationResponse>> {
+  ): Promise<WiresealResult<ImageGenerationResponse> | WiresealPendingJob> {
     const { effectiveModel, effectiveModifiers, effectiveProvider } = this.prepareModelAndRouting(
       params.model ?? 'wireseal/image',
       params,
@@ -2347,6 +2398,7 @@ export class Wireseal {
     });
 
     try {
+      if (response.status === 202) return await readPendingJob(response, meta);
       const data = (await response.json()) as ImageGenerationResponse;
       return { data, meta, status: response.status };
     } finally {
@@ -2510,9 +2562,7 @@ export class Wireseal {
     }
   }
 
-  private async generateThreeD(
-    params: ThreeDGenerateParams,
-  ): Promise<WiresealResult<ThreeDGenerateResponse>> {
+  private async generateThreeD(params: ThreeDGenerateParams): Promise<ThreeDGenerateResult> {
     const { effectiveModel, effectiveModifiers, effectiveProvider } = this.prepareModelAndRouting(
       params.model ?? 'wireseal/3d',
       params,
@@ -2526,6 +2576,7 @@ export class Wireseal {
     const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
       method: 'POST',
       path: '/3d/generations',
+      accept: 'application/json, model/gltf-binary, application/octet-stream',
       body,
       modifiers: effectiveModifiers,
       providerRouting: effectiveProvider,
@@ -2535,6 +2586,19 @@ export class Wireseal {
     });
 
     try {
+      if (response.status === 202) return await readPendingJob(response, meta);
+      const contentType = response.headers.get('content-type') ?? '';
+      const mediaType = contentType.split(';', 1)[0]?.trim().toLowerCase();
+      if (mediaType === 'model/gltf-binary' || mediaType === 'application/octet-stream') {
+        const arrayBuffer = await response.arrayBuffer();
+        return {
+          data: new Uint8Array(arrayBuffer),
+          arrayBuffer,
+          contentType,
+          meta,
+          status: response.status,
+        };
+      }
       const data = (await response.json()) as ThreeDGenerateResponse;
       return { data, meta, status: response.status };
     } finally {
@@ -2544,7 +2608,7 @@ export class Wireseal {
 
   private async generateVideo(
     params: VideoGenerateParams,
-  ): Promise<WiresealResult<VideoGenerateResponse>> {
+  ): Promise<WiresealResult<VideoGenerateResponse> | WiresealPendingJob> {
     const { effectiveModel, effectiveModifiers, effectiveProvider } = this.prepareModelAndRouting(
       params.model ?? 'nvidia/cosmos-3',
       params,
@@ -2567,6 +2631,7 @@ export class Wireseal {
     });
 
     try {
+      if (response.status === 202) return await readPendingJob(response, meta);
       const data = (await response.json()) as VideoGenerateResponse;
       return { data, meta, status: response.status };
     } finally {

@@ -4,7 +4,7 @@ Independent CLI setup tool, stdio MCP bridge, and client-side cryptographic veri
 
 - **1-command setup (`wireseal init`)** — configures Claude Code, OpenCode, Cursor, Cline, Codex CLI, Windsurf, Zed, Continue, Aider, or generic `.env` with Never-Stop failover and fail-closed `:zdr` inside git repos.
 - **Stdio MCP bridge (`wireseal mcp`)** — connects stdio-only MCP clients to `https://api.wireseal.dev/mcp` (also available natively over Streamable HTTP).
-- **Cryptographic verification (`wireseal-verify`)** — independently verifies Ed25519 receipts, RFC 6962 C2SP Merkle inclusion/consistency proofs, live model probes, and blind upstream BYOK diffs (your upstream key never leaves your machine).
+- **Cryptographic verification (`wireseal-verify`)** — independently verifies Ed25519 receipts, RFC 6962 C2SP Merkle inclusion/consistency proofs, live model probes, and blind upstream BYOK diffs (`--byok` goes only to the selected upstream).
 - **Zero runtime dependencies** — single bundled ESM executable for Node >= 20.
 - **Apache-2.0 licensed**.
 
@@ -26,6 +26,10 @@ npx wireseal-verify log-verify
 # Probe a model live through the gateway
 npx wireseal-verify probe openai/gpt-6.2-sol
 ```
+
+Use `wireseal-verify --help` to see the `init --client` targets shipped in your installed build. Preview changes with `--dry-run`.
+
+The CLI fetches receipts, public keys, checkpoints and hash tiles as needed. Ed25519 and Merkle checks run locally. Keep `~/.wireseal-checkpoint.json` between `log-verify` runs to verify growth from your previous checkpoint.
 
 ## Global Install
 

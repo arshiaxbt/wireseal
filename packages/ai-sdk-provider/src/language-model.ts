@@ -186,6 +186,7 @@ function serializeToolResultOutput(output: LanguageModelV3ToolResultOutput): str
 
 function convertPromptToOpenAiMessages(
   prompt: LanguageModelV3Prompt,
+  warnings: SharedV3Warning[],
 ): Array<Record<string, unknown>> {
   const messages: Array<Record<string, unknown>> = [];
 
@@ -206,16 +207,24 @@ function convertPromptToOpenAiMessages(
         if (part.type === 'text') {
           parts.push({ type: 'text', text: part.text });
         } else if (part.type === 'file') {
+          // AI SDK v6 uses image/* for image URLs whose MIME type is unknown.
+          const mediaType = part.mediaType.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+          const source = part.data instanceof URL ? part.data.href : part.data;
+          if (
+            !/^image\/(?:[a-z0-9.+-]+|\*)$/.test(mediaType) ||
+            (typeof source === 'string' && /^data:/i.test(source) && !/^data:image\//i.test(source))
+          ) {
+            warnings.push({
+              type: 'unsupported',
+              feature: `file:${part.mediaType}`,
+              details: 'Wireseal chat only accepts image files in user messages. This file was omitted.',
+            });
+            continue;
+          }
           const url =
-            part.data instanceof URL
-              ? part.data.toString()
-              : typeof part.data === 'string'
-                ? part.data.startsWith('http://') ||
-                  part.data.startsWith('https://') ||
-                  part.data.startsWith('data:')
-                  ? part.data
-                  : `data:${part.mediaType};base64,${part.data}`
-                : `data:${part.mediaType};base64,${bytesToBase64(part.data)}`;
+            typeof source === 'string' && /^(?:https?:\/\/|data:)/i.test(source)
+              ? source
+              : `data:${mediaType};base64,${typeof source === 'string' ? source : bytesToBase64(source)}`;
           parts.push({ type: 'image_url', image_url: { url } });
         }
       }
@@ -231,6 +240,12 @@ function convertPromptToOpenAiMessages(
       for (const part of msg.content) {
         if (part.type === 'text') {
           text += part.text;
+        } else if (part.type === 'file') {
+          warnings.push({
+            type: 'unsupported',
+            feature: `file:${part.mediaType}`,
+            details: 'Wireseal chat does not support files in assistant messages. This file was omitted.',
+          });
         } else if (part.type === 'reasoning') {
           reasoning += part.text;
         } else if (part.type === 'tool-call') {
@@ -532,7 +547,7 @@ export class WiresealLanguageModel implements LanguageModelV3 {
       callOverrides?.sessionId ?? this.settings.sessionId ?? this.config.defaultSessionId;
 
     const effectiveModelId = buildWiresealModelId(this.modelId, effectiveModifiers);
-    const messages = convertPromptToOpenAiMessages(options.prompt);
+    const messages = convertPromptToOpenAiMessages(options.prompt, warnings);
 
     const body: Record<string, unknown> = {
       model: effectiveModelId,

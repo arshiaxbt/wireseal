@@ -9,7 +9,10 @@ on:
       - main
     paths:
       - 'apps/gateway/**'
+      - 'packages/shared/**'
+      - 'packages/db/**'
       - 'evals/**'
+      - '.github/workflows/promptfoo-evals.yml'
 
 concurrency:
   group: promptfoo-evals-${{ github.ref }}
@@ -20,36 +23,59 @@ permissions:
 
 jobs:
   eval:
-    name: Gateway Safety, Redaction & Protocol Evals ($0 Sandbox)
+    name: Candidate Gateway Safety, Redaction & Protocol Evals
+    timeout-minutes: 15
+    env:
+      PROMPTFOO_PACKAGE: promptfoo@0.128.0
+      PROMPTFOO_DISABLE_TELEMETRY: '1'
+      PROMPTFOO_DISABLE_UPDATE: '1'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
 
       - name: Setup Node.js 22
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
-          package-manager-cache: false
+          cache: pnpm
+
+      - name: Build candidate standalone gateway
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @wireseal/shared build
+          pnpm --filter @wireseal/db build
+          pnpm --filter @wireseal/gateway run build:standalone
 
       - name: Validate Promptfoo configuration
-        run: npx --yes promptfoo@latest validate config -c evals/gateway-safety/promptfooconfig.yaml
+        run: npx --yes "$PROMPTFOO_PACKAGE" validate config -c evals/gateway-safety/promptfooconfig.yaml
 
-      - name: Run deterministic gateway safety eval suite
-        env:
-          PROMPTFOO_DISABLE_TELEMETRY: '1'
+      - name: Run deterministic gateway safety evals on loopback
         run: |
-          npx --yes promptfoo@latest eval \
+          set -euo pipefail
+          HOST=127.0.0.1 PORT=8787 node apps/gateway/dist-standalone/server.mjs &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          if ! curl -fsS --max-time 3 --retry 5 --retry-connrefused http://127.0.0.1:8787/ready; then
+            echo "::error::Candidate gateway failed its readiness check."
+            exit 1
+          fi
+          status=0
+          npx --yes "$PROMPTFOO_PACKAGE" eval \
             -c evals/gateway-safety/promptfooconfig.yaml \
-            -o eval-output.json \
-            --no-cache \
-            --no-share
-          node -e "
-            const fs = require('node:fs');
-            const out = JSON.parse(fs.readFileSync('eval-output.json', 'utf8'));
-            const stats = out.results?.stats || {};
-            console.log('Promptfoo stats:', JSON.stringify(stats));
-            if (!stats.successes || stats.failures > 0 || stats.errors > 0) {
-              process.exit(1);
-            }
-          "
+            -o eval-output.json --no-cache --no-share || status=$?
+          if [[ ! -s eval-output.json ]]; then
+            echo "::error::Promptfoo produced no report (exit $status). Check the runner diagnostics above."
+            exit 1
+          fi
+          jq '.results.stats' eval-output.json | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$status" != 0 ]] || ! jq -e '.results.stats | .successes > 0 and .failures == 0 and .errors == 0' eval-output.json >/dev/null; then
+            echo "::error::Candidate gateway evaluation failed or ran zero cases (exit $status)."
+            jq -r '.results.results[]? | select(.success != true) | [.testCase.description, .error, .gradingResult.reason] | @tsv' eval-output.json
+            exit 1
+          fi

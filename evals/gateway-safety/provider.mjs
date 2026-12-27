@@ -2,7 +2,7 @@
 /**
  * Deterministic Zero-Operator-AI-Spend Promptfoo provider for Wireseal gateway safety evals.
  *
- * Calls live public/sandbox Wireseal endpoints (no paid LLM calls, no operator spend) and
+ * Calls public and sandbox routes on the candidate gateway without upstream inference and
  * returns structured JSON `{ status, headers, body }` so Promptfoo deterministic assertions
  * can verify :redact, :zdr, Ed25519 receipts, multi-protocol parity, and MCP 2026-07-28.
  */
@@ -23,12 +23,12 @@ export default class WiresealGatewaySafetyProvider {
     this.apiBase = (
       process.env.WIRESEAL_EVAL_API_BASE ||
       options.config?.apiBase ||
-      'https://api.wireseal.dev'
+      'http://127.0.0.1:8787'
     ).replace(/\/+$/, '');
     this.sandboxBase = (
       process.env.WIRESEAL_EVAL_SANDBOX_BASE ||
       options.config?.sandboxBase ||
-      'https://sandbox.wireseal.dev'
+      this.apiBase
     ).replace(/\/+$/, '');
   }
 
@@ -42,7 +42,11 @@ export default class WiresealGatewaySafetyProvider {
     const target = vars.target === 'api' ? this.apiBase : this.sandboxBase;
     const path = String(vars.path || '/v1/chat/completions');
     const method = String(vars.method || 'POST').toUpperCase();
-    const url = `${target}${path}`;
+    // Standalone serves the sandbox on a path instead of a separate hostname.
+    const route = vars.target !== 'api' && this.sandboxBase === this.apiBase
+      ? path.replace(/^\/v1\//, '/v1/sandbox/')
+      : path;
+    const url = `${target}${route}`;
 
     const headers = {
       'User-Agent': 'Wireseal-Promptfoo-Safety-Eval/1.0',
@@ -80,6 +84,7 @@ export default class WiresealGatewaySafetyProvider {
       headers,
       ...(body !== undefined ? { body } : {}),
       redirect: 'manual',
+      signal: AbortSignal.timeout(15_000),
     });
 
     const rawText = await res.text();

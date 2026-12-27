@@ -15,4 +15,4 @@
 - [ ] I ran `pnpm typecheck`, `pnpm test`, and `pnpm build`
 - [ ] New TypeScript files include the correct `SPDX-License-Identifier` header (`Apache-2.0` in `packages/shared` & `packages/verify-cli`; `AGPL-3.0-only` in `packages/db` & `apps/*`)
 - [ ] Changes preserve the **Zero-Operator-AI-Spend** and **`0%` BYOK markup** guarantees
-- [ ] I am ready to sign the Harmony-1.0 CLA ([CLA.md](CLA.md)) via the CLA bot comment if this is my first PR
+- [ ] I am ready to sign the Harmony-1.0 CLA ([CLA.md](https://github.com/arshiaxbt/wireseal/blob/main/CLA.md)) via the CLA bot comment if this is my first PR

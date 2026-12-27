@@ -1,43 +1,62 @@
-# Wireseal Cryptography & Transparency Specification
+# Wireseal receipts and transparency log
 
-Every Wireseal inference response emits a canonical **Ed25519 receipt** signed by the gateway's published keypair, and persisted receipts are aggregated into an append-only **RFC 6962 C2SP `tlog-tiles` Merkle transparency log**.
+A receipt records what the gateway observed. Its Ed25519 signature authenticates that record. A separate RFC 6962 Merkle inclusion proof links a persisted receipt to a signed log checkpoint. A valid signature alone cannot establish which weights a provider ran or how it handled data after the request.
 
-## 1. Per-Response Ed25519 Receipts
+## Receipt delivery
 
-- **JSON responses** return signature and routing headers (`X-Wireseal-Receipt-Id`, `X-Wireseal-Signature`, `X-Wireseal-Model-Requested`, `X-Wireseal-Model-Served`, `X-Wireseal-Upstream-Provider`, `X-Wireseal-Proof-Tier`, `X-Wireseal-Zdr-Enforced`, `X-Wireseal-Tool-Safety`, `X-Wireseal-Receipt-Persisted`).
-- **SSE streams** emit a terminal comment trailer `: wireseal-receipt {...}` after the final data frame so streaming clients can verify integrity without buffering the whole response on the gateway.
-- **Canonical payload fields:** requested model, served model, upstream provider, input/output/cache token counts, latency, prompt/response SHA-256 digests, modifier flags (`zdr`, `redact`, `compact`, `online`, `cache`), and Anti-StealC firewall status.
-- **Persistence policy:** `1%` deterministic sampling by default (`X-Wireseal-Receipt-Persisted: true`), `100%` for silent-swap or tool-hijack incidents, and `100%` whenever a caller sends `X-Wireseal-Persist-Receipt: true`.
+**JSON and binary responses.** Look for `X-Wireseal-Receipt-Id` and `X-Wireseal-Signature` alongside routing headers. Keep the complete signed receipt JSON if you need to verify it later. The headers alone omit signed fields.
 
-## 2. Public Keys (JWKS)
+**Streaming.** On signed gateway streams the receipt summary is an SSE comment followed by a blank line. It immediately precedes the terminal frame. A Chat Completions stream ends like this (values abbreviated).
 
-Published over HTTPS with immutable key IDs:
+```text
+: wireseal-receipt {"id":"…","kid":"…","sig":"…","sha256":"…","persisted":true}
 
-- `https://api.wireseal.dev/.well-known/wireseal-jwks.json`
-- `https://api.wireseal.dev/v1/jwks`
+data: [DONE]
 
-## 3. RFC 6962 C2SP `tlog-tiles` Merkle Log
-
-- **Compaction cadence:** `apps/verifier` runs a 15-minute cron compactor (plus gateway piggyback compaction) that hashes persisted receipts into RFC 6962 leaves (`0x00 || leaf_bytes`) and internal nodes (`0x01 || left || right`), up to `500` receipts per batch.
-- **Endpoints:**
-  - `GET /v1/transparency/checkpoint` (C2SP signed note text, or `?format=json`)
-  - `GET /v1/transparency/tile/*` (`tlog-tiles` hash tiles)
-  - `GET /v1/receipts/:id` (signed receipt + inclusion proof once merklized)
-
-## 4. Offline Verification (No Signup Required)
-
-```bash
-# Verify the C2SP checkpoint signature & detect split-view equivocation
-npx wireseal-verify log-verify --api https://api.wireseal.dev
-
-# Verify a persisted receipt offline against published JWKS + Merkle proof
-npx wireseal-verify receipt rcpt_01JWG8K4Q9ABCDEF --api https://api.wireseal.dev
-
-# Run a blind local A/B diff audit (--byok never leaves your machine)
-npx wireseal-verify diff qwen/qwen3.8-27b --provider groq --byok "$GROQ_API_KEY" --api https://api.wireseal.dev
 ```
 
-## 5. Anti-StealC Tool-Call Firewall & Vault Encryption
+The OpenAI-compatible routes use `data: [DONE]`. Anthropic Messages uses `event: message_stop` or a terminal `event: error`. If the source closes without a terminal frame, the gateway can append the comment at EOF. SSE clients that discard comments will miss it. To reproduce the streaming response digest, hash the exact SSE bytes, including the terminal frame and original line endings, excluding the injected receipt comment and its blank line. The summary alone is insufficient for signature verification.
 
-- **Anti-StealC:** Validates both streaming and non-streaming `tool_calls` (and legacy `function_call`) against the caller's declared JSON schema tool names. Undeclared tool injections are hard-blocked and recorded as public incidents.
-- **BYOK & OAuth Vault:** User credentials are encrypted at rest with **AES-256-GCM** envelope encryption using `WIRESEAL_BYOK_MASTER_KEY`. Wireseal API keys (`wsl_live_...`) are stored strictly as **SHA-256 digests** — plaintext keys are never persisted.
+**Persistence.** The default sample rate for ordinary receipts is 1%. Send `X-Wireseal-Persist-Receipt: true` on inference to request storage for lookup and eventual inclusion. Live proofs and qualifying incidents request persistence independently. Storage can finish after the response. Treat `X-Wireseal-Receipt-Persisted` and the stream's `persisted` flag as hints. A 404 can mean a pending write, a missing receipt or expiry. Retry with bounded backoff using the same ID.
+
+## Signed payload
+
+The gateway signs UTF-8 JSON with recursively sorted object keys. Preserve array order, null values and every optional field present in the receipt. Exclude only the top-level `signature`, `merkleIndex` and `merkleRoot` when reconstructing the payload.
+
+| Group | Signed fields |
+| :--- | :--- |
+| Identity | `version`, `receiptId`, `issuedAt`, `keyId` |
+| Routing | `modelRequested`, `modelServed`, `upstreamProvider`, `upstreamRequestId`, `proofTier`, `quotaSource`, `stream` |
+| Digests and usage | `requestSha256`, `responseSha256`, `promptTokens`, `completionTokens`, `ttftMs`, `latencyMs` |
+| Optional upstream and safety observations | `upstreamOrigin`, `upstreamModelRequested`, `upstreamModelReturned`, `silentSwapDetected`, `toolCallSafety`, `zdrEnforced`, `privacyPolicy` |
+| Optional routing details | `failoverCount`, `attemptedProviders`, `routeTier`, `routeReason`, `comboSlug`, `failoverReason`, `neverStopActive` |
+
+Cache hits, cache-read tokens, redaction counts and compaction statistics are response metadata. Do not add them to the signed JSON. [Redaction and ZDR](MODIFIERS.md) are independent controls.
+
+## Network access and local verification
+
+```bash
+npx wireseal-verify log-verify --api https://api.wireseal.dev
+npx wireseal-verify receipt "$RECEIPT_ID" --api https://api.wireseal.dev
+```
+
+Both commands make network requests. They perform signature and proof checks on your machine.
+
+- `log-verify` fetches the signed C2SP checkpoint and the public key set (JWKS). It pins the first verified checkpoint in `~/.wireseal-checkpoint.json` by default. Keep that file for later checks. If the tree grows, the CLI downloads the necessary hash tiles and verifies consistency before updating the pin. It also checks for rollback and conflicting roots at the same size.
+- `receipt` fetches the signed receipt by ID and the JWKS. When log coordinates are available, it can fetch the checkpoint and tiles to verify inclusion. A newly persisted receipt can await compaction. Check the inclusion result separately from the signature.
+- For **offline signature verification**, save the complete signed receipt and a trusted JWKS containing its signing key. Use [TypeScript `verifyReceiptSignature`](../packages/sdk/README.md#verify-saved-material-without-a-lookup) or [Python `verify_receipt_signature`](../packages/python-sdk/README.md#verify-saved-material-without-a-lookup). Offline inclusion checks also require the corresponding signed checkpoint and proof or equivalent tiles. Consistency checks require the earlier checkpoint and consistency proof.
+
+## Public endpoints
+
+| Resource | Path on `https://api.wireseal.dev` |
+| :--- | :--- |
+| Public keys | `/.well-known/wireseal-jwks.json` or `/v1/jwks` |
+| Signed receipt with log coordinates after compaction | `/v1/receipts/:id` |
+| Signed C2SP checkpoint | `/v1/transparency/checkpoint` (or `?format=json`) |
+| Hash tiles | `/v1/transparency/tile/*` |
+
+The verifier normally compacts persisted receipts every 15 minutes. RFC 6962 uses a `0x00` prefix for leaf hashes and a `0x01` prefix for internal node hashes.
+
+## Tool-call firewall and vault
+
+The tool-call firewall checks generated tool names against the caller's declarations. The BYOK vault uses AES-256-GCM envelope encryption with `WIRESEAL_BYOK_MASTER_KEY`. Wireseal stores digests of gateway API keys.

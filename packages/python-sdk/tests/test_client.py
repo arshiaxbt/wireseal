@@ -819,6 +819,39 @@ def _make_signed_receipt_and_jwks(kid: str = "py-ed25519-k1") -> tuple[dict[str,
     return receipt, jwks
 
 
+class TestReadme(unittest.TestCase):
+    def test_readme_lookup_and_saved_receipt(self) -> None:
+        receipt, jwks = _make_signed_receipt_and_jwks()
+        markdown = (_PKG_ROOT / "README.md").read_text(encoding="utf-8")
+        quickstart, saved = [block.split("```", 1)[0] for block in markdown.split("```python\n")[1:3]]
+
+        def reply(data: dict[str, Any], headers: dict[str, str] | None = None) -> mock.Mock:
+            response = mock.Mock(status=200, headers=headers or {})
+            response.read.return_value = json.dumps(data).encode()
+            return response
+
+        chat = reply({"choices": [{"message": {"content": "ok"}}]}, {
+            "X-Wireseal-Receipt-Id": receipt["receiptId"],
+            "X-Wireseal-Signature": receipt["signature"],
+        })
+        scope: dict[str, Any] = {}
+        with (
+            mock.patch.dict("os.environ", {"WIRESEAL_API_KEY": "offline-placeholder"}),
+            mock.patch("builtins.print"),
+            mock.patch("urllib.request.urlopen", side_effect=[chat, reply(receipt), reply(jwks)]) as send,
+        ):
+            exec(quickstart, scope)
+            request = send.call_args_list[0].args[0]
+            self.assertEqual(request.get_header("X-wireseal-persist-receipt"), "true")
+            self.assertTrue(scope["verification"].valid)
+            exec(saved, scope)
+            meta = scope["res"].meta
+            self.assertTrue(scope["verify_saved"](meta, receipt, jwks).valid)
+            with self.assertRaises(ValueError):
+                scope["verify_saved"](meta, {**receipt, "receiptId": "different"}, jwks)
+            self.assertEqual(send.call_count, 3)
+
+
 class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
     server: ThreadingHTTPServer
     thread: threading.Thread

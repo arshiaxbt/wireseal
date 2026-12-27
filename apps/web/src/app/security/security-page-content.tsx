@@ -36,7 +36,12 @@ export function SecurityPageContent({ locale = 'en' }: { readonly locale?: Local
           <h2 className="text-sm font-semibold text-foreground">{s.receiptsTitle}</h2>
           <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
             {s.receiptsBodyBeforeJwks}
-            <a dir="ltr" href="/api/jwks" className="font-mono text-foreground underline underline-offset-4">
+            <a
+              dir="ltr"
+              href="/api/jwks"
+              rel="nofollow"
+              className="font-mono text-foreground underline underline-offset-4"
+            >
               /api/jwks
             </a>
             {s.receiptsBodyAnd}

@@ -365,12 +365,6 @@ export default function RootLayout({
           href="/llms.txt"
           title="Wireseal AI Index (llms.txt)"
         />
-        <link
-          rel="alternate"
-          type="application/rss+xml"
-          href="/api/incidents?format=rss"
-          title="Wireseal Drift & Tool-Hijack Incidents RSS"
-        />
         <link rel="describedby" type="application/openapi+json" href="/openapi.json" />
         <script
           type="application/ld+json"

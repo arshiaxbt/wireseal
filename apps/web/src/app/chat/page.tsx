@@ -64,16 +64,34 @@ export default function ChatPage() {
             <section className="mx-auto flex h-full w-full max-w-4xl flex-col justify-center gap-4 p-6">
               <h1 className="text-xl font-semibold tracking-tight text-foreground">{CHAT_TITLE}</h1>
               <p className="text-xs leading-relaxed text-muted-foreground">{CHAT_DESCRIPTION}</p>
+              <div className="grid gap-3 sm:grid-cols-2 text-xs text-muted-foreground">
+                <div className="rounded-xl border border-border bg-surface p-3">
+                  <div className="font-mono text-foreground">wireseal/never-stop</div>
+                  <p className="mt-1">
+                    Automatically rotates across your connected free OAuth and BYOK pools whenever an upstream hits HTTP 429 or enters cooldown.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-border bg-surface p-3">
+                  <div className="font-mono text-foreground">wireseal/auto-code</div>
+                  <p className="mt-1">
+                    Selects healthy free coding models with support for :zdr zero data retention, :redact secret scrubbing, and :online web citations.
+                  </p>
+                </div>
+              </div>
               <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                 <span>
-                  Threads and attachments stay in your browser IndexedDB. Paste or mint a free{' '}
+                  Threads and attachments stay locally in your browser IndexedDB with zero server-side chat logs. Paste or mint a free{' '}
                   <code className="font-mono text-foreground">wsl_live_...</code> key in{' '}
                   <Link href="/keys" prefetch={false} className="underline hover:text-foreground">
                     API Keys
-                  </Link>{' '}
-                  or browse{' '}
+                  </Link>
+                  , browse{' '}
                   <Link href="/models" prefetch={false} className="underline hover:text-foreground">
                     live models
+                  </Link>
+                  , or inspect Ed25519 proofs in{' '}
+                  <Link href="/verify" prefetch={false} className="underline hover:text-foreground">
+                    Receipt Verifier
                   </Link>
                   .
                 </span>

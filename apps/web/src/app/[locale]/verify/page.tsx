@@ -57,7 +57,29 @@ export default async function LocalizedVerifyPage({
                 <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">
                   {t.verify.title}
                 </h1>
+                <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
+                  {t.verify.lookupSubtitle}
+                </p>
               </header>
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="rounded-xl border border-border bg-surface p-4 text-xs">
+                  <h2 className="font-medium text-foreground">{t.verify.pillarReceiptsTitle}</h2>
+                  <p className="mt-1 text-muted-foreground">{t.verify.pillarReceiptsBody}</p>
+                </div>
+                <div className="rounded-xl border border-border bg-surface p-4 text-xs">
+                  <h2 className="font-medium text-foreground">{t.verify.pillarTilesTitle}</h2>
+                  <p className="mt-1 text-muted-foreground">{t.verify.pillarTilesBody}</p>
+                </div>
+                <div className="rounded-xl border border-border bg-surface p-4 text-xs">
+                  <h2 className="font-medium text-foreground">{t.verify.pillarZeroSwapsTitle}</h2>
+                  <p className="mt-1 text-muted-foreground">{t.verify.pillarZeroSwapsBody}</p>
+                </div>
+              </div>
+              <div className="rounded-xl border border-border bg-surface p-4 text-xs text-muted-foreground space-y-1.5">
+                <h2 className="font-medium text-foreground">{t.verify.independentCliTitle}</h2>
+                <p>{t.verify.independentCliSub}</p>
+                <p>{t.verify.radarSubtitle}</p>
+              </div>
               <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                 <Link
                   href={localizePath('/status', locale)}
@@ -65,6 +87,13 @@ export default async function LocalizedVerifyPage({
                   className="underline hover:text-foreground"
                 >
                   {t.nav.status}
+                </Link>
+                <Link
+                  href={localizePath('/models', locale)}
+                  prefetch={false}
+                  className="underline hover:text-foreground"
+                >
+                  {t.nav.models}
                 </Link>
               </div>
             </section>

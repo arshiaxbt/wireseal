@@ -303,7 +303,7 @@ export function StatusRegistry() {
           <a
             href="/api/status"
             target="_blank"
-            rel="noopener noreferrer"
+            rel="nofollow noopener noreferrer"
             className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
           >
             JSON
@@ -312,7 +312,7 @@ export function StatusRegistry() {
           <a
             href="/api/incidents?format=rss"
             target="_blank"
-            rel="noopener noreferrer"
+            rel="nofollow noopener noreferrer"
             className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
           >
             <Rss className="size-3 text-verified" />

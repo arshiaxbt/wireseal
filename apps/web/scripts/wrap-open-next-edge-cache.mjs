@@ -142,6 +142,18 @@ async function stagePrerenderedStaticHtml() {
           return `<script${pre} noModule="" defer=""${post}>`;
         });
       }
+      const routeLocale = resolveLocalizedRouteLanguage(routePath) || 'en';
+      const routeDir = routeLocale === 'fa' || routeLocale === 'ar' ? 'rtl' : 'ltr';
+      html = html.replace(
+        /<html\s+lang="[^"]*"\s+dir="[^"]*"/i,
+        `<html lang="${routeLocale}" dir="${routeDir}"`,
+      );
+      if (!/http-equiv=["']content-language["']/i.test(html)) {
+        html = html.replace(
+          /<head([^>]*)>/i,
+          `<head$1><meta http-equiv="content-language" content="${routeLocale}"/>`,
+        );
+      }
       const assetRel = routePath === '/' ? 'index.html' : `${routePath.slice(1)}.html`;
       const outPath = path.join(STATIC_HTML_ASSETS_DIR, assetRel);
       await fs.mkdir(path.dirname(outPath), { recursive: true });
@@ -417,6 +429,8 @@ const STATIC_SEO_LONG_TTL_PATHS = new Set([
   "/privacy",
   "/terms",
   "/security",
+  "/robots.txt",
+  "/sitemap.xml",
 ]);
 
 const CACHEABLE_PREFIXES = [
@@ -790,7 +804,7 @@ function buildStrictHtmlCsp(nonce) {
     "style-src 'self' 'unsafe-inline'; " +
     "img-src 'self' data: blob: https:; " +
     "font-src 'self' data:; " +
-    "connect-src 'self' https://api.wireseal.dev https://challenges.cloudflare.com https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.clarity.ms https://c.bing.com; " +
+    "connect-src 'self' https://api.wireseal.dev https://challenges.cloudflare.com https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.clarity.ms https://c.bing.com https://us.i.posthog.com https://eu.i.posthog.com; " +
     "frame-src 'self' https://challenges.cloudflare.com; " +
     "manifest-src 'self'; " +
     "worker-src 'self' blob:; " +
@@ -801,7 +815,7 @@ function buildStrictHtmlCsp(nonce) {
   );
 }
 
-function applyNonceCspToHtmlResponse(response, headers) {
+function applyNonceCspToHtmlResponse(response, headers, pathname = "/", isPreStagedStaticHtml = false) {
   const ct = (headers.get("content-type") || "").toLowerCase();
   if (!ct.includes("text/html")) {
     return new Response(response.body, {
@@ -821,7 +835,15 @@ function applyNonceCspToHtmlResponse(response, headers) {
   if (typeof HTMLRewriter !== "function") {
     return baseResponse;
   }
-  return new HTMLRewriter()
+  const routeLocale = resolveLocalizedRouteLanguage(pathname) || "en";
+  const routeDir = routeLocale === "fa" || routeLocale === "ar" ? "rtl" : "ltr";
+  let rewriter = new HTMLRewriter()
+    .on("html", {
+      element(el) {
+        el.setAttribute("lang", routeLocale);
+        el.setAttribute("dir", routeDir);
+      },
+    })
     .on("script", {
       element(el) {
         const typeAttr = (el.getAttribute("type") || "").trim().toLowerCase();
@@ -834,8 +856,15 @@ function applyNonceCspToHtmlResponse(response, headers) {
           el.setAttribute("nonce", nonce);
         }
       },
-    })
-    .transform(baseResponse);
+    });
+  if (!isPreStagedStaticHtml) {
+    rewriter = rewriter.on("head", {
+      element(el) {
+        el.prepend(\`<meta http-equiv="content-language" content="\${routeLocale}"/>\`, { html: true });
+      },
+    });
+  }
+  return rewriter.transform(baseResponse);
 }
 
 function maybeFastHeadResponse(request, url, env) {
@@ -1033,7 +1062,7 @@ export default {
       ensureHtmlAgentAndSecurityHeaders(patchedHeaders, url.pathname);
       enforcePrivateResponseHeaders(patchedHeaders, url.pathname);
       enforceStagingRobotsHeader(patchedHeaders, url, env);
-      return applyNonceCspToHtmlResponse(uncachedResp, patchedHeaders);
+      return applyNonceCspToHtmlResponse(uncachedResp, patchedHeaders, url.pathname);
     }
 
     const acceptHeader = safeRequest.headers.get("accept");
@@ -1079,6 +1108,8 @@ export default {
           return applyNonceCspToHtmlResponse(
             new Response(assetResp.body, { status: 200 }),
             staticHeaders,
+            url.pathname,
+            true,
           );
         }
         await assetResp.body?.cancel();
@@ -1110,7 +1141,7 @@ export default {
           ensureHtmlAgentAndSecurityHeaders(headers, url.pathname);
         }
         headers.set("X-Wireseal-Edge-Cache", "HIT");
-        return applyNonceCspToHtmlResponse(hit, headers);
+        return applyNonceCspToHtmlResponse(hit, headers, url.pathname);
       }
     } catch {
       // Cache lookup error is non-fatal; render directly
@@ -1176,6 +1207,7 @@ export default {
         statusText: resp.statusText,
       }),
       headers,
+      url.pathname,
     );
   },
 };

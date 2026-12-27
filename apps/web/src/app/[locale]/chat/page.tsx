@@ -74,6 +74,28 @@ export default async function LocalizedChatPage({
             <section className="mx-auto flex h-full w-full max-w-4xl flex-col justify-center gap-4 p-6">
               <h1 className="text-xl font-semibold tracking-tight text-foreground">{t.chat.title}</h1>
               <p className="text-xs leading-relaxed text-muted-foreground">{t.chat.subtitle}</p>
+              <p className="text-xs leading-relaxed text-muted-foreground">{t.chat.localOnlyNote}</p>
+              <div className="grid gap-3 sm:grid-cols-2 text-xs text-muted-foreground">
+                <div className="rounded-xl border border-border bg-surface p-3">
+                  <div dir="ltr" className="font-mono text-foreground">wireseal/never-stop</div>
+                  <p className="mt-1">{t.chat.routerNeverStopDesc}</p>
+                </div>
+                <div className="rounded-xl border border-border bg-surface p-3">
+                  <div dir="ltr" className="font-mono text-foreground">wireseal/auto-code</div>
+                  <p className="mt-1">{t.chat.routerAutoCodeDesc}</p>
+                </div>
+                <div className="rounded-xl border border-border bg-surface p-3">
+                  <div dir="ltr" className="font-mono text-foreground">wireseal/reasoning</div>
+                  <p className="mt-1">{t.chat.routerReasoningDesc}</p>
+                </div>
+                <div className="rounded-xl border border-border bg-surface p-3">
+                  <div dir="ltr" className="font-mono text-foreground">wireseal/vision</div>
+                  <p className="mt-1">{t.chat.routerVisionDesc}</p>
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {t.chat.emptyKeyPrompt} {t.chat.connectProvidersHint}
+              </p>
               <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                 <Link
                   href={localizePath('/keys', locale)}
@@ -88,6 +110,13 @@ export default async function LocalizedChatPage({
                   className="underline hover:text-foreground"
                 >
                   {t.nav.models}
+                </Link>
+                <Link
+                  href={localizePath('/verify', locale)}
+                  prefetch={false}
+                  className="underline hover:text-foreground"
+                >
+                  {t.nav.verify}
                 </Link>
               </div>
             </section>

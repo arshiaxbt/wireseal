@@ -1316,13 +1316,17 @@ export function VerifyLedger({
                   </div>
                 </div>
                 <div className="flex items-end gap-4 font-mono text-xs">
-                  <a dir="ltr" href="/api/jwks" className="text-foreground hover:underline underline-offset-4">
-                    /api/jwks
+                  <a
+                    dir="ltr"
+                    href="/.well-known/wireseal-jwks.json"
+                    className="text-foreground hover:underline underline-offset-4"
+                  >
+                    /.well-known/wireseal-jwks.json
                   </a>
                   <a
                     href="/api/incidents?format=rss"
                     target="_blank"
-                    rel="noopener noreferrer"
+                    rel="nofollow noopener noreferrer"
                     className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
                   >
                     <Rss className="size-3 text-verified" />

@@ -338,6 +338,77 @@ describe('Wireseal Owner Admin Panel security & audit remediation', () => {
     expect(auditRaw).toContain('"targetId":"usr_bad"');
   });
 
+  it('H1: persists pausedKeyIds on capped enable_keys and keeps portal session allowed when only pausedKeyIds is set', async () => {
+    mockEnv.ADMIN_USER_IDS = 'usr_owner';
+    mockSessionUser.current = {
+      id: 'usr_owner',
+      email: 'owner@wireseal.dev',
+      name: 'Owner',
+      emailVerified: true,
+    };
+
+    kvStore.set(
+      KV_ADMIN_PAUSED_USERS_KEY,
+      JSON.stringify({
+        version: 1,
+        updatedAtMs: Date.now() - 1000,
+        users: {
+          usr_capped: { pausedAtMs: Date.now() - 1000 },
+        },
+      }),
+    );
+
+    // 1. Capped restore restores k1, leaves k2 remaining admin-paused
+    mockDbBatch.mockResolvedValueOnce([
+      { rows: [] }, // readCommitted
+      [{ id: 'usr_capped' }], // lockUser
+      { rows: [{ id: 'k1' }] }, // restored
+      { rows: [{ id: 'k2' }] }, // remaining admin-paused
+    ]);
+
+    const partialRes = await postUsers(
+      new Request('https://wireseal.dev/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'enable_keys', userId: 'usr_capped' }),
+      }),
+    );
+    expect(partialRes.status).toBe(200);
+    const partialJson = (await partialRes.json()) as {
+      affectedKeys: number;
+      remainingPausedKeyCount: number;
+    };
+    expect(partialJson.affectedKeys).toBe(1);
+    expect(partialJson.remainingPausedKeyCount).toBe(1);
+
+    const saved = JSON.parse(kvStore.get(KV_ADMIN_PAUSED_USERS_KEY)!) as {
+      version: number;
+      users: Record<string, { pausedAtMs?: number; pausedKeyIds?: string[] }>;
+    };
+    expect(saved.users.usr_capped).toEqual({ pausedKeyIds: ['k2'] });
+
+    // Portal session check treats ONLY full pausedAtMs entries as paused
+    expect((await readAdminPausedUsers()).has('usr_capped')).toBe(false);
+
+    // 2. Subsequent full restore clears entry completely
+    mockDbBatch.mockResolvedValueOnce([
+      { rows: [] },
+      [{ id: 'usr_capped' }],
+      { rows: [{ id: 'k2' }] },
+      { rows: [] },
+    ]);
+
+    const fullRes = await postUsers(
+      new Request('https://wireseal.dev/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'enable_keys', userId: 'usr_capped' }),
+      }),
+    );
+    expect(fullRes.status).toBe(200);
+    expect(kvStore.has(KV_ADMIN_PAUSED_USERS_KEY)).toBe(false);
+  });
+
   it('H1: aborts disable_keys with 503 BEFORE DB write if reading admin:paused-users:v1 fails', async () => {
     mockEnv.ADMIN_USER_IDS = 'usr_owner';
     mockSessionUser.current = {

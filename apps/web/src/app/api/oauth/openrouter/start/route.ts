@@ -20,7 +20,7 @@ export async function GET(request: Request) {
   const baseOrigin = await resolveBaseUrl(requestUrl);
   const canonicalUrl = new URL(requestUrl.pathname + requestUrl.search, baseOrigin);
   const [actor, databaseUrl, demoAllowed] = await Promise.all([
-    resolveCredentialActor(request.headers, { requestUrl: canonicalUrl }),
+    resolveCredentialActor(request.headers, { requestUrl: canonicalUrl, disableCookieCache: true }),
     readRuntimeEnvVar('DATABASE_URL'),
     isLocalDemoAllowed(request.headers, requestUrl),
   ]);

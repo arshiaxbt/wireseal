@@ -51,7 +51,7 @@ export async function GET(request: Request) {
   }
 
   const [currentActor, demoAllowed] = await Promise.all([
-    resolveCredentialActor(request.headers, { requestUrl }),
+    resolveCredentialActor(request.headers, { requestUrl, disableCookieCache: true }),
     isLocalDemoAllowed(request.headers, rawRequestUrl),
   ]);
   const isDemo = currentActor ? currentActor.isDemo : demoAllowed;

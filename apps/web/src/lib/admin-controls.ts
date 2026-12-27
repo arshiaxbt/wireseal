@@ -65,10 +65,15 @@ export const AdminAuditEntrySchema = z.object({
 
 export type AdminAuditEntry = z.infer<typeof AdminAuditEntrySchema>;
 
+export interface PausedUserKvEntry {
+  readonly pausedAtMs?: number;
+  readonly pausedKeyIds?: readonly string[];
+}
+
 export interface PausedUsersKvRecord {
   readonly version: 1;
   readonly updatedAtMs: number;
-  readonly users: Record<string, { readonly pausedAtMs: number }>;
+  readonly users: Record<string, PausedUserKvEntry>;
 }
 
 let controlsCacheGeneration = 0;
@@ -235,7 +240,7 @@ export async function writeAdminRuntimeControls(
 
 function parsePausedUsersMap(raw: string | null): {
   readonly ok: boolean;
-  readonly users: Record<string, { readonly pausedAtMs: number }>;
+  readonly users: Record<string, PausedUserKvEntry>;
 } {
   if (raw === null) return { ok: true, users: {} };
   try {
@@ -252,12 +257,21 @@ function parsePausedUsersMap(raw: string | null): {
     ) {
       return { ok: false, users: {} };
     }
-    const users: Record<string, { pausedAtMs: number }> = {};
+    const users: Record<string, PausedUserKvEntry> = {};
     for (const [userId, meta] of Object.entries(root.users as Record<string, unknown>)) {
       if (!userId || !meta || typeof meta !== 'object' || Array.isArray(meta)) continue;
-      const pausedAtMs = (meta as { pausedAtMs?: unknown }).pausedAtMs;
-      if (typeof pausedAtMs === 'number' && Number.isFinite(pausedAtMs)) {
-        users[userId] = { pausedAtMs };
+      const entry = meta as { pausedAtMs?: unknown; pausedKeyIds?: unknown };
+      const hasFullPause =
+        typeof entry.pausedAtMs === 'number' && Number.isFinite(entry.pausedAtMs);
+      const validKeyIds = Array.isArray(entry.pausedKeyIds)
+        ? entry.pausedKeyIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        : [];
+      if (hasFullPause && validKeyIds.length > 0) {
+        users[userId] = { pausedAtMs: entry.pausedAtMs as number, pausedKeyIds: validKeyIds };
+      } else if (hasFullPause) {
+        users[userId] = { pausedAtMs: entry.pausedAtMs as number };
+      } else if (validKeyIds.length > 0) {
+        users[userId] = { pausedKeyIds: validKeyIds };
       }
     }
     return { ok: true, users };
@@ -267,8 +281,9 @@ function parsePausedUsersMap(raw: string | null): {
 }
 
 /**
- * Reads `admin:paused-users:v1` with a 15-second isolate RAM cache matching Gateway semantics.
- * Fails soft to last validated snapshot (or empty set) on transient KV errors.
+ * Reads `admin:paused-users:v1` with a 15-second isolate RAM cache.
+ * Marks a user as fully paused (blocking portal session resolution) ONLY when `pausedAtMs`
+ * is a finite number — partial per-key pauses (`pausedKeyIds` only) keep the portal usable.
  */
 export async function readAdminPausedUsers(): Promise<ReadonlySet<string>> {
   const now = Date.now();
@@ -288,7 +303,11 @@ export async function readAdminPausedUsers(): Promise<ReadonlySet<string>> {
     if (!parsed.ok) {
       return lastValidatedPausedUsers ?? new Set();
     }
-    const set = new Set<string>(Object.keys(parsed.users));
+    const set = new Set<string>(
+      Object.entries(parsed.users)
+        .filter(([, meta]) => typeof meta.pausedAtMs === 'number' && Number.isFinite(meta.pausedAtMs))
+        .map(([userId]) => userId),
+    );
     if (readGen === pausedUsersCacheGeneration) {
       lastValidatedPausedUsers = set;
       cachedPausedUsers = { value: set, expiresAt: Date.now() + ADMIN_PAUSED_USERS_CACHE_TTL_MS };
@@ -304,7 +323,7 @@ export async function readAdminPausedUsers(): Promise<ReadonlySet<string>> {
  * KV error or invalid payload aborts cleanly rather than overwriting existing paused users.
  */
 export async function readAdminPausedUsersStrict(): Promise<
-  | { readonly ok: true; readonly users: Record<string, { readonly pausedAtMs: number }> }
+  | { readonly ok: true; readonly users: Record<string, PausedUserKvEntry> }
   | { readonly ok: false; readonly error: string }
 > {
   try {
@@ -325,7 +344,7 @@ export async function readAdminPausedUsersStrict(): Promise<
 }
 
 export async function writeAdminPausedUsers(
-  users: Record<string, { readonly pausedAtMs: number }>,
+  users: Record<string, PausedUserKvEntry>,
 ): Promise<void> {
   const cfEnv = await getCloudflareEnv();
   const kv = cfEnv?.GATEWAY_KV;
@@ -344,7 +363,11 @@ export async function writeAdminPausedUsers(
     };
     await kv.put(KV_ADMIN_PAUSED_USERS_KEY, JSON.stringify(payload));
   }
-  const set = new Set<string>(userIds);
+  const set = new Set<string>(
+    Object.entries(users)
+      .filter(([, meta]) => typeof meta.pausedAtMs === 'number' && Number.isFinite(meta.pausedAtMs))
+      .map(([userId]) => userId),
+  );
   lastValidatedPausedUsers = set;
   cachedPausedUsers = { value: set, expiresAt: Date.now() + ADMIN_PAUSED_USERS_CACHE_TTL_MS };
 }

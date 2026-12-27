@@ -398,8 +398,9 @@ export async function POST(request: Request) {
       const effectiveCap =
         controlsResult.controls.maxActiveKeysPerUserOverride ?? MAX_ACTIVE_KEYS_PER_USER;
 
-      // Single atomic batch restoring ONLY `adminPaused: true` non-expired non-revoked keys up to effective active cap.
-      const [, owners, restoredKeysRes] = await db.batch([
+      // Single atomic batch restoring ONLY `adminPaused: true` non-expired non-revoked keys up to effective active cap,
+      // and returning any remaining admin-paused key IDs so Gateway blocks them via `pausedKeyIds` without raw hashes.
+      const [, owners, restoredKeysRes, remainingPausedRes] = await db.batch([
         readCommitted(db),
         lockUser(db, userId),
         db.execute(sql`
@@ -432,6 +433,18 @@ export async function POST(request: Request) {
           WHERE k.id = r.id
           RETURNING k.id
         `),
+        db.execute(sql`
+          SELECT id
+          FROM public.apikey
+          WHERE user_id = ${userId}
+            AND revoked_at IS NULL
+            AND enabled = false
+            AND (expires_at IS NULL OR expires_at > statement_timestamp())
+            AND metadata IS NOT NULL
+            AND metadata ~ '^\\s*\\{'
+            AND (metadata::jsonb->>'adminPaused') = 'true'
+          ORDER BY created_at ASC, id ASC
+        `),
       ]);
 
       if (owners.length !== 1) {
@@ -439,11 +452,19 @@ export async function POST(request: Request) {
       }
 
       const affectedKeys = extractRows(restoredKeysRes).length;
+      const remainingPausedKeyIds = extractRows<{ id?: unknown }>(remainingPausedRes)
+        .map((row) => (typeof row.id === 'string' ? row.id.trim() : ''))
+        .filter((id) => id.length > 0);
 
       let kvSyncPending = false;
       try {
         const nextPaused = { ...pausedState.users };
-        delete nextPaused[userId];
+        if (remainingPausedKeyIds.length === 0) {
+          delete nextPaused[userId];
+        } else {
+          // Keep capped keys blocked across Gateway isolates without marking the whole user paused in the portal.
+          nextPaused[userId] = { pausedKeyIds: remainingPausedKeyIds };
+        }
         await writeAdminPausedUsers(nextPaused);
       } catch {
         kvSyncPending = true;
@@ -466,7 +487,8 @@ export async function POST(request: Request) {
             action,
             userId,
             affectedKeys,
-            error: 'Database restore committed, but Gateway KV paused-user removal failed. Retry Restore.',
+            remainingPausedKeyCount: remainingPausedKeyIds.length,
+            error: 'Database restore committed, but Gateway KV paused-key sync failed. Retry Restore.',
             ...(auditRecorded ? {} : { auditWarning: true }),
           },
           503,
@@ -478,6 +500,7 @@ export async function POST(request: Request) {
         action,
         userId,
         affectedKeys,
+        remainingPausedKeyCount: remainingPausedKeyIds.length,
         ...(auditRecorded ? {} : { auditWarning: true }),
       });
     }

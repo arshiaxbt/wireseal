@@ -115,6 +115,7 @@ const ENGINEERING_GUIDE_PATHS = [
   '/guides/free-cline-roo-code-api',
   '/guides/free-opencode-api',
   '/guides/verify-ai-model-authenticity-ed25519',
+  '/guides/cloudflare-workers-ai-gateway-9-bugs-postmortem',
 ] as const;
 
 const EXPECTED_GUIDE_PATHS = [

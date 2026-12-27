@@ -28,6 +28,7 @@ export const GUIDE_SLUGS = [
   'fix-openai-429-insufficient-quota-free',
   'openrouter-50-requests-per-day-limit',
   'openrouter-alternatives-free',
+  'cloudflare-workers-ai-gateway-9-bugs-postmortem',
 ] as const;
 
 export const CATALOG = {

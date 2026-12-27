@@ -2053,6 +2053,233 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
       },
     ] satisfies readonly SeoFaqItem[],
   },
+  {
+    slug: 'cloudflare-workers-ai-gateway-9-bugs-postmortem',
+    group: 'error-rescue',
+    shortTitle: '9 Workers AI Gateway Bugs',
+    categoryBadge: 'Post-Mortem',
+    title: '9 Real Production Bugs in a Workers AI Gateway',
+    metaDescription:
+      'Real diffs from auditing Wireseal on Cloudflare Workers + Neon Hyperdrive: postgres.js Date binds, SSE races, JSON redaction, and Ed25519 receipts.',
+    headline: '9 Real Production Bugs We Caught Auditing a Cloudflare Workers AI Gateway',
+    targetKeywords: [
+      'Cloudflare Workers AI gateway post-mortem',
+      'Neon Hyperdrive postgres.js Date bug',
+      'SSE mid-stream error handling TypeScript',
+      'Ed25519 AI receipt verification',
+    ],
+    tldr:
+      'Wireseal runs on Cloudflare Workers, Neon Postgres over Hyperdrive, Durable Objects, and KV with zero operator AI spend. Audits across five commits (b0a8bb5, 7bffc2f, 60cc003, fe1c7ce, 701d31e) caught nine production bugs involving postgres.js OID 1184 serialization, non-monotonic usage timestamps, stalled response bodies, JSON-breaking regex redaction, mid-stream SSE receipt races, duplicate failure telemetry, drifting cooldown clocks, global passive pruning of BYOK routes, and stale per-route UI health filters.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:zdr:redact',
+    matrixAdvantage: 'Audit-hardened edge gateway · Ed25519 + C2SP Merkle receipts',
+    quickSpecs: [
+      {
+        label: 'Runtime',
+        value: 'Cloudflare Workers + Hono',
+        detail: 'Hyperdrive, Durable Objects, KV & D1',
+      },
+      {
+        label: 'Audit commits',
+        value: '5 verified SHAs',
+        detail: 'b0a8bb5, 7bffc2f, 60cc003, fe1c7ce, 701d31e',
+        mono: true,
+      },
+      {
+        label: 'Verification',
+        value: 'wireseal-verify',
+        detail: 'Offline Ed25519 & RFC 6962 C2SP Merkle',
+        mono: true,
+      },
+      {
+        label: 'Source',
+        value: 'AGPL-3.0 / Apache-2.0',
+        detail: 'github.com/arshiaxbt/wireseal',
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'drizzle-orm/postgres-js broke raw Date binds over Hyperdrive (b0a8bb5)',
+        description:
+          'drizzle-orm/postgres-js overwrites postgres.js’s OID 1184 serializer with an identity function, so passing raw JavaScript Date objects to db.$client tagged SQL calls threw ERR_INVALID_ARG_TYPE inside postgres.js Bind(). Usage flushes silently failed against Hyperdrive until we serialized timestamps to ISO strings with explicit ::timestamptz casts in apps/gateway/src/lib/auth.ts.',
+        codeTitle: 'apps/gateway/src/lib/auth.ts',
+        code: `const lastIso = new Date(entry.lastRequestMs).toISOString();
+await sqlClient\`
+  UPDATE apikey
+  SET request_count = request_count + \${entry.delta},
+      last_request = \${lastIso}::timestamptz,
+      updated_at = \${lastIso}::timestamptz
+  WHERE id = \${entry.apiKeyId} AND user_id = \${entry.userId}
+\`;`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Concurrent usage flushes moved last_request backward (7bffc2f)',
+        description:
+          'Once Hyperdrive usage flushes succeeded, two overlapping Workers isolates finishing out of order could overwrite a newer last_request or updated_at timestamp with an older flush. Wrapping both columns in GREATEST(COALESCE(..., ...), ...) made timestamp updates monotonic inside apps/gateway/src/lib/auth.ts.',
+        codeTitle: 'apps/gateway/src/lib/auth.ts',
+        code: `last_request = GREATEST(
+  COALESCE(last_request, \${lastIso}::timestamptz),
+  \${lastIso}::timestamptz
+),
+updated_at = GREATEST(
+  COALESCE(updated_at, \${lastIso}::timestamptz),
+  \${lastIso}::timestamptz
+)`,
+      },
+      {
+        stepNumber: 3,
+        title: 'TTFB timeouts did not cover stalled non-streaming bodies (7bffc2f)',
+        description:
+          'An upstream could return HTTP 200 headers quickly and then stall while streaming the JSON body. readResponseTextWithCap in apps/gateway/src/lib/upstreams/types.ts previously bounded byte length only. We added explicit deadlines (30s for completions, 10s for error bodies) raced against AbortSignal, converting stalls to HTTP 504 upstream_body_timeout while leaving ClientAbortedError unblamed against the provider.',
+        codeTitle: 'apps/gateway/src/lib/upstreams/types.ts',
+        code: `export const DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS = 30_000;
+export const ERROR_BODY_READ_TIMEOUT_MS = 10_000;
+
+if (signal?.aborted) {
+  await response.body?.cancel().catch(() => {});
+  throw new ClientAbortedError();
+}`,
+      },
+      {
+        stepNumber: 4,
+        title: 'Regex redaction before JSON.parse() corrupted upstream errors (7bffc2f)',
+        description:
+          'Scrubbing secrets across raw JSON error strings before parsing could break quotes or escape sequences, hiding real provider error details behind a generic parse failure fallback. In both apps/gateway/src/lib/upstreams/openai-compat.ts and google-gemini.ts we switched to parsing JSON first, structurally redacting sensitive account fields, and falling back to regex scrubbing only for non-JSON payloads.',
+        codeTitle: 'apps/gateway/src/lib/upstreams/openai-compat.ts',
+        code: `try {
+  const parsed = redactUpstreamAccountFieldsInJson(JSON.parse(text) as unknown);
+  errorDetail = extractUpstreamErrorDetail(parsed, scrubSecrets(text.slice(0, 300)));
+} catch {
+  errorDetail = scrubSecrets(text.slice(0, 300));
+}`,
+      },
+      {
+        stepNumber: 5,
+        title: 'Mid-stream SSE failures finalized receipts before recording 502 (7bffc2f)',
+        description:
+          'In createSafeEgressOpenAiSseStream (apps/gateway/src/lib/tool-safety.ts), the catch block awaited finalizeReport() before setting midStreamErrorStatus = 502, midStreamErrorCode, and midStreamErrorMessage. Downstream receipt signing saw an incomplete error report. Moving those assignments ahead of await finalizeReport() fixed the race.',
+        codeTitle: 'apps/gateway/src/lib/tool-safety.ts',
+        code: `if (!cancelled && options.errorContext) {
+  midStreamErrorStatus = 502;
+  midStreamErrorCode = 'upstream_stream_error';
+  midStreamErrorMessage = errMsg;
+}
+await finalizeReport();`,
+      },
+      {
+        stepNumber: 6,
+        title: 'Streaming routes double-counted live failure telemetry (7bffc2f)',
+        description:
+          'Because safe-egress finalization already recorded failure telemetry, repeating recordLiveTelemetryFailure() inside signFinalReceipt() across chat-completions.ts, messages.ts, and openai-responses.ts inflated silent-swap and mid-stream 5xx counts 2x. Removing the duplicate route-level writes restored accurate single-counted metrics.',
+        codeTitle: 'apps/gateway/src/routes/chat-completions.ts',
+        code: `signFinalReceipt: async (streamTelemetry) => {
+  const egress = await safeEgress.reportPromise;
+  // Telemetry already emitted once by finalizeReport(); sign receipt directly.
+  return createSignedWiresealReceipt({ /* ... */ });
+}`,
+      },
+      {
+        stepNumber: 7,
+        title: 'Cooldown badges drifted from Durable Object expiry windows (60cc003, 7bffc2f)',
+        description:
+          'Reporting Retry-After headers directly let raw multi-hour headers skew UI badges, and computing cooldownUntilMs from final request completion time drifted from when QuotaCoordinatorDO actually started the cooldown. Storing per-attempt observedAtMs and applying clampCooldownSeconds() aligned API responses with the Durable Object window.',
+        codeTitle: 'apps/gateway/src/lib/router.ts',
+        code: `const errorObservedAtMs =
+  err.observedAtMs ?? err.rateLimitHints?.observedAtMs ?? getCurrentNowMs();
+const retryAfterSec = clampCooldownSeconds(entry.retryAfterSeconds);
+return {
+  retryAfterSeconds: retryAfterSec,
+  cooldownUntilMs: entry.observedAtMs + retryAfterSec * 1000,
+};`,
+      },
+      {
+        stepNumber: 8,
+        title: 'Passive pruning locked out personal BYOK/OAuth routes globally (fe1c7ce)',
+        description:
+          'When one user’s BYOK key hit a personal 429 or 402 balance cap, passive telemetry could degrade or prune that route globally in apps/verifier/src/probes/health-state.ts—despite zero active BYOK probing. We restricted global passive pruning strictly to account-independent structural failures (silent_swap, paid_flip, upstream_410, provider_offline, and thresholded upstream_404) with 30m/2h half-open decay.',
+        codeTitle: 'apps/verifier/src/probes/health-state.ts',
+        code: `export const PASSIVE_DEGRADED_DECAY_MS = 30 * 60 * 1000;
+export const PASSIVE_PRUNED_DECAY_MS = 30 * 60 * 1000;
+export const PASSIVE_STRUCTURAL_PRUNE_DECAY_MS = 2 * 60 * 60 * 1000;
+
+const PASSIVE_BYOK_IMMEDIATE_PRUNE_CODES = new Set<string>([
+  'silent_swap', 'paid_flip', 'upstream_410', 'provider_offline',
+]);`,
+      },
+      {
+        stepNumber: 9,
+        title: '/models Usable filter ignored live per-route health (701d31e)',
+        description:
+          'Users with a valid API key still saw models listed as usable even when every connected route for that model was currently offline in models:health:v1. Threading offlineRouteKeys into computeModelsAccountAccess() inside apps/web/src/components/beam-split-models.tsx and applying withModelRouteHealth() brought the catalog filter back into sync with live routing.',
+        codeTitle: 'apps/web/src/components/beam-split-models.tsx',
+        code: `export function computeModelsAccountAccess<
+  TModelEntry extends {
+    readonly model: WiresealModel;
+    readonly offlineRouteKeys?: readonly string[];
+  } = EnrichedModelEntry,
+>(params: { /* ... */ })`,
+      },
+      {
+        stepNumber: 10,
+        title: 'Verify any Wireseal response offline with Ed25519 & C2SP Merkle',
+        description:
+          'Every routed completion emits an Ed25519-signed receipt compacted every 15 minutes into an RFC 6962 C2SP Merkle log. Inspect receipts and transparency checkpoints offline using the Apache-2.0 CLI, explore API docs at https://wireseal.dev/developers, or audit the full source diffs at https://github.com/arshiaxbt/wireseal.',
+        codeTitle: 'Offline receipt & Merkle verification',
+        code: `curl -i ${SEO_API_URL}/v1/chat/completions \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"deepseek/deepseek-v4.1-flash-1214:zdr","messages":[{"role":"user","content":"ping"}]}'
+
+npx wireseal-verify receipt --file receipt.json
+npx wireseal-verify log-verify --checkpoint checkpoint.txt`,
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+      'google/gemma-4-31b-it:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Fail-closed Zero Data Retention',
+        detail:
+          'Rejects non-ZDR routes with HTTP 422 instead of silently falling back when ZDR pools degrade or enter cooldown.',
+      },
+      {
+        modifier: ':never-stop',
+        title: 'Per-key cooldown isolation',
+        detail:
+          'Account-level 429 and 402 events stay isolated inside Durable Objects per credential without globally pruning healthy users.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Structural JSON secret scrubbing',
+        detail:
+          'Scrubs credentials in RAM before upstream egress and preserves valid JSON error diagnostics on failures.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Why did postgres.js fail on Date objects only over Hyperdrive?',
+        answer:
+          'drizzle-orm/postgres-js replaces postgres.js’s OID 1184 timestamp serializer with an identity function, assuming Drizzle’s query builder converts Date values before calling the driver. Raw db.$client tagged SQL calls bypass that layer and require ISO-8601 strings cast with ::timestamptz.',
+      },
+      {
+        question: 'Are all nine diffs open source and inspectable?',
+        answer:
+          'Yes. Every commit referenced here (b0a8bb5, 7bffc2f, 60cc003, fe1c7ce, and 701d31e) is public in https://github.com/arshiaxbt/wireseal along with regression tests covering each failure mode.',
+      },
+      {
+        question: 'How do I verify that a response was not silently swapped during failover?',
+        answer:
+          'Check the response receipt with npx wireseal-verify receipt and verify inclusion against the C2SP Merkle log checkpoint with npx wireseal-verify log-verify. Full protocol documentation is at https://wireseal.dev/developers.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
 ];
 
 export const ALL_GUIDE_PAGES: readonly GuideEntry[] = [

@@ -24,7 +24,7 @@ Sign in with GitHub, Google, or X OAuth. Email magic links are also available. T
 - Authenticated tools include `wireseal_check_pool_health`, `wireseal_list_recent_receipts`, `wireseal_delegate_subtask`, `wireseal_score_decision`, `wireseal_extract_ocr`, `wireseal_create_embeddings`, `wireseal_generate_image`, `wireseal_transcribe_audio`.
 
 Use `search_docs`, `get_docs_page` or `get_endpoint` on the separate documentation server. Read catalog, checkpoint and sandbox instructions via `resources/list` and `resources/read` on the product server.
-101 models (53 LLMs and 48 media and decision models) across 45 providers, with 18 guides. Check routes[].live_available for each provider on GET /v1/models. Model availability alone does not establish access to a route. When present, error.wireseal.exhaustedProviders[] contains WiresealExhaustedProviderInfo entries. Optional status is the upstream HTTP status and kind is one of rate_limited, quota_exhausted, timeout, upstream_error.
+101 models (53 LLMs and 48 media and decision models) across 45 providers, with 19 guides. Check routes[].live_available for each provider on GET /v1/models. Model availability alone does not establish access to a route. When present, error.wireseal.exhaustedProviders[] contains WiresealExhaustedProviderInfo entries. Optional status is the upstream HTTP status and kind is one of rate_limited, quota_exhausted, timeout, upstream_error.
 
 Test the sandbox without a secret:
 ```bash

@@ -140,14 +140,19 @@ describe('OpenTelemetry GenAI SemConv v1.37+ observability attributes', () => {
 
     expect(payloads).toHaveLength(3);
 
-    const attrMap = (idx: number) => {
-      const scopeSpan = payloads[idx]!.resourceSpans[0]!.scopeSpans[0]!;
+    const attrMaps = payloads.map((payload) => {
+      const scopeSpan = payload.resourceSpans[0]!.scopeSpans[0]!;
       expect(scopeSpan.schemaUrl).toBe('https://opentelemetry.io/schemas/1.37.0');
       const attrs = scopeSpan.spans[0]!.attributes;
       return new Map(attrs.map((a) => [a.key, a.value]));
+    });
+    const attrByOp = (op: string) => {
+      const found = attrMaps.find((m) => m.get('gen_ai.operation.name')?.stringValue === op);
+      expect(found, `missing OTel payload for operation ${op}`).toBeDefined();
+      return found!;
     };
 
-    const chatAttrs = attrMap(0);
+    const chatAttrs = attrByOp('chat');
     expect(chatAttrs.get('gen_ai.provider.name')).toEqual({ stringValue: 'openrouter' });
     expect(chatAttrs.has('gen_ai.system')).toBe(false);
     expect(chatAttrs.get('gen_ai.operation.name')).toEqual({ stringValue: 'chat' });
@@ -156,13 +161,13 @@ describe('OpenTelemetry GenAI SemConv v1.37+ observability attributes', () => {
       arrayValue: { values: [{ stringValue: 'tool_calls' }] },
     });
 
-    const embedAttrs = attrMap(1);
+    const embedAttrs = attrByOp('embeddings');
     expect(embedAttrs.get('gen_ai.provider.name')).toEqual({ stringValue: 'google-ai-studio' });
     expect(embedAttrs.get('gen_ai.operation.name')).toEqual({ stringValue: 'embeddings' });
     expect(embedAttrs.has('gen_ai.usage.cache_read.input_tokens')).toBe(false);
     expect(embedAttrs.has('gen_ai.response.finish_reasons')).toBe(false);
 
-    const textAttrs = attrMap(2);
+    const textAttrs = attrByOp('text_completion');
     expect(textAttrs.get('gen_ai.provider.name')).toEqual({ stringValue: 'groq' });
     expect(textAttrs.get('gen_ai.operation.name')).toEqual({ stringValue: 'text_completion' });
     expect(textAttrs.get('gen_ai.usage.cache_read.input_tokens')).toEqual({ intValue: '0' });

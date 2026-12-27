@@ -28,6 +28,8 @@
     "test": "turbo run test",
     "lint": "pnpm run lint:oxlint && turbo run lint",
     "lint:oxlint": "oxlint --config .oxlintrc.json --quiet apps packages scripts",
+    "format:check": "oxfmt --check apps packages scripts",
+    "knip": "knip --no-exit-code",
     "check:oss": "node scripts/check-oss-boundaries.mjs",
     "refresh:assets": "node scripts/render-github-assets.mjs --refresh-live",
     "deploy:staging": "turbo run deploy:staging",
@@ -35,6 +37,8 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.4",
+    "knip": "^6.58.0",
+    "oxfmt": "^0.84.0",
     "oxlint": "^1.99.0",
     "turbo": "^2.5.0",
     "typescript": "^5.8.0",

@@ -129,7 +129,12 @@ export default function DevelopersPage() {
 
       {/* Base URLs & Auth */}
       <section className="space-y-3">
-        <h2 className="text-sm font-semibold text-foreground">Endpoints &amp; Auth</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-foreground">Endpoints &amp; Auth</h2>
+          <Link href="/developers/reference" className="text-xs text-verified hover:underline">
+            Interactive API Reference →
+          </Link>
+        </div>
         <div
           tabIndex={0}
           role="region"
@@ -346,6 +351,7 @@ curl -i https://api.wireseal.dev/v1/audio/transcriptions \\
       <section className="space-y-3">
         <h2 className="text-sm font-semibold text-foreground">Machine-Readable Specs &amp; Open Source</h2>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 font-mono text-xs text-secondary-foreground">
+          <Link href="/developers/reference" className="font-medium text-foreground hover:text-verified">/developers/reference</Link>
           <a href="/openapi.json" className="font-medium text-foreground hover:text-verified">/openapi.json</a>
           <a href="/llms.txt" className="font-medium text-foreground hover:text-verified">/llms.txt</a>
           <Link href="/sandbox" className="font-medium text-foreground hover:text-verified">/sandbox</Link>

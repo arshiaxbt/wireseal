@@ -54,6 +54,13 @@
   "env": {
     "staging": {
       "name": "wireseal-verifier-staging",
+      "observability": {
+        "enabled": true,
+        "traces": {
+          "enabled": true,
+          "head_sampling_rate": 0.1
+        }
+      },
       "triggers": {
         // Optional cron trigger; gateway VERIFIER service binding also runs 15m self-compaction
         "crons": []
@@ -90,6 +97,13 @@
       "name": "wireseal-verifier-production",
       "limits": {
         "cpu_ms": 1000
+      },
+      "observability": {
+        "enabled": true,
+        "traces": {
+          "enabled": true,
+          "head_sampling_rate": 0.1
+        }
       },
       "triggers": {
         "crons": [

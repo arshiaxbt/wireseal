@@ -5,17 +5,24 @@ import * as React from 'react';
 import Link from 'next/link';
 import {
   Activity,
+  BookOpen,
   ChevronRight,
   Code2,
+  FlaskConical,
+  GitCompareArrows,
   KeyRound,
   Layers,
   MessageSquare,
   Monitor,
   Moon,
+  MoreHorizontal,
   Plus,
   Search,
+  Server,
   ShieldCheck,
+  Sparkles,
   Sun,
+  Tag,
 } from 'lucide-react';
 import {
   useWiresealCore,
@@ -43,17 +50,25 @@ export function AppShellFrame({
   const { locale, setLocale, t } = useI18n();
 
   const [langMenuOpen, setLangMenuOpen] = React.useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = React.useState(false);
   const [sidebarExpanded, setSidebarExpanded] = React.useState(false);
   const [shortcutHint, setShortcutHint] = React.useState('Ctrl+K');
   const mainRef = React.useRef<HTMLElement | null>(null);
   const langMenuRef = React.useRef<HTMLDivElement | null>(null);
   const langTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const langOptionRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const moreMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const moreTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const mobileMoreRef = React.useRef<HTMLDivElement | null>(null);
+  const mobileMoreTriggerRef = React.useRef<HTMLButtonElement | null>(null);
 
   React.useEffect(() => {
     if (mainRef.current) {
       mainRef.current.scrollTop = 0;
     }
+    setMoreMenuOpen(false);
+    setMobileMoreOpen(false);
   }, [pathname]);
 
   React.useEffect(() => {
@@ -126,6 +141,39 @@ export function AppShellFrame({
     }
   };
 
+  React.useEffect(() => {
+    if (!moreMenuOpen && !mobileMoreOpen) return;
+
+    function onDocClick(e: MouseEvent) {
+      const target = e.target as Node;
+      if (moreMenuOpen && moreMenuRef.current && !moreMenuRef.current.contains(target)) {
+        setMoreMenuOpen(false);
+      }
+      if (mobileMoreOpen && mobileMoreRef.current && !mobileMoreRef.current.contains(target)) {
+        setMobileMoreOpen(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (moreMenuOpen) {
+          setMoreMenuOpen(false);
+          moreTriggerRef.current?.focus();
+        }
+        if (mobileMoreOpen) {
+          setMobileMoreOpen(false);
+          mobileMoreTriggerRef.current?.focus();
+        }
+      }
+    }
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreMenuOpen, mobileMoreOpen]);
+
   const navItems = React.useMemo(
     () =>
       [
@@ -136,6 +184,27 @@ export function AppShellFrame({
         { href: '/connect', label: t.nav.connect, icon: Code2 },
       ] as const,
     [t.nav],
+  );
+
+  const moreItems = React.useMemo(
+    () =>
+      [
+        { href: '/guides', label: t.nav.guides, icon: BookOpen },
+        { href: '/providers', label: t.nav.providers, icon: Server },
+        { href: '/free-ai-api', label: t.nav.freeApis, icon: Sparkles },
+        { href: '/compare', label: t.nav.compare, icon: GitCompareArrows },
+        { href: '/pricing', label: t.nav.pricing, icon: Tag },
+        { href: '/sandbox', label: t.nav.sandbox, icon: FlaskConical },
+      ] as const,
+    [t.nav],
+  );
+
+  const isMoreActive = React.useMemo(
+    () =>
+      moreItems.some((item) => pathname === item.href || pathname.startsWith(`${item.href}/`)) ||
+      pathname.startsWith('/free/') ||
+      pathname.startsWith('/free-'),
+    [moreItems, pathname],
   );
 
   const themeLabel =
@@ -319,6 +388,79 @@ export function AppShellFrame({
                 </div>
               );
             })}
+
+            {/* More Menu (Guides, Providers, Free APIs, Compare, Pricing, Sandbox) */}
+            <div ref={moreMenuRef} className="rail-item relative flex items-center">
+              {isMoreActive && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -start-[10px] top-2 bottom-2 w-[2.5px] rounded-e-full bg-verified"
+                />
+              )}
+              <button
+                ref={moreTriggerRef}
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                aria-label={t.nav.more}
+                data-nav-more="true"
+                onClick={() => setMoreMenuOpen((prev) => !prev)}
+                className={cn(
+                  'relative flex h-9 w-full cursor-pointer items-center gap-3 overflow-hidden rounded-xl px-[13px] text-[12.5px] instrument-press',
+                  isMoreActive || moreMenuOpen
+                    ? 'bg-surface font-semibold text-foreground'
+                    : 'font-medium text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+                )}
+              >
+                <MoreHorizontal className="relative z-10 size-4 shrink-0" aria-hidden="true" />
+                <span
+                  className={cn(
+                    'min-w-0 flex-1 truncate text-start transition-opacity duration-150',
+                    sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                  )}
+                >
+                  {t.nav.more}
+                </span>
+              </button>
+              {!moreMenuOpen && !sidebarExpanded && (
+                <span
+                  aria-hidden="true"
+                  className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg"
+                >
+                  {t.nav.more}
+                </span>
+              )}
+              {moreMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label={t.nav.more}
+                  className="panel-enter absolute start-full top-0 z-50 ms-2 w-48 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
+                >
+                  {moreItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        prefetch={false}
+                        role="menuitem"
+                        onClick={() => setMoreMenuOpen(false)}
+                        className={cn(
+                          'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors',
+                          active
+                            ? 'bg-surface font-semibold text-verified'
+                            : 'text-foreground hover:bg-surface-hover',
+                        )}
+                      >
+                        <Icon className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                        <span className="truncate">{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </nav>
         </div>
 
@@ -496,21 +638,72 @@ export function AppShellFrame({
         </Link>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <Link
-            href="/status"
-            prefetch={false}
-            aria-current={isStatusActive ? 'page' : undefined}
-            aria-label={t.nav.status}
-            className={cn(
-              'inline-flex h-9 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium whitespace-nowrap instrument-press',
-              isStatusActive
-                ? 'border-transparent bg-primary text-primary-foreground'
-                : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+          <div ref={mobileMoreRef} className="relative">
+            <button
+              ref={mobileMoreTriggerRef}
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={mobileMoreOpen}
+              aria-label={t.nav.more}
+              data-mobile-nav-more="true"
+              onClick={() => setMobileMoreOpen((prev) => !prev)}
+              className={cn(
+                'inline-flex h-9 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium whitespace-nowrap cursor-pointer instrument-press',
+                isMoreActive || mobileMoreOpen
+                  ? 'border-transparent bg-primary text-primary-foreground'
+                  : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{t.nav.more}</span>
+            </button>
+            {mobileMoreOpen && (
+              <div
+                role="menu"
+                aria-label={t.nav.more}
+                className="panel-enter absolute end-0 top-full z-50 mt-1.5 w-48 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
+              >
+                {moreItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      prefetch={false}
+                      role="menuitem"
+                      onClick={() => setMobileMoreOpen(false)}
+                      className={cn(
+                        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors',
+                        active
+                          ? 'bg-surface font-semibold text-verified'
+                          : 'text-foreground hover:bg-surface-hover',
+                      )}
+                    >
+                      <Icon className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                      <span className="truncate">{item.label}</span>
+                    </Link>
+                  );
+                })}
+                <div className="my-1 border-t border-border/70" />
+                <Link
+                  href="/status"
+                  prefetch={false}
+                  role="menuitem"
+                  onClick={() => setMobileMoreOpen(false)}
+                  className={cn(
+                    'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors',
+                    isStatusActive
+                      ? 'bg-surface font-semibold text-verified'
+                      : 'text-foreground hover:bg-surface-hover',
+                  )}
+                >
+                  <Activity className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                  <span className="truncate">{t.nav.status}</span>
+                </Link>
+              </div>
             )}
-          >
-            <Activity className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>{t.nav.status}</span>
-          </Link>
+          </div>
 
           <button
             type="button"
@@ -573,18 +766,51 @@ export function AppShellFrame({
             <footer
               aria-label="Legal and security links"
               className={cn(
-                'mx-auto flex w-full flex-wrap items-center justify-between gap-2 border-t border-border/60 px-5 py-4 text-[11px] text-muted-foreground sm:px-8 lg:px-10',
+                'mx-auto flex w-full flex-wrap items-center justify-between gap-2 border-t border-border/60 px-5 py-4 text-[11px] text-muted-foreground sm:px-8',
                 pathname === '/privacy' ||
                 pathname === '/terms' ||
                 pathname === '/security' ||
                 pathname === '/about' ||
-                pathname === '/contact'
+                pathname === '/contact' ||
+                pathname.startsWith('/guides/')
                   ? 'max-w-4xl'
-                  : 'max-w-[1360px]',
+                  : pathname === '/guides' ||
+                      pathname === '/compare' ||
+                      pathname.startsWith('/compare/') ||
+                      pathname === '/providers' ||
+                      pathname.startsWith('/providers/') ||
+                      pathname === '/free-ai-api' ||
+                      pathname.startsWith('/free/') ||
+                      pathname.startsWith('/free-') ||
+                      pathname === '/developers'
+                    ? 'max-w-5xl'
+                    : 'max-w-[1360px] lg:px-10',
               )}
             >
               <span className="font-mono text-[10.5px]">Wireseal</span>
-              <nav aria-label="Legal" className="flex flex-wrap items-center gap-3">
+              <nav aria-label="Legal" className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <Link href="/guides" prefetch={false} className="hover:text-foreground">
+                  {t.nav.guides}
+                </Link>
+                <span aria-hidden="true" className="opacity-35">
+                  ·
+                </span>
+                <Link href="/providers" prefetch={false} className="hover:text-foreground">
+                  {t.nav.providers}
+                </Link>
+                <span aria-hidden="true" className="opacity-35">
+                  ·
+                </span>
+                <Link href="/compare" prefetch={false} className="hover:text-foreground">
+                  {t.nav.compare}
+                </Link>
+                <span aria-hidden="true" className="opacity-35">
+                  ·
+                </span>
+                <Link href="/pricing" prefetch={false} className="hover:text-foreground">
+                  {t.nav.pricing}
+                </Link>
+                <span aria-hidden="true" className="h-3 w-px bg-border" />
                 <Link href="/developers" prefetch={false} className="hover:text-foreground">
                   {t.nav.docs}
                 </Link>

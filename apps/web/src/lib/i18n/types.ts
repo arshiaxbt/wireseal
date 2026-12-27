@@ -67,6 +67,13 @@ export interface Messages {
     readonly keys: string;
     readonly verify: string;
     readonly connect: string;
+    readonly more: string;
+    readonly guides: string;
+    readonly providers: string;
+    readonly freeApis: string;
+    readonly compare: string;
+    readonly pricing: string;
+    readonly sandbox: string;
     readonly observatory: string;
     readonly docs: string;
     readonly status: string;

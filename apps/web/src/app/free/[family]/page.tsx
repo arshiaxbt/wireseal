@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import * as React from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -7,11 +8,8 @@ import {
   ArrowUpRight,
   ChevronRight,
   ExternalLink,
-  GitBranch,
   KeyRound,
   ShieldCheck,
-  Terminal,
-  Zap,
 } from 'lucide-react';
 import {
   getModelById,
@@ -38,11 +36,11 @@ import {
   SEO_UPDATED_LABEL,
   serializeJsonLd,
 } from '@/lib/seo-guides-data';
-import { formatContextLength, formatModalitiesLabel } from '@/lib/utils';
+import { formatContextLength } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
 import { getWiresealDirectoryData } from '@/lib/wireseal-data';
 import { BrandIcon, getModelBrandKey } from '@/components/brand-icon';
-import { CopyButton } from '@/components/copy-button';
+import { CodeSnippetTabs } from '@/components/code-snippet-tabs';
 import {
   getFamilyMediaModels,
   getFamilyModels,
@@ -170,6 +168,14 @@ export default async function ModelFamilyHubPage({ params }: ModelFamilyPageProp
   const sampleModelId = flagshipModel?.id ?? 'wireseal/never-stop';
   const sampleModifier = hasAnyZdr ? ':zdr:never-stop:redact' : ':never-stop:redact';
 
+  const curlSnippet = `curl ${SEO_API_URL}/v1/chat/completions \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "${sampleModelId}${sampleModifier}",
+    "messages": [{"role": "user", "content": "Summarize this architecture diff."}]
+  }'`;
+
   const tsSdkSnippet = `import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({
@@ -181,7 +187,7 @@ const { data, meta } = await client.chat.completions.create({
   model: "${sampleModelId}",
   messages: [{ role: "user", content: "Summarize this architecture diff." }],
 });
-console.log(data.choices[0]?.message.content, meta.receiptId, meta.servedProvider);`;
+console.log(data.choices[0]?.message.content, meta.receiptId);`;
 
   const aiSdkSnippet = `import { generateText } from "ai";
 import { createWiresealProvider } from "@wireseal/ai-sdk-provider";
@@ -191,15 +197,15 @@ const wireseal = createWiresealProvider({
   defaultModifiers: { ${hasAnyZdr ? 'zdr: true, ' : ''}neverStop: true, redact: true },
 });
 
-const { text, providerMetadata } = await generateText({
+const { text } = await generateText({
   model: wireseal("${sampleModelId}"),
   prompt: "Summarize this architecture diff.",
-});
-console.log(text, providerMetadata?.wireseal);`;
+});`;
 
-  const pythonSnippet = `from wireseal import Wireseal
+  const pythonSnippet = `import os
+from wireseal import Wireseal
 
-client = Wireseal(api_key="wsl_live_YOUR_KEY")
+client = Wireseal(api_key=os.environ["WIRESEAL_API_KEY"])
 res = client.chat_completions(
     model="${sampleModelId}",
     messages=[{"role": "user", "content": "Summarize this architecture diff."}],
@@ -208,17 +214,9 @@ res = client.chat_completions(
 )
 print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
 
-  const curlSnippet = `curl ${SEO_API_URL}/v1/chat/completions \\
-  -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "model": "${sampleModelId}${sampleModifier}",
-    "messages": [{"role": "user", "content": "Summarize this architecture diff."}]
-  }'`;
-
   const siblingHubs = MODEL_FAMILY_HUBS.filter((item) => item.family !== hub.family);
-
   const pageUrl = `${SEO_APP_URL}/free/${hub.family}`;
+
   const jsonLd = serializeJsonLd({
     '@context': 'https://schema.org',
     '@graph': [
@@ -274,18 +272,18 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
   });
 
   return (
-    <div className="mx-auto w-full max-w-[1360px] space-y-9 px-5 py-6 pb-16 sm:px-8 lg:px-10">
+    <div className="mx-auto w-full max-w-5xl space-y-9 px-5 py-6 pb-16 sm:px-8">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
-      {/* Breadcrumb & Updated Stamp */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5 text-xs">
+      {/* Breadcrumb */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3 text-xs">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
-          <Link prefetch={false} href="/" className="transition-colors hover:text-foreground">
+          <Link prefetch={false} href="/" className="hover:text-foreground">
             Home
           </Link>
           <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
-          <Link prefetch={false} href="/free-ai-api" className="transition-colors hover:text-foreground">
-            Free AI APIs
+          <Link prefetch={false} href="/free-ai-api" className="hover:text-foreground">
+            Free APIs
           </Link>
           <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
           <span className="font-medium text-foreground" aria-current="page">
@@ -298,34 +296,29 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
         </span>
       </div>
 
-      {/* Header + 4-Cell Spec Strip */}
-      <header className="space-y-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+      {/* Calm Header + 4-Cell Spec Strip */}
+      <header className="space-y-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 space-y-1.5">
             <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
               {hub.headline}
             </h1>
-            <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
+            <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
               {hub.metaDescription}
             </p>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Link prefetch={false}
+            <Link
+              prefetch={false}
               href="/keys"
               className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
             >
               <KeyRound className="size-3.5" aria-hidden="true" />
               <span>Get Free Key</span>
             </Link>
-            <Link prefetch={false}
-              href="/observatory"
-              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
-            >
-              <span>Observatory</span>
-              <ArrowUpRight className="size-3.5" aria-hidden="true" />
-            </Link>
-            <Link prefetch={false}
+            <Link
+              prefetch={false}
               href="/models"
               className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >
@@ -336,73 +329,80 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
         </div>
 
         <dl className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
-          <div className="bg-background px-3.5 py-3.5">
+          <div className="bg-background px-3.5 py-3">
             <dt className="text-[11px] text-muted-foreground">{hub.familyLabel} Models</dt>
-            <dd className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-              {familyModels.length} LLMs{familyMedia.length > 0 ? ` + ${familyMedia.length} Media` : ''}
+            <dd className="mt-1 font-mono text-base font-semibold text-foreground tabular-nums">
+              {familyModels.length} LLMs{familyMedia.length > 0 ? ` + ${familyMedia.length}` : ''}
             </dd>
           </div>
-          <div className="bg-background px-3.5 py-3.5">
-            <dt className="text-[11px] text-muted-foreground">Max Context Window</dt>
-            <dd className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
+          <div className="bg-background px-3.5 py-3">
+            <dt className="text-[11px] text-muted-foreground">Max Context</dt>
+            <dd className="mt-1 font-mono text-base font-semibold text-foreground tabular-nums">
               {maxContext > 0 ? formatContextLength(maxContext) : '—'}
             </dd>
           </div>
-          <div className="bg-background px-3.5 py-3.5">
+          <div className="bg-background px-3.5 py-3">
             <dt className="text-[11px] text-muted-foreground">Zero-Card Pools</dt>
-            <dd className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
+            <dd className="mt-1 font-mono text-base font-semibold text-verified tabular-nums">
               {providers.length} {providers.length === 1 ? 'Provider' : 'Providers'}
             </dd>
           </div>
-          <div className="bg-background px-3.5 py-3.5">
-            <dt className="text-[11px] text-muted-foreground">ZDR Availability</dt>
-            <dd className="mt-1 font-mono text-lg font-semibold text-verified tabular-nums">
-              {hasAnyZdr ? `${zdrCount} of ${familyModels.length} ZDR` : 'Non-ZDR (use :redact)'}
+          <div className="bg-background px-3.5 py-3">
+            <dt className="text-[11px] text-muted-foreground">ZDR Support</dt>
+            <dd className="mt-1 font-mono text-base font-semibold text-verified tabular-nums">
+              {hasAnyZdr ? `${zdrCount}/${familyModels.length} ZDR` : 'Use :redact'}
             </dd>
           </div>
         </dl>
       </header>
 
-      {/* Live Family Models Table (or Honest Offline Notice when 0 live routes exist) */}
-      <section aria-labelledby="family-models-heading" className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <h2
-            id="family-models-heading"
-            className="flex items-center gap-2 text-base font-semibold text-foreground"
-          >
-            <Zap
-              className={hasAnyLiveModels ? 'size-4 text-verified' : 'size-4 text-failed'}
-              aria-hidden="true"
-            />
-            <span>
-              {familyModels.length > 0
-                ? `Live ${hub.familyLabel} Models (${familyModels.length})`
-                : `${hub.familyLabel} Models — Currently Offline (0/${staticFamilyModels.length} live)`}
-            </span>
+      {/* Single Tabbed Quickstart (replaces 4 stacked code blocks) */}
+      <section aria-labelledby="family-snippets-heading" className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="family-snippets-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Quickstart
           </h2>
-          <Link prefetch={false}
-            href="/models"
-            className="inline-flex items-center gap-1 text-xs font-medium text-verified hover:underline"
-          >
-            <span>Compare in catalog</span>
-            <ArrowUpRight className="size-3.5" aria-hidden="true" />
+          <Link prefetch={false} href="/connect" className="text-xs text-muted-foreground hover:text-foreground">
+            All IDE configs →
+          </Link>
+        </div>
+
+        <CodeSnippetTabs
+          ariaLabel={`${hub.familyLabel} quickstart examples`}
+          tabs={[
+            { id: 'curl', label: 'cURL', code: curlSnippet, caption: 'POST /v1/chat/completions' },
+            { id: 'ts', label: 'TypeScript', code: tsSdkSnippet, caption: '@wireseal/sdk' },
+            { id: 'ai-sdk', label: 'Vercel AI SDK', code: aiSdkSnippet, caption: '@wireseal/ai-sdk-provider' },
+            { id: 'python', label: 'Python', code: pythonSnippet, caption: 'pip install wireseal' },
+          ]}
+        />
+      </section>
+
+      {/* Live Family Models Table */}
+      <section aria-labelledby="family-models-heading" className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="family-models-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {familyModels.length > 0
+              ? `Live ${hub.familyLabel} Models (${familyModels.length})`
+              : `${hub.familyLabel} Models — Currently Offline (0/${staticFamilyModels.length} live)`}
+          </h2>
+          <Link prefetch={false} href="/models" className="text-xs text-verified hover:underline">
+            Open catalog →
           </Link>
         </div>
 
         {familyModels.length === 0 ? (
           <div
             role="status"
-            className="space-y-3 rounded-xl border border-failed-border bg-failed-bg/40 p-4 text-xs"
+            className="space-y-2.5 rounded-xl border border-failed-border bg-failed-bg/40 p-4 text-xs"
           >
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-failed" aria-hidden="true" />
               <div className="space-y-1.5">
                 <p className="font-semibold text-foreground">
-                  All {staticFamilyModels.length} {hub.familyLabel} free routes are currently offline
-                  or pruned.
+                  All {staticFamilyModels.length} {hub.familyLabel} free routes are currently offline.
                 </p>
                 <p className="leading-relaxed text-secondary-foreground">
-                  Wireseal hides offline routes automatically instead of serving stale availability.
                   Affected models:{' '}
                   <span dir="ltr" className="font-mono text-[11px] text-foreground">
                     {offlineFamilyModels.map((m) => m.id).join(', ')}
@@ -411,10 +411,10 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
                 </p>
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <Link prefetch={false} href="/status" className="font-medium text-foreground underline underline-offset-2">
-                    Check Live Status
+                    Live Status
                   </Link>
                   <Link prefetch={false} href="/free/deepseek-api" className="font-medium text-verified hover:underline">
-                    Switch to Free DeepSeek API →
+                    Free DeepSeek API →
                   </Link>
                   <Link prefetch={false} href="/free/qwen-api" className="font-medium text-verified hover:underline">
                     Free Qwen API →
@@ -433,105 +433,94 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
             role="region"
             aria-label={`Live ${hub.familyLabel} models table`}
           >
-            <table className="w-full min-w-[780px] border-collapse text-start text-xs">
-            <thead>
-              <tr className="border-b border-border text-[11px] text-muted-foreground">
-                <th className="py-2.5 pe-3 text-start font-medium">Model</th>
-                <th className="px-3 py-2.5 text-start font-medium">Context</th>
-                <th className="px-3 py-2.5 text-start font-medium">Speed</th>
-                <th className="px-3 py-2.5 text-start font-medium">Live Routes</th>
-                <th className="px-3 py-2.5 text-start font-medium">ZDR</th>
-                <th className="py-2.5 ps-3 text-start font-medium">Modalities</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/80">
-              {familyModels.map((model) => {
-                const uniqueProviders = Array.from(new Set(model.routes.map((r) => r.provider)));
-                const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
-                const brandKey = getModelBrandKey(model.id);
+            <table className="w-full min-w-[680px] border-collapse text-start text-xs">
+              <thead>
+                <tr className="border-b border-border text-[11px] text-muted-foreground">
+                  <th className="py-2.5 pe-3 text-start font-medium">Model</th>
+                  <th className="px-3 py-2.5 text-end font-medium">Context</th>
+                  <th className="px-3 py-2.5 text-end font-medium">Speed</th>
+                  <th className="px-3 py-2.5 text-start font-medium">Routes</th>
+                  <th className="py-2.5 ps-3 text-end font-medium">Privacy</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/80">
+                {familyModels.map((model) => {
+                  const uniqueProviders = Array.from(new Set(model.routes.map((r) => r.provider)));
+                  const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
+                  const brandKey = getModelBrandKey(model.id);
 
-                return (
-                  <tr key={model.id} className="transition-colors hover:bg-surface">
-                    <td className="py-3 pe-3">
-                      <Link
-                        href={getModelPageHref(model.id)}
-                        prefetch={false}
-                        className="group inline-flex items-start gap-2"
-                      >
-                        <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded border border-border bg-surface text-muted-foreground group-hover:text-foreground">
-                          <BrandIcon brandKey={brandKey} size={12} />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block font-semibold text-foreground group-hover:text-verified">
-                            {model.name}
+                  return (
+                    <tr key={model.id} className="transition-colors hover:bg-surface">
+                      <td className="py-2.5 pe-3">
+                        <Link
+                          href={getModelPageHref(model.id)}
+                          prefetch={false}
+                          className="group inline-flex items-start gap-2"
+                        >
+                          <BrandIcon
+                            brandKey={brandKey}
+                            size={14}
+                            className="mt-0.5 shrink-0 text-muted-foreground group-hover:text-foreground"
+                          />
+                          <span className="min-w-0">
+                            <span className="block font-medium text-foreground group-hover:text-verified">
+                              {model.name}
+                            </span>
+                            <code dir="ltr" className="block font-mono text-[10px] text-muted-foreground">
+                              {model.id}
+                            </code>
                           </span>
-                          <code
-                            dir="ltr"
-                            className="block font-mono text-[10px] text-muted-foreground"
-                          >
-                            {model.id}
-                          </code>
-                        </span>
-                      </Link>
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-foreground tabular-nums">
-                      {formatContextLength(model.contextLength)}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground tabular-nums">
-                      ~{model.typicalTokPerSec} tok/s
-                    </td>
-                    <td className="px-3 py-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {uniqueProviders.slice(0, 4).map((provId) => (
-                          <Link
-                            key={provId}
-                            href={`/providers/${provId}`}
-                            prefetch={false}
-                            className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground hover:border-border-strong hover:text-foreground"
-                          >
-                            {formatProviderShort(provId)}
-                          </Link>
+                        </Link>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-end font-mono text-[11px] text-foreground tabular-nums">
+                        {formatContextLength(model.contextLength)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-end font-mono text-[11px] text-secondary-foreground tabular-nums">
+                        ~{model.typicalTokPerSec} tok/s
+                      </td>
+                      <td className="px-3 py-2.5 text-[11px] text-secondary-foreground">
+                        {uniqueProviders.slice(0, 3).map((provId, idx) => (
+                          <React.Fragment key={provId}>
+                            {idx > 0 && <span className="text-muted-foreground">, </span>}
+                            <Link
+                              href={`/providers/${provId}`}
+                              prefetch={false}
+                              className="hover:text-foreground hover:underline"
+                            >
+                              {formatProviderShort(provId)}
+                            </Link>
+                          </React.Fragment>
                         ))}
-                        {uniqueProviders.length > 4 && (
-                          <span className="font-mono text-[10px] text-muted-foreground">
-                            +{uniqueProviders.length - 4} more
-                          </span>
+                        {uniqueProviders.length > 3 && (
+                          <span className="text-muted-foreground"> +{uniqueProviders.length - 3}</span>
                         )}
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-3">
-                      {hasZdr ? (
-                        <span className="inline-flex items-center gap-1 rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-verified">
-                          <ShieldCheck className="size-3" aria-hidden="true" />
-                          <span>ZDR (:zdr)</span>
-                        </span>
-                      ) : model.privacyPolicy === 'upstream-logs-no-train' ? (
-                        <span className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground">
-                          Logs · No Train
-                        </span>
-                      ) : (
-                        <span className="rounded border border-degraded-border bg-degraded-bg px-1.5 py-0.5 font-mono text-[10px] text-degraded">
-                          Non-ZDR
-                        </span>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap py-3 ps-3 text-[11px] text-muted-foreground">
-                      {formatModalitiesLabel(model)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      </td>
+                      <td className="whitespace-nowrap py-2.5 ps-3 text-end font-mono text-[10.5px]">
+                        {hasZdr ? (
+                          <span className="inline-flex items-center gap-1 text-verified">
+                            <ShieldCheck className="size-3" aria-hidden="true" />
+                            <span>ZDR</span>
+                          </span>
+                        ) : model.privacyPolicy === 'upstream-logs-no-train' ? (
+                          <span className="text-secondary-foreground">No Train</span>
+                        ) : (
+                          <span className="text-muted-foreground">Non-ZDR</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </section>
 
-      {/* Optional Related Multimodal Models in the Same Family */}
+      {/* Optional Related Multimodal Models */}
       {familyMedia.length > 0 && (
-        <section aria-labelledby="family-media-heading" className="space-y-3">
-          <h2 id="family-media-heading" className="text-sm font-semibold text-foreground">
-            Related {hub.familyLabel} Multimodal &amp; Decision Models ({familyMedia.length})
+        <section aria-labelledby="family-media-heading" className="space-y-2.5">
+          <h2 id="family-media-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Related Multimodal &amp; Decision Models ({familyMedia.length})
           </h2>
           <div className="grid grid-cols-1 gap-px border-y border-border bg-border sm:grid-cols-2 lg:grid-cols-3">
             {familyMedia.map((media) => (
@@ -539,231 +528,122 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
                 key={media.id}
                 href={getModelPageHref(media.id)}
                 prefetch={false}
-                className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
+                className="group flex items-center justify-between gap-2 bg-background px-3.5 py-3 text-xs transition-colors hover:bg-surface"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-foreground group-hover:text-verified">
-                    {media.name}
-                  </span>
-                  <span className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                    {media.modality}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] text-muted-foreground">
-                  <span dir="ltr">{media.endpoint}</span>
-                  <span>{media.specLabel}</span>
-                </div>
+                <span className="truncate font-medium text-foreground group-hover:text-verified">
+                  {media.name}
+                </span>
+                <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                  {media.modality}
+                </span>
               </Link>
             ))}
           </div>
         </section>
       )}
 
-      {/* Never-Stop Failover Chain */}
-      {neverStopModels.length > 1 && flagshipModel && (
-        <section aria-labelledby="failover-chain-heading" className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <h2
-                id="failover-chain-heading"
-                className="flex items-center gap-2 text-base font-semibold text-foreground"
-              >
-                <GitBranch className="size-4 text-verified" aria-hidden="true" />
-                <span>Never-Stop Cross-Provider Failover Chain</span>
-              </h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Appending{' '}
-                <code dir="ltr" className="font-mono text-verified">
-                  :never-stop
-                </code>{' '}
-                to{' '}
-                <code dir="ltr" className="font-mono text-foreground">
-                  {flagshipModel.id}
-                </code>{' '}
-                cascades cleanly across distinct zero-card peer providers on HTTP 402/429 without
-                silent model substitution.
-              </p>
-            </div>
-            <Link prefetch={false}
-              href="/observatory"
-              className="inline-flex items-center gap-1 text-xs font-medium text-verified hover:underline"
-            >
-              <span>Check live 429 rates</span>
-              <ArrowUpRight className="size-3.5" aria-hidden="true" />
-            </Link>
-          </div>
-
-          <ol className="grid grid-cols-1 gap-px border-y border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
-            {neverStopModels.map((peer, idx) => (
-              <li key={peer.id} className="bg-background p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10.5px] font-semibold text-verified">
-                    {idx === 0 ? 'Primary' : `Failover #${idx}`}
-                  </span>
-                  <span className="font-mono text-[10.5px] text-muted-foreground">
-                    ~{peer.typicalTokPerSec} tok/s
-                  </span>
-                </div>
-                <Link
-                  href={getModelPageHref(peer.id)}
-                  prefetch={false}
-                  className="mt-1.5 block text-xs font-semibold text-foreground hover:text-verified"
-                >
-                  {peer.name}
-                </Link>
-                <code dir="ltr" className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground">
-                  {peer.id}
-                </code>
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
-
-      {/* Zero-Card Provider Free Limits */}
-      {providers.length > 0 && (
-        <section aria-labelledby="family-providers-heading" className="space-y-4">
-          <h2 id="family-providers-heading" className="text-base font-semibold text-foreground">
-            Zero-Card Providers Serving {hub.familyLabel}
-          </h2>
-
-          <div
-            className="overflow-x-auto border-y border-border"
-            tabIndex={0}
-            role="region"
-            aria-label={`Zero-card providers serving ${hub.familyLabel}`}
-          >
-            <table className="w-full min-w-[760px] border-collapse text-start text-xs">
-            <thead>
-              <tr className="border-b border-border text-[11px] text-muted-foreground">
-                <th className="py-2.5 pe-3 text-start font-medium">Provider</th>
-                <th className="px-3 py-2.5 text-start font-medium">Access</th>
-                <th className="px-3 py-2.5 text-start font-medium">Recurring Free Limits</th>
-                <th className="px-3 py-2.5 text-start font-medium">Reset</th>
-                <th className="py-2.5 ps-3 text-start font-medium">Privacy</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/80">
-              {providers.map(({ provider }) => (
-                <tr key={provider.id} className="transition-colors hover:bg-surface">
-                  <td className="whitespace-nowrap py-3 pe-3">
-                    <div className="flex items-center gap-2">
-                      <Link
-                        href={`/providers/${provider.id}`}
-                        prefetch={false}
-                        className="font-semibold text-foreground hover:text-verified"
-                      >
-                        {provider.name}
-                      </Link>
-                      <a
-                        href={provider.signupUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`Get free key from ${provider.name}`}
-                        className="text-muted-foreground hover:text-foreground"
-                      >
-                        <ExternalLink className="size-3" aria-hidden="true" />
-                      </a>
-                    </div>
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-3">
-                    <span className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground">
-                      {getProviderAccessLabel(provider)}
-                    </span>
-                  </td>
-                  <td className="max-w-[380px] px-3 py-3 text-[11px] leading-snug text-secondary-foreground">
-                    {provider.freeLimits}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-muted-foreground">
-                    {provider.resetSchedule}
-                  </td>
-                  <td className="whitespace-nowrap py-3 ps-3">
-                    {provider.privacyPolicy === 'zdr' ? (
-                      <span className="rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 font-mono text-[10px] font-medium text-verified">
-                        ZDR
-                      </span>
-                    ) : provider.privacyPolicy === 'upstream-logs-no-train' ? (
-                      <span className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground">
-                        Logs · No Train
-                      </span>
-                    ) : (
-                      <span className="rounded border border-degraded-border bg-degraded-bg px-1.5 py-0.5 font-mono text-[10px] text-degraded">
-                        Non-ZDR
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      )}
-
-      {/* SDK & cURL Quickstart */}
-      <section aria-labelledby="family-snippets-heading" className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <h2
-            id="family-snippets-heading"
-            className="flex items-center gap-2 text-base font-semibold text-foreground"
-          >
-            <Terminal className="size-4 text-verified" aria-hidden="true" />
-            <span>SDK &amp; cURL Quickstart</span>
-          </h2>
-          <Link prefetch={false}
-            href="/connect"
-            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-          >
-            <span>All IDE &amp; SDK configs</span>
-            <ArrowUpRight className="size-3.5" aria-hidden="true" />
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {[
-            { title: '@wireseal/sdk (TypeScript)', code: tsSdkSnippet },
-            { title: '@wireseal/ai-sdk-provider (Vercel AI SDK)', code: aiSdkSnippet },
-            { title: 'wireseal (Python SDK)', code: pythonSnippet },
-            { title: 'cURL (POST /v1/chat/completions)', code: curlSnippet },
-          ].map((block) => (
-            <div
-              key={block.title}
-              className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-inset"
-            >
-              <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-2">
-                <span className="truncate font-mono text-[11px] font-medium text-foreground">
-                  {block.title}
-                </span>
-                <CopyButton value={block.code} label="Copy" copiedLabel="Copied" />
-              </div>
-              <pre
-                tabIndex={0}
-                aria-label={`${block.title} code snippet`}
-                className="flex-1 overflow-x-auto p-3.5 text-[11px] leading-relaxed text-secondary-foreground"
-              >
-                <code dir="ltr">{block.code}</code>
-              </pre>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Collapsible FAQ */}
-      <section aria-labelledby="family-faq-heading" className="space-y-3">
-        <h2 id="family-faq-heading" className="text-sm font-semibold text-foreground">
-          FAQ
+      {/* Never-Stop Chain + Provider Quotas + FAQ (collapsed neatly to avoid scroll fatigue) */}
+      <section aria-labelledby="details-heading" className="space-y-2.5">
+        <h2 id="details-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Failover, Provider Limits &amp; FAQ
         </h2>
+
         <div className="divide-y divide-border border-y border-border">
+          {neverStopModels.length > 1 && flagshipModel && (
+            <details className="group py-3">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
+                <span>
+                  Never-Stop failover chain for <code dir="ltr" className="font-mono text-verified">{flagshipModel.id}:never-stop</code> ({neverStopModels.length} steps)
+                </span>
+                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
+              </summary>
+              <ol className="mt-3 grid grid-cols-1 gap-px border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
+                {neverStopModels.map((peer, idx) => (
+                  <li key={peer.id} className="bg-background p-3">
+                    <span className="font-mono text-[10px] text-verified">
+                      {idx === 0 ? 'Primary' : `Failover #${idx}`}
+                    </span>
+                    <Link
+                      href={getModelPageHref(peer.id)}
+                      prefetch={false}
+                      className="mt-1 block text-xs font-medium text-foreground hover:text-verified"
+                    >
+                      {peer.name}
+                    </Link>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
+
+          {providers.length > 0 && (
+            <details className="group py-3">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
+                <span>Zero-card provider limits &amp; reset schedules ({providers.length})</span>
+                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
+              </summary>
+              <div
+                className="mt-3 overflow-x-auto border-t border-border"
+                tabIndex={0}
+                role="region"
+                aria-label={`Zero-card providers serving ${hub.familyLabel}`}
+              >
+                <table className="w-full min-w-[640px] border-collapse text-start text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-[11px] text-muted-foreground">
+                      <th className="py-2 pe-3 text-start font-medium">Provider</th>
+                      <th className="px-3 py-2 text-start font-medium">Access</th>
+                      <th className="px-3 py-2 text-start font-medium">Limits</th>
+                      <th className="py-2 ps-3 text-end font-medium">Reset</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/80">
+                    {providers.map(({ provider }) => (
+                      <tr key={provider.id} className="hover:bg-surface">
+                        <td className="whitespace-nowrap py-2.5 pe-3">
+                          <div className="flex items-center gap-1.5">
+                            <Link
+                              href={`/providers/${provider.id}`}
+                              prefetch={false}
+                              className="font-medium text-foreground hover:text-verified"
+                            >
+                              {provider.name}
+                            </Link>
+                            <a
+                              href={provider.signupUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`Get free key from ${provider.name}`}
+                              className="text-muted-foreground hover:text-foreground"
+                            >
+                              <ExternalLink className="size-3" aria-hidden="true" />
+                            </a>
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[10.5px] text-secondary-foreground">
+                          {getProviderAccessLabel(provider)}
+                        </td>
+                        <td className="max-w-[320px] px-3 py-2.5 text-[11px] text-secondary-foreground">
+                          {provider.freeLimits}
+                        </td>
+                        <td className="whitespace-nowrap py-2.5 ps-3 text-end font-mono text-[10.5px] text-muted-foreground">
+                          {provider.resetSchedule}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
+
           {hub.faqs.map((faq) => (
-            <details key={faq.question} className="group py-3.5">
+            <details key={faq.question} className="group py-3">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
                 <span>{faq.question}</span>
-                <ChevronRight
-                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
-                  aria-hidden="true"
-                />
+                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
               </summary>
-              <p className="mt-2 max-w-[74ch] text-xs leading-relaxed text-secondary-foreground">
+              <p className="mt-2 max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
             </details>
@@ -771,44 +651,27 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
         </div>
       </section>
 
-      {/* Sibling Model-Family Hubs */}
-      <section aria-labelledby="sibling-families-heading" className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <h2 id="sibling-families-heading" className="text-sm font-semibold text-foreground">
-            More Free Model-Family Hubs
+      {/* Sibling Families Strip */}
+      <section aria-labelledby="sibling-families-heading" className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="sibling-families-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Other Free Model APIs
           </h2>
-          <div className="flex flex-wrap items-center gap-4 text-xs">
-            <Link prefetch={false} href="/keys" className="font-medium text-verified hover:underline">
-              Mint Free Key (/keys)
-            </Link>
-            <Link prefetch={false} href="/compare" className="text-muted-foreground hover:text-foreground">
-              Compare Gateways
-            </Link>
-            <Link prefetch={false} href="/guides" className="text-muted-foreground hover:text-foreground">
-              Setup Guides
-            </Link>
-          </div>
+          <Link prefetch={false} href="/guides" className="text-xs text-muted-foreground hover:text-foreground">
+            Setup Guides →
+          </Link>
         </div>
 
-        <div className="grid grid-cols-1 gap-px border-y border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
           {siblingHubs.map((sib) => (
-            <Link prefetch={false}
+            <Link
+              prefetch={false}
               key={sib.family}
               href={`/free/${sib.family}`}
-              className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
+              className="group flex items-center justify-between gap-2 bg-background px-3.5 py-3 text-xs font-medium text-foreground transition-colors hover:bg-surface hover:text-verified"
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-foreground group-hover:text-verified">
-                  {sib.shortTitle}
-                </span>
-                <ArrowUpRight
-                  className="size-3.5 text-muted-foreground group-hover:text-foreground"
-                  aria-hidden="true"
-                />
-              </div>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
-                {sib.familyLabel} zero-card routes &amp; failover
-              </p>
+              <span className="truncate">{sib.shortTitle}</span>
+              <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground group-hover:text-verified" aria-hidden="true" />
             </Link>
           ))}
         </div>

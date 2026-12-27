@@ -7,12 +7,10 @@ import {
   ArrowUpRight,
   ChevronRight,
   KeyRound,
-  Terminal,
 } from 'lucide-react';
 import {
   buildArticleGraphJsonLd,
   buildSeoMetadata,
-  getLiveCatalogStats,
   SEO_UPDATED_LABEL,
 } from '@/lib/seo-guides-data';
 import {
@@ -20,7 +18,7 @@ import {
   COMPARE_SOURCE_URLS,
   getAllComparePageBySlug,
 } from '../compare-catalog';
-import { CopyButton } from '@/components/copy-button';
+import { CodeSnippetTabs } from '@/components/code-snippet-tabs';
 
 interface CompareDetailPageProps {
   readonly params: Promise<{ readonly slug: string }>;
@@ -58,8 +56,7 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
     notFound();
   }
 
-  const stats = getLiveCatalogStats();
-  const siblingComparisons = ALL_COMPARE_PAGES.filter((c) => c.slug !== page.slug);
+  const siblingComparisons = ALL_COMPARE_PAGES.filter((c) => c.slug !== page.slug).slice(0, 4);
 
   const jsonLd = buildArticleGraphJsonLd({
     canonicalPath: `/compare/${page.slug}`,
@@ -74,17 +71,17 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
   });
 
   return (
-    <div className="mx-auto w-full max-w-[1360px] space-y-9 px-5 py-6 pb-16 sm:px-8 lg:px-10">
+    <div className="mx-auto w-full max-w-5xl space-y-9 px-5 py-6 pb-16 sm:px-8">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
-      {/* Breadcrumb & Updated Stamp */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5 text-xs">
+      {/* Breadcrumb */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3 text-xs">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
-          <Link href="/" className="transition-colors hover:text-foreground">
+          <Link href="/" className="hover:text-foreground">
             Home
           </Link>
           <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
-          <Link href="/compare" className="transition-colors hover:text-foreground">
+          <Link href="/compare" className="hover:text-foreground">
             Compare
           </Link>
           <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
@@ -93,55 +90,46 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
           </span>
         </nav>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex items-center gap-3">
           <span className="font-mono text-[11px] text-muted-foreground">
             Updated {SEO_UPDATED_LABEL}
           </span>
           <Link
             href="/compare"
-            className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
+            className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="size-3.5" aria-hidden="true" />
-            <span>All Comparisons</span>
+            <span>All</span>
           </Link>
         </div>
       </div>
 
-      {/* Clean Header + Hairline Verdict Strip (zero Answer-First box or nested cards) */}
-      <header className="space-y-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+      {/* Header + 4-Cell Summary Strip */}
+      <header className="space-y-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-1.5">
             <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
               {page.headline}
             </h1>
-            <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
+            <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
               {page.metaDescription}
             </p>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Link
-              href="/keys"
-              className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
-            >
-              <KeyRound className="size-3.5" aria-hidden="true" />
-              <span>Try Wireseal Free</span>
-            </Link>
-            <Link
-              href="/free-ai-api"
-              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
-            >
-              <span>All {stats.providerCount} Free Pools</span>
-              <ArrowUpRight className="size-3.5" aria-hidden="true" />
-            </Link>
-          </div>
+          <Link
+            href="/keys"
+            className="cta-glint instrument-press inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
+          >
+            <KeyRound className="size-3.5" aria-hidden="true" />
+            <span>Try Wireseal Free</span>
+          </Link>
         </div>
 
-        <dl className="grid grid-cols-1 gap-px border-y border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-px border-y border-border bg-border lg:grid-cols-4">
           {page.tldrStats.map((stat) => (
-            <div key={stat.label} className="bg-background px-3.5 py-3.5">
-              <dt className="text-[11px] font-medium text-muted-foreground">{stat.label}</dt>
-              <dd className="mt-1.5 space-y-1 text-xs">
+            <div key={stat.label} className="bg-background px-3.5 py-3">
+              <dt className="text-[11px] text-muted-foreground">{stat.label}</dt>
+              <dd className="mt-1 space-y-0.5 text-xs">
                 <div className="font-mono font-semibold text-verified">
                   Wireseal: {stat.wiresealValue}
                 </div>
@@ -154,31 +142,23 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
         </dl>
       </header>
 
-      {/* Feature-by-Feature Comparison HTML Table */}
-      <section aria-labelledby="feature-table-heading" className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 id="feature-table-heading" className="text-base font-semibold text-foreground">
-              Feature-by-Feature Comparison: Wireseal vs {page.competitor}
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Audited against live platform capabilities, pricing schedules, and architectural
-              guarantees.
-            </p>
-          </div>
-          <span className="font-mono text-[11px] text-muted-foreground">
-            {page.comparisonRows.length} dimensions compared
-          </span>
-        </div>
+      {/* Feature Comparison Table */}
+      <section aria-labelledby="feature-table-heading" className="space-y-3">
+        <h2 id="feature-table-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Side-by-Side Breakdown
+        </h2>
 
-        <div className="overflow-x-auto border-y border-border">
-          <table className="w-full min-w-[720px] border-collapse text-start text-xs">
+        <div
+          className="overflow-x-auto border-y border-border"
+          tabIndex={0}
+          role="region"
+          aria-label={`Wireseal vs ${page.competitor} feature comparison`}
+        >
+          <table className="w-full min-w-[660px] border-collapse text-start text-xs">
             <thead>
               <tr className="border-b border-border text-[11px] text-muted-foreground">
                 <th className="w-[24%] py-2.5 pe-3 text-start font-medium">Dimension</th>
-                <th className="w-[38%] px-3 py-2.5 text-start font-medium text-verified">
-                  Wireseal (v5.1)
-                </th>
+                <th className="w-[38%] px-3 py-2.5 text-start font-medium text-verified">Wireseal</th>
                 <th className="w-[38%] py-2.5 ps-3 text-start font-medium">{page.competitor}</th>
               </tr>
             </thead>
@@ -187,17 +167,17 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
                 <tr key={row.feature} className="transition-colors hover:bg-surface">
                   <th
                     scope="row"
-                    className="py-3.5 pe-3 align-top text-start font-semibold text-foreground"
+                    className="py-3 pe-3 align-top text-start font-medium text-foreground"
                   >
                     {row.feature}
                   </th>
-                  <td className="px-3 py-3.5 align-top leading-relaxed text-foreground">
+                  <td className="px-3 py-3 align-top leading-relaxed text-foreground">
                     <span>{row.wireseal}</span>
                     {row.note && (
                       <p className="mt-1 text-[11px] text-muted-foreground">{row.note}</p>
                     )}
                   </td>
-                  <td className="py-3.5 ps-3 align-top leading-relaxed text-secondary-foreground">
+                  <td className="py-3 ps-3 align-top leading-relaxed text-secondary-foreground">
                     {row.competitor}
                   </td>
                 </tr>
@@ -205,102 +185,33 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
             </tbody>
           </table>
         </div>
-
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Primary Sources:{' '}
-          {COMPARE_SOURCE_URLS[page.slug] && (
-            <>
-              <a
-                href={COMPARE_SOURCE_URLS[page.slug]!.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline underline-offset-4 hover:text-foreground"
-              >
-                {COMPARE_SOURCE_URLS[page.slug]!.label}
-              </a>
-              {' · '}
-            </>
-          )}
-          <a
-            href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline underline-offset-4 hover:text-foreground"
-          >
-            Wireseal License &amp; 0% Markup Guarantee
-          </a>
-          {' · '}
-          <a
-            href="https://datatracker.ietf.org/doc/html/rfc6962"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline underline-offset-4 hover:text-foreground"
-          >
-            IETF RFC 6962
-          </a>
-          {' · '}
-          <a
-            href="https://c2sp.org/tlog-checkpoint"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline underline-offset-4 hover:text-foreground"
-          >
-            C2SP Checkpoint Spec
-          </a>
-        </p>
       </section>
 
-      {/* Fair Trade-Offs: When to Choose Wireseal vs Competitor */}
-      <section aria-labelledby="tradeoffs-heading" className="space-y-4">
-        <div>
-          <h2 id="tradeoffs-heading" className="text-base font-semibold text-foreground">
-            When to Choose Wireseal vs {page.competitor} (Fair Trade-Offs)
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            No single gateway fits every workload — pick based on whether you prioritize $0.00
-            recurring zero-card pools and cryptographic receipts (see{' '}
-            <Link href="/about" className="text-foreground underline underline-offset-4">
-              About Wireseal
-            </Link>
-            ,{' '}
-            <Link href="/developers" className="text-foreground underline underline-offset-4">
-              Developer Portal
-            </Link>
-            , and{' '}
-            <Link href="/contact" className="text-foreground underline underline-offset-4">
-              Support
-            </Link>
-            ) or commercial paid-model billing.
-          </p>
-        </div>
+      {/* Fair Trade-Offs */}
+      <section aria-labelledby="tradeoffs-heading" className="space-y-3">
+        <h2 id="tradeoffs-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          When to Choose Which
+        </h2>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="space-y-3 rounded-xl border border-verified-border bg-surface p-5">
-            <h3 className="text-sm font-semibold text-verified">Choose Wireseal when...</h3>
-            <ul className="space-y-2.5 text-xs leading-relaxed text-secondary-foreground">
+          <div className="space-y-2.5 rounded-xl border border-verified-border/60 bg-surface p-4">
+            <h3 className="text-xs font-semibold text-verified">Choose Wireseal when...</h3>
+            <ul className="space-y-2 text-xs leading-relaxed text-secondary-foreground">
               {page.whenChooseWireseal.map((point) => (
                 <li key={point} className="flex items-start gap-2">
-                  <span
-                    className="mt-1.5 size-1.5 shrink-0 rounded-full bg-verified"
-                    aria-hidden="true"
-                  />
+                  <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-verified" aria-hidden="true" />
                   <span>{point}</span>
                 </li>
               ))}
             </ul>
           </div>
 
-          <div className="space-y-3 rounded-xl border border-border bg-surface p-5">
-            <h3 className="text-sm font-semibold text-foreground">
-              Choose {page.competitor} when...
-            </h3>
-            <ul className="space-y-2.5 text-xs leading-relaxed text-secondary-foreground">
+          <div className="space-y-2.5 rounded-xl border border-border bg-surface p-4">
+            <h3 className="text-xs font-semibold text-foreground">Choose {page.competitor} when...</h3>
+            <ul className="space-y-2 text-xs leading-relaxed text-secondary-foreground">
               {page.whenChooseCompetitor.map((point) => (
                 <li key={point} className="flex items-start gap-2">
-                  <span
-                    className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground"
-                    aria-hidden="true"
-                  />
+                  <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground" aria-hidden="true" />
                   <span>{point}</span>
                 </li>
               ))}
@@ -309,115 +220,97 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
         </div>
       </section>
 
-      {/* Drop-In Migration Snippet */}
-      <section aria-labelledby="migration-heading" className="space-y-4">
+      {/* Drop-In Migration Snippet (Tabbed) */}
+      <section aria-labelledby="migration-heading" className="space-y-3">
         <div>
-          <h2
-            id="migration-heading"
-            className="flex items-center gap-2 text-base font-semibold text-foreground"
-          >
-            <Terminal className="size-4 text-verified" aria-hidden="true" />
-            <span>{page.migrationTitle}</span>
+          <h2 id="migration-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {page.migrationTitle}
           </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">{page.migrationNote}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{page.migrationNote}</p>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="overflow-hidden rounded-xl border border-border bg-inset">
-            <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-2">
-              <span className="font-mono text-[11px] font-medium text-muted-foreground">
-                {page.migrationBeforeLabel}
-              </span>
-              <CopyButton value={page.migrationBeforeCode} label="Copy" copiedLabel="Copied" />
-            </div>
-            <pre
-              tabIndex={0}
-              aria-label={`${page.migrationBeforeLabel} code snippet`}
-              className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-muted-foreground"
-            >
-              <code dir="ltr">{page.migrationBeforeCode}</code>
-            </pre>
-          </div>
-
-          <div className="overflow-hidden rounded-xl border border-verified-border bg-inset">
-            <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-2">
-              <span className="font-mono text-[11px] font-medium text-verified">
-                {page.migrationAfterLabel}
-              </span>
-              <CopyButton value={page.migrationAfterCode} label="Copy" copiedLabel="Copied" />
-            </div>
-            <pre
-              tabIndex={0}
-              aria-label={`${page.migrationAfterLabel} code snippet`}
-              className="overflow-x-auto p-3.5 text-[11px] leading-relaxed text-foreground"
-            >
-              <code dir="ltr">{page.migrationAfterCode}</code>
-            </pre>
-          </div>
-        </div>
+        <CodeSnippetTabs
+          ariaLabel="Migration code comparison"
+          tabs={[
+            { id: 'after', label: page.migrationAfterLabel, code: page.migrationAfterCode },
+            { id: 'before', label: page.migrationBeforeLabel, code: page.migrationBeforeCode },
+          ]}
+        />
       </section>
 
-      {/* Collapsible FAQs matching FAQPage JSON-LD 1-to-1 */}
-      <section aria-labelledby="faq-heading" className="space-y-3">
-        <h2 id="faq-heading" className="text-sm font-semibold text-foreground">
-          FAQ
+      {/* Collapsible FAQ & Sources */}
+      <section aria-labelledby="faq-heading" className="space-y-2.5">
+        <h2 id="faq-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          FAQ &amp; Sources
         </h2>
         <div className="divide-y divide-border border-y border-border">
           {page.faqs.map((faq) => (
-            <details key={faq.question} className="group py-3.5">
+            <details key={faq.question} className="group py-3">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
                 <span>{faq.question}</span>
-                <ChevronRight
-                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
-                  aria-hidden="true"
-                />
+                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
               </summary>
-              <p className="mt-2 max-w-[74ch] text-xs leading-relaxed text-secondary-foreground">
+              <p className="mt-2 max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
             </details>
           ))}
+
+          <details className="group py-3">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-muted-foreground hover:text-foreground">
+              <span>Primary sources</span>
+              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
+            </summary>
+            <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+              {COMPARE_SOURCE_URLS[page.slug] && (
+                <>
+                  <a
+                    href={COMPARE_SOURCE_URLS[page.slug]!.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline underline-offset-4 hover:text-foreground"
+                  >
+                    {COMPARE_SOURCE_URLS[page.slug]!.label}
+                  </a>
+                  {' · '}
+                </>
+              )}
+              <a href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">
+                Wireseal License
+              </a>
+              {' · '}
+              <a href="https://datatracker.ietf.org/doc/html/rfc6962" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">
+                RFC 6962
+              </a>
+              {' · '}
+              <a href="https://c2sp.org/tlog-checkpoint" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">
+                C2SP Checkpoint
+              </a>
+            </p>
+          </details>
         </div>
       </section>
 
-      {/* Sibling Comparisons & Hub Links */}
-      <section aria-labelledby="siblings-heading" className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <h2 id="siblings-heading" className="text-sm font-semibold text-foreground">
-            More Gateway Comparisons &amp; Resources
+      {/* Compact Related Comparisons Row */}
+      <section aria-labelledby="siblings-heading" className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="siblings-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Other Comparisons
           </h2>
-          <div className="flex flex-wrap items-center gap-4 text-xs">
-            <Link href="/keys" className="font-medium text-verified hover:underline">
-              Mint Free Key (/keys)
-            </Link>
-            <Link href="/free-ai-api" className="text-muted-foreground hover:text-foreground">
-              Best Free AI APIs
-            </Link>
-            <Link href="/providers" className="text-muted-foreground hover:text-foreground">
-              All {stats.providerCount} Providers
-            </Link>
-          </div>
+          <Link href="/compare" className="text-xs text-muted-foreground hover:text-foreground">
+            View all →
+          </Link>
         </div>
 
-        <div className="grid grid-cols-1 gap-px border-y border-border bg-border sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
           {siblingComparisons.map((sib) => (
             <Link
               key={sib.slug}
               href={`/compare/${sib.slug}`}
-              className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
+              className="group flex items-center justify-between gap-2 bg-background px-3.5 py-3 text-xs font-medium text-foreground transition-colors hover:bg-surface hover:text-verified"
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-foreground group-hover:text-verified">
-                  Wireseal vs {sib.competitor}
-                </span>
-                <ArrowUpRight
-                  className="size-3.5 text-muted-foreground group-hover:text-foreground"
-                  aria-hidden="true"
-                />
-              </div>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
-                {sib.masterSummary.bestFor}
-              </p>
+              <span className="truncate">vs {sib.competitor}</span>
+              <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground group-hover:text-verified" aria-hidden="true" />
             </Link>
           ))}
         </div>

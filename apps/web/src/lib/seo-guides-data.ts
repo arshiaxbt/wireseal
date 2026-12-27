@@ -954,45 +954,32 @@ export const GUIDE_PAGES: readonly GuidePageData[] = [
     steps: [
       {
         stepNumber: 1,
-        title: 'Connect a zero-card provider and scope the key',
+        title: 'Get a free key & connect a ZDR pool',
         description:
-          'In /keys, connect a recurring free tier with a Zero Data Retention (ZDR) route, such as Munito for DeepSeek V4.1 Flash. Create a dedicated Scoped Virtual Key with ZDR-Only and automatic redaction enabled. This covers background calls that choose a different model. Load the key into WIRESEAL_API_KEY through your secret manager.',
+          'Open /keys, link a zero-card ZDR provider (such as OpenRouter, Cloudflare Workers AI, or Munito), and mint a Scoped Virtual Key with ZDR-Only + Redact enabled. Export it as WIRESEAL_API_KEY.',
       },
       {
         stepNumber: 2,
-        title: 'Test the Messages endpoint without sending repository files',
+        title: 'Launch Claude Code pointed at Wireseal',
         description:
-          'Use a non-streaming request so you can inspect the response headers. On success, check for a message with a content array, X-Wireseal-Zdr-Enforced set to true and the actual route in X-Wireseal-Model-Served. A redaction count of zero is expected for this prompt.',
+          'Point ANTHROPIC_BASE_URL at the bare gateway origin (Claude Code appends /v1/messages automatically) and unset ANTHROPIC_API_KEY so credentials never collide.',
+        codeTitle: 'Shell — Claude Code',
+        code: `unset ANTHROPIC_API_KEY
+export ANTHROPIC_BASE_URL="${SEO_API_URL}"
+export ANTHROPIC_AUTH_TOKEN="$WIRESEAL_API_KEY"
+claude --model "wireseal/auto-code:redact:zdr"`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Optional: verify /v1/messages with curl',
+        description:
+          'Run a quick non-streaming probe to inspect X-Wireseal-Zdr-Enforced and X-Wireseal-Model-Served headers before opening a repository.',
         codeTitle: 'Shell — POST /v1/messages',
         code: `curl -iS ${SEO_API_URL}/v1/messages \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "anthropic-version: 2023-06-01" \\
   -H "Content-Type: application/json" \\
-  -d '{
-    "model": "wireseal/auto-code:redact:zdr",
-    "max_tokens": 128,
-    "stream": false,
-    "messages": [{"role":"user","content":"What does git diff --stat show?"}]
-  }'`,
-      },
-      {
-        stepNumber: 3,
-        title: 'Launch Claude Code with a session-specific gateway',
-        description:
-          'From a disposable checkout, run this subshell. It isolates the gateway settings from subsequent sessions and avoids sending a separate Anthropic API key. Start with a read-only request and check any tool permissions before approving them.',
-        codeTitle: 'Shell — Claude Code',
-        code: `(
-  unset ANTHROPIC_API_KEY
-  export ANTHROPIC_BASE_URL="${SEO_API_URL}"
-  export ANTHROPIC_AUTH_TOKEN="$WIRESEAL_API_KEY"
-  claude --model "wireseal/auto-code:redact:zdr"
-)`,
-      },
-      {
-        stepNumber: 4,
-        title: 'Check the first tool round trip',
-        description:
-          'Ask Claude Code to read README.md and quote its first heading. Check that the file read actually ran and compare the result with the file. The curl test exercises text generation only. Tool use and streaming depend on the selected upstream model and client version.',
+  -d '{"model":"wireseal/auto-code:redact:zdr","max_tokens":128,"stream":false,"messages":[{"role":"user","content":"What does git diff --stat show?"}]}'`,
       },
     ],
     recommendedModelIds: [

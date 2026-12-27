@@ -7,7 +7,6 @@ import {
   KeyRound,
   Layers,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import {
   ALL_MODELS,
@@ -194,7 +193,7 @@ export default function ProvidersDirectoryPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-[1360px] space-y-8 px-5 py-6 pb-16 sm:px-8 lg:px-10">
+    <div className="mx-auto w-full max-w-5xl space-y-8 px-5 py-6 pb-16 sm:px-8">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLd }}
@@ -399,75 +398,28 @@ export default function ProvidersDirectoryPage() {
         })}
       </div>
 
-      {/* Compact Cross-Links Footer */}
-      <section aria-labelledby="explore-more-heading" className="space-y-3 border-t border-border pt-8">
-        <div className="flex items-center gap-2">
-          <Sparkles className="size-3.5 text-verified" aria-hidden="true" />
-          <h2 id="explore-more-heading" className="text-sm font-semibold text-foreground">
-            Continue Exploring Wireseal
-          </h2>
-        </div>
+      {/* Compact Cross-Links Strip */}
+      <section aria-labelledby="explore-more-heading" className="space-y-2.5">
+        <h2 id="explore-more-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Related Pages
+        </h2>
 
-        <div className="grid grid-cols-1 gap-px border-y border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
-          <Link
-            href="/free-ai-api"
-            className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-foreground group-hover:text-verified">
-                Free AI API Hub
-              </span>
-              <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
-            </div>
-            <p className="text-[11px] leading-snug text-muted-foreground">
-              Flagship free models, quota stacking &amp; unified gateway guide.
-            </p>
-          </Link>
-
-          <Link
-            href="/models"
-            className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-foreground group-hover:text-verified">
-                All {totalModels} Verified Models
-              </span>
-              <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
-            </div>
-            <p className="text-[11px] leading-snug text-muted-foreground">
-              Browse every LLM, image, audio, OCR, RAG &amp; decision endpoint.
-            </p>
-          </Link>
-
-          <Link
-            href="/compare/openrouter-vs-wireseal"
-            className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-foreground group-hover:text-verified">
-                OpenRouter vs Wireseal
-              </span>
-              <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
-            </div>
-            <p className="text-[11px] leading-snug text-muted-foreground">
-              0% BYOK markup, multi-pool failover &amp; Ed25519 receipts compared.
-            </p>
-          </Link>
-
-          <Link
-            href="/guides/free-claude-code-api"
-            className="group flex flex-col justify-between gap-2 bg-background p-4 transition-colors hover:bg-surface"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-foreground group-hover:text-verified">
-                Free Claude Code API Guide
-              </span>
-              <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
-            </div>
-            <p className="text-[11px] leading-snug text-muted-foreground">
-              Connect Anthropic /v1/messages &amp; Claude Code to $0 recurring pools.
-            </p>
-          </Link>
+        <div className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
+          {[
+            { href: '/free-ai-api', label: 'Free AI APIs' },
+            { href: '/models', label: `All ${totalModels} Models` },
+            { href: '/compare', label: 'Compare Gateways' },
+            { href: '/guides', label: 'Setup Guides' },
+          ].map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className="group flex items-center justify-between gap-2 bg-background px-3.5 py-3 text-xs font-medium text-foreground transition-colors hover:bg-surface hover:text-verified"
+            >
+              <span className="truncate">{item.label}</span>
+              <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground group-hover:text-verified" aria-hidden="true" />
+            </Link>
+          ))}
         </div>
       </section>
     </div>

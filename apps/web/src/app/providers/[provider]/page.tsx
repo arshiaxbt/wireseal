@@ -10,7 +10,6 @@ import {
   ExternalLink,
   KeyRound,
   ShieldCheck,
-  Terminal,
   Zap,
 } from 'lucide-react';
 import type { ModelHealthEntry } from '@wireseal/shared';
@@ -47,6 +46,7 @@ import {
   type ProviderModelsSummary,
 } from '@/lib/seo-providers';
 import { BrandIcon, getModelBrandKey } from '@/components/brand-icon';
+import { CodeSnippetTabs } from '@/components/code-snippet-tabs';
 
 export const revalidate = 300;
 
@@ -326,7 +326,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
   const encodedProviderId = encodeURIComponent(provider.id);
 
   return (
-    <div className="mx-auto w-full max-w-[1360px] space-y-9 px-5 py-6 pb-16 sm:px-8 lg:px-10">
+    <div className="mx-auto w-full max-w-5xl space-y-9 px-5 py-6 pb-16 sm:px-8">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLd }}
@@ -499,11 +499,11 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
         )}
       </header>
 
-      {/* Code Snippets (fixed min-w-0 so code never clips horizontally) */}
-      <section aria-labelledby="connect-heading" className="space-y-4">
+      {/* Tabbed Quickstart Snippets */}
+      <section aria-labelledby="connect-heading" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <h2 id="connect-heading" className="text-sm font-semibold text-foreground">
-            Quickstart Snippets
+          <h2 id="connect-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Quickstart
           </h2>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground">
             <span>
@@ -515,48 +515,23 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
           </div>
         </div>
 
-        {/* Dual Snippets: Pin-Only cURL + Failover SDK */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-inset">
-            <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-2 text-[11px]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                <Terminal className="size-3.5 text-verified" aria-hidden="true" />
-                <span>Pin {provider.shortName} (cURL)</span>
-              </span>
-              <code dir="ltr" className="font-mono text-[10px] text-muted-foreground">
-                POST {snippets.endpoint}
-              </code>
-            </div>
-            <pre
-              dir="ltr"
-              tabIndex={0}
-              aria-label={`${provider.shortName} code snippet`}
-              className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-secondary-foreground"
-            >
-              <code>{snippets.curlSnippet}</code>
-            </pre>
-          </div>
-
-          <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-inset">
-            <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-2 text-[11px]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                <Zap className="size-3.5 text-verified" aria-hidden="true" />
-                <span>{snippets.sdkLabel}</span>
-              </span>
-              <code dir="ltr" className="font-mono text-[10px] text-muted-foreground">
-                allow_fallbacks: true
-              </code>
-            </div>
-            <pre
-              dir="ltr"
-              tabIndex={0}
-              aria-label={`${provider.shortName} code snippet`}
-              className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-secondary-foreground"
-            >
-              <code>{snippets.sdkSnippet}</code>
-            </pre>
-          </div>
-        </div>
+        <CodeSnippetTabs
+          ariaLabel={`${provider.shortName} quickstart snippets`}
+          tabs={[
+            {
+              id: 'curl',
+              label: `Pin ${provider.shortName} (cURL)`,
+              code: snippets.curlSnippet,
+              caption: `POST ${snippets.endpoint}`,
+            },
+            {
+              id: 'sdk',
+              label: snippets.sdkLabel,
+              code: snippets.sdkSnippet,
+              caption: 'allow_fallbacks: true',
+            },
+          ]}
+        />
       </section>
 
       {/* Models Available on Provider */}

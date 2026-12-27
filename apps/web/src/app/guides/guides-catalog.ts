@@ -11,6 +11,58 @@ import {
 
 const GUIDE_CATALOG_STATS = getLiveCatalogStats();
 
+export interface GuideCliQuickstart {
+  readonly command: string;
+  readonly note: string;
+}
+
+export const GUIDE_CLI_QUICKSTARTS: Readonly<Record<string, GuideCliQuickstart>> = {
+  'free-claude-code-api': {
+    command: 'npx @wireseal/cli init --client claude-code',
+    note: 'Sets up ANTHROPIC_BASE_URL, auto-failover, :redact, and :zdr automatically — or use manual setup below.',
+  },
+  'free-cursor-api': {
+    command: 'npx @wireseal/cli init --client cursor',
+    note: 'Generates Cursor OpenAI Base URL and MCP config in one command — or configure manually below.',
+  },
+  'free-cline-opencode-api': {
+    command: 'npx @wireseal/cli init --client cline',
+    note: 'Writes Cline OpenAI-compatible & MCP settings automatically (or pass --client opencode / --client aider).',
+  },
+  'free-cline-roo-code-api': {
+    command: 'npx @wireseal/cli init --client cline',
+    note: 'Configures Cline with multi-provider failover automatically — or follow the manual 429 checklist below.',
+  },
+  'free-opencode-api': {
+    command: 'npx @wireseal/cli init --client opencode',
+    note: 'Writes opencode.json with Wireseal failover & ZDR defaults automatically — or edit manually below.',
+  },
+  'free-aider-api': {
+    command: 'npx @wireseal/cli init --client aider',
+    note: 'Configures Aider OPENAI_API_BASE and .aider.conf.yml in one step — or set up manually below.',
+  },
+  'free-codex-cli-api': {
+    command: 'npx @wireseal/cli init --client codex',
+    note: 'Writes ~/.codex/config.toml using native POST /v1/responses automatically — or copy manually below.',
+  },
+  'free-windsurf-api': {
+    command: 'npx @wireseal/cli init --client windsurf',
+    note: 'Configures Windsurf custom provider and MCP settings automatically — or follow the steps below.',
+  },
+  'free-continue-dev-api': {
+    command: 'npx @wireseal/cli init --client continue',
+    note: 'Updates Continue config.yaml with Wireseal models automatically — or paste manually below.',
+  },
+  'free-open-webui-api': {
+    command: 'npx @wireseal/cli init --client openwebui',
+    note: 'Outputs ready-to-paste Open WebUI environment variables — or follow the Docker setup below.',
+  },
+  'verify-ai-model-authenticity-ed25519': {
+    command: 'npx wireseal-verify receipt <RECEIPT_ID>',
+    note: 'Verifies Ed25519 signatures and RFC 6962 C2SP Merkle inclusion proofs offline.',
+  },
+};
+
 export interface GuideEntry extends Omit<GuidePageData, 'slug'> {
   readonly slug: string;
   readonly group: 'setup' | 'error-rescue';

@@ -45,6 +45,7 @@ interface FooterStrings {
   readonly colFlagship: string;
   readonly colGuides: string;
   readonly colResources: string;
+  readonly guideSetup: string;
   readonly guideFreeApi: string;
   readonly guideProviders: string;
   readonly guideCompare: string;
@@ -58,6 +59,7 @@ const FOOTER_COPY: Readonly<Record<Locale, FooterStrings>> = {
     colFlagship: 'Live Models',
     colGuides: 'Guides & Compare',
     colResources: 'Resources',
+    guideSetup: 'Setup Guides',
     guideFreeApi: 'Free AI API',
     guideProviders: 'Zero-Card Providers',
     guideCompare: 'Compare Gateways',
@@ -69,6 +71,7 @@ const FOOTER_COPY: Readonly<Record<Locale, FooterStrings>> = {
     colFlagship: 'مدل‌های فعال',
     colGuides: 'راهنماها و مقایسه',
     colResources: 'منابع و قوانین',
+    guideSetup: 'راهنمای راه‌اندازی',
     guideFreeApi: 'راهنمای API رایگان',
     guideProviders: 'ارائه‌دهندگان بدون کارت',
     guideCompare: 'مقایسه درگاه‌ها',
@@ -80,6 +83,7 @@ const FOOTER_COPY: Readonly<Record<Locale, FooterStrings>> = {
     colFlagship: '在线模型',
     colGuides: '指南与对比',
     colResources: '开发者资源',
+    guideSetup: '配置指南',
     guideFreeApi: '免费 AI API',
     guideProviders: '免卡提供商',
     guideCompare: '网关对比',
@@ -91,6 +95,7 @@ const FOOTER_COPY: Readonly<Record<Locale, FooterStrings>> = {
     colFlagship: 'Modelos Activos',
     colGuides: 'Guías y Comparativas',
     colResources: 'Recursos',
+    guideSetup: 'Guías de Configuración',
     guideFreeApi: 'API de IA Gratis',
     guideProviders: 'Proveedores sin Tarjeta',
     guideCompare: 'Comparar Pasarelas',
@@ -103,9 +108,10 @@ const HOME_GUIDE_LINKS: readonly {
   readonly href: string;
   readonly key: keyof Pick<
     FooterStrings,
-    'guideFreeApi' | 'guideProviders' | 'guideCompare' | 'guideDevelopers' | 'pricingLabel'
+    'guideSetup' | 'guideFreeApi' | 'guideProviders' | 'guideCompare' | 'guideDevelopers' | 'pricingLabel'
   >;
 }[] = [
+  { href: '/guides', key: 'guideSetup' },
   { href: '/free-ai-api', key: 'guideFreeApi' },
   { href: '/providers', key: 'guideProviders' },
   { href: '/compare', key: 'guideCompare' },

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ALL_MODELS, MAX_CREDENTIALS_PER_USER, PROVIDER_LIST } from '@wireseal/shared/models';
 import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
+import { CodeSnippetTabs } from '@/components/code-snippet-tabs';
 
 const DEV_TITLE = 'Wireseal API Docs — OpenAI, Anthropic & MCP';
 const DEV_DESCRIPTION =
@@ -91,7 +92,7 @@ export const metadata: Metadata = {
 
 export default function DevelopersPage() {
   return (
-    <div className="mx-auto w-full max-w-[1360px] space-y-9 px-5 py-6 pb-16 sm:px-8 lg:px-10">
+    <div className="mx-auto w-full max-w-5xl space-y-9 px-5 py-6 pb-16 sm:px-8">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: DEVELOPERS_JSON_LD }}
@@ -183,48 +184,43 @@ export default function DevelopersPage() {
         </div>
       </section>
 
-      {/* First Verified Request & Separate Language Blocks */}
-      <section className="space-y-4">
-        <div className="space-y-1">
-          <h2 className="text-sm font-semibold text-foreground">First Verified Request &amp; 429 Header Inspection</h2>
-          <p className="text-xs text-muted-foreground">
-            Pass <code className="font-mono text-foreground">-i</code> to inspect{' '}
-            <code className="font-mono text-foreground">X-Wireseal-*</code>,{' '}
-            <code className="font-mono text-foreground">RateLimit-*</code>, and{' '}
-            <code className="font-mono text-foreground">Retry-After</code> headers when debugging 429s or verifying failover.
-          </p>
+      {/* First Verified Request (Clean Tabbed Quickstart) */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Quickstart &amp; Header Inspection
+          </h2>
+          <Link href="/guides" className="text-xs text-verified hover:underline">
+            IDE &amp; CLI Setup Guides →
+          </Link>
         </div>
 
-        <div className="grid max-w-3xl grid-cols-1 gap-4">
-          <div className="overflow-hidden rounded-xl border border-border bg-inset">
-            <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
-              cURL (-i headers &amp; 429 debug)
-            </div>
-            <pre
-              tabIndex={0}
-              aria-label="cURL quickstart code"
-              className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
-            >
-{`curl -i https://api.wireseal.dev/v1/chat/completions \\
-  -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
+        <CodeSnippetTabs
+          ariaLabel="API quickstart examples"
+          tabs={[
+            {
+              id: 'cli',
+              label: 'CLI',
+              caption: 'Auto-setup coding tools',
+              code: `npx @wireseal/cli init`,
+            },
+            {
+              id: 'curl',
+              label: 'cURL',
+              caption: '-i shows X-Wireseal-* & RateLimit-*',
+              code: `curl -i https://api.wireseal.dev/v1/chat/completions \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "wireseal/never-stop:redact:compact",
     "messages": [{"role": "user", "content": "Hello"}]
-  }'`}
-            </pre>
-          </div>
-
-          <div className="overflow-hidden rounded-xl border border-border bg-inset">
-            <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
-              TypeScript (@wireseal/sdk)
-            </div>
-            <pre
-              tabIndex={0}
-              aria-label="TypeScript SDK quickstart code"
-              className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
-            >
-{`import { createWiresealClient } from "@wireseal/sdk";
+  }'`,
+            },
+            {
+              id: 'ts',
+              label: 'TypeScript',
+              caption: '@wireseal/sdk',
+              code: `import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({
   apiKey: process.env.WIRESEAL_API_KEY!,
@@ -233,20 +229,13 @@ const { data, meta } = await client.chat.completions.create({
   model: "wireseal/never-stop:redact:compact",
   messages: [{ role: "user", content: "Hello" }],
 });
-console.log(data.choices[0]?.message.content, meta.receiptId);`}
-            </pre>
-          </div>
-
-          <div className="overflow-hidden rounded-xl border border-border bg-inset">
-            <div className="border-b border-border bg-surface px-3.5 py-2 font-mono text-[11px] font-medium text-foreground">
-              Python (wireseal SDK)
-            </div>
-            <pre
-              tabIndex={0}
-              aria-label="Python SDK quickstart code"
-              className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
-            >
-{`import os
+console.log(data.choices[0]?.message.content, meta.receiptId);`,
+            },
+            {
+              id: 'python',
+              label: 'Python',
+              caption: 'pip install wireseal',
+              code: `import os
 from wireseal import Wireseal
 
 client = Wireseal(api_key=os.environ["WIRESEAL_API_KEY"])
@@ -254,10 +243,10 @@ res = client.chat_completions(
     model="wireseal/never-stop:redact:compact",
     messages=[{"role": "user", "content": "Hello"}],
 )
-print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`}
-            </pre>
-          </div>
-        </div>
+print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`,
+            },
+          ]}
+        />
       </section>
 
       {/* Multimodal Sample Asset Quickstarts (collapsed to keep page calm; sample links remain in SSR HTML) */}

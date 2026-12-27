@@ -100,26 +100,15 @@ test.describe('Wireseal Portal E2E Smoke & Accessibility Suite', () => {
     expect(finalPathname).toBe('/chat');
   });
 
-  test('activates Persian (fa) locale cleanly with valid direction & zero horizontal overflow', async ({
+  test('activates Persian (fa) locale cleanly at /fa with valid direction, URL-synced switcher & canonical redirects', async ({
     page,
-    context,
   }) => {
-    const baseUrl = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:3000';
-    await context.addCookies([
-      {
-        name: 'wireseal-lang',
-        value: 'fa',
-        url: baseUrl,
-      },
-    ]);
-
-    const response = await page.goto('/', { waitUntil: 'domcontentloaded' });
+    const response = await page.goto('/fa', { waitUntil: 'domcontentloaded' });
     expect(response).toBeTruthy();
     expect(response!.status()).toBeLessThan(400);
 
     await expect(page.locator('main').first()).toBeVisible();
 
-    // Wait for static shell hydration + async Persian (fa) locale bundle activation
     await page.waitForFunction(
       () => /[\u0600-\u06FF]/.test(document.body?.innerText ?? ''),
       undefined,
@@ -133,6 +122,7 @@ test.describe('Wireseal Portal E2E Smoke & Accessibility Suite', () => {
       const horizontalOverflow =
         document.documentElement.scrollWidth - document.documentElement.clientWidth;
       return {
+        pathname: window.location.pathname,
         lang: html.lang,
         dir: html.dir || getComputedStyle(html).direction,
         hasPersianChars,
@@ -140,9 +130,31 @@ test.describe('Wireseal Portal E2E Smoke & Accessibility Suite', () => {
       };
     });
 
+    expect(localeState.pathname).toBe('/fa');
     expect(localeState.lang).toBe('fa');
     expect(localeState.dir).toBe('rtl');
     expect(localeState.hasPersianChars).toBe(true);
     expect(localeState.horizontalOverflow).toBeLessThanOrEqual(4);
+
+    // Language switcher updates the URL cleanly between /models <-> /fa/models
+    await page.goto('/models', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await page.locator('button[aria-label$="English"]:visible').first().click();
+    await page.getByRole('menuitemradio', { name: /فارسی/ }).click();
+    await page.waitForFunction(() => window.location.pathname === '/fa/models', undefined, {
+      timeout: 10_000,
+    });
+    await expect(page.locator('html')).toHaveAttribute('lang', 'fa');
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+
+    // Canonical 308 redirects for /en/* and non-localized /fa/*
+    await page.goto('/en/models?tab=coding', { waitUntil: 'domcontentloaded' });
+    expect(await page.evaluate(() => `${window.location.pathname}${window.location.search}`)).toBe(
+      '/models?tab=coding',
+    );
+    await page.goto('/fa/guides/free-claude-code-api', { waitUntil: 'domcontentloaded' });
+    expect(await page.evaluate(() => window.location.pathname)).toBe(
+      '/guides/free-claude-code-api',
+    );
   });
 });

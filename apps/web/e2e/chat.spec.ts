@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from '@playwright/test';
 import { loadLocaleMessages, LOCALE_COOKIE_NAME, SUPPORTED_LOCALES } from '../src/lib/i18n';
+import { localizePath } from '../src/lib/i18n/routing';
 
 test.use({
   viewport: { width: 375, height: 812 },
@@ -17,11 +18,12 @@ for (const locale of SUPPORTED_LOCALES) {
     page.on('console', (msg) => {
       if (msg.type() === 'error') errors.push(msg.text());
     });
+    const chatPath = localizePath('/chat', locale);
     const url = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:3000';
     await page.context().addCookies([{ name: LOCALE_COOKIE_NAME, value: locale, url }]);
     await page.goto('/robots.txt');
     await page.evaluate(() => sessionStorage.setItem('wireseal_chat_session_key', 'test-chat'));
-    await page.goto('/chat');
+    await page.goto(chatPath);
     const starter = page.getByRole('button', { name: chat.starterCode });
     const openThreads = page.getByRole('button', { name: chat.threads, exact: true });
     const drawer = page.getByRole('dialog', { name: chat.threads });
@@ -106,7 +108,7 @@ for (const locale of SUPPORTED_LOCALES) {
     await openThreads.click();
     await drawer.getByRole('button', { name: chat.newChat, exact: true }).click();
     await expect(starter).toBeVisible();
-    await page.goto('/chat');
+    await page.goto(chatPath);
     await openThreads.click();
     await drawer
       .getByRole('button', { name: chat.starterCode.slice(0, 20) })

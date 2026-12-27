@@ -8,6 +8,7 @@ import {
   SUPPORTED_LOCALES,
   type Locale,
 } from '../src/lib/i18n/types';
+import { localizePath } from '../src/lib/i18n/routing';
 
 const routes = [
   '/', '/models', '/chat', '/keys', '/observatory', '/verify', '/providers', '/guides', '/pricing',
@@ -21,10 +22,11 @@ test.use({
   reducedMotion: 'reduce',
 });
 
-async function visit(page: Page, locale: Locale, route: string) {
+async function visit(page: Page, locale: Locale, route: string): Promise<string> {
+  const targetRoute = localizePath(route, locale);
   const url = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:3000';
   await page.context().addCookies([{ name: LOCALE_COOKIE_NAME, value: locale, url }]);
-  const response = await page.goto(route, { waitUntil: 'domcontentloaded' });
+  const response = await page.goto(targetRoute, { waitUntil: 'domcontentloaded' });
   expect(response?.status()).toBe(200);
 
   // The inline script sets html.lang before React loads the locale bundle.
@@ -34,6 +36,7 @@ async function visit(page: Page, locale: Locale, route: string) {
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
+  return targetRoute;
 }
 
 for (const locale of SUPPORTED_LOCALES) {
@@ -44,7 +47,7 @@ for (const locale of SUPPORTED_LOCALES) {
       page.on('console', (message) => {
         if (message.type() === 'error') errors.push(message.text());
       });
-      await visit(page, locale, route);
+      const targetRoute = await visit(page, locale, route);
 
       const layout = await page.evaluate(() => {
         const html = document.documentElement;
@@ -57,7 +60,7 @@ for (const locale of SUPPORTED_LOCALES) {
         };
       });
       expect(layout).toEqual({
-        path: route,
+        path: targetRoute,
         lang: locale,
         dir: locale === 'fa' ? 'rtl' : 'ltr',
         overflow: 0,

@@ -28,6 +28,7 @@
     "test": "turbo run test",
     "lint": "turbo run lint",
     "check:oss": "node scripts/check-oss-boundaries.mjs",
+    "refresh:assets": "node scripts/render-github-assets.mjs --refresh-live",
     "deploy:staging": "turbo run deploy:staging",
     "deploy:prod": "turbo run deploy:prod"
   },

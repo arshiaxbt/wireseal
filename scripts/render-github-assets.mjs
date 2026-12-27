@@ -114,36 +114,35 @@ function wiresealMarkSvg(t, size = 34) {
   </svg>`;
 }
 
-/** Wireseal 3C Inline Ledger specimen preview (100% accurate to live models.ts catalog). */
-function sealInstrumentSvg(t, { modelLabel = 'Kimi K3.1 Pro' } = {}) {
+/** Evergreen Wireseal Never-Stop Verification specimen preview (zero volatile counts or retired pools). */
+function sealInstrumentSvg(t) {
   return `
   <div class="ledger-card">
     <div class="ledger-top">
       <div class="ledger-title-group">
-        <span class="ledger-model">${modelLabel}</span>
-        <span class="ledger-role">#1 Open Weights</span>
+        <span class="ledger-model">wireseal/never-stop</span>
+        <span class="ledger-role">429 Recovery</span>
       </div>
       <div class="ledger-specs">
-        <span>3 pools</span>
-        <span class="hi">1M</span>
-        <span>85 t/s</span>
+        <span class="hi">HTTP 200</span>
+        <span>38ms</span>
       </div>
     </div>
     <div class="ledger-cols">
       <div class="ledger-col">
-        <div class="lc-k">Authenticity</div>
-        <div class="lc-v em">${wiresealMarkSvg(t, 14)}<span>Exact original weights</span></div>
-        <div class="lc-sub">Ed25519 · C2SP Merkle</div>
+        <div class="lc-k">Signed Verification</div>
+        <div class="lc-v em">${wiresealMarkSvg(t, 14)}<span>Ed25519 Receipt</span></div>
+        <div class="lc-sub">RFC 6962 C2SP Merkle</div>
       </div>
       <div class="ledger-col sep">
-        <div class="lc-k">Auto-failover pools</div>
-        <div class="lc-v">Pollinations → NVIDIA → ModelScope</div>
-        <div class="lc-sub mono">moonshotai/kimi-k3.1-pro</div>
+        <div class="lc-k">Zero-Card Failover</div>
+        <div class="lc-v">OpenRouter → NVIDIA → Groq</div>
+        <div class="lc-sub mono">Fail-closed :zdr · :redact</div>
       </div>
     </div>
     <div class="ledger-foot">
-      <span class="lf-meta">Zero silent swaps · 0% BYOK markup</span>
-      <span class="lf-cta">Get API Key</span>
+      <span class="lf-meta">Signed model &amp; SHA-256 digest verified · 0% BYOK</span>
+      <span class="lf-cta">Inspect Receipt</span>
     </div>
   </div>`;
 }
@@ -384,29 +383,29 @@ ${GEIST_FONT_LINK}
       <div class="brand-line">
         ${wiresealMarkSvg(t, 38)}
         <div class="wordmark">Wireseal</div>
-        <span class="ver-chip">v3.5</span>
+        <span class="ver-chip">Open-Source</span>
       </div>
       <p class="copy">
         <strong>Cryptographically verified free AI gateway.</strong>
-        OpenAI, Anthropic &amp; MCP routing with Ed25519 receipts, C2SP Merkle anti-swap proofs, and Anti-StealC tool guard.
+        OpenAI, Anthropic, Responses &amp; MCP routing with Ed25519 receipts, C2SP Merkle proofs, and <code>:redact</code> / <code>:zdr</code> shields.
       </p>
       <div class="stats-grid">
         <div class="stat">
-          <div class="stat-k">Free 2026 Models</div>
-          <div class="stat-v">92 live</div>
+          <div class="stat-k">Zero-Card Pools</div>
+          <div class="stat-v">1-Click OAuth &amp; BYOK</div>
         </div>
         <div class="stat">
-          <div class="stat-k">Zero-Card Sources</div>
-          <div class="stat-v">18 providers</div>
+          <div class="stat-k">Global Portal</div>
+          <div class="stat-v">12 Languages · RTL</div>
         </div>
         <div class="stat">
           <div class="stat-k">BYOK Markup</div>
-          <div class="stat-v em">0% forever</div>
+          <div class="stat-v em">$0.00 · 0%</div>
         </div>
       </div>
     </div>
     <div class="right">
-      ${sealInstrumentSvg(t, { modelLabel: 'Kimi K3.1 Pro' })}
+      ${sealInstrumentSvg(t)}
     </div>
   </div>
 </body>
@@ -618,21 +617,21 @@ ${GEIST_FONT_LINK}
   </div>
   <div class="split">
     <div>
-      <h1>Curated free models.<br/>Cryptographically sealed.</h1>
+      <h1>Zero-Card Free AI.<br/><span style="color:${t.verified}">429s recovered.</span> Sealed.</h1>
       <p class="sub">
-        OpenAI, Anthropic, Decision &amp; MCP gateway for 92 verified free models across 18 zero-card providers — Ed25519 receipts, C2SP Merkle proofs &amp; 0% BYOK markup.
+        OpenAI, Anthropic, Responses, Decision &amp; MCP routing across recurring zero-card free AI pools — Ed25519 receipts, C2SP Merkle proofs &amp; 0% BYOK markup.
       </p>
       <div class="cta-row">
         <div class="cmd-pill">$ npx wireseal-verify log-verify</div>
-        <div class="sec-pill"><span class="dot-em"></span>0 silent swaps</div>
+        <div class="sec-pill"><span class="dot-em"></span>Zero-Silent-Swap</div>
       </div>
     </div>
     <div>
-      ${sealInstrumentSvg(t, { modelLabel: 'Kimi K3.1 Pro' })}
+      ${sealInstrumentSvg(t)}
       <div class="mini-bars">
-        <div class="mini-stat"><div class="mini-k">Verified Models</div><div class="mini-v">92 live</div></div>
-        <div class="mini-stat"><div class="mini-k">Zero-Card Pools</div><div class="mini-v">18 providers</div></div>
-        <div class="mini-stat"><div class="mini-k">BYOK Markup</div><div class="mini-v">0.00%</div></div>
+        <div class="mini-stat"><div class="mini-k">Catalog Routing</div><div class="mini-v">Live Health</div></div>
+        <div class="mini-stat"><div class="mini-k">Zero-Card Pools</div><div class="mini-v">1-Click OAuth</div></div>
+        <div class="mini-stat"><div class="mini-k">BYOK Markup</div><div class="mini-v">$0.00 / 0%</div></div>
       </div>
     </div>
   </div>
@@ -872,21 +871,21 @@ ${GEIST_FONT_LINK}
   </div>
   <div class="split">
     <div>
-      <h1>Free AI APIs.<br/>Cryptographically sealed.</h1>
+      <h1>Zero-Card Free AI.<br/><span style="color:${t.verified}">429s recovered.</span><br/>Sealed.</h1>
       <p class="sub">
-        <strong>92 verified free models</strong> across LLMs, Decision, Image, Audio, 3D &amp; RAG — with Ed25519 receipts, C2SP Merkle logs &amp; inline auto-switch failover.
+        <strong>Live recurring zero-card pools</strong> behind one endpoint — automatic 429 failover, Ed25519 receipts, and RFC 6962 C2SP Merkle transparency.
       </p>
       <div class="cta-row">
         <div class="cmd-pill">$ npx wireseal-verify log-verify</div>
-        <div class="sec-pill"><span class="dot-em"></span>0 silent swaps</div>
+        <div class="sec-pill"><span class="dot-em"></span>Zero-Silent-Swap</div>
       </div>
     </div>
     <div>
-      ${sealInstrumentSvg(t, { modelLabel: 'Kimi K3.1 Pro' })}
+      ${sealInstrumentSvg(t)}
       <div class="mini-bars">
-        <div class="mini-stat"><div class="mini-k">Verified Catalog</div><div class="mini-v">92 models</div></div>
-        <div class="mini-stat"><div class="mini-k">Zero-Card Pools</div><div class="mini-v">18 providers</div></div>
-        <div class="mini-stat"><div class="mini-k">BYOK Markup</div><div class="mini-v em">0.00%</div></div>
+        <div class="mini-stat"><div class="mini-k">Catalog Routing</div><div class="mini-v">Live Health</div></div>
+        <div class="mini-stat"><div class="mini-k">Zero-Card Pools</div><div class="mini-v">1-Click OAuth</div></div>
+        <div class="mini-stat"><div class="mini-k">BYOK Markup</div><div class="mini-v em">$0.00 / 0%</div></div>
       </div>
     </div>
   </div>
@@ -1181,7 +1180,7 @@ ${GEIST_FONT_LINK}
     <div class="chrome">
       <div class="brand-mini">${wiresealMarkSvg(t, 16)}<span>Wireseal</span></div>
       <div class="url">${urlLabel}</div>
-      <div class="live-chip"><i></i>92 live</div>
+      <div class="live-chip"><i></i>Ed25519 · C2SP</div>
     </div>
     <div class="viewport"><img src="${dataUrl}" alt="Wireseal Portal UI" /></div>
   </div>
@@ -1209,9 +1208,10 @@ async function main() {
 
   const onlySocial = process.argv.includes('--only-social');
   const onlyBanners = process.argv.includes('--only-banners');
+  const refreshLive = process.argv.includes('--refresh-live');
 
   try {
-    if (!onlySocial && !onlyBanners) {
+    if (!onlySocial && !onlyBanners && !refreshLive) {
       // 1. Official Animated L5 Logo Stack (static PNG + transparent GIF)
       console.log('[1/5] Rendering animated Stepped Harness Seal (L5) logo stack...');
       const recipeMod = await import(pathToFileURL(path.join(assetsDir, 'wireseal-logo-animation.mjs')).href);
@@ -1297,7 +1297,7 @@ async function main() {
       await ctx.close();
     }
 
-    if (!onlySocial && !onlyBanners) {
+    if (!onlySocial && !onlyBanners && !refreshLive) {
       // 4. Design B Proof Inspector Console GIFs (Dark + Light)
     console.log('[4/5] Rendering Design B terminal verification demos (dark & light)...');
     const cmdLen = 'npx wireseal-verify receipt rcpt_01JWG8K4Q9 --api https://api.wireseal.dev'.length;
@@ -1348,10 +1348,13 @@ async function main() {
         transparent: false,
       });
     }
+    }
 
+    if (!onlySocial && !onlyBanners) {
     // 5. Real Framed Product UI Showcases (Dark + Light, Design B architectural frame)
     console.log('[5/5] Capturing & framing real Wireseal UI previews (dark & light)...');
-    const previewTargetUrl = process.env.WIRESEAL_PREVIEW_URL || '';
+    const previewBaseUrl = (process.env.WIRESEAL_PREVIEW_BASE_URL || 'https://wireseal.dev').replace(/\/+$/, '');
+    const previewTargetUrl = process.env.WIRESEAL_PREVIEW_URL || `${previewBaseUrl}/models`;
     if (previewTargetUrl) {
       for (const theme of ['dark', 'light']) {
         const ctx = await browser.newContext({
@@ -1381,7 +1384,8 @@ async function main() {
             }
           }
         }, theme);
-        await page.waitForTimeout(700);
+        await waitFonts(page);
+        await page.waitForTimeout(800);
         const rawBuf = await page.screenshot({ type: 'png' });
         await ctx.close();
 
@@ -1392,12 +1396,43 @@ async function main() {
         });
         const framePage = await frameCtx.newPage();
         await framePage.setContent(
-          framedUiHtml({ theme, dataUrl, urlLabel: 'wireseal.dev' }),
+          framedUiHtml({ theme, dataUrl, urlLabel: 'wireseal.dev/models' }),
           { waitUntil: 'networkidle' },
         );
         await waitFonts(framePage);
         await framePage.screenshot({ path: path.join(assetsDir, `preview-${theme}.png`) });
         await frameCtx.close();
+      }
+
+      // 6. Refresh editorial post screenshots (docs/assets/posts/wireseal-*.png)
+      const postsDir = path.join(assetsDir, 'posts');
+      await fs.mkdir(postsDir, { recursive: true });
+      const postScreens = [
+        { route: '/models', file: 'wireseal-models.png' },
+        { route: '/chat', file: 'wireseal-chat.png' },
+        { route: '/connect', file: 'wireseal-connect.png' },
+        { route: '/verify', file: 'wireseal-verify.png' },
+      ];
+      for (const item of postScreens) {
+        const ctx = await browser.newContext({
+          viewport: { width: 1360, height: 820 },
+          deviceScaleFactor: 1,
+          colorScheme: 'dark',
+        });
+        await ctx.addInitScript(() => {
+          try {
+            window.localStorage.setItem('wireseal-theme', 'dark');
+          } catch {}
+        });
+        const page = await ctx.newPage();
+        await page.goto(`${previewBaseUrl}${item.route}`, {
+          waitUntil: 'networkidle',
+          timeout: 30000,
+        });
+        await waitFonts(page);
+        await page.waitForTimeout(700);
+        await page.screenshot({ path: path.join(postsDir, item.file) });
+        await ctx.close();
       }
     }
     }

@@ -119,8 +119,8 @@ Set required secrets with `wrangler secret put` on each Worker:
 - `WIRESEAL_INTERNAL_SECRET` / `INTERNAL_VERIFIER_SECRET`
 - `BETTER_AUTH_SECRET`
 - `TURNSTILE_SECRET_KEY`
-- `RESEND_API_KEY`
-- Optional OAuth app secrets for 1-Click providers (Cloudflare, Kado, GitHub) and optional `SENTRY_DSN`
+- Transactional auth email (Loops primary + Resend automatic fallback): `LOOPS_API_KEY`, `LOOPS_MAGIC_LINK_TEMPLATE_ID`, `LOOPS_LINK_EMAIL_TEMPLATE_ID`, and/or `RESEND_API_KEY` (sync Loops secrets via `./scripts/sync-loops-secrets.sh`)
+- Optional social login OAuth secrets (`GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `TWITTER_CLIENT_ID`/`TWITTER_CLIENT_SECRET`), 1-Click provider OAuth secrets (Cloudflare, Kado), and optional `SENTRY_DSN`
 
 ### 3. Deploy
 

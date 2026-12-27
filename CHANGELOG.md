@@ -2,6 +2,13 @@
 
 All notable changes to Wireseal are documented in this file.
 
+## [v7.12.0] - 2026-12-27
+
+### Added
+- **12-Language Subfolder Internationalization (`en`, `fa`, `zh`, `es`, `ja`, `ko`, `de`, `fr`, `pt`, `ru`, `ar`, `tr`):** Expanded localized subfolder URLs across all 14 core routes (`/`, `/models`, `/chat`, `/keys`, `/verify`, `/connect`, `/status`, `/observatory`, `/pricing`, `/free-ai-api`, `/sandbox`, `/about`, `/contact`, `/security`) with full server-only static page translations, 100% component translation parity, Persian & Arabic RTL (`dir="rtl"`), a 2-column 12-language popover switcher, 13-way bidirectional `hreflang` + self-referencing canonicals (`351` sitemap URLs, `2,028` `xhtml:link` entries), and zero-SSR `STATIC-ASSET` Cloudflare edge serving.
+- **Hybrid Loops Open Source + Resend Email Delivery:** Added `apps/web/src/lib/email-delivery.ts` prioritizing Loops Transactional API (`LOOPS_API_KEY` + `LOOPS_MAGIC_LINK_TEMPLATE_ID` / `LOOPS_LINK_EMAIL_TEMPLATE_ID` with `redirect: 'manual'`) and automatically falling back to Resend (`RESEND_API_KEY`) on failure, plus `scripts/sync-loops-secrets.sh`.
+- **Evergreen Visual Assets Pipeline (`pnpm refresh:assets`):** Updated `scripts/render-github-assets.mjs` to render timeless dark/light hero banners, social preview & OG cards free of volatile counts or stale versions, alongside live Playwright dark/light portal screenshots.
+
 ## [v7.11.0] - 2026-12-27
 
 ### Added

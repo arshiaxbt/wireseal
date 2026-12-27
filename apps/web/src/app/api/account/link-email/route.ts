@@ -2,7 +2,6 @@
 import { NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 import { z } from 'zod';
-import { Resend } from 'resend';
 import { createNeonHttpDb, user, verification } from '@wireseal/db';
 import { bytesToBase64Url, sha256Hex } from '@wireseal/shared';
 import { eq, or, sql } from 'drizzle-orm';
@@ -11,6 +10,11 @@ import { pendingEmailLinks } from '@/lib/link-email';
 import { resolveBaseUrl } from '@/lib/auth';
 import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-store';
 import { checkCookieMutationCsrf } from '@/lib/csrf';
+import {
+  deliverTransactionalEmail,
+  hasConfiguredEmailTransport,
+  readTransactionalEmailConfig,
+} from '@/lib/email-delivery';
 import { isDisposableEmailDomain } from '@/lib/email-guard';
 
 const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
@@ -260,9 +264,8 @@ async function handlePost(request: Request) {
     return NextResponse.json({ error: 'email_changed', message: 'Reload and try again.' }, { status: 409 });
   }
 
-  const [resendApiKey, resendFromEmail, runtimeEnv, vercelEnv] = await Promise.all([
-    readRuntimeEnvVar('RESEND_API_KEY'),
-    readRuntimeEnvVar('RESEND_FROM_EMAIL'),
+  const [emailConfig, runtimeEnv, vercelEnv] = await Promise.all([
+    readTransactionalEmailConfig('link_email'),
     readRuntimeEnvVar('ENVIRONMENT'),
     readRuntimeEnvVar('VERCEL_ENV'),
   ]);
@@ -275,13 +278,12 @@ async function handlePost(request: Request) {
     normalizedVercelEnv === 'production' ||
     normalizedVercelEnv === 'preview' ||
     process.env.NODE_ENV === 'production';
-  const isNonProd = !isProdOrStaging;
 
   // Always resolve canonical app origin (only allow loopback requestUrl in non-prod dev/tests).
   const baseUrl = await resolveBaseUrl(isProdOrStaging ? undefined : requestUrl);
   const previewUrl = `${baseUrl}/api/account/link-email/verify?token=${encodeURIComponent(rawToken)}`;
 
-  if (!resendApiKey) {
+  if (!hasConfiguredEmailTransport(emailConfig)) {
     if (isProdOrStaging) {
       await db.delete(verification).where(eq(verification.id, verificationId)).catch(() => undefined);
       return NextResponse.json(
@@ -304,57 +306,44 @@ async function handlePost(request: Request) {
     );
   }
 
-  const fromEmail = resendFromEmail || 'Wireseal Auth <auth@wireseal.dev>';
   const safeUrl = escapeHtml(previewUrl);
   const safeEmail = escapeHtml(normalizedEmail);
 
-  try {
-    const resend = new Resend(resendApiKey);
-    const sendResult = await resend.emails.send({
-      from: fromEmail,
-      to: normalizedEmail,
-      subject: 'Link this email to your Wireseal account',
-      html: `
-        <div style="font-family: ui-sans-serif, system-ui, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #111;">
-          <h2 style="font-size: 18px; font-weight: 600; margin-bottom: 12px;">Link this email to your Wireseal account</h2>
-          <p style="font-size: 14px; line-height: 1.5; color: #444; margin-bottom: 20px;">
-            Confirm <strong>${safeEmail}</strong> as a verified sign-in &amp; recovery email for your existing Wireseal account so your API keys, connected providers, and combos stay accessible across sessions.
-          </p>
-          <a href="${safeUrl}" style="display: inline-block; background: #111; color: #fff; text-decoration: none; padding: 10px 18px; border-radius: 6px; font-size: 14px; font-weight: 500;">
-            Confirm &amp; Link Email
-          </a>
-          <p style="font-size: 12px; color: #777; margin-top: 20px;">
-            This single-use verification link expires in 15 minutes. If you didn&rsquo;t request this, you can safely ignore this email.
-          </p>
-        </div>
-      `,
-    });
+  const delivery = await deliverTransactionalEmail(emailConfig, {
+    to: normalizedEmail,
+    subject: 'Link this email to your Wireseal account',
+    dataVariables: {
+      url: previewUrl,
+      email: normalizedEmail,
+      expiresMinutes: 15,
+    },
+    html: `
+      <div style="font-family: ui-sans-serif, system-ui, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #111;">
+        <h2 style="font-size: 18px; font-weight: 600; margin-bottom: 12px;">Link this email to your Wireseal account</h2>
+        <p style="font-size: 14px; line-height: 1.5; color: #444; margin-bottom: 20px;">
+          Confirm <strong>${safeEmail}</strong> as a verified sign-in &amp; recovery email for your existing Wireseal account so your API keys, connected providers, and combos stay accessible across sessions.
+        </p>
+        <a href="${safeUrl}" style="display: inline-block; background: #111; color: #fff; text-decoration: none; padding: 10px 18px; border-radius: 6px; font-size: 14px; font-weight: 500;">
+          Confirm &amp; Link Email
+        </a>
+        <p style="font-size: 12px; color: #777; margin-top: 20px;">
+          This single-use verification link expires in 15 minutes. If you didn&rsquo;t request this, you can safely ignore this email.
+        </p>
+      </div>
+    `,
+  });
 
-    if (sendResult && typeof sendResult === 'object' && 'error' in sendResult && sendResult.error) {
-      await db.delete(verification).where(eq(verification.id, verificationId)).catch(() => undefined);
-      const errObj = sendResult.error as { name?: string; message?: string; statusCode?: number };
-      const isQuota =
-        errObj.name === 'daily_quota_exceeded' ||
-        errObj.statusCode === 429 ||
-        /quota|rate.?limit/i.test(errObj.message ?? '');
-      return NextResponse.json(
-        {
-          error: isQuota ? 'email_quota_exceeded' : 'email_send_failed',
-          message: isQuota
-            ? 'Email verification is temporarily at daily capacity. Please retry tomorrow or continue using GitHub, Google, or X sign-in.'
-            : 'Could not send verification email. Please try again.',
-        },
-        { status: isQuota ? 429 : 502, headers: NO_STORE_HEADERS },
-      );
-    }
-  } catch {
+  if (!delivery.ok) {
     await db.delete(verification).where(eq(verification.id, verificationId)).catch(() => undefined);
+    const isQuota = delivery.reason === 'quota_exceeded';
     return NextResponse.json(
       {
-        error: 'email_send_failed',
-        message: 'Could not send verification email. Please try again.',
+        error: isQuota ? 'email_quota_exceeded' : 'email_send_failed',
+        message: isQuota
+          ? 'Email verification is temporarily at daily capacity. Please retry tomorrow or continue using GitHub, Google, or X sign-in.'
+          : 'Could not send verification email. Please try again.',
       },
-      { status: 502, headers: NO_STORE_HEADERS },
+      { status: isQuota ? 429 : 502, headers: NO_STORE_HEADERS },
     );
   }
 

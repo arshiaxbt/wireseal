@@ -220,7 +220,7 @@ export async function GET() {
     '- Open-Source Licensing: Hybrid Open-Core — AGPL-3.0-only for `apps/gateway`, `apps/verifier`, `apps/web`, and `packages/db` (commercial license & SLA via `support@wireseal.dev`); Apache-2.0 for `@wireseal/shared`, `@wireseal/sdk`, Python `wireseal`, and standalone `wireseal-verify` CLI.',
     '- Self-Hosting & Support: Prebuilt multi-arch OCI image (`ghcr.io/arshiaxbt/wireseal:latest`) with optional constant-time `WIRESEAL_SELFHOST_API_KEY` and IPv6 dual-stack (`HOST=::`), or Cloudflare Workers + Neon Postgres. Optional hosting support: `0xarshia.eth` (`https://wireseal.dev/pricing#support`).',
     '- Edge Runtime: Cloudflare Workers (Hono gateway, Durable Object quota & 30d analytics coordinator, Edge Cache API, D1 receipts, KV ciphertext cache, Next.js 16 OpenNext portal) + Neon Postgres Free ($0/mo up to ~48K req/day).',
-    '- Internationalization: Portal localized in English (EN), Persian/Farsi (FA), Chinese (ZH), and Spanish (ES).',
+    '- Internationalization: Portal localized across 12 languages with subfolder URLs — English (EN, unprefixed), Persian/Farsi (FA, /fa, RTL), Chinese (ZH, /zh), Spanish (ES, /es), Japanese (JA, /ja), Korean (KO, /ko), German (DE, /de), French (FR, /fr), Brazilian Portuguese (PT, /pt), Russian (RU, /ru), Arabic (AR, /ar, RTL), and Turkish (TR, /tr) across 14 core routes with 13-way bidirectional hreflang.',
     '',
     '## Links',
     `- Portal: ${appUrl}`,

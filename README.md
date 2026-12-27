@@ -249,7 +249,7 @@ Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, provid
 | [`@wireseal/db`](packages/db) | `5.1.x` | [AGPL-3.0-only](packages/db/LICENSE) | Drizzle schemas for Neon Postgres, D1 receipt store & R2 NDJSON shards |
 | [`@wireseal/gateway`](apps/gateway) | `5.1.x` | [AGPL-3.0-only](apps/gateway/LICENSE) | Cloudflare Worker OpenAI/Anthropic/MCP/Decision/Multimodal gateway |
 | [`@wireseal/verifier`](apps/verifier) | `5.1.x` | [AGPL-3.0-only](apps/verifier/LICENSE) | C2SP Merkle compactor & opt-in BYOK TrustScore probe verifier |
-| [`@wireseal/web`](apps/web) | `5.1.x` | [AGPL-3.0-only](apps/web/LICENSE) | Next.js 16 portal, `/observatory`, `/keys`, `/verify`, WebMCP (`EN/FA/ZH/ES`) |
+| [`@wireseal/web`](apps/web) | `5.1.x` | [AGPL-3.0-only](apps/web/LICENSE) | Next.js 16 portal, `/observatory`, `/keys`, `/verify`, WebMCP (12 languages incl. FA/AR RTL) |
 
 - **No-Core-Gutting Pledge:** Core gateway routing, Ed25519 signing, C2SP Merkle logging, `0%`-markup BYOK vault, all 8 modifiers, Anti-StealC firewall, and portal features remain open source forever ([CONTRIBUTING.md](CONTRIBUTING.md#no-core-gutting-pledge)).
 - **Commercial License & Enterprise SLA:** Need to embed Wireseal Gateway (`apps/*`) inside closed-source software without `AGPL-3.0-only` copyleft obligations, or want a commercial support SLA? Contact [`support@wireseal.dev`](mailto:support@wireseal.dev).

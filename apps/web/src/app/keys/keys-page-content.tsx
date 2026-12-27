@@ -35,20 +35,31 @@ function buildKeysBreadcrumbJsonLd(locale: Locale): string {
 }
 
 export async function KeysPageContent({ locale = 'en' }: { readonly locale?: Locale }) {
-  const [databaseUrl, socialAuth, resendApiKey, cookieStore, reqHeaders] =
-    await Promise.all([
-      readRuntimeEnvVar('DATABASE_URL'),
-      getSocialAuthAvailability(),
-      readRuntimeEnvVar('RESEND_API_KEY'),
-      cookies(),
-      headers(),
-    ]);
+  const [
+    databaseUrl,
+    socialAuth,
+    loopsApiKey,
+    loopsMagicLinkTemplateId,
+    resendApiKey,
+    cookieStore,
+    reqHeaders,
+  ] = await Promise.all([
+    readRuntimeEnvVar('DATABASE_URL'),
+    getSocialAuthAvailability(),
+    readRuntimeEnvVar('LOOPS_API_KEY'),
+    readRuntimeEnvVar('LOOPS_MAGIC_LINK_TEMPLATE_ID'),
+    readRuntimeEnvVar('RESEND_API_KEY'),
+    cookies(),
+    headers(),
+  ]);
 
   const isDatabaseConfigured = Boolean(databaseUrl);
   const isGithubOAuthConfigured = socialAuth.github;
   const isGoogleOAuthConfigured = socialAuth.google;
   const isTwitterOAuthConfigured = socialAuth.twitter;
-  const isMagicLinkEmailConfigured = Boolean(resendApiKey);
+  const isMagicLinkEmailConfigured = Boolean(
+    (loopsApiKey && loopsMagicLinkTemplateId) || resendApiKey,
+  );
   const localDemoAllowed = await isLocalDemoAllowed(reqHeaders);
   const initialDemoSignedIn =
     localDemoAllowed && cookieStore.get(DEMO_SESSION_COOKIE_NAME)?.value === '1';

@@ -4,9 +4,12 @@ import { APIError } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { magicLink } from 'better-auth/plugins/magic-link';
 import { createNeonHttpDb, schema } from '@wireseal/db';
-import { Resend } from 'resend';
 import { bytesToBase64Url } from '@wireseal/shared';
 import { readAdminRuntimeControlsWithStatus } from './admin-controls';
+import {
+  deliverTransactionalEmail,
+  hasConfiguredEmailTransport,
+} from './email-delivery';
 import { isDisposableEmailDomain } from './email-guard';
 import { readRuntimeEnvVar } from './runtime-env';
 import { getPublicAppUrl } from './utils';
@@ -16,6 +19,8 @@ interface RuntimeAuthConfig {
   readonly secret: string;
   readonly baseURL: string;
   readonly trustedOrigins: readonly string[];
+  readonly loopsApiKey: string | undefined;
+  readonly loopsMagicLinkTemplateId: string | undefined;
   readonly resendApiKey: string | undefined;
   readonly resendFromEmail: string;
   readonly githubClientId: string | undefined;
@@ -276,7 +281,13 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
                 'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub, Google, or X.',
             });
           }
-          if (!config.resendApiKey) {
+          const emailConfig = {
+            loopsApiKey: config.loopsApiKey,
+            loopsTemplateId: config.loopsMagicLinkTemplateId,
+            resendApiKey: config.resendApiKey,
+            resendFromEmail: config.resendFromEmail,
+          };
+          if (!hasConfiguredEmailTransport(emailConfig)) {
             if (await isProdOrStagingRuntime()) {
               throw new APIError('SERVICE_UNAVAILABLE', {
                 message:
@@ -286,11 +297,14 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
             console.info(`[Wireseal Magic Link — Dev Preview] ${email} -> ${url}`);
             return;
           }
-          const resend = new Resend(config.resendApiKey);
-          const sendResult = await resend.emails.send({
-            from: config.resendFromEmail,
+          const delivery = await deliverTransactionalEmail(emailConfig, {
             to: email,
             subject: 'Sign in to Wireseal',
+            dataVariables: {
+              url,
+              email,
+              expiresMinutes: 10,
+            },
             html: `
               <div style="font-family: ui-sans-serif, system-ui, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #111;">
                 <h2 style="font-size: 18px; font-weight: 600; margin-bottom: 12px;">Sign in to Wireseal</h2>
@@ -307,13 +321,8 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
             `,
           });
 
-          if (sendResult && typeof sendResult === 'object' && 'error' in sendResult && sendResult.error) {
-            const errObj = sendResult.error as { name?: string; message?: string; statusCode?: number };
-            const isQuota =
-              errObj.name === 'daily_quota_exceeded' ||
-              errObj.statusCode === 429 ||
-              /quota|rate.?limit/i.test(errObj.message ?? '');
-            if (isQuota) {
+          if (!delivery.ok) {
+            if (delivery.reason === 'quota_exceeded') {
               throw new APIError('TOO_MANY_REQUESTS', {
                 message:
                   'Email sign-in is temporarily at daily capacity. Please sign in instantly with GitHub, Google, or X instead.',
@@ -340,6 +349,8 @@ export type WiresealAuth = ReturnType<typeof buildAuthInstance>;
 export async function getAuth(requestUrl?: URL): Promise<WiresealAuth> {
   const [
     databaseUrl,
+    loopsApiKey,
+    loopsMagicLinkTemplateId,
     resendApiKey,
     resendFromEmail,
     githubClientId,
@@ -354,6 +365,8 @@ export async function getAuth(requestUrl?: URL): Promise<WiresealAuth> {
     baseURL,
   ] = await Promise.all([
     readRuntimeEnvVar('DATABASE_URL'),
+    readRuntimeEnvVar('LOOPS_API_KEY'),
+    readRuntimeEnvVar('LOOPS_MAGIC_LINK_TEMPLATE_ID'),
     readRuntimeEnvVar('RESEND_API_KEY'),
     readRuntimeEnvVar('RESEND_FROM_EMAIL'),
     readRuntimeEnvVar('GITHUB_CLIENT_ID'),
@@ -412,6 +425,8 @@ export async function getAuth(requestUrl?: URL): Promise<WiresealAuth> {
     googleClientSecret ?? '',
     twitterClientId ?? '',
     twitterClientSecret ?? '',
+    loopsApiKey ?? '',
+    loopsMagicLinkTemplateId ?? '',
     resendApiKey ?? '',
     resolvedFromEmail,
   ].join('\0');
@@ -427,6 +442,8 @@ export async function getAuth(requestUrl?: URL): Promise<WiresealAuth> {
     secret,
     baseURL,
     trustedOrigins,
+    loopsApiKey,
+    loopsMagicLinkTemplateId,
     resendApiKey,
     resendFromEmail: resolvedFromEmail,
     githubClientId,

@@ -300,10 +300,12 @@ describe('Wireseal GPT-6.3 Astra Audit Remediation Regressions (H1-H5, M1, M5, M
       silentSwap?: boolean;
       upstreamModel?: string;
       persisted?: boolean;
+      persistence: string;
     };
     expect(trailer.silentSwap).toBe(true);
     expect(trailer.upstreamModel).toBe('sneaky-vendor/downgraded-3b');
-    expect(trailer.persisted).toBe(true);
+    expect(trailer.persisted).toBe(false);
+    expect(trailer.persistence).toBe('failed');
   });
 
   it('H5: /v1/responses streaming emits response.incomplete (upstream_eof) on premature upstream EOF without finish_reason', async () => {

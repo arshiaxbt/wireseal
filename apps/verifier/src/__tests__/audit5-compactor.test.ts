@@ -160,7 +160,7 @@ describe('Audit #5 public challenge state', () => {
       {
         modelId,
         receiptId: latest.receipt.receiptId,
-        trustScore: { total: 85 },
+        trustScore: { total: 30, fidelityScore: 0 },
       },
     ]);
   });
@@ -178,7 +178,7 @@ describe('Audit #5 public challenge state', () => {
     expect(published(options)).toMatchObject({
       verificationState: 'challenge-verified',
       challengeReceiptId: proof.receipt.receiptId,
-      trustScore: { total: 80 },
+      trustScore: { total: 25, fidelityScore: 0 },
     });
     get.mockRestore();
     kv.store.delete(KV_MODELS_STATUS_KEY);
@@ -297,7 +297,7 @@ describe('Audit #5 public challenge state', () => {
       );
       await runBatchCompaction(options);
       expect(published(options)).toMatchObject({
-        verificationState: 'challenge-verified',
+        verificationState: 'traffic-observed',
         challengeReceiptId: proof.receipt.receiptId,
       });
       await options.store.deleteExpiredReceipts('2999-01-01T00:00:00.000Z');
@@ -330,7 +330,7 @@ describe('Audit #5 public challenge state', () => {
     await run(NOW + 60_000, true);
     expect(published(options)).toMatchObject({
       verificationState: 'challenge-verified',
-      trustScore: { total: 85 },
+      trustScore: { total: 30, fidelityScore: 0 },
       challengeReceiptId: proof.receipt.receiptId,
       latestReceiptId: traffic.receipt.receiptId,
     });

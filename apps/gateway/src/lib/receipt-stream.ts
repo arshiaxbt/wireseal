@@ -73,6 +73,7 @@ export interface ReceiptHeaderInput {
   readonly structuredOutput?: StructuredOutputHeaderStatus;
   readonly compatFallbacks?: readonly CompatFallback[];
   readonly receiptPersisted?: boolean;
+  readonly persistence?: ReceiptPersistence;
   readonly rateLimit?: QuotaRateLimitInfo | null;
   /** Emitted ONLY on stream === false. Must be omitted on stream === true. */
   readonly signature?: string;
@@ -142,7 +143,10 @@ export function buildWiresealHeaders(input: ReceiptHeaderInput): Record<string, 
   if (input.structuredOutput) {
     headers[WIRESEAL_HEADERS.STRUCTURED_OUTPUT] = input.structuredOutput;
   }
-  if (input.receiptPersisted !== undefined) {
+  if (input.persistence) {
+    headers[WIRESEAL_HEADERS.RECEIPT_PERSISTENCE] = input.persistence;
+    headers[WIRESEAL_HEADERS.RECEIPT_PERSISTED] = String(input.persistence === 'confirmed');
+  } else if (input.receiptPersisted !== undefined) {
     headers[WIRESEAL_HEADERS.RECEIPT_PERSISTED] = input.receiptPersisted ? 'true' : 'false';
   }
   if (input.rateLimit) {
@@ -158,6 +162,7 @@ export function buildWiresealHeaders(input: ReceiptHeaderInput): Record<string, 
 }
 
 export interface StreamReceiptTelemetry {
+  readonly finishReasons: readonly string[];
   readonly responseSha256: string;
   readonly promptTokens: number | null;
   readonly completionTokens: number | null;
@@ -205,6 +210,7 @@ export function createReceiptHashingStream(options: {
   readonly now: () => number;
   readonly streamProtocol?: 'openai' | 'anthropic' | 'openai-responses';
   readonly willPersistReceipt?: boolean;
+  readonly persistFinalReceipt?: (receipt: WiresealReceipt) => Promise<ReceiptPersistence>;
   readonly signFinalReceipt?: (
     telemetry: StreamTrailerReceiptContext,
   ) => Promise<WiresealReceipt | null>;
@@ -219,6 +225,7 @@ export function createReceiptHashingStream(options: {
   let promptTokens: number | null = null;
   let completionTokens: number | null = null;
   let cachedTokens = 0;
+  const finishReasons: string[] = [];
   let bytesStreamed = 0;
   let trailerEmitted = false;
   let finalSignedReceipt: WiresealReceipt | undefined;
@@ -247,10 +254,25 @@ export function createReceiptHashingStream(options: {
     const { event, dataLines } = sseFields(frame);
     const data = dataLines.join('\n').trim();
     // Decode usage once per event without changing any bytes entering the digest.
-    if (data.includes('"usage"') || data.includes('\\u') || data.includes('\\U')) {
+    if (data.includes('"finish_reason"') || data.includes('"stop_reason"') ||
+        data.includes('response.completed') || data.includes('response.incomplete') ||
+        data.includes('"usage"') || data.includes('\\u') || data.includes('\\U')) {
       try {
         const parsed = JSON.parse(data);
         recordUsage(parsed.usage);
+        if (Array.isArray(parsed.choices)) {
+          for (const choice of parsed.choices) {
+            if (typeof choice?.finish_reason === 'string') finishReasons.push(choice.finish_reason);
+          }
+        }
+        if (typeof parsed.delta?.stop_reason === 'string') finishReasons.push(parsed.delta.stop_reason);
+        if (parsed.type === 'response.completed') {
+          finishReasons.push(parsed.response?.output?.some?.((item: {type?: string}) =>
+            item.type === 'function_call') ? 'tool_calls' : 'stop');
+        }
+        if (parsed.type === 'response.incomplete') {
+          finishReasons.push(parsed.response?.incomplete_details?.reason ?? 'incomplete');
+        }
         if (parsed.type === 'response.completed' || parsed.type === 'response.incomplete') {
           recordUsage(parsed.response?.usage);
         }
@@ -290,6 +312,9 @@ export function createReceiptHashingStream(options: {
     });
     if (!signed) return null;
     finalSignedReceipt = signed;
+    const persistence = options.persistFinalReceipt
+      ? await options.persistFinalReceipt(signed)
+      : options.willPersistReceipt ? 'pending' : 'skipped';
     const summary = JSON.stringify({
       id: signed.receiptId,
       kid: signed.keyId,
@@ -298,7 +323,8 @@ export function createReceiptHashingStream(options: {
       toolCallSafety: signed.toolCallSafety ?? 'no-tools',
       silentSwap: signed.silentSwapDetected ?? false,
       ...(signed.upstreamModelReturned ? { upstreamModel: signed.upstreamModelReturned } : {}),
-      persisted: Boolean(options.willPersistReceipt || signed.silentSwapDetected || signed.toolCallSafety === 'blocked-undeclared' || signed.toolCallSafety === 'malformed-json'),
+      persistence,
+      persisted: persistence === 'confirmed',
     });
     return `: wireseal-receipt ${summary}\n\n`;
   }
@@ -309,6 +335,7 @@ export function createReceiptHashingStream(options: {
     const responseSha256 = computeHashOnce();
     const latencyMs = Math.max(0, options.now() - options.startedAtMs);
     resolveTelemetry({
+      finishReasons,
       responseSha256,
       promptTokens,
       completionTokens,
@@ -567,6 +594,30 @@ export async function persistReceiptIfRequested(options: {
   return true;
 }
 
+export type ReceiptPersistence = 'skipped' | 'pending' | 'confirmed' | 'failed';
+
+export async function reportReceiptPersistence(options: {
+  readonly headers: Headers;
+  readonly receiptStore: ReceiptStore | null;
+  readonly receipt: WiresealReceipt;
+  readonly shouldPersist: boolean;
+  readonly onBackgroundWrite: (promise: Promise<unknown>) => void;
+}): Promise<ReceiptPersistence> {
+  const { receipt, shouldPersist, receiptStore, headers } = options;
+  const incident = receipt.silentSwapDetected || receipt.toolCallSafety === 'blocked-undeclared' ||
+    receipt.toolCallSafety === 'malformed-json';
+  if (!shouldPersist && !incident) return 'skipped';
+  if (!receiptStore) return 'failed';
+  const write = persistReceiptIfRequested({ receipt, receiptStore, shouldPersist: true })
+    .catch(() => false);
+  if (/^(true|1)$/i.test(headers.get(WIRESEAL_HEADERS.PERSIST_RECEIPT)?.trim() ?? '') ||
+      headers.get('x-wireseal-sync-receipt') === 'true') {
+    return await write ? 'confirmed' : 'failed';
+  }
+  options.onBackgroundWrite(write);
+  return 'pending';
+}
+
 export function writeUsageAnalyticsPoint(
   dataset: AnalyticsEngineDatasetLike | undefined,
   point: {
@@ -665,6 +716,7 @@ export function emitGatewayTelemetryAndObservability(options: {
     tasks.push(
       recordLiveProviderObservation(options.env, {
         provider: options.upstreamProvider,
+        quotaSource: options.quotaSource,
         modelId: options.modelServed,
         status: options.status,
         ttftMs: options.ttftMs,

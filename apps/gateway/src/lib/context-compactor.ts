@@ -163,8 +163,17 @@ function compactTextBlock(text: string): string {
 
 function trimMiddleToolText(text: string): string {
   if (text.length <= MIDDLE_TOOL_TRIM_THRESHOLD_CHARS) return text;
-  const head = text.slice(0, MIDDLE_TOOL_HEAD_CHARS);
-  const tail = text.slice(text.length - MIDDLE_TOOL_TAIL_CHARS);
+  let headEnd = MIDDLE_TOOL_HEAD_CHARS;
+  let tailStart = text.length - MIDDLE_TOOL_TAIL_CHARS;
+  // Drop entire masked spans on either boundary, never leave half a placeholder.
+  for (const match of text.matchAll(/__WSL_SECRET_[0-9a-f]{32}_\d+__/g)) {
+    const start = match.index!;
+    const end = start + match[0].length;
+    if (start < headEnd && headEnd < end) headEnd = start;
+    if (start < tailStart && tailStart < end) tailStart = end;
+  }
+  const head = text.slice(0, headEnd);
+  const tail = text.slice(tailStart);
   const omitted = text.length - head.length - tail.length;
   return `${head}\n... (middle tool output compacted: ${omitted} chars omitted) ...\n${tail}`;
 }

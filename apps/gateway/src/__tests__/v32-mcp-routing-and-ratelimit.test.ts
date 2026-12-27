@@ -397,8 +397,8 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           slug: 'coding-stack',
           name: 'My Coding Stack',
           steps: [
-            { modelId: 'prime-intellect/intellect-4:free', provider: 'openrouter' },
-            { modelId: 'z-ai/glm-5.3:free', provider: 'openrouter' },
+            { modelId: 'google/gemma-4-26b-a4b-it:free', provider: 'vaaya' },
+            { modelId: 'google/gemma-4-31b-it:free', provider: 'clod' },
           ],
           zdrOnly: true,
           createdAt: nowIso,
@@ -425,6 +425,8 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       let failFirstIntellectCall = false;
       const app = createGatewayApp({
         resolveUserCredentials: async () => [
+          { provider: 'clod', apiKey: 'clod-test', quotaSource: 'byok' },
+          { provider: 'vaaya', apiKey: 'vaaya-test', quotaSource: 'byok' },
           { provider: 'openrouter', apiKey: 'sk-or-v1-a3-key', quotaSource: 'oauth-openrouter' },
           { provider: 'google-ai-studio', apiKey: 'AIzaSyA3TestKey1234567890', quotaSource: 'byok' },
         ],
@@ -432,7 +434,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         sleepImpl: async () => {},
         fetchImpl: async (_url, init) => {
           const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
-          if (failFirstIntellectCall && body.model === 'prime-intellect/intellect-4:free') {
+          if (failFirstIntellectCall && (body.model === 'prime-intellect/intellect-4:free' || body.model === 'google/gemma-4-26b-a4b-it:free')) {
             failFirstIntellectCall = false;
             return new Response(JSON.stringify({ error: { message: 'rate limited' } }), {
               status: 429,
@@ -505,7 +507,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         ctxCombo.executionCtx,
       );
       expect(comboRes.status).toBe(200);
-      expect(comboRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('z-ai/glm-5.3:free');
+      expect(comboRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('google/gemma-4-31b-it:free');
       expect(comboRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
       await ctxCombo.flushWaitUntil();
 
@@ -529,7 +531,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       );
       expect(fastComboRes.status).toBe(200);
       expect(fastComboRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe(
-        'prime-intellect/intellect-4:free',
+        'google/gemma-4-26b-a4b-it:free',
       );
 
       // 5. Unknown combo returns crisp 404 combo_not_found
@@ -1069,6 +1071,8 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
 
       const app = createGatewayApp({
         resolveUserCredentials: async () => [
+          { provider: 'clod', apiKey: 'clod-mcp-key', quotaSource: 'byok', keyLabel: 'primary' },
+          { provider: 'vaaya', apiKey: 'vaaya-mcp-key', quotaSource: 'byok', keyLabel: 'primary' },
           {
             provider: 'openrouter',
             apiKey: 'sk-or-v1-mcp-user-vault-key',
@@ -1274,7 +1278,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         ctxDelegate.executionCtx,
       );
       expect(delegateRes.status).toBe(200);
-      expect(['Bearer sk-or-v1-mcp-user-vault-key', 'Bearer kilo_pat_expiring_soon']).toContain(
+      expect(['Bearer clod-mcp-key', 'Bearer vaaya-mcp-key']).toContain(
         capturedUpstreamAuth,
       );
       const delegateJson = (await delegateRes.json()) as {

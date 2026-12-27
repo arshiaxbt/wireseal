@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   base64ToBytes,
+  buildVerificationKeyring,
   bytesToBase64Url,
   constantTimeEqual,
   exportPublicJwk,
@@ -153,4 +154,9 @@ export function generateNonce(byteLength = 16): string {
   const bytes = new Uint8Array(new ArrayBuffer(byteLength));
   crypto.getRandomValues(bytes);
   return bytesToBase64Url(bytes);
+}
+
+export function verifierJwks(active: Ed25519PublicJwk, env: VerifierEnv) {
+  return buildVerificationKeyring(active, env.WIRESEAL_ED25519_PREVIOUS_PUBLIC_KEYS_JSON,
+    env.WIRESEAL_ED25519_ADDITIONAL_PUBLIC_JWKS);
 }

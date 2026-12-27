@@ -170,6 +170,8 @@ export interface ProviderMetadata {
   readonly resetScheduleType: ProviderResetScheduleType;
   readonly tokenExpiryDays: number | null;
   readonly privacyPolicy: PrivacyPolicy;
+  /** Credential-dependent exceptions that prevent a strict retention guarantee. */
+  readonly privacyNote?: string;
   readonly complianceGate?: ComplianceGate;
   /** Default secret / sentinel injected for zero-signup remote cloud pools (`'0000000000'` or `'keyless'`). */
   readonly zeroSignupDefaultSecret?: string;
@@ -184,6 +186,7 @@ export interface ProviderMetadata {
  * Consumed by both `apps/gateway` and `apps/web`.
  */
 export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMetadata>> = {
+  // Endpoint inventory alone cannot exclude account-level Safety Retention or BYOK exceptions.
   openrouter: {
     id: 'openrouter',
     name: 'OpenRouter Free',
@@ -200,7 +203,8 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     estimatedDailyTokens: 150_000,
     resetScheduleType: 'utc-midnight',
     tokenExpiryDays: null,
-    privacyPolicy: 'zdr',
+    privacyPolicy: 'upstream-trains',
+    privacyNote: 'Endpoint retention and training policies vary. Strict routing excludes unverified account settings and BYOK exceptions.',
     hardStopGuaranteed: true,
     badgeLabel: '1-Click OAuth',
   },
@@ -245,6 +249,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     hardStopGuaranteed: true,
     badgeLabel: 'Free BYOK',
   },
+  // Groq ZDR is organization/feature opt-in. A free key does not attest those settings.
   groq: {
     id: 'groq',
     name: 'Groq Free',
@@ -261,7 +266,8 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     estimatedDailyTokens: 200_000,
     resetScheduleType: 'rolling-rpm',
     tokenExpiryDays: null,
-    privacyPolicy: 'zdr',
+    privacyPolicy: 'upstream-logs-no-train',
+    privacyNote: 'ZDR depends on organization settings and feature support. A Groq API key alone does not establish eligibility.',
     hardStopGuaranteed: true,
     badgeLabel: 'Free BYOK',
   },
@@ -1580,10 +1586,10 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: false,
       inputModalities: ['text'],
-      privacyPolicy: 'zdr',
+      privacyPolicy: 'upstream-logs-no-train',
       probeTrack: 'track-b-behavioral',
       description:
-        'Flagship MIT-licensed 753B MoE software engineering and agentic coding model with 1M context, 943K max output, and 3-provider failover across OpenRouter :free (ZDR), Runcrate, and Waterfall.',
+        'Flagship MIT-licensed 753B MoE software engineering and agentic coding model with 1M context, 943K max output, and 3-provider failover across OpenRouter :free, Runcrate, and Waterfall.',
       routes: [
         {
           provider: 'openrouter',
@@ -1592,7 +1598,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-trains',
           priority: 1,
         },
         {
@@ -1642,10 +1648,10 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: false,
       inputModalities: ['text'],
-      privacyPolicy: 'zdr',
+      privacyPolicy: 'upstream-trains',
       probeTrack: 'track-b-behavioral',
       description:
-        'Frontier 550B-A55B hybrid Transformer-Mamba reasoning powerhouse with 1M context and recurring $0 failover across OpenRouter (ZDR), Kilo Gateway, Requesty, NVIDIA NIM, Waterfall, LLMTR, BlockRun, and LLM.kiwi.',
+        'Frontier 550B-A55B hybrid Transformer-Mamba reasoning powerhouse with 1M context and recurring $0 failover across OpenRouter, Kilo Gateway, Requesty, NVIDIA NIM, Waterfall, LLMTR, BlockRun, and LLM.kiwi.',
       routes: [
         {
           provider: 'openrouter',
@@ -1654,7 +1660,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-trains',
           priority: 1,
         },
         {
@@ -1756,10 +1762,10 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: true,
       inputModalities: ['text', 'image', 'video'],
-      privacyPolicy: 'zdr',
+      privacyPolicy: 'upstream-trains',
       probeTrack: 'track-b-behavioral',
       description:
-        '120B-A12B hybrid Mamba-2/MoE Vision-Language model with 1M context for documents, GUI screenshots, and video understanding across 6 pools: OpenRouter (ZDR), NVIDIA NIM, Kilo Gateway, Waterfall, LLMTR, and BlockRun.',
+        '120B-A12B hybrid Mamba-2/MoE Vision-Language model with 1M context for documents, GUI screenshots, and video understanding across 6 pools: OpenRouter, NVIDIA NIM, Kilo Gateway, Waterfall, LLMTR, and BlockRun.',
       routes: [
         {
           provider: 'openrouter',
@@ -1768,7 +1774,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-trains',
           priority: 1,
         },
         {
@@ -1852,7 +1858,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 dense 31B multimodal all-rounder with native thinking, text, image, and video understanding over 256K context and 6-provider failover across OpenRouter (ZDR), CLōD (ZDR), Requesty, Google AI Studio, AMD Token Factory (ZDR), and Waterfall.',
+        'Apache-2.0 dense 31B multimodal all-rounder with native thinking, text, image, and video understanding over 256K context and 6-provider failover across OpenRouter, CLōD (ZDR), Requesty, Google AI Studio, AMD Token Factory (ZDR), and Waterfall.',
       routes: [
         {
           provider: 'openrouter',
@@ -1861,7 +1867,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-trains',
           priority: 1,
         },
         {
@@ -1953,10 +1959,10 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: false,
       inputModalities: ['text'],
-      privacyPolicy: 'zdr',
+      privacyPolicy: 'upstream-logs-no-train',
       probeTrack: 'track-b-behavioral',
       description:
-        'Ultra-fast 30B-A3B MoE agentic model with 1M context and 7-provider recurring $0 failover across OpenRouter (ZDR), Requesty, BazaarLink, NVIDIA NIM, Kilo Gateway, Plugsky, and BlockRun.',
+        'Ultra-fast 30B-A3B MoE agentic model with 1M context and 7-provider recurring $0 failover across OpenRouter, Requesty, BazaarLink, NVIDIA NIM, Kilo Gateway, Plugsky, and BlockRun.',
       routes: [
         {
           provider: 'openrouter',
@@ -1965,7 +1971,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-trains',
           priority: 1,
         },
         {
@@ -2070,7 +2076,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 sparse 26B-A4B MoE multimodal model over 256K context with 6-provider failover across OpenRouter (ZDR), Vaaya (ZDR), Cloudflare Workers AI (ZDR), Google AI Studio, Routeway, and Waterfall.',
+        'Apache-2.0 sparse 26B-A4B MoE multimodal model over 256K context with 6-provider failover across OpenRouter, Vaaya (ZDR), Cloudflare Workers AI (ZDR), Google AI Studio, Routeway, and Waterfall.',
       routes: [
         {
           provider: 'openrouter',
@@ -2079,7 +2085,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-trains',
           priority: 1,
         },
         {
@@ -2184,7 +2190,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Full omni-modal 30B-A3B perception and reasoning model accepting text, image, audio, and video over 256K context with 6-provider failover across OpenRouter (ZDR), TokenRouter (ZDR), Requesty, NVIDIA NIM, Kilo Gateway, and BlockRun.',
+        'Full omni-modal 30B-A3B perception and reasoning model accepting text, image, audio, and video over 256K context with 6-provider failover across OpenRouter, TokenRouter (ZDR), Requesty, NVIDIA NIM, Kilo Gateway, and BlockRun.',
       routes: [
         {
           provider: 'openrouter',
@@ -2193,7 +2199,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-trains',
           priority: 1,
         },
         {
@@ -2284,10 +2290,10 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: false,
       inputModalities: ['text'],
-      privacyPolicy: 'zdr',
+      privacyPolicy: 'upstream-trains',
       probeTrack: 'track-a-logprob',
       description:
-        '284B MoE (13B active) post-trained on DeepSeek-V4-Flash-Base with 1M context, agentic reasoning, tool calling, and native Track-A logprobs across OpenRouter (ZDR), Kilo Gateway, and Waterfall.',
+        '284B MoE (13B active) post-trained on DeepSeek-V4-Flash-Base with 1M context, agentic reasoning, tool calling, and native Track-A logprobs across OpenRouter, Kilo Gateway, and Waterfall.',
       routes: [
         {
           provider: 'openrouter',
@@ -2296,7 +2302,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: true,
           probeTrack: 'track-a-logprob',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-trains',
           priority: 1,
         },
         {
@@ -2345,10 +2351,10 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: false,
       inputModalities: ['text'],
-      privacyPolicy: 'zdr',
+      privacyPolicy: 'upstream-trains',
       probeTrack: 'track-a-logprob',
       description:
-        'Apache-2.0 40B-A2.5B open coding specialist with 256K context, native Track-A logprob verification, and failover across OpenRouter (ZDR), Kilo Gateway, and Waterfall.',
+        'Apache-2.0 40B-A2.5B open coding specialist with 256K context, native Track-A logprob verification, and failover across OpenRouter, Kilo Gateway, and Waterfall.',
       routes: [
         {
           provider: 'openrouter',
@@ -2357,7 +2363,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: true,
           probeTrack: 'track-a-logprob',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-trains',
           priority: 1,
         },
         {
@@ -2406,10 +2412,10 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: false,
       inputModalities: ['text'],
-      privacyPolicy: 'zdr',
+      privacyPolicy: 'upstream-trains',
       probeTrack: 'track-b-behavioral',
       description:
-        'Purpose-built Dec 2026 1M-context tool-calling and agent execution specialist with dual $0 failover across OpenRouter (ZDR) and Kilo Gateway.',
+        'Purpose-built Dec 2026 1M-context tool-calling and agent execution specialist with dual $0 failover across OpenRouter and Kilo Gateway.',
       routes: [
         {
           provider: 'openrouter',
@@ -2418,7 +2424,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-trains',
           priority: 1,
         },
         {
@@ -2467,10 +2473,10 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: true,
       inputModalities: ['text', 'image'],
-      privacyPolicy: 'zdr',
+      privacyPolicy: 'upstream-trains',
       probeTrack: 'track-a-logprob',
       description:
-        'Live Dec 2026 1M-context multimodal agentic coding model (943K max output, vision, native Track-A logprobs) with dual $0 failover across OpenRouter (ZDR) and Kilo Gateway.',
+        'Live Dec 2026 1M-context multimodal agentic coding model (943K max output, vision, native Track-A logprobs) with dual $0 failover across OpenRouter and Kilo Gateway.',
       routes: [
         {
           provider: 'openrouter',
@@ -2479,7 +2485,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: true,
           probeTrack: 'track-a-logprob',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-trains',
           priority: 1,
         },
         {
@@ -2528,7 +2534,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: false,
       inputModalities: ['text'],
-      privacyPolicy: 'zdr',
+      privacyPolicy: 'upstream-trains',
       probeTrack: 'track-a-logprob',
       description:
         'Ultra-compact Nov 2026 Liquid Foundation Model (1.7B, 256K context, native Track-A logprobs) built for massive parallel extraction, summarization, and micro-subagents.',
@@ -2540,7 +2546,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: true,
           probeTrack: 'track-a-logprob',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-trains',
           priority: 1,
         },
         {
@@ -3982,7 +3988,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'qwen/qwen3.8-27b',
       name: 'Qwen3.8 27B',
       family: 'qwen3.8',
-      bestFor: '6-Pool 450 t/s ZDR',
+      bestFor: 'Fast Vision and Code',
       category: 'vision',
       scores: { reasoning: 85, coding: 86, speed: 97 },
       typicalTokPerSec: 450,
@@ -4004,7 +4010,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 Qwen3.8 27B vision and code model accelerated to ~450 tok/s with 6-provider failover across Groq LPU (ZDR), Cloudflare Workers AI (ZDR), Synap402 (US ZDR), AMD Token Factory (ZDR), LLMTR, and ModelScope.',
+        'Apache-2.0 Qwen3.8 27B vision and code model accelerated to ~450 tok/s with 6-provider failover across Groq LPU, Cloudflare Workers AI (ZDR), Synap402 (US ZDR), AMD Token Factory (ZDR), LLMTR, and ModelScope.',
       routes: [
         {
           provider: 'groq',
@@ -4013,7 +4019,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-logs-no-train',
           priority: 1,
         },
         {
@@ -5211,15 +5217,12 @@ export const STARTER_COMBO_TEMPLATES: readonly StarterComboTemplate[] = [
   {
     slug: 'strict-zdr',
     name: 'Strict ZDR Pool',
-    description:
-      'Zero-Data-Retention failover pool restricted exclusively to ZDR-verified recurring $0 routes across GLM-5.3, DeepSeek V4.1 Flash (Vaaya ZDR), INTELLECT-4, Gemma 4 31B (CLōD/OpenRouter ZDR), Nemotron Lightning, and Qwen3.8 (Groq/CF ZDR).',
+    description: 'Failover restricted to recurring free routes with strict zero data retention.',
     zdrOnly: true,
     steps: [
-      { modelId: 'z-ai/glm-5.3:free' },
+      { modelId: 'z-ai/glm-5.3-flash' },
       { modelId: 'deepseek/deepseek-v4.1-flash-1017' },
-      { modelId: 'prime-intellect/intellect-4:free' },
       { modelId: 'google/gemma-4-31b-it:free' },
-      { modelId: 'nvidia/nemotron-3.5-lightning:free' },
       { modelId: 'qwen/qwen3.8-27b' },
     ],
   },
@@ -5355,7 +5358,7 @@ export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [
       'thinkingmachines/inkling-2-mini',
     ],
     category: 'fast',
-    description: 'Ultra-fast 450 tok/s LPU alias resolving to Qwen3.8 27B (Groq/Cloudflare/AMD ZDR).',
+    description: 'Ultra-fast 450 tok/s LPU alias resolving to Qwen3.8 27B (Groq, Cloudflare and AMD).',
   },
 ] as const;
 
@@ -5464,7 +5467,7 @@ export function getNeverStopChainForModel(
           return Boolean(m?.routes.some((r) => r.privacyPolicy === 'zdr'));
         })
       : cascade;
-    return filtered.length > 0 ? filtered : cascade;
+    return filtered;
   }
 
   const target = getModelByIdMap().get(parsed.baseModelId);
@@ -5479,7 +5482,7 @@ export function getNeverStopChainForModel(
     eligibleRoutesOf(target).map((r) => r.provider),
   );
   const coveredProviders = new Set<UpstreamProviderId>(targetProviders);
-  const chain: WiresealModel[] = [target];
+  const chain: WiresealModel[] = targetProviders.size ? [target] : [];
   const usedIds = new Set<string>([target.id]);
 
   while (chain.length < NEVER_STOP_PEER_CHAIN_LENGTH) {

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { detectSilentModelSwap } from '../lib/tool-safety.js';
+import { validDecision, validDecisionQuestions } from '../lib/decision-contract.js';
+import { OPENROUTER_STRICT } from '../lib/upstreams/openrouter-policy.js';
 import { Buffer } from 'node:buffer';
 import {
   detectProviderFromKeyPrefix,
@@ -66,7 +69,7 @@ import {
   createSignedWiresealReceipt,
   emitGatewayTelemetryAndObservability,
   parseReceiptPersistSampleRate,
-  persistReceiptIfRequested,
+  reportReceiptPersistence,
   shouldPersistReceiptForRequest,
 } from '../lib/receipt-stream.js';
 import {
@@ -271,6 +274,7 @@ function filterDecisionExtrasForProvider(
 }
 
 interface MediaCandidate {
+  readonly zdrRequired: boolean;
   readonly model: WiresealMediaModel;
   readonly route: MediaUpstreamRoute;
   readonly apiKey: string;
@@ -278,9 +282,18 @@ interface MediaCandidate {
   readonly quotaSource: QuotaSource;
 }
 
-interface MediaUpstreamOutput {
+interface MediaEvidence {
+  readonly returnedModel?: string;
+  readonly promptTokens?: number;
+  readonly completionTokens?: number;
+  readonly totalTokens?: number;
+}
+
+interface MediaUpstreamOutput extends MediaEvidence {
   readonly status?: 202;
   readonly body: Uint8Array;
+  /** Only unmodified provider bytes can serve as model and usage evidence. */
+  readonly passthrough?: boolean;
   readonly contentType: string;
   readonly upstreamOrigin: string;
   readonly upstreamRequestId: string | null;
@@ -392,10 +405,37 @@ function isFailoverStatus(status: number): boolean {
 }
 
 type MediaFetch = (url: string, init: RequestInit) => Promise<Response>;
-type MediaInvoker = (candidate: MediaCandidate, fetchMedia: MediaFetch) => Promise<MediaUpstreamOutput>;
+type MediaInvoker = (
+  candidate: MediaCandidate, fetchMedia: MediaFetch, readJson: (res: Response) => Promise<unknown>,
+) => Promise<MediaUpstreamOutput>;
+
+function mediaEvidence(value: unknown, provider: UpstreamProviderId): MediaEvidence {
+  if (!isRecord(value)) throw invalidMediaOutput(provider, 'Invalid upstream JSON envelope.');
+  const result = isRecord(value.result) ? value.result : value;
+  for (const envelope of result === value ? [value] : [value, result]) {
+    if (envelope.error || envelope.success === false ||
+        (typeof envelope.status === 'string' && /^(error|failed|failure)$/i.test(envelope.status)) ||
+        (typeof envelope.status === 'number' && envelope.status >= 400) ||
+        (isRecord(envelope.errors) && Object.keys(envelope.errors).length) ||
+        (Array.isArray(envelope.errors) && envelope.errors.length)) {
+      throw invalidMediaOutput(provider, 'Upstream returned an error envelope.');
+    }
+  }
+  const meta = isRecord(value.meta) ? value.meta : {};
+  const usage = [value.usage, result.usage, value.usageMetadata, value.usage_metadata, meta.billed_units]
+    .find(isRecord) ?? {};
+  const tokens = (...values: unknown[]) => values.find((n): n is number =>
+    typeof n === 'number' && Number.isSafeInteger(n) && n >= 0);
+  const promptTokens = tokens(usage.prompt_tokens, usage.input_tokens, usage.promptTokenCount, usage.prompt_token_count);
+  const completionTokens = tokens(usage.completion_tokens, usage.output_tokens, usage.candidatesTokenCount, usage.candidates_token_count);
+  const totalTokens = tokens(usage.total_tokens, usage.totalTokenCount, usage.total_token_count);
+  const model = [value.model, value.modelVersion, value.model_id, result.model, result.modelVersion, meta.model]
+    .find((id): id is string => typeof id === 'string' && Boolean(id.trim()));
+  return { returnedModel: model?.trim(), promptTokens, completionTokens, totalTokens };
+}
 
 async function invokeMediaCandidate(
-  { c, invoker, validateJson }: MediaPipelineOptions,
+  { c, invoker, validateJson, embeddingEncoding }: MediaPipelineOptions,
   candidate: MediaCandidate,
   deadlineMs: number,
 ): Promise<MediaUpstreamOutput> {
@@ -425,14 +465,39 @@ async function invokeMediaCandidate(
   };
   try {
     signal.throwIfAborted();
-    const output = await invoker(candidate, fetchMedia);
-    signal.throwIfAborted();
     const provider = candidate.route.provider;
-    if (validateJson && !validJsonBody(
-      new TextDecoder().decode(output.body),
-      (value) => validateJson(value, provider),
-    )) {
-      throw invalidMediaOutput(provider, `Invalid upstream ${candidate.model.modality} response.`);
+    let evidence: MediaEvidence | undefined;
+    const output = await invoker(candidate, fetchMedia, async (res) => {
+      const raw: unknown = await res.json();
+      evidence = mediaEvidence(raw, provider);
+      return raw;
+    });
+    signal.throwIfAborted();
+    let body = output.body;
+    if (validateJson || output.contentType.toLowerCase().includes('json')) {
+      const value: unknown = JSON.parse(new TextDecoder().decode(body));
+      // Pass-through adapters preserve the original bytes. Normalizers capture evidence
+      // before substituting the public model slug.
+      if (output.passthrough) evidence = mediaEvidence(value, provider);
+      if (candidate.model.modality === 'audio-stt' && (!isRecord(value) || typeof value.text !== 'string')) {
+        throw invalidMediaOutput(provider, 'Missing upstream transcript.');
+      }
+      if (validateJson && output.status !== 202 && !validateJson(value, provider)) {
+        throw invalidMediaOutput(provider, `Invalid upstream ${candidate.model.modality} response.`);
+      }
+      if (embeddingEncoding && isRecord(value) && Array.isArray(value.data)) {
+        for (const row of value.data) {
+          if (embeddingEncoding === 'base64' && Array.isArray(row.embedding)) {
+            const bytes = new Uint8Array(row.embedding.length * 4);
+            const view = new DataView(bytes.buffer);
+            row.embedding.forEach((n: number, i: number) => view.setFloat32(i * 4, n, true));
+            row.embedding = uint8ToBase64(bytes);
+          } else if (embeddingEncoding === 'float' && typeof row.embedding === 'string') {
+            row.embedding = decodeEmbedding(row.embedding);
+          }
+        }
+        body = new TextEncoder().encode(JSON.stringify(value));
+      }
     }
     if (
       candidate.model.modality === 'audio-tts' &&
@@ -440,7 +505,9 @@ async function invokeMediaCandidate(
     ) {
       throw invalidMediaOutput(provider, 'Upstream returned no audio payload.');
     }
-    return output;
+    const returnedModel = evidence?.returnedModel ?? response?.headers.get('x-model-id')?.trim() ??
+      response?.headers.get('x-model')?.trim();
+    return { ...output, ...evidence, body, returnedModel };
   } catch (error) {
     if (signal.aborted && !parent.aborted) {
       throw new MediaUpstreamError({
@@ -462,24 +529,37 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function decodeEmbedding(value: string): number[] | null {
+  if (!value || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return null;
+  const bytes = Buffer.from(value, 'base64');
+  if (!bytes.length || bytes.byteLength % 4 !== 0 || bytes.toString('base64') !== value) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const vector: number[] = [];
+  for (let i = 0; i < bytes.byteLength; i += 4) {
+    const n = view.getFloat32(i, true);
+    if (!Number.isFinite(n)) return null;
+    vector.push(n);
+  }
+  return vector;
+}
+
 function validEmbeddings(value: unknown, count: number): boolean {
   if (!isRecord(value) || !Array.isArray(value.data) || !count || value.data.length !== count) return false;
   const indices = new Set<number>();
+  let dimensions: number | undefined;
   return value.data.every((row, i) => {
-    if (!isRecord(row) || !Array.isArray(row.embedding) || !row.embedding.length) return false;
+    if (!isRecord(row)) return false;
+    const vector = typeof row.embedding === 'string' ? decodeEmbedding(row.embedding) : row.embedding;
+    if (!Array.isArray(vector) || !vector.length) return false;
+    dimensions ??= vector.length;
+    if (dimensions !== vector.length) return false;
     const index = row.index === undefined ? i : row.index;
     if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= count || indices.has(index)) {
       return false;
     }
     indices.add(index);
-    return row.embedding.every(Number.isFinite);
+    return vector.every((n) => typeof n === 'number' && Number.isFinite(Math.fround(n)));
   });
-}
-
-function validDecision(value: unknown, questions: Record<string, unknown>): boolean {
-  if (!isRecord(value) || value.error || !isRecord(value.answers)) return false;
-  const answers = value.answers;
-  return Object.keys(questions).every((key) => Object.hasOwn(answers, key) && answers[key] != null);
 }
 
 function validJsonBody(text: string, validate: (value: unknown) => boolean): boolean {
@@ -923,7 +1003,7 @@ export async function buildMediaCandidates(options: {
           });
           continue;
         }
-        candidates.push({ model, route, apiKey: cred.apiKey, keyLabel: cred.keyLabel, quotaSource: cred.quotaSource });
+        candidates.push({ model, route, zdrRequired: zdrOnly, apiKey: cred.apiKey, keyLabel: cred.keyLabel, quotaSource: cred.quotaSource });
       }
     }
   }
@@ -1030,6 +1110,8 @@ interface MediaPipelineOptions {
   readonly expectedModalities: readonly MediaModality[];
   readonly requestBytes: Uint8Array;
   readonly cacheEligible?: boolean;
+  readonly temperature?: number;
+  readonly embeddingEncoding?: 'float' | 'base64';
   readonly cacheNormalizedBody?: unknown;
   readonly redactSession?: RedactionSession | null;
   readonly invoker: MediaInvoker;
@@ -1086,13 +1168,17 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
     }
   }
 
+  const tokenMetered = expectedModalities.includes('embeddings') || expectedModalities.includes('decision');
+  const estimatedTokens = tokenMetered ? Math.max(1, Math.ceil(requestBytes.byteLength / 4)) : 0;
+  let actualTokens = 0;
+
   // Enforce per-key RPM / Playground caps + load active cooldowns in ONE QuotaCoordinatorDO RPC
   const { lease: mediaQuota, activeCooldowns: preloadedMediaCooldowns } =
     await acquireQuotaWithCooldowns(c.env, {
       userId: principal.userId,
       ...(principal.apiKeyId ? { apiKeyId: principal.apiKeyId } : {}),
       modelId: preResolved?.model.id ?? parsedSlug.baseModelId,
-      estimatedTokens: 0,
+      estimatedTokens,
       ttlMs: DEFAULT_LEASE_TTL_MS,
       quotaSource:
         principal.isPlayground && !principal.statelessProviderKey
@@ -1144,6 +1230,7 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
           modifiers: parsedSlug.modifiers,
           principal,
           isDeterministicEndpoint: true,
+          temperature: options.temperature,
           zdrOnly,
           stream: false,
           redactActive: redactSession?.active === true,
@@ -1226,7 +1313,7 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
         expectedModalities,
         userId: principal.userId,
         zdrOnly,
-        allowFallback,
+        allowFallback: allowFallback || neverStop,
         preloadedCooldowns: preloadedMediaCooldowns,
       });
       if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
@@ -1274,6 +1361,16 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
         // Other media endpoints may return non-JSON bytes.
       }
     }
+    const promptTokens = output.promptTokens ?? cachedHit?.promptTokens ?? null;
+    const completionTokens = output.completionTokens ?? cachedHit?.completionTokens ?? null;
+    const reported = (promptTokens ?? 0) + (completionTokens ?? 0);
+    if (!cachedHit && tokenMetered) {
+      actualTokens = promptTokens === null && completionTokens === null && output.totalTokens === undefined
+        ? estimatedTokens : Math.max(reported, output.totalTokens ?? 0);
+    }
+    const silentSwapDetected = candidate && output.returnedModel
+      ? detectSilentModelSwap(candidate.route.upstreamModelId, output.returnedModel, candidate.model.id)
+      : undefined;
     const status = output.status ?? 200;
     const endMs = runtime.now();
     const latencyMs = Math.max(1, endMs - startMs);
@@ -1290,9 +1387,9 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
       upstreamRequestId: output.upstreamRequestId,
       proofTier: cachedHit?.proofTier ?? ('T1-Audited' as const),
       quotaSource: cachedHit?.quotaSource ?? candidate!.quotaSource,
-      silentSwapDetected: false,
+      silentSwapDetected,
       toolCallSafety: 'no-tools' as const,
-      zdrEnforced: zdrOnly || candidate?.route.privacyPolicy === 'zdr',
+      zdrEnforced: zdrOnly && candidate?.route.privacyPolicy === 'zdr',
       failoverCount,
       failoverReason,
       attemptedProviders,
@@ -1303,15 +1400,15 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
       stream: false,
       requestSha256,
       responseSha256,
-      promptTokens: null,
-      completionTokens: null,
+      promptTokens,
+      completionTokens,
       ttftMs: latencyMs,
       latencyMs,
       issuedAtIso: new Date(endMs).toISOString(),
       ...(candidate ? {
         upstreamOrigin: output.upstreamOrigin,
         upstreamModelRequested: candidate.route.upstreamModelId,
-        upstreamModelReturned: candidate.route.upstreamModelId,
+        upstreamModelReturned: output.returnedModel,
         privacyPolicy: candidate.route.privacyPolicy,
       } : {}),
     });
@@ -1326,31 +1423,21 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
       // Sync explicitly requests a write, while an explicit persistence opt-out still wins.
       sampleRate: syncReceipt ? 1 : parseReceiptPersistSampleRate(c.env.RECEIPT_PERSIST_SAMPLE_RATE),
     });
-    let receiptPersisted = false;
-    if (shouldPersist) {
-      try {
-        const task = persistReceiptIfRequested({
-          shouldPersist,
-          receiptStore: resolveReceiptStore(c.env, runtime.receiptStore),
-          receipt: signedReceipt,
-        });
-        if (syncReceipt) {
-          receiptPersisted = await task;
-          if (!receiptPersisted) throw new Error('Receipt store unavailable');
-        } else {
-          safeWaitUntil(c, task.catch(() => false));
-        }
-      } catch {
-        return c.json({
-          error: {
-            message: 'Receipt storage is unavailable.',
-            type: 'server_error',
-            code: 'receipt_storage_error',
-          },
-        }, 503);
-      }
+    const persistence = await reportReceiptPersistence({
+      headers: c.req.raw.headers,
+      receiptStore: resolveReceiptStore(c.env, runtime.receiptStore),
+      shouldPersist,
+      receipt: signedReceipt,
+      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+    });
+    if (syncReceipt && persistence === 'failed') {
+      return c.json({ error: {
+        message: 'Receipt storage is unavailable.',
+        type: 'server_error',
+        code: 'receipt_storage_error',
+      } }, 503, { 'X-Wireseal-Receipt-Persistence': 'failed', 'X-Wireseal-Receipt-Persisted': 'false' });
     }
-    if (!cachedHit && status === 200 && edgeCacheUrl && output.contentType.toLowerCase().includes('json')) {
+    if (!cachedHit && !silentSwapDetected && status === 200 && edgeCacheUrl && output.contentType.toLowerCase().includes('json')) {
       safeWaitUntil(c, writeEdgeResponseCache(edgeCacheUrl, {
         bodyText: new TextDecoder().decode(output.body),
         contentType: output.contentType,
@@ -1358,8 +1445,8 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
         upstreamProvider: route.upstreamProvider,
         proofTier: route.proofTier,
         quotaSource: route.quotaSource,
-        promptTokens: null,
-        completionTokens: null,
+        promptTokens,
+        completionTokens,
       }, cacheDecision.ttlSeconds, endMs).catch(() => {}));
     }
 
@@ -1368,8 +1455,8 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
       modelId: route.modelServed,
       modelRequested: requestedModel,
       provider: route.upstreamProvider,
-      promptTokens: 0,
-      completionTokens: 0,
+      promptTokens: promptTokens ?? 0,
+      completionTokens: completionTokens ?? 0,
       cacheHit: Boolean(cachedHit),
       status,
       latencyMs,
@@ -1380,7 +1467,7 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
     };
     ownsLease = false;
     safeWaitUntil(c, Promise.allSettled([
-      releaseQuotaAndRecordCall(c.env, { ...usage, leaseId: mediaQuota.leaseId, actualTokens: 0 }),
+      releaseQuotaAndRecordCall(c.env, { ...usage, leaseId: mediaQuota.leaseId, actualTokens }),
       incrementApiKeyUsageAsync({
         env: c.env,
         apiKeyId: principal.apiKeyId,
@@ -1393,6 +1480,8 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
         env: c.env,
         fetchImpl: runtime.fetchImpl,
         protocol: 'openai',
+        operationName: candidate?.model.modality,
+        silentSwapDetected,
         modelServed: route.modelServed,
         upstreamProvider: route.upstreamProvider,
         quotaSource: route.quotaSource,
@@ -1406,7 +1495,7 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
 
     const wiresealHeaders = buildWiresealHeaders({
       ...route,
-      receiptPersisted,
+      persistence,
       rateLimit: mediaQuota.rateLimit,
       cacheStatus: cachedHit ? 'HIT' : cacheDecision.active ? 'MISS' : cacheDecision.emitHeader ? 'BYPASS' : undefined,
       redactedCount: redactSession?.redactedCount,
@@ -1434,7 +1523,7 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
       await releaseQuotaLease(c.env, {
         userId: principal.userId,
         leaseId: mediaQuota.leaseId,
-        actualTokens: 0,
+        actualTokens,
       }).catch(() => {});
     }
   }
@@ -1483,6 +1572,7 @@ async function executeMediaCandidates(
 
       if (mediaErr.status === 402 || mediaErr.status === 429 || mediaErr.status >= 500) {
         const failTelemetry = recordLiveTelemetryFailure(c.env, {
+          quotaSource: candidate.quotaSource,
           provider: candidate.route.provider,
           modelId: candidate.model.id,
           status: mediaErr.status,
@@ -1688,9 +1778,12 @@ mediaRoute.post('/v1/images/generations', async (c) => {
     startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['image'],
+    validateJson: (value) => isRecord(value) && Array.isArray(value.data) && value.data.length > 0 &&
+      value.data.every((image) => isRecord(image) &&
+        [image.b64_json, image.url].some((source) => typeof source === 'string' && source.trim())),
     requestBytes: new TextEncoder().encode(rawBodyText),
     redactSession,
-    invoker: async (candidate, fetchMedia) => {
+    invoker: async (candidate, fetchMedia, readJson) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'nvidia-nim') {
@@ -1718,7 +1811,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
         });
         if (res.status === 202) return pendingNvidiaJob(res);
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const json = (await res.json()) as {
+        const json = (await readJson(res)) as {
           artifacts?: Array<{ base64?: string }>;
           image?: string;
           data?: Array<{ b64_json?: string; url?: string }>;
@@ -1774,7 +1867,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         let b64 = '';
         if (ct.includes('application/json')) {
-          const json = (await res.json()) as { result?: { image?: string }; image?: string };
+          const json = (await readJson(res)) as { result?: { image?: string }; image?: string };
           b64 = json.result?.image ?? json.image ?? '';
         } else {
           const rawImg = new Uint8Array(await res.arrayBuffer());
@@ -1820,7 +1913,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
         await assertUpstreamOk(res, provider, candidate.apiKey);
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         if (ct.includes('application/json')) {
-          const json = (await res.json()) as {
+          const json = (await readJson(res)) as {
             created?: number;
             data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
             image?: string;
@@ -1909,7 +2002,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
     expectedModalities: ['audio-tts'],
     requestBytes: new TextEncoder().encode(rawBodyText),
     redactSession,
-    invoker: async (candidate, fetchMedia) => {
+    invoker: async (candidate, fetchMedia, readJson) => {
       const { provider, upstreamModelId } = candidate.route;
       const rawVoice = typeof parsed.voice === 'string' ? parsed.voice.trim() : '';
       const isGenericOpenAiVoice =
@@ -1940,6 +2033,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || 'audio/mpeg',
           upstreamOrigin: 'https://api.elevenlabs.io',
           upstreamRequestId: res.headers.get('request-id') ?? res.headers.get('x-request-id'),
@@ -1973,6 +2067,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || 'audio/wav',
           upstreamOrigin: 'https://api.cartesia.ai',
           upstreamRequestId: res.headers.get('x-request-id'),
@@ -1994,7 +2089,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const json = (await res.json()) as { audioContent?: string };
+        const json = (await readJson(res)) as { audioContent?: string };
         const audioBytes = json.audioContent ? base64ToUint8(json.audioContent) : new Uint8Array();
         return {
           body: audioBytes,
@@ -2025,7 +2120,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const json = (await res.json()) as {
+        const json = (await readJson(res)) as {
           candidates?: Array<{
             content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
           }>;
@@ -2073,7 +2168,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
         await assertUpstreamOk(res, provider, cf.apiToken);
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         if (ct.includes('application/json')) {
-          const json = (await res.json()) as {
+          const json = (await readJson(res)) as {
             result?: { audio?: string };
             audio?: string;
           };
@@ -2087,6 +2182,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
         }
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || 'audio/mpeg',
           upstreamOrigin: 'https://api.cloudflare.com',
           upstreamRequestId: res.headers.get('cf-ray'),
@@ -2115,6 +2211,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || 'audio/wav',
           upstreamOrigin: 'https://api.groq.com',
           upstreamRequestId: res.headers.get('x-groq-id') ?? res.headers.get('x-request-id'),
@@ -2154,6 +2251,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
           format === 'wav' ? 'audio/wav' : format === 'opus' ? 'audio/opus' : 'audio/mpeg';
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || fallbackCt,
           upstreamOrigin: 'https://api.fish.audio',
           upstreamRequestId: res.headers.get('x-request-id'),
@@ -2183,6 +2281,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || 'audio/mpeg',
           upstreamOrigin: 'https://vaaya.ai',
           upstreamRequestId: res.headers.get('x-request-id'),
@@ -2279,7 +2378,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
     expectedModalities: ['audio-stt'],
     requestBytes: fileBytes,
     redactSession,
-    invoker: async (candidate, fetchMedia) => {
+    invoker: async (candidate, fetchMedia, readJson) => {
       const { provider, upstreamModelId } = candidate.route;
       const audioMimeType = inferAudioMimeType(fileEntry.type, fileEntry.name);
       const audioFileName = fileEntry.name || 'audio.mp3';
@@ -2314,13 +2413,13 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const json = (await res.json()) as {
+        const json = (await readJson(res)) as {
           candidates?: Array<{
             content?: { parts?: Array<{ text?: string }> };
           }>;
         };
-        const text = (json.candidates?.[0]?.content?.parts ?? [])
-          .map((p) => (typeof p.text === 'string' ? p.text : ''))
+        const text = json.candidates?.[0]?.content?.parts
+          ?.map((p) => (typeof p.text === 'string' ? p.text : ''))
           .join('')
           .trim();
         const normalized = JSON.stringify({
@@ -2358,13 +2457,13 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
           },
         );
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const json = (await res.json()) as Record<string, unknown> & {
+        const json = (await readJson(res)) as Record<string, unknown> & {
           text?: string;
           language_code?: string;
         };
         const normalized = JSON.stringify({
           ...json,
-          text: typeof json.text === 'string' ? json.text : '',
+          text: json.text,
           language: json.language_code ?? language ?? null,
           model: candidate.model.id,
         });
@@ -2397,13 +2496,13 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
           body: outbound,
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const json = (await res.json()) as Record<string, unknown> & {
+        const json = (await readJson(res)) as Record<string, unknown> & {
           text?: string;
           language?: string;
         };
         const normalized = JSON.stringify({
           ...json,
-          text: typeof json.text === 'string' ? json.text : '',
+          text: json.text,
           language: json.language ?? language ?? null,
           model: candidate.model.id,
         });
@@ -2446,6 +2545,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
           upstreamOrigin: 'https://api.groq.com',
           upstreamRequestId: res.headers.get('x-groq-id') ?? res.headers.get('x-request-id'),
@@ -2489,7 +2589,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
               })(),
             });
         await assertUpstreamOk(res, provider, cf.apiToken);
-        const json = (await res.json()) as {
+        const json = (await readJson(res)) as {
           text?: string;
           result?: {
             text?: string;
@@ -2503,8 +2603,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
         const text =
           json.result?.text ??
           json.result?.results?.channels?.[0]?.alternatives?.[0]?.transcript ??
-          json.text ??
-          '';
+          json.text;
         const normalized = JSON.stringify({
           text,
           model: candidate.model.id,
@@ -2549,6 +2648,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
           upstreamOrigin: 'https://vaaya.ai',
           upstreamRequestId: res.headers.get('x-request-id'),
@@ -2582,6 +2682,9 @@ mediaRoute.post('/v1/embeddings', async (c) => {
     );
   }
 
+  if (parsed.encoding_format != null && !['float', 'base64'].includes(String(parsed.encoding_format))) {
+    return c.json({ error: { code: 'invalid_encoding_format', message: 'Expected float or base64.' } }, 400);
+  }
   const requestedModel =
     typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : 'wireseal/embed';
   const parsedSlug = parseModelSlugModifiers(requestedModel);
@@ -2606,6 +2709,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
     startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['embeddings'],
+    embeddingEncoding: parsed.encoding_format === 'base64' ? 'base64' : 'float',
     validateJson: (value, provider) => {
       const inputs = provider === 'cohere' && Array.isArray(effectiveParsed.inputs) && effectiveParsed.inputs.length
         ? effectiveParsed.inputs
@@ -2618,7 +2722,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
     cacheEligible: true,
     cacheNormalizedBody: effectiveParsed,
     redactSession,
-    invoker: async (candidate, fetchMedia) => {
+    invoker: async (candidate, fetchMedia, readJson) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'google-ai-studio') {
@@ -2648,7 +2752,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
             }),
           });
           await assertUpstreamOk(res, provider, candidate.apiKey);
-          const json = (await res.json()) as { embedding?: { values?: number[] } };
+          const json = (await readJson(res)) as { embedding?: { values?: number[] } };
           const values = Array.isArray(json.embedding?.values) ? json.embedding!.values! : [];
           const normalized = JSON.stringify({
             object: 'list',
@@ -2681,7 +2785,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const json = (await res.json()) as {
+        const json = (await readJson(res)) as {
           embeddings?: Array<{ values?: number[] }>;
         };
         const vectors = (json.embeddings ?? []).map((e) =>
@@ -2733,7 +2837,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
           body: JSON.stringify(cohereBody),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const json = (await res.json()) as {
+        const json = (await readJson(res)) as {
           id?: string;
           embeddings?: number[][] | { float?: number[][] };
           meta?: { billed_units?: { input_tokens?: number } };
@@ -2786,6 +2890,12 @@ mediaRoute.post('/v1/embeddings', async (c) => {
           headers['X-Title'] = 'Wireseal Gateway';
         }
         const embedBody: Record<string, unknown> = { ...effectiveParsed, model: upstreamModelId };
+        if (redactSession?.active) {
+          delete embedBody.user;
+          delete embedBody.safety_identifier;
+          delete embedBody.prompt_cache_key;
+        }
+        if (provider === 'openrouter' && candidate.zdrRequired) embedBody.provider = OPENROUTER_STRICT;
         if (
           provider === 'nvidia-nim' &&
           (typeof embedBody.input_type !== 'string' || !embedBody.input_type.trim())
@@ -2800,6 +2910,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
           upstreamOrigin: new URL(endpoint).origin,
           upstreamRequestId: res.headers.get('x-request-id'),
@@ -2831,7 +2942,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
           body: JSON.stringify({ text: textInputs }),
         });
         await assertUpstreamOk(res, provider, cf.apiToken);
-        const json = (await res.json()) as { result?: { data?: number[][] } };
+        const json = (await readJson(res)) as { result?: { data?: number[][] } };
         const vectors = json.result?.data ?? [];
         const normalized = JSON.stringify({
           object: 'list',
@@ -2910,11 +3021,15 @@ mediaRoute.post('/v1/rerank', async (c) => {
     startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['rerank'],
+    validateJson: (value) => isRecord(value) && Array.isArray(value.results) && value.results.length > 0 &&
+      value.results.every((row) => isRecord(row) && typeof row.index === 'number' &&
+        Number.isSafeInteger(row.index) && row.index >= 0 && row.index < effectiveDocuments.length &&
+        Number.isFinite(row.relevance_score)),
     requestBytes: new TextEncoder().encode(rawBodyText),
     cacheEligible: true,
     cacheNormalizedBody: effectiveParsed,
     redactSession,
-    invoker: async (candidate, fetchMedia) => {
+    invoker: async (candidate, fetchMedia, readJson) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'cohere') {
@@ -2936,7 +3051,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const json = (await res.json()) as {
+        const json = (await readJson(res)) as {
           id?: string;
           results?: Array<{ index: number; relevance_score: number }>;
         };
@@ -2972,11 +3087,12 @@ mediaRoute.post('/v1/rerank', async (c) => {
             model: upstreamModelId,
             query: effectiveQuery,
             documents: stringDocs,
+            ...(candidate.zdrRequired ? { provider: OPENROUTER_STRICT } : {}),
             top_n: topN,
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const json = (await res.json()) as {
+        const json = (await readJson(res)) as {
           id?: string;
           results?: Array<{
             index: number;
@@ -2989,9 +3105,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
           relevance_score:
             typeof r.relevance_score === 'number'
               ? r.relevance_score
-              : typeof r.score === 'number'
-                ? r.score
-                : 0,
+              : r.score,
           ...(parsed.return_documents !== false ? { document: effectiveDocuments[r.index] } : {}),
         }));
         const normalized = JSON.stringify({ model: candidate.model.id, results });
@@ -3023,7 +3137,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const json = (await res.json()) as { rankings?: Array<{ index: number; logit: number }> };
+        const json = (await readJson(res)) as { rankings?: Array<{ index: number; logit: number }> };
         const results = (json.rankings ?? []).slice(0, topN).map((r) => ({
           index: r.index,
           relevance_score: r.logit,
@@ -3065,7 +3179,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
           }),
         });
         await assertUpstreamOk(res, provider, cf.apiToken);
-        const json = (await res.json()) as {
+        const json = (await readJson(res)) as {
           result?: { response?: Array<{ id: number; score: number }> };
           response?: Array<{ id: number; score: number }>;
         };
@@ -3155,11 +3269,12 @@ mediaRoute.post('/v1/ocr', async (c) => {
     startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['ocr'],
+    validateJson: (value) => isRecord(value) && typeof value.text === 'string' && Boolean(value.text.trim()),
     requestBytes: new TextEncoder().encode(rawBodyText),
     cacheEligible: true,
     cacheNormalizedBody: effectiveParsed,
     redactSession,
-    invoker: async (candidate, fetchMedia) => {
+    invoker: async (candidate, fetchMedia, readJson) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'nvidia-nim') {
@@ -3176,7 +3291,7 @@ mediaRoute.post('/v1/ocr', async (c) => {
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const raw = (await res.json()) as {
+        const raw = (await readJson(res)) as {
           text?: string;
           text_detections?: Array<{
             text_prediction?: { text?: string };
@@ -3254,7 +3369,7 @@ mediaRoute.post('/v1/ocr', async (c) => {
           }),
         });
         await assertUpstreamOk(res, provider, cf.apiToken);
-        const json = (await res.json()) as {
+        const json = (await readJson(res)) as {
           result?: { description?: string; response?: string; text?: string };
           description?: string;
           response?: string;
@@ -3317,7 +3432,7 @@ mediaRoute.post('/v1/ocr', async (c) => {
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const json = (await res.json()) as {
+        const json = (await readJson(res)) as {
           choices?: Array<{
             message?: {
               content?: string | Array<{ type?: string; text?: string }>;
@@ -3439,6 +3554,7 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
           upstreamOrigin: 'https://ai.api.nvidia.com',
           upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
@@ -3526,6 +3642,7 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
           upstreamOrigin: 'https://ai.api.nvidia.com',
           upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
@@ -3557,6 +3674,7 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
           upstreamOrigin: 'https://api.clod.io',
           upstreamRequestId: res.headers.get('x-request-id'),
@@ -3665,6 +3783,17 @@ mediaRoute.post('/v1/decisions', async (c) => {
     );
   }
   const questions = rawQuestions as Record<string, unknown>;
+  if (!validDecisionQuestions(questions)) {
+    return c.json({ error: { code: 'invalid_decision_questions', message: 'Invalid question type or criteria.' } }, 400);
+  }
+  const generation = isRecord(parsed.generation_config) ? parsed.generation_config : {};
+  const temperatures = [parsed.temperature, generation.temperature].filter((n) => n !== undefined);
+  const temperature = temperatures.length
+    ? Math.max(...temperatures.map((n) => typeof n === 'number' && n >= 0 ? n : NaN))
+    : undefined;
+  if (temperature !== undefined && !Number.isFinite(temperature)) {
+    return c.json({ error: { code: 'invalid_temperature', message: 'Expected a non-negative temperature.' } }, 400);
+  }
 
   const requestedModel =
     typeof parsed.model === 'string' && parsed.model.trim()
@@ -3696,6 +3825,9 @@ mediaRoute.post('/v1/decisions', async (c) => {
     sanitizedState = redacted.value.state;
     sanitizedQuestions = redacted.value.questions;
     sanitizedExtras = redacted.value.extras;
+    delete sanitizedExtras.user;
+    delete sanitizedExtras.safety_identifier;
+    delete sanitizedExtras.prompt_cache_key;
     redactSession = redacted.session;
   }
   const passthroughExtras = sanitizedExtras;
@@ -3706,12 +3838,13 @@ mediaRoute.post('/v1/decisions', async (c) => {
     startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['decision'],
+    temperature,
     validateJson: (value) => validDecision(value, sanitizedQuestions),
     requestBytes: new TextEncoder().encode(rawBodyText),
     cacheEligible: true,
     cacheNormalizedBody: { ...parsed, state: sanitizedState, questions: sanitizedQuestions },
     redactSession,
-    invoker: async (candidate, fetchMedia) => {
+    invoker: async (candidate, fetchMedia, readJson) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'google-ai-studio') {
@@ -3731,7 +3864,7 @@ mediaRoute.post('/v1/decisions', async (c) => {
           }),
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
-        const rawJson = (await res.json()) as unknown;
+        const rawJson = (await readJson(res)) as unknown;
         const json =
           rawJson && typeof rawJson === 'object' && !Array.isArray(rawJson)
             ? (rawJson as Record<string, unknown>)
@@ -3762,6 +3895,7 @@ mediaRoute.post('/v1/decisions', async (c) => {
           },
           body: JSON.stringify({
             ...openRouterExtras,
+            ...(candidate.zdrRequired ? { provider: OPENROUTER_STRICT } : {}),
             model: upstreamModelId,
             state: sanitizedState,
             questions: normalizeDecisionQuestionsForProvider(sanitizedQuestions, 'standard'),
@@ -3770,6 +3904,7 @@ mediaRoute.post('/v1/decisions', async (c) => {
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
           upstreamOrigin: 'https://openrouter.ai',
           upstreamRequestId: res.headers.get('x-request-id'),
@@ -3796,6 +3931,7 @@ mediaRoute.post('/v1/decisions', async (c) => {
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
           upstreamOrigin: 'https://integrate.api.nvidia.com',
           upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
@@ -3832,7 +3968,7 @@ mediaRoute.post('/v1/decisions', async (c) => {
           }),
         });
         await assertUpstreamOk(res, provider, cf.apiToken);
-        const json = (await res.json()) as {
+        const json = (await readJson(res)) as {
           result?: Record<string, unknown>;
           answers?: unknown;
         };

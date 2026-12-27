@@ -779,8 +779,8 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
 
     const telemetrySnap = getLiveTelemetrySnapshotForTests();
     const routeTelemetry = telemetrySnap?.modelProviders['z-ai/glm-5.3:free::openrouter'];
-    expect(routeTelemetry?.rateLimit429Count24h).toBeGreaterThanOrEqual(1);
-    expect(routeTelemetry?.consecutiveFailures).toBeGreaterThanOrEqual(1);
+    expect(routeTelemetry?.rateLimit429Count24h ?? 0).toBe(0);
+    expect(routeTelemetry?.consecutiveFailures ?? 0).toBe(0);
 
     // 4. Mid-stream SSE error frame includes error.wireseal in /v1/chat/completions and /v1/messages
     // First clear cooldown so OpenRouter is attempted again

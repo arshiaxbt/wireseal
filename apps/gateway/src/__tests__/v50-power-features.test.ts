@@ -659,7 +659,8 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
           headers: {
             Authorization: `Bearer ${rawKey}`,
             'Content-Type': 'application/json',
-            [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-cache-key',
+            [WIRESEAL_HEADERS.PROVIDER_KEY]: 'clod-test-key',
+            'X-Wireseal-Provider': 'clod',
           },
           body: JSON.stringify({
             model: 'google/gemma-4-31b-it:free:cache:zdr',
@@ -791,7 +792,7 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
       expect(streamBypassRes.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('BYPASS');
       await streamBypassRes.text();
 
-      // Explicit streaming `:cache` populates on MISS and replays synthetic SSE on HIT!
+      // Streaming bypasses even explicit caching.
       const streamCacheMissRes = await streamBypassApp.request(
         'http://api.wireseal.dev/v1/chat/completions',
         {
@@ -810,7 +811,7 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
         env,
       );
       expect(streamCacheMissRes.status).toBe(200);
-      expect(streamCacheMissRes.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('MISS');
+      expect(streamCacheMissRes.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('BYPASS');
       await streamCacheMissRes.text();
 
       const streamCacheHitRes = await streamBypassApp.request(
@@ -831,7 +832,7 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
         env,
       );
       expect(streamCacheHitRes.status).toBe(200);
-      expect(streamCacheHitRes.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('HIT');
+      expect(streamCacheHitRes.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('BYPASS');
       const streamHitText = await streamCacheHitRes.text();
       expect(streamHitText).toContain('"content":"hi"');
       expect(streamHitText).toContain(': wireseal-receipt ');
@@ -1089,7 +1090,8 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
           headers: {
             Authorization: `Bearer ${rawKey}`,
             'Content-Type': 'application/json',
-            [WIRESEAL_HEADERS.PROVIDER_KEY]: 'sk-or-v1-online-key',
+            [WIRESEAL_HEADERS.PROVIDER_KEY]: 'clod-test-key',
+            'X-Wireseal-Provider': 'clod',
             'X-Wireseal-Allow-Online-With-Zdr': 'true',
           },
           body: JSON.stringify({
@@ -1820,7 +1822,7 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
       expect(defRes.status).toBe(200);
       expect(defRes.headers.get(WIRESEAL_HEADERS.REDACTED_COUNT)).toBe('0');
       expect(Number(defRes.headers.get(WIRESEAL_HEADERS.COMPACTED_CHARS))).toBeGreaterThan(0);
-      expect(defRes.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('MISS');
+      expect(defRes.headers.get(WIRESEAL_HEADERS.CACHE)).toBe('BYPASS');
 
       // 4. scopePreset: 'fast' blocks non-fast flagship models with 403 model_not_allowed_for_key!
       const fastKey = 'wsl_live_v50_fast_preset_key';

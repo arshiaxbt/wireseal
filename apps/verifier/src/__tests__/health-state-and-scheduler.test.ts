@@ -34,6 +34,45 @@ import {
 } from './test-helpers.js';
 
 describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine', () => {
+  it('ignores a personal quota cooldown on a provider that also supports keyless traffic', async () => {
+    const kv = createInstrumentedKV();
+    const target = buildZeroSignupProbeTargets().find(t => t.route.provider === 'kilo-gateway')!;
+    const nowMs = Date.parse('2026-03-05T00:00:00Z');
+    const sweep = async (quotaSource: string) => {
+      kv.store.set(KV_OBSERVATORY_TELEMETRY_KEY, JSON.stringify({
+        version: 1, providers: {}, windowStartMs: nowMs, updatedAt: new Date(nowMs).toISOString(),
+        modelProviders: { [target.model.id + '::kilo-gateway']: {
+          calls24h: 4, successes24h: 0, rateLimit429Count24h: 4, consecutiveFailures: 4,
+          lastErrorCode: 'upstream_429', quotaSource, lastObservedAt: new Date(nowMs).toISOString(),
+        } },
+      }));
+      const { snapshot } = await runZeroSignupHealthSweep({
+        env: { ENVIRONMENT: 'test', GATEWAY_KV: kv }, models: [target.model], nowMs,
+      });
+      return snapshot.models[target.model.id]?.routes[target.routeKey];
+    };
+    expect((await sweep('byok'))?.consecutiveFailures ?? 0).toBe(0);
+    expect((await sweep('zero-signup-cloud'))?.consecutiveFailures).toBeGreaterThan(0);
+  });
+
+  it('preserves stored health on a failed KV read even when the probe batch completes', async () => {
+    const kv = createInstrumentedKV();
+    const target = buildZeroSignupProbeTargets(ALL_MODELS).find(t => t.route.provider === 'kilo-gateway')!;
+    const env = { ENVIRONMENT: 'test', GATEWAY_KV: kv };
+    const sweep = () => runZeroSignupHealthSweep({
+      env, targetsOverride: [target], fetchFn: async () => new Response(null, { status: 503 }),
+    });
+    const first = await sweep();
+    expect(first.kvWrites).toBe(1);
+    const previous = kv.store.get(KV_MODELS_HEALTH_KEY);
+    kv.get = async (key) => {
+      if (key === KV_MODELS_HEALTH_KEY) throw new Error('KV unavailable');
+      return kv.store.get(key) ?? null;
+    };
+    expect(await sweep()).toMatchObject({ inputsUnavailable: true, kvWrites: 0, probesExecuted: 1 });
+    expect(kv.store.get(KV_MODELS_HEALTH_KEY)).toEqual(previous);
+  });
+
   it('transitions route health with exact hysteresis: 1 fail -> degraded, 2 fails -> pruned, 3 passes -> healthy', () => {
     const modelId = 'stepfun-ai/step-5-preview';
     const routeKey = 'blockrun:stepfun/step-5-preview';

@@ -12,7 +12,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createGatewayApp, type CreateGatewayAppOptions } from '../index.js';
 import { resetAuthCachesForTests } from '../lib/auth.js';
-import { recordProviderMaintenanceOutage, resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
+import * as observability from '../lib/observability-broadcast.js';
+import { KV_MODELS_HEALTH_KEY, recordProviderMaintenanceOutage, resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
 import { resetUserCombosCacheForTests } from '../lib/combos.js';
 import { resetEdgeResponseCacheForTests } from '../lib/edge-cache.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
@@ -94,6 +95,7 @@ function completion(model: string, content: string | null) {
 async function setup(
   options: CreateGatewayAppOptions = {},
   providers: UpstreamProviderId[] = ['openrouter'],
+  sampleRate = '0',
 ) {
   const kv = new MockKVNamespace();
   const apiKey = 'wsl_live_audit6a_routes_fixture';
@@ -101,7 +103,7 @@ async function setup(
   const env = createBaseTestEnv({
     GATEWAY_KV: kv,
     RECEIPT_STORE_DRIVER: 'memory',
-    RECEIPT_PERSIST_SAMPLE_RATE: '0',
+    RECEIPT_PERSIST_SAMPLE_RATE: sampleRate,
   });
   const store = new InMemoryReceiptStore();
   const used = vi.fn(async () => {});
@@ -330,7 +332,8 @@ describe('Audit 6A media execution and receipt ownership', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it.each(['{"answers":', '{}', '[]', '{"answers":[]}', '{"answers":{"different":true}}'])(
+  it.each(['{"answers":', '{}', '[]', '{"answers":[]}', '{"answers":{"different":true}}',
+    '{"answers":{"ok":{}}}', '{"answers":{"ok":{"type":"noul","noul":1.1}}}'])(
     '#9 rejects malformed decision data before signing or caching %s', async (body) => {
       const { post, call, fetchImpl, store, flush } = await setup({
         fetchImpl: async () => new Response(body, { headers: { 'Content-Type': 'application/json' } }),
@@ -561,8 +564,11 @@ describe('Audit 6A Chat Completions cache', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it('#19 cancels a cached stream without persisting or counting success', async () => {
-    const { post, store, flush, used, trackLeases } = await setup({ fetchImpl: async () => completion(primary, 'hi') });
+  it('#19 bypasses a warm cache and cancels a stream without persisting or counting success', async () => {
+    const { post, store, flush, used, trackLeases } = await setup({ fetchImpl: async (_, init) => JSON.parse(String(init?.body)).stream
+      ? new Response(createSseStream(['data: {"choices":[{"delta":{"content":"hi"}}]}\n\n', 'data: [DONE]\n\n']), {
+        headers: { 'Content-Type': 'text/event-stream' },
+      }) : completion(primary, 'hi') });
     const headers = { ...persist, ...cached };
     const put = vi.spyOn(store, 'putReceipt');
     expect((await post('/v1/chat/completions', chat, headers)).status).toBe(200);
@@ -571,7 +577,7 @@ describe('Audit 6A Chat Completions cache', () => {
     expect(put).toHaveBeenCalledTimes(1);
     const quota = trackLeases();
     const res = await post('/v1/chat/completions', { ...chat, stream: true }, headers);
-    expect(res.headers.get(H.CACHE)).toBe('HIT');
+    expect(res.headers.get(H.CACHE)).toBe('BYPASS');
     await res.body!.cancel();
     await flush();
     expect(await store.getReceipt(res.headers.get(H.RECEIPT_ID)!)).toBeNull();
@@ -915,5 +921,367 @@ describe('Audit 6A standalone response failures', () => {
     expect(new TextDecoder().decode((await reader.read()).value)).toBe('{"data":');
     source.error(new Error('truncated'));
     await expect(reader.read()).rejects.toThrow();
+  });
+});
+
+describe('Privacy and admission across protocol adapters', () => {
+  const protocols = [
+    ['/v1/chat/completions', (model: string) => ({ ...chat, model })],
+    ['/v1/messages', (model: string) => ({ ...chat, model, max_tokens: 32 })],
+    ['/v1/responses', (model: string) => ({ model, input: 'hi' })],
+    ['/mcp', (model: string) => tool('wireseal_delegate_subtask', { model, prompt: 'hi' })],
+  ] as const;
+
+  it.each(protocols)('%s rejects an incompatible strict combo before search, lookup or quota', async (path, body) => {
+    const edge = new MockEdgeCache();
+    vi.stubGlobal('caches', { default: edge });
+    const resolveUserCombos = vi.fn(async () => [{
+      slug: 'private', id: 'preset', name: 'Private', steps: [{ modelId: primary }], zdrOnly: true,
+      createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString(),
+    }]);
+    const { post, flush, fetchImpl, trackLeases } = await setup({ resolveUserCombos });
+    const quota = trackLeases();
+    const res = await post(path, body('wireseal/combo/private:online:cache'), {
+      'anthropic-version': '2023-06-01', ...cached,
+    });
+    expect(await res.text()).toContain('zdr_online_conflict');
+    if (path !== '/mcp') expect(res.status).toBe(422);
+    expect(quota.acquireWithCooldowns).not.toHaveBeenCalled();
+    const noRoute = await post(path, body('wireseal/combo/private:cache'), {
+      'anthropic-version': '2023-06-01', ...cached,
+    });
+    expect(await noRoute.text()).toContain('zdr_route_unavailable');
+    await flush();
+    expect(resolveUserCombos).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect([edge.matchCalls, edge.putCalls]).toEqual([0, 0]);
+  });
+
+  it.each(protocols)('%s performs quota preflight before external grounding', async (path, body) => {
+    const { post, fetchImpl, trackLeases } = await setup();
+    const quota = trackLeases();
+    quota.acquireWithCooldowns.mockResolvedValue({
+      lease: { allowed: false, reason: 'user_rpm_exceeded', retryAfterSeconds: 30,
+        rateLimit: { limit: 1, remaining: 0, resetSeconds: 30, policy: '1;w=60' } },
+      activeCooldowns: [],
+    } as never);
+    const res = await post(path, body(primary + ':online'), { 'anthropic-version': '2023-06-01' });
+    expect(await res.text()).toContain('user_rpm_exceeded');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each(protocols)('%s pins the combo revision for both lookup and routing', async (path, body) => {
+    let revision = now;
+    const resolveUserCombos = vi.fn(async () => [{
+      slug: 'demo', id: 'preset', name: 'Demo', steps: [{ modelId: primary }], zdrOnly: false,
+      createdAt: new Date(now).toISOString(), updatedAt: new Date(revision).toISOString(),
+    }]);
+    const { post, flush, fetchImpl } = await setup({
+      resolveUserCombos, fetchImpl: async () => completion(primary, 'hi'),
+    });
+    for (const delta of [0, 0, 1000]) {
+      revision = now + delta;
+      const res = await post(path, body('wireseal/combo/demo:cache'), {
+        'anthropic-version': '2023-06-01', ...cached,
+      });
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain('hi');
+      await flush();
+    }
+    expect(resolveUserCombos).toHaveBeenCalledTimes(3);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(protocols.slice(0, 3))('%s waits for the requested persistence acknowledgement', async (path, body) => {
+    const { post, store } = await setup({ fetchImpl: async () => completion(primary, 'hi') });
+    const started = gate();
+    const release = gate();
+    const put = store.putReceipt.bind(store);
+    const spy = vi.spyOn(store, 'putReceipt').mockImplementationOnce(async (...args) => {
+      started.open();
+      await release.wait;
+      return put(...args);
+    });
+    const send = () => post(path, body(primary), { ...persist, 'anthropic-version': '2023-06-01' });
+    let returned = false;
+    const pending = Promise.resolve(send()).then((res) => { returned = true; return res; });
+    await started.wait;
+    await setImmediate();
+    expect(returned).toBe(false);
+    release.open();
+    const res = await pending;
+    expect(res.headers.get(H.RECEIPT_PERSISTENCE)).toBe('confirmed');
+    expect(await store.getReceipt(res.headers.get(H.RECEIPT_ID)!)).not.toBeNull();
+    spy.mockRejectedValueOnce(new Error('D1 unavailable'));
+    const failed = await send();
+    expect(failed.headers.get(H.RECEIPT_PERSISTED)).toBe('false');
+    expect(failed.headers.get(H.RECEIPT_PERSISTENCE)).toBe('failed');
+  });
+
+  it.each(['/v1/messages', '/v1/responses'])('%s does not cache failed schema validation', async (path) => {
+    const edge = new MockEdgeCache();
+    vi.stubGlobal('caches', { default: edge });
+    const { post, flush } = await setup({ fetchImpl: async () => completion(primary, '{"unexpected":1}') });
+    const spec = { name: 'empty', schema: { type: 'object', additionalProperties: false } };
+    const body = path === '/v1/messages'
+      ? { ...chat, max_tokens: 32, response_format: { type: 'json_schema', json_schema: spec } }
+      : { model: primary, input: 'hi', text: { format: { type: 'json_schema', ...spec } } };
+    for (let i = 0; i < 2; i++) {
+      const res = await post(path, body, { ...cached, 'anthropic-version': '2023-06-01' });
+      expect(res.headers.get(H.STRUCTURED_OUTPUT)).toBe('failed');
+      await flush();
+    }
+    expect(edge.putCalls).toBe(0);
+  });
+
+  it('reports background receipt writes as pending until storage has acknowledged them', async () => {
+    const { post, store, flush } = await setup({ fetchImpl: async () => completion(primary, 'hi') }, ['openrouter'], '1');
+    const release = gate();
+    const put = store.putReceipt.bind(store);
+    vi.spyOn(store, 'putReceipt').mockImplementationOnce(async (...args) => {
+      await release.wait;
+      return put(...args);
+    });
+    const result = await post('/v1/chat/completions', chat);
+    expect(result.headers.get(H.RECEIPT_PERSISTENCE)).toBe('pending');
+    expect(result.headers.get(H.RECEIPT_PERSISTED)).toBe('false');
+    const id = result.headers.get(H.RECEIPT_ID)!;
+    expect(await store.getReceipt(id)).toBeNull();
+    release.open();
+    await flush();
+    expect(await store.getReceipt(id)).not.toBeNull();
+  });
+
+  it.each(['/v1/responses', '/v1/chat/completions'])('%s removes opaque identifiers even without a text match', async (path) => {
+    const edge = new MockEdgeCache();
+    vi.stubGlobal('caches', { default: edge });
+    let upstream;
+    const { post, flush } = await setup({ fetchImpl: async (_, init) => {
+      upstream = JSON.parse(String(init?.body));
+      return completion(primary, 'ok');
+    } });
+    const response = await post(path, {
+      ...(path.endsWith('responses') ? { input: 'Hello' } : chat), model: primary + ':cache:redact',
+      user: 'user107', safety_identifier: 'user107', prompt_cache_key: 'user107',
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get(H.CACHE)).toBe('BYPASS');
+    await flush();
+    expect(JSON.stringify(upstream)).not.toContain('user107');
+    expect([edge.matchCalls, edge.putCalls]).toEqual([0, 0]);
+  });
+
+  it('uses a personal credential during a keyless pool cooldown', async () => {
+    const model = getModelById(second)!;
+    const target = model.routes.find(r => r.provider === 'kilo-gateway')!;
+    const routeKey = target.provider + ':' + target.upstreamModelId;
+    const { kv, post, fetchImpl } = await setup({
+      fetchImpl: async () => completion(second, 'success'),
+    }, ['kilo-gateway']);
+    const lastCheckedAt = new Date(now).toISOString();
+    const counts = { consecutivePasses: 0, consecutiveFailures: 3, lastCheckedAt };
+    kv.seed(KV_MODELS_HEALTH_KEY, { version: 1, updatedAt: lastCheckedAt, probesExecuted: 1, models: {
+      [second]: {
+        ...counts, modelId: second, state: 'pruned', healthyRoutes: 0, totalRoutes: model.routes.length,
+        routes: { [routeKey]: {
+          ...counts, routeKey, state: 'pruned', lastErrorCode: 'upstream_429', checkSource: 'synthetic-zero-signup',
+        } },
+      },
+    } });
+    const res = await post('/v1/chat/completions', { ...chat, model: second });
+    expect(res.status).toBe(200);
+    expect(res.headers.get(H.QUOTA_SOURCE)).toBe('byok');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it('coalesces a long history of parallel function calls in order', async () => {
+    const calls = Array.from({ length: 1000 }, (_, i) => ({
+      type: 'function_call', call_id: 'call-' + i, arguments: '{}', name: 'lookup',
+    }));
+    let history;
+    const { post } = await setup({ fetchImpl: async (_, init) => {
+      history = JSON.parse(String(init?.body)).messages;
+      return completion(primary, 'hi');
+    } });
+    const res = await post('/v1/responses', { model: primary, input: [
+      ...calls, { role: 'user', content: 'next' },
+    ] });
+    expect(res.status).toBe(200);
+    expect(history).toMatchObject([
+      { role: 'assistant', tool_calls: calls.map((item) => ({ id: item.call_id })) },
+      { role: 'user', content: 'next' },
+    ]);
+  });
+
+  it('numbers every Responses event and marks truncated nested messages incomplete', async () => {
+    const broadcast = vi.spyOn(observability, 'broadcastObservabilityEvents');
+    const { post, flush } = await setup({ fetchImpl: async () => new Response(createSseStream([
+      'data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"length"}],"usage":{"prompt_tokens_details":{"cached_tokens":5}}}\n\n',
+      'data: [DONE]\n\n',
+    ]), { headers: { 'Content-Type': 'text/event-stream' } }) });
+    const res = await post('/v1/responses', { model: primary, input: 'hi', stream: true }, persist);
+    const text = await res.text();
+    const events = text.split('\n').filter((s) => s.startsWith('data: {')).map((s) => JSON.parse(s.slice(6)));
+    expect(events.map((e) => e.sequence_number)).toEqual(events.map((_, i) => i));
+    expect(events.at(-1)).toMatchObject({ type: 'response.incomplete', response: {
+      status: 'incomplete', output: [{ type: 'message', status: 'incomplete' }],
+    } });
+    expect(text).toContain('"persistence":"confirmed"');
+    await flush();
+    expect(broadcast.mock.calls[0]?.[0].events[0]).toMatchObject({
+      finishReasons: ['max_output_tokens'], cacheReadInputTokens: 5,
+    });
+  });
+});
+
+describe('Media evidence and quota reconciliation', () => {
+  const model = 'nvidia/nemotron-3.5-embed-8b:free';
+  const base64 = 'AACAPwAAAMA=';
+  it.each(['float', 'base64'])('round-trips float32 vectors as %s and records real usage', async (encoding_format) => {
+    const broadcast = vi.spyOn(observability, 'broadcastObservabilityEvents');
+    const { post, trackLeases, store, flush } = await setup({
+      fetchImpl: async () => Response.json({
+        model: 'other/changed-embedding-model',
+        data: [{ embedding: encoding_format === 'float' ? base64 : [1, -2] }],
+        usage: { prompt_tokens: 87, total_tokens: 87 },
+      }),
+    });
+    const quota = trackLeases();
+    const res = await post('/v1/embeddings', { model, input: 'foo', encoding_format }, persist);
+    expect(await res.json()).toMatchObject({ data: [{ embedding: encoding_format === 'float' ? [1, -2] : base64 }] });
+    await flush();
+    expect(quota.releaseAndRecordCall).toHaveBeenCalledWith(expect.objectContaining({ actualTokens: 87 }));
+    expect(broadcast.mock.calls[0]?.[0].events[0]?.operationName).toBe('embeddings');
+    expect(await store.getReceipt(res.headers.get(H.RECEIPT_ID)!)).toMatchObject({
+      promptTokens: 87, upstreamModelReturned: 'other/changed-embedding-model', silentSwapDetected: true,
+    });
+  });
+  it.each(['%%%=', 'AQI=', 'AADAfw=='])('rejects malformed or nonfinite vector %s', async (embedding) => {
+    const { post } = await setup({ fetchImpl: async () => Response.json({ data: [{ embedding }] }) });
+    expect((await post('/v1/embeddings', { model, input: 'foo', encoding_format: 'base64' })).status).toBe(502);
+  });
+
+  it('bypasses stochastic decision auto-cache and settles provider input and output usage', async () => {
+    const { post, flush, trackLeases, fetchImpl, store } = await setup({
+      fetchImpl: async () => Response.json({ ...answers, usage: { input_tokens: 80, output_tokens: 7 } }),
+    });
+    const quota = trackLeases();
+    for (let i = 0; i < 2; i++) {
+      const res = await post('/v1/decisions', { ...decision, model: decisionModel, temperature: 0.6 },
+        { ...persist, [H.CACHE]: 'auto' });
+      expect(res.headers.get(H.CACHE)).toBe('BYPASS');
+      expect(await store.getReceipt(res.headers.get(H.RECEIPT_ID)!)).toMatchObject({
+        promptTokens: 80, completionTokens: 7,
+      });
+      await flush();
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(quota.releaseAndRecordCall).toHaveBeenCalledWith(expect.objectContaining({ actualTokens: 87 }));
+  });
+
+  it.each([
+    ['/v1/ocr', { model: 'moondream/moondream3.1-9b-a2b', image_url: 'data:image/png;base64,AAAA' }, 'moondream'],
+    ['/v1/rerank', { model: 'cohere/rerank-v5.0-pro', query: 'hi', documents: ['one'] }, 'cohere'],
+  ] as const)('rejects original %s error envelopes before signing or caching', async (path, body, provider) => {
+    const { post, fetchImpl, flush } = await setup({
+      fetchImpl: async () => Response.json({
+        error: { message: 'failed' }, results: [{ index: 0, relevance_score: 1 }], text: 'not valid',
+      }),
+    }, [provider]);
+    const edge = new MockEdgeCache();
+    vi.stubGlobal('caches', { default: edge });
+    const res = await post(path, body, { ...cached, ...persist });
+    expect(res.status).toBe(502);
+    expect(res.headers.has(H.RECEIPT_ID)).toBe(false);
+    await flush();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(edge.putCalls).toBe(0);
+  });
+
+  it.each([
+    ['/v1/embeddings', { model: model + ':redact', input: 'hi' }],
+    ['/v1/decisions', { ...decision, model: decisionModel + ':redact' }],
+  ] as const)('omits identifying %s metadata under redaction', async (path, body) => {
+    let sent: unknown;
+    const { post } = await setup({
+      fetchImpl: async (_, init) => {
+        sent = JSON.parse(String(init?.body));
+        return Response.json(path.endsWith('decisions') ? answers : { data: [{ embedding: [1] }] });
+      },
+    });
+    const res = await post(path, { ...body, user: 'user107', safety_identifier: 'user107', prompt_cache_key: 'user107' });
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(sent)).not.toContain('user107');
+  });
+
+  it.each([
+    ['/v1/chat/completions', { ...chat, model: 'qwen/qwen3.8-27b:zdr' }, 'groq'],
+    ['/v1/chat/completions', { ...chat, model: primary + ':zdr' }, 'openrouter'],
+    ['/v1/embeddings', { model: model + ':zdr', input: 'hi' }, 'openrouter'],
+    ['/v1/decisions', { ...decision, model: decisionModel + ':zdr' }, 'openrouter'],
+  ] as const)('rejects %s with only unverified account retention on %s (%s)', async (path, body, provider) => {
+    const { post, fetchImpl } = await setup({}, [provider]);
+    const res = await post(path, body);
+    expect(res.status).toBe(422);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('allows pinned fallback only with opt-in and keeps the modality', async () => {
+    const { post, fetchImpl } = await setup({
+      fetchImpl: async () => Response.json({ data: [{ embedding: [1] }] }),
+    }, ['openrouter']);
+    const request = { input: 'foo', model: 'cohere/embed-v5.0-pro' };
+    expect((await post('/v1/embeddings', request)).status).toBe(401);
+    expect((await post('/v1/embeddings', { ...request, model: request.model + ':never-stop' })).status).toBe(200);
+    expect((await post('/v1/embeddings', { ...request, model: request.model + ':never-stop:zdr' })).status).toBe(422);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps normalized image model labels separate from upstream identity', async () => {
+    const { post, store } = await setup({
+      fetchImpl: async () => new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        headers: { 'content-type': 'image/png' },
+      }),
+    }, ['clod']);
+    const request = { model: 'black-forest-labs/flux-2-dev', prompt: 'a forest' };
+    const res = await post('/v1/images/generations', request, persist);
+    expect(await res.json()).toMatchObject({ model: request.model });
+    const receipt = await store.getReceipt(res.headers.get(H.RECEIPT_ID)!);
+    expect(receipt?.upstreamModelRequested).toBeTruthy();
+    expect(receipt?.upstreamModelReturned).toBeUndefined();
+    expect(receipt?.silentSwapDetected).toBeUndefined();
+  });
+
+  it('rejects empty images before signing', async () => {
+    const { post } = await setup({ fetchImpl: async () => Response.json({ data: [] }) }, ['clod']);
+    const res = await post('/v1/images/generations', { model: 'black-forest-labs/flux-2-dev', prompt: 'hi' }, persist);
+    expect(res.status).toBe(502);
+    expect(res.headers.has(H.RECEIPT_ID)).toBe(false);
+  });
+
+  it('recovers from pinned embedding quota exhaustion only with Never-Stop', async () => {
+    const { post, fetchImpl } = await setup({
+      fetchImpl: async (url) => String(url).includes('cohere.com')
+        ? new Response('limited', { status: 429 })
+        : Response.json({ data: [{ embedding: [1] }] }),
+    }, ['cohere', 'openrouter']);
+    const request = { input: 'foo', model: 'cohere/embed-v5.0-pro' };
+    expect((await post('/v1/embeddings', request)).status).toBe(429);
+    const res = await post('/v1/embeddings', request, { [H.NEVER_STOP]: 'true' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get(H.UPSTREAM_PROVIDER)).toBe('openrouter');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not attest an unobserved model on a binary response', async () => {
+    const { post, store } = await setup({
+      fetchImpl: async () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'audio/mpeg' } }),
+    }, ['vaaya']);
+    const res = await post('/v1/audio/speech', { input: 'hi', model: 'vaaya/kokoro-82m', voice: 'alloy' }, persist);
+    const receipt = await store.getReceipt(res.headers.get(H.RECEIPT_ID)!);
+    expect(receipt?.upstreamModelRequested).toBeTruthy();
+    expect(receipt?.upstreamModelReturned).toBeUndefined();
+    expect(receipt?.silentSwapDetected).toBeUndefined();
+    expect(res.headers.has(H.SILENT_SWAP)).toBe(false);
   });
 });

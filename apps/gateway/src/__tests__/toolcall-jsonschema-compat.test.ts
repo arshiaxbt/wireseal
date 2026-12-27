@@ -66,6 +66,21 @@ function invoke(
 }
 
 describe('OpenAI-compatible schema negotiation', () => {
+  it.each([true, false])('enforces ZDR and removes identifiers on every retry (stream=%s)', async (stream) => {
+    const seen: Record<string, unknown>[] = [];
+    await invoke(async (_, init) => {
+      seen.push(JSON.parse(String(init?.body)));
+      if (seen.length === 1) return rejectFormat();
+      return stream ? new Response('data: {"choices":[{"index":0,"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } }) : completion();
+    }, { stream, zdrRequired: true, redactActive: true, user: 'identifier', safety_identifier: 'identifier',
+      prompt_cache_key: 'identifier' });
+    expect(seen).toHaveLength(2);
+    for (const payload of seen) {
+      expect(payload.provider).toEqual({ zdr: true, data_collection: 'deny' });
+      expect(JSON.stringify(payload)).not.toContain('identifier');
+    }
+  });
+
   it('leaves a healthy formerly downgraded route and the caller request untouched', async () => {
     const seen: unknown[] = [];
     const result = await invokeOpenAiCompat({
@@ -383,6 +398,7 @@ async function runGateway(
     fetchImpl,
     receiptStore: store,
     resolveUserCredentials: async () => [
+      { provider: 'clod', keyLabel: 'strict', apiKey: 'clod-test', quotaSource: 'byok' },
       { provider: 'openrouter', keyLabel: 'main', apiKey: 'example', quotaSource: 'byok' },
       { provider: 'runcrate', keyLabel: 'other', apiKey: 'second', quotaSource: 'byok' },
     ],
@@ -411,7 +427,7 @@ async function runGateway(
   const receipt = id ? await store.getReceipt(id) : null;
   if (receipt) {
     expect(await verifyReceipt(receipt, (await getSigningKeyMaterial(env)).publicKey)).toBe(true);
-    if (response.ok) {
+    if (response.ok || response.status === 502) {
       expect(receipt.responseSha256).toBe(
         await sha256Hex(receipt.stream ? stripWiresealReceiptTrailer(text) : text),
       );
@@ -475,7 +491,7 @@ describe('gateway compatibility headers, privacy and signed receipts', () => {
         return toolResponse('```json\n' + JSON.stringify({ path }).slice(0, -1) + ',}\n```');
       },
       {
-        model: model + ':zdr:redact',
+        model: 'google/gemma-4-31b-it:free:zdr:redact',
         messages: [
           { role: 'system', content: 'Keep prior instructions.' },
           { role: 'user', content: email },
@@ -487,7 +503,7 @@ describe('gateway compatibility headers, privacy and signed receipts', () => {
         },
       },
       'chat/completions',
-      { [WIRESEAL_HEADERS.REDACT_MODE]: mode },
+      { [WIRESEAL_HEADERS.REDACT_MODE]: mode, [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'clod' },
     );
     expect(result.status).toBe(200);
     expect(urls).toHaveLength(2);
@@ -509,7 +525,7 @@ describe('gateway compatibility headers, privacy and signed receipts', () => {
       zdrEnforced: true,
       privacyPolicy: 'zdr',
       upstreamRequestId: 'final',
-      upstreamProvider: 'openrouter',
+      upstreamProvider: 'clod',
     });
     expect(result.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBe(result.receipt?.signature);
   });
@@ -521,17 +537,17 @@ describe('gateway compatibility headers, privacy and signed receipts', () => {
         urls.push(String(url));
         return rejectFormat();
       },
-      { ...request, model: model + ':zdr' },
+      { ...request, model: 'google/gemma-4-31b-it:free:zdr' },
       'chat/completions',
       {
-        [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'openrouter,runcrate',
+        [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'clod,openrouter',
       },
     );
     expect(result.status).toBe(400);
     expect(result.headers.get(compatHeader)).toBe('json_schema');
     expect(urls).toHaveLength(2);
     expect(urls[0]).toBe(urls[1]);
-    expect(urls[0]).toContain('openrouter.ai');
+    expect(urls[0]).toContain('clod.io');
   });
 
   it('does not re-enter schema negotiation after a short rate limit on the retry', async () => {
@@ -592,6 +608,33 @@ describe('gateway compatibility headers, privacy and signed receipts', () => {
     expect(result.headers.get(compatHeader)).toBe(header);
     expect(result.headers.get(WIRESEAL_HEADERS.TOOL_SAFETY)).toBe(safety);
     expect(result.receipt?.toolCallSafety).toBe(safety);
+  });
+
+  it('preserves the parallel tool restriction and signs exactly the blocked error bytes', async () => {
+    const result = await runGateway(async (_, init) => {
+      expect(JSON.parse(String(init?.body)).parallel_tool_calls).toBe(false);
+      return completion({ content: null, tool_calls: ['one', 'two'].map((id) => ({
+        id, type: 'function', function: { name: 'read_file', arguments: '{"path":"src"}' },
+      })) });
+    }, { model, messages, tools, parallel_tool_calls: false });
+    expect(result.status).toBe(502);
+    expect(result.receipt?.responseSha256).toBe(await sha256Hex(result.text));
+    expect(result.text).not.toContain('"path"');
+  });
+
+  it('blocks the second streamed tool call when parallel calls are disabled', async () => {
+    const tool_calls = [0, 1].map((index) => ({
+      index, id: 'tool-' + index, type: 'function', function: { name: 'read_file', arguments: '{"path":"src"}' },
+    }));
+    const result = await runGateway(async (_, init) => {
+      expect(JSON.parse(String(init?.body)).parallel_tool_calls).toBe(false);
+      const chunk = { choices: [{ index: 0, delta: { tool_calls }, finish_reason: 'tool_calls' }] };
+      return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', {
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }, { model, messages, tools, stream: true, parallel_tool_calls: false });
+    expect(result.text).toContain('parallel_tool_calls_not_allowed');
+    expect(result.text).not.toContain('tool-1');
   });
 
   it('blocks an undeclared tool even if its JSON can be repaired and signs the incident', async () => {

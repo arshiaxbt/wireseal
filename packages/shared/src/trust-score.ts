@@ -23,6 +23,17 @@ export const VerificationStateSchema = z.enum([
 ]);
 export type VerificationState = z.infer<typeof VerificationStateSchema>;
 
+/** A failed or expired attempt remains observable without qualifying as current verification. */
+export function challengeVerificationState(
+  score: TrustScoreBreakdown | null,
+  checkedAt: string | null | undefined,
+  nowMs: number,
+): VerificationState {
+  const age = nowMs - Date.parse(checkedAt ?? '');
+  return score && score.capReason === 'none' && age >= 0 && age <= 60 * 60_000
+    ? 'challenge-verified' : 'traffic-observed';
+}
+
 /**
  * Rolling 24-hour passive telemetry aggregated strictly from real signed receipts.
  */
@@ -125,17 +136,17 @@ export type IncidentRecord = z.infer<typeof IncidentRecordSchema>;
 export interface TrustScoreInput {
   readonly proofTier: ProofTier;
   /** Rolling 7-day empirical verification pass rate in [0, 1]. */
-  readonly passRate7d: number;
+  readonly passRate7d: number | null;
   /** K2VV / tool-call JSON schema accuracy F1 in [0, 1]. */
-  readonly toolCallF1: number;
+  readonly toolCallF1: number | null;
   /** Long-context needle recall accuracy in [0, 1]. */
-  readonly needleRecallScore: number;
+  readonly needleRecallScore: number | null;
   /** True when zero silent fallback was detected during audits. */
   readonly zeroSilentFallbackClean: boolean;
   /** Age of the most recent verification probe in minutes. */
   readonly stalenessMinutes: number;
   /** True when C2SP Merkle transparency log consistency checks pass. */
-  readonly merkleLogConsistent: boolean;
+  readonly merkleLogConsistent: boolean | null;
   /** True when the most recent probe run failed. */
   readonly latestProbeFailed: boolean;
   /** True when the model/route is currently auto-quarantined. */
@@ -179,10 +190,10 @@ export function computeTrustScore(input: TrustScoreInput): TrustScoreBreakdown {
   const originScore = ORIGIN_WEIGHTS[input.proofTier];
   const tierCeiling = TIER_CEILINGS[input.proofTier];
 
-  const fidelityScore = Math.round(clamp01(input.passRate7d) * 35);
+  const fidelityScore = Math.round(clamp01(input.passRate7d ?? 0) * 35);
 
-  const toolPoints = Math.round(clamp01(input.toolCallF1) * 10);
-  const needlePoints = Math.round(clamp01(input.needleRecallScore) * 5);
+  const toolPoints = Math.round(clamp01(input.toolCallF1 ?? 0) * 10);
+  const needlePoints = Math.round(clamp01(input.needleRecallScore ?? 0) * 5);
   const fallbackPoints = input.zeroSilentFallbackClean ? 5 : 0;
   const integrityScore = Math.min(20, toolPoints + needlePoints + fallbackPoints);
 

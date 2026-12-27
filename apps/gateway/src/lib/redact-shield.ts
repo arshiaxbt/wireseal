@@ -273,6 +273,17 @@ function scrubAllJsonStringLeaves(value: unknown, state: SecretScrubberState): u
   return value;
 }
 
+// Transform string values in-place so JSON numbers and whitespace never round-trip through JS.
+function mapJsonStrings(raw: string, transform: (value: string) => string): string {
+  JSON.parse(raw);
+  return raw.replace(/"(?:[^"\\]|\\.)*"(\s*:)?/g, (token, key: string | undefined) => {
+    if (key) return token;
+    const value = JSON.parse(token) as string;
+    const mapped = transform(value);
+    return mapped === value ? token : JSON.stringify(mapped);
+  });
+}
+
 function scrubSerializedJsonOrString(
   raw: string,
   state: SecretScrubberState,
@@ -282,12 +293,7 @@ function scrubSerializedJsonOrString(
   const trimmed = raw.trimStart();
   if (!requireObjectOrArray || trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (!requireObjectOrArray || (parsed !== null && typeof parsed === 'object')) {
-        const before = state.replacementCount;
-        const scrubbed = scrubAllJsonStringLeaves(parsed, state);
-        return state.replacementCount === before ? raw : JSON.stringify(scrubbed);
-      }
+      return mapJsonStrings(raw, (value) => state.scrubString(value));
     } catch {
       // Fall back to direct string scrubbing when invalid JSON
     }
@@ -338,6 +344,8 @@ export function redactNormalizedChatRequest(
   readonly session: RedactionSession;
 } {
   const state = new SecretScrubberState();
+  // These optional identifiers can carry arbitrary PII. Kado derives an opaque fallback.
+  const { user: _user, safety_identifier: _safety, prompt_cache_key: _cache, ...metadata } = request;
   const scrubbedMessages = request.messages.map((msg) => scrubMessage(msg, state));
   const scrubbedTools = request.tools
     ? (request.tools.map((tool): NormalizedToolDefinition => {
@@ -383,7 +391,8 @@ export function redactNormalizedChatRequest(
 
   return {
     request: {
-      ...request,
+      ...metadata,
+      redactActive: true,
       messages: scrubbedMessages,
       ...(scrubbedTools !== undefined ? { tools: scrubbedTools } : {}),
       ...(scrubbedResponseFormat !== undefined ? { response_format: scrubbedResponseFormat } : {}),
@@ -568,8 +577,7 @@ function unmaskToolArgumentsString(
     return rawArgs;
   }
   try {
-    const parsed = JSON.parse(rawArgs) as unknown;
-    return JSON.stringify(unmaskJsonValueRecursive(parsed, placeholderToSecret, expectedNonce));
+    return mapJsonStrings(rawArgs, (value) => unmaskPlainText(value, placeholderToSecret, expectedNonce));
   } catch {
     return unmaskPlainText(rawArgs, placeholderToSecret, expectedNonce);
   }
@@ -587,8 +595,7 @@ export function unmaskText(
   const trimmed = rawContent.trimStart();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
-      const parsed = JSON.parse(rawContent) as unknown;
-      return JSON.stringify(unmaskJsonValueRecursive(parsed, placeholderToSecret, expectedNonce));
+      return mapJsonStrings(rawContent, (value) => unmaskPlainText(value, placeholderToSecret, expectedNonce));
     } catch {
       // Fall back to plain text unmasking when content is not standalone JSON
     }
@@ -706,7 +713,7 @@ export function findPartialPlaceholderTailLength(text: string, expectedNonce?: s
 export class StreamingSecretUnmasker {
   private pending = '';
   private readonly placeholderToSecret: ReadonlyMap<string, string>;
-  private readonly jsonEscapeReplacement: boolean;
+  private jsonEscapeReplacement: boolean | undefined;
   private readonly expectedNonce: string | undefined;
   private readonly fullPlaceholderRegex: RegExp;
 
@@ -715,7 +722,7 @@ export class StreamingSecretUnmasker {
     options: { readonly jsonEscapeReplacement?: boolean; readonly expectedNonce?: string } = {},
   ) {
     this.placeholderToSecret = placeholderToSecret;
-    this.jsonEscapeReplacement = options.jsonEscapeReplacement === true;
+    this.jsonEscapeReplacement = options.jsonEscapeReplacement;
     this.expectedNonce =
       options.expectedNonce && options.expectedNonce.length === NONCE_HEX_LEN
         ? options.expectedNonce
@@ -736,6 +743,10 @@ export class StreamingSecretUnmasker {
 
   push(chunk: string): string {
     if (!chunk) return '';
+    if (this.jsonEscapeReplacement === undefined) {
+      const first = chunk.trimStart()[0];
+      if (first) this.jsonEscapeReplacement = first === '{' || first === '[';
+    }
     const combined = this.replaceComplete(this.pending + chunk);
     const holdLen = findPartialPlaceholderTailLength(combined, this.expectedNonce);
     if (holdLen > 0) {

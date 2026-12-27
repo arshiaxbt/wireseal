@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { closeWiresealDb, createHyperdriveDb, createNeonHttpDb } from '@wireseal/db';
 import {
+  COMBO_MODEL_PREFIX,
   COMBO_SLUG_REGEX,
   MAX_COMBO_STEPS,
   UPSTREAM_PROVIDER_IDS,
@@ -226,4 +227,26 @@ export async function loadUserRoutingPresets(options: {
   } finally {
     await closeWiresealDb(db);
   }
+}
+
+/** Pin the same preset revision for privacy checks, cache identity and planning. */
+export async function resolvePresetPreflight(options: Parameters<typeof loadUserRoutingPresets>[0] & {
+  readonly baseModelId: string;
+  readonly comboSlug: string | null;
+  readonly isPlayground: boolean;
+  readonly zdrRequired: boolean;
+}) {
+  const { baseModelId, comboSlug, isPlayground, zdrRequired, runtimeResolver } = options;
+  if (!comboSlug && !baseModelId.startsWith(COMBO_MODEL_PREFIX)) {
+    return { effectiveZdrOnly: zdrRequired, resolveUserCombos: runtimeResolver };
+  }
+  if (!runtimeResolver) invalidateUserCombosIsolateCache(options.userId);
+  const presets = comboSlug && !isPlayground ? await loadUserRoutingPresets(options) : [];
+  const combo = presets.find((preset) => preset.slug === comboSlug);
+  if (!combo) return { error: `Custom routing combo "${baseModelId}" was not found for this account.` };
+  return {
+    effectiveZdrOnly: zdrRequired || combo.zdrOnly,
+    resolveUserCombos: async () => presets,
+    revision: { updatedAt: combo.updatedAt, steps: combo.steps },
+  };
 }

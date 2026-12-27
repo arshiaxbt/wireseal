@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { decisionRequestSchema, decisionResponseSchema } from '../lib/decision-contract.js';
 import { GATEWAY_VERSION, MCP_PROTOCOL, MCP_STATELESS_PROTOCOL, MCP_SUPPORTED_PROTOCOLS, MCP_DISCOVERY_META, DOCS_MCP_DESCRIPTION, ACCOUNT_HELP, ROUTING_HELP, EXHAUSTION_HELP, GUIDE_SLUGS, MODEL_ROUTE_SCHEMA } from '@wireseal/shared/discovery';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
@@ -745,7 +746,7 @@ const ENDPOINT_DOCS: Readonly<Record<DocumentedEndpointPath, EndpointDocRecord>>
     method: 'POST',
     url: 'https://api.wireseal.dev/v1/decisions',
     summary:
-      'Calibrated yes/no, multiple-choice, and rubric probability scoring endpoint across free decision models with optional :zdr, :redact, and :cache modifiers plus Ed25519 receipts.',
+      'Supply state or input and a nonempty questions map. The answers map contains one validated result per question ID. Supports :zdr, :redact and :cache with Ed25519 receipts.',
     keywords: ['decisions', 'calibrated', 'rubric', 'classification', 'probability', 'scoring', 'system one'],
     auth: {
       required: true,
@@ -762,26 +763,8 @@ const ENDPOINT_DOCS: Readonly<Record<DocumentedEndpointPath, EndpointDocRecord>>
       { name: 'X-Wireseal-Model-Served', description: 'Canonical decision model ID served.' },
       { name: 'X-Wireseal-Cache', description: 'HIT or MISS when :cache is enabled.' },
     ],
-    request_schema: {
-      type: 'object',
-      properties: {
-        model: { type: 'string', default: 'wireseal/decision' },
-        state: { description: 'Structured JSON object or text payload to evaluate.' },
-        questions: {
-          type: 'object',
-          description: 'Non-empty map of question IDs to decision question definitions.',
-        },
-      },
-      required: ['state', 'questions'],
-    },
-    response_schema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string' },
-        model: { type: 'string' },
-        decisions: { type: 'object' },
-      },
-    },
+    request_schema: decisionRequestSchema,
+    response_schema: decisionResponseSchema,
     curl_example:
       'curl -sS https://api.wireseal.dev/v1/decisions -H "Authorization: Bearer $WIRESEAL_API_KEY" -H "Content-Type: application/json" -d \'{"model":"wireseal/decision","state":"PR modifies auth middleware without tests","questions":{"needs_review":{"type":"boolean","question":"Does this PR require security review?"}}}\'',
   },

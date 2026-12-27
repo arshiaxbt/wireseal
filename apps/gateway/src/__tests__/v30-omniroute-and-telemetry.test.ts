@@ -293,7 +293,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
       ],
     });
 
-    // 1. Request google/gemma-4-26b-a4b-it:free under ZDR -> tries openrouter:primary (429) -> openrouter:backup (503) -> vaaya:primary (200)!
+    // 1. Request google/gemma-4-26b-a4b-it:free without strict ZDR -> tries openrouter:primary (429) -> openrouter:backup (503) -> vaaya:primary (200)!
     const ctx1 = createMockExecutionContext();
     const res1 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -302,7 +302,6 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
-          'X-Wireseal-Privacy': 'zdr-only',
           [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
         },
         body: JSON.stringify({
@@ -319,7 +318,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     expect(res1.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('vaaya');
     expect(res1.headers.get('x-wireseal-failover-count')).toBe('2');
     expect(res1.headers.get('x-wireseal-attempted-providers')).toBe('openrouter,vaaya');
-    expect(res1.headers.get('x-wireseal-zdr-enforced')).toBe('true');
+    expect(res1.headers.get('x-wireseal-zdr-enforced')).toBe('false');
     expect(res1.headers.get('x-wireseal-tool-safety')).toBe('no-tools');
     expect(seenAuths).toEqual([
       'https://openrouter.ai/api/v1/chat/completions::Bearer sk-or-key-primary',
@@ -335,7 +334,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     const receipt = (await rcptRes.json()) as WiresealReceipt;
     expect(receipt.failoverCount).toBe(2);
     expect(receipt.attemptedProviders).toEqual(['openrouter', 'vaaya']);
-    expect(receipt.zdrEnforced).toBe(true);
+    expect(receipt.zdrEnforced).toBe(false);
     expect(receipt.privacyPolicy).toBe('zdr');
     expect(receipt.upstreamOrigin).toBe('https://vaaya.ai');
     expect(receipt.upstreamModelRequested).toBe('google/gemma-4-26b-a4b-it:free');

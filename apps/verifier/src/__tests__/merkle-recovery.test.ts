@@ -202,8 +202,13 @@ describe('F-16 C2SP Merkle Crash Recovery & Recursive Level >= 1 Partial Tile Re
     expect(res768.treeSize).toBe(768);
     expect(await store.getTile(tilePathFor(1, 0, 3))).not.toBeNull();
 
-    // Inclusion proofs across all 3 256-leaf tiles verify against the 768-leaf root!
-    for (const checkIdx of [0, 255, 256, 511, 512, 767]) {
+    expect(await store.getTile(tilePathFor(0, 0))).not.toBeNull();
+    expect(await store.getTile(level1Partial2)).not.toBeNull();
+
+    // A public proof reader has no entry table or repair permission.
+    vi.spyOn(store, 'getLogEntriesRange').mockRejectedValue(new Error('private log'));
+    vi.spyOn(store, 'putTile').mockRejectedValue(new Error('read only'));
+    for (const checkIdx of [0, 255, 256, 497, 511, 512, 767]) {
       const target =
         checkIdx < 512
           ? first512[checkIdx]!

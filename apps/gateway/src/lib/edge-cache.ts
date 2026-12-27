@@ -37,6 +37,7 @@ export interface CachedEdgeResponseEntry {
   readonly compatFallbacks?: readonly CompatFallback[];
   readonly promptTokens: number | null;
   readonly completionTokens: number | null;
+  readonly structuredOutput?: import('./structured-output.js').StructuredOutputHeaderStatus;
   readonly cachedAtMs: number;
   readonly expiresAtMs: number;
 }
@@ -70,7 +71,7 @@ export function parseEdgeCacheTtlSeconds(headers: Headers): number {
  *   1. `:zdr` / `zdrOnly` is active
  *   2. `X-Wireseal-Cache: no-store`
  *   3. `stream: true`
- *   4. `:redact` active with `redactedCount > 0`
+ *   4. `:redact` active, even when no secrets were detected
  *   5. `:online` web search grounding active
  */
 export function resolveEdgeCacheDecision(options: {
@@ -83,7 +84,7 @@ export function resolveEdgeCacheDecision(options: {
   readonly isDeterministicEndpoint?: boolean;
   readonly zdrOnly: boolean;
   readonly stream: boolean;
-  /** When true (OpenAI `/v1/chat/completions`), enables streaming `:cache` when explicitly requested. */
+  /** Deprecated. Streaming always bypasses the response cache. */
   readonly allowStreamingCache?: boolean;
   readonly redactActive: boolean;
   readonly redactedCount: number;
@@ -107,7 +108,7 @@ export function resolveEdgeCacheDecision(options: {
     Boolean(options.modifiers?.cache) ||
     headerRaw === 'true' ||
     headerRaw === '1' ||
-    options.principal?.cacheEnabled === true;
+    (headerRaw !== 'auto' && options.principal?.cacheEnabled === true);
 
   const triggeredByAuto =
     !options.stream &&
@@ -134,15 +135,12 @@ export function resolveEdgeCacheDecision(options: {
     };
   }
 
-  const streamBlocked =
-    options.stream && !(options.allowStreamingCache === true && triggeredByExplicit);
-
   const mustBypass =
     options.zdrOnly ||
-    streamBlocked ||
+    options.stream ||
     options.principal?.isPlayground === true ||
     options.principal?.isLiveProof === true ||
-    (options.redactActive && (options.redactedCount > 0 || options.opaquePayload === true)) ||
+    options.redactActive ||
     options.onlineActive;
 
   if (mustBypass) {

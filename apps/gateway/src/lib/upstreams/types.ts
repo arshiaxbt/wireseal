@@ -92,6 +92,9 @@ export function isNormalizedFunctionTool(
 }
 
 export interface NormalizedChatRequest {
+  readonly zdrRequired?: boolean;
+  readonly redactActive?: boolean;
+  readonly parallel_tool_calls?: boolean;
   readonly model: string;
   readonly messages: readonly NormalizedMessage[];
   readonly stream: boolean;

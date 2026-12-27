@@ -3720,6 +3720,9 @@ interface InMemoryCooldown {
  * Graceful fallback TTL-lease limiter + telemetry + cooldown store used when `QUOTA_DO` binding is absent.
  */
 export class FallbackInMemoryQuotaLimiter {
+  private lastMinute = -1;
+  private lastDay = '';
+  private readonly expired = new Map<string, InMemoryLease>();
   private readonly leases = new Map<string, InMemoryLease>();
   private readonly userMinuteReq = new Map<string, number>();
   private readonly userDayReq = new Map<string, number>();
@@ -3746,9 +3749,26 @@ export class FallbackInMemoryQuotaLimiter {
     const minute = minuteBucket(nowMs);
     const limits = resolveLimits(env, quotaSource, input.limits);
 
+    if (minute !== this.lastMinute) {
+      this.userMinuteReq.clear();
+      this.lastMinute = minute;
+      for (const [id, lease] of this.expired) {
+        if (lease.expiresAtMs + DAY_MS <= nowMs) this.expired.delete(id);
+      }
+    }
+    if (day !== this.lastDay) {
+      this.lastDay = day;
+      for (const counters of [this.userDayReq, this.userDayTokens, this.keyDayReq,
+        this.keyDayTokens, this.globalDayReq, this.globalDayTokens]) {
+        for (const key of counters.keys()) {
+          if (!key.endsWith(day)) counters.delete(key);
+        }
+      }
+    }
     for (const [id, lease] of this.leases.entries()) {
       if (lease.expiresAtMs <= nowMs) {
         this.leases.delete(id);
+        if (lease.expiresAtMs + DAY_MS > nowMs) this.expired.set(id, lease);
       }
     }
 
@@ -3961,7 +3981,9 @@ export class FallbackInMemoryQuotaLimiter {
 
   release(input: ReleaseQuotaInput): ReleaseQuotaResult {
     const nowMs = input.nowMs ?? Date.now();
-    const lease = this.leases.get(input.leaseId);
+    const active = this.leases.get(input.leaseId);
+    // Expiry releases the reservation, but a delayed stream settlement still owns its usage.
+    const lease = active ?? this.expired.get(input.leaseId);
     const effectiveUserId = lease?.userId ?? input.userId;
     const normalizedRateLimit = effectiveUserId
       ? normalizeRateLimitSnapshot(
@@ -3981,6 +4003,7 @@ export class FallbackInMemoryQuotaLimiter {
       return { released: false, reconciledTokens: 0, userDayTokens: 0, globalDayTokens: 0 };
     }
     this.leases.delete(input.leaseId);
+    this.expired.delete(input.leaseId);
     const actualTokens = Math.max(0, Math.round(input.actualTokens));
     const userDayKey = `${lease.userId}:${lease.dayBucket}`;
     const nextUser = (this.userDayTokens.get(userDayKey) ?? 0) + actualTokens;
@@ -3997,7 +4020,7 @@ export class FallbackInMemoryQuotaLimiter {
       this.globalDayTokens.set(lease.dayBucket, nextGlobal);
     }
     return {
-      released: true,
+      released: Boolean(active),
       reconciledTokens: actualTokens,
       userDayTokens: nextUser,
       globalDayTokens: nextGlobal,
@@ -4811,6 +4834,7 @@ export class FallbackInMemoryQuotaLimiter {
 
   reset(): void {
     this.leases.clear();
+    this.expired.clear();
     this.userMinuteReq.clear();
     this.userDayReq.clear();
     this.userDayTokens.clear();

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createReceiptStore } from '@wireseal/db';
 import {
-  buildJwks,
   bytesToBase64Url,
   utf8ToBytes,
   type IncidentRecord,
@@ -17,7 +16,7 @@ import {
   loadModelStatusRecords,
   runBatchCompaction,
 } from './cron/compactor.js';
-import { resolveSigningKeyMaterial, timingSafeSecretEqual } from './lib/crypto-keys.js';
+import { resolveSigningKeyMaterial, timingSafeSecretEqual, verifierJwks } from './lib/crypto-keys.js';
 import { executeLiveProof, LiveProofError } from './lib/live-proof.js';
 import type { FetchLike } from './lib/upstream-client.js';
 import { DEFAULT_TLOG_ORIGIN, type TelemetryDbWriter } from './merkle-publisher.js';
@@ -146,7 +145,7 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
   const handleJwks = async (c: Context<VerifierAppEnv>) => {
     try {
       const signingKeys = await resolveSigningKeyMaterial(c.env);
-      const jwks = buildJwks([signingKeys.publicJwk]);
+      const jwks = verifierJwks(signingKeys.publicJwk, c.env);
       return new Response(JSON.stringify(jwks), {
         status: 200,
         headers: {

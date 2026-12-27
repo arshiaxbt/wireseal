@@ -4,6 +4,7 @@ import {
   ALL_MODELS,
   applyChallengeScoreStaleness,
   computeTrustScore,
+  challengeVerificationState,
   createEmptyPassiveModelMetrics,
   extractLiveBlockRunFreeIds,
   extractLiveKiloGatewayFreeIds,
@@ -848,12 +849,12 @@ function flaggedChallenge(receipt: WiresealReceipt): ModelChallengeState {
     evaluatedAtMs: Date.parse(receipt.issuedAt),
     trustScore: computeTrustScore({
       proofTier: receipt.proofTier,
-      passRate7d: passed ? 1 : 0,
-      toolCallF1: receipt.toolCallSafety === 'schema-valid' || passed ? 1 : 0,
-      needleRecallScore: passed ? 1 : 0,
+      passRate7d: null,
+      toolCallF1: null,
+      needleRecallScore: null,
       zeroSilentFallbackClean: !receipt.silentSwapDetected,
       stalenessMinutes: 0,
-      merkleLogConsistent: true,
+      merkleLogConsistent: null,
       latestProbeFailed: !passed,
       quarantined: false,
     }),
@@ -974,7 +975,7 @@ export async function publishModelStatus(
           Date.parse(state.issuedAt) >= Date.parse(record.latestReceiptAt);
         records[state.modelId] = {
           ...record,
-          verificationState: record.liveAvailable ? 'challenge-verified' : 'offline',
+          verificationState: record.liveAvailable ? challengeVerificationState(state.trustScore, state.issuedAt, nowMs) : 'offline',
           trustScore:
             record.liveAvailable && state.trustScore
               ? applyHonestStalenessToChallengeScore(
@@ -1303,7 +1304,7 @@ export async function runBatchCompaction(
     if (!liveAvailable) {
       verificationState = 'offline';
     } else if (challenge) {
-      verificationState = 'challenge-verified';
+      verificationState = challengeVerificationState(challenge.trustScore, challenge.issuedAt, nowMs);
     } else if (passive.observedCalls24h > 0) {
       verificationState = 'traffic-observed';
     } else {

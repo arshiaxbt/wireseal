@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { OPENROUTER_STRICT } from './openrouter-policy.js';
 import {
   parseCloudflareByokCredential,
   sha256Hex,
@@ -1153,6 +1154,7 @@ function buildPayload(
   const preservesCacheControl = CACHE_CONTROL_CAPABLE_PROVIDERS.has(provider);
 
   const payload: ChatPayload = {
+    ...(provider === 'openrouter' && request.zdrRequired ? { provider: OPENROUTER_STRICT } : {}),
     model: upstreamModelId,
     messages: sanitizeMessagesForProvider(
       request.messages,
@@ -1235,12 +1237,12 @@ function buildPayload(
     payload.response_format = request.response_format;
   }
 
-  if (request.user !== undefined && !SEED_USER_UNSUPPORTED_PROVIDERS.has(provider)) {
+  if (!request.redactActive && request.user !== undefined && !SEED_USER_UNSUPPORTED_PROVIDERS.has(provider)) {
     payload.user = request.user;
   }
 
   if (
-    typeof request.prompt_cache_key === 'string' &&
+    !request.redactActive && typeof request.prompt_cache_key === 'string' &&
     request.prompt_cache_key.trim().length > 0 &&
     PROMPT_CACHE_KEY_CAPABLE_PROVIDERS.has(provider)
   ) {
@@ -1366,7 +1368,9 @@ async function invokeCandidate(
       const res = await options.fetchImpl(endpoint, {
         method: 'POST',
         headers,
-        body: JSON.stringify(bodyPayload),
+        // Reapply after every compatibility rewrite, including retries.
+        body: JSON.stringify(options.provider === 'openrouter' && options.request.zdrRequired
+          ? { ...bodyPayload, provider: OPENROUTER_STRICT } : bodyPayload),
         redirect: 'manual',
         signal: combinedSignal,
       });
@@ -1456,7 +1460,7 @@ async function invokeCandidate(
   // Preserve explicit caller `safety_identifier` when supplied; otherwise derive a deterministic
   // SHA-256 opaque handle from `userId` or `request.user` so no raw user identity leaks upstream.
   if (options.provider === 'kado') {
-    const explicitSafetyId = options.request.safety_identifier?.trim();
+    const explicitSafetyId = options.request.redactActive ? undefined : options.request.safety_identifier?.trim();
     if (explicitSafetyId) {
       payload.safety_identifier = explicitSafetyId;
     } else {

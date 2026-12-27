@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { resolvePresetPreflight } from '../lib/combos.js';
 import {
   generateReceiptId,
   getAliasById,
@@ -55,6 +56,7 @@ import {
   emitGatewayTelemetryAndObservability,
   parseReceiptPersistSampleRate,
   persistReceiptIfRequested,
+  reportReceiptPersistence,
   shouldPersistReceiptForRequest,
   writeUsageAnalyticsPoint,
 } from '../lib/receipt-stream.js';
@@ -363,7 +365,21 @@ export const messagesRoute = new Hono<AppEnv>()
       online: parsedSlug.modifiers.online || Boolean(parsedInline?.modifiers.online),
       cache: parsedSlug.modifiers.cache || Boolean(parsedInline?.modifiers.cache),
     };
-    const effectiveZdrOnly = auth.principal.zdrOnly || effectiveModifiers.zdr;
+    const preflight = await resolvePresetPreflight({
+      baseModelId: parsedSlug.baseModelId,
+      comboSlug: parsedInline ? null : parsedSlug.comboSlug,
+      isPlayground: auth.principal.isPlayground,
+      zdrRequired: auth.principal.zdrOnly || effectiveModifiers.zdr,
+      userId: auth.principal.userId,
+      env: c.env,
+      nowMs: runtime.now(),
+      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+      runtimeResolver: runtime.resolveUserCombos,
+    });
+    if (preflight.error !== undefined) {
+      return anthropicErrorResponse(404, 'invalid_request_error', preflight.error, null, 'combo_not_found');
+    }
+    const { effectiveZdrOnly, resolveUserCombos, revision } = preflight;
     const providerPrefs = parseProviderRoutingPreferences(anthropicReq.provider, c.req.raw.headers);
 
     // Scoped Virtual Key fast-fail check BEFORE any cache/search/upstream call
@@ -394,19 +410,6 @@ export const messagesRoute = new Hono<AppEnv>()
       );
     }
 
-    let compactionStats: CompactionResult | null = null;
-    if (
-      isCompactEnabled({
-        headers: c.req.raw.headers,
-        modifiers: effectiveModifiers,
-        principal: auth.principal,
-      })
-    ) {
-      const compacted = compactNormalizedChatRequest(openAiReq);
-      openAiReq = compacted.request;
-      compactionStats = compacted.stats;
-    }
-
     let redactSession: RedactionSession | null = null;
     if (
       isRedactEnabled({
@@ -419,6 +422,19 @@ export const messagesRoute = new Hono<AppEnv>()
       const redacted = redactNormalizedChatRequest(openAiReq, redactMode);
       openAiReq = redacted.request;
       redactSession = redacted.session;
+    }
+
+    let compactionStats: CompactionResult | null = null;
+    if (
+      isCompactEnabled({
+        headers: c.req.raw.headers,
+        modifiers: effectiveModifiers,
+        principal: auth.principal,
+      })
+    ) {
+      const compacted = compactNormalizedChatRequest(openAiReq);
+      openAiReq = compacted.request;
+      compactionStats = compacted.stats;
     }
 
     const preferNativeJsonSchema = extractJsonSchemaSpec(openAiReq.response_format) !== null;
@@ -476,12 +492,15 @@ export const messagesRoute = new Hono<AppEnv>()
         normalizedBody: {
           ...openAiReq,
           model: parsedSlug.baseModelId,
+          ...(revision ? { combo: revision } : {}),
         },
       });
       const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
       const cachedHit =
         rawCachedHit &&
         (() => {
+          if (rawCachedHit.structuredOutput === 'failed' ||
+            (preferNativeJsonSchema && !rawCachedHit.structuredOutput)) return false;
           if (isPinnedRequest && rawCachedHit.modelServed !== canonicalPinnedModelId) {
             return false;
           }
@@ -613,6 +632,7 @@ export const messagesRoute = new Hono<AppEnv>()
           ...(mappedFrom ? { mappedFrom } : {}),
           cacheStatus: 'HIT',
           compatFallbacks: cachedHit.compatFallbacks,
+        ...(cachedHit.structuredOutput ? { structuredOutput: cachedHit.structuredOutput } : {}),
           rateLimit: hitQuota.rateLimit,
           ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
           ...(compactionStats
@@ -621,7 +641,13 @@ export const messagesRoute = new Hono<AppEnv>()
                 compactedRatio: compactionStats.compactedRatio,
               }
             : {}),
-          receiptPersisted: Boolean(hitShouldPersist && hitReceiptStore),
+          persistence: await reportReceiptPersistence({
+            headers: c.req.raw.headers,
+            shouldPersist: hitShouldPersist,
+            receiptStore: hitReceiptStore,
+            receipt: signedReceipt,
+            onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+          }),
           signature: signedReceipt.signature,
         });
 
@@ -645,11 +671,6 @@ export const messagesRoute = new Hono<AppEnv>()
               receiptId: signedReceipt.receiptId,
               nowMs: runtime.now(),
             }),
-            persistReceiptIfRequested({
-              shouldPersist: hitShouldPersist,
-              receiptStore: hitReceiptStore,
-              receipt: signedReceipt,
-            }),
             incrementApiKeyUsageAsync({
               env: c.env,
               apiKeyId: auth.principal.apiKeyId,
@@ -670,20 +691,6 @@ export const messagesRoute = new Hono<AppEnv>()
         });
       }
     }
-
-    let webSearchOutcome: WebSearchGroundingOutcome | null = null;
-    if (onlineActive) {
-      const grounded = await applyLiveWebSearchGrounding({
-        request: openAiReq,
-        fetchImpl: runtime.fetchImpl,
-        nowMs: runtime.now(),
-      });
-      openAiReq = grounded.request;
-      webSearchOutcome = grounded.outcome;
-    }
-    const webCitationsHeader = webSearchOutcome?.active
-      ? encodeWebCitationsHeader(webSearchOutcome.sources)
-      : undefined;
 
     const sessionKey = await computeSessionAffinityKey({
       userId: auth.principal.userId,
@@ -737,7 +744,7 @@ export const messagesRoute = new Hono<AppEnv>()
         },
         resolveProviderCredential: runtime.resolveProviderCredential,
         resolveUserCredentials: runtime.resolveUserCredentials,
-        resolveUserCombos: runtime.resolveUserCombos,
+        resolveUserCombos,
       });
     } catch (err) {
       if (err instanceof RouteResolutionError) {
@@ -771,9 +778,19 @@ export const messagesRoute = new Hono<AppEnv>()
     });
     const receiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
 
+    let webSearchOutcome: WebSearchGroundingOutcome | null = null;
     let routed;
     try {
       await getSigningKeyMaterial(c.env);
+      if (onlineActive) {
+        const grounded = await applyLiveWebSearchGrounding({
+          request: openAiReq,
+          fetchImpl: runtime.fetchImpl,
+          nowMs: runtime.now(),
+        });
+        openAiReq = grounded.request;
+        webSearchOutcome = grounded.outcome;
+      }
       routed = await executeRoutedInference({
         plan,
         request: openAiReq,
@@ -850,6 +867,10 @@ export const messagesRoute = new Hono<AppEnv>()
       throw err;
     }
 
+    const webCitationsHeader = webSearchOutcome?.active
+      ? encodeWebCitationsHeader(webSearchOutcome.sources)
+      : undefined;
+
     const requestedModelForAudit = mappedFrom ?? routed.requestedModelId;
 
     // === Non-Streaming Response ===
@@ -869,7 +890,7 @@ export const messagesRoute = new Hono<AppEnv>()
           schemaRetrySpent: routed.upstream.schemaRetrySpent,
           responseFormat: openAiReq.response_format,
           provider: routed.candidate.route.provider,
-          request: openAiReq,
+          request: { ...openAiReq, zdrRequired: plan.zdrOnly },
           candidate: routed.candidate,
           env: c.env,
           fetchImpl: runtime.fetchImpl,
@@ -1028,11 +1049,18 @@ export const messagesRoute = new Hono<AppEnv>()
               ...(webCitationsHeader ? { webSearchCitations: webCitationsHeader } : {}),
             }
           : {}),
-        receiptPersisted: Boolean((shouldPersist || isIncident) && receiptStore),
+        persistence: await reportReceiptPersistence({
+          headers: c.req.raw.headers,
+          shouldPersist: shouldPersist || isIncident,
+          receiptStore: receiptStore,
+          receipt: signedReceipt,
+          onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+        }),
         signature: signedReceipt.signature,
       });
 
-      if (cacheDecision.active && edgeCacheUrl && !isIncident) {
+      if (cacheDecision.active && edgeCacheUrl && !isIncident && structuredOutputStatus !== 'failed' &&
+          (!preferNativeJsonSchema || structuredOutputStatus)) {
         safeWaitUntil(
           c,
           writeEdgeResponseCache(
@@ -1045,6 +1073,7 @@ export const messagesRoute = new Hono<AppEnv>()
               proofTier: routed.candidate.proofTier,
               quotaSource: routed.candidate.quotaSource,
               toolCallSafety: toolInspection.status,
+              ...(structuredOutputStatus ? { structuredOutput: structuredOutputStatus } : {}),
               compatFallbacks,
               promptTokens,
               completionTokens,
@@ -1078,11 +1107,6 @@ export const messagesRoute = new Hono<AppEnv>()
             receiptId: signedReceipt.receiptId,
             ...(upstreamRateLimit ? { upstreamRateLimit } : {}),
             nowMs: runtime.now(),
-          }),
-          persistReceiptIfRequested({
-            shouldPersist: shouldPersist || isIncident,
-            receiptStore,
-            receipt: signedReceipt,
           }),
           incrementApiKeyUsageAsync({
             env: c.env,
@@ -1199,7 +1223,13 @@ export const messagesRoute = new Hono<AppEnv>()
       startedAtMs,
       now: runtime.now,
       streamProtocol: 'anthropic',
-      willPersistReceipt: Boolean(shouldPersist && receiptStore),
+      persistFinalReceipt: (receipt) => reportReceiptPersistence({
+      headers: c.req.raw.headers,
+      shouldPersist,
+      receiptStore,
+      receipt,
+      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+    }),
       signFinalReceipt: async (streamTelemetry) => {
         const egress = await safeEgress.reportPromise;
         return createSignedWiresealReceipt({
@@ -1240,6 +1270,7 @@ export const messagesRoute = new Hono<AppEnv>()
     });
 
     const upfrontHeaders = buildWiresealHeaders({
+    persistence: shouldPersist ? (receiptStore ? 'pending' : 'failed') : 'skipped',
       receiptId,
       modelRequested: requestedModelForAudit,
       modelServed: routed.servedModelId,
@@ -1320,6 +1351,7 @@ export const messagesRoute = new Hono<AppEnv>()
           recordedFailureTelemetry = true;
           await (
             recordLiveTelemetryFailure(c.env, {
+              quotaSource: routed.candidate.quotaSource,
               provider: routed.candidate.route.provider,
               modelId: routed.servedModelId,
               status: 502,
@@ -1338,6 +1370,7 @@ export const messagesRoute = new Hono<AppEnv>()
           recordedFailureTelemetry = true;
           await (
             recordLiveTelemetryFailure(c.env, {
+              quotaSource: routed.candidate.quotaSource,
               provider: routed.candidate.route.provider,
               modelId: routed.servedModelId,
               status: egress.midStreamErrorStatus,
@@ -1419,7 +1452,7 @@ export const messagesRoute = new Hono<AppEnv>()
             ...(streamUpstreamRateLimit ? { upstreamRateLimit: streamUpstreamRateLimit } : {}),
             nowMs: runtime.now(),
           }),
-          persistReceiptIfRequested({
+          !telemetry.signedReceipt && persistReceiptIfRequested({
             shouldPersist: shouldPersist || isIncident,
             receiptStore,
             receipt: signedReceipt,
@@ -1434,6 +1467,8 @@ export const messagesRoute = new Hono<AppEnv>()
         ]);
 
         await emitGatewayTelemetryAndObservability({
+          finishReasons: telemetry.finishReasons,
+          cacheReadInputTokens: telemetry.cachedTokens,
           env: c.env,
           fetchImpl: runtime.fetchImpl,
           nowMs: runtime.now(),

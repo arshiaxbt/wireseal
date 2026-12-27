@@ -405,6 +405,10 @@ export function inspectOpenAiCompletionToolCalls(
   };
 }
 
+function violatesParallelToolPolicy(parallelToolCalls: boolean | undefined, count: number): boolean {
+  return parallelToolCalls === false && count > 1;
+}
+
 const parallelToolError = {
   code: 'parallel_tool_calls_not_allowed',
   message: 'Upstream returned multiple tool calls when parallel tool calls were disabled.',
@@ -423,7 +427,7 @@ export function toolPolicyError(
       receipt_id: receiptId,
     };
   }
-  if (parallelToolCalls === false && inspection.totalToolCalls > 1) {
+  if (violatesParallelToolPolicy(parallelToolCalls, inspection.totalToolCalls)) {
     return { ...parallelToolError, receipt_id: receiptId };
   }
   return null;
@@ -694,7 +698,7 @@ export function createSafeEgressOpenAiSseStream(options: {
     if (!call.arguments && ++call.headerFrames > MAX_PENDING_TOOL_HEADER_FRAMES) {
       return resourceLimit(controller);
     }
-    if (options.parallelToolCalls === false && calls.size > 1) {
+    if (violatesParallelToolPolicy(options.parallelToolCalls, calls.size)) {
       return fail(controller, parallelToolError.code, parallelToolError.message);
     }
     call.fragments.push(fn);

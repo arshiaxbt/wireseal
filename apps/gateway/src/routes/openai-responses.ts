@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { resolvePresetPreflight } from '../lib/combos.js';
 import {
   generateReceiptId,
   getAliasById,
@@ -47,6 +48,7 @@ import {
   emitGatewayTelemetryAndObservability,
   parseReceiptPersistSampleRate,
   persistReceiptIfRequested,
+  reportReceiptPersistence,
   shouldPersistReceiptForRequest,
   writeUsageAnalyticsPoint,
 } from '../lib/receipt-stream.js';
@@ -438,6 +440,7 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): ToolChat
   if (typeof req.input === 'string') {
     messages.push({ role: 'user', content: req.input });
   } else {
+    let calls: Array<NonNullable<NormalizedMessage['tool_calls']>[number]> = [];
     const pendingToolImages: NormalizedContentPart[] = [];
     const flushPendingToolImages = (): void => {
       if (pendingToolImages.length === 0) return;
@@ -469,28 +472,20 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): ToolChat
         const prev = messages[messages.length - 1];
         // Coalesce function_call onto ANY immediately preceding assistant message (whether text+tool_calls or consecutive function_calls)
         const canCoalesce = Boolean(prev && prev.role === 'assistant');
-        const existingCalls =
-          canCoalesce && prev && Array.isArray(prev.tool_calls) ? prev.tool_calls : [];
+        if (!canCoalesce || prev?.tool_calls !== calls) {
+          calls = canCoalesce && prev?.tool_calls ? [...prev.tool_calls] : [];
+          if (canCoalesce && prev) messages[messages.length - 1] = { ...prev, tool_calls: calls };
+          else messages.push({ role: 'assistant', content: null, tool_calls: calls });
+        }
         const toolCall = {
-          id: item.call_id || `call_${messages.length}_${existingCalls.length}`,
+          id: item.call_id || `call_${messages.length}_${calls.length}`,
           type: 'function' as const,
           function: {
             name: item.name,
             arguments: item.arguments ?? '{}',
           },
         };
-        if (canCoalesce && prev) {
-          messages[messages.length - 1] = {
-            ...prev,
-            tool_calls: [...existingCalls, toolCall],
-          };
-        } else {
-          messages.push({
-            role: 'assistant',
-            content: null,
-            tool_calls: [toolCall],
-          });
-        }
+        calls.push(toolCall);
         continue;
       }
 
@@ -671,7 +666,7 @@ function openAiCompletionToResponsesPayload(
     output.push({
       id: `rs_${responseId.slice(5)}`,
       type: 'reasoning',
-      status: 'completed',
+      status,
       summary: [{ type: 'summary_text', text: reasoningText }],
     });
   }
@@ -700,7 +695,7 @@ function openAiCompletionToResponsesPayload(
     output.push({
       id: `msg_${responseId.slice(5)}`,
       type: 'message',
-      status: 'completed',
+      status,
       role: 'assistant',
       content: [
         {
@@ -826,12 +821,13 @@ function createOpenAiToResponsesSseStream(
   let messageOutputIndex = 0;
   let completedReasoningItemRef: Record<string, unknown> | null = null;
 
+  let sequence = 0;
   function emitSse(
     controller: TransformStreamDefaultController<Uint8Array>,
     event: string,
     payload: Record<string, unknown>,
   ): void {
-    controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
+    controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify({ ...payload, sequence_number: sequence++ })}\n\n`));
   }
 
   function ensureCreated(controller: TransformStreamDefaultController<Uint8Array>): void {
@@ -884,6 +880,7 @@ function createOpenAiToResponsesSseStream(
 
   function closeReasoningItemIfOpen(
     controller: TransformStreamDefaultController<Uint8Array>,
+    status = 'completed',
   ): void {
     if (!reasoningItemAdded || reasoningItemClosed) return;
     reasoningItemClosed = true;
@@ -891,7 +888,7 @@ function createOpenAiToResponsesSseStream(
     const completedReasoningItem = {
       id: reasoningItemId,
       type: 'reasoning',
-      status: 'completed',
+      status,
       summary: [summaryPart],
     };
     emitSse(controller, 'response.reasoning_summary_text.done', {
@@ -947,13 +944,13 @@ function createOpenAiToResponsesSseStream(
       lastFinishReason ?? (sawDone ? 'stop' : null),
     );
     ensureCreated(controller);
-    closeReasoningItemIfOpen(controller);
+    closeReasoningItemIfOpen(controller, status);
 
     const indexedOutputItems: Array<{ readonly outputIndex: number; readonly item: Record<string, unknown> }> = [];
     if (completedReasoningItemRef) {
       indexedOutputItems.push({
         outputIndex: reasoningOutputIndex,
-        item: completedReasoningItemRef,
+        item: { ...completedReasoningItemRef, status },
       });
     }
 
@@ -962,7 +959,7 @@ function createOpenAiToResponsesSseStream(
       const completedMessageItem = {
         id: msgItemId,
         type: 'message',
-        status: 'completed',
+        status,
         role: 'assistant',
         content: [completedPart],
       };
@@ -1329,7 +1326,21 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     online: parsedSlug.modifiers.online || Boolean(parsedInline?.modifiers.online),
     cache: parsedSlug.modifiers.cache || Boolean(parsedInline?.modifiers.cache),
   };
-  const effectiveZdrOnly = auth.principal.zdrOnly || effectiveModifiers.zdr;
+  const preflight = await resolvePresetPreflight({
+    baseModelId: parsedSlug.baseModelId,
+    comboSlug: parsedInline ? null : parsedSlug.comboSlug,
+    isPlayground: auth.principal.isPlayground,
+    zdrRequired: auth.principal.zdrOnly || effectiveModifiers.zdr,
+    userId: auth.principal.userId,
+    env: c.env,
+    nowMs: runtime.now(),
+    onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+    runtimeResolver: runtime.resolveUserCombos,
+  });
+  if (preflight.error !== undefined) {
+    return responsesError(404, 'invalid_request_error', 'combo_not_found', preflight.error);
+  }
+  const { effectiveZdrOnly, resolveUserCombos, revision } = preflight;
   const providerPrefs = parseProviderRoutingPreferences(reqData.provider, c.req.raw.headers);
   const preferNativeJsonSchema = extractJsonSchemaSpec(normalizedRequest.response_format) !== null;
 
@@ -1358,19 +1369,6 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     );
   }
 
-  let compactionStats: CompactionResult | null = null;
-  if (
-    isCompactEnabled({
-      headers: c.req.raw.headers,
-      modifiers: effectiveModifiers,
-      principal: auth.principal,
-    })
-  ) {
-    const compacted = compactNormalizedChatRequest(normalizedRequest);
-    normalizedRequest = compacted.request;
-    compactionStats = compacted.stats;
-  }
-
   let redactSession: RedactionSession | null = null;
   if (
     isRedactEnabled({
@@ -1383,6 +1381,19 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     const redacted = redactNormalizedChatRequest(normalizedRequest, redactMode);
     normalizedRequest = redacted.request;
     redactSession = redacted.session;
+  }
+
+  let compactionStats: CompactionResult | null = null;
+  if (
+    isCompactEnabled({
+      headers: c.req.raw.headers,
+      modifiers: effectiveModifiers,
+      principal: auth.principal,
+    })
+  ) {
+    const compacted = compactNormalizedChatRequest(normalizedRequest);
+    normalizedRequest = compacted.request;
+    compactionStats = compacted.stats;
   }
 
   const requestSha256Promise = sha256Hex(rawBodyText);
@@ -1439,13 +1450,16 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       normalizedBody: {
         ...normalizedRequest,
         model: parsedSlug.baseModelId,
+        ...(revision ? { combo: revision } : {}),
       },
     });
     const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
     const cachedHit =
       rawCachedHit &&
       (() => {
-        if (isPinnedRequest && rawCachedHit.modelServed !== canonicalPinnedModelId) {
+        if (rawCachedHit.structuredOutput === 'failed' ||
+            (preferNativeJsonSchema && !rawCachedHit.structuredOutput)) return false;
+          if (isPinnedRequest && rawCachedHit.modelServed !== canonicalPinnedModelId) {
           return false;
         }
         const servedModelObj = getModelById(rawCachedHit.modelServed);
@@ -1575,6 +1589,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         toolCallSafety: cachedToolSafety,
         cacheStatus: 'HIT',
         compatFallbacks: cachedHit.compatFallbacks,
+        ...(cachedHit.structuredOutput ? { structuredOutput: cachedHit.structuredOutput } : {}),
         rateLimit: hitQuota.rateLimit,
         ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
         ...(compactionStats
@@ -1583,7 +1598,13 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
               compactedRatio: compactionStats.compactedRatio,
             }
           : {}),
-        receiptPersisted: Boolean(hitShouldPersist && hitReceiptStore),
+        persistence: await reportReceiptPersistence({
+          headers: c.req.raw.headers,
+          shouldPersist: hitShouldPersist,
+          receiptStore: hitReceiptStore,
+          receipt: signedReceipt,
+          onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+        }),
         signature: signedReceipt.signature,
       });
 
@@ -1607,11 +1628,6 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
             receiptId: signedReceipt.receiptId,
             nowMs: runtime.now(),
           }),
-          persistReceiptIfRequested({
-            shouldPersist: hitShouldPersist,
-            receiptStore: hitReceiptStore,
-            receipt: signedReceipt,
-          }),
           incrementApiKeyUsageAsync({
             env: c.env,
             apiKeyId: auth.principal.apiKeyId,
@@ -1632,20 +1648,6 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       });
     }
   }
-
-  let webSearchOutcome: WebSearchGroundingOutcome | null = null;
-  if (onlineActive) {
-    const grounded = await applyLiveWebSearchGrounding({
-      request: normalizedRequest,
-      fetchImpl: runtime.fetchImpl,
-      nowMs: runtime.now(),
-    });
-    normalizedRequest = grounded.request;
-    webSearchOutcome = grounded.outcome;
-  }
-  const webCitationsHeader = webSearchOutcome?.active
-    ? encodeWebCitationsHeader(webSearchOutcome.sources)
-    : undefined;
 
   const sessionKey = await computeSessionAffinityKey({
     userId: auth.principal.userId,
@@ -1695,7 +1697,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       },
       resolveProviderCredential: runtime.resolveProviderCredential,
       resolveUserCredentials: runtime.resolveUserCredentials,
-      resolveUserCombos: runtime.resolveUserCombos,
+      resolveUserCombos,
     });
   } catch (err) {
     if (err instanceof RouteResolutionError) {
@@ -1740,9 +1742,19 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   });
   const receiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
 
+  let webSearchOutcome: WebSearchGroundingOutcome | null = null;
   let routed;
   try {
     await getSigningKeyMaterial(c.env);
+    if (onlineActive) {
+      const grounded = await applyLiveWebSearchGrounding({
+        request: normalizedRequest,
+        fetchImpl: runtime.fetchImpl,
+        nowMs: runtime.now(),
+      });
+      normalizedRequest = grounded.request;
+      webSearchOutcome = grounded.outcome;
+    }
     routed = await executeRoutedInference({
       plan,
       request: normalizedRequest,
@@ -1819,6 +1831,10 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     throw err;
   }
 
+  const webCitationsHeader = webSearchOutcome?.active
+    ? encodeWebCitationsHeader(webSearchOutcome.sources)
+    : undefined;
+
   // === Non-Streaming Response ===
   if (!routed.upstream.stream) {
     let structuredOutputStatus: StructuredOutputHeaderStatus | null = null;
@@ -1836,7 +1852,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         schemaRetrySpent: routed.upstream.schemaRetrySpent,
         responseFormat: normalizedRequest.response_format,
         provider: routed.candidate.route.provider,
-        request: normalizedRequest,
+        request: { ...normalizedRequest, zdrRequired: plan.zdrOnly },
         candidate: routed.candidate,
         env: c.env,
         fetchImpl: runtime.fetchImpl,
@@ -1996,11 +2012,18 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         : {}),
       ...(structuredOutputStatus ? { structuredOutput: structuredOutputStatus } : {}),
       compatFallbacks,
-      receiptPersisted: Boolean((shouldPersist || isIncident) && receiptStore),
+      persistence: await reportReceiptPersistence({
+        headers: c.req.raw.headers,
+        shouldPersist: shouldPersist || isIncident,
+        receiptStore: receiptStore,
+        receipt: signedReceipt,
+        onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+      }),
       signature: signedReceipt.signature,
     });
 
-    if (cacheDecision.active && edgeCacheUrl && !isIncident) {
+    if (cacheDecision.active && edgeCacheUrl && !isIncident && structuredOutputStatus !== 'failed' &&
+          (!preferNativeJsonSchema || structuredOutputStatus)) {
       safeWaitUntil(
         c,
         writeEdgeResponseCache(
@@ -2013,6 +2036,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
             proofTier: routed.candidate.proofTier,
             quotaSource: routed.candidate.quotaSource,
             toolCallSafety: toolInspection.status,
+            ...(structuredOutputStatus ? { structuredOutput: structuredOutputStatus } : {}),
             compatFallbacks,
             promptTokens,
             completionTokens,
@@ -2046,11 +2070,6 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           receiptId: signedReceipt.receiptId,
           ...(upstreamRateLimit ? { upstreamRateLimit } : {}),
           nowMs: runtime.now(),
-        }),
-        persistReceiptIfRequested({
-          shouldPersist: shouldPersist || isIncident,
-          receiptStore,
-          receipt: signedReceipt,
         }),
         incrementApiKeyUsageAsync({
           env: c.env,
@@ -2164,7 +2183,13 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     startedAtMs,
     now: runtime.now,
     streamProtocol: 'openai-responses',
-    willPersistReceipt: Boolean(shouldPersist && receiptStore),
+    persistFinalReceipt: (receipt) => reportReceiptPersistence({
+      headers: c.req.raw.headers,
+      shouldPersist,
+      receiptStore,
+      receipt,
+      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+    }),
     signFinalReceipt: async (streamTelemetry) => {
       const egress = await safeEgress.reportPromise;
       return createSignedWiresealReceipt({
@@ -2205,6 +2230,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   });
 
   const upfrontHeaders = buildWiresealHeaders({
+    persistence: shouldPersist ? (receiptStore ? 'pending' : 'failed') : 'skipped',
     receiptId,
     modelRequested: routed.requestedModelId,
     modelServed: routed.servedModelId,
@@ -2283,6 +2309,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         recordedFailureTelemetry = true;
         await (
           recordLiveTelemetryFailure(c.env, {
+            quotaSource: routed.candidate.quotaSource,
             provider: routed.candidate.route.provider,
             modelId: routed.servedModelId,
             status: 502,
@@ -2301,6 +2328,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         recordedFailureTelemetry = true;
         await (
           recordLiveTelemetryFailure(c.env, {
+            quotaSource: routed.candidate.quotaSource,
             provider: routed.candidate.route.provider,
             modelId: routed.servedModelId,
             status: egress.midStreamErrorStatus,
@@ -2382,7 +2410,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           ...(streamUpstreamRateLimit ? { upstreamRateLimit: streamUpstreamRateLimit } : {}),
           nowMs: runtime.now(),
         }),
-        persistReceiptIfRequested({
+        !telemetry.signedReceipt && persistReceiptIfRequested({
           shouldPersist: shouldPersist || isIncident,
           receiptStore,
           receipt: signedReceipt,
@@ -2397,6 +2425,8 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       ]);
 
       await emitGatewayTelemetryAndObservability({
+        finishReasons: telemetry.finishReasons,
+        cacheReadInputTokens: telemetry.cachedTokens,
         env: c.env,
         fetchImpl: runtime.fetchImpl,
         nowMs: runtime.now(),

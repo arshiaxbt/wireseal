@@ -284,6 +284,8 @@ export function buildSkillMarkdownResponse(markdown: string = WIRESEAL_SKILL_MAR
     status: 200,
     headers: {
       'Content-Type': 'text/markdown; charset=utf-8',
+      'Content-Signal': 'ai-train=yes, search=yes, ai-input=yes',
+      'x-markdown-tokens': String(Math.ceil(markdown.length / 4)),
       'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
       'Access-Control-Allow-Origin': '*',
       'X-Robots-Tag': 'noindex, follow',

@@ -19,6 +19,7 @@ import type { EdgeCacheHeaderStatus } from './edge-cache.js';
 import { recordLiveProviderObservation } from './live-telemetry.js';
 import {
   broadcastObservabilityEvents,
+  type GenAiOperationName,
   type ObservabilityEventType,
 } from './observability-broadcast.js';
 import { sseFields } from './openai-sse.js';
@@ -622,6 +623,7 @@ export function emitGatewayTelemetryAndObservability(options: {
   readonly receiptId?: string | null;
   readonly userId: string;
   readonly protocol: 'openai' | 'anthropic' | 'openai-responses';
+  readonly operationName?: GenAiOperationName;
   readonly modelRequested: string;
   readonly modelServed: string;
   readonly upstreamProvider: string;
@@ -630,6 +632,9 @@ export function emitGatewayTelemetryAndObservability(options: {
   readonly status: number;
   readonly promptTokens: number;
   readonly completionTokens: number;
+  readonly cacheReadInputTokens?: number;
+  readonly finishReason?: string | null;
+  readonly finishReasons?: readonly string[];
   readonly ttftMs: number;
   readonly latencyMs: number;
   readonly failoverCount?: number;
@@ -676,12 +681,18 @@ export function emitGatewayTelemetryAndObservability(options: {
     timestampIso,
     receiptId: options.receiptId ?? null,
     protocol: options.protocol,
+    ...(options.operationName ? { operationName: options.operationName } : {}),
     modelRequested: options.modelRequested,
     modelServed: options.modelServed,
     upstreamProvider: options.upstreamProvider,
     status: options.status,
     promptTokens: options.promptTokens,
     completionTokens: options.completionTokens,
+    ...(options.cacheReadInputTokens !== undefined
+      ? { cacheReadInputTokens: options.cacheReadInputTokens }
+      : {}),
+    ...(options.finishReason !== undefined ? { finishReason: options.finishReason } : {}),
+    ...(options.finishReasons !== undefined ? { finishReasons: options.finishReasons } : {}),
     ttftMs: options.ttftMs,
     latencyMs: options.latencyMs,
     failoverCount: options.failoverCount,

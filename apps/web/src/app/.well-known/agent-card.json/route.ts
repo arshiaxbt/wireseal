@@ -2,7 +2,9 @@
 import {
   ACCOUNT_HELP, CATALOG_SUMMARY, EXHAUSTION_HELP, GATEWAY_VERSION, ROUTING_HELP,
 } from '@wireseal/shared/discovery';
+import { signAgentCardJws } from '@/lib/agent-card-jws';
 import { mcpAuthorizationCode, resolvePublicPortalUrls } from '@/lib/ard-catalog';
+import { readRuntimeEnvVar } from '@/lib/runtime-env';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,7 +25,7 @@ export async function GET() {
   const { appUrl, apiBase } = await resolvePublicPortalUrls();
   const openapi = `${appUrl}/openapi.json`;
   const mcpCard = `${appUrl}/.well-known/mcp/server-card.json`;
-  return Response.json({
+  const card = {
     name: 'Wireseal Verified Free AI Gateway',
     description: `OpenAI, Anthropic, Responses, Calibrated Decisions and MCP gateway with 0% BYOK markup and Ed25519 receipts. ${CATALOG_SUMMARY} ${ACCOUNT_HELP}`,
     version: GATEWAY_VERSION,
@@ -98,5 +100,18 @@ export async function GET() {
         tags: ['search', 'docs', 'nlweb'],
       },
     ],
-  }, { headers });
+  };
+
+  const privateKey = await readRuntimeEnvVar('WIRESEAL_ED25519_PRIVATE_KEY');
+  if (privateKey) {
+    const keyId = (await readRuntimeEnvVar('WIRESEAL_ED25519_KEY_ID')) || 'wireseal-v1';
+    try {
+      const sig = await signAgentCardJws(card, privateKey, keyId);
+      return Response.json({ ...card, signatures: [sig] }, { headers });
+    } catch {
+      // Fall back cleanly to unsigned card if runtime key is malformed
+    }
+  }
+
+  return Response.json(card, { headers });
 }

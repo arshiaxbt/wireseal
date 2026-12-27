@@ -65,26 +65,25 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v${GATEWAY_VERSION})
 - X (Twitter): https://x.com/Wireseal
 `;
 
+const PRICING_MD_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Content-Type': 'text/markdown; charset=utf-8',
+  'Content-Signal': 'ai-train=yes, search=yes, ai-input=yes',
+  'x-markdown-tokens': String(Math.ceil(PRICING_MARKDOWN.length / 4)),
+  'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
+  'X-Robots-Tag': 'noindex, follow',
+} as const;
+
 export async function GET() {
   return new Response(PRICING_MARKDOWN, {
     status: 200,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Content-Type': 'text/markdown; charset=utf-8',
-      'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
-      'X-Robots-Tag': 'noindex, follow',
-    },
+    headers: PRICING_MD_HEADERS,
   });
 }
 
 export async function HEAD() {
   return new Response(null, {
     status: 200,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Content-Type': 'text/markdown; charset=utf-8',
-      'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
-      'X-Robots-Tag': 'noindex, follow',
-    },
+    headers: PRICING_MD_HEADERS,
   });
 }

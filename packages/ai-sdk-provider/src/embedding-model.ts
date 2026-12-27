@@ -9,10 +9,10 @@ import {
   mergeProviderRouting,
 } from './metadata.js';
 import type {
-  EmbeddingModelV2,
-  EmbeddingModelV2CallOptions,
-  EmbeddingModelV2Embedding,
-  EmbeddingModelV2Result,
+  EmbeddingModelV3,
+  EmbeddingModelV3CallOptions,
+  EmbeddingModelV3Embedding,
+  EmbeddingModelV3Result,
   WiresealEmbeddingModelSettings,
   WiresealModelModifiers,
   WiresealProviderMetadata,
@@ -134,7 +134,7 @@ function parseBatchEmbeddings(
   expectedCount: number,
   context: EmbeddingErrorContext,
 ): {
-  readonly embeddings: EmbeddingModelV2Embedding[];
+  readonly embeddings: EmbeddingModelV3Embedding[];
   readonly tokens: number | undefined;
 } {
   if (!json || typeof json !== 'object' || Array.isArray(json)) {
@@ -173,7 +173,7 @@ function parseBatchEmbeddings(
   }
 
   const indexed = record.data.some((entry) => entry != null && Object.hasOwn(entry, 'index'));
-  const embeddings = new Array<EmbeddingModelV2Embedding>(expectedCount);
+  const embeddings = new Array<EmbeddingModelV3Embedding>(expectedCount);
   for (const [pos, entry] of record.data.entries()) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
       throw new WiresealProviderError({
@@ -229,11 +229,11 @@ function parseBatchEmbeddings(
 }
 
 /**
- * Native Vercel AI SDK v2 `EmbeddingModelV2<string>` implementation for Wireseal AI Gateway
+ * Native Vercel AI SDK v6 (`EmbeddingModelV3`) implementation for Wireseal AI Gateway
  * (`POST /v1/embeddings`) with automatic chunked batching and per-call Ed25519 receipt metadata.
  */
-export class WiresealEmbeddingModel implements EmbeddingModelV2<string> {
-  readonly specificationVersion = 'v2' as const;
+export class WiresealEmbeddingModel implements EmbeddingModelV3 {
+  readonly specificationVersion = 'v3' as const;
   readonly provider: string;
   readonly modelId: string;
   readonly maxEmbeddingsPerCall: number;
@@ -294,7 +294,7 @@ export class WiresealEmbeddingModel implements EmbeddingModelV2<string> {
     return headers;
   }
 
-  async doEmbed(options: EmbeddingModelV2CallOptions<string>): Promise<EmbeddingModelV2Result> {
+  async doEmbed(options: EmbeddingModelV3CallOptions): Promise<EmbeddingModelV3Result> {
     if (options.values.length === 0) {
       return {
         embeddings: [],
@@ -306,6 +306,7 @@ export class WiresealEmbeddingModel implements EmbeddingModelV2<string> {
           headers: {},
           body: { object: 'list', data: [] },
         },
+        warnings: [],
       };
     }
 
@@ -328,7 +329,7 @@ export class WiresealEmbeddingModel implements EmbeddingModelV2<string> {
     const taskType = callOverrides?.taskType ?? this.settings.taskType;
 
     const url = `${this.config.baseURL}/embeddings`;
-    const allEmbeddings: EmbeddingModelV2Embedding[] = [];
+    const allEmbeddings: EmbeddingModelV3Embedding[] = [];
     let totalTokens = 0;
     let hasUsage = false;
     let lastMeta: WiresealProviderMetadata = extractWiresealProviderMetadata(new Headers());
@@ -399,6 +400,7 @@ export class WiresealEmbeddingModel implements EmbeddingModelV2<string> {
         headers: lastHeaders,
         body: lastBody,
       },
+      warnings: [],
     };
   }
 }

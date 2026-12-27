@@ -16,9 +16,9 @@ import {
   parseWebCitationsHeader,
 } from './metadata.js';
 import type {
-  EmbeddingModelV2,
-  ImageModelV2,
-  LanguageModelV2,
+  EmbeddingModelV3,
+  ImageModelV3,
+  LanguageModelV3,
   WiresealEmbeddingModelSettings,
   WiresealImageModelSettings,
   WiresealModelSettings,
@@ -38,13 +38,19 @@ export {
 } from './gateway.js';
 export { buildWiresealRequestHeaders, mergeModifiers as mergeWiresealModifiers } from './metadata.js';
 
+export type WiresealNoSuchModelType =
+  | 'languageModel'
+  | 'embeddingModel'
+  | 'textEmbeddingModel'
+  | 'imageModel';
+
 export class WiresealNoSuchModelError extends Error {
   readonly modelId: string;
-  readonly modelType: 'textEmbeddingModel' | 'imageModel';
+  readonly modelType: WiresealNoSuchModelType;
 
   constructor(options: {
     readonly modelId: string;
-    readonly modelType: 'textEmbeddingModel' | 'imageModel';
+    readonly modelType: WiresealNoSuchModelType;
     readonly message?: string;
   }) {
     super(options.message ?? `No such ${options.modelType}: "${options.modelId}".`);
@@ -70,42 +76,49 @@ export {
 };
 
 export type {
-  EmbeddingModelV2,
-  EmbeddingModelV2CallOptions,
-  EmbeddingModelV2Embedding,
-  EmbeddingModelV2Result,
-  ImageModelV2,
-  ImageModelV2CallOptions,
-  ImageModelV2CallWarning,
-  ImageModelV2GenerateResult,
-  ImageModelV2ProviderMetadata,
+  EmbeddingModelV3,
+  EmbeddingModelV3CallOptions,
+  EmbeddingModelV3Embedding,
+  EmbeddingModelV3Result,
+  ImageModelV3,
+  ImageModelV3CallOptions,
+  ImageModelV3File,
+  ImageModelV3GenerateResult,
+  ImageModelV3ProviderMetadata,
+  ImageModelV3Usage,
   JSONArray,
   JSONObject,
   JSONValue,
-  LanguageModelV2,
-  LanguageModelV2CallOptions,
-  LanguageModelV2CallWarning,
-  LanguageModelV2Content,
-  LanguageModelV2FilePart,
-  LanguageModelV2FinishReason,
-  LanguageModelV2FunctionTool,
-  LanguageModelV2GenerateResult,
-  LanguageModelV2Message,
-  LanguageModelV2Prompt,
-  LanguageModelV2ProviderDefinedTool,
-  LanguageModelV2ReasoningPart,
-  LanguageModelV2ResponseFormat,
-  LanguageModelV2StreamPart,
-  LanguageModelV2StreamResult,
-  LanguageModelV2TextPart,
-  LanguageModelV2Tool,
-  LanguageModelV2ToolCallPart,
-  LanguageModelV2ToolChoice,
-  LanguageModelV2ToolResultOutput,
-  LanguageModelV2ToolResultPart,
-  LanguageModelV2Usage,
-  ProviderV2,
-  SharedV2ProviderMetadata,
+  LanguageModelV3,
+  LanguageModelV3CallOptions,
+  LanguageModelV3Content,
+  LanguageModelV3DataContent,
+  LanguageModelV3FilePart,
+  LanguageModelV3FinishReason,
+  LanguageModelV3FinishReasonUnified,
+  LanguageModelV3FunctionTool,
+  LanguageModelV3GenerateResult,
+  LanguageModelV3Message,
+  LanguageModelV3Prompt,
+  LanguageModelV3ProviderTool,
+  LanguageModelV3ReasoningPart,
+  LanguageModelV3ResponseFormat,
+  LanguageModelV3ResponseMetadata,
+  LanguageModelV3StreamPart,
+  LanguageModelV3StreamResult,
+  LanguageModelV3TextPart,
+  LanguageModelV3Tool,
+  LanguageModelV3ToolApprovalResponsePart,
+  LanguageModelV3ToolCallPart,
+  LanguageModelV3ToolChoice,
+  LanguageModelV3ToolResultOutput,
+  LanguageModelV3ToolResultPart,
+  LanguageModelV3Usage,
+  ProviderV3,
+  SharedV3Headers,
+  SharedV3ProviderMetadata,
+  SharedV3ProviderOptions,
+  SharedV3Warning,
   WiresealCallProviderOptions,
   WiresealEmbeddingModelSettings,
   WiresealImageModelSettings,
@@ -128,8 +141,8 @@ function readEnvApiKey(): string | undefined {
 }
 
 /**
- * Creates a native Vercel AI SDK v2 (`ProviderV2` / `LanguageModelV2` / `EmbeddingModelV2` /
- * `ImageModelV2`) provider for the Wireseal AI Gateway with zero mandatory runtime dependencies
+ * Creates a native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `EmbeddingModelV3` /
+ * `ImageModelV3`) provider for the Wireseal AI Gateway with zero mandatory runtime dependencies
  * and strictly isolated per-call cryptographic receipt metadata (`providerMetadata.wireseal`).
  */
 export function createWiresealProvider(
@@ -167,22 +180,22 @@ export function createWiresealProvider(
   const createLanguageModel = (
     modelId: string,
     settings: WiresealModelSettings = {},
-  ): LanguageModelV2 => new WiresealLanguageModel(modelId, settings, sharedConfig);
+  ): LanguageModelV3 => new WiresealLanguageModel(modelId, settings, sharedConfig);
 
   const createEmbeddingModel = (
     modelId: string,
     settings: WiresealEmbeddingModelSettings = {},
-  ): EmbeddingModelV2<string> => new WiresealEmbeddingModel(modelId, settings, sharedConfig);
+  ): EmbeddingModelV3 => new WiresealEmbeddingModel(modelId, settings, sharedConfig);
 
   const createImageModel = (
     modelId: string,
     settings: WiresealImageModelSettings = {},
-  ): ImageModelV2 => new WiresealImageModel(modelId, settings, sharedConfig);
+  ): ImageModelV3 => new WiresealImageModel(modelId, settings, sharedConfig);
 
   const provider = function wiresealModel(
     modelId: string,
     settings?: WiresealModelSettings,
-  ): LanguageModelV2 {
+  ): LanguageModelV3 {
     if (new.target) {
       throw new Error('The Wireseal provider function cannot be called with the new keyword.');
     }
@@ -190,8 +203,9 @@ export function createWiresealProvider(
   } as WiresealProvider;
 
   Object.defineProperties(provider, {
-    specificationVersion: { value: 'v2', enumerable: true },
+    specificationVersion: { value: 'v3', enumerable: true },
     languageModel: { value: createLanguageModel, enumerable: true },
+    embeddingModel: { value: createEmbeddingModel, enumerable: true },
     textEmbeddingModel: { value: createEmbeddingModel, enumerable: true },
     imageModel: { value: createImageModel, enumerable: true },
     chat: { value: createLanguageModel, enumerable: true },
@@ -202,6 +216,6 @@ export function createWiresealProvider(
 }
 
 /**
- * Default Wireseal AI SDK v2 provider instance (reads `process.env.WIRESEAL_API_KEY`).
+ * Default Wireseal AI SDK v6 (`ProviderV3`) provider instance (reads `process.env.WIRESEAL_API_KEY`).
  */
 export const wireseal: WiresealProvider = createWiresealProvider();

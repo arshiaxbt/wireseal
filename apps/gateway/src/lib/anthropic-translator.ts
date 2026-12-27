@@ -5,6 +5,7 @@ import type { ToolChatRequest } from './tool-safety.js';
 import { getLocalStopSequence } from './upstreams/stop-sequences.js';
 import {
   extractCachedReadTokens,
+  isToolSearchToolType,
   type NormalizedCacheControl,
   type NormalizedContentPart,
   type NormalizedMessage,
@@ -184,6 +185,8 @@ export const AnthropicToolSchema = z
     name: z.string().min(1),
     description: z.string().nullable().optional(),
     input_schema: z.record(z.string(), z.unknown()).nullable().optional(),
+    defer_loading: z.boolean().nullable().optional(),
+    cache_control: z.unknown().optional(),
   })
   .passthrough();
 
@@ -252,6 +255,7 @@ export const AnthropicMessagesRequestSchema = z.object({
     .passthrough()
     .nullable()
     .optional(),
+  cache_control: z.unknown().optional(),
   provider: z.unknown().optional(),
   prompt_cache_key: z.string().min(1).max(256).nullable().optional(),
   response_format: z.record(z.string(), z.unknown()).nullable().optional(),
@@ -722,12 +726,21 @@ export function anthropicToOpenAiRequest(
 
     if (msg.role === 'assistant') {
       const textParts: string[] = [];
+      const assistantContentParts: NormalizedContentPart[] = [];
+      let assistantHasCacheControl = false;
       const thinkingParts: string[] = [];
       const toolCalls: NormalizedToolCall[] = [];
 
       for (const block of msg.content) {
         if (block.type === 'text' && 'text' in block && typeof block.text === 'string') {
           textParts.push(block.text);
+          const cc = extractCacheControl((block as { cache_control?: unknown }).cache_control);
+          if (cc) assistantHasCacheControl = true;
+          assistantContentParts.push({
+            type: 'text',
+            text: block.text,
+            ...(cc ? { cache_control: cc } : {}),
+          });
         } else if (
           block.type === 'thinking' &&
           'thinking' in block &&
@@ -743,6 +756,13 @@ export function anthropicToOpenAiRequest(
           );
           if (docText.length > 0) {
             textParts.push(docText);
+            const cc = extractCacheControl((block as { cache_control?: unknown }).cache_control);
+            if (cc) assistantHasCacheControl = true;
+            assistantContentParts.push({
+              type: 'text',
+              text: docText,
+              ...(cc ? { cache_control: cc } : {}),
+            });
           }
         } else if (
           block.type === 'tool_use' &&
@@ -764,14 +784,23 @@ export function anthropicToOpenAiRequest(
           const fallbackText = extractFallbackAnthropicBlockText(block as Record<string, unknown>);
           if (fallbackText.length > 0) {
             textParts.push(fallbackText);
+            assistantContentParts.push({ type: 'text', text: fallbackText });
           }
         }
       }
 
       const contentText = textParts.join('');
+      const assistantContent: NormalizedMessage['content'] =
+        assistantHasCacheControl && assistantContentParts.length > 0
+          ? assistantContentParts
+          : contentText.length > 0
+            ? contentText
+            : toolCalls.length > 0
+              ? null
+              : '';
       messages.push({
         role: 'assistant',
-        content: contentText.length > 0 ? contentText : toolCalls.length > 0 ? null : '',
+        content: assistantContent,
         ...(thinkingParts.length > 0 ? { reasoning_content: thinkingParts.join('\n') } : {}),
         ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
       });
@@ -795,10 +824,28 @@ export function anthropicToOpenAiRequest(
           : undefined;
         const isErr = 'is_error' in block ? block.is_error === true : false;
         const extracted = extractToolResultContent(contentVal, isErr);
+        let toolResultCacheControl = extractCacheControl(
+          (block as { cache_control?: unknown }).cache_control,
+        );
+        if (!toolResultCacheControl && Array.isArray(contentVal)) {
+          for (const item of contentVal) {
+            if (item && typeof item === 'object' && 'cache_control' in item) {
+              const nestedCc = extractCacheControl(
+                (item as { cache_control?: unknown }).cache_control,
+              );
+              if (nestedCc) {
+                toolResultCacheControl = nestedCc;
+                break;
+              }
+            }
+          }
+        }
         toolResultMessages.push({
           role: 'tool',
           tool_call_id: block.tool_use_id,
-          content: extracted.text,
+          content: toolResultCacheControl
+            ? [{ type: 'text', text: extracted.text, cache_control: toolResultCacheControl }]
+            : extracted.text,
         });
         if (extracted.images.length > 0) {
           userContentParts.push(...extracted.images);
@@ -856,8 +903,29 @@ export function anthropicToOpenAiRequest(
   }
 
   const tools: NormalizedToolDefinition[] | undefined = req.tools
-    ? req.tools.map((t) => {
+    ? req.tools.map((t): NormalizedToolDefinition => {
         const cc = extractCacheControl((t as { cache_control?: unknown }).cache_control);
+        if (isToolSearchToolType(t.type)) {
+          const {
+            type: toolType,
+            name,
+            description,
+            input_schema,
+            cache_control: _rawCc,
+            ...rest
+          } = t as Record<string, unknown>;
+          return {
+            ...rest,
+            type: String(toolType),
+            name: String(name),
+            ...(typeof description === 'string' && description.length > 0 ? { description } : {}),
+            ...(input_schema && typeof input_schema === 'object'
+              ? { input_schema: input_schema as Record<string, unknown> }
+              : {}),
+            ...(cc ? { cache_control: cc } : {}),
+          };
+        }
+        const deferLoading = (t as { defer_loading?: unknown }).defer_loading;
         return {
           type: 'function',
           function: {
@@ -869,6 +937,7 @@ export function anthropicToOpenAiRequest(
                 : {}),
             parameters: t.input_schema ?? { type: 'object', properties: {} },
           },
+          ...(typeof deferLoading === 'boolean' ? { defer_loading: deferLoading } : {}),
           ...(cc ? { cache_control: cc } : {}),
         };
       })

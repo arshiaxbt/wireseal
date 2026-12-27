@@ -50,16 +50,24 @@ agent:
 
 `;
 
+export const MARKDOWN_CONTENT_SIGNAL = 'ai-train=yes, search=yes, ai-input=yes';
+
+export function formatMarkdownDocument(body: string): string {
+  return `${AGENT_FRONTMATTER}${body.trimEnd()}\n`;
+}
+
 export function buildMarkdownHttpResponse(
   body: string,
   status: 200 | 404 = 200,
   extraHeaders?: Record<string, string>,
 ): Response {
-  const content = `${AGENT_FRONTMATTER}${body.trimEnd()}\n`;
+  const content = formatMarkdownDocument(body);
   return new Response(content, {
     status,
     headers: {
       'Content-Type': 'text/markdown; charset=utf-8',
+      'Content-Signal': MARKDOWN_CONTENT_SIGNAL,
+      'x-markdown-tokens': String(Math.ceil(content.length / 4)),
       Vary: 'Accept, User-Agent',
       'Cache-Control':
         status === 200

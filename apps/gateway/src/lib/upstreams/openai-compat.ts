@@ -33,6 +33,8 @@ import {
   DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS,
   ERROR_BODY_READ_TIMEOUT_MS,
   extractUpstreamRequestId,
+  isNormalizedFunctionTool,
+  isToolSearchToolType,
   MAX_UPSTREAM_ERROR_BODY_BYTES,
   MAX_UPSTREAM_RESPONSE_BYTES,
   parseRetryAfterSeconds,
@@ -1105,7 +1107,19 @@ function sanitizeToolsForProvider(
   const stripStrict =
     STRICT_TOOL_REJECTING_PROVIDERS.has(provider) || /mistral/i.test(upstreamModelId);
 
-  return tools.map((tool) => {
+  const sanitized: Record<string, unknown>[] = [];
+  for (const tool of tools) {
+    if (!isNormalizedFunctionTool(tool)) {
+      if (preservesCacheControl && isToolSearchToolType(tool.type)) {
+        const { cache_control, ...rest } = tool;
+        sanitized.push({
+          ...rest,
+          ...(cache_control !== undefined ? { cache_control } : {}),
+        });
+      }
+      continue;
+    }
+
     const fn: Record<string, unknown> = {
       name: tool.function.name,
       ...(tool.function.description !== undefined && tool.function.description !== null
@@ -1115,14 +1129,18 @@ function sanitizeToolsForProvider(
       ...(!stripStrict && tool.function.strict !== undefined ? { strict: tool.function.strict } : {}),
     };
 
-    return {
+    sanitized.push({
       type: tool.type,
       function: fn,
+      ...(preservesCacheControl && typeof tool.defer_loading === 'boolean'
+        ? { defer_loading: tool.defer_loading }
+        : {}),
       ...(preservesCacheControl && tool.cache_control !== undefined
         ? { cache_control: tool.cache_control }
         : {}),
-    };
-  });
+    });
+  }
+  return sanitized;
 }
 
 function buildPayload(
@@ -1170,20 +1188,24 @@ function buildPayload(
     payload.stop = request.stop;
   }
 
-  const hasTools = request.tools !== undefined && request.tools.length > 0;
-  if (hasTools) {
-    payload.tools = sanitizeToolsForProvider(
-      request.tools!,
+  let hasSentTools = false;
+  if (request.tools !== undefined && request.tools.length > 0) {
+    const sanitizedTools = sanitizeToolsForProvider(
+      request.tools,
       provider,
       upstreamModelId,
       preservesCacheControl,
     );
+    if (sanitizedTools.length > 0) {
+      payload.tools = sanitizedTools;
+      hasSentTools = true;
+    }
   }
   // Strict providers require a non-empty tools list for either control.
-  if (hasTools && request.parallel_tool_calls !== undefined) {
+  if (hasSentTools && request.parallel_tool_calls !== undefined) {
     payload.parallel_tool_calls = request.parallel_tool_calls;
   }
-  if (hasTools && request.tool_choice !== undefined) {
+  if (hasSentTools && request.tool_choice !== undefined) {
     payload.tool_choice = request.tool_choice;
   }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseRetryAfter } from '../gateway.js';
-import { createWiresealProvider, type LanguageModelV2StreamPart, WiresealProviderError } from '../index.js';
+import { createWiresealProvider, type LanguageModelV3StreamPart, WiresealProviderError } from '../index.js';
 
 const encoder = new TextEncoder();
 const completion = {
@@ -10,9 +10,9 @@ const completion = {
   usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
 };
 
-async function collect(stream: ReadableStream<LanguageModelV2StreamPart>) {
+async function collect(stream: ReadableStream<LanguageModelV3StreamPart>) {
   const reader = stream.getReader();
-  const parts: LanguageModelV2StreamPart[] = [];
+  const parts: LanguageModelV3StreamPart[] = [];
   try {
     for (;;) {
       const { value, done } = await reader.read();
@@ -43,7 +43,7 @@ describe('Audit 6B completion validation', () => {
       await expect(provider('m').doGenerate({ prompt: [] })).rejects.toMatchObject(expected);
       const parts = await collect((await provider('m').doStream({ prompt: [] })).stream);
       expect(parts.find((p) => p.type === 'error')?.error).toMatchObject(expected);
-      expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: 'error' });
+      expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'error', raw: undefined } });
       expect(parts.some((p) => p.type === 'text-delta')).toBe(false);
     },
   );
@@ -60,7 +60,7 @@ describe('Audit 6B completion validation', () => {
     await expect(model.doGenerate({ prompt: [] })).rejects.toBeInstanceOf(WiresealProviderError);
     const parts = await collect((await model.doStream({ prompt: [] })).stream);
     expect(parts.find((p) => p.type === 'error')?.error).toBeInstanceOf(WiresealProviderError);
-    expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: 'error' });
+    expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'error', raw: undefined } });
   });
 
   it('converts a real JSON fallback to stream parts and ignores empty error fields', async () => {
@@ -71,7 +71,13 @@ describe('Audit 6B completion validation', () => {
       'stream-start', 'response-metadata', 'text-start', 'text-delta', 'text-end', 'finish',
     ]);
     expect(parts[3]).toMatchObject({ delta: 'hello' });
-    expect(parts.at(-1)).toMatchObject({ finishReason: 'stop', usage: { totalTokens: 3 } });
+    expect(parts.at(-1)).toMatchObject({
+      finishReason: { unified: 'stop', raw: 'stop' },
+      usage: {
+        inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+        outputTokens: { total: 2, text: 2, reasoning: undefined },
+      },
+    });
   });
 });
 

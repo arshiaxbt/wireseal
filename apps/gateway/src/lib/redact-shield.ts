@@ -2,12 +2,13 @@
 import { bytesToHex, WIRESEAL_HEADERS, type ModelSlugModifiers } from '@wireseal/shared';
 import type { AuthenticatedPrincipal } from './auth.js';
 import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
-import type {
-  NormalizedChatRequest,
-  NormalizedContentPart,
-  NormalizedMessage,
-  NormalizedToolDefinition,
-  OpenAiChatCompletion,
+import {
+  isNormalizedFunctionTool,
+  type NormalizedChatRequest,
+  type NormalizedContentPart,
+  type NormalizedMessage,
+  type NormalizedToolDefinition,
+  type OpenAiChatCompletion,
 } from './upstreams/types.js';
 
 const PLACEHOLDER_PREFIX = '__WSL_SECRET_';
@@ -339,23 +340,41 @@ export function redactNormalizedChatRequest(
   const state = new SecretScrubberState();
   const scrubbedMessages = request.messages.map((msg) => scrubMessage(msg, state));
   const scrubbedTools = request.tools
-    ? (request.tools.map((tool) => ({
-        ...tool,
-        function: {
-          ...tool.function,
-          ...(typeof tool.function.description === 'string'
-            ? { description: state.scrubString(tool.function.description) }
-            : {}),
-          ...(tool.function.parameters !== undefined
-            ? {
-                parameters: scrubAllJsonStringLeaves(tool.function.parameters, state) as Record<
-                  string,
-                  unknown
-                >,
-              }
-            : {}),
-        },
-      })) as readonly NormalizedToolDefinition[])
+    ? (request.tools.map((tool): NormalizedToolDefinition => {
+        if (!isNormalizedFunctionTool(tool)) {
+          return {
+            ...tool,
+            ...(typeof tool.description === 'string'
+              ? { description: state.scrubString(tool.description) }
+              : {}),
+            ...(tool.parameters !== undefined
+              ? {
+                  parameters: scrubAllJsonStringLeaves(tool.parameters, state) as Record<
+                    string,
+                    unknown
+                  >,
+                }
+              : {}),
+          };
+        }
+        return {
+          ...tool,
+          function: {
+            ...tool.function,
+            ...(typeof tool.function.description === 'string'
+              ? { description: state.scrubString(tool.function.description) }
+              : {}),
+            ...(tool.function.parameters !== undefined
+              ? {
+                  parameters: scrubAllJsonStringLeaves(tool.function.parameters, state) as Record<
+                    string,
+                    unknown
+                  >,
+                }
+              : {}),
+          },
+        };
+      }) as readonly NormalizedToolDefinition[])
     : undefined;
   const scrubbedResponseFormat =
     request.response_format !== undefined

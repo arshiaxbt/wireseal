@@ -85,8 +85,10 @@ import {
 import {
   ClientAbortedError,
   extractCachedReadTokens,
+  isToolSearchToolType,
   SecurityPolicyError,
   UpstreamHttpError,
+  type NormalizedCacheControl,
   type NormalizedContentPart,
   type NormalizedMessage,
   type NormalizedToolDefinition,
@@ -126,6 +128,7 @@ const ResponsesContentPartSchema = z
       .union([z.string(), z.object({ url: z.string().min(1) }).passthrough()])
       .nullable()
       .optional(),
+    cache_control: z.unknown().optional(),
   })
   .passthrough();
 
@@ -172,6 +175,8 @@ const ResponsesToolSchema = z.union([
       description: z.string().nullable().optional(),
       parameters: z.record(z.string(), z.unknown()).nullable().optional(),
       strict: z.boolean().nullable().optional(),
+      defer_loading: z.boolean().nullable().optional(),
+      cache_control: z.unknown().optional(),
     })
     .passthrough(),
   // Chat Completions nested function tool format (accepted seamlessly)
@@ -184,11 +189,14 @@ const ResponsesToolSchema = z.union([
           description: z.string().nullable().optional(),
           parameters: z.record(z.string(), z.unknown()).nullable().optional(),
           strict: z.boolean().nullable().optional(),
+          defer_loading: z.boolean().nullable().optional(),
         })
         .passthrough(),
+      defer_loading: z.boolean().nullable().optional(),
+      cache_control: z.unknown().optional(),
     })
     .passthrough(),
-  // Built-in / server non-function Responses API tools (`web_search`, `mcp`, `local_shell`, `apply_patch`, `custom`, etc.)
+  // Built-in / server non-function Responses API tools (`tool_search`, `web_search`, `mcp`, `local_shell`, `apply_patch`, `custom`, etc.)
   ResponsesNonFunctionToolSchema,
 ]);
 
@@ -403,6 +411,23 @@ function serializeFunctionCallOutput(
   return { text: JSON.stringify(output), trailingImages: [] };
 }
 
+function extractResponsesCacheControl(raw: unknown): NormalizedCacheControl | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.type !== 'string' || obj.type.trim().length === 0) {
+    return undefined;
+  }
+  const normalized: Record<string, unknown> = {
+    type: obj.type.trim(),
+  };
+  if (typeof obj.ttl === 'string' && obj.ttl.trim().length > 0) {
+    normalized.ttl = obj.ttl.trim();
+  }
+  return normalized as NormalizedCacheControl;
+}
+
 function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): ToolChatRequest {
   const messages: NormalizedMessage[] = [];
 
@@ -475,14 +500,19 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): ToolChat
       } else if (Array.isArray(item.content)) {
         const parts: NormalizedContentPart[] = [];
         for (const p of item.content) {
+          const cc = extractResponsesCacheControl(p.cache_control);
           if (
             (p.type === 'input_text' || p.type === 'text' || p.type === 'output_text') &&
             typeof p.text === 'string'
           ) {
-            parts.push({ type: 'text', text: p.text });
+            parts.push({ type: 'text', text: p.text, ...(cc ? { cache_control: cc } : {}) });
           } else if ((p.type === 'input_image' || p.type === 'image_url') && p.image_url) {
             if (typeof p.image_url === 'string') {
-              parts.push({ type: 'image_url', image_url: { url: p.image_url } });
+              parts.push({
+                type: 'image_url',
+                image_url: { url: p.image_url },
+                ...(cc ? { cache_control: cc } : {}),
+              });
             } else {
               parts.push({
                 type: 'image_url',
@@ -490,6 +520,7 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): ToolChat
                   url: p.image_url.url,
                   ...(p.image_url.detail ? { detail: p.image_url.detail } : {}),
                 },
+                ...(cc ? { cache_control: cc } : {}),
               });
             }
           } else if (p.type === 'input_audio' && p.input_audio) {
@@ -499,7 +530,7 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): ToolChat
             parts.push({ type: 'video_url', video_url: { url } });
           }
         }
-        if (parts.length === 1 && parts[0]!.type === 'text') {
+        if (parts.length === 1 && parts[0]!.type === 'text' && parts[0]!.cache_control === undefined) {
           messages.push({ role, content: parts[0]!.text });
         } else if (parts.length > 0) {
           messages.push({ role, content: parts });
@@ -515,17 +546,36 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): ToolChat
 
   const tools: NormalizedToolDefinition[] = [];
   for (const t of req.tools ?? []) {
-    if (t.type !== 'function') {
-      // Safely skip built-in/server Responses tools (web_search, mcp, local_shell, apply_patch, custom, etc.)
+    if (isToolSearchToolType(t.type)) {
+      const rec = t as Record<string, unknown>;
+      const cc = extractResponsesCacheControl(rec.cache_control);
+      const { cache_control: _rawCc, ...rest } = rec;
+      tools.push({
+        ...rest,
+        type: String(rec.type),
+        ...(cc ? { cache_control: cc } : {}),
+      });
       continue;
     }
+    if (t.type !== 'function') {
+      // Safely skip other built-in/server Responses tools (web_search, mcp, local_shell, apply_patch, custom, etc.)
+      continue;
+    }
+    const cc = extractResponsesCacheControl((t as { cache_control?: unknown }).cache_control);
     if ('function' in t && t.function && typeof t.function === 'object') {
       const fn = t.function as {
         name: string;
         description?: string | null;
         parameters?: Record<string, unknown> | null;
         strict?: boolean | null;
+        defer_loading?: boolean | null;
       };
+      const deferLoading =
+        typeof (t as { defer_loading?: unknown }).defer_loading === 'boolean'
+          ? (t as { defer_loading: boolean }).defer_loading
+          : typeof fn.defer_loading === 'boolean'
+            ? fn.defer_loading
+            : undefined;
       tools.push({
         type: 'function',
         function: {
@@ -534,6 +584,8 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): ToolChat
           ...(fn.parameters ? { parameters: fn.parameters } : {}),
           ...(typeof fn.strict === 'boolean' ? { strict: fn.strict } : {}),
         },
+        ...(deferLoading !== undefined ? { defer_loading: deferLoading } : {}),
+        ...(cc ? { cache_control: cc } : {}),
       });
     } else if ('name' in t && typeof t.name === 'string' && t.name.length > 0) {
       const flat = t as {
@@ -541,6 +593,7 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): ToolChat
         description?: string | null;
         parameters?: Record<string, unknown> | null;
         strict?: boolean | null;
+        defer_loading?: boolean | null;
       };
       tools.push({
         type: 'function',
@@ -550,6 +603,8 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): ToolChat
           ...(flat.parameters ? { parameters: flat.parameters } : {}),
           ...(typeof flat.strict === 'boolean' ? { strict: flat.strict } : {}),
         },
+        ...(typeof flat.defer_loading === 'boolean' ? { defer_loading: flat.defer_loading } : {}),
+        ...(cc ? { cache_control: cc } : {}),
       });
     }
   }
@@ -2020,6 +2075,10 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           status: isBlockedToolCall ? 502 : 200,
           promptTokens: promptTokens ?? 0,
           completionTokens: completionTokens ?? 0,
+          ...(cacheReadTokens > 0 ? { cacheReadInputTokens: cacheReadTokens } : {}),
+          ...(processedCompletion.choices[0]?.finish_reason
+            ? { finishReason: processedCompletion.choices[0].finish_reason }
+            : {}),
           ttftMs: latencyMs,
           latencyMs,
           failoverCount: routed.failoverCount,

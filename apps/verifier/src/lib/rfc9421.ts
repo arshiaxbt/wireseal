@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {
+  base64ToBytes,
+  bytesToBase64,
+  bytesToBase64Url,
+  utf8ToBytes,
+} from '@wireseal/shared';
+
+export const WIRESEAL_SIGNATURE_AGENT_URL =
+  'https://wireseal.dev/.well-known/http-message-signatures-directory';
+
+export const DEFAULT_RFC9421_LABEL = 'sig1';
+export const DEFAULT_RFC9421_TAG = 'web-bot-auth';
+export const DEFAULT_RFC9421_TTL_SECONDS = 300;
+
+const ED25519_ALGORITHM = { name: 'Ed25519' } as const;
+
+export interface SignRfc9421RequestOptions {
+  readonly url: string | URL;
+  readonly method?: string;
+  readonly privateKey: CryptoKey;
+  readonly keyId: string;
+  readonly signatureAgent?: string;
+  readonly label?: string;
+  readonly tag?: string;
+  readonly created?: number;
+  readonly expires?: number;
+  readonly ttlSeconds?: number;
+  readonly nonce?: string;
+  readonly includeMethodAndPath?: boolean;
+}
+
+export interface Rfc9421SignedHeaders {
+  readonly 'Signature-Agent': string;
+  readonly 'Signature-Input': string;
+  readonly Signature: string;
+  readonly [key: string]: string | undefined;
+}
+
+export interface VerifyRfc9421RequestOptions {
+  readonly url: string | URL;
+  readonly method?: string;
+  readonly headers: Headers | Record<string, string | undefined>;
+  readonly publicKey: CryptoKey;
+  readonly expectedKeyId?: string;
+  readonly expectedSignatureAgent?: string;
+  readonly nowSeconds?: number;
+  readonly clockSkewSeconds?: number;
+}
+
+export interface VerifyRfc9421Result {
+  readonly valid: boolean;
+  readonly reason?: string;
+  readonly label?: string;
+  readonly keyId?: string;
+  readonly signatureAgent?: string;
+  readonly created?: number;
+  readonly expires?: number;
+  readonly coveredComponents?: readonly string[];
+}
+
+function escapeSfString(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function unescapeSfString(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('"') || !trimmed.endsWith('"') || trimmed.length < 2) {
+    return null;
+  }
+  return trimmed.slice(1, -1).replace(/\\(["\\])/g, '$1');
+}
+
+function normalizeAuthority(url: URL): string {
+  const host = url.hostname.toLowerCase();
+  const isDefaultPort =
+    !url.port ||
+    (url.protocol === 'https:' && url.port === '443') ||
+    (url.protocol === 'http:' && url.port === '80');
+  return isDefaultPort ? host : `${host}:${url.port}`;
+}
+
+function generateNonceBase64Url(byteLength = 16): string {
+  const bytes = new Uint8Array(new ArrayBuffer(byteLength));
+  crypto.getRandomValues(bytes);
+  return bytesToBase64Url(bytes);
+}
+
+function getHeaderCaseInsensitive(
+  headers: Headers | Record<string, string | undefined>,
+  name: string,
+): string | null {
+  if (headers instanceof Headers) {
+    return headers.get(name);
+  }
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target && typeof v === 'string') {
+      return v;
+    }
+  }
+  return null;
+}
+
+function resolveCoveredComponentValue(
+  component: string,
+  url: URL,
+  method: string,
+  headers: Headers | Record<string, string | undefined>,
+): string | null {
+  switch (component) {
+    case '@authority':
+      return normalizeAuthority(url);
+    case '@method':
+      return method.toUpperCase();
+    case '@path':
+      return url.pathname || '/';
+    case '@target-uri':
+      return url.toString();
+    case '@scheme':
+      return url.protocol.replace(/:$/, '').toLowerCase();
+    case '@query':
+      return url.search || '?';
+    default: {
+      if (component.startsWith('@')) return null;
+      const val = getHeaderCaseInsensitive(headers, component);
+      return val !== null ? val.trim().replace(/\s+/g, ' ') : null;
+    }
+  }
+}
+
+/**
+ * Builds the exact RFC 9421 Section 2.5 signature base string over the covered components
+ * and serialized `@signature-params` value (no trailing newline).
+ */
+export function buildRfc9421SignatureBase(options: {
+  readonly coveredComponents: readonly string[];
+  readonly signatureParamsValue: string;
+  readonly url: URL;
+  readonly method: string;
+  readonly headers: Headers | Record<string, string | undefined>;
+}): string {
+  const lines: string[] = [];
+  for (const component of options.coveredComponents) {
+    const value = resolveCoveredComponentValue(
+      component,
+      options.url,
+      options.method,
+      options.headers,
+    );
+    if (value === null) {
+      throw new Error(`Missing RFC 9421 covered component: "${component}"`);
+    }
+    lines.push(`${escapeSfString(component)}: ${value}`);
+  }
+  lines.push(`"@signature-params": ${options.signatureParamsValue}`);
+  return lines.join('\n');
+}
+
+/**
+ * Generates RFC 9421 + Web Bot Auth Ed25519 HTTP Message Signature headers
+ * (`Signature-Agent`, `Signature-Input`, `Signature`) matching Wireseal's
+ * `https://wireseal.dev/.well-known/http-message-signatures-directory`.
+ */
+export async function signRfc9421Request(
+  options: SignRfc9421RequestOptions,
+): Promise<Rfc9421SignedHeaders> {
+  const url = options.url instanceof URL ? options.url : new URL(options.url);
+  const method = (options.method ?? 'POST').toUpperCase();
+  const label = options.label?.trim() || DEFAULT_RFC9421_LABEL;
+  const tag = options.tag?.trim() || DEFAULT_RFC9421_TAG;
+  const keyId = options.keyId.trim();
+  if (!keyId) {
+    throw new Error('keyId is required for RFC 9421 signing.');
+  }
+
+  const signatureAgentUrl = options.signatureAgent?.trim() || WIRESEAL_SIGNATURE_AGENT_URL;
+  const signatureAgentHeader = escapeSfString(signatureAgentUrl);
+
+  const created =
+    options.created !== undefined
+      ? Math.floor(options.created)
+      : Math.floor(Date.now() / 1000);
+  const ttl = Math.max(1, Math.floor(options.ttlSeconds ?? DEFAULT_RFC9421_TTL_SECONDS));
+  const expires = options.expires !== undefined ? Math.floor(options.expires) : created + ttl;
+  const nonce = options.nonce ?? generateNonceBase64Url(16);
+
+  const coveredComponents: readonly string[] = options.includeMethodAndPath
+    ? ['@authority', '@method', '@path', 'signature-agent']
+    : ['@authority', 'signature-agent'];
+
+  const innerList = `(${coveredComponents.map(escapeSfString).join(' ')})`;
+  const params: string[] = [
+    `created=${created}`,
+    `expires=${expires}`,
+    `keyid=${escapeSfString(keyId)}`,
+    'alg="ed25519"',
+    ...(nonce ? [`nonce=${escapeSfString(nonce)}`] : []),
+    `tag=${escapeSfString(tag)}`,
+  ];
+  const signatureParamsValue = `${innerList};${params.join(';')}`;
+
+  const signatureBase = buildRfc9421SignatureBase({
+    coveredComponents,
+    signatureParamsValue,
+    url,
+    method,
+    headers: { 'signature-agent': signatureAgentHeader },
+  });
+
+  const sigBuffer = await crypto.subtle.sign(
+    ED25519_ALGORITHM,
+    options.privateKey,
+    utf8ToBytes(signatureBase),
+  );
+  const sigBase64 = bytesToBase64(new Uint8Array(sigBuffer));
+
+  return {
+    'Signature-Agent': signatureAgentHeader,
+    'Signature-Input': `${label}=${signatureParamsValue}`,
+    Signature: `${label}=:${sigBase64}:`,
+  };
+}
+
+/**
+ * Verifies RFC 9421 + Web Bot Auth Ed25519 HTTP Message Signature headers against a public key.
+ */
+export async function verifyRfc9421RequestSignature(
+  options: VerifyRfc9421RequestOptions,
+): Promise<VerifyRfc9421Result> {
+  try {
+    const url = options.url instanceof URL ? options.url : new URL(options.url);
+    const method = (options.method ?? 'POST').toUpperCase();
+    const sigInputRaw = getHeaderCaseInsensitive(options.headers, 'signature-input')?.trim();
+    const sigRaw = getHeaderCaseInsensitive(options.headers, 'signature')?.trim();
+    const sigAgentRaw = getHeaderCaseInsensitive(options.headers, 'signature-agent')?.trim();
+
+    if (!sigInputRaw || !sigRaw || !sigAgentRaw) {
+      return { valid: false, reason: 'missing_signature_headers' };
+    }
+
+    const parsedAgent = unescapeSfString(sigAgentRaw);
+    if (!parsedAgent) {
+      return { valid: false, reason: 'invalid_signature_agent' };
+    }
+    if (options.expectedSignatureAgent && parsedAgent !== options.expectedSignatureAgent) {
+      return { valid: false, reason: 'signature_agent_mismatch', signatureAgent: parsedAgent };
+    }
+
+    const inputMatch = /^([a-z0-9_-]+)=(\(([^)]*)\)(;.*)?)$/i.exec(sigInputRaw);
+    if (!inputMatch) {
+      return { valid: false, reason: 'invalid_signature_input' };
+    }
+    const label = inputMatch[1]!;
+    const signatureParamsValue = inputMatch[2]!;
+    const componentListRaw = inputMatch[3]!.trim();
+    const paramsRaw = inputMatch[4] ?? '';
+
+    const coveredComponents: string[] = [];
+    for (const token of componentListRaw.split(/\s+/).filter(Boolean)) {
+      const comp = unescapeSfString(token);
+      if (!comp) return { valid: false, reason: 'invalid_covered_component' };
+      coveredComponents.push(comp);
+    }
+    if (!coveredComponents.includes('@authority') || !coveredComponents.includes('signature-agent')) {
+      return { valid: false, reason: 'missing_required_components' };
+    }
+
+    const paramMap = new Map<string, string>();
+    for (const segment of paramsRaw.split(';').filter(Boolean)) {
+      const eqIdx = segment.indexOf('=');
+      if (eqIdx === -1) continue;
+      paramMap.set(segment.slice(0, eqIdx).trim().toLowerCase(), segment.slice(eqIdx + 1).trim());
+    }
+
+    const alg = unescapeSfString(paramMap.get('alg') ?? '');
+    if (alg !== 'ed25519') {
+      return { valid: false, reason: 'unsupported_alg' };
+    }
+
+    const keyId = unescapeSfString(paramMap.get('keyid') ?? '');
+    if (!keyId) {
+      return { valid: false, reason: 'missing_keyid' };
+    }
+    if (options.expectedKeyId && keyId !== options.expectedKeyId) {
+      return { valid: false, reason: 'keyid_mismatch', keyId };
+    }
+
+    const created = Number(paramMap.get('created'));
+    const expires = Number(paramMap.get('expires'));
+    const nowSeconds = options.nowSeconds ?? Math.floor(Date.now() / 1000);
+    const skew = Math.max(0, options.clockSkewSeconds ?? 30);
+    if (!Number.isFinite(created) || !Number.isFinite(expires) || expires <= created) {
+      return { valid: false, reason: 'invalid_timestamps' };
+    }
+    if (nowSeconds + skew < created || nowSeconds - skew > expires) {
+      return { valid: false, reason: 'signature_expired_or_not_yet_valid', created, expires };
+    }
+
+    const sigMatch = new RegExp(`^${label}=:([A-Za-z0-9+/=]+):$`).exec(sigRaw);
+    if (!sigMatch) {
+      return { valid: false, reason: 'invalid_signature_header' };
+    }
+    const sigBytes = base64ToBytes(sigMatch[1]!);
+    if (sigBytes.byteLength !== 64) {
+      return { valid: false, reason: 'invalid_signature_length' };
+    }
+
+    const signatureBase = buildRfc9421SignatureBase({
+      coveredComponents,
+      signatureParamsValue,
+      url,
+      method,
+      headers: options.headers,
+    });
+
+    const verified = await crypto.subtle.verify(
+      ED25519_ALGORITHM,
+      options.publicKey,
+      sigBytes,
+      utf8ToBytes(signatureBase),
+    );
+
+    return {
+      valid: verified,
+      ...(verified ? {} : { reason: 'ed25519_verification_failed' }),
+      label,
+      keyId,
+      signatureAgent: parsedAgent,
+      created,
+      expires,
+      coveredComponents,
+    };
+  } catch {
+    return { valid: false, reason: 'verification_exception' };
+  }
+}

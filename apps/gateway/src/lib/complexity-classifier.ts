@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { RouteComplexityTier } from '@wireseal/shared';
-import type {
-  NormalizedMessage,
-  NormalizedToolDefinition,
-  ReasoningEffort,
+import {
+  isNormalizedFunctionTool,
+  type NormalizedMessage,
+  type NormalizedToolDefinition,
+  type ReasoningEffort,
 } from './upstreams/types.js';
 
 export interface PromptComplexityInput {
@@ -137,12 +138,23 @@ export function classifyPromptComplexity(input: PromptComplexityInput): PromptCo
   const toolCount = input.tools?.length ?? 0;
   if (input.tools) {
     for (const tool of input.tools) {
-      totalChars += tool.function.name.length + (tool.function.description?.length ?? 0);
-      if (tool.function.parameters) {
-        try {
-          totalChars += JSON.stringify(tool.function.parameters).length;
-        } catch {
-          // ignore non-serializable parameters
+      if (isNormalizedFunctionTool(tool)) {
+        totalChars += tool.function.name.length + (tool.function.description?.length ?? 0);
+        if (tool.function.parameters) {
+          try {
+            totalChars += JSON.stringify(tool.function.parameters).length;
+          } catch {
+            // ignore non-serializable parameters
+          }
+        }
+      } else {
+        totalChars += (tool.name?.length ?? tool.type.length) + (tool.description?.length ?? 0);
+        if (tool.parameters) {
+          try {
+            totalChars += JSON.stringify(tool.parameters).length;
+          } catch {
+            // ignore non-serializable parameters
+          }
         }
       }
     }

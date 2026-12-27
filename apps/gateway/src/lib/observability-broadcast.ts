@@ -38,18 +38,24 @@ export interface EncryptedObservabilityConfigRecord {
   readonly events: readonly ObservabilityEventType[];
 }
 
+export type GenAiOperationName = 'chat' | 'embeddings' | 'text_completion';
+
 export interface ObservabilityBroadcastEvent {
   readonly eventType: ObservabilityEventType;
   readonly userId: string;
   readonly timestampIso: string;
   readonly receiptId?: string | null;
   readonly protocol?: string;
+  readonly operationName?: GenAiOperationName;
   readonly modelRequested?: string;
   readonly modelServed?: string;
   readonly upstreamProvider?: string;
   readonly status?: number;
   readonly promptTokens?: number;
   readonly completionTokens?: number;
+  readonly cacheReadInputTokens?: number;
+  readonly finishReason?: string | null;
+  readonly finishReasons?: readonly string[];
   readonly ttftMs?: number;
   readonly latencyMs?: number;
   readonly failoverCount?: number;
@@ -246,12 +252,49 @@ async function buildTargetPayload(
 
   switch (targetType) {
     case 'otlp': {
-      const attrs = [
-        { key: 'gen_ai.system', value: { stringValue: event.upstreamProvider ?? 'wireseal' } },
+      const operationName: GenAiOperationName =
+        event.operationName ??
+        (event.protocol === 'embeddings'
+          ? 'embeddings'
+          : event.protocol === 'text_completion'
+            ? 'text_completion'
+            : 'chat');
+      const finishReasons = Array.isArray(event.finishReasons)
+        ? event.finishReasons
+            .filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
+            .map((r) => r.trim())
+        : typeof event.finishReason === 'string' && event.finishReason.trim().length > 0
+          ? [event.finishReason.trim()]
+          : [];
+      const attrs: Array<Record<string, unknown>> = [
+        { key: 'gen_ai.provider.name', value: { stringValue: event.upstreamProvider ?? 'wireseal' } },
+        { key: 'gen_ai.operation.name', value: { stringValue: operationName } },
         { key: 'gen_ai.request.model', value: { stringValue: event.modelRequested ?? '' } },
         { key: 'gen_ai.response.model', value: { stringValue: event.modelServed ?? '' } },
         { key: 'gen_ai.usage.input_tokens', value: { intValue: String(event.promptTokens ?? 0) } },
         { key: 'gen_ai.usage.output_tokens', value: { intValue: String(event.completionTokens ?? 0) } },
+        ...(typeof event.cacheReadInputTokens === 'number' &&
+        Number.isFinite(event.cacheReadInputTokens) &&
+        event.cacheReadInputTokens >= 0
+          ? [
+              {
+                key: 'gen_ai.usage.cache_read.input_tokens',
+                value: { intValue: String(Math.floor(event.cacheReadInputTokens)) },
+              },
+            ]
+          : []),
+        ...(finishReasons.length > 0
+          ? [
+              {
+                key: 'gen_ai.response.finish_reasons',
+                value: {
+                  arrayValue: {
+                    values: finishReasons.map((reason) => ({ stringValue: reason })),
+                  },
+                },
+              },
+            ]
+          : []),
         { key: 'wireseal.event_type', value: { stringValue: event.eventType } },
         { key: 'wireseal.receipt_id', value: { stringValue: event.receiptId ?? '' } },
         { key: 'wireseal.status', value: { intValue: String(event.status ?? 200) } },
@@ -272,7 +315,8 @@ async function buildTargetPayload(
               },
               scopeSpans: [
                 {
-                  scope: { name: 'wireseal.observability', version: '1.0.0' },
+                  scope: { name: 'wireseal.observability', version: '1.37.0' },
+                  schemaUrl: 'https://opentelemetry.io/schemas/1.37.0',
                   spans: [
                     {
                       traceId: event.receiptId

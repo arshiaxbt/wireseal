@@ -178,9 +178,17 @@ Run automated Pull Request reviews with `:redact` secret scrubbing, optional fai
     wireseal-api-key: ${{ secrets.WIRESEAL_API_KEY }}
 ```
 
-### 1-Click Self-Hosting (Docker · GHCR · Node · Bun · Cloudflare Free)
+### Self-Host in 1 Click (Railway · Render · Docker · Cloudflare)
 
-Run the non-root gateway on loopback. Generate a key once and keep it in your secret manager for subsequent starts.
+<p>
+  <a href="https://railway.com/deploy/xEMd_h"><img src="https://railway.com/button.svg" alt="Deploy on Railway" height="36"></a>
+  &nbsp;
+  <a href="https://render.com/deploy?repo=https://github.com/arshiaxbt/wireseal"><img src="https://render.com/images/deploy-to-render-button.svg" alt="Deploy to Render" height="36"></a>
+  &nbsp;
+  <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/arshiaxbt/wireseal/tree/main/apps/gateway"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" height="36"></a>
+</p>
+
+Run the non-root gateway container (`ghcr.io/arshiaxbt/wireseal:latest`) on loopback. Generate a key once and keep it in your secret manager for subsequent starts.
 
 ```bash
 export WIRESEAL_SELFHOST_API_KEY="$(openssl rand -hex 32)"
@@ -194,7 +202,7 @@ curl -fsS -H "Authorization: Bearer $WIRESEAL_SELFHOST_API_KEY" http://127.0.0.1
 
 With a key configured, send it as a Bearer token or `x-api-key` on `/v1/*`. A stateless upstream `X-Provider-Key` is separate. Use `/health` for liveness and `/ready` for signing readiness. On Railway, keep `HOST=::` for Private Networking and target the injected `PORT` (normally **8080**, local Docker **8787**).
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/arshiaxbt/wireseal/tree/main/apps/gateway) · [Full Docker, Bun & 3-Worker Cloudflare Guide](docs/SELF_HOSTING.md)
+[Railway, Render & Docker Guide](https://wireseal.dev/guides/deploy-on-railway) · [Full Docker, Bun & 3-Worker Cloudflare Guide](docs/SELF_HOSTING.md)
 
 ### Remote MCP Server & Glama Inspector
 

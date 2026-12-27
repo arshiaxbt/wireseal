@@ -149,6 +149,7 @@ const EXPECTED_GUIDE_PATHS = [
   '/guides/free-anythingllm-api',
   '/guides/free-mastra-api',
   '/guides/free-openai-claude-agent-sdk-api',
+  '/guides/deploy-on-railway',
 ] as const;
 
 const EXCLUDED_SITEMAP_PATHS = [

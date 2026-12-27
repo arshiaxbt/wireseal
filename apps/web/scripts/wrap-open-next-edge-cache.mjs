@@ -198,6 +198,7 @@ const STATIC_HTML_PATHS = [
   '/free/gpt-6-api',
   '/free/qwen-api',
   '/guides',
+  '/guides/deploy-on-railway',
   '/guides/fix-openai-429-insufficient-quota-free',
   '/guides/free-aider-api',
   '/guides/free-anythingllm-api',

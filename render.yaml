@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+# SPDX-License-Identifier: AGPL-3.0-only
+# 1-Click Render Blueprint for the self-hosted Wireseal AI Gateway (pre-built GHCR image).
+
+services:
+  - type: web
+    name: wireseal-gateway
+    runtime: image
+    plan: free
+    image:
+      url: ghcr.io/arshiaxbt/wireseal:latest
+    healthCheckPath: /health
+    envVars:
+      - key: HOST
+        value: "0.0.0.0"
+      - key: PORT
+        value: "8080"
+      - key: RECEIPT_STORE_DRIVER
+        value: memory
+      - key: WIRESEAL_SELFHOST_API_KEY
+        generateValue: true

@@ -164,6 +164,12 @@ curl ${API_URL}/v1/chat/completions \\
   -d '{"model":"wireseal/never-stop","messages":[{"role":"user","content":"Hello"}]}'
 \`\`\`
 
+## Self-Host in 1 Click
+- **Deploy on Railway:** https://railway.com/deploy/xEMd_h
+- **Deploy to Render (Blueprint \`render.yaml\`):** https://render.com/deploy?repo=https://github.com/arshiaxbt/wireseal
+- **Docker Image:** \`ghcr.io/arshiaxbt/wireseal:latest\` (\`/health\` liveness, \`/ready\` signing readiness, \`WIRESEAL_SELFHOST_API_KEY\` auth)
+- **Step-by-Step Guide:** ${APP_URL}/guides/deploy-on-railway
+
 ## Machine-Readable Discovery
 - OpenAPI 3.1 Specification: ${APP_URL}/openapi.json
 - Agentic Resource Discovery (ARD): ${APP_URL}/.well-known/ard.json

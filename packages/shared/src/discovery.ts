@@ -49,6 +49,7 @@ export const GUIDE_SLUGS = [
   'free-anythingllm-api',
   'free-mastra-api',
   'free-openai-claude-agent-sdk-api',
+  'deploy-on-railway',
 ] as const;
 
 export const CATALOG = {

@@ -347,6 +347,54 @@ curl -i https://api.wireseal.dev/v1/audio/transcriptions \\
         </div>
       </section>
 
+      {/* Self-Host in 1 Click */}
+      <section className="space-y-3 border-t border-border pt-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold text-foreground">Self-Host in 1 Click</h2>
+          <Link
+            href="/guides/deploy-on-railway"
+            className="text-xs font-medium text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+          >
+            Railway, Render &amp; Docker guide →
+          </Link>
+        </div>
+        <p className="max-w-2xl text-xs leading-relaxed text-secondary-foreground">
+          Run the open-source gateway image (<code className="font-mono text-foreground">ghcr.io/arshiaxbt/wireseal:latest</code>) with automatic health checks and generated <code className="font-mono text-foreground">WIRESEAL_SELFHOST_API_KEY</code> auth.
+        </p>
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <a
+            href="https://railway.com/deploy/xEMd_h"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex rounded-md transition-opacity hover:opacity-90"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="https://railway.com/button.svg"
+              alt="Deploy on Railway"
+              width={185}
+              height={36}
+              className="h-9 w-auto"
+            />
+          </a>
+          <a
+            href="https://render.com/deploy?repo=https://github.com/arshiaxbt/wireseal"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex rounded-md transition-opacity hover:opacity-90"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="https://render.com/images/deploy-to-render-button.svg"
+              alt="Deploy to Render"
+              width={165}
+              height={36}
+              className="h-9 w-auto"
+            />
+          </a>
+        </div>
+      </section>
+
       {/* Machine-Readable Specs */}
       <section className="space-y-3">
         <h2 className="text-sm font-semibold text-foreground">Machine-Readable Specs &amp; Open Source</h2>

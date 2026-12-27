@@ -4254,6 +4254,148 @@ print(agent("Draft a minimal TypeScript retry helper with exponential backoff.")
       },
     ] satisfies readonly SeoFaqItem[],
   },
+  {
+    slug: 'deploy-on-railway',
+    group: 'setup',
+    shortTitle: 'Deploy on Railway & Render',
+    categoryBadge: 'Self-Hosting',
+    title: 'Self-Host Wireseal on Railway, Render & Docker',
+    metaDescription:
+      'Deploy the Wireseal gateway with 1 click on Railway or Render, or run ghcr.io/arshiaxbt/wireseal:latest in Docker with health checks and auth.',
+    headline: 'Self-Host Wireseal Gateway in 1 Click (Railway, Render & Docker)',
+    targetKeywords: [
+      'deploy Wireseal on Railway',
+      'deploy Wireseal on Render',
+      'self-host AI gateway Docker',
+      'ghcr.io/arshiaxbt/wireseal',
+    ],
+    tldr:
+      'Run the standalone AGPL-3.0 Wireseal AI Gateway on your own infrastructure using the pre-built non-root container image (ghcr.io/arshiaxbt/wireseal:latest). Launch in 1 click on Railway (https://railway.com/deploy/xEMd_h) or Render (https://render.com/deploy?repo=https://github.com/arshiaxbt/wireseal via render.yaml), or run locally with Docker on port 8787.',
+    matrixEndpoint: 'http://127.0.0.1:8787/v1',
+    matrixSlug: 'wireseal/never-stop:zdr:redact',
+    matrixAdvantage: 'Non-root GHCR image · /health + /ready probes · Bearer auth',
+    quickSpecs: [
+      {
+        label: 'Container image',
+        value: 'ghcr.io/arshiaxbt/wireseal:latest',
+        detail: 'Node 22 Alpine, non-root runner',
+        mono: true,
+      },
+      {
+        label: 'Gateway auth',
+        value: 'WIRESEAL_SELFHOST_API_KEY',
+        detail: 'Min 16 chars (auto-generated on Render)',
+        mono: true,
+      },
+      {
+        label: 'Health probes',
+        value: '/health · /ready',
+        detail: 'Liveness (/health) & signing readiness (/ready)',
+        mono: true,
+      },
+      {
+        label: 'Default port',
+        value: '8080 (Cloud) / 8787 (Docker)',
+        detail: 'Keep HOST=:: on Railway Private Networking',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Deploy in 1 click on Railway',
+        description:
+          'Open the live Wireseal Railway template at https://railway.com/deploy/xEMd_h. Keep HOST=:: for Railway Private Networking, target the injected PORT (typically 8080), and set WIRESEAL_SELFHOST_API_KEY to a strong random secret (>= 16 characters). Railway automatically builds and monitors the container.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Deploy in 1 click on Render (Blueprint)',
+        description:
+          'Open https://render.com/deploy?repo=https://github.com/arshiaxbt/wireseal. Render reads render.yaml at the repository root, deploys the pre-built ghcr.io/arshiaxbt/wireseal:latest image on the free web plan with PORT=8080, HOST=0.0.0.0, RECEIPT_STORE_DRIVER=memory, healthCheckPath: /health, and auto-generates WIRESEAL_SELFHOST_API_KEY.',
+        codeTitle: 'render.yaml',
+        code: `services:
+  - type: web
+    name: wireseal-gateway
+    runtime: image
+    plan: free
+    image:
+      url: ghcr.io/arshiaxbt/wireseal:latest
+    healthCheckPath: /health
+    envVars:
+      - key: HOST
+        value: "0.0.0.0"
+      - key: PORT
+        value: "8080"
+      - key: RECEIPT_STORE_DRIVER
+        value: memory
+      - key: WIRESEAL_SELFHOST_API_KEY
+        generateValue: true`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Run locally with Docker (GHCR)',
+        description:
+          'Generate a secret once, store it in your secret manager, and bind the container strictly to loopback (127.0.0.1:8787).',
+        codeTitle: 'Docker quickstart',
+        code: `export WIRESEAL_SELFHOST_API_KEY="$(openssl rand -hex 32)"
+docker run -d --name wireseal -p 127.0.0.1:8787:8787 \\
+  -e WIRESEAL_SELFHOST_API_KEY ghcr.io/arshiaxbt/wireseal:latest`,
+      },
+      {
+        stepNumber: 4,
+        title: 'Verify liveness, signing readiness & authentication',
+        description:
+          'Check /health for liveness, /ready for Ed25519 signing readiness, and pass WIRESEAL_SELFHOST_API_KEY as a Bearer token (or x-api-key) on /v1/* requests. Pass upstream provider credentials separately via X-Provider-Key.',
+        codeTitle: 'Health & JWKS smoke check',
+        code: `curl -fsS http://127.0.0.1:8787/health
+curl -fsS http://127.0.0.1:8787/ready
+curl -fsS -H "Authorization: Bearer $WIRESEAL_SELFHOST_API_KEY" \\
+  http://127.0.0.1:8787/v1/jwks`,
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Fail-closed ZDR on self-hosted egress',
+        detail:
+          'Appending :zdr returns HTTP 422 instead of spilling private payloads to non-ZDR upstreams even on a self-hosted instance.',
+      },
+      {
+        modifier: ':redact',
+        title: 'In-RAM secret scrubbing before upstream calls',
+        detail:
+          'Masks API keys, JWTs, and DB URLs before sending prompts out from your Railway, Render, or Docker host.',
+      },
+      {
+        modifier: 'X-Provider-Key',
+        title: 'Separate gateway auth from upstream keys',
+        detail:
+          'Keep WIRESEAL_SELFHOST_API_KEY solely for gateway access control and supply your upstream BYOK key per request via X-Provider-Key.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Which port should Railway and Render target?',
+        answer:
+          'Both Railway and Render inject PORT (commonly 8080). Keep HOST=:: on Railway for Private Networking compatibility, and use PORT=8080 with HOST=0.0.0.0 on Render (configured in render.yaml). Local Docker defaults to 8787.',
+      },
+      {
+        question: 'What is the difference between /health and /ready?',
+        answer:
+          '/health verifies the HTTP server process is alive (configured as healthCheckPath in render.yaml). /ready confirms Ed25519 receipt signing is initialized and ready to serve traffic.',
+      },
+      {
+        question: 'Can I configure persistent receipts on a self-hosted instance?',
+        answer:
+          'Yes. The standalone image defaults to RECEIPT_STORE_DRIVER=memory for zero-dependency startup; full Cloudflare Workers + D1 + Neon Postgres deployment instructions are documented in docs/SELF_HOSTING.md in the Wireseal GitHub repository.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
 ];
 
 export const ALL_GUIDE_PAGES: readonly GuideEntry[] = [

@@ -525,6 +525,9 @@ export const SECONDARY_MODEL_IDS: ReadonlySet<string> = new Set([
   // OpenAI — older 6.1 Sol & 6 Luna when live/offline-shown (+2 more)
   'openai/gpt-6.1-sol',
   'openai/gpt-6-luna',
+  // Z.ai — older GLM-4.x Flash variants superseded by GLM 5.3 (+2 more)
+  'z-ai/glm-4.7-flash',
+  'z-ai/glm-4.6v-flash',
 ]);
 
 /**

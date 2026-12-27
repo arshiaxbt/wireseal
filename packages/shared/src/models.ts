@@ -585,7 +585,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://coarena.ai',
     keyPrefixHint: 'coarena-api-key',
     freeLimits:
-      '30 RPM / 2 concurrent across 4 free GPT-6 models; Google sign-in, zero card (explicit dataset-licensing opt-in)',
+      '30 RPM / 2 concurrent across 4 free GPT-6 models + DeepSeek V4.1 Flash 1017; Google sign-in, zero card (explicit dataset-licensing opt-in)',
     resetSchedule: 'Rolling 24h',
     estimatedDailyRequests: 150,
     estimatedDailyTokens: 300_000,
@@ -594,7 +594,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     privacyPolicy: 'upstream-trains',
     complianceGate: 'data-sale-optin',
     hardStopGuaranteed: true,
-    badgeLabel: '4 Free GPT-6',
+    badgeLabel: '5 Free Models',
   },
   kado: {
     id: 'kado',
@@ -3388,7 +3388,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'deepseek/deepseek-v4.1-flash-1017',
       name: 'DeepSeek V4.1 Flash 1017',
       family: 'deepseek-v4',
-      bestFor: '7-Pool SWE Agent',
+      bestFor: '8-Pool SWE Agent',
       category: 'coding',
       scores: { reasoning: 91, coding: 94, speed: 94 },
       typicalTokPerSec: 249,
@@ -3411,7 +3411,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'MIT-licensed DeepSeek V4.1 Flash (1017) with 1M context, vision, and 249 tok/s throughput across 7 recurring $0 pools: Vaaya (ZDR 200K TPD), Kado (1-Click OAuth 1,000 RPD / 2M TPD), BazaarLink (1-Click OAuth), Harvard FreeInference, LLMTR, Gonka Broker, and ModelScope.',
+        'MIT-licensed DeepSeek V4.1 Flash (1017) with 1M context, vision, and 249 tok/s throughput across 8 recurring $0 pools: Vaaya (ZDR 200K TPD), Kado (1-Click OAuth 1,000 RPD / 2M TPD), BazaarLink (1-Click OAuth), Harvard FreeInference, LLMTR, Gonka Broker, ModelScope, and CoArena (dataset-licensing opt-in).',
       routes: [
         {
           provider: 'vaaya',
@@ -3487,6 +3487,17 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           privacyPolicy: 'upstream-trains',
           complianceGate: 'modelscope-cn-kyc',
           priority: 7,
+        },
+        {
+          provider: 'coarena',
+          upstreamModelId: 'deepseek-v4-1-flash-1017',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-trains',
+          complianceGate: 'data-sale-optin',
+          priority: 8,
         },
       ],
     },

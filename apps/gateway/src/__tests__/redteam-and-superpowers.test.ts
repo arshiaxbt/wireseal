@@ -1628,13 +1628,12 @@ describe('Red-Team Security Hardening (F-01..F-16) & Late-2026 Gateway Superpowe
             { status: 200, headers: { 'Content-Type': 'application/json' } },
           );
         }
-        if (u.includes('openrouter.ai/api/v1/rerank')) {
+        if (u === 'https://ai.api.nvidia.com/v1/retrieval/nvidia/nemotron-3.5-rerank-8b/reranking') {
           return new Response(
             JSON.stringify({
-              id: 'or_rerank_1',
-              results: [
-                { index: 1, relevance_score: 0.98 },
-                { index: 0, relevance_score: 0.42 },
+              rankings: [
+                { index: 1, logit: 0.98 },
+                { index: 0, logit: 0.42 },
               ],
             }),
             { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -1904,8 +1903,8 @@ describe('Red-Team Security Hardening (F-01..F-16) & Late-2026 Gateway Superpowe
     expect(nimOcrJson.text).toBe('INVOICE #2026-99\nTOTAL: $0.00');
     expect(nimOcrJson.raw).toBeTruthy();
 
-    // OpenRouter `/v1/rerank` routes `nvidia/nemotron-3.5-rerank-8b` via `nvidia/nemotron-3.5-rerank-8b:free`
-    const orRerankRes = await app.request(
+    // Retired OpenRouter `:free` rerank route fails closed (no silent paid fallback); NIM route succeeds
+    const orRetiredRerankRes = await app.request(
       'http://api.wireseal.dev/v1/rerank',
       {
         method: 'POST',
@@ -1922,14 +1921,33 @@ describe('Red-Team Security Hardening (F-01..F-16) & Late-2026 Gateway Superpowe
       },
       env,
     );
-    expect(orRerankRes.status).toBe(200);
-    expect(orRerankRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('openrouter');
-    const orRerankJson = (await orRerankRes.json()) as {
+    expect(orRetiredRerankRes.ok).toBe(false);
+
+    const nimRerankRes = await app.request(
+      'http://api.wireseal.dev/v1/rerank',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey2}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]: 'nvapi-reranktest1234567890',
+        },
+        body: JSON.stringify({
+          model: 'nvidia/nemotron-3.5-rerank-8b',
+          query: 'cryptographic receipt',
+          documents: ['cat picture', 'Ed25519 signed inference receipt'],
+        }),
+      },
+      env,
+    );
+    expect(nimRerankRes.status).toBe(200);
+    expect(nimRerankRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
+    const nimRerankJson = (await nimRerankRes.json()) as {
       model: string;
       results: Array<{ index: number; relevance_score: number }>;
     };
-    expect(orRerankJson.model).toBe('nvidia/nemotron-3.5-rerank-8b');
-    expect(orRerankJson.results[0]?.index).toBe(1);
+    expect(nimRerankJson.model).toBe('nvidia/nemotron-3.5-rerank-8b');
+    expect(nimRerankJson.results[0]?.index).toBe(1);
 
     // Clearer 404 on `GET /v1/receipts/:id` noting `X-Wireseal-Persist-Receipt: true`
     const missingRcptRes = await app.request(

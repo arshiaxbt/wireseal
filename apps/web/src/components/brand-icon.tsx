@@ -359,7 +359,7 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
   coarena: {
     key: 'coarena',
     name: 'CoArena',
-    tagline: '4 Free GPT-6 Frontier Models',
+    tagline: '4 Free GPT-6 + DeepSeek V4.1 Models',
   },
   kado: {
     key: 'kado',

@@ -1289,6 +1289,8 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
         'nvidia/nemotron-3.5-bolt-e4b',
         'openai/gpt-6.1-sol',
         'openai/gpt-6-luna',
+        'z-ai/glm-4.7-flash',
+        'z-ai/glm-4.6v-flash',
       ]) {
         expect(SECONDARY_MODEL_IDS.has(secondaryId), `${secondaryId} must be tucked in Show More`).toBe(
           true,

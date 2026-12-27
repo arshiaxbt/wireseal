@@ -648,6 +648,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['llmtr', 'evren/deepseek-v4.1-flash-tr'],
       ['gonka', 'deepseek-ai/DeepSeek-V4-Flash-0731'],
       ['modelscope', 'deepseek-ai/DeepSeek-V4.1-Flash-1017'],
+      ['coarena', 'deepseek-v4-1-flash-1017'],
     ]);
     expect(getModelById('z-ai/glm-5.3-flash')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
       ['nvidia-nim', 'z-ai/glm-5.3-flash'],
@@ -872,7 +873,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(listPublicModels({ provider: 'nous-portal' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'amd-token-factory' })).toHaveLength(6);
     expect(listPublicModels({ provider: 'modelscope' })).toHaveLength(10);
-    expect(listPublicModels({ provider: 'coarena' })).toHaveLength(4);
+    expect(listPublicModels({ provider: 'coarena' })).toHaveLength(5);
     expect(listPublicModels({ provider: 'kado' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'aihorde' })).toHaveLength(3);
     expect(listPublicModels({ provider: 'blockrun' })).toHaveLength(9);
@@ -1434,9 +1435,13 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['vaaya', 'openai/whisper-large-v3-turbo:free'],
     ]);
     expect(getMediaModelById('nvidia/nemotron-3.5-rerank-8b')?.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy])).toEqual([
-      ['openrouter', 'nvidia/nemotron-3.5-rerank-8b:free', 'zdr'],
       ['nvidia-nim', 'nvidia/nemotron-3.5-rerank-8b', 'upstream-trains'],
     ]);
+    expect(getMediaModelById('nvidia/nemotron-3.5-rerank-8b')?.privacyPolicy).toBe('upstream-trains');
+    expect(getMediaModelById('nvidia/nemotron-3.5-embed-1b:free')?.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy])).toEqual([
+      ['nvidia-nim', 'nvidia/nemotron-3.5-embed-1b', 'upstream-trains'],
+    ]);
+    expect(getMediaModelById('nvidia/nemotron-3.5-embed-1b:free')?.privacyPolicy).toBe('upstream-trains');
     expect(getMediaModelById('microsoft/trellis')?.routes[0]?.provider).toBe('nvidia-nim');
     expect(getMediaModelById('nvidia/cosmos-3')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
       ['nvidia-nim', 'nvidia/cosmos'],

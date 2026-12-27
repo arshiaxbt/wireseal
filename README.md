@@ -10,7 +10,7 @@
 
 <p>
   <strong>Let's Encrypt + Certificate Transparency for Free AI Inference.</strong><br />
-  Stack recurring zero-card <code>$0.00</code> free AI tiers across 6 1-Click OAuth providers and BYOK into one OpenAI, Anthropic, Responses, MCP, Decision, and multimodal gateway — with RAM-only <code>:redact</code> secret scrubbing, fail-closed <code>:zdr</code>, Anti-StealC tool firewall, offline-verifiable Ed25519 + RFC 6962 Merkle receipts, and 0% BYOK markup (as of Dec 2026; advance notice provided before any fee policy change).
+  Stack recurring zero-card <code>$0.00</code> free AI tiers across 1-Click OAuth providers and BYOK into one OpenAI, Anthropic, Responses, MCP, Decision, and multimodal gateway — with RAM-only <code>:redact</code> secret scrubbing, fail-closed <code>:zdr</code>, Anti-StealC tool firewall, offline-verifiable Ed25519 + RFC 6962 Merkle receipts, and 0% BYOK markup (as of Dec 2026; advance notice provided before any fee policy change).
 </p>
 
 <p>
@@ -55,6 +55,13 @@ npx @wireseal/cli init --client claude-code
 npx skills add arshiaxbt/wireseal
 ```
 
+**Homebrew**
+
+```bash
+brew tap arshiaxbt/tap
+brew install wireseal
+```
+
 > **The Free Quota Math (`$0.00`, 0 Credit Cards):**
 > - Single free provider (OpenRouter `$0`): **`50 req/day`** — runs out mid-session.
 > - Wireseal 1-Click OAuth Stack (**OpenRouter + Kilo + BazaarLink + OrcaRouter + Cloudflare Workers AI + Kado**): **`2,500–5,500+ req/day`** via automatic `402`/`429` failover (`wireseal/never-stop`).
@@ -66,12 +73,12 @@ npx skills add arshiaxbt/wireseal
 
 Two reasons developers avoid free AI tiers — and how Wireseal solves both together:
 
-1. **Fragmented quotas:** Free tiers stop at `50` requests per day and break mid-task. Wireseal stacks 6 live 1-Click OAuth providers, zero-signup pools, and up to `100` AES-256-GCM BYOK slots behind one `wsl_live_` key with deterministic `402`/`429` failover (`wireseal/never-stop`, `:never-stop`, or custom `wireseal/combo/<slug>`).
+1. **Fragmented quotas:** Free tiers stop at `50` requests per day and break mid-task. Wireseal stacks 1-Click OAuth providers, zero-signup pools, and up to `100` AES-256-GCM BYOK slots behind one `wsl_live_` key with deterministic `402`/`429` failover (`wireseal/never-stop`, `:never-stop`, or custom `wireseal/combo/<slug>`).
 2. **Zero trust in free proxies:** Developers skip free frontier pools because they fear leaked API keys, silent model downgrades, stealth quantization, or forged tool calls. Wireseal strips secrets in RAM before egress (`:redact`), enforces fail-closed Zero-Data-Retention (`:zdr` → `HTTP 422`), blocks undeclared tool calls (`Anti-StealC`), and signs every response with an offline-verifiable **Ed25519 receipt + RFC 6962 C2SP Merkle proof**.
 
 | Capability | **Wireseal** | OpenRouter | Cloudflare AI GW / Portkey | LiteLLM |
 | :--- | :---: | :---: | :---: | :---: |
-| 6× 1-Click Zero-Card OAuth + `Never-Stop` `402`/`429` failover | **Yes** | Partial | Manual | Manual |
+| 1-Click Zero-Card OAuth + `Never-Stop` `402`/`429` failover | **Yes** | Partial | Manual | Manual |
 | Reversible RAM-only Secret & PII Shield (`:redact`, JSON + SSE) | **Yes** | No | Enterprise / Plugin | Plugin |
 | Per-response Ed25519 receipts + RFC 6962 C2SP Merkle log | **Yes** | No | No | No |
 | Anti-StealC streaming tool-call firewall + fail-closed `:zdr` | **Yes** | No | Guardrail Plugin | Plugin |
@@ -226,7 +233,7 @@ Connect directly over Streamable HTTP (`https://api.wireseal.dev/mcp` · OAuth 2
 ```mermaid
 flowchart LR
     Client["Client / Agent<br/>@wireseal/sdk · AI SDK · Python · CLI · MCP"] -->|"OpenAI / Anthropic / MCP"| Gateway["Wireseal Gateway<br/>Hono Worker · 8 Modifiers · Live Telemetry Router<br/>Scoped Keys (RPM/RPD/TPD) · Anti-StealC · Ed25519"]
-    Gateway -->|"User OAuth / BYOK<br/>0% Markup"| Upstreams["Zero-Card $0 Providers<br/>6× 1-Click OAuth · Zero-Signup · BYOK Vault"]
+    Gateway -->|"User OAuth / BYOK<br/>0% Markup"| Upstreams["Zero-Card $0 Providers<br/>1-Click OAuth · Zero-Signup · BYOK Vault"]
     Gateway -->|"Receipts + Telemetry"| Store["D1 + Neon Postgres<br/>C2SP tlog-tiles · USAGE_AE"]
     Gateway -.->|"ctx.waitUntil()"| Obs["Broadcast Observability<br/>OTLP · Langfuse · PostHog · Webhooks"]
     Verifier["Wireseal Verifier<br/>15m Merkle Compactor · BYOK Probes"] <-->|"RPC"| Store

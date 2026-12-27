@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 name: Release & OIDC Trusted Publish
 
 on:
@@ -159,6 +160,8 @@ jobs:
     needs:
       - publish-npm
       - publish-pypi
+    outputs:
+      published: ${{ steps.release.outputs.published }}
     permissions:
       contents: write
     steps:
@@ -166,6 +169,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Extract changelog notes and publish GitHub Release
+        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_TAG: ${{ inputs.tag }}
@@ -205,3 +209,12 @@ jobs:
           else
             gh release create "${TAG}" --repo "${{ github.repository }}" --title "Wireseal ${TAG}" --notes-file /tmp/release-notes.md
           fi
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+  # Releases created with GITHUB_TOKEN don't trigger release.published workflows.
+  homebrew-tap:
+    needs: github-release
+    if: needs.github-release.outputs.published == 'true'
+    uses: ./.github/workflows/homebrew-tap.yml
+    secrets:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

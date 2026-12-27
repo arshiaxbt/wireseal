@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Update Homebrew tap
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      HOMEBREW_TAP_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homebrew-tap
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HAS_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+    steps:
+      - name: Verify npm tarballs and render Homebrew formulae
+        if: env.HAS_TAP_TOKEN == 'true'
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p Formula
+
+          render_formula() {
+            local package=$1 name=$2 class=$3 description=$4
+            local metadata version url integrity sha256
+            metadata=$(curl -fsS --retry 3 "https://registry.npmjs.org/${package/\//%2f}/latest")
+            version=$(jq -er '.version' <<< "$metadata")
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+              echo "Invalid npm version for $package" >&2
+              exit 1
+            fi
+            url="https://registry.npmjs.org/$package/-/${package##*/}-$version.tgz"
+            if ! jq -e --arg package "$package" --arg url "$url" --arg name "$name" '
+              .name == $package and .dist.tarball == $url and .bin[$name] != null
+            ' <<< "$metadata" >/dev/null; then
+              echo "Unexpected npm metadata for $package@$version" >&2
+              exit 1
+            fi
+
+            # npm publishes SHA-512 SRI. Verify it before deriving Homebrew's SHA-256.
+            curl -fsS --retry 3 "$url" -o "$name.tgz"
+            integrity="sha512-$(openssl dgst -sha512 -binary "$name.tgz" | openssl base64 -A)"
+            if [[ "$integrity" != "$(jq -er '.dist.integrity' <<< "$metadata")" ]]; then
+              echo "npm integrity mismatch for $package@$version" >&2
+              exit 1
+            fi
+            # Check a fresh download from the exact URL that Homebrew will use.
+            sha256=$(sha256sum "$name.tgz" | cut -d' ' -f1)
+            curl -fsS --retry 3 "$url" | sha256sum --check <(printf '%s  -\n' "$sha256")
+
+            cat > "Formula/$name.rb" <<EOF
+          # SPDX-License-Identifier: Apache-2.0
+          class $class < Formula
+            desc "$description"
+            homepage "https://wireseal.dev"
+            url "$url"
+            version "$version"
+            sha256 "$sha256"
+            license "Apache-2.0"
+
+            depends_on "node"
+
+            def install
+              system "npm", "install", *std_npm_args
+              bin.install_symlink libexec/"bin/$name"
+            end
+
+            test do
+              assert_equal version.to_s, shell_output("#{bin}/$name --version").strip
+            end
+          end
+          EOF
+            ruby -c "Formula/$name.rb"
+          }
+
+          render_formula @wireseal/cli wireseal Wireseal "Configure and use the Wireseal AI gateway"
+          # packages/verify-cli publishes as wireseal-verify and also ships a wireseal alias.
+          render_formula wireseal-verify wireseal-verify WiresealVerify "Verify Wireseal receipts and transparency proofs"
+
+      - name: Check out the tap
+        if: env.HAS_TAP_TOKEN == 'true'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: arshiaxbt/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+      - name: Publish changed formulae
+        if: env.HAS_TAP_TOKEN == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p Formula
+          cp "$RUNNER_TEMP"/Formula/{wireseal,wireseal-verify}.rb Formula/
+          git add -- Formula/wireseal.rb Formula/wireseal-verify.rb
+          if git diff --cached --quiet; then
+            echo "Both formulae are up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update Wireseal CLI and verifier from npm"
+          git push origin HEAD

@@ -367,6 +367,10 @@ export async function PUT(request: Request) {
   }
 }
 
+function comboNotFound() {
+  return NextResponse.json({ error: 'Combo not found.', code: 'not_found' }, { status: 404 });
+}
+
 async function handlePut(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
@@ -410,9 +414,7 @@ async function handlePut(request: Request) {
   if (actor.isDemo) {
     const existing = getDemoCombosStore().get(actor.userId) ?? [];
     const targetIdx = existing.findIndex((c) => (id ? c.id === id : c.slug === slug));
-    if (targetIdx < 0) {
-      return NextResponse.json({ error: 'Combo not found.' }, { status: 404 });
-    }
+    if (targetIdx < 0) return comboNotFound();
     const target = existing[targetIdx]!;
     if (existing.some((c, idx) => idx !== targetIdx && c.slug === slug)) {
       return NextResponse.json(
@@ -442,14 +444,12 @@ async function handlePut(request: Request) {
 
   const db = createNeonHttpDb(databaseUrl);
   const existingRows = await db
-    .select()
+    .select({ id: userRoutingPresets.id, slug: userRoutingPresets.slug })
     .from(userRoutingPresets)
     .where(eq(userRoutingPresets.userId, actor.userId));
 
   const target = existingRows.find((r) => (id ? r.id === id : r.slug === slug));
-  if (!target) {
-    return NextResponse.json({ error: 'Combo not found.' }, { status: 404 });
-  }
+  if (!target) return comboNotFound();
   if (existingRows.some((r) => r.id !== target.id && r.slug === slug)) {
     return NextResponse.json(
       { error: `Another combo already uses slug "${slug}".` },
@@ -457,7 +457,7 @@ async function handlePut(request: Request) {
     );
   }
 
-  await db
+  const [updated] = await db
     .update(userRoutingPresets)
     .set({
       slug,
@@ -466,20 +466,12 @@ async function handlePut(request: Request) {
       zdrOnly,
       updatedAt: now,
     })
-    .where(and(eq(userRoutingPresets.id, target.id), eq(userRoutingPresets.userId, actor.userId)));
+    .where(and(eq(userRoutingPresets.id, target.id), eq(userRoutingPresets.userId, actor.userId)))
+    .returning();
+  if (!updated) return comboNotFound();
 
   const kvPurged = await purgeUserCombosCache(actor.userId);
-  const updated: UserRoutingPreset = {
-    id: target.id,
-    slug,
-    name,
-    steps: stepsCheck.normalized,
-    zdrOnly,
-    createdAt: target.createdAt.toISOString(),
-    updatedAt: now.toISOString(),
-  };
-
-  return NextResponse.json({ combo: updated, kvPurged }, { status: 200 });
+  return NextResponse.json({ combo: mapRowToPreset(updated), kvPurged }, { status: 200 });
 }
 
 export async function DELETE(request: Request) {

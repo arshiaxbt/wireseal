@@ -502,10 +502,12 @@ export async function checkMagicLinkEmailGuard(options: {
 
       if (existingUser === 0 && normalizedIp) {
         const ipStats = await db.execute(sql`
-          SELECT count(DISTINCT user_id)::int AS ip_users_24h
-          FROM public.session
-          WHERE ip_address = ${normalizedIp}
-            AND created_at > now() - interval '24 hours'
+          SELECT count(DISTINCT s.user_id)::int AS ip_users_24h
+          FROM public.session AS s
+          JOIN public."user" AS u ON u.id = s.user_id
+          WHERE s.ip_address = ${normalizedIp}
+            AND s.created_at >= now() - interval '24 hours'
+            AND u.created_at >= now() - interval '24 hours'
         `);
         const ipRow = (
           Array.isArray(ipStats)

@@ -131,6 +131,53 @@ const DeleteObsSchema = z.object({
   id: z.string().min(1),
 });
 
+const publicConfigColumns = {
+  id: userObservabilityConfigs.id,
+  name: userObservabilityConfigs.name,
+  targetType: userObservabilityConfigs.targetType,
+  enabled: userObservabilityConfigs.enabled,
+  endpointHint: userObservabilityConfigs.endpointHint,
+  hasSecret: sql<boolean>`${userObservabilityConfigs.secretCiphertext} IS NOT NULL`,
+  eventsJson: userObservabilityConfigs.eventsJson,
+  createdAt: userObservabilityConfigs.createdAt,
+};
+
+function formatConfig<T extends { eventsJson: string }>(row: T) {
+  const { eventsJson, ...config } = row;
+  let events: string[] = [];
+  try {
+    const parsed: unknown = JSON.parse(eventsJson);
+    if (Array.isArray(parsed)) events = parsed.filter((x): x is string => typeof x === 'string');
+  } catch {
+    // Keep malformed legacy event lists empty.
+  }
+  return { ...config, events };
+}
+
+const LangfuseResponseSchema = z.object({
+  successes: z.array(z.object({ id: z.string() })).default([]),
+  errors: z.array(z.object({
+    id: z.string(),
+    status: z.number().optional(),
+    message: z.string().optional(),
+    error: z.string().optional(),
+  })).default([]),
+});
+
+async function langfuseTestError(response: Response, eventId: string): Promise<string | null> {
+  const parsed = LangfuseResponseSchema.safeParse(await response.json().catch(() => null));
+  if (!parsed.success) return 'Invalid Langfuse ingestion response.';
+  const rejected = parsed.data.errors.find((entry) => entry.id === eventId);
+  if (rejected) {
+    const detail = (rejected.message || rejected.error)?.slice(0, 256);
+    const status = rejected.status ? ` (HTTP ${rejected.status})` : '';
+    return `Langfuse rejected the test event${status}.${detail ? ` ${detail}` : ''}`;
+  }
+  return parsed.data.successes.some((entry) => entry.id === eventId)
+    ? null
+    : 'Langfuse did not acknowledge the test event.';
+}
+
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
@@ -153,42 +200,13 @@ export async function GET(request: Request) {
   try {
     const db = createNeonHttpDb(databaseUrl);
     const rows = await db
-      .select({
-        id: userObservabilityConfigs.id,
-        name: userObservabilityConfigs.name,
-        targetType: userObservabilityConfigs.targetType,
-        enabled: userObservabilityConfigs.enabled,
-        endpointHint: userObservabilityConfigs.endpointHint,
-        hasSecret: userObservabilityConfigs.secretCiphertext,
-        eventsJson: userObservabilityConfigs.eventsJson,
-        createdAt: userObservabilityConfigs.createdAt,
-      })
+      .select(publicConfigColumns)
       .from(userObservabilityConfigs)
       .where(eq(userObservabilityConfigs.userId, actor.userId))
       .orderBy(desc(userObservabilityConfigs.createdAt));
 
     return NextResponse.json(
-      {
-        configs: rows.map((r) => {
-          let events: string[] = [];
-          try {
-            const parsed = JSON.parse(r.eventsJson);
-            if (Array.isArray(parsed)) events = parsed.filter((x): x is string => typeof x === 'string');
-          } catch {
-            events = [];
-          }
-          return {
-            id: r.id,
-            name: r.name,
-            targetType: r.targetType,
-            enabled: r.enabled,
-            endpointHint: r.endpointHint,
-            hasSecret: Boolean(r.hasSecret),
-            events,
-            createdAt: r.createdAt.toISOString(),
-          };
-        }),
-      },
+      { configs: rows.map(formatConfig) },
       { headers: { 'Cache-Control': 'private, no-store' } },
     );
   } catch {
@@ -311,6 +329,7 @@ export async function POST(request: Request) {
         'X-Wireseal-Event': 'wireseal_test_ping',
       };
       let fetchBody: string;
+      let langfuseEventId: string | undefined;
 
       if (targetType === 'sentry' && safeUrl.username) {
         const parsedDsn = parseSentryDsn(safeUrl.toString());
@@ -340,6 +359,7 @@ export async function POST(request: Request) {
           properties: { source: 'wireseal', test: true },
         });
       } else if (targetType === 'langfuse') {
+        langfuseEventId = crypto.randomUUID();
         if (decryptedSecret) {
           fetchHeaders.Authorization = decryptedSecret.startsWith('Basic ')
             ? decryptedSecret
@@ -348,7 +368,7 @@ export async function POST(request: Request) {
         fetchBody = JSON.stringify({
           batch: [
             {
-              id: crypto.randomUUID(),
+              id: langfuseEventId,
               type: 'event-create',
               timestamp: new Date().toISOString(),
               body: {
@@ -390,6 +410,15 @@ export async function POST(request: Request) {
           { ok: false, status: res.status, error: 'Redirects are blocked for webhook safety.' },
           { status: 200, headers: { 'Cache-Control': 'no-store' } },
         );
+      }
+      if (langfuseEventId && res.ok) {
+        const error = await langfuseTestError(res, langfuseEventId);
+        if (error) {
+          return NextResponse.json(
+            { ok: false, status: res.status, error },
+            { status: 200, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
       }
       return NextResponse.json(
         { ok: res.ok, status: res.status },
@@ -519,7 +548,7 @@ export async function PATCH(request: Request) {
   }
   try {
     const db = createNeonHttpDb(databaseUrl);
-    await db
+    const [updated] = await db
       .update(userObservabilityConfigs)
       .set({
         ...(parsed.data.enabled !== undefined ? { enabled: parsed.data.enabled } : {}),
@@ -532,10 +561,20 @@ export async function PATCH(request: Request) {
           eq(userObservabilityConfigs.id, parsed.data.id),
           eq(userObservabilityConfigs.userId, actor.userId),
         ),
+      )
+      .returning(publicConfigColumns);
+    if (!updated) {
+      return NextResponse.json(
+        { error: 'Observability configuration not found.', code: 'not_found' },
+        { status: 404, headers: { 'Cache-Control': 'no-store' } },
       );
+    }
 
     await invalidateObsKv(actor.userId);
-    return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json(
+      { ok: true, config: formatConfig(updated) },
+      { headers: { 'Cache-Control': 'no-store' } },
+    );
   } catch {
     return NextResponse.json(
       { error: 'Failed to update observability configuration.' },

@@ -363,22 +363,27 @@ const CHAT_ONBOARDING_COPY: Readonly<
     Locale,
     {
       readonly keyPopoverHelper: string;
+      readonly retryHistory: string;
     }
   >
 > = {
   en: {
+    retryHistory: 'Couldn’t load this chat. Try again',
     keyPopoverHelper:
       'Paste a wsl_live_ key — kept in memory unless saved to this tab.',
   },
   es: {
+    retryHistory: 'No se pudo cargar el chat. Reintentar',
     keyPopoverHelper:
       'Pega una clave wsl_live_ — en memoria salvo que la guardes en esta pestaña.',
   },
   zh: {
+    retryHistory: '无法加载此对话。重试',
     keyPopoverHelper:
       '粘贴 wsl_live_ 密钥 — 默认仅存内存，除非保存在当前标签页。',
   },
   fa: {
+    retryHistory: 'گفتگو بارگیری نشد. تلاش دوباره',
     keyPopoverHelper:
       'کلید wsl_live_ را وارد کنید — فقط در حافظه می‌ماند مگر در این تب ذخیره شود.',
   },
@@ -390,6 +395,7 @@ export function ChatWorkspace() {
     directory,
     apiBaseUrl,
     modelCount,
+    zdrOnly,
     lastMintedKey,
     setLastMintedKey,
     openKeyModal,
@@ -410,7 +416,14 @@ export function ChatWorkspace() {
   // Thread & message state (100% local IndexedDB)
   const [threads, setThreads] = React.useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = React.useState<string | null>(null);
-  const [messages, setMessages] = React.useState<ChatMessage[]>([]);
+  const loadGenerationRef = React.useRef(0);
+  const [{ loadedThreadId, generation, messages, loadFailed }, setHistory] = React.useState<{
+    loadedThreadId: string | null;
+    generation: number;
+    messages: ChatMessage[];
+    loadFailed?: boolean;
+  }>({ loadedThreadId: null, generation: 0, messages: [] });
+  const loadingHistory = activeThreadId !== null && loadedThreadId !== activeThreadId;
   const [railDesktopOpen, setRailDesktopOpen] = React.useState(true);
   const [railMobileOpen, setRailMobileOpen] = React.useState(false);
 
@@ -441,9 +454,11 @@ export function ChatWorkspace() {
 
   // Composer & stream state
   const [input, setInput] = React.useState('');
-  const [modifiers, setModifiers] = React.useState<ChatModifierFlags>(DEFAULT_CHAT_MODIFIERS);
-  const [zdrOnlineNotice, setZdrOnlineNotice] = React.useState(false);
-  const [attachment, setAttachment] = React.useState<PendingImageAttachment | null>(null);
+  const [modifiers, setModifiers] = React.useState<ChatModifierFlags>(() => ({
+    ...DEFAULT_CHAT_MODIFIERS, zdr: zdrOnly,
+  }));
+  const [zdrOnlineNotice, setZdrOnlineNotice] = React.useState<'online' | 'zdr' | null>(null);
+  const [attachment, setPendingAttachment] = React.useState<PendingImageAttachment | null>(null);
   const [streamingMessageId, setStreamingMessageId] = React.useState<string | null>(null);
   const [thinkingActiveId, setThinkingActiveId] = React.useState<string | null>(null);
   const [providerCooldowns, setProviderCooldowns] = React.useState<readonly LocalCooldownOverlay[]>(
@@ -456,9 +471,7 @@ export function ChatWorkspace() {
   const isNearBottomRef = React.useRef<boolean>(true);
   const forceScrollToBottomRef = React.useRef<boolean>(false);
   const activeThreadIdRef = React.useRef<string | null>(null);
-  const skipNextThreadLoadIdRef = React.useRef<string | null>(null);
   const attachmentRef = React.useRef<PendingImageAttachment | null>(null);
-  attachmentRef.current = attachment;
 
   useDialogFocusTrap(keyPopoverDialogRef, keyPopoverOpen, { initialFocusRef: keyInputRef });
   useDialogFocusTrap(modelPickerDialogRef, modelPickerOpen, { initialFocusRef: modelSearchRef });
@@ -569,6 +582,7 @@ export function ChatWorkspace() {
       const base = apiBaseUrl.replace(/\/+$/, '');
       const res = await fetch(`${base}/v1/account/telemetry`, {
         method: 'GET',
+        redirect: 'manual',
         headers: {
           Authorization: `Bearer ${effectiveApiKey}`,
           Accept: 'application/json',
@@ -666,7 +680,7 @@ export function ChatWorkspace() {
       return;
     }
     let cancelled = false;
-    void fetch('/api/combos', { credentials: 'same-origin' })
+    void fetch('/api/combos', { credentials: 'same-origin', redirect: 'manual' })
       .then(async (res) => {
         if (cancelled || !res.ok) return;
         const data = (await res.json()) as { combos?: UserRoutingPreset[] };
@@ -682,26 +696,12 @@ export function ChatWorkspace() {
     };
   }, [isSignedIn]);
 
-  // Load messages when active thread changes (skipping redundant reload on brand-new optimistic thread creation)
+  // The saved preference hydrates after mount. Explicit opt-outs stay local to chat.
   React.useEffect(() => {
-    activeThreadIdRef.current = activeThreadId;
-    if (!activeThreadId) {
-      setMessages([]);
-      return;
+    if (zdrOnly) {
+      setModifiers((prev) => ({ ...prev, zdr: true, online: false }));
     }
-    if (skipNextThreadLoadIdRef.current === activeThreadId) {
-      skipNextThreadLoadIdRef.current = null;
-      return;
-    }
-    let cancelled = false;
-    void listMessages(activeThreadId).then((loaded) => {
-      if (cancelled || activeThreadIdRef.current !== activeThreadId) return;
-      setMessages(loaded);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeThreadId]);
+  }, [zdrOnly]);
 
   // Close popovers on outside click or Escape
   React.useEffect(() => {
@@ -831,6 +831,7 @@ export function ChatWorkspace() {
     return () => {
       abortRef.current?.abort();
       abortRef.current = null;
+      activeThreadIdRef.current = null;
       if (attachmentRef.current?.previewUrl) {
         URL.revokeObjectURL(attachmentRef.current.previewUrl);
       }
@@ -985,21 +986,21 @@ export function ChatWorkspace() {
       : `429 · ${mStatus.shortestCooldownSeconds}s`;
   }, [directory.models, effectiveQuotaSnapshot, modifiers.zdr, quotaNowMs, selectedModelId]);
 
-  const handleToggleModifier = React.useCallback((key: keyof ChatModifierFlags) => {
-    setModifiers((prev) => {
-      const nextValue = !prev[key];
-      if (key === 'zdr' && nextValue && prev.online) {
-        setZdrOnlineNotice(true);
-        return { ...prev, zdr: true, online: false };
-      }
-      if (key === 'online' && nextValue && prev.zdr) {
-        setZdrOnlineNotice(true);
-        return { ...prev, online: true, zdr: false };
-      }
-      setZdrOnlineNotice(false);
-      return { ...prev, [key]: nextValue };
-    });
-  }, []);
+  const comboRequiresZdr = userCombos.some(
+    (combo) => combo.zdrOnly && selectedModelId === COMBO_MODEL_PREFIX + combo.slug,
+  );
+
+  function handleToggleModifier(key: keyof ChatModifierFlags) {
+    if (key === 'online' && !modifiers.online && (modifiers.zdr || comboRequiresZdr)) {
+      setZdrOnlineNotice('online');
+      return;
+    }
+    const disablingOnline = key === 'zdr' && !modifiers.zdr && modifiers.online;
+    setZdrOnlineNotice(disablingOnline ? 'zdr' : null);
+    setModifiers((prev) => ({
+      ...prev, [key]: !prev[key], ...(disablingOnline ? { online: false } : {}),
+    }));
+  }
 
   function handleOpenMintKeyModal() {
     setKeyError(null);
@@ -1053,58 +1054,78 @@ export function ChatWorkspace() {
     }
   }
 
-  function leaveThread() {
+  function ownsHistory() {
+    return (
+      generation === loadGenerationRef.current &&
+      activeThreadId === activeThreadIdRef.current &&
+      loadedThreadId === activeThreadId
+    );
+  }
+
+  function setAttachment(next: PendingImageAttachment | null) {
+    // Image decoding can outlive the draft that started it, even on New Chat → New Chat.
+    if (generation !== loadGenerationRef.current) {
+      if (next?.previewUrl) URL.revokeObjectURL(next.previewUrl);
+      return;
+    }
+    attachmentRef.current = next;
+    setPendingAttachment(next);
+  }
+
+  function resetThread(threadId: string | null) {
     abortRef.current?.abort();
     abortRef.current = null;
+    retryingRef.current = false;
     setStreamingMessageId(null);
     setThinkingActiveId(null);
+    // Retrying a failed read of this same conversation keeps its draft.
+    if (threadId === null || threadId !== activeThreadIdRef.current) {
+      setInput('');
+      setZdrOnlineNotice(null);
+      if (attachmentRef.current?.previewUrl) URL.revokeObjectURL(attachmentRef.current.previewUrl);
+      attachmentRef.current = null;
+      setPendingAttachment(null);
+    }
+
+    const nextGeneration = ++loadGenerationRef.current;
+    activeThreadIdRef.current = threadId;
+    isNearBottomRef.current = true;
+    forceScrollToBottomRef.current = threadId !== null;
+    setActiveThreadId(threadId);
+    setHistory({ loadedThreadId: null, generation: nextGeneration, messages: [] });
+    return nextGeneration;
   }
 
   function handleNewChat() {
-    leaveThread();
-    activeThreadIdRef.current = null;
-    isNearBottomRef.current = true;
-    forceScrollToBottomRef.current = false;
-    setActiveThreadId(null);
-    setMessages([]);
-    setInput('');
+    resetThread(null);
   }
 
-  function handleSelectThread(threadId: string) {
-    if (activeThreadIdRef.current === threadId) return;
-    leaveThread();
-    activeThreadIdRef.current = threadId;
-    isNearBottomRef.current = true;
-    forceScrollToBottomRef.current = true;
+  async function handleSelectThread(threadId: string) {
+    if (activeThreadIdRef.current === threadId && !loadFailed) return;
+    const nextGeneration = resetThread(threadId);
     setModifiers(resetNeverStopOnModelSwitch);
-    setActiveThreadId(threadId);
     const matched = threads.find((th) => th.id === threadId);
-    if (matched?.modelId) {
-      setSelectedModelId(matched.modelId);
-    }
+    if (matched?.modelId) setSelectedModelId(matched.modelId);
+
+    const loaded = await listMessages(threadId).catch(() => null);
+    if (activeThreadIdRef.current !== threadId || loadGenerationRef.current !== nextGeneration) return;
+    setHistory({
+      loadedThreadId: loaded ? threadId : null,
+      generation: nextGeneration,
+      messages: loaded ?? [],
+      loadFailed: loaded === null,
+    });
   }
 
   async function handleDeleteThread(threadId: string) {
     setThreads((prev) => prev.filter((th) => th.id !== threadId));
-    if (activeThreadIdRef.current === threadId) {
-      leaveThread();
-      activeThreadIdRef.current = null;
-      setActiveThreadId(null);
-      setMessages([]);
-    }
+    if (activeThreadIdRef.current === threadId) handleNewChat();
     await deleteThread(threadId);
   }
 
   async function handleClearAllThreads() {
-    leaveThread();
-    if (attachment?.previewUrl) {
-      URL.revokeObjectURL(attachment.previewUrl);
-      setAttachment(null);
-    }
+    handleNewChat();
     setThreads([]);
-    activeThreadIdRef.current = null;
-    setActiveThreadId(null);
-    setMessages([]);
     await clearAllChatData();
   }
 
@@ -1128,7 +1149,7 @@ export function ChatWorkspace() {
     readonly skipSavingUserMessage?: boolean;
     readonly modifiersOverride?: ChatModifierFlags;
   }) {
-    if (abortRef.current || options.existingThreadId !== activeThreadIdRef.current) return;
+    if (abortRef.current || !ownsHistory() || options.existingThreadId !== activeThreadId) return;
     const trimmedPrompt = options.promptText.trim();
     if (!trimmedPrompt && !options.pendingImage) return;
 
@@ -1171,7 +1192,7 @@ export function ChatWorkspace() {
     const conversationHistory = userMsg ? [...options.priorMessages, userMsg] : options.priorMessages;
 
     const assistantMsgId = createChatId('msg');
-    const isImagineCmd = /^\/imagine\s+(.+)/i.exec(trimmedPrompt);
+    const isImagineCmd = /^\/imagine\s+([\s\S]+)$/i.exec(trimmedPrompt);
     const isOcrTurn = options.pendingImage?.mode === 'ocr';
     const targetModelLabel = isImagineCmd
       ? 'wireseal/image'
@@ -1195,7 +1216,12 @@ export function ChatWorkspace() {
     activeThreadIdRef.current = threadId;
     isNearBottomRef.current = true;
     forceScrollToBottomRef.current = true;
-    setMessages([...conversationHistory, initialAssistantMsg]);
+    setZdrOnlineNotice(null);
+    setHistory({
+      loadedThreadId: threadId,
+      generation,
+      messages: [...conversationHistory, initialAssistantMsg],
+    });
     setStreamingMessageId(assistantMsgId);
 
     // Keep an immutable snapshot for each render and for interrupted turns,
@@ -1205,8 +1231,11 @@ export function ChatWorkspace() {
     let thinkingEndedAtMs: number | null = null;
     const updateAssistantMessage = (next: ChatMessage) => {
       assistant = next;
-      if (activeThreadIdRef.current !== threadId) return;
-      setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? next : m)));
+      if (activeThreadIdRef.current !== threadId || loadGenerationRef.current !== generation) return;
+      setHistory((prev) => ({
+        ...prev,
+        messages: prev.messages.map((m) => (m.id === assistantMsgId ? next : m)),
+      }));
     };
 
     try {
@@ -1219,7 +1248,6 @@ export function ChatWorkspace() {
       if (abortRef.current !== controller) return;
 
       if (isNewThread) {
-        skipNextThreadLoadIdRef.current = threadId;
         setActiveThreadId(threadId);
       }
       controller.signal.throwIfAborted();
@@ -1392,8 +1420,10 @@ export function ChatWorkspace() {
       const emptyStop = controller.signal.aborted && !assistant.content.trim() &&
         !assistant.reasoning?.trim() && !assistant.attachments?.length;
       if (emptyStop) {
-        if (activeThreadIdRef.current === threadId) {
-          setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
+        if (activeThreadIdRef.current === threadId && loadGenerationRef.current === generation) {
+          setHistory((prev) => ({
+            ...prev, messages: prev.messages.filter((m) => m.id !== assistantMsgId),
+          }));
         }
       } else {
         updateAssistantMessage(assistant);
@@ -1416,7 +1446,7 @@ export function ChatWorkspace() {
   }
 
   function handleSubmit() {
-    if (abortRef.current || retryingRef.current) return;
+    if (abortRef.current || retryingRef.current || !ownsHistory()) return;
     const promptToSend = input;
     const imageToSend = attachment;
     if (!promptToSend.trim() && !imageToSend) return;
@@ -1438,7 +1468,7 @@ export function ChatWorkspace() {
   }
 
   async function handleRegenerate(assistantMsgIndex: number) {
-    if (retryingRef.current || isStreaming || !activeThreadId) return;
+    if (retryingRef.current || isStreaming || !activeThreadId || !ownsHistory()) return;
     const targetAssistant = messages[assistantMsgIndex];
     const precedingUser = messages[assistantMsgIndex - 1];
     if (!targetAssistant || targetAssistant.role !== 'assistant' || !precedingUser) return;
@@ -1451,7 +1481,7 @@ export function ChatWorkspace() {
     retryingRef.current = true;
     try {
       const reconstructed = await reconstructPendingImageFromMessage(precedingUser);
-      if (activeThreadIdRef.current !== activeThreadId) return;
+      if (!ownsHistory()) return;
       if (!reconstructed.ok) {
         setKeyError(t.chat.regenerateAttachmentMissing);
         return;
@@ -1462,9 +1492,8 @@ export function ChatWorkspace() {
 
       setKeyError(null);
       await deleteMessage(targetAssistant.id);
-      if (activeThreadIdRef.current !== activeThreadId) return;
+      if (!ownsHistory()) return;
       const trimmedHistory = messages.slice(0, assistantMsgIndex);
-      setMessages(trimmedHistory);
 
       await runTurn({
         promptText: precedingUser.content,
@@ -1474,12 +1503,12 @@ export function ChatWorkspace() {
         skipSavingUserMessage: true,
       });
     } finally {
-      retryingRef.current = false;
+      if (generation === loadGenerationRef.current) retryingRef.current = false;
     }
   }
 
   async function handleRetryWithNeverStop(assistantMsgIndex: number) {
-    if (retryingRef.current || isStreaming || !activeThreadId) return;
+    if (retryingRef.current || isStreaming || !activeThreadId || !ownsHistory()) return;
     const targetAssistant = messages[assistantMsgIndex];
     const precedingUser = messages[assistantMsgIndex - 1];
     if (!targetAssistant || targetAssistant.role !== 'assistant' || !precedingUser) return;
@@ -1492,7 +1521,7 @@ export function ChatWorkspace() {
     retryingRef.current = true;
     try {
       const reconstructed = await reconstructPendingImageFromMessage(precedingUser);
-      if (activeThreadIdRef.current !== activeThreadId) return;
+      if (!ownsHistory()) return;
       if (!reconstructed.ok) {
         setKeyError(t.chat.regenerateAttachmentMissing);
         return;
@@ -1505,9 +1534,8 @@ export function ChatWorkspace() {
       setKeyError(null);
       setModifiers(nextModifiers);
       await deleteMessage(targetAssistant.id);
-      if (activeThreadIdRef.current !== activeThreadId) return;
+      if (!ownsHistory()) return;
       const trimmedHistory = messages.slice(0, assistantMsgIndex);
-      setMessages(trimmedHistory);
 
       await runTurn({
         promptText: precedingUser.content,
@@ -1518,18 +1546,23 @@ export function ChatWorkspace() {
         modifiersOverride: nextModifiers,
       });
     } finally {
-      retryingRef.current = false;
+      if (generation === loadGenerationRef.current) retryingRef.current = false;
     }
   }
 
   function handleStarterPrompt(prompt: string, enableOnline = false) {
-    if (abortRef.current || retryingRef.current) return;
+    if (abortRef.current || retryingRef.current || !ownsHistory()) return;
+    if (enableOnline && (modifiers.zdr || comboRequiresZdr)) {
+      setInput(prompt);
+      setZdrOnlineNotice('online');
+      return;
+    }
     const nextModifiers: ChatModifierFlags | undefined = enableOnline
-      ? { ...modifiers, online: true, zdr: false }
+      ? { ...modifiers, online: true }
       : undefined;
     if (nextModifiers) {
       setModifiers(nextModifiers);
-      setZdrOnlineNotice(false);
+      setZdrOnlineNotice(null);
     }
     if (!effectiveApiKey) {
       setInput(prompt);
@@ -1563,7 +1596,7 @@ export function ChatWorkspace() {
         openMobile={railMobileOpen}
         onCloseMobile={() => setRailMobileOpen(false)}
         onNewChat={handleNewChat}
-        onSelectThread={handleSelectThread}
+        onSelectThread={(id) => void handleSelectThread(id)}
         onDeleteThread={(id) => void handleDeleteThread(id)}
         onClearAll={() => void handleClearAllThreads()}
       />
@@ -2266,7 +2299,15 @@ export function ChatWorkspace() {
           onScroll={handleMessagesScroll}
           className="min-h-0 flex-1 overflow-y-auto"
         >
-          {messages.length === 0 ? (
+          {loadingHistory ? (
+            <div role="status" className="p-6 text-center text-xs text-muted-foreground">
+              {loadFailed ? (
+                <button type="button" className="underline" onClick={() => void handleSelectThread(activeThreadId)}>
+                  {onboardingCopy.retryHistory}
+                </button>
+              ) : t.common.loading}
+            </div>
+          ) : messages.length === 0 ? (
             <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-center gap-6 px-4 py-10 sm:px-6">
               <div className="space-y-1.5">
                 <div className="inline-flex items-center gap-2 text-foreground">
@@ -2357,13 +2398,32 @@ export function ChatWorkspace() {
         </div>
 
         {/* Sticky Bottom Composer */}
+        {zdrOnlineNotice === 'online' && (
+          <div role="status" className="mx-auto flex w-full max-w-[760px] flex-wrap items-center gap-2 px-4 py-2 text-[11px] text-degraded sm:px-6">
+            <span>{t.chat.zdrOnlineConflict}</span>
+            {modifiers.zdr && !comboRequiresZdr && (
+              <button
+                type="button"
+                className="cursor-pointer font-medium underline"
+                onClick={() => {
+                  setModifiers((prev) => ({ ...prev, zdr: false, online: true }));
+                  setZdrOnlineNotice(null);
+                }}
+              >
+                {t.getKeyModal.zdrRelaxBtn}
+              </button>
+            )}
+          </div>
+        )}
         <ChatComposer
+          key={generation}
+          disabled={loadingHistory}
           value={input}
           onChange={setInput}
           modifiers={modifiers}
           onToggleModifier={handleToggleModifier}
           isVirtualRouter={isVirtualRouter}
-          zdrOnlineNotice={zdrOnlineNotice}
+          zdrOnlineNotice={zdrOnlineNotice === 'zdr'}
           activeModelCooldownLabel={activeModelCooldownLabel}
           attachment={attachment}
           onAttachmentChange={setAttachment}

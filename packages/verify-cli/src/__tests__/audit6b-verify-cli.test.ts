@@ -352,8 +352,8 @@ describe('init model and config editing (#3, #7, #8, #10)', () => {
       expect(result.code).toBe(0);
       expect(result.raw).not.toContain(key);
       expect(result.raw).not.toMatch(/OTHER_SECRET|foreign-private-value|profiles\.other/);
-      expect(result.json.files).toHaveLength(7);
-      expect(result.json.instructions).toHaveLength(5);
+      expect(result.json.files).toHaveLength(9);
+      expect(result.json.instructions).toHaveLength(6);
     }
     for (const path of paths) expect(await readFile(path, 'utf8')).toContain('foreign-private-value');
     const short = await runInit({ ...options, client: 'all', apiKey: 'tiny', dryRun: true });

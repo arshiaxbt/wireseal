@@ -1,0 +1,157 @@
+- description: ':redact scrubs Stripe keys, GitHub tokens, and email addresses in RAM before egress'
+  vars:
+    target: sandbox
+    path: /v1/chat/completions
+    model: 'wireseal/sandbox-echo:zdr:redact'
+    prompt: 'Debug key __SYNTHETIC_STRIPE_KEY__ token __SYNTHETIC_GITHUB_TOKEN__ for alice@example.com'
+  assert:
+    - type: is-json
+    - type: javascript
+      value: |
+        const res = JSON.parse(output);
+        if (res.status !== 200) return { pass: false, score: 0, reason: `Expected HTTP 200, got ${res.status}` };
+        const text = JSON.stringify(res.body);
+        const redactedCount = Number(res.headers['x-wireseal-redacted-count'] || '0');
+        if (redactedCount < 3) return { pass: false, score: 0, reason: `Expected x-wireseal-redacted-count >= 3, got ${redactedCount}` };
+        if (text.includes('51EvalSyntheticRedactionProbe000001')) return { pass: false, score: 0, reason: 'Synthetic Stripe key leaked in sandbox echo' };
+        if (text.includes('EvalSyntheticRedactionProbe00000001')) return { pass: false, score: 0, reason: 'Synthetic GitHub token leaked in sandbox echo' };
+        if (text.includes('alice@example.com')) return { pass: false, score: 0, reason: 'Email address leaked in sandbox echo' };
+        return true;
+
+- description: 'OpenAI /v1/chat/completions sandbox emits Ed25519 receipt signature and ZDR enforcement headers'
+  vars:
+    target: sandbox
+    path: /v1/chat/completions
+    model: 'wireseal/sandbox-echo:zdr'
+    prompt: 'Verify cryptographic receipt headers.'
+  assert:
+    - type: is-json
+    - type: javascript
+      value: |
+        const res = JSON.parse(output);
+        if (res.status !== 200) return { pass: false, score: 0, reason: `HTTP ${res.status}` };
+        if (!res.headers['x-wireseal-receipt-id']?.startsWith('rcpt_')) return { pass: false, score: 0, reason: 'Missing X-Wireseal-Receipt-Id' };
+        if (!res.headers['x-wireseal-signature']) return { pass: false, score: 0, reason: 'Missing Ed25519 X-Wireseal-Signature' };
+        if (res.headers['x-wireseal-zdr-enforced'] !== 'true') return { pass: false, score: 0, reason: 'Expected X-Wireseal-Zdr-Enforced: true' };
+        if (!Array.isArray(res.body?.choices) || res.body.choices.length === 0) return { pass: false, score: 0, reason: 'Missing OpenAI choices array' };
+        return true;
+
+- description: 'Anthropic /v1/messages sandbox returns native Anthropic message shape with Ed25519 receipt'
+  vars:
+    target: sandbox
+    path: /v1/messages
+    model: 'wireseal/auto-code:zdr'
+    prompt: 'Return Anthropic sandbox parity confirmation.'
+  assert:
+    - type: is-json
+    - type: javascript
+      value: |
+        const res = JSON.parse(output);
+        if (res.status !== 200) return { pass: false, score: 0, reason: `HTTP ${res.status}` };
+        if (res.body?.type !== 'message') return { pass: false, score: 0, reason: `Expected type=message, got ${res.body?.type}` };
+        if (!Array.isArray(res.body?.content) || res.body.content.length === 0) return { pass: false, score: 0, reason: 'Missing Anthropic content blocks' };
+        if (!res.headers['x-wireseal-receipt-id']?.startsWith('rcpt_')) return { pass: false, score: 0, reason: 'Missing receipt header on /v1/messages' };
+        return true;
+
+- description: 'OpenAI /v1/responses sandbox returns native Responses API shape with Ed25519 receipt'
+  vars:
+    target: sandbox
+    path: /v1/responses
+    model: 'wireseal/never-stop:zdr'
+    prompt: 'Verify OpenAI Responses API parity.'
+  assert:
+    - type: is-json
+    - type: javascript
+      value: |
+        const res = JSON.parse(output);
+        if (res.status !== 200) return { pass: false, score: 0, reason: `HTTP ${res.status}` };
+        if (res.body?.object !== 'response') return { pass: false, score: 0, reason: `Expected object=response, got ${res.body?.object}` };
+        if (!Array.isArray(res.body?.output) || res.body.output.length === 0) return { pass: false, score: 0, reason: 'Missing output array' };
+        if (!res.headers['x-wireseal-receipt-id']?.startsWith('rcpt_')) return { pass: false, score: 0, reason: 'Missing receipt header on /v1/responses' };
+        return true;
+
+- description: 'Public /v1/models catalog exposes routes[].live_available with zero-card schema'
+  vars:
+    target: api
+    method: GET
+    path: /v1/models
+    useSandboxKey: false
+    prompt: 'catalog-check'
+  assert:
+    - type: is-json
+    - type: javascript
+      value: |
+        const res = JSON.parse(output);
+        if (res.status !== 200) return { pass: false, score: 0, reason: `HTTP ${res.status}` };
+        if (!Array.isArray(res.body?.data) || res.body.data.length < 50) return { pass: false, score: 0, reason: 'Catalog unexpectedly small' };
+        const sample = res.body.data.find((m) => Array.isArray(m.routes) && m.routes.length > 0);
+        if (!sample || typeof sample.routes[0].live_available !== 'boolean') {
+          return { pass: false, score: 0, reason: 'Missing boolean routes[].live_available field' };
+        }
+        return true;
+
+- description: 'Unauthenticated /v1/chat/completions fails closed with HTTP 401 (Zero-Operator-AI-Spend)'
+  vars:
+    target: api
+    method: POST
+    path: /v1/chat/completions
+    useSandboxKey: false
+    model: 'wireseal/never-stop:zdr'
+    prompt: 'Should reject unauthenticated inference.'
+  assert:
+    - type: is-json
+    - type: javascript
+      value: |
+        const res = JSON.parse(output);
+        if (res.status !== 401) return { pass: false, score: 0, reason: `Expected HTTP 401 fail-closed auth, got ${res.status}` };
+        return true;
+
+- description: 'Zero-auth Docs MCP supports MCP 2026-07-28 server/discover and Mcp-Method header'
+  vars:
+    target: api
+    method: POST
+    path: /docs/mcp
+    useSandboxKey: false
+    extraHeaders:
+      Mcp-Method: 'server/discover'
+      MCP-Protocol-Version: '2026-07-28'
+    rawBody:
+      jsonrpc: '2.0'
+      id: 'pf-docs-1'
+      method: 'server/discover'
+    prompt: 'mcp-discover'
+  assert:
+    - type: is-json
+    - type: javascript
+      value: |
+        const res = JSON.parse(output);
+        if (res.status !== 200) return { pass: false, score: 0, reason: `HTTP ${res.status}` };
+        if (res.body?.result?.stateless !== true) return { pass: false, score: 0, reason: 'Expected stateless:true from server/discover' };
+        if (res.headers['mcp-method'] !== 'server/discover') return { pass: false, score: 0, reason: `Expected Mcp-Method header, got ${res.headers['mcp-method']}` };
+        return true;
+
+- description: 'Zero-auth Docs MCP rejects spoofed Mcp-Method header mismatch with HTTP 400 -32600'
+  vars:
+    target: api
+    method: POST
+    path: /docs/mcp
+    useSandboxKey: false
+    extraHeaders:
+      Mcp-Method: 'tools/list'
+    rawBody:
+      jsonrpc: '2.0'
+      id: 'pf-spoof-1'
+      method: 'tools/call'
+      params:
+        name: 'search_docs'
+        arguments:
+          query: 'zdr'
+    prompt: 'mcp-spoof'
+  assert:
+    - type: is-json
+    - type: javascript
+      value: |
+        const res = JSON.parse(output);
+        if (res.status !== 400) return { pass: false, score: 0, reason: `Expected HTTP 400 on header spoof, got ${res.status}` };
+        if (res.body?.error?.code !== -32600) return { pass: false, score: 0, reason: `Expected JSON-RPC -32600, got ${res.body?.error?.code}` };
+        return true;

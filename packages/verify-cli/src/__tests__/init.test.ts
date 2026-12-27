@@ -117,6 +117,8 @@ describe('wireseal init', () => {
       'zed',
       'continue',
       'aider',
+      'goose',
+      'crush',
       'env',
     ]);
     expect(parsed.instructions.map((i) => i.client)).toEqual([
@@ -125,7 +127,30 @@ describe('wireseal init', () => {
       'windsurf',
       'roo-code',
       'openwebui',
+      'cherry-studio',
     ]);
+
+    const goosePreview = JSON.parse(
+      parsed.files.find((f) => f.client === 'goose')!.content,
+    ) as { name: string; engine: string; base_url: string; api_key_env: string; models: Array<{ name: string }> };
+    expect(goosePreview.name).toBe('wireseal');
+    expect(goosePreview.engine).toBe('openai');
+    expect(goosePreview.base_url).toBe('https://api.wireseal.dev/v1/chat/completions');
+    expect(goosePreview.api_key_env).toBe('WIRESEAL_API_KEY');
+    expect(goosePreview.models.map((m) => m.name)).toContain('wireseal/never-stop:zdr');
+
+    const crushPreview = JSON.parse(
+      parsed.files.find((f) => f.client === 'crush')!.content,
+    ) as { $schema: string; providers: { wireseal: { type: string; base_url: string; api_key: string; models: Array<{ id: string }> } } };
+    expect(crushPreview.$schema).toBe('https://charm.land/crush.json');
+    expect(crushPreview.providers.wireseal.type).toBe('openai-compat');
+    expect(crushPreview.providers.wireseal.base_url).toBe('https://api.wireseal.dev/v1');
+    expect(crushPreview.providers.wireseal.api_key).toBe('$WIRESEAL_API_KEY');
+    expect(crushPreview.providers.wireseal.models.map((m) => m.id)).toContain('wireseal/never-stop:zdr');
+
+    const cherrySnippet = parsed.instructions.find((i) => i.client === 'cherry-studio')!.snippet;
+    expect(cherrySnippet).toContain('https://api.wireseal.dev/v1');
+    expect(cherrySnippet).toContain('https://api.wireseal.dev/mcp');
 
     // Verify zero files were written to disk in dry-run
     await expect(fs.access(path.join(cwd, '.env'))).rejects.toThrow();

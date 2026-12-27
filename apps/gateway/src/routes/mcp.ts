@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { GATEWAY_VERSION, MCP_PROTOCOL, MCP_DISCOVERY_META, MODEL_ROUTE_SCHEMA, GATEWAY_MCP_DESCRIPTION } from '@wireseal/shared/discovery';
+import { GATEWAY_VERSION, MCP_PROTOCOL, MCP_STATELESS_PROTOCOL, MCP_SUPPORTED_PROTOCOLS, MCP_DISCOVERY_META, MODEL_ROUTE_SCHEMA, GATEWAY_MCP_DESCRIPTION } from '@wireseal/shared/discovery';
 import {
   ALL_MODELS,
   buildInclusionProofFromTiles,
@@ -119,7 +119,15 @@ import {
 } from '../lib/origin.js';
 import { assertSafeMediaInputUrl } from '../lib/upstreams/google-gemini.js';
 import { mediaRoute } from './media.js';
-import { acceptsMcpEventStream, buildDocsMcpServerCard, dispatchMcpEnvelope, type McpRequest } from './docs-mcp.js';
+import {
+  acceptsMcpEventStream,
+  attachStatelessMcpResponseHeaders,
+  buildDocsMcpServerCard,
+  dispatchMcpEnvelope,
+  negotiateMcpProtocolVersion,
+  validateStatelessMcpRequestHeaders,
+  type McpRequest,
+} from './docs-mcp.js';
 
 export { resolveWebOriginForOAuth };
 
@@ -1173,7 +1181,7 @@ export function buildGatewayMcpServerCard(options?: McpServerCardOriginOptions) 
     remotes: [
       {
         type: 'streamable-http',
-        supportedProtocolVersions: [MCP_PROTOCOL],
+        supportedProtocolVersions: [...MCP_SUPPORTED_PROTOCOLS],
         url: `${origin}/mcp`,
       },
     ],
@@ -3287,15 +3295,60 @@ async function dispatchMcpMediaTool(options: {
 
 async function dispatchSingleJsonRpc(
   c: Context<AppEnv>,
+  request: McpRequest,
+  preAuthenticatedPrincipal?: AuthenticatedPrincipal | null,
+): Promise<Response> {
+  const headerMismatch = validateStatelessMcpRequestHeaders(c, request);
+  if (headerMismatch) return headerMismatch;
+  const { id, method, params } = request;
+  const res = await dispatchSingleJsonRpcInner(c, { id, method, params }, preAuthenticatedPrincipal);
+  return attachStatelessMcpResponseHeaders(c, request, res);
+}
+
+async function dispatchSingleJsonRpcInner(
+  c: Context<AppEnv>,
   { id, method, params }: McpRequest,
   preAuthenticatedPrincipal?: AuthenticatedPrincipal | null,
 ): Promise<Response> {
   switch (method) {
-    case 'initialize': {
+    case 'server/discover': {
       const origin = getRequestOrigin(c);
       const webOrigin = resolveWebOriginForOAuth(origin, c.env);
       return jsonRpcResult(id, {
-        protocolVersion: MCP_PROTOCOL_VERSION,
+        protocolVersion: MCP_STATELESS_PROTOCOL,
+        supportedProtocolVersions: [...MCP_SUPPORTED_PROTOCOLS],
+        stateless: true,
+        capabilities: {
+          tools: { listChanged: false },
+          resources: { subscribe: false, listChanged: false },
+        },
+        serverInfo: {
+          name: MCP_SERVER_NAME,
+          title: MCP_SERVER_TITLE,
+          version: MCP_SERVER_VERSION,
+          websiteUrl: webOrigin,
+          icons: buildMcpServerIcons(webOrigin),
+        },
+        instructions: MCP_SERVER_INSTRUCTIONS,
+        cache: {
+          ttlMs: 300_000,
+          cacheScope: 'public',
+        },
+      });
+    }
+
+    case 'initialize': {
+      const origin = getRequestOrigin(c);
+      const webOrigin = resolveWebOriginForOAuth(origin, c.env);
+      const requestedVersion =
+        params && typeof params === 'object' && !Array.isArray(params)
+          ? (params as Record<string, unknown>).protocolVersion
+          : undefined;
+      return jsonRpcResult(id, {
+        protocolVersion: negotiateMcpProtocolVersion(
+          requestedVersion,
+          c.req.header('mcp-protocol-version'),
+        ),
         capabilities: {
           tools: { listChanged: false },
           resources: { subscribe: false, listChanged: false },

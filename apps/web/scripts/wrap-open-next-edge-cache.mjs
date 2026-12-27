@@ -187,12 +187,15 @@ const STATIC_HTML_PATHS = [
   '/guides',
   '/guides/fix-openai-429-insufficient-quota-free',
   '/guides/free-aider-api',
+  '/guides/free-cherry-studio-api',
   '/guides/free-claude-code-api',
   '/guides/free-cline-opencode-api',
   '/guides/free-cline-roo-code-api',
   '/guides/free-codex-cli-api',
   '/guides/free-continue-dev-api',
+  '/guides/free-crush-api',
   '/guides/free-cursor-api',
+  '/guides/free-goose-api',
   '/guides/free-langchain-api',
   '/guides/free-librechat-api',
   '/guides/free-open-webui-api',
@@ -783,11 +786,11 @@ function generateCspNonce() {
 function buildStrictHtmlCsp(nonce) {
   return (
     "default-src 'none'; " +
-    "script-src 'self' 'nonce-" + nonce + "' https://challenges.cloudflare.com https://www.clarity.ms https://scripts.clarity.ms; " +
+    "script-src 'self' 'nonce-" + nonce + "' https://challenges.cloudflare.com https://static.cloudflareinsights.com https://www.clarity.ms https://scripts.clarity.ms; " +
     "style-src 'self' 'unsafe-inline'; " +
     "img-src 'self' data: blob: https:; " +
     "font-src 'self' data:; " +
-    "connect-src 'self' https://api.wireseal.dev https://challenges.cloudflare.com https://*.clarity.ms https://c.bing.com; " +
+    "connect-src 'self' https://api.wireseal.dev https://challenges.cloudflare.com https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.clarity.ms https://c.bing.com; " +
     "frame-src 'self' https://challenges.cloudflare.com; " +
     "manifest-src 'self'; " +
     "worker-src 'self' blob:; " +

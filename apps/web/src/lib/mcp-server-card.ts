@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
-  DOCS_MCP_DESCRIPTION, GATEWAY_MCP_DESCRIPTION, GATEWAY_VERSION, MCP_PROTOCOL, MCP_DISCOVERY_META,
+  DOCS_MCP_DESCRIPTION, GATEWAY_MCP_DESCRIPTION, GATEWAY_VERSION, MCP_PROTOCOL, MCP_SUPPORTED_PROTOCOLS, MCP_DISCOVERY_META,
 } from '@wireseal/shared/discovery';
 import type { PublicPortalUrls } from '@/lib/ard-catalog';
 
@@ -46,12 +46,12 @@ export function buildMcpServerCard(urls: PublicPortalUrls) {
       {
         type: 'streamable-http',
         url: `${apiBase}/mcp`,
-        supportedProtocolVersions: [MCP_PROTOCOL],
+        supportedProtocolVersions: [...MCP_SUPPORTED_PROTOCOLS],
       },
       {
         type: 'streamable-http',
         url: `${apiBase}/docs/mcp`,
-        supportedProtocolVersions: [MCP_PROTOCOL],
+        supportedProtocolVersions: [...MCP_SUPPORTED_PROTOCOLS],
       },
     ],
     authentication: {

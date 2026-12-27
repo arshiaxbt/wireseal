@@ -30,6 +30,9 @@ export type InitClientTarget =
   | 'zed'
   | 'continue'
   | 'aider'
+  | 'goose'
+  | 'crush'
+  | 'cherry-studio'
   | 'roo-code'
   | 'openwebui'
   | 'env'
@@ -72,7 +75,7 @@ export interface InitFileAction {
 }
 
 export interface InitInstructionSnippet {
-  readonly client: 'cursor' | 'cline' | 'windsurf' | 'roo-code' | 'openwebui';
+  readonly client: 'cursor' | 'cline' | 'windsurf' | 'roo-code' | 'openwebui' | 'cherry-studio';
   readonly title: string;
   readonly steps: readonly string[];
   readonly snippet: string;

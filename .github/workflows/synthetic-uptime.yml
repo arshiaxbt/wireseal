@@ -1,0 +1,206 @@
+name: Synthetic Uptime Monitor
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: synthetic-uptime
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  probe:
+    name: Multi-Endpoint Live Synthetic Probe
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run synthetic checks across Portal, Gateway, Sandbox, Merkle & Railway
+        id: checks
+        run: |
+          node - <<'EOF'
+          const ENDPOINTS = [
+            {
+              name: 'Portal Edge (wireseal.dev)',
+              url: 'https://wireseal.dev/',
+              check: async (res) => {
+                const csp = res.headers.get('content-security-policy') || '';
+                if (!csp.includes('static.cloudflareinsights.com')) {
+                  return 'Missing Cloudflare Web Analytics CSP allowlist';
+                }
+                return null;
+              },
+            },
+            {
+              name: 'Gateway Health (api.wireseal.dev/health)',
+              url: 'https://api.wireseal.dev/health',
+              check: async (res) => {
+                const j = await res.json();
+                return j && j.ok === true ? null : 'health.ok !== true';
+              },
+            },
+            {
+              name: 'Gateway Catalog (api.wireseal.dev/v1/models)',
+              url: 'https://api.wireseal.dev/v1/models',
+              check: async (res) => {
+                const j = await res.json();
+                return Array.isArray(j?.data) && j.data.length > 0 ? null : 'Empty models list';
+              },
+            },
+            {
+              name: 'Zero-Spend Sandbox (sandbox.wireseal.dev/v1/models)',
+              url: 'https://sandbox.wireseal.dev/v1/models',
+              check: async (res) => {
+                const j = await res.json();
+                return Array.isArray(j?.data) && j.data.length > 0 ? null : 'Empty sandbox catalog';
+              },
+            },
+            {
+              name: 'RFC 6962 Merkle Checkpoint',
+              url: 'https://api.wireseal.dev/v1/transparency/checkpoint',
+              check: async (res) => {
+                const t = await res.text();
+                return t.includes('wireseal.dev/transparency/v1') ? null : 'Invalid checkpoint note';
+              },
+            },
+            {
+              name: 'Docs MCP 2026-07-28 server/discover',
+              url: 'https://api.wireseal.dev/docs/mcp',
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Mcp-Method': 'server/discover',
+              },
+              body: JSON.stringify({ jsonrpc: '2.0', id: 'uptime-1', method: 'server/discover' }),
+              check: async (res) => {
+                const j = await res.json();
+                if (!j?.result?.stateless) return 'server/discover missing stateless:true';
+                return null;
+              },
+            },
+            {
+              name: 'Standalone Railway Mirror',
+              url: 'https://wireseal-production.up.railway.app/health',
+              check: async (res) => {
+                const j = await res.json();
+                return j && j.ok === true ? null : 'Railway health.ok !== true';
+              },
+            },
+          ];
+
+          async function probeOnce(ep) {
+            const started = Date.now();
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 15000);
+            try {
+              const res = await fetch(ep.url, {
+                method: ep.method || 'GET',
+                headers: {
+                  'User-Agent': 'Wireseal-Synthetic-Uptime/1.0',
+                  ...(ep.headers || {}),
+                },
+                body: ep.body,
+                redirect: 'manual',
+                signal: ctrl.signal,
+              });
+              const latencyMs = Date.now() - started;
+              if (res.status !== 200) {
+                return { ok: false, latencyMs, error: `HTTP ${res.status}` };
+              }
+              const detail = await ep.check(res);
+              if (detail) return { ok: false, latencyMs, error: detail };
+              return { ok: true, latencyMs };
+            } catch (err) {
+              return {
+                ok: false,
+                latencyMs: Date.now() - started,
+                error: err instanceof Error ? err.message : String(err),
+              };
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+
+          async function probeWithRetry(ep) {
+            const first = await probeOnce(ep);
+            if (first.ok) return first;
+            await new Promise((r) => setTimeout(r, 10000));
+            const second = await probeOnce(ep);
+            return second;
+          }
+
+          (async () => {
+            const results = await Promise.all(
+              ENDPOINTS.map(async (ep) => ({ name: ep.name, url: ep.url, ...(await probeWithRetry(ep)) })),
+            );
+            for (const r of results) {
+              const badge = r.ok ? 'PASS' : 'FAIL';
+              console.log(`[${badge}] ${r.name} (${r.latencyMs}ms)${r.error ? ' — ' + r.error : ''}`);
+            }
+            const failures = results.filter((r) => !r.ok);
+            const fs = require('node:fs');
+            fs.writeFileSync('/tmp/uptime-results.json', JSON.stringify({ results, failures }, null, 2));
+            if (failures.length > 0) {
+              process.exitCode = 1;
+            }
+          })();
+          EOF
+
+      - name: Manage uptime alert issue on failure or recovery
+        if: always()
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const fs = require('node:fs');
+            if (!fs.existsSync('/tmp/uptime-results.json')) return;
+            const { results, failures } = JSON.parse(fs.readFileSync('/tmp/uptime-results.json', 'utf8'));
+            const title = '[Uptime Alert] Wireseal synthetic probe failure';
+            const openIssues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              creator: 'github-actions[bot]',
+              per_page: 20,
+            });
+            const existing = openIssues.data.find((i) => i.title === title);
+
+            if (failures.length > 0) {
+              const summary = failures
+                .map((f) => `- **${f.name}** (\`${f.url}\`): ${f.error} (${f.latencyMs}ms)`)
+                .join('\n');
+              const body = `Synthetic uptime probe detected ${failures.length} failing endpoint(s) after retry:\n\n${summary}\n\nRun: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existing.number,
+                  body,
+                });
+              } else {
+                await github.rest.issues.create({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  title,
+                  body,
+                });
+              }
+            } else if (existing) {
+              const table = results
+                .map((r) => `- **${r.name}**: PASS (${r.latencyMs}ms)`)
+                .join('\n');
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `All ${results.length} synthetic probes recovered cleanly:\n\n${table}`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                state: 'closed',
+              });
+            }

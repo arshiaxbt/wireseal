@@ -289,16 +289,17 @@ export async function executeLiveProof(
   const toolCallSafety = evaluateToolCallSafety(response.toolCalls, declaredTools, schemaByName);
 
   // Bind the nonce directly into receipt.requestSha256 so replay with a different nonce fails verification
-  const [requestSha256, responseSha256] = await Promise.all([
-    sha256Hex(
-      JSON.stringify({
-        challengeBindingSha256,
-        nonce: parsed.nonce,
-        rawRequestSha256: await sha256Hex(response.rawRequestBody),
-      }),
-    ),
+  const [rawRequestSha256, responseSha256] = await Promise.all([
+    sha256Hex(response.rawRequestBody),
     sha256Hex(response.rawResponseBody),
   ]);
+  const requestSha256 = await sha256Hex(
+    JSON.stringify({
+      challengeBindingSha256,
+      nonce: parsed.nonce,
+      rawRequestSha256,
+    }),
+  );
 
   const zdrEnforced = route.privacyPolicy === 'zdr';
 

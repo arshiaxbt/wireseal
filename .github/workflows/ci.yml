@@ -43,6 +43,9 @@ jobs:
       - name: Check OSS licensing, SPDX headers & boundary hygiene
         run: pnpm run check:oss
 
+      - name: Run Oxlint static analysis across monorepo
+        run: pnpm run lint:oxlint
+
       - name: Typecheck
         run: pnpm typecheck
 

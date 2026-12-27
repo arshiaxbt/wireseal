@@ -218,7 +218,7 @@ function collectRejectedOptionalParams(
   const found = new Set<OptionalStrippableParam>();
   const normalized = detail
     .toLowerCase()
-    .replace(/['"`\[\]]/g, '')
+    .replace(/['"`[\]]/g, '')
     .replace(/\s+/g, ' ')
     .replace(/\b(?:does not|doesnt|cannot|not able to) (?:currently )?support (?:the )?/g, 'unsupported ');
 

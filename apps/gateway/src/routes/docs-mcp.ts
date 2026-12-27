@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { GATEWAY_VERSION, MCP_PROTOCOL, MCP_DISCOVERY_META, DOCS_MCP_DESCRIPTION, ACCOUNT_HELP, ROUTING_HELP, EXHAUSTION_HELP, GUIDE_SLUGS, MODEL_ROUTE_SCHEMA } from '@wireseal/shared/discovery';
+import { GATEWAY_VERSION, MCP_PROTOCOL, MCP_STATELESS_PROTOCOL, MCP_SUPPORTED_PROTOCOLS, MCP_DISCOVERY_META, DOCS_MCP_DESCRIPTION, ACCOUNT_HELP, ROUTING_HELP, EXHAUSTION_HELP, GUIDE_SLUGS, MODEL_ROUTE_SCHEMA } from '@wireseal/shared/discovery';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env.js';
@@ -1209,7 +1209,7 @@ export function buildDocsMcpServerCard(options?: McpServerCardOriginOptions) {
     remotes: [
       {
         type: 'streamable-http',
-        supportedProtocolVersions: [MCP_PROTOCOL],
+        supportedProtocolVersions: [...MCP_SUPPORTED_PROTOCOLS],
         url: `${origin}/docs/mcp`,
       },
     ],
@@ -1240,6 +1240,94 @@ export interface McpRequest {
   readonly id: string | number;
   readonly method: string;
   readonly params?: unknown;
+}
+
+const SUPPORTED_MCP_PROTOCOL_SET = new Set<string>(MCP_SUPPORTED_PROTOCOLS);
+
+export function negotiateMcpProtocolVersion(
+  requestedVersion?: unknown,
+  headerVersion?: string | null,
+): string {
+  const candidate =
+    typeof requestedVersion === 'string' && requestedVersion.trim().length > 0
+      ? requestedVersion.trim()
+      : typeof headerVersion === 'string' && headerVersion.trim().length > 0
+        ? headerVersion.trim()
+        : '';
+  if (candidate && SUPPORTED_MCP_PROTOCOL_SET.has(candidate)) {
+    return candidate;
+  }
+  return MCP_PROTOCOL;
+}
+
+export function extractMcpTargetName(request: McpRequest): string | null {
+  if (!request.params || typeof request.params !== 'object' || Array.isArray(request.params)) {
+    return null;
+  }
+  const params = request.params as Record<string, unknown>;
+  if (request.method === 'tools/call' && typeof params.name === 'string' && params.name.trim()) {
+    return params.name.trim();
+  }
+  if (request.method === 'resources/read' && typeof params.uri === 'string' && params.uri.trim()) {
+    return params.uri.trim();
+  }
+  return null;
+}
+
+export function validateStatelessMcpRequestHeaders(
+  c: Context<AppEnv>,
+  request: McpRequest,
+): Response | null {
+  const headerMethod = c.req.header('mcp-method')?.trim();
+  if (headerMethod && headerMethod !== request.method) {
+    return jsonRpcError(
+      request.id,
+      -32600,
+      `Mcp-Method header "${headerMethod}" does not match JSON-RPC method "${request.method}".`,
+      400,
+    );
+  }
+  const headerName = c.req.header('mcp-name')?.trim();
+  if (headerName) {
+    const targetName = extractMcpTargetName(request);
+    if (!targetName || headerName !== targetName) {
+      return jsonRpcError(
+        request.id,
+        -32600,
+        `Mcp-Name header "${headerName}" does not match JSON-RPC target name.`,
+        400,
+      );
+    }
+  }
+  return null;
+}
+
+export function attachStatelessMcpResponseHeaders(
+  c: Context<AppEnv>,
+  request: McpRequest,
+  response: Response,
+): Response {
+  const headers = new Headers(response.headers);
+  headers.set('Mcp-Method', request.method);
+  const targetName = extractMcpTargetName(request);
+  if (targetName) {
+    headers.set('Mcp-Name', targetName);
+  }
+  const negotiatedVersion =
+    request.method === 'server/discover'
+      ? MCP_STATELESS_PROTOCOL
+      : negotiateMcpProtocolVersion(
+          request.params && typeof request.params === 'object' && !Array.isArray(request.params)
+            ? (request.params as Record<string, unknown>).protocolVersion
+            : undefined,
+          c.req.header('mcp-protocol-version'),
+        );
+  headers.set('MCP-Protocol-Version', negotiatedVersion);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 // Both stateless servers accept responses and notifications without replying.
@@ -1503,36 +1591,80 @@ function runDocsSearch(query: string, limit: number) {
   };
 }
 
-function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, { id, method, params }: McpRequest): Response {
+function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, request: McpRequest): Response {
+  const headerMismatch = validateStatelessMcpRequestHeaders(c, request);
+  if (headerMismatch) return headerMismatch;
+  const { id, method, params } = request;
+  const respond = (res: Response) => attachStatelessMcpResponseHeaders(c, request, res);
+
   switch (method) {
+    case 'server/discover': {
+      const origin = getRequestOrigin(c);
+      const webOrigin = resolveWebOriginForOAuth(origin, c.env);
+      return respond(
+        jsonRpcResult(id, {
+          protocolVersion: MCP_STATELESS_PROTOCOL,
+          supportedProtocolVersions: [...MCP_SUPPORTED_PROTOCOLS],
+          stateless: true,
+          capabilities: {
+            tools: { listChanged: false },
+            resources: { subscribe: false, listChanged: false },
+          },
+          serverInfo: {
+            name: DOCS_MCP_SERVER_NAME,
+            title: DOCS_MCP_SERVER_TITLE,
+            version: DOCS_MCP_SERVER_VERSION,
+            websiteUrl: webOrigin,
+            icons: buildMcpServerIcons(webOrigin),
+          },
+          instructions: DOCS_MCP_INSTRUCTIONS,
+          cache: {
+            ttlMs: 300_000,
+            cacheScope: 'public',
+          },
+        }),
+      );
+    }
+
     case 'initialize': {
       const origin = getRequestOrigin(c);
       const webOrigin = resolveWebOriginForOAuth(origin, c.env);
-      return jsonRpcResult(id, {
-        protocolVersion: DOCS_MCP_PROTOCOL_VERSION,
-        capabilities: {
-          tools: { listChanged: false },
-          resources: { subscribe: false, listChanged: false },
-        },
-        serverInfo: {
-          name: DOCS_MCP_SERVER_NAME,
-          title: DOCS_MCP_SERVER_TITLE,
-          version: DOCS_MCP_SERVER_VERSION,
-          websiteUrl: webOrigin,
-          icons: buildMcpServerIcons(webOrigin),
-        },
-        instructions: DOCS_MCP_INSTRUCTIONS,
-      });
+      const requestedVersion =
+        params && typeof params === 'object' && !Array.isArray(params)
+          ? (params as Record<string, unknown>).protocolVersion
+          : undefined;
+      return respond(
+        jsonRpcResult(id, {
+          protocolVersion: negotiateMcpProtocolVersion(
+            requestedVersion,
+            c.req.header('mcp-protocol-version'),
+          ),
+          capabilities: {
+            tools: { listChanged: false },
+            resources: { subscribe: false, listChanged: false },
+          },
+          serverInfo: {
+            name: DOCS_MCP_SERVER_NAME,
+            title: DOCS_MCP_SERVER_TITLE,
+            version: DOCS_MCP_SERVER_VERSION,
+            websiteUrl: webOrigin,
+            icons: buildMcpServerIcons(webOrigin),
+          },
+          instructions: DOCS_MCP_INSTRUCTIONS,
+        }),
+      );
     }
 
     case 'ping': {
-      return jsonRpcResult(id, {});
+      return respond(jsonRpcResult(id, {}));
     }
 
     case 'resources/list': {
-      return jsonRpcResult(id, {
-        resources: DOCS_MCP_RESOURCE_DEFINITIONS,
-      });
+      return respond(
+        jsonRpcResult(id, {
+          resources: DOCS_MCP_RESOURCE_DEFINITIONS,
+        }),
+      );
     }
 
     case 'resources/read': {
@@ -1541,38 +1673,44 @@ function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, { id, method, params }: M
           ? (params as { uri: string }).uri.trim()
           : '';
       if (!uri.startsWith('wireseal://docs/')) {
-        return jsonRpcError(id, -32002, `Resource "${uri}" not found.`, 200, { uri });
+        return respond(jsonRpcError(id, -32002, `Resource "${uri}" not found.`, 200, { uri }));
       }
       const slug = uri.slice('wireseal://docs/'.length) as DocsTopicSlug;
       const page = Object.prototype.hasOwnProperty.call(DOCS_PAGES, slug) ? DOCS_PAGES[slug] : null;
       if (!page) {
-        return jsonRpcError(id, -32002, `Resource "${uri}" not found.`, 200, { uri });
+        return respond(jsonRpcError(id, -32002, `Resource "${uri}" not found.`, 200, { uri }));
       }
-      return jsonRpcResult(id, {
-        contents: [
-          {
-            uri,
-            mimeType: 'text/markdown',
-            text: page.markdown,
-          },
-        ],
-      });
+      return respond(
+        jsonRpcResult(id, {
+          contents: [
+            {
+              uri,
+              mimeType: 'text/markdown',
+              text: page.markdown,
+            },
+          ],
+        }),
+      );
     }
 
     case 'tools/list': {
-      return jsonRpcResult(id, {
-        tools: DOCS_MCP_TOOL_DEFINITIONS,
-      });
+      return respond(
+        jsonRpcResult(id, {
+          tools: DOCS_MCP_TOOL_DEFINITIONS,
+        }),
+      );
     }
 
     case 'tools/call': {
       const toolParams = ToolsCallParamsSchema.safeParse(params);
       if (!toolParams.success) {
-        return jsonRpcError(
-          id,
-          -32602,
-          'Invalid params: expected { name: string, arguments?: object }.',
-          200,
+        return respond(
+          jsonRpcError(
+            id,
+            -32602,
+            'Invalid params: expected { name: string, arguments?: object }.',
+            200,
+          ),
         );
       }
 
@@ -1581,85 +1719,97 @@ function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, { id, method, params }: M
         case 'search_docs': {
           const args = SearchDocsArgsSchema.safeParse(toolArgs);
           if (!args.success) {
-            return jsonRpcError(
-              id,
-              -32602,
-              `Invalid arguments: ${args.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
-              200,
+            return respond(
+              jsonRpcError(
+                id,
+                -32602,
+                `Invalid arguments: ${args.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
+                200,
+              ),
             );
           }
-          return jsonRpcResult(
-            id,
-            docsToolPayload(runDocsSearch(args.data.query, args.data.limit)),
+          return respond(
+            jsonRpcResult(
+              id,
+              docsToolPayload(runDocsSearch(args.data.query, args.data.limit)),
+            ),
           );
         }
 
         case 'get_docs_page': {
           const args = GetDocsPageArgsSchema.safeParse(toolArgs);
           if (!args.success) {
-            return jsonRpcError(
-              id,
-              -32602,
-              `Invalid topic. Expected one of: ${DOCS_TOPICS.join(', ')}.`,
-              200,
+            return respond(
+              jsonRpcError(
+                id,
+                -32602,
+                `Invalid topic. Expected one of: ${DOCS_TOPICS.join(', ')}.`,
+                200,
+              ),
             );
           }
           const page = DOCS_PAGES[args.data.topic];
-          return jsonRpcResult(
-            id,
-            docsToolPayload({
-              slug: page.slug,
-              title: page.title,
-              category: page.category,
-              url: page.url,
-              summary: page.summary,
-              markdown: page.markdown,
-              related_endpoints: [...page.related_endpoints],
-              available_topics: [...DOCS_TOPICS],
-            }),
+          return respond(
+            jsonRpcResult(
+              id,
+              docsToolPayload({
+                slug: page.slug,
+                title: page.title,
+                category: page.category,
+                url: page.url,
+                summary: page.summary,
+                markdown: page.markdown,
+                related_endpoints: [...page.related_endpoints],
+                available_topics: [...DOCS_TOPICS],
+              }),
+            ),
           );
         }
 
         case 'get_endpoint': {
           const args = GetEndpointArgsSchema.safeParse(toolArgs);
           if (!args.success) {
-            return jsonRpcError(
-              id,
-              -32602,
-              `Invalid endpoint. Expected one of: ${DOCUMENTED_ENDPOINTS.join(', ')}.`,
-              200,
+            return respond(
+              jsonRpcError(
+                id,
+                -32602,
+                `Invalid endpoint. Expected one of: ${DOCUMENTED_ENDPOINTS.join(', ')}.`,
+                200,
+              ),
             );
           }
           const ep = ENDPOINT_DOCS[args.data.endpoint];
-          return jsonRpcResult(
-            id,
-            docsToolPayload({
-              endpoint: ep.endpoint,
-              method: ep.method,
-              url: ep.url,
-              summary: ep.summary,
-              auth: {
-                required: ep.auth.required,
-                schemes: [...ep.auth.schemes],
-                notes: ep.auth.notes,
-              },
-              request_headers: ep.request_headers.map((h) => ({ ...h })),
-              response_headers: ep.response_headers.map((h) => ({ ...h })),
-              request_schema: ep.request_schema,
-              response_schema: ep.response_schema,
-              curl_example: ep.curl_example,
-              supported_endpoints: [...DOCUMENTED_ENDPOINTS],
-            }),
+          return respond(
+            jsonRpcResult(
+              id,
+              docsToolPayload({
+                endpoint: ep.endpoint,
+                method: ep.method,
+                url: ep.url,
+                summary: ep.summary,
+                auth: {
+                  required: ep.auth.required,
+                  schemes: [...ep.auth.schemes],
+                  notes: ep.auth.notes,
+                },
+                request_headers: ep.request_headers.map((h) => ({ ...h })),
+                response_headers: ep.response_headers.map((h) => ({ ...h })),
+                request_schema: ep.request_schema,
+                response_schema: ep.response_schema,
+                curl_example: ep.curl_example,
+                supported_endpoints: [...DOCUMENTED_ENDPOINTS],
+              }),
+            ),
           );
         }
 
         default:
-          return jsonRpcError(id, -32602, `Unknown Docs MCP tool "${name}".`, 200);
+          return respond(jsonRpcError(id, -32602, `Unknown Docs MCP tool "${name}".`, 200));
       }
     }
 
     default:
-      return jsonRpcError(id, -32601, `Method "${method}" not found.`, 200);
+      return respond(jsonRpcError(id, -32601, `Method "${method}" not found.`, 200));
   }
 }
 

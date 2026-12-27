@@ -68,6 +68,9 @@ type ConnectTarget =
   | 'zed'
   | 'continue'
   | 'aider'
+  | 'goose'
+  | 'crush'
+  | 'cherrystudio'
   | 'cline'
   | 'roocode'
   | 'kilo'
@@ -141,6 +144,9 @@ const IDE_APP_TARGETS: readonly TargetDef[] = [
   { id: 'zed', label: 'Zed', icon: 'cli', hint: '~/.config/zed/settings.json' },
   { id: 'continue', label: 'Continue', icon: 'vscode', hint: '~/.continue/config.yaml' },
   { id: 'aider', label: 'Aider', icon: 'cli', hint: 'OPENAI_API_BASE · terminal' },
+  { id: 'goose', label: 'Goose', icon: 'cli', hint: '~/.config/goose/custom_providers' },
+  { id: 'crush', label: 'Crush', icon: 'cli', hint: 'crush.json · Charmbracelet' },
+  { id: 'cherrystudio', label: 'Cherry Studio', icon: 'openwebui', hint: 'Desktop + MCP' },
   { id: 'cline', label: 'Cline', icon: 'cline', hint: 'OpenAI Compatible' },
   { id: 'roocode', label: 'Roo Code', icon: 'cline', hint: 'OpenAI Compatible' },
   { id: 'kilo', label: 'Kilo Code', icon: 'kilo', hint: 'OpenAI Compatible' },
@@ -1335,6 +1341,52 @@ models:
 export OPENAI_API_BASE="${apiBase}/v1"
 export OPENAI_API_KEY="${apiKey}"
 aider --model "openai/${modelId}"`;
+
+    case 'goose':
+      return `# Block Goose (~/.config/goose/custom_providers/wireseal.json)
+# Or run: npx @wireseal/cli init --client goose
+{
+  "name": "wireseal",
+  "engine": "openai",
+  "display_name": "Wireseal",
+  "base_url": "${apiBase}/v1/chat/completions",
+  "api_key_env": "WIRESEAL_API_KEY",
+  "models": [{ "name": "${modelId}", "context_limit": 128000 }],
+  "supports_streaming": true
+}
+
+# Terminal:
+export WIRESEAL_API_KEY="${apiKey}"
+goose session --provider wireseal --model "${modelId}"`;
+
+    case 'crush':
+      return `// crush.json (Charmbracelet Crush — project root or ~/.config/crush/crush.json)
+// Or run: npx @wireseal/cli init --client crush
+{
+  "$schema": "https://charm.land/crush.json",
+  "providers": {
+    "wireseal": {
+      "name": "Wireseal",
+      "type": "openai-compat",
+      "base_url": "${apiBase}/v1",
+      "api_key": "$WIRESEAL_API_KEY",
+      "models": [
+        { "id": "${modelId}", "name": "Wireseal", "context_window": 128000, "default_max_tokens": 8192, "can_reason": true }
+      ]
+    }
+  }
+}
+// Export in shell: export WIRESEAL_API_KEY="${apiKey}"`;
+
+    case 'cherrystudio':
+      return `# Cherry Studio → Settings → Model Provider → Add (OpenAI)
+API Host:        ${apiBase}/v1
+API Key:         ${apiKey}
+Model ID:        ${modelId}
+
+# Optional Streamable HTTP MCP (Settings → MCP Servers):
+# Type: Streamable HTTP · URL: ${apiBase}/mcp
+# Header: Authorization: Bearer ${apiKey}`;
 
     case 'cline': {
       const clineHeaders =

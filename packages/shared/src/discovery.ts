@@ -5,6 +5,13 @@ import { ALL_MODELS, MAX_ACTIVE_KEYS_PER_USER, MAX_KEYS_MINTED_PER_HOUR, PROVIDE
 
 export const GATEWAY_VERSION = '5.1.0';
 export const MCP_PROTOCOL = '2025-03-26';
+export const MCP_STATELESS_PROTOCOL = '2026-07-28';
+export const MCP_SUPPORTED_PROTOCOLS = [
+  '2026-07-28',
+  '2025-11-25',
+  '2025-06-18',
+  '2025-03-26',
+] as const;
 export const PORTAL_SIGN_IN = 'Sign in with GitHub, Google, or X OAuth. Email magic links are also available.';
 
 // The docs MCP server can link to web guides without importing the portal.
@@ -29,6 +36,9 @@ export const GUIDE_SLUGS = [
   'openrouter-50-requests-per-day-limit',
   'openrouter-alternatives-free',
   'cloudflare-workers-ai-gateway-9-bugs-postmortem',
+  'free-goose-api',
+  'free-crush-api',
+  'free-cherry-studio-api',
 ] as const;
 
 export const CATALOG = {

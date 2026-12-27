@@ -99,7 +99,9 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
   // Provider & platform API keys
   { regex: /(?<![A-Za-z0-9_-])wsl_live_[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])github_pat_[A-Za-z0-9_]{20,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
-  { regex: /(?<![A-Za-z0-9_-])ghp_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])gh[pousr]_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])whsec_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{30,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])nvapi-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])gsk_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])/g, mode: 'whole' },

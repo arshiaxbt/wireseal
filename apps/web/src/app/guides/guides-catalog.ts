@@ -57,6 +57,18 @@ export const GUIDE_CLI_QUICKSTARTS: Readonly<Record<string, GuideCliQuickstart>>
     command: 'npx @wireseal/cli init --client openwebui',
     note: 'Outputs ready-to-paste Open WebUI environment variables — or follow the Docker setup below.',
   },
+  'free-goose-api': {
+    command: 'npx @wireseal/cli init --client goose',
+    note: 'Writes ~/.config/goose/custom_providers/wireseal.json referencing WIRESEAL_API_KEY without overwriting your default OpenAI settings.',
+  },
+  'free-crush-api': {
+    command: 'npx @wireseal/cli init --client crush',
+    note: 'Creates or merges crush.json with Wireseal openai-compat routing, :zdr, and Never-Stop headers.',
+  },
+  'free-cherry-studio-api': {
+    command: 'npx @wireseal/cli init --client cherry-studio',
+    note: 'Prints ready-to-paste Cherry Studio OpenAI host, model ID, and Streamable HTTP MCP settings.',
+  },
   'verify-ai-model-authenticity-ed25519': {
     command: 'npx wireseal-verify receipt <RECEIPT_ID>',
     note: 'Verifies Ed25519 signatures and RFC 6962 C2SP Merkle inclusion proofs offline.',
@@ -2329,6 +2341,388 @@ npx wireseal-verify log-verify --checkpoint checkpoint.txt`,
         question: 'How do I verify that a response was not silently swapped during failover?',
         answer:
           'Check the response receipt with npx wireseal-verify receipt and verify inclusion against the C2SP Merkle log checkpoint with npx wireseal-verify log-verify. Full protocol documentation is at https://wireseal.dev/developers.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-goose-api',
+    group: 'setup',
+    shortTitle: 'Goose CLI & Desktop',
+    categoryBadge: 'Terminal Agent',
+    title: 'Use Block Goose with Free AI Models via Wireseal',
+    metaDescription:
+      'Connect Block Goose CLI and Desktop to $0.00 zero-card models with custom_providers/wireseal.json, fail-closed :zdr, and Ed25519 receipts.',
+    headline: 'Run Block Goose on zero-card free models without overwriting your OpenAI config',
+    targetKeywords: [
+      'Block Goose free API',
+      'Goose custom_providers openai compatible',
+      'Goose CLI free LLM',
+      'wireseal goose setup',
+    ],
+    tldr:
+      'Add a standalone Wireseal provider file under ~/.config/goose/custom_providers/wireseal.json (or run npx @wireseal/cli init --client goose), export WIRESEAL_API_KEY, and start goose session --provider wireseal. Goose keeps your standard OpenAI key untouched while routing through your connected free pools with Never-Stop failover.',
+    matrixEndpoint: `${SEO_API_URL}/v1/chat/completions`,
+    matrixSlug: 'wireseal/never-stop:zdr',
+    matrixAdvantage: 'Custom provider JSON keeps raw keys out of config files',
+    quickSpecs: [
+      {
+        label: 'Config path',
+        value: '~/.config/goose/custom_providers/wireseal.json',
+        detail: 'Standalone OpenAI-engine custom provider',
+        mono: true,
+      },
+      {
+        label: 'Endpoint URL',
+        value: `${SEO_API_URL}/v1/chat/completions`,
+        detail: 'Goose custom providers expect the full chat path',
+        mono: true,
+      },
+      {
+        label: 'Key env var',
+        value: 'WIRESEAL_API_KEY',
+        detail: 'Referenced via api_key_env — never hardcoded',
+        mono: true,
+      },
+      {
+        label: 'Recommended model',
+        value: 'wireseal/never-stop:zdr',
+        detail: 'Automatic 429 failover across ZDR pools',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Generate the Goose custom provider file automatically',
+        description:
+          'Mint a scoped Wireseal key in /keys and run the CLI initializer. Inside a git repository, Wireseal turns on :zdr automatically so source code stays on Zero Data Retention providers.',
+        codeTitle: 'One-command setup',
+        code: `export WIRESEAL_API_KEY="wsl_live_YOUR_API_KEY"
+npx @wireseal/cli init --client goose`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Or write ~/.config/goose/custom_providers/wireseal.json manually',
+        description:
+          'Goose loads every JSON definition inside custom_providers automatically. Setting api_key_env avoids writing plaintext tokens into dotfiles.',
+        codeTitle: '~/.config/goose/custom_providers/wireseal.json',
+        code: `{
+  "name": "wireseal",
+  "engine": "openai",
+  "display_name": "Wireseal Verified Free AI Gateway",
+  "base_url": "${SEO_API_URL}/v1/chat/completions",
+  "api_key_env": "WIRESEAL_API_KEY",
+  "models": [
+    { "name": "wireseal/never-stop:zdr", "context_limit": 128000 },
+    { "name": "wireseal/auto-code:zdr", "context_limit": 128000 },
+    { "name": "wireseal/fast:zdr", "context_limit": 128000 }
+  ],
+  "supports_streaming": true
+}`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Launch a Goose session and optionally attach Wireseal MCP',
+        description:
+          'Start Goose against the wireseal custom provider. You can also register https://api.wireseal.dev/mcp as a Streamable HTTP extension to inspect pool health and verify receipts mid-session.',
+        codeTitle: 'Start Goose',
+        code: `export WIRESEAL_API_KEY="wsl_live_YOUR_API_KEY"
+goose session --provider wireseal --model "wireseal/never-stop:zdr"`,
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+      'google/gemma-4-31b-it:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Fail-closed repository privacy',
+        detail:
+          'Appending :zdr guarantees Goose tool runs never fall back to upstream providers that train on prompt payloads.',
+      },
+      {
+        modifier: ':redact',
+        title: 'In-RAM secret scrubbing',
+        detail:
+          'Use wireseal/never-stop:zdr:redact so shell logs or .env snippets read by Goose are redacted before upstream egress.',
+      },
+      {
+        modifier: ':compact',
+        title: 'Long-session token budgeting',
+        detail:
+          'Add :compact during large refactoring runs to trim redundant whitespace and keep requests inside free TPM limits.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Why does Goose custom_providers use /v1/chat/completions instead of /v1?',
+        answer:
+          'Block Goose’s standalone custom_providers JSON expects the full completions endpoint path in base_url when engine is set to openai. If you instead use environment variables (OPENAI_HOST + OPENAI_BASE_PATH), set OPENAI_HOST to https://api.wireseal.dev and OPENAI_BASE_PATH to v1/chat/completions.',
+      },
+      {
+        question: 'Does Goose work with Wireseal’s Anti-StealC tool firewall?',
+        answer:
+          'Yes. Every tool call returned to Goose passes through Wireseal’s egress scanner before reaching your local machine, blocking known credential-exfiltration payloads.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-crush-api',
+    group: 'setup',
+    shortTitle: 'Crush (Charmbracelet)',
+    categoryBadge: 'Terminal Agent',
+    title: 'Connect Charmbracelet Crush to Free AI Models via Wireseal',
+    metaDescription:
+      'Configure Charmbracelet Crush (crush.json) with Wireseal openai-compat routing, recurring $0.00 BYOK pools, Never-Stop failover, and :zdr.',
+    headline: 'Run Charmbracelet Crush with recurring $0.00 models via crush.json',
+    targetKeywords: [
+      'Charmbracelet Crush free API',
+      'crush.json openai-compat',
+      'Crush CLI custom provider',
+      'wireseal crush setup',
+    ],
+    tldr:
+      'Add a wireseal provider block with "type": "openai-compat" to crush.json (or run npx @wireseal/cli init --client crush), export WIRESEAL_API_KEY, and pick wireseal/never-stop:zdr inside Crush with Ctrl+L.',
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'wireseal/never-stop:zdr',
+    matrixAdvantage: 'Native crush.json $WIRESEAL_API_KEY interpolation + failover headers',
+    quickSpecs: [
+      {
+        label: 'Config file',
+        value: 'crush.json (or ~/.config/crush/crush.json)',
+        detail: 'Project-level file overrides global config',
+        mono: true,
+      },
+      {
+        label: 'Provider type',
+        value: 'openai-compat',
+        detail: 'Required for custom OpenAI-compatible gateways',
+        mono: true,
+      },
+      {
+        label: 'Base URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Include /v1 suffix',
+        mono: true,
+      },
+      {
+        label: 'API key reference',
+        value: '$WIRESEAL_API_KEY',
+        detail: 'Resolved from your shell environment',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Generate crush.json with one command',
+        description:
+          'Run the Wireseal initializer inside your project root to write or merge crush.json without clobbering existing providers.',
+        codeTitle: 'One-command setup',
+        code: `export WIRESEAL_API_KEY="wsl_live_YOUR_API_KEY"
+npx @wireseal/cli init --client crush`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Or add Wireseal to crush.json manually',
+        description:
+          'Crush requires "type": "openai-compat" (not "openai") and an explicit models array for custom gateways.',
+        codeTitle: 'crush.json',
+        code: `{
+  "$schema": "https://charm.land/crush.json",
+  "providers": {
+    "wireseal": {
+      "name": "Wireseal",
+      "type": "openai-compat",
+      "base_url": "${SEO_API_URL}/v1",
+      "api_key": "$WIRESEAL_API_KEY",
+      "extra_headers": {
+        "X-Wireseal-Zdr-Only": "true",
+        "X-Wireseal-Never-Stop": "true"
+      },
+      "models": [
+        {
+          "id": "wireseal/never-stop:zdr",
+          "name": "Wireseal Never-Stop (ZDR)",
+          "context_window": 128000,
+          "default_max_tokens": 8192,
+          "can_reason": true
+        },
+        {
+          "id": "wireseal/auto-code:zdr",
+          "name": "Wireseal Auto-Code (ZDR)",
+          "context_window": 128000,
+          "default_max_tokens": 8192,
+          "can_reason": true
+        }
+      ]
+    }
+  }
+}`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Start Crush and select Wireseal',
+        description:
+          'Export WIRESEAL_API_KEY in your shell, run crush, and press Ctrl+L (or type /model) to switch to wireseal/never-stop:zdr.',
+        codeTitle: 'Launch Crush',
+        code: `export WIRESEAL_API_KEY="wsl_live_YOUR_API_KEY"
+crush`,
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+      'google/gemma-4-31b-it:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Zero Data Retention enforcement',
+        detail:
+          'Fail-closed HTTP 422 protects private repositories when all connected ZDR routes are cooling down.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Automatic secret scrubbing',
+        detail:
+          'Append :redact to any model ID in crush.json to strip API keys and bearer tokens before upstream delivery.',
+      },
+      {
+        modifier: ':never-stop',
+        title: 'Cross-provider 429 recovery',
+        detail:
+          'Automatically rotates across your connected free BYOK and OAuth pools before failing an agent turn.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Why must type be set to openai-compat instead of openai in crush.json?',
+        answer:
+          'Charmbracelet Crush reserves "type": "openai" for first-party OpenAI endpoints and metadata. Setting "type": "openai-compat" tells Crush to honor your custom base_url (https://api.wireseal.dev/v1) and custom model IDs.',
+      },
+      {
+        question: 'Can I commit crush.json to git safely?',
+        answer:
+          'Yes, as long as api_key uses "$WIRESEAL_API_KEY" environment variable interpolation rather than a literal token. Wireseal’s CLI always writes "$WIRESEAL_API_KEY".',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'free-cherry-studio-api',
+    group: 'setup',
+    shortTitle: 'Cherry Studio',
+    categoryBadge: 'Desktop App',
+    title: 'Connect Cherry Studio to Free AI Models & MCP via Wireseal',
+    metaDescription:
+      'Connect Cherry Studio to Wireseal OpenAI API and Streamable HTTP MCP for recurring $0.00 zero-card models with Ed25519 receipts.',
+    headline: 'Use Cherry Studio Desktop with recurring $0.00 models and Wireseal MCP',
+    targetKeywords: [
+      'Cherry Studio free API',
+      'Cherry Studio custom OpenAI provider',
+      'Cherry Studio MCP server',
+      'wireseal cherry studio',
+    ],
+    tldr:
+      'Add a custom OpenAI provider in Cherry Studio with API Host https://api.wireseal.dev/v1 and your Wireseal key, then optionally attach https://api.wireseal.dev/mcp under MCP Servers (Streamable HTTP) for live model health and receipt verification.',
+    matrixEndpoint: `${SEO_API_URL}/v1 + /mcp`,
+    matrixSlug: 'wireseal/never-stop',
+    matrixAdvantage: 'One desktop provider unlocks all connected free pools + native MCP',
+    quickSpecs: [
+      {
+        label: 'Provider type',
+        value: 'OpenAI (Custom)',
+        detail: 'Settings → Model Provider → Add',
+      },
+      {
+        label: 'API Host',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Cherry Studio appends /chat/completions',
+        mono: true,
+      },
+      {
+        label: 'Starter model',
+        value: 'wireseal/never-stop',
+        detail: 'Auto-rotates across healthy connected pools',
+        mono: true,
+      },
+      {
+        label: 'MCP endpoint',
+        value: `${SEO_API_URL}/mcp`,
+        detail: 'Streamable HTTP (stateless MCP 2026-07-28)',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Create a Wireseal key and connect at least one free pool',
+        description:
+          'Sign in at /keys, connect one or more free OAuth or recurring zero-card BYOK providers, and mint a scoped Wireseal API key (wsl_live_...).',
+      },
+      {
+        stepNumber: 2,
+        title: 'Add Wireseal as a custom OpenAI provider in Cherry Studio',
+        description:
+          'Open Settings → Model Provider → Add, choose OpenAI, enter the host and key below, and click Check or Manage to load your ready models.',
+        codeTitle: 'Cherry Studio Provider Settings',
+        code: `Provider Type: OpenAI
+API Host:      ${SEO_API_URL}/v1
+API Key:       wsl_live_YOUR_API_KEY
+Model IDs:     wireseal/never-stop, wireseal/auto-code, wireseal/fast`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Attach Wireseal Streamable HTTP MCP (optional)',
+        description:
+          'In Settings → MCP Servers → Add Server, choose Streamable HTTP and point it at https://api.wireseal.dev/mcp with your Bearer token to query live models, run OCR/embeddings, and verify Ed25519 receipts inside Cherry Studio chats.',
+        codeTitle: 'Cherry Studio MCP Server',
+        code: `Name:      Wireseal
+Type:      Streamable HTTP
+URL:       ${SEO_API_URL}/mcp
+Headers:   Authorization: Bearer wsl_live_YOUR_API_KEY`,
+      },
+    ] satisfies readonly GuideStep[],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+      'google/gemma-4-31b-it:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Privacy toggle per model',
+        detail:
+          'Add wireseal/never-stop:zdr as a dedicated model entry in Cherry Studio for work chats that require Zero Data Retention.',
+      },
+      {
+        modifier: ':online',
+        title: 'Live web grounding',
+        detail:
+          'Add wireseal/never-stop:online when you want fresh web citations without switching desktop tools.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Automatic PII & token masking',
+        detail:
+          'Append :redact to mask keys, emails, and secrets in RAM before sending prompts upstream.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Does Cherry Studio automatically discover my connected Wireseal models?',
+        answer:
+          'Yes. Clicking Manage / Fetch Models in Cherry Studio calls GET /v1/models with your Wireseal key and lists the models currently backed by your connected pools.',
+      },
+      {
+        question: 'Can I use Cherry Studio’s Knowledge Base embeddings through Wireseal too?',
+        answer:
+          'Yes. Add wireseal/embed as an embedding model under the same Wireseal provider to route POST /v1/embeddings through your connected free embedding pools.',
       },
     ] satisfies readonly SeoFaqItem[],
   },

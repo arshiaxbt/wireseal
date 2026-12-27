@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ALL_MODELS, DECISION_MODELS, EXHAUSTED_PROVIDER_KINDS, GUIDE_SLUGS,
   MAX_ACTIVE_KEYS_PER_USER, MAX_KEYS_MINTED_PER_HOUR, MEDIA_MODELS,
-  MEDIA_SEMANTIC_ALIASES, MCP_PROTOCOL, PROVIDER_LIST, SEMANTIC_ALIASES,
+  MEDIA_SEMANTIC_ALIASES, MCP_PROTOCOL, MCP_SUPPORTED_PROTOCOLS, PROVIDER_LIST, SEMANTIC_ALIASES,
   type WiresealExhaustedProviderInfo,
 } from '@wireseal/shared';
 import { ALL_GUIDE_PAGES } from '@/app/guides/guides-catalog';
@@ -74,7 +74,7 @@ describe('Public discovery contracts', () => {
     expect(card._meta['dev.wireseal/discovery'].catalog.providerIds).toEqual(providerIds);
     expect(card.protocolVersion).toBe(MCP_PROTOCOL);
     expect(card.remotes).toEqual(card.servers.map(({ url }: { url: string }) => ({
-      type: 'streamable-http', url, supportedProtocolVersions: [MCP_PROTOCOL],
+      type: 'streamable-http', url, supportedProtocolVersions: [...MCP_SUPPORTED_PROTOCOLS],
     })));
     const [catalog, ...services] = links.linkset;
     expect(catalog.item.map((item: { href: string }) => item.href))

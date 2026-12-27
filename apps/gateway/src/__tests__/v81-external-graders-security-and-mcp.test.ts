@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createGatewayApp } from '../index.js';
 import { resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
 import {
-  AUTHENTICATED_MCP_TOOLS, GATEWAY_MCP_DESCRIPTION, MCP_DISCOVERY_META, MCP_PROTOCOL, PUBLIC_MCP_TOOLS,
+  AUTHENTICATED_MCP_TOOLS, GATEWAY_MCP_DESCRIPTION, MCP_DISCOVERY_META, MCP_PROTOCOL, MCP_SUPPORTED_PROTOCOLS, PUBLIC_MCP_TOOLS,
 } from '@wireseal/shared/discovery';
 import { MCP_SERVER_CARD_SCHEMA_URL } from '../lib/origin.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
@@ -655,7 +655,7 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
       endpoint: 'https://api.wireseal.dev/mcp',
     });
     expect(card.remotes).toEqual([
-      { type: 'streamable-http', url: 'https://api.wireseal.dev/mcp', supportedProtocolVersions: [MCP_PROTOCOL] },
+      { type: 'streamable-http', url: 'https://api.wireseal.dev/mcp', supportedProtocolVersions: [...MCP_SUPPORTED_PROTOCOLS] },
     ]);
     expect(card.authentication).toEqual({
       schemes: ['bearer', 'oauth2'],
@@ -1020,7 +1020,7 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
       endpoint: 'https://api-staging.wireseal.dev/mcp',
     });
     expect(stagingCard.remotes).toEqual([
-      { type: 'streamable-http', url: 'https://api-staging.wireseal.dev/mcp', supportedProtocolVersions: [MCP_PROTOCOL] },
+      { type: 'streamable-http', url: 'https://api-staging.wireseal.dev/mcp', supportedProtocolVersions: [...MCP_SUPPORTED_PROTOCOLS] },
     ]);
     expect(stagingCard.authentication).toEqual({
       schemes: ['bearer', 'oauth2'],
@@ -1057,7 +1057,7 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
       endpoint: 'https://api-staging.wireseal.dev/docs/mcp',
     });
     expect(stagingDocsCard.remotes).toEqual([
-      { type: 'streamable-http', url: 'https://api-staging.wireseal.dev/docs/mcp', supportedProtocolVersions: [MCP_PROTOCOL] },
+      { type: 'streamable-http', url: 'https://api-staging.wireseal.dev/docs/mcp', supportedProtocolVersions: [...MCP_SUPPORTED_PROTOCOLS] },
     ]);
     expect(JSON.stringify(stagingDocsCard)).not.toContain('evil.attacker.test');
 

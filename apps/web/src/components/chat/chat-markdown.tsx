@@ -171,7 +171,7 @@ export function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
         !nextTrim ||
         OPENING_FENCE_RE.test(nextTrim) ||
         /^#{1,4}\s+/.test(nextTrim) ||
-        /^>/.test(nextTrim) ||
+        nextTrim.startsWith('>') ||
         UNORDERED_LIST_ITEM_RE.test(nextTrim) ||
         ORDERED_LIST_ITEM_RE.test(nextTrim) ||
         /^(?:-{3,}|\*{3,}|_{3,})$/.test(nextTrim)

@@ -1,0 +1,54 @@
+name: Promptfoo Gateway Safety Evals
+
+on:
+  schedule:
+    - cron: '15 4 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'apps/gateway/**'
+      - 'evals/**'
+
+concurrency:
+  group: promptfoo-evals-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    name: Gateway Safety, Redaction & Protocol Evals ($0 Sandbox)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+
+      - name: Validate Promptfoo configuration
+        run: npx --yes promptfoo@latest validate config -c evals/gateway-safety/promptfooconfig.yaml
+
+      - name: Run deterministic gateway safety eval suite
+        env:
+          PROMPTFOO_DISABLE_TELEMETRY: '1'
+        run: |
+          npx --yes promptfoo@latest eval \
+            -c evals/gateway-safety/promptfooconfig.yaml \
+            -o eval-output.json \
+            --no-cache \
+            --no-share
+          node -e "
+            const fs = require('node:fs');
+            const out = JSON.parse(fs.readFileSync('eval-output.json', 'utf8'));
+            const stats = out.results?.stats || {};
+            console.log('Promptfoo stats:', JSON.stringify(stats));
+            if (!stats.successes || stats.failures > 0 || stats.errors > 0) {
+              process.exit(1);
+            }
+          "

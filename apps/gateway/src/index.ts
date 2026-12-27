@@ -54,6 +54,9 @@ const EXPOSED_CORS_HEADERS = [
     'RateLimit-Limit',
     'RateLimit-Remaining',
     'RateLimit-Reset',
+    'MCP-Protocol-Version',
+    'Mcp-Method',
+    'Mcp-Name',
   ]),
 ];
 const DEFAULT_ALLOWED_CORS_HEADERS = [
@@ -61,6 +64,9 @@ const DEFAULT_ALLOWED_CORS_HEADERS = [
   'Content-Type',
   'Accept',
   'Idempotency-Key',
+  'MCP-Protocol-Version',
+  'Mcp-Method',
+  'Mcp-Name',
   'x-api-key',
   'anthropic-version',
   'anthropic-beta',
@@ -223,6 +229,11 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         }
         if (!lowerSet.has('idempotency-key')) {
           extraAllowed.push('Idempotency-Key');
+        }
+        for (const mcpHeader of ['MCP-Protocol-Version', 'Mcp-Method', 'Mcp-Name']) {
+          if (!lowerSet.has(mcpHeader.toLowerCase())) {
+            extraAllowed.push(mcpHeader);
+          }
         }
         if (extraAllowed.length > 0) {
           c.res.headers.set(

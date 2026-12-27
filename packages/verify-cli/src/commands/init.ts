@@ -33,6 +33,9 @@ export const SUPPORTED_INIT_CLIENTS = [
   'zed',
   'continue',
   'aider',
+  'goose',
+  'crush',
+  'cherry-studio',
   'roo-code',
   'openwebui',
   'env',
@@ -86,7 +89,7 @@ export interface InitFileAction {
 }
 
 export interface InitInstructionSnippet {
-  readonly client: 'cursor' | 'cline' | 'windsurf' | 'roo-code' | 'openwebui';
+  readonly client: 'cursor' | 'cline' | 'windsurf' | 'roo-code' | 'openwebui' | 'cherry-studio';
   readonly title: string;
   readonly steps: readonly string[];
   readonly snippet: string;
@@ -170,6 +173,12 @@ export async function detectInstalledClients(
     hasZed,
     hasContinue,
     hasAider,
+    hasGoose,
+    hasCrushLocal,
+    hasCrushDotLocal,
+    hasCrushGlobal,
+    hasCherryLinux,
+    hasCherryMac,
     hasCursorLocal,
     hasCursorGlobal,
     hasCline,
@@ -183,6 +192,12 @@ export async function detectInstalledClients(
     pathExists(path.join(homeDir, '.config', 'zed')),
     pathExists(path.join(homeDir, '.continue')),
     pathExists(path.join(cwd, '.aider.conf.yml')),
+    pathExists(path.join(homeDir, '.config', 'goose')),
+    pathExists(path.join(cwd, 'crush.json')),
+    pathExists(path.join(cwd, '.crush.json')),
+    pathExists(path.join(homeDir, '.config', 'crush')),
+    pathExists(path.join(homeDir, '.config', 'CherryStudio')),
+    pathExists(path.join(homeDir, 'Library', 'Application Support', 'CherryStudio')),
     pathExists(path.join(cwd, '.cursor')),
     pathExists(path.join(homeDir, '.cursor')),
     pathExists(path.join(cwd, '.clinerules')),
@@ -196,6 +211,9 @@ export async function detectInstalledClients(
   if (hasZed) detected.push('zed');
   if (hasContinue) detected.push('continue');
   if (hasAider) detected.push('aider');
+  if (hasGoose) detected.push('goose');
+  if (hasCrushLocal || hasCrushDotLocal || hasCrushGlobal) detected.push('crush');
+  if (hasCherryLinux || hasCherryMac) detected.push('cherry-studio');
   if (hasCursorLocal || hasCursorGlobal) detected.push('cursor');
   if (hasCline) detected.push('cline');
   if (hasWindsurf) detected.push('windsurf');
@@ -701,6 +719,107 @@ function buildRooCodeInstruction(
   };
 }
 
+function buildGooseCustomProviderConfig(
+  apiBase: string,
+  model: string,
+  zdrOnly: boolean,
+): Record<string, unknown> {
+  const modelIds = Array.from(
+    new Set(
+      [model, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/fast'].map((id) =>
+        applyZdrSuffix(id, zdrOnly),
+      ),
+    ),
+  );
+  return {
+    name: 'wireseal',
+    engine: 'openai',
+    display_name: 'Wireseal Verified Free AI Gateway',
+    base_url: `${apiBase}/v1/chat/completions`,
+    api_key_env: 'WIRESEAL_API_KEY',
+    models: modelIds.map((id) => ({
+      name: id,
+      context_limit: 128000,
+    })),
+    supports_streaming: true,
+  };
+}
+
+function buildCrushConfig(
+  existing: Record<string, unknown>,
+  apiBase: string,
+  model: string,
+  zdrOnly: boolean,
+  neverStop: boolean,
+): Record<string, unknown> {
+  const existingProviders =
+    existing['providers'] &&
+    typeof existing['providers'] === 'object' &&
+    !Array.isArray(existing['providers'])
+      ? (existing['providers'] as Record<string, unknown>)
+      : {};
+  const modelIds = Array.from(
+    new Set(
+      [model, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/fast'].map((id) =>
+        applyZdrSuffix(id, zdrOnly),
+      ),
+    ),
+  );
+  const extraHeaders: Record<string, string> = {};
+  if (zdrOnly) extraHeaders[HEADER_WIRESEAL_ZDR_ONLY] = 'true';
+  if (neverStop) extraHeaders[HEADER_WIRESEAL_NEVER_STOP] = 'true';
+
+  return {
+    $schema: 'https://charm.land/crush.json',
+    ...existing,
+    providers: {
+      ...existingProviders,
+      wireseal: {
+        name: 'Wireseal',
+        type: 'openai-compat',
+        base_url: `${apiBase}/v1`,
+        api_key: '$WIRESEAL_API_KEY',
+        ...(Object.keys(extraHeaders).length > 0 ? { extra_headers: extraHeaders } : {}),
+        models: modelIds.map((id) => ({
+          id,
+          name: id,
+          context_window: 128000,
+          default_max_tokens: 8192,
+          can_reason: true,
+        })),
+      },
+    },
+  };
+}
+
+function buildCherryStudioInstruction(
+  apiBase: string,
+  apiKey: string,
+  model: string,
+  zdrOnly: boolean,
+): InitInstructionSnippet {
+  const effectiveModel = applyZdrSuffix(model, zdrOnly);
+  const displayKey = apiKey === PLACEHOLDER_API_KEY ? PLACEHOLDER_API_KEY : maskKey(apiKey);
+  const snippet = [
+    `Provider Type:  OpenAI`,
+    `API Host:       ${apiBase}/v1`,
+    `API Key:        ${displayKey}`,
+    `Model ID:       ${effectiveModel}`,
+    `MCP Server URL: ${apiBase}/mcp (Streamable HTTP)`,
+  ].join('\n');
+  return {
+    client: 'cherry-studio',
+    title: 'Cherry Studio Configuration',
+    steps: [
+      'Open Cherry Studio → Settings → Model Provider → Add Custom Provider (OpenAI).',
+      `Set API Host to: ${apiBase}/v1`,
+      `Set API Key to: ${displayKey}`,
+      `Add Model ID: ${effectiveModel} (and optionally connect MCP at ${apiBase}/mcp).`,
+    ],
+    snippet,
+  };
+}
+
 function buildOpenWebUiInstruction(
   apiBase: string,
   apiKey: string,
@@ -901,11 +1020,14 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
       'zed',
       'continue',
       'aider',
+      'goose',
+      'crush',
       'cursor',
       'cline',
       'windsurf',
       'roo-code',
       'openwebui',
+      'cherry-studio',
       'env',
     ];
   } else if (options.client) {
@@ -1026,6 +1148,16 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
     } else if (client === 'aider') {
       await configure(client, path.join(cwd, '.aider.conf.yml'), 0o600, (raw, key) =>
         buildAiderConfYml(raw, apiBaseUrl, key, effectiveModel, zdrOnly));
+    } else if (client === 'goose') {
+      await configure(
+        client,
+        path.join(homeDir, '.config', 'goose', 'custom_providers', 'wireseal.json'),
+        0o644,
+        () => json(buildGooseCustomProviderConfig(apiBaseUrl, effectiveModel, zdrOnly)),
+      );
+    } else if (client === 'crush') {
+      await configure(client, path.join(cwd, 'crush.json'), 0o644, (raw) =>
+        json(buildCrushConfig(jsonObject(raw), apiBaseUrl, effectiveModel, zdrOnly, neverStop)));
     } else if (client === 'cursor') {
       instructions.push(
         buildCursorInstruction(apiBaseUrl, effectiveKey, zdrOnly, neverStop, effectiveModel),
@@ -1045,6 +1177,10 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
     } else if (client === 'openwebui') {
       instructions.push(
         buildOpenWebUiInstruction(apiBaseUrl, effectiveKey, effectiveModel, zdrOnly),
+      );
+    } else if (client === 'cherry-studio') {
+      instructions.push(
+        buildCherryStudioInstruction(apiBaseUrl, effectiveKey, effectiveModel, zdrOnly),
       );
     }
   }

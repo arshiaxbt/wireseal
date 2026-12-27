@@ -138,7 +138,7 @@ function extractForcedChoiceLetter(text: string): 'A' | 'B' | 'C' | 'D' | null {
   const trimmed = text.trim();
   // Match leading letter like "B", "B)", "(B)", "Option B", "Answer: B"
   const explicitMatch =
-    trimmed.match(/^(?:answer|option|choice)?\s*[:(\[]?\s*([ABCD])\b/i) ??
+    trimmed.match(/^(?:answer|option|choice)?\s*[:([]?\s*([ABCD])\b/i) ??
     trimmed.match(/\b([ABCD])\s*[).:]?(?:\s*$)/i);
   if (!explicitMatch?.[1]) {
     return null;

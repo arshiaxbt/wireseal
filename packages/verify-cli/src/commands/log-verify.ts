@@ -141,6 +141,8 @@ async function commitState(
   const temp = await fs.mkdtemp(`${lock}-`);
   const owner = `${process.pid}.${randomUUID()}`;
   let acquired = false;
+  let primaryFailed = false;
+  let cleanupError: unknown = null;
   try {
     await fs.writeFile(path.join(temp, owner), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
     for (let attempt = 0; ; attempt++) {
@@ -160,6 +162,9 @@ async function commitState(
     if (!samePin(previous, latest)) return false;
     await fs.rename(path.join(lock, owner), stateFile);
     return true;
+  } catch (err) {
+    primaryFailed = true;
+    throw err;
   } finally {
     const dir = acquired ? lock : temp;
     await fs.rm(path.join(dir, owner), { force: true });
@@ -168,8 +173,13 @@ async function commitState(
       await fs.rmdir(dir);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
+      if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') {
+        cleanupError = error;
+      }
     }
+  }
+  if (!primaryFailed && cleanupError) {
+    throw cleanupError;
   }
 }
 

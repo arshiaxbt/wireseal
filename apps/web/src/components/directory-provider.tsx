@@ -733,12 +733,12 @@ const NOOP_RETRY = () => {};
 
 export function useDirectory(): DirectoryContextValue {
   const ctx = React.useContext(DirectoryContext);
-  if (ctx) return ctx;
   const fallbackSlice = React.useContext(DirectorySliceContext);
   const directory = React.useMemo(
-    () => fallbackSlice?.directory ?? buildStaticClientDirectory(),
-    [fallbackSlice?.directory],
+    () => (ctx ? ctx.directory : (fallbackSlice?.directory ?? buildStaticClientDirectory())),
+    [ctx, fallbackSlice?.directory],
   );
+  if (ctx) return ctx;
   return {
     directory,
     keyModalModel: fallbackSlice?.keyModalModel ?? null,

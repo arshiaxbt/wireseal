@@ -66,7 +66,7 @@ function matchFormatRejection(message: string): FallbackFormat | null {
     .replace(/\bresponse[ -]format\b/g, 'response_format')
     .replace(/\bresponse_format[ :=]+\{ *type *: *json_schema *\}/g, 'response_format.type=json_schema');
   if (
-    /\binvalid (?:json_)?schema\b|\bjson_schema[.\[]\w/.test(text) ||
+    /\binvalid (?:json_)?schema\b|\bjson_schema[.[]\w/.test(text) ||
     /\b(?:json_schema|unsupported) (?:keyword|property|constraint|feature)\b/.test(text)
   ) {
     return null;

@@ -47,6 +47,7 @@ export async function createTestNeon() {
         connection.query(text, params, { rowMode: options.arrayMode ? 'array' : 'object' });
       return {
         text, run,
+        // oxlint-disable-next-line unicorn/no-thenable -- intentional Drizzle query builder PromiseLike mock
         then(resolve: (result: unknown) => void, reject: (error: unknown) => void) {
           return run(pg).then(resolve, reject);
         },

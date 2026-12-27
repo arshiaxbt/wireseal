@@ -1099,7 +1099,7 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         'malibu',
         'malibu-local-key',
         'https://api.malibu.tech/v1/chat/completions',
-        'glm-5.3-flash',
+        'glm-5.3-flash-free',
       ],
       [
         'qwen/qwen3.8-27b',

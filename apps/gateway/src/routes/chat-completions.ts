@@ -16,6 +16,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
 import { authenticateRequest, hasInferenceScope, incrementApiKeyUsageAsync } from '../lib/auth.js';
+import { invalidateUserCombosIsolateCache, loadUserRoutingPresets } from '../lib/combos.js';
 import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
   compactNormalizedChatRequest,
@@ -396,6 +397,17 @@ function normalizeChatTools(
   return tools.length > 0 ? tools : undefined;
 }
 
+function hasJsonObjectContent(completion: OpenAiChatCompletion): boolean {
+  const text = completion.choices[0]?.message.content;
+  if (typeof text !== 'string') return false;
+  try {
+    const value: unknown = JSON.parse(text);
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function estimateTokens(rawBody: string, maxTokens?: number): number {
   const promptEst = Math.ceil(rawBody.length / 4);
   const completionEst = Math.min(maxTokens ?? 1024, 8192);
@@ -545,7 +557,29 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     online: parsedSlug.modifiers.online || Boolean(parsedInline?.modifiers.online),
     cache: parsedSlug.modifiers.cache || Boolean(parsedInline?.modifiers.cache),
   };
-  const effectiveZdrOnly = auth.principal.zdrOnly || effectiveModifiers.zdr;
+  // Resolve the revision once for both the cache key and the route planner.
+  // A stale isolate entry must not hide a changed or deleted preset in KV.
+  const comboSlug = !parsedInline && !auth.principal.isPlayground ? parsedSlug.comboSlug : null;
+  if (comboSlug && !runtime.resolveUserCombos) invalidateUserCombosIsolateCache(auth.principal.userId);
+  const presets = comboSlug
+    ? await loadUserRoutingPresets({
+        userId: auth.principal.userId,
+        env: c.env,
+        nowMs: runtime.now(),
+        onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+        runtimeResolver: runtime.resolveUserCombos,
+      })
+    : undefined;
+  const combo = presets?.find((preset) => preset.slug === comboSlug);
+  if (comboSlug && !combo) {
+    return openAiErrorResponse(
+      404,
+      'invalid_request_error',
+      'combo_not_found',
+      `Custom routing combo "${parsedSlug.baseModelId}" was not found for this account.`,
+    );
+  }
+  const effectiveZdrOnly = auth.principal.zdrOnly || effectiveModifiers.zdr || Boolean(combo?.zdrOnly);
   const providerPrefs = parseProviderRoutingPreferences(reqData.provider, c.req.raw.headers);
   const preferNativeJsonSchema = extractJsonSchemaSpec(normalizedRequest.response_format) !== null;
 
@@ -608,6 +642,8 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   const requestSha256Promise = sha256Hex(rawBodyText);
 
   // Feature 3: Zero-Cost Edge Exact-Match Response Caching (sync + explicit streaming `:cache`)
+  const format = (normalizedRequest.response_format as { type?: unknown } | undefined)?.type;
+  const structured = format === 'json_schema' || format === 'json_object';
   const cacheDecision = resolveEdgeCacheDecision({
     headers: c.req.raw.headers,
     modifiers: effectiveModifiers,
@@ -615,7 +651,8 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     temperature: normalizedRequest.temperature,
     zdrOnly: effectiveZdrOnly,
     stream: normalizedRequest.stream,
-    allowStreamingCache: true,
+    // Only the synchronous path enforces structured output before admission.
+    allowStreamingCache: !structured,
     redactActive: redactSession?.active === true,
     redactedCount: redactSession?.redactedCount ?? 0,
     onlineActive,
@@ -662,12 +699,22 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         ...normalizedRequest,
         model: parsedSlug.baseModelId,
         stream: false,
+        ...(combo ? { combo: { updatedAt: combo.updatedAt, steps: combo.steps } } : {}),
+        // Separate sync entries from previously cached unvalidated streams.
+        ...(structured ? { structuredSync: true } : {}),
       },
     });
     const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+    const storedStatus = rawCachedHit && 'structuredOutput' in rawCachedHit
+      ? rawCachedHit.structuredOutput
+      : undefined;
+    const cachedStatus = storedStatus === 'validated' || storedStatus === 'native' || storedStatus === 'repaired'
+      ? storedStatus
+      : undefined;
     const cachedHit =
       rawCachedHit &&
       (() => {
+        if (format === 'json_schema' && !cachedStatus) return false;
         if (isPinnedRequest && rawCachedHit.modelServed !== canonicalPinnedModelId) {
           return false;
         }
@@ -837,6 +884,15 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
             c,
             hitTelemetryPromise
               .then(async (telemetry) => {
+                if (telemetry.aborted) {
+                  await releaseQuotaLease(c.env, {
+                    userId: auth.principal.userId,
+                    leaseId: hitQuota.leaseId,
+                    actualTokens: 0,
+                    nowMs: runtime.now(),
+                  }).catch(() => {});
+                  return;
+                }
                 const signedReceipt =
                   telemetry.signedReceipt ??
                   (await createSignedWiresealReceipt({
@@ -971,6 +1027,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
           zdrEnforced: false,
           toolCallSafety: cachedToolSafety,
           cacheStatus: 'HIT',
+          structuredOutput: cachedStatus,
           compatFallbacks: cachedHit.compatFallbacks,
           receiptPersisted: Boolean(hitShouldPersist && hitReceiptStore),
           rateLimit: hitQuota.rateLimit,
@@ -1095,7 +1152,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       },
       resolveProviderCredential: runtime.resolveProviderCredential,
       resolveUserCredentials: runtime.resolveUserCredentials,
-      resolveUserCombos: runtime.resolveUserCombos,
+      resolveUserCombos: presets ? async () => presets : runtime.resolveUserCombos,
     });
   } catch (err) {
     if (err instanceof RouteResolutionError) {
@@ -1392,7 +1449,11 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       signature: signedReceipt.signature,
     });
 
-    if (cacheDecision.active && edgeCacheUrl && !isIncident) {
+    if (
+      cacheDecision.active && edgeCacheUrl && !isIncident &&
+      (format !== 'json_schema' || (structuredOutputStatus && structuredOutputStatus !== 'failed')) &&
+      (format !== 'json_object' || hasJsonObjectContent(processedCompletion))
+    ) {
       safeWaitUntil(
         c,
         writeEdgeResponseCache(
@@ -1405,6 +1466,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
             proofTier: routed.candidate.proofTier,
             quotaSource: routed.candidate.quotaSource,
             toolCallSafety: toolInspection.status,
+            ...(structuredOutputStatus ? { structuredOutput: structuredOutputStatus } : {}),
             compatFallbacks,
             promptTokens,
             completionTokens,

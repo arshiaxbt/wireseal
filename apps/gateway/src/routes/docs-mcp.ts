@@ -853,7 +853,7 @@ const ENDPOINT_DOCS: Readonly<Record<DocumentedEndpointPath, EndpointDocRecord>>
     method: 'GET',
     url: 'https://api.wireseal.dev/v1/account/quotas',
     summary:
-      'Inspect your live authenticated daily request/token usage, connected provider rate-limit snapshots, active 429 cooldown windows, failover counters, and pool preferences.',
+      'Inspect today\'s authenticated provider usage, upstream rate limits, cooldowns, offline providers, and pool preferences.',
     keywords: ['account', 'quotas', 'usage', 'cooldowns', 'rate limits', 'telemetry', 'providers'],
     auth: {
       required: true,
@@ -877,10 +877,14 @@ const ENDPOINT_DOCS: Readonly<Record<DocumentedEndpointPath, EndpointDocRecord>>
       type: 'object',
       properties: {
         day: { type: 'string' },
-        requests_today: { type: 'integer' },
-        total_tokens_today: { type: 'integer' },
-        active_cooldowns: { type: 'array', items: { type: 'object' } },
-        providers: { type: 'array', items: { type: 'object' } },
+        available: { type: 'boolean' },
+        userId: { type: 'string' },
+        activeCooldowns: { type: 'array', items: { type: 'object' } },
+        byProvider: { type: 'object', additionalProperties: { type: 'integer' } },
+        upstreamRateLimits: { type: 'array', items: { type: 'object' } },
+        disabledZeroSignupProviders: { type: 'array', items: { type: 'string' } },
+        offlineProviders: { type: 'array', items: { type: 'string' } },
+        providerDefaults: { type: 'object', additionalProperties: { type: 'object' } },
       },
     },
     curl_example:
@@ -999,6 +1003,7 @@ export const DOCS_MCP_TOOL_DEFINITIONS = [
           type: 'string',
           minLength: 1,
           maxLength: 256,
+          pattern: '\\S',
           description:
             'Keyword or phrase to search across Wireseal guides and endpoints (e.g. ":zdr", "wireseal-verify", "cursor setup", "rate limits").',
         },
@@ -1227,67 +1232,84 @@ export function buildDocsMcpServerCard(options?: McpServerCardOriginOptions) {
   };
 }
 
-const JsonRpcRequestSchema = z.object({
-  jsonrpc: z.literal('2.0'),
-  id: z.union([z.string(), z.number(), z.null()]).optional(),
-  method: z.string().min(1),
-  params: z.unknown().optional(),
-});
+type JsonRpcId = string | number | null | undefined;
+
+const JsonRpcErrorSchema = z.object({ code: z.number().int(), message: z.string() });
+
+export interface McpRequest {
+  readonly id: string | number;
+  readonly method: string;
+  readonly params?: unknown;
+}
+
+// Both stateless servers accept responses and notifications without replying.
+// Keep the dispatch boundary per item so an exception cannot discard a batch.
+export async function dispatchMcpEnvelope(
+  item: unknown,
+  inBatch: boolean,
+  dispatch: (request: McpRequest) => Response | Promise<Response>,
+): Promise<Response> {
+  const invalid = (id: JsonRpcId = null) => jsonRpcError(id, -32600, 'Invalid JSON-RPC request.', 400);
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return invalid();
+  const rpc = item as Record<string, unknown>;
+  if (rpc.jsonrpc !== '2.0') return invalid();
+  const id = typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isFinite(rpc.id))
+    ? rpc.id : null;
+
+  if (!('method' in rpc)) {
+    const hasResponseId = id !== null || rpc.id === null;
+    const hasOneOutcome = ('result' in rpc) !== ('error' in rpc);
+    if (!hasResponseId || 'params' in rpc || !hasOneOutcome) {
+      return invalid(id);
+    }
+    if ('error' in rpc && !JsonRpcErrorSchema.safeParse(rpc.error).success) {
+      return invalid(id);
+    }
+    return new Response(null, { status: 202 });
+  }
+
+  const { method, params } = rpc;
+  if (
+    typeof method !== 'string' || !method || 'result' in rpc || 'error' in rpc ||
+    ('params' in rpc && (params === null || typeof params !== 'object')) ||
+    (inBatch && method === 'initialize')
+  ) {
+    return invalid(id);
+  }
+  if (!('id' in rpc)) return new Response(null, { status: 202 });
+  if (id === null) return invalid();
+  try {
+    return await dispatch({ id, method, params });
+  } catch {
+    return jsonRpcError(id, -32603, 'Internal error.');
+  }
+}
 
 const ToolsCallParamsSchema = z.object({
   name: z.string().min(1),
   arguments: z.record(z.string(), z.unknown()).optional().default({}),
 });
 
-const SearchDocsArgsSchema = z.object({
-  query: z.string().trim().min(1).max(256),
+const SearchDocsArgsSchema = z.strictObject({
+  query: z.string().max(256).trim().min(1),
   limit: z.number().int().min(1).max(10).optional().default(5),
 });
 
-const GetDocsPageArgsSchema = z.object({
+const GetDocsPageArgsSchema = z.strictObject({
   topic: z.enum(DOCS_TOPICS),
 });
 
-const GetEndpointArgsSchema = z.object({
+const GetEndpointArgsSchema = z.strictObject({
   endpoint: z.enum(DOCUMENTED_ENDPOINTS),
 });
 
-type JsonRpcId = string | number | null | undefined;
-
-function prefersEventStream(acceptHeader: string | undefined): boolean {
-  if (!acceptHeader) return false;
-  const lower = acceptHeader.toLowerCase();
-  if (!lower.includes('text/event-stream')) return false;
-  let sseQuality = -1;
-  let sseIndex = -1;
-  let jsonQuality = -1;
-  let jsonIndex = -1;
-  const parts = lower.split(',');
-  for (let i = 0; i < parts.length; i++) {
-    const rawPart = parts[i]!.trim();
-    if (!rawPart) continue;
-    const [mediaTypeRaw, ...params] = rawPart.split(';').map((s) => s.trim());
-    const mediaType = mediaTypeRaw ?? '';
-    let q = 1;
-    for (const p of params) {
-      if (p.startsWith('q=')) {
-        const parsedQ = Number.parseFloat(p.slice(2));
-        if (Number.isFinite(parsedQ)) q = parsedQ;
-      }
-    }
-    if (mediaType === 'text/event-stream' && q > sseQuality) {
-      sseQuality = q;
-      sseIndex = i;
-    } else if (mediaType === 'application/json' && q > jsonQuality) {
-      jsonQuality = q;
-      jsonIndex = i;
-    }
-  }
-  if (sseQuality <= 0) return false;
-  if (jsonQuality < 0) return true;
-  if (jsonQuality > sseQuality) return false;
-  if (jsonQuality === sseQuality && jsonIndex < sseIndex) return false;
-  return true;
+export function acceptsMcpEventStream(accept: string | undefined): boolean {
+  return (accept ?? '').toLowerCase().split(',').some((range) => {
+    const [type, ...params] = range.split(';').map((part) => part.trim());
+    if (type !== 'text/event-stream') return false;
+    const quality = params.find((part) => /^q\s*=/.test(part));
+    return quality === undefined || Number(quality.split('=')[1]) > 0;
+  });
 }
 
 function jsonRpcResult(id: JsonRpcId, result: unknown): Response {
@@ -1481,23 +1503,7 @@ function runDocsSearch(query: string, limit: number) {
   };
 }
 
-function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, rawItem: unknown): Response {
-  const parsed = JsonRpcRequestSchema.safeParse(rawItem);
-  if (!parsed.success) {
-    return jsonRpcError(
-      null,
-      -32600,
-      'Invalid Request: expected JSON-RPC 2.0 object with method.',
-      400,
-    );
-  }
-
-  const { id, method, params } = parsed.data;
-
-  if (id === undefined || method === 'notifications/initialized') {
-    return new Response(null, { status: 202 });
-  }
-
+function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, { id, method, params }: McpRequest): Response {
   switch (method) {
     case 'initialize': {
       const origin = getRequestOrigin(c);
@@ -1672,7 +1678,7 @@ function handleDocsMcpServerCard(c: Context<AppEnv>): Response {
 export const docsMcpRoute = new Hono<AppEnv>()
   .get('/docs/mcp/server-card', handleDocsMcpServerCard)
   .get('/docs/mcp', (c) => {
-    if (prefersEventStream(c.req.header('accept'))) {
+    if (acceptsMcpEventStream(c.req.header('accept'))) {
       return new Response(
         JSON.stringify({
           jsonrpc: '2.0',
@@ -1686,7 +1692,7 @@ export const docsMcpRoute = new Hono<AppEnv>()
         {
           status: 405,
           headers: {
-            Allow: 'POST, DELETE, OPTIONS',
+            Allow: 'POST, OPTIONS',
             'Content-Type': 'application/json; charset=utf-8',
             'Cache-Control': 'no-store',
             Vary: 'Accept',
@@ -1770,7 +1776,7 @@ export const docsMcpRoute = new Hono<AppEnv>()
       }
       const batchResponses: unknown[] = [];
       for (const item of rawJson) {
-        const res = dispatchSingleDocsJsonRpc(c, item);
+        const res = await dispatchMcpEnvelope(item, true, (request) => dispatchSingleDocsJsonRpc(c, request));
         if (res.status === 202) continue;
         batchResponses.push(await res.json());
       }
@@ -1786,5 +1792,5 @@ export const docsMcpRoute = new Hono<AppEnv>()
       });
     }
 
-    return dispatchSingleDocsJsonRpc(c, rawJson);
+    return dispatchMcpEnvelope(rawJson, false, (request) => dispatchSingleDocsJsonRpc(c, request));
   });

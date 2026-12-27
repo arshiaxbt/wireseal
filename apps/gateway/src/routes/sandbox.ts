@@ -263,6 +263,10 @@ function buildSandboxHeaders(options: {
   return headers;
 }
 
+function sandboxEvents(events: Array<{ type: string; [key: string]: unknown }>): string {
+  return events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
+}
+
 export const sandboxRoute = new Hono<AppEnv>()
   .get('/v1/sandbox', (c) => {
     const origin = getRequestOrigin(c);
@@ -614,13 +618,34 @@ export const sandboxRoute = new Hono<AppEnv>()
         output_tokens: outputTokens,
       },
     };
-    const responseText = JSON.stringify(responseObj);
+    const responseText = req.stream
+      ? sandboxEvents([
+          {
+            type: 'message_start',
+            message: {
+              ...responseObj,
+              content: [],
+              stop_reason: null,
+              usage: { input_tokens: inputTokens, output_tokens: 0 },
+            },
+          },
+          { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: replyText } },
+          { type: 'content_block_stop', index: 0 },
+          {
+            type: 'message_delta',
+            delta: { stop_reason: responseObj.stop_reason, stop_sequence: null },
+            usage: { output_tokens: outputTokens },
+          },
+          { type: 'message_stop' },
+        ])
+      : JSON.stringify(responseObj);
     const signed = await signSandboxReceiptBestEffort({
       c,
       receiptId,
       modelRequested: req.model,
       modelServed,
-      stream: false,
+      stream: req.stream,
       requestText: bodyResult.text,
       responseText,
       promptTokens: inputTokens,
@@ -635,14 +660,15 @@ export const sandboxRoute = new Hono<AppEnv>()
       zdrEnforced,
       redactedCount: 0,
       signedReceipt: signed,
-      stream: false,
+      stream: req.stream,
     });
 
     return new Response(responseText, {
       status: 200,
       headers: {
         ...headers,
-        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Type': req.stream ? 'text/event-stream; charset=utf-8' : 'application/json; charset=utf-8',
+        ...(req.stream && signed ? { [WIRESEAL_HEADERS.SIGNATURE]: signed.signature } : {}),
       },
     });
   })
@@ -738,13 +764,33 @@ export const sandboxRoute = new Hono<AppEnv>()
         total_tokens: inputTokens + outputTokens,
       },
     };
-    const responseText = JSON.stringify(responseObj);
+    const item = responseObj.output[0]!;
+    const part = item.content[0]!;
+    const ref = { item_id: item.id, output_index: 0, content_index: 0 };
+    const initial = { ...responseObj, status: 'in_progress', output: [], output_text: '', usage: null };
+    const responseText = req.stream
+      ? sandboxEvents([
+          { type: 'response.created', response: initial },
+          { type: 'response.in_progress', response: initial },
+          {
+            type: 'response.output_item.added',
+            output_index: 0,
+            item: { ...item, status: 'in_progress', content: [] },
+          },
+          { type: 'response.content_part.added', ...ref, part: { ...part, text: '' } },
+          { type: 'response.output_text.delta', ...ref, delta: replyText, logprobs: [] },
+          { type: 'response.output_text.done', ...ref, text: replyText, logprobs: [] },
+          { type: 'response.content_part.done', ...ref, part },
+          { type: 'response.output_item.done', output_index: 0, item },
+          { type: 'response.completed', response: responseObj },
+        ].map((event, sequence_number) => ({ ...event, sequence_number })))
+      : JSON.stringify(responseObj);
     const signed = await signSandboxReceiptBestEffort({
       c,
       receiptId,
       modelRequested: req.model,
       modelServed,
-      stream: false,
+      stream: req.stream,
       requestText: bodyResult.text,
       responseText,
       promptTokens: inputTokens,
@@ -759,14 +805,15 @@ export const sandboxRoute = new Hono<AppEnv>()
       zdrEnforced,
       redactedCount: 0,
       signedReceipt: signed,
-      stream: false,
+      stream: req.stream,
     });
 
     return new Response(responseText, {
       status: 200,
       headers: {
         ...headers,
-        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Type': req.stream ? 'text/event-stream; charset=utf-8' : 'application/json; charset=utf-8',
+        ...(req.stream && signed ? { [WIRESEAL_HEADERS.SIGNATURE]: signed.signature } : {}),
       },
     });
   });

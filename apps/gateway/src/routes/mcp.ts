@@ -119,7 +119,7 @@ import {
 } from '../lib/origin.js';
 import { assertSafeMediaInputUrl } from '../lib/upstreams/google-gemini.js';
 import { mediaRoute } from './media.js';
-import { buildDocsMcpServerCard } from './docs-mcp.js';
+import { acceptsMcpEventStream, buildDocsMcpServerCard, dispatchMcpEnvelope, type McpRequest } from './docs-mcp.js';
 
 export { resolveWebOriginForOAuth };
 
@@ -175,54 +175,6 @@ const MAX_MCP_BATCH_SIZE = 50;
 const RECEIPT_ID_REGEX = /^rcpt_[A-Za-z0-9_-]{16,64}$/;
 const TOKEN_EXPIRY_WARN_MS = 7 * 24 * 60 * 60 * 1000;
 
-function prefersEventStream(acceptHeader: string | undefined): boolean {
-  if (!acceptHeader) return false;
-  const lower = acceptHeader.toLowerCase();
-  if (!lower.includes('text/event-stream')) return false;
-
-  let sseQuality = -1;
-  let sseIndex = -1;
-  let jsonQuality = -1;
-  let jsonIndex = -1;
-
-  const parts = lower.split(',');
-  for (let i = 0; i < parts.length; i++) {
-    const rawPart = parts[i]!.trim();
-    if (!rawPart) continue;
-    const [mediaTypeRaw, ...params] = rawPart.split(';').map((s) => s.trim());
-    const mediaType = mediaTypeRaw ?? '';
-    let q = 1;
-    for (const p of params) {
-      if (p.startsWith('q=')) {
-        const parsedQ = Number.parseFloat(p.slice(2));
-        if (Number.isFinite(parsedQ)) {
-          q = parsedQ;
-        }
-      }
-    }
-    if (mediaType === 'text/event-stream' && q > sseQuality) {
-      sseQuality = q;
-      sseIndex = i;
-    } else if (mediaType === 'application/json' && q > jsonQuality) {
-      jsonQuality = q;
-      jsonIndex = i;
-    }
-  }
-
-  if (sseQuality <= 0) return false;
-  if (jsonQuality < 0) return true;
-  if (jsonQuality > sseQuality) return false;
-  if (jsonQuality === sseQuality && jsonIndex < sseIndex) return false;
-  return true;
-}
-
-const JsonRpcRequestSchema = z.object({
-  jsonrpc: z.literal('2.0'),
-  id: z.union([z.string(), z.number(), z.null()]).optional(),
-  method: z.string().min(1),
-  params: z.unknown().optional(),
-});
-
 const ToolsCallParamsSchema = z.object({
   name: z.string().min(1),
   arguments: z.record(z.string(), z.unknown()).optional().default({}),
@@ -261,9 +213,9 @@ const DelegateSubtaskArgsSchema = z.object({
   max_tokens: z.number().int().positive().max(32_768).optional(),
 });
 
-const DecideArgsSchema = z.object({
-  state: z.unknown(),
-  questions: z.record(z.string(), z.unknown()),
+const DecideArgsSchema = z.strictObject({
+  state: z.union([z.record(z.string(), z.unknown()), z.string()]),
+  questions: z.record(z.string(), z.unknown()).refine((value) => Object.keys(value).length > 0),
   model: z.string().min(1).max(512).optional().default('wireseal/decision'),
   zdr_only: z.boolean().optional().default(false),
   redact: z.boolean().optional().default(false),
@@ -279,7 +231,7 @@ const OcrArgsSchema = z.object({
 });
 
 const EmbedArgsSchema = z
-  .object({
+  .strictObject({
     input: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(128)]).optional(),
     inputs: z.array(z.string().min(1)).min(1).max(128).optional(),
     model: z.string().min(1).max(512).optional().default('wireseal/embed'),
@@ -306,7 +258,7 @@ const ListRecentReceiptsArgsSchema = z.object({
 });
 
 const TranscribeAudioArgsSchema = z
-  .object({
+  .strictObject({
     audio_url: z.string().min(1).max(4096).optional(),
     audio_base64: z.string().min(1).max(20_000_000).optional(),
     mime_type: z.string().min(1).max(128).optional(),
@@ -879,16 +831,17 @@ export const MCP_TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         state: {
-          type: 'object',
-          description: 'Structured JSON context object to evaluate (plain text strings are also accepted at runtime).',
+          type: ['object', 'string'],
+          description: 'Structured JSON context or plain text to evaluate.',
           additionalProperties: true,
         },
         questions: {
           type: 'object',
+          minProperties: 1,
           description: 'Map of question IDs to decision question schemas.',
           additionalProperties: true,
         },
-        model: { type: 'string', description: 'Decision model ID or wireseal/decision.' },
+        model: { type: 'string', minLength: 1, maxLength: 512, description: 'Decision model ID or wireseal/decision.' },
         zdr_only: { type: 'boolean', description: 'Require Zero-Data-Retention providers.' },
         redact: { type: 'boolean', description: 'Scrub secrets/PII in RAM before egress.' },
         cache: { type: 'boolean', description: 'Enable $0 edge cache.' },
@@ -990,15 +943,21 @@ export const MCP_TOOL_DEFINITIONS = [
       type: 'object',
       properties: {
         input: {
-          type: 'string',
-          description: 'Primary text string to embed (arrays of strings are also accepted at runtime, or pass inputs for batches).',
+          type: ['string', 'array'],
+          minLength: 1,
+          minItems: 1,
+          maxItems: 128,
+          items: { type: 'string', minLength: 1 },
+          description: 'Text or a batch of up to 128 strings to embed.',
         },
         inputs: {
           type: 'array',
-          items: { type: 'string', description: 'Single text document to embed.' },
+          minItems: 1,
+          maxItems: 128,
+          items: { type: 'string', minLength: 1, description: 'Single text document to embed.' },
           description: 'Optional batch of 1 to 128 text strings to embed in one call.',
         },
-        model: { type: 'string', description: 'Embedding model ID or wireseal/embed.' },
+        model: { type: 'string', minLength: 1, maxLength: 512, description: 'Embedding model ID or wireseal/embed.' },
         dimensions: {
           type: 'integer',
           minimum: 1,
@@ -1009,7 +968,7 @@ export const MCP_TOOL_DEFINITIONS = [
         redact: { type: 'boolean', description: 'Scrub secrets/PII before embedding.' },
         cache: { type: 'boolean', description: 'Enable $0 edge cache.' },
       },
-      required: ['input'],
+      anyOf: [{ required: ['input'] }, { required: ['inputs'] }],
       additionalProperties: false,
     },
     outputSchema: {
@@ -1106,30 +1065,43 @@ export const MCP_TOOL_DEFINITIONS = [
       properties: {
         audio_url: {
           type: 'string',
+          minLength: 1,
+          maxLength: 4096,
           description: 'Public HTTPS URL of the audio file to transcribe (max 15 MiB). Provide either audio_url or audio_base64.',
         },
         audio_base64: {
           type: 'string',
+          minLength: 1,
+          maxLength: 20_000_000,
           description: 'Base64-encoded audio binary or data:audio/...;base64,... URI. Provide either audio_url or audio_base64.',
         },
         mime_type: {
           type: 'string',
+          minLength: 1,
+          maxLength: 128,
           description: 'Optional MIME type for audio_base64 input (e.g. audio/mpeg, audio/wav, audio/ogg).',
         },
         filename: {
           type: 'string',
+          minLength: 1,
+          maxLength: 128,
           description: 'Optional filename hint for the uploaded audio (e.g. recording.mp3).',
         },
         model: {
           type: 'string',
+          minLength: 1,
+          maxLength: 512,
           description: 'Speech-to-text model ID or wireseal/stt (default: wireseal/stt).',
         },
         language: {
           type: 'string',
+          minLength: 2,
+          maxLength: 16,
           description: 'Optional ISO-639-1 language code hint (e.g. en, fa, es).',
         },
         prompt: {
           type: 'string',
+          maxLength: 2000,
           description: 'Optional domain vocabulary or transcription style guidance prompt.',
         },
         zdr_only: {
@@ -1141,6 +1113,7 @@ export const MCP_TOOL_DEFINITIONS = [
           description: 'Scrub secrets/PII from prompt and transcript.',
         },
       },
+      anyOf: [{ required: ['audio_url'] }, { required: ['audio_base64'] }],
       additionalProperties: false,
     },
     outputSchema: {
@@ -1482,6 +1455,55 @@ async function requireAuthenticatedApiKey(
   return { ok: true, principal: auth.principal };
 }
 
+async function loadMcpLiveCatalog(c: Context<AppEnv>, nowMs: number) {
+  const runtime = c.get('runtime');
+  const [statusMap, catalogSync, activeOutages, healthSnapshot] = await Promise.all([
+    loadUnifiedModelStatusMap(c.env, nowMs),
+    fetchLiveMultiProviderCatalogSync({
+      env: c.env,
+      fetchImpl: runtime.fetchImpl,
+      nowMs,
+      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+    }),
+    readActiveProviderOutages(c.env, nowMs),
+    readModelHealthSnapshot(c.env, nowMs),
+  ]);
+
+  const isHealthPruned = (healthEntry: ModelHealthEntry | undefined): boolean =>
+    healthEntry !== undefined &&
+    (healthEntry.state === 'pruned' ||
+      (healthEntry.totalRoutes > 0 && healthEntry.healthyRoutes === 0));
+
+  const isRouteHealthyAndLive = (
+    route: UpstreamRoute,
+    healthEntry: ModelHealthEntry | undefined,
+  ): boolean => {
+    const routeKey = `${route.provider}:${route.upstreamModelId}`;
+    if (healthEntry?.routes?.[routeKey]?.state === 'pruned') return false;
+    return isRouteLiveAvailable(route, catalogSync, activeOutages, nowMs);
+  };
+
+  const isModelHealthyAndLive = (
+    model: WiresealModel,
+    zdrOnlyFlag = false,
+    restrictProvider?: UpstreamProviderId,
+  ): boolean => {
+    const entry = statusMap.get(model.id);
+    const healthEntry = healthSnapshot?.models[model.id];
+    if (isHealthPruned(healthEntry)) return false;
+    if (entry?.liveAvailable === false) return false;
+    if (!isModelLiveAvailable(model, catalogSync, activeOutages, nowMs)) return false;
+    return model.routes.some(
+      (r) =>
+        (!zdrOnlyFlag || r.privacyPolicy === 'zdr') &&
+        (!restrictProvider || r.provider === restrictProvider) &&
+        isRouteHealthyAndLive(r, healthEntry),
+    );
+  };
+
+  return { statusMap, catalogSync, healthSnapshot, isRouteHealthyAndLive, isModelHealthyAndLive };
+}
+
 async function handleListLiveModelsTool(
   c: Context<AppEnv>,
   id: JsonRpcId,
@@ -1534,17 +1556,9 @@ async function handleListLiveModelsTool(
           ? false
           : Boolean(principal && !principal.isPlayground);
 
-  const [statusMap, catalogSync, activeOutages, healthSnapshot, userCredsMap, userCombos] =
+  const [catalog, userCredsMap, userCombos] =
     await Promise.all([
-      loadUnifiedModelStatusMap(c.env, nowMs),
-      fetchLiveMultiProviderCatalogSync({
-        env: c.env,
-        fetchImpl: runtime.fetchImpl,
-        nowMs,
-        onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
-      }),
-      readActiveProviderOutages(c.env, nowMs),
-      readModelHealthSnapshot(c.env, nowMs),
+      loadMcpLiveCatalog(c, nowMs),
       principal
         ? resolveAllUserProviderCredentials({
             principal,
@@ -1574,38 +1588,7 @@ async function handleListLiveModelsTool(
     }
   }
 
-  const isHealthPruned = (healthEntry: ModelHealthEntry | undefined): boolean =>
-    healthEntry !== undefined &&
-    (healthEntry.state === 'pruned' ||
-      (healthEntry.totalRoutes > 0 && healthEntry.healthyRoutes === 0));
-
-  const isRouteHealthyAndLive = (
-    route: UpstreamRoute,
-    healthEntry: ModelHealthEntry | undefined,
-  ): boolean => {
-    const routeKey = `${route.provider}:${route.upstreamModelId}`;
-    if (healthEntry?.routes?.[routeKey]?.state === 'pruned') return false;
-    return isRouteLiveAvailable(route, catalogSync, activeOutages, nowMs);
-  };
-
-  const isModelHealthyAndLive = (
-    model: WiresealModel,
-    zdrOnlyFlag = false,
-    restrictProvider?: UpstreamProviderId,
-  ): boolean => {
-    const entry = statusMap.get(model.id);
-    const healthEntry = healthSnapshot?.models[model.id];
-    if (isHealthPruned(healthEntry)) return false;
-    if (entry?.liveAvailable === false) return false;
-    if (!isModelLiveAvailable(model, catalogSync, activeOutages, nowMs)) return false;
-    return model.routes.some(
-      (r) =>
-        (!zdrOnlyFlag || r.privacyPolicy === 'zdr') &&
-        (!restrictProvider || r.provider === restrictProvider) &&
-        isRouteHealthyAndLive(r, healthEntry),
-    );
-  };
-
+  const { statusMap, catalogSync, healthSnapshot, isRouteHealthyAndLive, isModelHealthyAndLive } = catalog;
   const isModelUsableForCaller = (
     model: WiresealModel,
     zdrOnlyFlag: boolean,
@@ -2086,6 +2069,17 @@ async function handleCheckPoolHealthTool(
   );
 }
 
+const DelegateCompletionSchema = z.object({
+  choices: z.array(z.object({
+    message: z.object({ role: z.literal('assistant'), content: z.string().nullable() }),
+  })).min(1),
+});
+
+function delegateAssistantText(completion: unknown): string | undefined {
+  const parsed = DelegateCompletionSchema.safeParse(completion);
+  return parsed.success ? parsed.data.choices[0]!.message.content ?? '' : undefined;
+}
+
 async function handleDelegateSubtaskTool(
   c: Context<AppEnv>,
   id: JsonRpcId,
@@ -2118,13 +2112,14 @@ async function handleDelegateSubtaskTool(
   const args = parsed.data;
   const runtime = c.get('runtime');
   const startedAtMs = runtime.now();
+  const parsedInline = isInlineModelChain(args.model) ? parseInlineModelChain(args.model) : null;
   const parsedSlug = parseModelSlugModifiers(args.model);
   const effectiveModifiers = {
-    zdr: parsedSlug.modifiers.zdr || args.zdr_only,
-    redact: parsedSlug.modifiers.redact || args.redact,
-    compact: parsedSlug.modifiers.compact || args.compact,
-    online: parsedSlug.modifiers.online || args.online,
-    cache: parsedSlug.modifiers.cache || args.cache,
+    zdr: parsedSlug.modifiers.zdr || Boolean(parsedInline?.modifiers.zdr) || args.zdr_only,
+    redact: parsedSlug.modifiers.redact || Boolean(parsedInline?.modifiers.redact) || args.redact,
+    compact: parsedSlug.modifiers.compact || Boolean(parsedInline?.modifiers.compact) || args.compact,
+    online: parsedSlug.modifiers.online || Boolean(parsedInline?.modifiers.online) || args.online,
+    cache: parsedSlug.modifiers.cache || Boolean(parsedInline?.modifiers.cache) || args.cache,
   };
   const effectiveZdrOnly = authCheck.principal.zdrOnly || effectiveModifiers.zdr;
   const onlineActive = isOnlineEnabled({
@@ -2203,7 +2198,6 @@ async function handleDelegateSubtaskTool(
     redactedCount: redactSession?.redactedCount ?? 0,
     onlineActive,
   });
-  const parsedInline = isInlineModelChain(args.model) ? parseInlineModelChain(args.model) : null;
   const neverStop =
     args.never_stop || isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
   const disableFallbacksByPref = providerPrefs?.allow_fallbacks === false;
@@ -2252,7 +2246,15 @@ async function handleDelegateSubtaskTool(
       !(isPinnedRequest && rawCachedHit.modelServed !== canonicalPinnedModelId)
         ? rawCachedHit
         : null;
+    let cachedText: string | undefined;
     if (cachedHit) {
+      try {
+        cachedText = delegateAssistantText(JSON.parse(cachedHit.bodyText));
+      } catch {
+        // Invalid stored JSON is a miss. Never expose the raw completion.
+      }
+    }
+    if (cachedHit && cachedText !== undefined) {
       const cachedModelObj = getModelById(cachedHit.modelServed);
       if (
         cachedModelObj &&
@@ -2292,18 +2294,6 @@ async function handleDelegateSubtaskTool(
           `Quota exceeded (${cacheQuota.reason}). Retry after ${cacheQuota.retryAfterSeconds}s.`,
           { code: cacheQuota.reason, status: 429, retry_after: cacheQuota.retryAfterSeconds },
         );
-      }
-
-      let cachedText = cachedHit.bodyText;
-      try {
-        const parsedHit = JSON.parse(cachedHit.bodyText) as {
-          choices?: Array<{ message?: { content?: string } }>;
-        };
-        if (typeof parsedHit.choices?.[0]?.message?.content === 'string') {
-          cachedText = parsedHit.choices[0].message.content;
-        }
-      } catch {
-        // raw fallback
       }
 
       const cacheReceiptId = generateReceiptId();
@@ -2532,6 +2522,7 @@ async function handleDelegateSubtaskTool(
       ? unmaskOpenAiCompletion(routed.upstream.completion, redactSession)
       : routed.upstream.completion;
 
+  const assistantContent = delegateAssistantText(finalCompletion);
   const toolInspection = inspectOpenAiCompletionToolCalls(finalCompletion, new Set());
   const responseBodyText = JSON.stringify(finalCompletion);
   const responseSha256 = await sha256Hex(responseBodyText);
@@ -2542,6 +2533,17 @@ async function handleDelegateSubtaskTool(
     promptTokens !== null || completionTokens !== null
       ? (promptTokens ?? 0) + (completionTokens ?? 0)
       : Math.max(1, Math.ceil((canonicalReqPayload.length + responseBodyText.length) / 4));
+
+  if (assistantContent === undefined && toolInspection.status !== 'blocked-undeclared') {
+    await releaseQuotaLease(c.env, {
+      userId: effectivePrincipal.userId,
+      leaseId: lease.leaseId,
+      actualTokens,
+    }).catch(() => {});
+    return mcpToolErrorResult(id, 'Invalid upstream completion.', {
+      code: 'invalid_upstream_response', status: 502,
+    });
+  }
 
   const mcpUpstreamRateLimit = toProviderRateLimitSnapshot(
     routed.candidate.route.provider,
@@ -2705,7 +2707,6 @@ async function handleDelegateSubtaskTool(
     );
   }
 
-  const assistantContent = finalCompletion.choices[0]?.message?.content ?? '';
   const mcpExtraHeaders: Record<string, string> = {};
   if (routed.failoverCount > 0 && routed.failoverReason) {
     mcpExtraHeaders[WIRESEAL_HEADERS.FAILOVER_COUNT] = String(routed.failoverCount);
@@ -2882,14 +2883,20 @@ async function handleTranscribeAudioTool(
       );
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), MCP_AUDIO_FETCH_TIMEOUT_MS);
+    const parent = c.req.raw.signal;
+    const abort = () => controller.abort();
+    parent.addEventListener('abort', abort, { once: true });
+    const timer = setTimeout(abort, MCP_AUDIO_FETCH_TIMEOUT_MS);
+    let fetched: Response | undefined;
     try {
       // Workers runtime invariant: use manual redirect mode and reject 3xx explicitly
-      const fetched = await runtime.fetchImpl(audioUrl, {
+      parent.throwIfAborted();
+      fetched = await runtime.fetchImpl(audioUrl, {
         method: 'GET',
         redirect: 'manual',
         signal: controller.signal,
       });
+      parent.throwIfAborted();
       if (fetched.status >= 300 && fetched.status < 400) {
         return mcpToolErrorResult(id, 'HTTP redirects are blocked for audio_url downloads.', {
           code: 'redirect_blocked',
@@ -2924,6 +2931,9 @@ async function handleTranscribeAudioTool(
       }
       audioBytes = buf;
     } catch (err) {
+      if (parent.aborted) {
+        return mcpToolErrorResult(id, 'Audio download cancelled.', { code: 'client_aborted', status: 499 });
+      }
       return mcpToolErrorResult(
         id,
         `Audio download failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -2931,6 +2941,8 @@ async function handleTranscribeAudioTool(
       );
     } finally {
       clearTimeout(timer);
+      parent.removeEventListener('abort', abort);
+      if (fetched?.body && !fetched.body.locked) void fetched.body.cancel().catch(() => {});
     }
   }
 
@@ -2980,6 +2992,7 @@ async function handleTranscribeAudioTool(
   const internalReq = new Request(`${origin}/v1/audio/transcriptions`, {
     method: 'POST',
     headers: forwardedHeaders,
+    signal: c.req.raw.signal,
     body: formData,
   });
   let execCtx: unknown;
@@ -3047,17 +3060,22 @@ async function handleReadMcpResource(
   if (uri === 'wireseal://catalog/models') {
     const runtime = c.get('runtime');
     const nowMs = runtime.now();
+    const { isModelHealthyAndLive, isRouteHealthyAndLive, healthSnapshot } = await loadMcpLiveCatalog(c, nowMs);
+    const models = ALL_MODELS.filter((model) => isModelHealthyAndLive(model)).map((model) => {
+      const routes = model.routes.filter((route) => isRouteHealthyAndLive(route, healthSnapshot?.models[model.id]));
+      return {
+        id: model.id,
+        name: model.name,
+        category: model.category,
+        zdr: routes.some((route) => route.privacyPolicy === 'zdr'),
+        contextLength: model.contextLength,
+        providers: routes.map((route) => route.provider),
+      };
+    });
     const payload = {
       generatedAt: new Date(nowMs).toISOString(),
-      modelCount: ALL_MODELS.length,
-      models: ALL_MODELS.map((m) => ({
-        id: m.id,
-        name: m.name,
-        category: m.category,
-        zdr: m.routes.some((r) => r.privacyPolicy === 'zdr'),
-        contextLength: m.contextLength,
-        providers: m.routes.map((r) => r.provider),
-      })),
+      modelCount: models.length,
+      models,
       aliases: SEMANTIC_ALIASES.map((a) => ({
         id: a.id,
         targetModelId: a.targetModelId,
@@ -3200,6 +3218,7 @@ async function dispatchMcpMediaTool(options: {
   const internalReq = new Request(`${origin}${path}`, {
     method: 'POST',
     headers: forwardedHeaders,
+    signal: c.req.raw.signal,
     body: JSON.stringify(body),
   });
   let execCtx: unknown;
@@ -3236,8 +3255,14 @@ async function dispatchMcpMediaTool(options: {
   }
 
   let data: unknown;
-  if (contentType.includes('json')) {
-    data = await mediaRes.json();
+  if (path === '/v1/decisions' || contentType.includes('json')) {
+    try {
+      data = await mediaRes.json();
+    } catch {
+      return mcpToolErrorResult(id, 'Invalid upstream JSON response.', {
+        code: 'invalid_upstream_response', status: 502,
+      });
+    }
   } else {
     const bytes = new Uint8Array(await mediaRes.arrayBuffer());
     data = {
@@ -3262,26 +3287,9 @@ async function dispatchMcpMediaTool(options: {
 
 async function dispatchSingleJsonRpc(
   c: Context<AppEnv>,
-  rawItem: unknown,
+  { id, method, params }: McpRequest,
   preAuthenticatedPrincipal?: AuthenticatedPrincipal | null,
 ): Promise<Response> {
-  const parsed = JsonRpcRequestSchema.safeParse(rawItem);
-  if (!parsed.success) {
-    return jsonRpcError(
-      null,
-      -32600,
-      'Invalid Request: expected JSON-RPC 2.0 object with method.',
-      400,
-    );
-  }
-
-  const { id, method, params } = parsed.data;
-
-  // ALL JSON-RPC notifications (omitted `id`, or `notifications/initialized`) return 202 Accepted cleanly
-  if (id === undefined || method === 'notifications/initialized') {
-    return new Response(null, { status: 202 });
-  }
-
   switch (method) {
     case 'initialize': {
       const origin = getRequestOrigin(c);
@@ -3443,7 +3451,7 @@ export const mcpRoute = new Hono<AppEnv>()
   .get('/.well-known/mcp/server-card.json', handleMcpServerCard)
   .get('/.well-known/mcp.json', handleWellKnownMcpJson)
   .get('/mcp', (c) => {
-    if (prefersEventStream(c.req.header('accept'))) {
+    if (acceptsMcpEventStream(c.req.header('accept'))) {
       return new Response(
         JSON.stringify({
           jsonrpc: '2.0',
@@ -3457,7 +3465,7 @@ export const mcpRoute = new Hono<AppEnv>()
         {
           status: 405,
           headers: {
-            Allow: 'POST, DELETE, OPTIONS',
+            Allow: 'POST, OPTIONS',
             'Content-Type': 'application/json; charset=utf-8',
             'Cache-Control': 'no-store',
             Vary: 'Accept',
@@ -3561,6 +3569,7 @@ export const mcpRoute = new Hono<AppEnv>()
       return jsonRpcError(null, -32700, 'Parse error: request body must be valid JSON.', 400);
     }
 
+    const dispatch = (request: McpRequest) => dispatchSingleJsonRpc(c, request, preAuthenticatedPrincipal);
     if (Array.isArray(rawJson)) {
       if (rawJson.length === 0) {
         return jsonRpcError(null, -32600, 'Invalid Request: batch array must not be empty.', 400);
@@ -3579,7 +3588,7 @@ export const mcpRoute = new Hono<AppEnv>()
       let nonNotificationCount = 0;
       let unauthorizedCount = 0;
       for (const item of rawJson) {
-        const res = await dispatchSingleJsonRpc(c, item, preAuthenticatedPrincipal);
+        const res = await dispatchMcpEnvelope(item, true, dispatch);
         if (res.status === 202) {
           continue;
         }
@@ -3612,5 +3621,5 @@ export const mcpRoute = new Hono<AppEnv>()
       });
     }
 
-    return dispatchSingleJsonRpc(c, rawJson, preAuthenticatedPrincipal);
+    return dispatchMcpEnvelope(rawJson, false, dispatch);
   });

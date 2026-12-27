@@ -1433,22 +1433,22 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         now: () => nowMs,
       });
 
-      // 1. GET /mcp with Accept: text/event-stream -> HTTP 405 + Allow: POST, DELETE, OPTIONS
+      // 1. GET /mcp with Accept: text/event-stream -> HTTP 405 + Allow: POST, OPTIONS
       const sseGetRes = await app.request(
         'http://api.wireseal.dev/mcp',
         { headers: { Accept: 'text/event-stream' } },
         env,
       );
       expect(sseGetRes.status).toBe(405);
-      expect(sseGetRes.headers.get('allow')).toBe('POST, DELETE, OPTIONS');
+      expect(sseGetRes.headers.get('allow')).toBe('POST, OPTIONS');
 
-      // GET /mcp preferring application/json still returns 200 discovery JSON
+      // GET /mcp explicitly accepting SSE also requires a streaming-capable server
       const jsonGetRes = await app.request(
         'http://api.wireseal.dev/mcp',
         { headers: { Accept: 'application/json, text/event-stream;q=0.5' } },
         env,
       );
-      expect(jsonGetRes.status).toBe(200);
+      expect(jsonGetRes.status).toBe(405);
 
       // 2. DELETE /mcp -> 204 No Content & CORS preflight allows DELETE
       const delRes = await app.request('http://api.wireseal.dev/mcp', { method: 'DELETE' }, env);

@@ -11,6 +11,25 @@ import {
 const RECEIPT_ID_REGEX = /^rcpt_[A-Za-z0-9_-]{16,64}$/;
 const RECEIPT_CACHE_CONTROL = 'public, max-age=3600, s-maxage=86400, immutable';
 
+// The edge cache is optional on all public receipt and status reads. Catch
+// both synchronous binding failures and rejected Cache API promises.
+export async function readPublicCache(key: Request): Promise<Response | undefined> {
+  try {
+    const cached = await getEdgeCache()?.match(key);
+    if (cached) return cloneMutableResponse(cached);
+  } catch {
+    // Continue to the authoritative source.
+  }
+}
+
+export async function writePublicCache(key: Request, response: Response): Promise<void> {
+  try {
+    await getEdgeCache()?.put(key, response.clone());
+  } catch {
+    // Cache availability must not affect the response or waitUntil.
+  }
+}
+
 export const receiptsRoute = new Hono<AppEnv>().get('/v1/receipts/:id', async (c) => {
   const receiptId = c.req.param('id').trim();
   if (!RECEIPT_ID_REGEX.test(receiptId)) {
@@ -26,14 +45,9 @@ export const receiptsRoute = new Hono<AppEnv>().get('/v1/receipts/:id', async (c
     );
   }
 
-  const edgeCache = getEdgeCache();
   const cacheKey = new Request(c.req.url, { method: 'GET' });
-  if (edgeCache) {
-    const cached = await edgeCache.match(cacheKey);
-    if (cached) {
-      return cloneMutableResponse(cached);
-    }
-  }
+  const cached = await readPublicCache(cacheKey);
+  if (cached) return cached;
 
   const store = resolveReceiptStore(c.env, c.get('runtime').receiptStore);
   if (!store) {
@@ -72,8 +86,8 @@ export const receiptsRoute = new Hono<AppEnv>().get('/v1/receipts/:id', async (c
     },
   });
 
-  if (edgeCache && isCompacted) {
-    safeWaitUntil(c, edgeCache.put(cacheKey, response.clone()));
+  if (isCompacted) {
+    safeWaitUntil(c, writePublicCache(cacheKey, response));
   }
 
   return response;

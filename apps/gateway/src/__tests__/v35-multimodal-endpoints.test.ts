@@ -107,8 +107,10 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
     const cfAcc = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
     const seenUrls: string[] = [];
     let nimShould402 = false;
+    let nowMs = Date.now();
 
     const app = createGatewayApp({
+      now: () => nowMs,
       resolveUserCredentials: async () => [
         { provider: 'cloudflare-workers-ai', keyLabel: 'primary', apiKey: `${cfAcc}:cf_img_tok_999`, quotaSource: 'byok' },
         { provider: 'nvidia-nim', keyLabel: 'primary', apiKey: 'nvapi-flux3-key-123', quotaSource: 'byok' },
@@ -213,6 +215,7 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
 
     // 2. Direct NVIDIA FLUX.3 Image Klein normalized to OpenAI { data: [{ b64_json }] }!
     nimShould402 = false;
+    nowMs += 901_000; // Let the balance cooldown expire before testing the same key.
     const flux3Res = await app.request(
       'http://api.wireseal.dev/v1/images/generations',
       {
@@ -1596,8 +1599,10 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
     const cfAcc = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
     const capturedVoices: Record<string, string> = {};
     let googleTtsShould429 = true;
+    let nowMs = Date.now();
 
     const app = createGatewayApp({
+      now: () => nowMs,
       resolveUserCredentials: async () => [
         { provider: 'cartesia', keyLabel: 'primary', apiKey: 'sk_car_voice_key', quotaSource: 'byok' },
         { provider: 'elevenlabs', keyLabel: 'primary', apiKey: 'sk_el_voice_key', quotaSource: 'byok' },
@@ -1700,6 +1705,7 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
 
     // 2. Generic OpenAI voices map to defaultVoice across ElevenLabs, Google, Inworld, Cloudflare Aura-2, & Groq Orpheus; custom voices pass through!
     googleTtsShould429 = false;
+    nowMs += 31_000; // The quota coordinator enforces a 30-second minimum cooldown.
     const elVoiceRes = await app.request(
       'http://api.wireseal.dev/v1/audio/speech',
       {

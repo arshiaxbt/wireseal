@@ -15,8 +15,6 @@ import {
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
-  cloneMutableResponse,
-  getEdgeCache,
   resolveReceiptStore,
   safeWaitUntil,
   type AppEnv,
@@ -47,6 +45,7 @@ import {
   getUserDailyTelemetry,
   parseStrictUtcDayBucket,
 } from '../lib/quota-do.js';
+import { readPublicCache, writePublicCache } from './receipts.js';
 import { loadUnifiedModelStatusSnapshot } from '../lib/router.js';
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
@@ -76,6 +75,7 @@ const KV_QUARANTINE_INCIDENTS_KEY = 'quarantine:incidents:v1';
 async function fetchQuarantineIncidentsFromPostgres(
   env: AppEnv['Bindings'],
   limit: number,
+  includeRetired: boolean,
 ): Promise<IncidentRecord[]> {
   if (env.GATEWAY_KV) {
     try {
@@ -84,7 +84,7 @@ async function fetchQuarantineIncidentsFromPostgres(
         'json',
       );
       if (Array.isArray(cached)) {
-        return cached.slice(0, limit);
+        return includeRetired ? cached : cached.filter((item) => ACTIVE_PROVIDER_SET.has(item.provider));
       }
     } catch {
       // Non-fatal: fall through to Neon Postgres
@@ -103,6 +103,8 @@ async function fetchQuarantineIncidentsFromPostgres(
 
   try {
     const rows = await db.query.modelQuarantineEvents.findMany({
+      where: includeRetired ? undefined : (table, { inArray }) =>
+        inArray(table.upstreamProvider, [...UPSTREAM_PROVIDER_IDS]),
       limit,
       orderBy: (table, { desc }) => [desc(table.createdAt)],
     });
@@ -121,6 +123,21 @@ async function fetchQuarantineIncidentsFromPostgres(
     return [];
   } finally {
     await closeWiresealDb(db);
+  }
+}
+
+async function listReceiptIncidents(
+  store: NonNullable<ReturnType<typeof resolveReceiptStore>>,
+  limit: number,
+  includeRetired: boolean,
+): Promise<IncidentRecord[]> {
+  // The receipt store exposes only a newest-first limit. Grow the window
+  // when retired providers occupy slots until the page is full or exhausted.
+  for (let size = limit; ; size *= 2) {
+    const rows = await store.listIncidents(size);
+    if (includeRetired) return rows;
+    const eligible = rows.filter((item) => ACTIVE_PROVIDER_SET.has(item.provider));
+    if (eligible.length >= limit || rows.length < size) return eligible;
   }
 }
 
@@ -148,14 +165,9 @@ export const statusRoute = new Hono<AppEnv>()
     const runtime = c.get('runtime');
     const nowMs = runtime.now();
 
-    const edgeCache = getEdgeCache();
     const cacheKey = new Request(c.req.url, { method: 'GET' });
-    if (edgeCache) {
-      const cached = await edgeCache.match(cacheKey);
-      if (cached) {
-        return cloneMutableResponse(cached);
-      }
-    }
+    const cached = await readPublicCache(cacheKey);
+    if (cached) return cached;
 
     const isolateKey = c.env.WIRESEAL_ORIGIN?.trim() || 'default';
     const isolateHit = statusIsolateCache.get(isolateKey);
@@ -171,9 +183,7 @@ export const statusRoute = new Hono<AppEnv>()
           'Cache-Control': STATUS_CACHE_CONTROL,
         },
       });
-      if (edgeCache) {
-        safeWaitUntil(c, edgeCache.put(cacheKey, hitRes.clone()));
-      }
+      safeWaitUntil(c, writePublicCache(cacheKey, hitRes));
       return hitRes;
     }
 
@@ -360,9 +370,7 @@ export const statusRoute = new Hono<AppEnv>()
       },
     });
 
-    if (edgeCache) {
-      safeWaitUntil(c, edgeCache.put(cacheKey, response.clone()));
-    }
+    safeWaitUntil(c, writePublicCache(cacheKey, response));
 
     return response;
   })
@@ -370,14 +378,9 @@ export const statusRoute = new Hono<AppEnv>()
     const runtime = c.get('runtime');
     const nowMs = runtime.now();
 
-    const edgeCache = getEdgeCache();
     const cacheKey = new Request(c.req.url, { method: 'GET' });
-    if (edgeCache) {
-      const cached = await edgeCache.match(cacheKey);
-      if (cached) {
-        return cloneMutableResponse(cached);
-      }
-    }
+    const cached = await readPublicCache(cacheKey);
+    if (cached) return cached;
 
     const isolateKey = c.env.WIRESEAL_ORIGIN?.trim() || 'default';
     const isolateHit = observatoryIsolateCache.get(isolateKey);
@@ -393,9 +396,7 @@ export const statusRoute = new Hono<AppEnv>()
           'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=120',
         },
       });
-      if (edgeCache) {
-        safeWaitUntil(c, edgeCache.put(cacheKey, hitRes.clone()));
-      }
+      safeWaitUntil(c, writePublicCache(cacheKey, hitRes));
       return hitRes;
     }
 
@@ -416,9 +417,7 @@ export const statusRoute = new Hono<AppEnv>()
         'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=120',
       },
     });
-    if (edgeCache) {
-      safeWaitUntil(c, edgeCache.put(cacheKey, response.clone()));
-    }
+    safeWaitUntil(c, writePublicCache(cacheKey, response));
     return response;
   })
   .get('/v1/incidents', async (c) => {
@@ -428,14 +427,9 @@ export const statusRoute = new Hono<AppEnv>()
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, rawLimit) : 50;
     const includeRetired = c.req.query('include_retired') === 'true';
 
-    const edgeCache = getEdgeCache();
     const cacheKey = new Request(c.req.url, { method: 'GET' });
-    if (edgeCache) {
-      const cached = await edgeCache.match(cacheKey);
-      if (cached) {
-        return cloneMutableResponse(cached);
-      }
-    }
+    const cached = await readPublicCache(cacheKey);
+    if (cached) return cached;
 
     const isolateKey = `${c.env.WIRESEAL_ORIGIN?.trim() || 'default'}:${limit}:${includeRetired ? 'all' : 'active'}`;
     const isolateHit = incidentsIsolateCache.get(isolateKey);
@@ -451,9 +445,7 @@ export const statusRoute = new Hono<AppEnv>()
           'Cache-Control': INCIDENTS_CACHE_CONTROL,
         },
       });
-      if (edgeCache) {
-        safeWaitUntil(c, edgeCache.put(cacheKey, hitRes.clone()));
-      }
+      safeWaitUntil(c, writePublicCache(cacheKey, hitRes));
       return hitRes;
     }
 
@@ -461,16 +453,13 @@ export const statusRoute = new Hono<AppEnv>()
 
     const [receiptIncidents, quarantineIncidents] = await Promise.all([
       receiptStore
-        ? receiptStore.listIncidents(limit).catch((): IncidentRecord[] => [])
+        ? listReceiptIncidents(receiptStore, limit, includeRetired).catch((): IncidentRecord[] => [])
         : Promise.resolve<IncidentRecord[]>([]),
-      fetchQuarantineIncidentsFromPostgres(c.env, limit),
+      fetchQuarantineIncidentsFromPostgres(c.env, limit, includeRetired),
     ]);
 
     const deduped = new Map<string, IncidentRecord>();
     for (const item of [...receiptIncidents, ...quarantineIncidents]) {
-      if (!includeRetired && !ACTIVE_PROVIDER_SET.has(item.provider)) {
-        continue;
-      }
       if (!deduped.has(item.id)) {
         deduped.set(item.id, item);
       }
@@ -497,9 +486,7 @@ export const statusRoute = new Hono<AppEnv>()
       },
     });
 
-    if (edgeCache) {
-      safeWaitUntil(c, edgeCache.put(cacheKey, response.clone()));
-    }
+    safeWaitUntil(c, writePublicCache(cacheKey, response));
 
     return response;
   })

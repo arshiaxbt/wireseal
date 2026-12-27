@@ -163,8 +163,9 @@ describe('Zero-Spend Sandbox API & MCP 100/100 Readiness', () => {
         .properties ?? {};
       for (const [propName, schema] of Object.entries(props)) {
         expect(
-          typeof schema.type === 'string',
-          `${tool.name}.${propName} must declare explicit string type`,
+          typeof schema.type === 'string' ||
+            (Array.isArray(schema.type) && schema.type.length > 0 && schema.type.every((t) => typeof t === 'string')),
+          `${tool.name}.${propName} must declare a JSON Schema type or union`,
         ).toBe(true);
         expect(
           typeof schema.description === 'string' && schema.description.trim().length > 5,

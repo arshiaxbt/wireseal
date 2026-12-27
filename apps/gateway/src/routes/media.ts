@@ -38,6 +38,7 @@ import {
   readModelHealthSnapshot,
 } from '../lib/catalog-sync.js';
 import {
+  type CachedEdgeResponseEntry,
   buildPrincipalCacheScopeKey,
   computeEdgeCacheUrl,
   readEdgeResponseCache,
@@ -49,6 +50,7 @@ import {
   BALANCE_EXHAUSTED_COOLDOWN_REASON,
   BALANCE_EXHAUSTED_COOLDOWN_SECONDS,
   buildRateLimitHeadersFromInfo,
+  clampCooldownSeconds,
   DEFAULT_LEASE_TTL_MS,
   getActiveProviderCooldowns,
   releaseQuotaAndRecordCall,
@@ -66,7 +68,6 @@ import {
   parseReceiptPersistSampleRate,
   persistReceiptIfRequested,
   shouldPersistReceiptForRequest,
-  writeUsageAnalyticsPoint,
 } from '../lib/receipt-stream.js';
 import {
   isRedactEnabled,
@@ -278,6 +279,7 @@ interface MediaCandidate {
 }
 
 interface MediaUpstreamOutput {
+  readonly status?: 202;
   readonly body: Uint8Array;
   readonly contentType: string;
   readonly upstreamOrigin: string;
@@ -290,7 +292,6 @@ class MediaUpstreamError extends Error {
   readonly provider: UpstreamProviderId;
   readonly code: string;
   readonly retryAfterSeconds: number | null;
-  readonly retryAfterHeader: string | null;
 
   constructor(opts: {
     status: number;
@@ -298,7 +299,6 @@ class MediaUpstreamError extends Error {
     provider: UpstreamProviderId;
     code?: string;
     retryAfterSeconds?: number | null;
-    retryAfterHeader?: string | null;
   }) {
     super(opts.message);
     this.name = 'MediaUpstreamError';
@@ -306,7 +306,6 @@ class MediaUpstreamError extends Error {
     this.provider = opts.provider;
     this.code = opts.code ?? 'upstream_error';
     this.retryAfterSeconds = opts.retryAfterSeconds ?? null;
-    this.retryAfterHeader = opts.retryAfterHeader ?? null;
   }
 }
 
@@ -392,36 +391,148 @@ function isFailoverStatus(status: number): boolean {
   );
 }
 
-async function fetchWithTimeout(
-  fetchImpl: typeof globalThis.fetch,
-  url: string,
-  init: RequestInit,
-  timeoutMs = DEFAULT_MEDIA_TIMEOUT_MS,
-): Promise<Response> {
+type MediaFetch = (url: string, init: RequestInit) => Promise<Response>;
+type MediaInvoker = (candidate: MediaCandidate, fetchMedia: MediaFetch) => Promise<MediaUpstreamOutput>;
+
+async function invokeMediaCandidate(
+  { c, invoker, validateJson }: MediaPipelineOptions,
+  candidate: MediaCandidate,
+  deadlineMs: number,
+): Promise<MediaUpstreamOutput> {
+  const parent = c.req.raw.signal;
   const controller = new AbortController();
-  const parentSignal = init.signal;
-  const onParentAbort = () => controller.abort();
-  if (parentSignal) {
-    if (parentSignal.aborted) {
-      controller.abort();
-    } else {
-      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  const { signal } = controller;
+  const abort = () => controller.abort();
+  if (parent.aborted) abort();
+  parent.addEventListener('abort', abort, { once: true });
+  const remainingMs = deadlineMs - c.get('runtime').now();
+  if (remainingMs <= 0) abort();
+  const timer = setTimeout(abort, Math.max(0, remainingMs));
+  let response: Response | undefined;
+  const fetchMedia: MediaFetch = async (url, init) => {
+    signal.throwIfAborted();
+    response = await c.get('runtime').fetchImpl(url, { ...init, redirect: 'manual', signal });
+    signal.throwIfAborted();
+    if (response.status >= 300 && response.status < 400) {
+      throw new Error(`Upstream redirect blocked (HTTP ${response.status})`);
     }
-  }
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+    if (response.body) {
+      // Cancel the reader on abort even for transports that only watch the signal until headers.
+      const body = response.body.pipeThrough(new TransformStream(), { signal });
+      response = new Response(body, response);
+    }
+    return response;
+  };
   try {
-    const res = await fetchImpl(url, { ...init, redirect: 'manual', signal: controller.signal });
-    if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel().catch(() => {});
-      throw new Error(`Upstream redirect blocked (HTTP ${res.status})`);
+    signal.throwIfAborted();
+    const output = await invoker(candidate, fetchMedia);
+    signal.throwIfAborted();
+    const provider = candidate.route.provider;
+    if (validateJson && !validJsonBody(
+      new TextDecoder().decode(output.body),
+      (value) => validateJson(value, provider),
+    )) {
+      throw invalidMediaOutput(provider, `Invalid upstream ${candidate.model.modality} response.`);
     }
-    return res;
+    if (
+      candidate.model.modality === 'audio-tts' &&
+      (!output.body.byteLength || !/^(?:audio\/|application\/octet-stream\b)/i.test(output.contentType))
+    ) {
+      throw invalidMediaOutput(provider, 'Upstream returned no audio payload.');
+    }
+    return output;
+  } catch (error) {
+    if (signal.aborted && !parent.aborted) {
+      throw new MediaUpstreamError({
+        status: 504,
+        provider: candidate.route.provider,
+        code: 'upstream_timeout',
+        message: 'Upstream media request timed out.',
+      });
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
-    if (parentSignal) {
-      parentSignal.removeEventListener('abort', onParentAbort);
-    }
+    parent.removeEventListener('abort', abort);
+    if (response?.body && !response.body.locked) void response.body.cancel().catch(() => {});
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validEmbeddings(value: unknown, count: number): boolean {
+  if (!isRecord(value) || !Array.isArray(value.data) || !count || value.data.length !== count) return false;
+  const indices = new Set<number>();
+  return value.data.every((row, i) => {
+    if (!isRecord(row) || !Array.isArray(row.embedding) || !row.embedding.length) return false;
+    const index = row.index === undefined ? i : row.index;
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= count || indices.has(index)) {
+      return false;
+    }
+    indices.add(index);
+    return row.embedding.every(Number.isFinite);
+  });
+}
+
+function validDecision(value: unknown, questions: Record<string, unknown>): boolean {
+  if (!isRecord(value) || value.error || !isRecord(value.answers)) return false;
+  const answers = value.answers;
+  return Object.keys(questions).every((key) => Object.hasOwn(answers, key) && answers[key] != null);
+}
+
+function validJsonBody(text: string, validate: (value: unknown) => boolean): boolean {
+  try {
+    return validate(JSON.parse(text));
+  } catch {
+    return false;
+  }
+}
+
+function invalidMediaOutput(provider: UpstreamProviderId, message: string): MediaUpstreamError {
+  return new MediaUpstreamError({ provider, status: 502, code: 'invalid_upstream_response', message });
+}
+
+function validJobLocation(location: string): boolean {
+  try {
+    const url = new URL(location, 'https://ai.api.nvidia.com');
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password &&
+      !location.startsWith('//') && !location.includes('\\');
+  } catch {
+    return false;
+  }
+}
+
+async function pendingNvidiaJob(res: Response): Promise<MediaUpstreamOutput> {
+  const text = await res.text();
+  const metadata: unknown = text.trim() ? JSON.parse(text) : {};
+  const requestId = res.headers.get('nvcf-reqid') ?? (isRecord(metadata) ? metadata['nvcf-reqid'] : null);
+  const location = res.headers.get('location');
+  const retryAfter = res.headers.get('retry-after');
+  if (
+    !isRecord(metadata) || metadata.error ||
+    (requestId != null && (typeof requestId !== 'string' || !/^[\w.:-]{1,256}$/.test(requestId))) ||
+    (!requestId && !location && metadata.status !== 'pending') ||
+    (location && !validJobLocation(location))
+  ) {
+    throw invalidMediaOutput('nvidia-nim', 'Missing or invalid pending job metadata.');
+  }
+  return {
+    status: 202,
+    body: new TextEncoder().encode(JSON.stringify({
+      status: 'pending',
+      ...(requestId ? { 'nvcf-reqid': requestId } : {}),
+    })),
+    contentType: 'application/json; charset=utf-8',
+    upstreamOrigin: 'https://ai.api.nvidia.com',
+    upstreamRequestId: requestId ?? null,
+    extraHeaders: {
+      ...(requestId ? { 'nvcf-reqid': requestId } : {}),
+      ...(location ? { Location: location } : {}),
+      ...(retryAfter && parseRetryAfterSeconds(retryAfter) !== null ? { 'Retry-After': retryAfter } : {}),
+    },
+  };
 }
 
 function inferAudioMimeType(fileType?: string, fileName?: string): string {
@@ -623,6 +734,7 @@ export async function buildMediaCandidates(options: {
   | {
       readonly ok: true;
       readonly candidates: readonly MediaCandidate[];
+      readonly cooled: readonly WiresealExhaustedProviderInfo[];
       readonly requiredProviders: readonly UpstreamProviderId[];
       readonly connectedProviders: readonly UpstreamProviderId[];
     }
@@ -767,10 +879,11 @@ export async function buildMediaCandidates(options: {
     readModelHealthSnapshot(c.env, nowMs),
     readCachedCatalogSyncV2(c.env, nowMs),
   ]);
-  const cooledSet = new Set(cooldowns.map((cd) => `${cd.provider}:${cd.keyLabel}`));
-
-  const healthy: MediaCandidate[] = [];
-  const cooled: MediaCandidate[] = [];
+  const active = new Map(
+    cooldowns.filter((cd) => cd.cooldownUntilMs > nowMs).map((cd) => [`${cd.provider}:${cd.keyLabel}`, cd]),
+  );
+  const candidates: MediaCandidate[] = [];
+  const cooled = new Map<string, WiresealExhaustedProviderInfo>();
   let skippedOfflineOrPaused = false;
   const offlinePausedProviders = new Set<UpstreamProviderId>();
 
@@ -799,28 +912,27 @@ export async function buildMediaCandidates(options: {
       }
 
       for (const cred of creds) {
-        const candidate: MediaCandidate = {
-          model,
-          route,
-          apiKey: cred.apiKey,
-          keyLabel: cred.keyLabel,
-          quotaSource: cred.quotaSource,
-        };
-        if (cooledSet.has(`${route.provider}:${cred.keyLabel}`)) {
-          cooled.push(candidate);
-        } else {
-          healthy.push(candidate);
+        const key = `${route.provider}:${cred.keyLabel}`;
+        const cooldown = active.get(key);
+        if (cooldown) {
+          cooled.set(key, {
+            provider: route.provider,
+            reason: cooldown.reason,
+            retryAfterSeconds: Math.ceil((cooldown.cooldownUntilMs - nowMs) / 1000),
+            cooldownUntilMs: cooldown.cooldownUntilMs,
+          });
+          continue;
         }
+        candidates.push({ model, route, apiKey: cred.apiKey, keyLabel: cred.keyLabel, quotaSource: cred.quotaSource });
       }
     }
   }
 
-  const candidates = [...healthy, ...cooled];
   const connectedProviders = Array.from(credsByProvider.entries())
     .filter(([, list]) => list.length > 0)
     .map(([provider]) => provider);
 
-  if (candidates.length === 0) {
+  if (candidates.length === 0 && !cooled.size) {
     if (zdrOnly) {
       return {
         ok: false,
@@ -871,7 +983,7 @@ export async function buildMediaCandidates(options: {
     };
   }
 
-  return { ok: true, candidates, requiredProviders, connectedProviders };
+  return { ok: true, candidates, cooled: [...cooled.values()], requiredProviders, connectedProviders };
 }
 
 async function requireMediaAuth(
@@ -910,7 +1022,7 @@ async function requireMediaAuth(
   return { ok: true, principal: auth.principal, startMs };
 }
 
-async function runMediaPipeline(options: {
+interface MediaPipelineOptions {
   readonly c: Context<AppEnv>;
   readonly principal: AuthenticatedPrincipal;
   readonly startMs: number;
@@ -920,8 +1032,11 @@ async function runMediaPipeline(options: {
   readonly cacheEligible?: boolean;
   readonly cacheNormalizedBody?: unknown;
   readonly redactSession?: RedactionSession | null;
-  readonly invoker: (candidate: MediaCandidate) => Promise<MediaUpstreamOutput>;
-}): Promise<Response> {
+  readonly invoker: MediaInvoker;
+  readonly validateJson?: (value: unknown, provider: string) => boolean;
+}
+
+async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response> {
   const {
     c,
     principal,
@@ -932,7 +1047,7 @@ async function runMediaPipeline(options: {
     cacheEligible,
     cacheNormalizedBody,
     redactSession,
-    invoker,
+    validateJson,
   } = options;
   const runtime = c.get('runtime');
   const parsedSlug = parseModelSlugModifiers(requestedModel);
@@ -1019,469 +1134,347 @@ async function runMediaPipeline(options: {
       },
     );
   }
-  const releaseMediaLeaseOnAbort = () => {
-    safeWaitUntil(
-      c,
-      releaseQuotaLease(c.env, {
+  let ownsLease = true;
+  try {
+    if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
+    // V5.0 Feature 3: Zero-Cost Edge Exact-Match Cache on /v1/embeddings, /v1/rerank, /v1/ocr, /v1/decisions
+    const cacheDecision = cacheEligible
+      ? resolveEdgeCacheDecision({
+          headers: c.req.raw.headers,
+          modifiers: parsedSlug.modifiers,
+          principal,
+          isDeterministicEndpoint: true,
+          zdrOnly,
+          stream: false,
+          redactActive: redactSession?.active === true,
+          redactedCount: redactSession?.redactedCount ?? 0,
+          opaquePayload: expectedModalities.includes('ocr'),
+          onlineActive: false,
+        })
+      : { active: false, bypass: false, ttlSeconds: 300, emitHeader: false };
+
+    const explicitProviderPref = c.req.header('x-wireseal-provider')?.trim().toLowerCase() || undefined;
+    const isPinnedMediaRequest = Boolean(preResolved && !preResolved.alias && !allowFallback && !neverStop);
+    let cachedHit: CachedEdgeResponseEntry | null = null;
+    let edgeCacheUrl: string | null = null;
+    if (cacheDecision.active && preResolved && expectedModalities.includes(preResolved.model.modality)) {
+      edgeCacheUrl = await computeEdgeCacheUrl({
+        userId: principal.userId,
+        endpoint: c.req.path,
+        canonicalModel: preResolved.model.id,
+        ...(explicitProviderPref ? { providerPrefs: { only: [explicitProviderPref] } } : {}),
+        scopeKey: buildPrincipalCacheScopeKey(principal),
+        routingPosture: {
+          allowFallback,
+          neverStop,
+          fast,
+        },
+        ...(principal.statelessProviderKey
+          ? { statelessProviderKey: principal.statelessProviderKey }
+          : {}),
+        normalizedBody: cacheNormalizedBody ?? new TextDecoder().decode(requestBytes),
+      });
+      const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+      cachedHit =
+        rawCachedHit &&
+        (() => {
+          if (validateJson && !validJsonBody(
+            rawCachedHit.bodyText,
+            (value) => validateJson(value, rawCachedHit.upstreamProvider),
+          )) {
+            return false;
+          }
+          if (isPinnedMediaRequest && rawCachedHit.modelServed !== preResolved.model.id) {
+            return false;
+          }
+          if (explicitProviderPref && rawCachedHit.upstreamProvider !== explicitProviderPref) {
+            return false;
+          }
+          const hitMedia = resolveMediaModelOrAlias(rawCachedHit.modelServed);
+          if (hitMedia) {
+            return isModelAllowedForPrincipal(principal, hitMedia.model.id, {
+              isZdr: hitMedia.model.routes.some((r) => r.privacyPolicy === 'zdr'),
+              isFlagship: false,
+              isSubagent: false,
+              category: hitMedia.model.modality,
+            });
+          }
+          return true;
+        })()
+          ? rawCachedHit
+          : null;
+    }
+
+    let output: MediaUpstreamOutput;
+    let candidate: MediaCandidate | undefined;
+    let attemptedProviders: string[];
+    let failoverCount = 0;
+    let failoverReason: string | undefined;
+    if (cachedHit) {
+      output = {
+        body: new TextEncoder().encode(cachedHit.bodyText),
+        contentType: cachedHit.contentType,
+        upstreamRequestId: 'edge-cache-hit',
+        upstreamOrigin: '',
+      };
+      attemptedProviders = [cachedHit.upstreamProvider];
+    } else {
+      const plan = await buildMediaCandidates({
+        c,
+        principal,
+        requestedModel,
+        expectedModalities,
+        userId: principal.userId,
+        zdrOnly,
+        allowFallback,
+        preloadedCooldowns: preloadedMediaCooldowns,
+      });
+      if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
+      if (!plan.ok) {
+        return c.json(
+          {
+            error: {
+              message: plan.message,
+              type:
+                plan.status === 401
+                  ? 'authentication_error'
+                  : plan.status === 403
+                    ? 'permission_error'
+                    : plan.status === 503
+                      ? 'server_error'
+                      : 'invalid_request_error',
+              code: plan.code,
+              ...(plan.wireseal ? { wireseal: plan.wireseal } : {}),
+            },
+          },
+          plan.status,
+        );
+      }
+
+      const result = await executeMediaCandidates(options, plan);
+      if (result instanceof Response) return result;
+      ({ candidate, output, attemptedProviders, failoverCount, failoverReason } = result);
+    }
+
+    // Only the provider invocation and validation can fail over. Once a result is
+    // selected, signing, storage and accounting run exactly once, including on hits.
+    if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
+    if (
+      candidate &&
+      redactSession?.active &&
+      redactSession.mode === 'reversible' &&
+      redactSession.redactedCount > 0 &&
+      output.contentType.toLowerCase().includes('json')
+    ) {
+      try {
+        const decoded = JSON.parse(new TextDecoder().decode(output.body)) as unknown;
+        const unmasked = unmaskUnknownJsonValue(decoded, redactSession);
+        output = { ...output, body: new TextEncoder().encode(JSON.stringify(unmasked)) };
+      } catch {
+        // Other media endpoints may return non-JSON bytes.
+      }
+    }
+    const status = output.status ?? 200;
+    const endMs = runtime.now();
+    const latencyMs = Math.max(1, endMs - startMs);
+    const receiptId = generateReceiptId();
+    const [requestSha256, responseSha256] = await Promise.all([
+      sha256BytesHex(requestBytes),
+      sha256BytesHex(output.body),
+    ]);
+    const route = {
+      receiptId,
+      modelRequested: requestedModel,
+      modelServed: cachedHit?.modelServed ?? candidate!.model.id,
+      upstreamProvider: cachedHit?.upstreamProvider ?? candidate!.route.provider,
+      upstreamRequestId: output.upstreamRequestId,
+      proofTier: cachedHit?.proofTier ?? ('T1-Audited' as const),
+      quotaSource: cachedHit?.quotaSource ?? candidate!.quotaSource,
+      silentSwapDetected: false,
+      toolCallSafety: 'no-tools' as const,
+      zdrEnforced: zdrOnly || candidate?.route.privacyPolicy === 'zdr',
+      failoverCount,
+      failoverReason,
+      attemptedProviders,
+    };
+    const signedReceipt = await createSignedWiresealReceipt({
+      ...route,
+      env: c.env,
+      stream: false,
+      requestSha256,
+      responseSha256,
+      promptTokens: null,
+      completionTokens: null,
+      ttftMs: latencyMs,
+      latencyMs,
+      issuedAtIso: new Date(endMs).toISOString(),
+      ...(candidate ? {
+        upstreamOrigin: output.upstreamOrigin,
+        upstreamModelRequested: candidate.route.upstreamModelId,
+        upstreamModelReturned: candidate.route.upstreamModelId,
+        privacyPolicy: candidate.route.privacyPolicy,
+      } : {}),
+    });
+
+    if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
+    const syncReceipt = c.req.header('x-wireseal-sync-receipt') === 'true';
+    const shouldPersist = shouldPersistReceiptForRequest({
+      headers: c.req.raw.headers,
+      isPlayground: principal.isPlayground,
+      isLiveProof: principal.isLiveProof,
+      receiptId,
+      // Sync explicitly requests a write, while an explicit persistence opt-out still wins.
+      sampleRate: syncReceipt ? 1 : parseReceiptPersistSampleRate(c.env.RECEIPT_PERSIST_SAMPLE_RATE),
+    });
+    let receiptPersisted = false;
+    if (shouldPersist) {
+      try {
+        const task = persistReceiptIfRequested({
+          shouldPersist,
+          receiptStore: resolveReceiptStore(c.env, runtime.receiptStore),
+          receipt: signedReceipt,
+        });
+        if (syncReceipt) {
+          receiptPersisted = await task;
+          if (!receiptPersisted) throw new Error('Receipt store unavailable');
+        } else {
+          safeWaitUntil(c, task.catch(() => false));
+        }
+      } catch {
+        return c.json({
+          error: {
+            message: 'Receipt storage is unavailable.',
+            type: 'server_error',
+            code: 'receipt_storage_error',
+          },
+        }, 503);
+      }
+    }
+    if (!cachedHit && status === 200 && edgeCacheUrl && output.contentType.toLowerCase().includes('json')) {
+      safeWaitUntil(c, writeEdgeResponseCache(edgeCacheUrl, {
+        bodyText: new TextDecoder().decode(output.body),
+        contentType: output.contentType,
+        modelServed: route.modelServed,
+        upstreamProvider: route.upstreamProvider,
+        proofTier: route.proofTier,
+        quotaSource: route.quotaSource,
+        promptTokens: null,
+        completionTokens: null,
+      }, cacheDecision.ttlSeconds, endMs).catch(() => {}));
+    }
+
+    const usage = {
+      userId: principal.userId,
+      modelId: route.modelServed,
+      modelRequested: requestedModel,
+      provider: route.upstreamProvider,
+      promptTokens: 0,
+      completionTokens: 0,
+      cacheHit: Boolean(cachedHit),
+      status,
+      latencyMs,
+      failoversDodged: failoverCount,
+      apiKeyId: principal.apiKeyId,
+      receiptId,
+      nowMs: endMs,
+    };
+    ownsLease = false;
+    safeWaitUntil(c, Promise.allSettled([
+      releaseQuotaAndRecordCall(c.env, { ...usage, leaseId: mediaQuota.leaseId, actualTokens: 0 }),
+      incrementApiKeyUsageAsync({
+        env: c.env,
+        apiKeyId: principal.apiKeyId,
+        userId: principal.userId,
+        nowMs: endMs,
+        onApiKeyUsed: runtime.onApiKeyUsed,
+      }),
+      !cachedHit && emitGatewayTelemetryAndObservability({
+        ...usage,
+        env: c.env,
+        fetchImpl: runtime.fetchImpl,
+        protocol: 'openai',
+        modelServed: route.modelServed,
+        upstreamProvider: route.upstreamProvider,
+        quotaSource: route.quotaSource,
+        stream: false,
+        ttftMs: latencyMs,
+        failoverCount,
+        zdrEnforced: route.zdrEnforced,
+        redactedCount: redactSession?.redactedCount ?? 0,
+      }),
+    ]));
+
+    const wiresealHeaders = buildWiresealHeaders({
+      ...route,
+      receiptPersisted,
+      rateLimit: mediaQuota.rateLimit,
+      cacheStatus: cachedHit ? 'HIT' : cacheDecision.active ? 'MISS' : cacheDecision.emitHeader ? 'BYPASS' : undefined,
+      redactedCount: redactSession?.redactedCount,
+      signature: signedReceipt.signature,
+    });
+    return new Response(new Uint8Array(output.body).buffer, {
+      status,
+      headers: {
+        'Content-Type': output.contentType,
+        'Cache-Control': 'no-store',
+        ...wiresealHeaders,
+        ...output.extraHeaders,
+      },
+    });
+  } catch (error) {
+    if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
+    if (error instanceof SigningKeyUnavailableError) {
+      return c.json({
+        error: { message: error.message, type: 'server_error', code: 'signing_key_unavailable' },
+      }, 503);
+    }
+    throw error;
+  } finally {
+    if (ownsLease) {
+      await releaseQuotaLease(c.env, {
         userId: principal.userId,
         leaseId: mediaQuota.leaseId,
         actualTokens: 0,
-      }).catch(() => {}),
-    );
-  };
-
-  // V5.0 Feature 3: Zero-Cost Edge Exact-Match Cache on /v1/embeddings, /v1/rerank, /v1/ocr, /v1/decisions
-  const cacheDecision = cacheEligible
-    ? resolveEdgeCacheDecision({
-        headers: c.req.raw.headers,
-        modifiers: parsedSlug.modifiers,
-        principal,
-        isDeterministicEndpoint: true,
-        zdrOnly,
-        stream: false,
-        redactActive: redactSession?.active === true,
-        redactedCount: redactSession?.redactedCount ?? 0,
-        opaquePayload: expectedModalities.includes('ocr'),
-        onlineActive: false,
-      })
-    : { active: false, bypass: false, ttlSeconds: 300, emitHeader: false };
-
-  const explicitProviderPref = c.req.header('x-wireseal-provider')?.trim().toLowerCase() || undefined;
-  const isPinnedMediaRequest = Boolean(preResolved && !preResolved.alias && !allowFallback && !neverStop);
-  let edgeCacheUrl: string | null = null;
-  if (cacheDecision.active && preResolved && expectedModalities.includes(preResolved.model.modality)) {
-    edgeCacheUrl = await computeEdgeCacheUrl({
-      userId: principal.userId,
-      endpoint: c.req.path,
-      canonicalModel: preResolved.model.id,
-      ...(explicitProviderPref ? { providerPrefs: { only: [explicitProviderPref] } } : {}),
-      scopeKey: buildPrincipalCacheScopeKey(principal),
-      routingPosture: {
-        allowFallback,
-        neverStop,
-        fast,
-      },
-      ...(principal.statelessProviderKey
-        ? { statelessProviderKey: principal.statelessProviderKey }
-        : {}),
-      normalizedBody: cacheNormalizedBody ?? new TextDecoder().decode(requestBytes),
-    });
-    const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
-    const cachedHit =
-      rawCachedHit &&
-      (() => {
-        if (isPinnedMediaRequest && rawCachedHit.modelServed !== preResolved.model.id) {
-          return false;
-        }
-        if (explicitProviderPref && rawCachedHit.upstreamProvider !== explicitProviderPref) {
-          return false;
-        }
-        const hitMedia = resolveMediaModelOrAlias(rawCachedHit.modelServed);
-        if (hitMedia) {
-          return isModelAllowedForPrincipal(principal, hitMedia.model.id, {
-            isZdr: hitMedia.model.routes.some((r) => r.privacyPolicy === 'zdr'),
-            isFlagship: false,
-            isSubagent: false,
-            category: hitMedia.model.modality,
-          });
-        }
-        return true;
-      })()
-        ? rawCachedHit
-        : null;
-    if (cachedHit) {
-      const endMs = runtime.now();
-      const latencyMs = Math.max(1, endMs - startMs);
-      const receiptId = generateReceiptId();
-      const responseBytes = new TextEncoder().encode(cachedHit.bodyText);
-      const [requestSha256, responseSha256] = await Promise.all([
-        sha256BytesHex(requestBytes),
-        sha256BytesHex(responseBytes),
-      ]);
-      let signedReceipt;
-      try {
-        signedReceipt = await createSignedWiresealReceipt({
-          env: c.env,
-          receiptId,
-          modelRequested: requestedModel,
-          modelServed: cachedHit.modelServed,
-          upstreamProvider: cachedHit.upstreamProvider,
-          upstreamRequestId: 'edge-cache-hit',
-          proofTier: cachedHit.proofTier,
-          quotaSource: cachedHit.quotaSource,
-          stream: false,
-          requestSha256,
-          responseSha256,
-          promptTokens: null,
-          completionTokens: null,
-          ttftMs: latencyMs,
-          latencyMs,
-          issuedAtIso: new Date(endMs).toISOString(),
-          silentSwapDetected: false,
-          toolCallSafety: 'no-tools',
-          zdrEnforced: false,
-          failoverCount: 0,
-          attemptedProviders: [cachedHit.upstreamProvider],
-        });
-      } catch (signErr) {
-        releaseMediaLeaseOnAbort();
-        if (signErr instanceof SigningKeyUnavailableError) {
-          return c.json(
-            {
-              error: {
-                message: signErr.message,
-                type: 'server_error',
-                code: 'signing_key_unavailable',
-              },
-            },
-            503,
-          );
-        }
-        throw signErr;
-      }
-
-      const hitStore = resolveReceiptStore(c.env, runtime.receiptStore);
-      const hitShouldPersist = shouldPersistReceiptForRequest({
-        headers: c.req.raw.headers,
-        isPlayground: principal.isPlayground,
-        isLiveProof: principal.isLiveProof,
-        receiptId,
-        sampleRate: parseReceiptPersistSampleRate(c.env.RECEIPT_PERSIST_SAMPLE_RATE),
-      });
-
-      safeWaitUntil(
-        c,
-        Promise.allSettled([
-          releaseQuotaAndRecordCall(c.env, {
-            userId: principal.userId,
-            leaseId: mediaQuota.leaseId,
-            actualTokens: 0,
-            modelId: cachedHit.modelServed,
-            modelRequested: requestedModel,
-            provider: cachedHit.upstreamProvider,
-            promptTokens: 0,
-            completionTokens: 0,
-            cacheHit: true,
-            status: 200,
-            latencyMs,
-            apiKeyId: principal.apiKeyId,
-            receiptId,
-            nowMs: endMs,
-          }),
-          persistReceiptIfRequested({
-            shouldPersist: hitShouldPersist,
-            receiptStore: hitStore,
-            receipt: signedReceipt,
-          }),
-          incrementApiKeyUsageAsync({
-            env: c.env,
-            apiKeyId: principal.apiKeyId,
-            userId: principal.userId,
-            nowMs: endMs,
-            onApiKeyUsed: runtime.onApiKeyUsed,
-          }),
-        ]),
-      );
-
-      const wiresealHeaders = buildWiresealHeaders({
-        receiptId,
-        modelRequested: requestedModel,
-        modelServed: cachedHit.modelServed,
-        upstreamProvider: cachedHit.upstreamProvider,
-        upstreamRequestId: 'edge-cache-hit',
-        proofTier: cachedHit.proofTier,
-        quotaSource: cachedHit.quotaSource,
-        failoverCount: 0,
-        attemptedProviders: [cachedHit.upstreamProvider],
-        zdrEnforced: false,
-        toolCallSafety: 'no-tools',
-        silentSwapDetected: false,
-        cacheStatus: 'HIT',
-        receiptPersisted: Boolean(hitShouldPersist && hitStore),
-        rateLimit: mediaQuota.rateLimit,
-        signature: signedReceipt.signature,
-      });
-
-      return new Response(cachedHit.bodyText, {
-        status: 200,
-        headers: {
-          'Content-Type': cachedHit.contentType,
-          'Cache-Control': 'no-store',
-          ...wiresealHeaders,
-        },
-      });
+      }).catch(() => {});
     }
   }
+}
 
-  const plan = await buildMediaCandidates({
-    c,
-    principal,
-    requestedModel,
-    expectedModalities,
-    userId: principal.userId,
-    zdrOnly,
-    allowFallback,
-    preloadedCooldowns: preloadedMediaCooldowns,
-  });
-  if (!plan.ok) {
-    releaseMediaLeaseOnAbort();
-    return c.json(
-      {
-        error: {
-          message: plan.message,
-          type:
-            plan.status === 401
-              ? 'authentication_error'
-              : plan.status === 403
-                ? 'permission_error'
-                : plan.status === 503
-                  ? 'server_error'
-                  : 'invalid_request_error',
-          code: plan.code,
-          ...(plan.wireseal ? { wireseal: plan.wireseal } : {}),
-        },
-      },
-      plan.status,
-    );
-  }
-
+async function executeMediaCandidates(
+  options: MediaPipelineOptions,
+  plan: Extract<Awaited<ReturnType<typeof buildMediaCandidates>>, { ok: true }>,
+) {
+  const { c, principal } = options;
+  const runtime = c.get('runtime');
   const attemptedProviders: string[] = [];
-  const exhaustedProviders: WiresealExhaustedProviderInfo[] = [];
-  const exhausted402Credentials = new Set<string>();
+  const deadlineMs = runtime.now() + DEFAULT_MEDIA_TIMEOUT_MS;
+  const exhaustedProviders = [...plan.cooled];
+  let retryAtMs = Math.min(...plan.cooled.map((item) => item.cooldownUntilMs));
+  const exhaustedCredentials = new Set<string>();
   let failoverCount = 0;
   let lastFailoverReason: string | undefined;
   let lastError: MediaUpstreamError | null = null;
 
   for (let i = 0; i < plan.candidates.length; i++) {
+    if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
     const candidate = plan.candidates[i]!;
     const credKey = `${candidate.route.provider}:${candidate.keyLabel}`;
-    if (exhausted402Credentials.has(credKey)) {
+    if (exhaustedCredentials.has(credKey)) {
       continue;
     }
     attemptedProviders.push(candidate.route.provider);
 
     try {
-      const rawOutput = await invoker(candidate);
-      let finalBodyBytes = rawOutput.body;
-      if (
-        redactSession &&
-        redactSession.active &&
-        redactSession.mode === 'reversible' &&
-        redactSession.redactedCount > 0 &&
-        rawOutput.contentType.toLowerCase().includes('json')
-      ) {
-        try {
-          const decoded = JSON.parse(new TextDecoder().decode(rawOutput.body)) as unknown;
-          const unmasked = unmaskUnknownJsonValue(decoded, redactSession);
-          finalBodyBytes = new TextEncoder().encode(JSON.stringify(unmasked));
-        } catch {
-          // Leave raw bytes intact if response is non-JSON
-        }
-      }
-      const output: MediaUpstreamOutput = { ...rawOutput, body: finalBodyBytes };
-      const endMs = runtime.now();
-      const latencyMs = Math.max(1, endMs - startMs);
-      const receiptId = generateReceiptId();
-      const [requestSha256, responseSha256] = await Promise.all([
-        sha256BytesHex(requestBytes),
-        sha256BytesHex(output.body),
-      ]);
-
-      let signedReceipt;
-      try {
-        signedReceipt = await createSignedWiresealReceipt({
-          env: c.env,
-          receiptId,
-          modelRequested: requestedModel,
-          modelServed: candidate.model.id,
-          upstreamProvider: candidate.route.provider,
-          upstreamRequestId: output.upstreamRequestId,
-          proofTier: 'T1-Audited',
-          quotaSource: candidate.quotaSource,
-          stream: false,
-          requestSha256,
-          responseSha256,
-          promptTokens: null,
-          completionTokens: null,
-          ttftMs: latencyMs,
-          latencyMs,
-          issuedAtIso: new Date(endMs).toISOString(),
-          upstreamOrigin: output.upstreamOrigin,
-          upstreamModelRequested: candidate.route.upstreamModelId,
-          upstreamModelReturned: candidate.route.upstreamModelId,
-          silentSwapDetected: false,
-          toolCallSafety: 'no-tools',
-          zdrEnforced: zdrOnly || candidate.route.privacyPolicy === 'zdr',
-          privacyPolicy: candidate.route.privacyPolicy,
-          failoverCount,
-          ...(lastFailoverReason ? { failoverReason: lastFailoverReason } : {}),
-          attemptedProviders,
-        });
-      } catch (signErr) {
-        if (signErr instanceof SigningKeyUnavailableError) {
-          releaseMediaLeaseOnAbort();
-          return c.json(
-            {
-              error: {
-                message: signErr.message,
-                type: 'server_error',
-                code: 'signing_key_unavailable',
-              },
-            },
-            503,
-          );
-        }
-        throw signErr;
-      }
-
-      const store = resolveReceiptStore(c.env, runtime.receiptStore);
-      const shouldPersist = shouldPersistReceiptForRequest({
-        headers: c.req.raw.headers,
-        isPlayground: principal.isPlayground,
-        isLiveProof: principal.isLiveProof,
-        receiptId,
-        sampleRate: parseReceiptPersistSampleRate(c.env.RECEIPT_PERSIST_SAMPLE_RATE),
-      });
-      if (shouldPersist) {
-        const persistTask = persistReceiptIfRequested({
-          shouldPersist: true,
-          receiptStore: store,
-          receipt: signedReceipt,
-        });
-        if (c.req.header('x-wireseal-sync-receipt') === 'true') {
-          await persistTask;
-        } else {
-          safeWaitUntil(c, persistTask);
-        }
-      }
-      if (cacheDecision.active && edgeCacheUrl && output.contentType.toLowerCase().includes('json')) {
-        safeWaitUntil(
-          c,
-          writeEdgeResponseCache(
-            edgeCacheUrl,
-            {
-              bodyText: new TextDecoder().decode(output.body),
-              contentType: output.contentType,
-              modelServed: candidate.model.id,
-              upstreamProvider: candidate.route.provider,
-              proofTier: 'T1-Audited',
-              quotaSource: candidate.quotaSource,
-              promptTokens: null,
-              completionTokens: null,
-            },
-            cacheDecision.ttlSeconds,
-            endMs,
-          ).catch(() => {}),
-        );
-      }
-
-      safeWaitUntil(
-        c,
-        Promise.allSettled([
-          releaseQuotaAndRecordCall(c.env, {
-            userId: principal.userId,
-            leaseId: mediaQuota.leaseId,
-            actualTokens: 0,
-            modelId: candidate.model.id,
-            modelRequested: requestedModel,
-            provider: candidate.route.provider,
-            promptTokens: 0,
-            completionTokens: 0,
-            cacheHit: false,
-            status: 200,
-            latencyMs,
-            failoversDodged: failoverCount,
-            apiKeyId: principal.apiKeyId,
-            receiptId,
-            nowMs: endMs,
-          }),
-          incrementApiKeyUsageAsync({
-            env: c.env,
-            apiKeyId: principal.apiKeyId,
-            userId: principal.userId,
-            nowMs: endMs,
-            onApiKeyUsed: runtime.onApiKeyUsed,
-          }),
-          emitGatewayTelemetryAndObservability({
-            env: c.env,
-            fetchImpl: runtime.fetchImpl,
-            nowMs: endMs,
-            receiptId,
-            userId: principal.userId,
-            protocol: 'openai',
-            modelRequested: requestedModel,
-            modelServed: candidate.model.id,
-            upstreamProvider: candidate.route.provider,
-            quotaSource: candidate.quotaSource,
-            status: 200,
-            stream: false,
-            promptTokens: 0,
-            completionTokens: 0,
-            ttftMs: latencyMs,
-            latencyMs,
-            failoverCount,
-            zdrEnforced: zdrOnly || candidate.route.privacyPolicy === 'zdr',
-            redactedCount: redactSession?.redactedCount ?? 0,
-          }),
-        ]),
-      );
-
-      const cacheHeaderStatus = cacheDecision.active
-        ? ('MISS' as const)
-        : cacheDecision.emitHeader
-          ? ('BYPASS' as const)
-          : undefined;
-
-      const wiresealHeaders = buildWiresealHeaders({
-        receiptId,
-        modelRequested: requestedModel,
-        modelServed: candidate.model.id,
-        upstreamProvider: candidate.route.provider,
-        upstreamRequestId: output.upstreamRequestId,
-        proofTier: 'T1-Audited',
-        quotaSource: candidate.quotaSource,
-        failoverCount,
-        ...(lastFailoverReason ? { failoverReason: lastFailoverReason } : {}),
-        attemptedProviders,
-        zdrEnforced: zdrOnly || candidate.route.privacyPolicy === 'zdr',
-        toolCallSafety: 'no-tools',
-        silentSwapDetected: false,
-        receiptPersisted: Boolean(shouldPersist && store),
-        rateLimit: mediaQuota.rateLimit,
-        ...(cacheHeaderStatus ? { cacheStatus: cacheHeaderStatus } : {}),
-        ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),
-        signature: signedReceipt.signature,
-      });
-
-      const responseBytes = new Uint8Array(output.body.byteLength);
-      responseBytes.set(output.body);
-      return new Response(responseBytes.buffer, {
-        status: 200,
-        headers: {
-          'Content-Type': output.contentType,
-          'Cache-Control': 'no-store',
-          ...wiresealHeaders,
-          ...(output.extraHeaders ?? {}),
-        },
-      });
+      const output = await invokeMediaCandidate(options, candidate, deadlineMs);
+      return { candidate, output, attemptedProviders, failoverCount, failoverReason: lastFailoverReason };
     } catch (err) {
-      if (err instanceof SigningKeyUnavailableError) {
-        releaseMediaLeaseOnAbort();
-        return c.json(
-          {
-            error: {
-              message: err.message,
-              type: 'server_error',
-              code: 'signing_key_unavailable',
-            },
-          },
-          503,
-        );
-      }
+      if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
       const mediaErr =
         err instanceof MediaUpstreamError
           ? err
-          : new MediaUpstreamError({
+          : err instanceof SyntaxError
+            ? invalidMediaOutput(candidate.route.provider, 'Invalid upstream JSON response.')
+            : new MediaUpstreamError({
               status: 502,
               message: err instanceof Error ? err.message : 'Upstream media call failed.',
               provider: candidate.route.provider,
@@ -1504,36 +1497,35 @@ async function runMediaPipeline(options: {
 
       if (mediaErr.status === 402 || mediaErr.status === 429) {
         const is402 = mediaErr.status === 402;
-        if (is402) {
-          exhausted402Credentials.add(`${candidate.route.provider}:${candidate.keyLabel}`);
-        }
+        exhaustedCredentials.add(credKey);
         const durationSeconds = is402
           ? BALANCE_EXHAUSTED_COOLDOWN_SECONDS
-          : Math.max(15, Math.min(300, mediaErr.retryAfterSeconds ?? 60));
+          : clampCooldownSeconds(mediaErr.retryAfterSeconds ?? 60);
         lastFailoverReason = is402 ? BALANCE_EXHAUSTED_COOLDOWN_REASON : 'upstream_429_rate_limited';
+        const cooldownUntilMs = runtime.now() + durationSeconds * 1000;
+        retryAtMs = Math.min(retryAtMs, cooldownUntilMs);
         exhaustedProviders.push({
+          status: mediaErr.status,
           provider: candidate.route.provider,
           reason: mediaErr.message.slice(0, 160),
           retryAfterSeconds: durationSeconds,
-          cooldownUntilMs: runtime.now() + durationSeconds * 1000,
+          cooldownUntilMs,
         });
-        safeWaitUntil(
-          c,
-          setProviderCooldown(c.env, {
-            userId: principal.userId,
-            provider: candidate.route.provider,
-            keyLabel: candidate.keyLabel,
-            durationSeconds,
-            reason: lastFailoverReason,
-            nowMs: runtime.now(),
-          }).catch(() => {}),
-        );
+        await setProviderCooldown(c.env, {
+          userId: principal.userId,
+          provider: candidate.route.provider,
+          keyLabel: candidate.keyLabel,
+          durationSeconds,
+          reason: lastFailoverReason,
+          nowMs: runtime.now(),
+        }).catch(() => {});
       } else {
         lastFailoverReason = `upstream_${mediaErr.status}`;
         if (mediaErr.status >= 500) {
           exhaustedProviders.push({
             provider: candidate.route.provider,
             reason: mediaErr.message.slice(0, 160),
+            status: mediaErr.status,
             retryAfterSeconds: 30,
             cooldownUntilMs: runtime.now() + 30_000,
           });
@@ -1542,8 +1534,8 @@ async function runMediaPipeline(options: {
 
       const hasRemainingCandidate = plan.candidates
         .slice(i + 1)
-        .some((next) => !exhausted402Credentials.has(`${next.route.provider}:${next.keyLabel}`));
-      if (hasRemainingCandidate && isFailoverStatus(mediaErr.status)) {
+        .some((next) => !exhaustedCredentials.has(`${next.route.provider}:${next.keyLabel}`));
+      if (hasRemainingCandidate && mediaErr.code !== 'upstream_timeout' && isFailoverStatus(mediaErr.status)) {
         failoverCount++;
         continue;
       }
@@ -1551,12 +1543,12 @@ async function runMediaPipeline(options: {
     }
   }
 
-  releaseMediaLeaseOnAbort();
-  const rawErrStatus = lastError?.status ?? 502;
+  if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
+  const exhausted = !lastError || lastError.status === 402 || lastError.status === 429;
+  const rawErrStatus = lastError && !exhausted ? lastError.status : 429;
   const errStatus = (
     rawErrStatus === 400 ||
     rawErrStatus === 401 ||
-    rawErrStatus === 402 ||
     rawErrStatus === 403 ||
     rawErrStatus === 404 ||
     rawErrStatus === 408 ||
@@ -1570,35 +1562,24 @@ async function runMediaPipeline(options: {
       : rawErrStatus >= 500
         ? 502
         : 400
-  ) as 400 | 401 | 402 | 403 | 404 | 408 | 422 | 429 | 500 | 502 | 503 | 504;
+  ) as 400 | 401 | 403 | 404 | 408 | 422 | 429 | 500 | 502 | 503 | 504;
 
   const errHeaders: Record<string, string> = {};
-  if (errStatus === 429 || errStatus === 402) {
-    if (
-      lastError?.retryAfterSeconds !== null &&
-      lastError?.retryAfterSeconds !== undefined &&
-      Number.isFinite(lastError.retryAfterSeconds) &&
-      lastError.retryAfterSeconds > 0
-    ) {
-      errHeaders['Retry-After'] = String(Math.ceil(lastError.retryAfterSeconds));
-    } else if (lastError?.retryAfterHeader && lastError.retryAfterHeader.trim().length > 0) {
-      errHeaders['Retry-After'] = lastError.retryAfterHeader.trim();
-    } else if (exhaustedProviders.length > 0) {
-      errHeaders['Retry-After'] = String(exhaustedProviders[0]!.retryAfterSeconds);
-    }
+  if (exhausted) {
+    errHeaders['Retry-After'] = String(Math.max(1, Math.ceil((retryAtMs - runtime.now()) / 1000)));
   }
 
   const wiresealContext: WiresealErrorContext | undefined =
-    errStatus === 402 || errStatus === 429 || errStatus >= 500
+    errStatus === 429 || errStatus >= 500
       ? {
           code:
-            errStatus === 402
+            lastError?.status === 402
               ? 'upstream_balance_exhausted'
               : errStatus === 429
                 ? 'upstream_rate_limited'
                 : 'model_offline',
           limitType:
-            errStatus === 402
+            lastError?.status === 402
               ? 'balance_exhausted'
               : errStatus === 429
                 ? 'rpm'
@@ -1613,14 +1594,14 @@ async function runMediaPipeline(options: {
   return c.json(
     {
       error: {
-        message: lastError?.message ?? 'All media upstream routes failed.',
+        message: lastError?.message ?? 'All eligible media credentials are cooling down.',
         type:
           errStatus === 429
             ? 'rate_limit_error'
             : errStatus === 401
               ? 'authentication_error'
               : 'upstream_error',
-        code: lastError?.code ?? 'upstream_failed',
+        code: lastError?.code ?? 'upstream_rate_limited',
         provider: lastError?.provider ?? null,
         attempted_providers: attemptedProviders,
         ...(wiresealContext ? { wireseal: wiresealContext } : {}),
@@ -1651,7 +1632,6 @@ async function assertUpstreamOk(
           : 'upstream_http_error',
     message: cleanErr || `Upstream ${provider} returned HTTP ${res.status}.`,
     retryAfterSeconds: parseRetryAfterSeconds(rawRetryAfter),
-    retryAfterHeader: rawRetryAfter,
   });
 }
 
@@ -1710,7 +1690,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
     expectedModalities: ['image'],
     requestBytes: new TextEncoder().encode(rawBodyText),
     redactSession,
-    invoker: async (candidate) => {
+    invoker: async (candidate, fetchMedia) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'nvidia-nim') {
@@ -1727,7 +1707,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
         if (validatedImage !== undefined) nimBody.image = validatedImage;
         if (typeof parsed.seed === 'number') nimBody.seed = parsed.seed;
 
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -1736,6 +1716,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
           },
           body: JSON.stringify(nimBody),
         });
+        if (res.status === 202) return pendingNvidiaJob(res);
         await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await res.json()) as {
           artifacts?: Array<{ base64?: string }>;
@@ -1781,7 +1762,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
         const cfBody: Record<string, unknown> = { prompt, width, height };
         if (typeof parsed.steps === 'number') cfBody.steps = parsed.steps;
         if (typeof parsed.seed === 'number') cfBody.seed = parsed.seed;
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${cf.apiToken}`,
@@ -1827,7 +1808,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
           ...(typeof parsed.seed === 'number' ? { seed: parsed.seed } : {}),
           ...(validatedImage !== undefined ? { image: validatedImage } : {}),
         };
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -1919,7 +1900,6 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
     inputText = redacted.redactedText;
     redactSession = redacted.session;
   }
-  const runtime = c.get('runtime');
 
   return runMediaPipeline({
     c,
@@ -1929,7 +1909,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
     expectedModalities: ['audio-tts'],
     requestBytes: new TextEncoder().encode(rawBodyText),
     redactSession,
-    invoker: async (candidate) => {
+    invoker: async (candidate, fetchMedia) => {
       const { provider, upstreamModelId } = candidate.route;
       const rawVoice = typeof parsed.voice === 'string' ? parsed.voice.trim() : '';
       const isGenericOpenAiVoice =
@@ -1945,7 +1925,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
       if (provider === 'elevenlabs') {
         const voiceId = encodeURIComponent(requestedVoice);
         const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`;
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             'xi-api-key': candidate.apiKey,
@@ -1969,7 +1949,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
       if (provider === 'cartesia') {
         const endpoint = 'https://api.cartesia.ai/tts/bytes';
         const cartesiaToken = candidate.apiKey.trim().replace(/^Bearer\s+/i, '');
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${cartesiaToken}`,
@@ -2001,7 +1981,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
 
       if (provider === 'inworld') {
         const endpoint = 'https://api.inworld.ai/tts/v1/voice';
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Basic ${candidate.apiKey}`,
@@ -2026,7 +2006,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
 
       if (provider === 'google-ai-studio') {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(upstreamModelId)}:generateContent`;
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             'x-goog-api-key': candidate.apiKey,
@@ -2050,8 +2030,11 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
             content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
           }>;
         };
-        const inline = json.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-        const rawBytes = inline?.data ? base64ToUint8(inline.data) : new Uint8Array();
+        const inline = json.candidates?.flatMap((item) => item.content?.parts ?? [])
+          .find(({ inlineData }) => inlineData?.data?.trim() && /^audio\//i.test(inlineData.mimeType ?? ''))?.inlineData;
+        if (!inline?.data) throw invalidMediaOutput(provider, 'Gemini returned no audio part.');
+        const rawBytes = base64ToUint8(inline.data);
+        if (!rawBytes.length) throw invalidMediaOutput(provider, 'Gemini returned empty audio.');
         const isRawPcm = (inline?.mimeType || '').toLowerCase().includes('l16');
         const wavBytes = isRawPcm ? wrapPcm16MonoAsWav(rawBytes, 24000) : rawBytes;
         return {
@@ -2073,7 +2056,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
           });
         }
         const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cf.accountId}/ai/run/${upstreamModelId}`;
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${cf.apiToken}`,
@@ -2116,7 +2099,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
           typeof parsed.response_format === 'string' && parsed.response_format.trim()
             ? parsed.response_format.trim()
             : 'wav';
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -2156,7 +2139,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
             ? { reference_id: requestedVoice }
             : {}),
         };
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -2183,7 +2166,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
           typeof parsed.response_format === 'string' && parsed.response_format.trim()
             ? parsed.response_format.trim()
             : 'mp3';
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -2279,7 +2262,6 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
     redactSession = redacted.session;
   }
   const language = typeof formData.get('language') === 'string' ? String(formData.get('language')) : undefined;
-  const runtime = c.get('runtime');
 
   let cachedAudioBase64: string | null = null;
   const getAudioBase64 = (): string => {
@@ -2297,7 +2279,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
     expectedModalities: ['audio-stt'],
     requestBytes: fileBytes,
     redactSession,
-    invoker: async (candidate) => {
+    invoker: async (candidate, fetchMedia) => {
       const { provider, upstreamModelId } = candidate.route;
       const audioMimeType = inferAudioMimeType(fileEntry.type, fileEntry.name);
       const audioFileName = fileEntry.name || 'audio.mp3';
@@ -2309,7 +2291,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
           : language
             ? `Transcribe the spoken audio verbatim in language "${language}". Return only the transcription text.`
             : 'Transcribe the spoken audio accurately verbatim. Return only the transcription text.';
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             'x-goog-api-key': candidate.apiKey,
@@ -2330,7 +2312,6 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
               },
             ],
           }),
-          signal: c.req.raw.signal,
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await res.json()) as {
@@ -2366,8 +2347,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
         );
         outbound.append('model_id', upstreamModelId);
         if (language) outbound.append('language_code', language);
-        const res = await fetchWithTimeout(
-          runtime.fetchImpl,
+        const res = await fetchMedia(
           'https://api.elevenlabs.io/v1/speech-to-text',
           {
             method: 'POST',
@@ -2375,7 +2355,6 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
               'xi-api-key': candidate.apiKey,
             },
             body: outbound,
-            signal: c.req.raw.signal,
           },
         );
         await assertUpstreamOk(res, provider, candidate.apiKey);
@@ -2409,14 +2388,13 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
         outbound.append('model', upstreamModelId);
         if (language) outbound.append('language', language);
         const cartesiaToken = candidate.apiKey.trim().replace(/^Bearer\s+/i, '');
-        const res = await fetchWithTimeout(runtime.fetchImpl, 'https://api.cartesia.ai/stt', {
+        const res = await fetchMedia('https://api.cartesia.ai/stt', {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${cartesiaToken}`,
             'Cartesia-Version': CARTESIA_API_VERSION,
           },
           body: outbound,
-          signal: c.req.raw.signal,
         });
         await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await res.json()) as Record<string, unknown> & {
@@ -2455,8 +2433,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
         if (effectivePrompt) {
           outbound.append('prompt', effectivePrompt);
         }
-        const res = await fetchWithTimeout(
-          runtime.fetchImpl,
+        const res = await fetchMedia(
           'https://api.groq.com/openai/v1/audio/transcriptions',
           {
             method: 'POST',
@@ -2464,7 +2441,6 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
               Authorization: `Bearer ${candidate.apiKey}`,
             },
             body: outbound,
-            signal: c.req.raw.signal,
           },
         );
         await assertUpstreamOk(res, provider, candidate.apiKey);
@@ -2489,7 +2465,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
         const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cf.accountId}/ai/run/${upstreamModelId}`;
         const isWhisper = upstreamModelId.includes('whisper');
         const res = isWhisper
-          ? await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          ? await fetchMedia(endpoint, {
               method: 'POST',
               headers: {
                 Authorization: `Bearer ${cf.apiToken}`,
@@ -2499,9 +2475,8 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
                 audio: getAudioBase64(),
                 ...(language ? { language } : {}),
               }),
-              signal: c.req.raw.signal,
             })
-          : await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          : await fetchMedia(endpoint, {
               method: 'POST',
               headers: {
                 Authorization: `Bearer ${cf.apiToken}`,
@@ -2512,7 +2487,6 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
                 rawCopy.set(fileBytes);
                 return rawCopy.buffer;
               })(),
-              signal: c.req.raw.signal,
             });
         await assertUpstreamOk(res, provider, cf.apiToken);
         const json = (await res.json()) as {
@@ -2562,8 +2536,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
         if (effectivePrompt) {
           outbound.append('prompt', effectivePrompt);
         }
-        const res = await fetchWithTimeout(
-          runtime.fetchImpl,
+        const res = await fetchMedia(
           'https://vaaya.ai/api/llm/v1/audio/transcriptions',
           {
             method: 'POST',
@@ -2571,7 +2544,6 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
               Authorization: `Bearer ${candidate.apiKey}`,
             },
             body: outbound,
-            signal: c.req.raw.signal,
           },
         );
         await assertUpstreamOk(res, provider, candidate.apiKey);
@@ -2627,7 +2599,6 @@ mediaRoute.post('/v1/embeddings', async (c) => {
     redactSession = redacted.session;
   }
   const effectiveInput = effectiveParsed.input;
-  const runtime = c.get('runtime');
 
   return runMediaPipeline({
     c,
@@ -2635,11 +2606,19 @@ mediaRoute.post('/v1/embeddings', async (c) => {
     startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['embeddings'],
+    validateJson: (value, provider) => {
+      const inputs = provider === 'cohere' && Array.isArray(effectiveParsed.inputs) && effectiveParsed.inputs.length
+        ? effectiveParsed.inputs
+        : effectiveInput;
+      // A single sequence of token IDs represents one input.
+      const count = Array.isArray(inputs) && typeof inputs[0] !== 'number' ? inputs.length : 1;
+      return validEmbeddings(value, count);
+    },
     requestBytes: new TextEncoder().encode(rawBodyText),
     cacheEligible: true,
     cacheNormalizedBody: effectiveParsed,
     redactSession,
-    invoker: async (candidate) => {
+    invoker: async (candidate, fetchMedia) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'google-ai-studio') {
@@ -2655,7 +2634,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
 
         if (contents.length === 1) {
           const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(upstreamModelId)}:embedContent`;
-          const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+          const res = await fetchMedia(endpoint, {
             method: 'POST',
             headers: {
               'x-goog-api-key': candidate.apiKey,
@@ -2686,7 +2665,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
         }
 
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(upstreamModelId)}:batchEmbedContents`;
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             'x-goog-api-key': candidate.apiKey,
@@ -2745,7 +2724,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
         } else {
           cohereBody.texts = normalizeTextEmbeddingInputs(effectiveInput, provider, 'Cohere');
         }
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -2813,7 +2792,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
         ) {
           embedBody.input_type = 'query';
         }
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers,
           body: JSON.stringify(embedBody),
@@ -2843,7 +2822,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
           provider,
           'Cloudflare Workers AI',
         );
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${cf.apiToken}`,
@@ -2924,7 +2903,6 @@ mediaRoute.post('/v1/rerank', async (c) => {
     redactSession = redacted.session;
   }
   const topN = typeof parsed.top_n === 'number' && parsed.top_n > 0 ? parsed.top_n : effectiveDocuments.length;
-  const runtime = c.get('runtime');
 
   return runMediaPipeline({
     c,
@@ -2936,7 +2914,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
     cacheEligible: true,
     cacheNormalizedBody: effectiveParsed,
     redactSession,
-    invoker: async (candidate) => {
+    invoker: async (candidate, fetchMedia) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'cohere') {
@@ -2944,7 +2922,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
         const stringDocs = effectiveDocuments.map((doc) =>
           typeof doc === 'string' ? doc : JSON.stringify(doc),
         );
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -2981,7 +2959,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
         const stringDocs = effectiveDocuments.map((doc) =>
           typeof doc === 'string' ? doc : JSON.stringify(doc),
         );
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -3030,7 +3008,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
         const passages = effectiveDocuments.map((doc) => ({
           text: typeof doc === 'string' ? doc : JSON.stringify(doc),
         }));
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -3074,7 +3052,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
         const contexts = effectiveDocuments.map((doc) => ({
           text: typeof doc === 'string' ? doc : JSON.stringify(doc),
         }));
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${cf.apiToken}`,
@@ -3170,7 +3148,6 @@ mediaRoute.post('/v1/ocr', async (c) => {
     effectiveParsed = redacted.value;
     redactSession = redacted.session;
   }
-  const runtime = c.get('runtime');
 
   return runMediaPipeline({
     c,
@@ -3182,12 +3159,12 @@ mediaRoute.post('/v1/ocr', async (c) => {
     cacheEligible: true,
     cacheNormalizedBody: effectiveParsed,
     redactSession,
-    invoker: async (candidate) => {
+    invoker: async (candidate, fetchMedia) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'nvidia-nim') {
         const endpoint = `https://ai.api.nvidia.com/v1/cv/${upstreamModelId}`;
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -3265,7 +3242,7 @@ mediaRoute.post('/v1/ocr', async (c) => {
           typeof effectiveParsed.prompt === 'string' && effectiveParsed.prompt.trim()
             ? effectiveParsed.prompt.trim()
             : 'Extract all text and tables into clean Markdown.';
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${cf.apiToken}`,
@@ -3314,7 +3291,7 @@ mediaRoute.post('/v1/ocr', async (c) => {
           typeof effectiveParsed.prompt === 'string' && effectiveParsed.prompt.trim()
             ? effectiveParsed.prompt.trim()
             : 'Extract all text and tables from this image verbatim into clean Markdown.';
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -3426,7 +3403,6 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
     prompt = redacted.redactedText;
     redactSession = redacted.session;
   }
-  const runtime = c.get('runtime');
 
   return runMediaPipeline({
     c,
@@ -3436,7 +3412,7 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
     expectedModalities: ['3d'],
     requestBytes: new TextEncoder().encode(rawBodyText),
     redactSession,
-    invoker: async (candidate) => {
+    invoker: async (candidate, fetchMedia) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'nvidia-nim') {
@@ -3451,7 +3427,7 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
           ...(typeof parsed.ss_cfg_scale === 'number' ? { ss_cfg_scale: parsed.ss_cfg_scale } : {}),
           ...(typeof parsed.samples === 'number' ? { samples: parsed.samples } : {}),
         };
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -3521,7 +3497,6 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
     prompt = redacted.redactedText;
     redactSession = redacted.session;
   }
-  const runtime = c.get('runtime');
 
   return runMediaPipeline({
     c,
@@ -3531,11 +3506,11 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
     expectedModalities: ['video'],
     requestBytes: new TextEncoder().encode(rawBodyText),
     redactSession,
-    invoker: async (candidate) => {
+    invoker: async (candidate, fetchMedia) => {
       const { provider, upstreamModelId } = candidate.route;
       if (provider === 'nvidia-nim') {
         const endpoint = `https://ai.api.nvidia.com/v1/genai/${upstreamModelId}`;
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -3547,6 +3522,7 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
             ...(validatedImage !== undefined ? { image: validatedImage } : {}),
           }),
         });
+        if (res.status === 202) return pendingNvidiaJob(res);
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
@@ -3558,7 +3534,7 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
 
       if (provider === 'clod') {
         const endpoint = 'https://api.clod.io/v1/videos/generations';
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -3722,7 +3698,6 @@ mediaRoute.post('/v1/decisions', async (c) => {
     sanitizedExtras = redacted.value.extras;
     redactSession = redacted.session;
   }
-  const runtime = c.get('runtime');
   const passthroughExtras = sanitizedExtras;
 
   return runMediaPipeline({
@@ -3731,17 +3706,18 @@ mediaRoute.post('/v1/decisions', async (c) => {
     startMs: auth.startMs,
     requestedModel,
     expectedModalities: ['decision'],
+    validateJson: (value) => validDecision(value, sanitizedQuestions),
     requestBytes: new TextEncoder().encode(rawBodyText),
     cacheEligible: true,
     cacheNormalizedBody: { ...parsed, state: sanitizedState, questions: sanitizedQuestions },
     redactSession,
-    invoker: async (candidate) => {
+    invoker: async (candidate, fetchMedia) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'google-ai-studio') {
         const endpoint = 'https://generativelanguage.googleapis.com/v1beta/decisions';
         const googleExtras = filterDecisionExtrasForProvider(passthroughExtras, 'google-ai-studio');
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             'x-goog-api-key': candidate.apiKey,
@@ -3776,7 +3752,7 @@ mediaRoute.post('/v1/decisions', async (c) => {
       if (provider === 'openrouter') {
         const endpoint = 'https://openrouter.ai/api/v1/decisions';
         const openRouterExtras = filterDecisionExtrasForProvider(passthroughExtras, 'openrouter');
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -3803,7 +3779,7 @@ mediaRoute.post('/v1/decisions', async (c) => {
       if (provider === 'nvidia-nim') {
         const endpoint = 'https://integrate.api.nvidia.com/v1/decisions';
         const nimExtras = filterDecisionExtrasForProvider(passthroughExtras, 'nvidia-nim');
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
@@ -3842,7 +3818,7 @@ mediaRoute.post('/v1/decisions', async (c) => {
           passthroughExtras,
           'cloudflare-workers-ai',
         );
-        const res = await fetchWithTimeout(runtime.fetchImpl, endpoint, {
+        const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${cf.apiToken}`,

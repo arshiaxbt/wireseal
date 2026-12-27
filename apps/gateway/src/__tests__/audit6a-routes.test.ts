@@ -1,0 +1,919 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { setImmediate } from 'node:timers/promises';
+import {
+  getModelById,
+  InMemoryReceiptStore,
+  sha256Hex,
+  verifyReceipt,
+  WIRESEAL_HEADERS as H,
+  type IncidentRecord,
+  type UpstreamProviderId,
+} from '@wireseal/shared';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { createGatewayApp, type CreateGatewayAppOptions } from '../index.js';
+import { resetAuthCachesForTests } from '../lib/auth.js';
+import { recordProviderMaintenanceOutage, resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
+import { resetUserCombosCacheForTests } from '../lib/combos.js';
+import { resetEdgeResponseCacheForTests } from '../lib/edge-cache.js';
+import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
+import { resetModelStatusCacheForTests, resetSessionAffinityCacheForTests } from '../lib/router.js';
+import { getSigningKeyMaterial } from '../lib/signing.js';
+import { resetStatusRouteCacheForTests } from '../routes/status.js';
+import { startStandaloneServer } from '../standalone.js';
+import {
+  createBaseTestEnv,
+  createMockExecutionContext,
+  createSseStream,
+  MockEdgeCache,
+  MockKVNamespace,
+  seedApiKeyInKv,
+} from './helpers.js';
+
+const now = Date.parse('2026-12-27T12:00:00Z');
+const primary = 'z-ai/glm-5.3:free';
+const second = 'prime-intellect/intellect-4:free';
+const chat = { model: primary, messages: [{ role: 'user', content: 'hi' }] };
+const decision = {
+  model: 'wireseal/decision',
+  state: { today: true },
+  questions: { ok: { type: 'predicate', criteria: { true: 'yes', false: 'no' } } },
+};
+const decisionModel = 'perplexity/pplx-decider-v1.3:free';
+const answers = { answers: { ok: true } };
+const cached = { [H.CACHE]: 'true' };
+const persist = { [H.PERSIST_RECEIPT]: 'true' };
+const sync = { ...persist, 'x-wireseal-sync-receipt': 'true' };
+const receiptPath = '/v1/receipts/rcpt_1234567890123456';
+
+beforeEach(() => {
+  resetAuthCachesForTests();
+  resetCatalogSyncCacheForTests();
+  resetModelStatusCacheForTests();
+  resetSessionAffinityCacheForTests();
+  resetUserCombosCacheForTests();
+  resetEdgeResponseCacheForTests();
+  resetFallbackQuotaLimiterForTests();
+  resetStatusRouteCacheForTests();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function gate() {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => { open = resolve; });
+  return { wait, open };
+}
+
+function rpc(method: string, id: string | number | null = 1, params?: unknown) {
+  return { jsonrpc: '2.0', method, id, params };
+}
+
+function tool(name: string, args: Record<string, unknown>, id: number | string = 1) {
+  return rpc('tools/call', id, { name, arguments: args });
+}
+
+function completion(model: string, content: string | null) {
+  return Response.json({
+    id: 'chatcmpl_audit6a',
+    object: 'chat.completion',
+    created: now / 1000,
+    model,
+    choices: [{
+      index: 0,
+      message: { role: 'assistant', content, reasoning_content: 'thinking' },
+      finish_reason: content === null ? 'length' : 'stop',
+    }],
+    usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+  });
+}
+
+async function setup(
+  options: CreateGatewayAppOptions = {},
+  providers: UpstreamProviderId[] = ['openrouter'],
+) {
+  const kv = new MockKVNamespace();
+  const apiKey = 'wsl_live_audit6a_routes_fixture';
+  await seedApiKeyInKv(kv, apiKey, { id: 'key_audit6a', userId: 'user_audit6a' });
+  const env = createBaseTestEnv({
+    GATEWAY_KV: kv,
+    RECEIPT_STORE_DRIVER: 'memory',
+    RECEIPT_PERSIST_SAMPLE_RATE: '0',
+  });
+  const store = new InMemoryReceiptStore();
+  const used = vi.fn(async () => {});
+  const fetchImpl = vi.fn<typeof fetch>(options.fetchImpl ?? (async () => Response.json(answers)));
+  const ctx = createMockExecutionContext();
+  const app = createGatewayApp({
+    now: () => now,
+    receiptStore: store,
+    onApiKeyUsed: used,
+    sleepImpl: async () => {},
+    resolveUserCredentials: async () => providers.map((provider) => ({
+      provider, apiKey: 'fixture', keyLabel: 'personal', quotaSource: 'byok' as const,
+    })),
+    ...options,
+    fetchImpl,
+  });
+  const authorization = 'Bearer ' + apiKey;
+  function post(path: string, body: unknown, headers: Record<string, string> = {}, signal?: AbortSignal) {
+    return app.request(path, {
+      method: 'POST',
+      headers: {
+        authorization,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        ...headers,
+      },
+      body: JSON.stringify(body),
+      signal,
+    }, env, ctx.executionCtx);
+  }
+  function get(path: string, headers: Record<string, string> = {}) {
+    return app.request(path, { headers: { authorization, ...headers } }, env, ctx.executionCtx);
+  }
+  async function call(name: string, args: Record<string, unknown>, path = '/mcp') {
+    const res = await post(path, tool(name, args));
+    expect(res.status).toBe(200);
+    const reply = await res.json() as { result: { isError: boolean; structuredContent: Record<string, unknown> } };
+    expect(reply.result).toBeDefined();
+    return reply.result;
+  }
+  function trackLeases() {
+    const lease = { allowed: true, leaseId: 'lease-1', expiresAtMs: now + 60_000 };
+    const stub = {
+      fetch: vi.fn(async () => new Response(null, { status: 404 })),
+      acquireWithCooldowns: vi.fn(async () => ({ lease, activeCooldowns: [] })),
+      acquire: vi.fn(async () => lease),
+      release: vi.fn(async (_input: unknown) => ({})),
+      releaseAndRecordCall: vi.fn(async (_input: unknown) => ({})),
+    };
+    env.QUOTA_DO = { idFromName: (name) => name, get: () => stub };
+    return stub;
+  }
+  return { kv, env, post, get, call, fetchImpl, used, store, trackLeases, flush: ctx.flushWaitUntil };
+}
+
+describe('Audit 6A media execution and receipt ownership', () => {
+  it.each(['http', 'mcp'])('#1 returns a storage failure once after successful %s inference', async (transport) => {
+    const { call, post, fetchImpl, store, trackLeases, flush } = await setup({}, ['openrouter', 'nvidia-nim']);
+    const quota = trackLeases();
+    const put = vi.spyOn(store, 'putReceipt').mockRejectedValue(new Error('store unavailable'));
+    if (transport === 'mcp') {
+      const result = await call('wireseal_score_decision', decision);
+      expect(result).toMatchObject({
+        isError: true, structuredContent: { code: 'receipt_storage_error', status: 503 },
+      });
+    } else {
+      const response = await post('/v1/decisions', decision, sync);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ error: { code: 'receipt_storage_error' } });
+    }
+    await flush();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(quota.release).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ leaseId: 'lease-1' }));
+    expect(quota.releaseAndRecordCall).not.toHaveBeenCalled();
+  });
+
+  it('#1 #23 never reinvokes a cached decision if its receipt cannot be stored', async () => {
+    const { call, fetchImpl, store, trackLeases, flush, used } = await setup();
+    const args = { ...decision, cache: true };
+    expect((await call('wireseal_score_decision', args)).structuredContent.cache_status).toBe('MISS');
+    await flush();
+    const quota = trackLeases();
+    const put = vi.spyOn(store, 'putReceipt').mockRejectedValue(new Error('down'));
+    expect(await call('wireseal_score_decision', args)).toMatchObject({
+      isError: true, structuredContent: { status: 503, code: 'receipt_storage_error' },
+    });
+    await flush();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(used).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(quota.release).toHaveBeenCalledTimes(1);
+    expect(quota.releaseAndRecordCall).not.toHaveBeenCalled();
+  });
+
+  it('#3 keeps the deadline until a stalled body has been cancelled', async () => {
+    const bodyStarted = gate();
+    const cancel = vi.fn();
+    let signal: AbortSignal | undefined;
+    const { post, trackLeases } = await setup({
+      fetchImpl: async (_, init) => {
+        signal = init?.signal ?? undefined;
+        return new Response(new ReadableStream<Uint8Array>({
+          pull: () => bodyStarted.open(),
+          cancel,
+        }));
+      },
+    });
+    const quota = trackLeases();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = post('/v1/decisions', decision);
+    await bodyStarted.wait;
+    await vi.advanceTimersByTimeAsync(44_999);
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await pending).status).toBe(504);
+    expect(signal?.aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(quota.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('#3 cancels a blocked redirect without reading the body', async () => {
+    const cancel = vi.fn();
+    const { post, fetchImpl } = await setup({
+      fetchImpl: async () => new Response(new ReadableStream({ cancel }), { status: 307 }),
+    });
+    expect((await post('/v1/decisions', { ...decision, model: decisionModel })).status).toBe(502);
+    expect(fetchImpl.mock.calls[0]?.[1]?.redirect).toBe('manual');
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([402, 429])('#6 skips exhausted keys within and across requests after HTTP %i', async (status) => {
+    let clock = now;
+    const { post, fetchImpl } = await setup({
+      now: () => clock,
+      fetchImpl: async () => new Response('exhausted', { status, headers: { 'Retry-After': '90' } }),
+    });
+    const seconds = status === 402 ? 900 : 90;
+    for (const elapsed of [0, 1, seconds - 1]) {
+      clock = now + elapsed * 1000;
+      const response = await post('/v1/decisions', decision);
+      expect(response.status).toBe(429);
+      expect(response.headers.get('Retry-After')).toBe(String(seconds - elapsed));
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    }
+    clock = now + seconds * 1000;
+    await post('/v1/decisions', decision);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('#6 permits another key for the same provider', async () => {
+    const { post, fetchImpl } = await setup({
+      resolveUserCredentials: async () => ['one', 'two'].map((keyLabel) => ({
+        provider: 'openrouter', quotaSource: 'byok', keyLabel, apiKey: keyLabel,
+      })),
+      fetchImpl: async (_, init) => new Headers(init?.headers).get('authorization') === 'Bearer one'
+        ? new Response('limited', { status: 429 }) : Response.json(answers),
+    });
+    expect((await post('/v1/decisions', decision)).status).toBe(200);
+    expect((await post('/v1/decisions', decision)).status).toBe(200);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it('#7 stops decision failover when the client aborts before headers', async () => {
+    const client = new AbortController();
+    const { post, fetchImpl, trackLeases } = await setup({
+      fetchImpl: async () => {
+        client.abort();
+        return new Response('unavailable', { status: 503 });
+      },
+    }, ['openrouter', 'nvidia-nim']);
+    const quota = trackLeases();
+    const response = await post('/v1/decisions', decision, {}, client.signal);
+    expect(response.status).toBe(499);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(quota.release).toHaveBeenCalledTimes(1);
+    expect(quota.releaseAndRecordCall).not.toHaveBeenCalled();
+  });
+
+  it('#3 #7 propagates cancellation during body reading through an MCP media subrequest', async () => {
+    const client = new AbortController();
+    const cancel = vi.fn();
+    const bodyStarted = gate();
+    const { post, fetchImpl, trackLeases } = await setup({
+      fetchImpl: async () => new Response(new ReadableStream({ pull: () => bodyStarted.open(), cancel })),
+    });
+    const quota = trackLeases();
+    const pending = post('/mcp', tool('wireseal_score_decision', decision), {}, client.signal);
+    await bodyStarted.wait;
+    await setImmediate();
+    client.abort();
+    expect(await (await pending).json()).toMatchObject({ result: { isError: true, structuredContent: { status: 499 } } });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(quota.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('#7 aborts MCP audio downloads and cancels unread bodies', async () => {
+    const client = new AbortController();
+    const cancel = vi.fn();
+    const { post, fetchImpl } = await setup({
+      fetchImpl: async () => {
+        client.abort();
+        return new Response(new ReadableStream({ cancel }));
+      },
+    });
+    const res = await post('/mcp', tool('wireseal_transcribe_audio', {
+      audio_url: 'https://example.com/audio.mp3',
+    }), {}, client.signal);
+    expect(await res.json()).toMatchObject({ result: { isError: true, structuredContent: { status: 499 } } });
+    expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('#8 releases the lease when credential resolution rejects', async () => {
+    const { post, trackLeases, fetchImpl, flush } = await setup({
+      resolveUserCredentials: async () => { throw new Error('credentials offline'); },
+    });
+    const quota = trackLeases();
+    expect((await post('/v1/decisions', decision)).status).toBe(500);
+    await flush();
+    expect(quota.acquireWithCooldowns).toHaveBeenCalledTimes(1);
+    expect(quota.release).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ leaseId: 'lease-1' }));
+    expect(quota.releaseAndRecordCall).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each(['{"answers":', '{}', '[]', '{"answers":[]}', '{"answers":{"different":true}}'])(
+    '#9 rejects malformed decision data before signing or caching %s', async (body) => {
+      const { post, call, fetchImpl, store, flush } = await setup({
+        fetchImpl: async () => new Response(body, { headers: { 'Content-Type': 'application/json' } }),
+      });
+      const put = vi.spyOn(store, 'putReceipt');
+      const request = { ...decision, model: decisionModel };
+      for (let i = 0; i < 2; i++) {
+        const res = await post('/v1/decisions', request, { ...cached, ...sync });
+        expect(res.status).toBe(502);
+        expect(res.headers.has(H.RECEIPT_ID)).toBe(false);
+        expect(await res.json()).toMatchObject({ error: { code: 'invalid_upstream_response' } });
+        await flush();
+      }
+      expect(await call('wireseal_score_decision', { ...request, cache: true })).toMatchObject({
+        isError: true, structuredContent: { code: 'invalid_upstream_response', status: 502 },
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+      expect(put).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['google-ai-studio', 'google/gemini-embedding-2', { embeddings: [{ values: [1] }] }],
+    ['cohere', 'cohere/embed-v5.0-pro', { embeddings: { float: [[1]] } }],
+    ['cohere', 'cohere/embed-v5.0-pro', { embeddings: [[1], []] }],
+    ['cohere', 'cohere/embed-v5.0-pro', { embeddings: [[1], ['2']] }],
+    ['openrouter', 'nvidia/nemotron-3.5-embed-8b:free', { data: [{ embedding: [1] }, { embedding: [null] }] }],
+    ['openrouter', 'nvidia/nemotron-3.5-embed-8b:free', { data: [{ index: 0, embedding: [1] }, { index: 0, embedding: [2] }] }],
+  ] as const)('#10 rejects incomplete or malformed %s embedding batches', async (provider, model, body) => {
+    const { post, fetchImpl, flush } = await setup({ fetchImpl: async () => Response.json(body) }, [provider]);
+    for (let i = 0; i < 2; i++) {
+      const res = await post('/v1/embeddings', { model, input: ['A', 'B'] }, cached);
+      expect(res.status).toBe(502);
+      expect(res.headers.has(H.RECEIPT_ID)).toBe(false);
+      await flush();
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['images', 'black-forest-labs/flux-3-image-klein'],
+    ['videos', 'nvidia/cosmos-3'],
+  ])('#11 preserves pending NVIDIA %s jobs and their polling metadata', async (kind, model) => {
+    const headers = { Location: 'https://example.com/job/a', 'Retry-After': '4', 'nvcf-reqid': 'job-a' };
+    const { post, fetchImpl, flush } = await setup({
+      fetchImpl: async () => Response.json({ status: 'pending' }, { status: 202, headers }),
+    }, ['nvidia-nim']);
+    for (let i = 0; i < 2; i++) {
+      const res = await post('/v1/' + kind + '/generations', { model, prompt: 'tree' }, cached);
+      expect(res.status).toBe(202);
+      for (const [name, value] of Object.entries(headers)) expect(res.headers.get(name)).toBe(value);
+      expect(await res.json()).toEqual({ status: 'pending', 'nvcf-reqid': 'job-a' });
+      await flush();
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('#11 rejects invalid pending job metadata instead of forwarding it', async () => {
+    const { post } = await setup({
+      fetchImpl: async () => Response.json({ status: 'pending' }, {
+        status: 202, headers: { 'nvcf-reqid': 'not a valid id', Location: 'data:,invalid' },
+      }),
+    }, ['nvidia-nim']);
+    const res = await post('/v1/videos/generations', { model: 'nvidia/cosmos-3', prompt: 'tree' });
+    expect(res.status).toBe(502);
+    expect(res.headers.has('location')).toBe(false);
+    expect(res.headers.has(H.RECEIPT_ID)).toBe(false);
+  });
+
+  it.each([
+    ['inworld', 'inworld/tts-2', {}],
+    ['inworld', 'inworld/tts-2', { audioContent: '  ' }],
+    ['google-ai-studio', 'google/gemini-3.8-flash-tts', { candidates: [{ content: { parts: [{ text: 'sorry' }] } }] }],
+    ['google-ai-studio', 'google/gemini-3.8-flash-tts', { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16', data: ' ' } }] } }] }],
+  ] as const)('#12 rejects empty or text-only speech from %s', async (provider, model, body) => {
+    const { post } = await setup({ fetchImpl: async () => Response.json(body) }, [provider]);
+    const res = await post('/v1/audio/speech', { model, input: 'hi' });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ error: { code: 'invalid_upstream_response' } });
+  });
+
+  it.each([['audio/mpeg', ''], ['text/plain', 'no audio']])(
+    '#12 rejects unusable binary speech responses of type %s', async (contentType, body) => {
+      const { post } = await setup({
+        fetchImpl: async () => new Response(body, { headers: { 'Content-Type': contentType } }),
+      }, ['elevenlabs']);
+      const res = await post('/v1/audio/speech', { model: 'elevenlabs/eleven-v3', input: 'hi' });
+      expect(res.status).toBe(502);
+      expect(await res.json()).toMatchObject({ error: { code: 'invalid_upstream_response' } });
+    },
+  );
+
+  it('#12 searches Gemini parts for the audio', async () => {
+    const parts = [{ text: 'preface' }, { inlineData: { mimeType: 'audio/wav', data: btoa('WAV') } }];
+    const { post } = await setup({
+      fetchImpl: async () => Response.json({ candidates: [{ content: { parts } }] }),
+    }, ['google-ai-studio']);
+    const res = await post('/v1/audio/speech', { model: 'google/gemini-3.8-flash-tts', input: 'hi' });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('WAV');
+  });
+
+  it('#23 waits for a new persisted receipt on cached MCP decisions', async () => {
+    const { call, flush, store, fetchImpl, post } = await setup();
+    const args = { ...decision, cache: true };
+    const miss = await call('wireseal_score_decision', args);
+    await flush();
+    expect(miss.structuredContent.cache_status).toBe('MISS');
+    const first = String(miss.structuredContent.receipt_id);
+    expect(await store.getReceipt(first)).not.toBeNull();
+
+    const started = gate();
+    const release = gate();
+    const put = store.putReceipt.bind(store);
+    vi.spyOn(store, 'putReceipt').mockImplementationOnce(async (...params) => {
+      started.open();
+      await release.wait;
+      await put(...params);
+    });
+    let returned = false;
+    const pending = call('wireseal_score_decision', args).then((result) => {
+      returned = true;
+      return result;
+    });
+    await started.wait;
+    await setImmediate();
+    expect(returned).toBe(false);
+    release.open();
+    const hit = await pending;
+    const secondId = String(hit.structuredContent.receipt_id);
+    expect(secondId).not.toBe(first);
+    expect(hit.structuredContent.cache_status).toBe('HIT');
+    expect(await store.getReceipt(secondId)).not.toBeNull();
+    const res = await post('/v1/decisions', decision, { ...cached, 'x-wireseal-sync-receipt': 'true' });
+    expect(res.headers.get(H.CACHE)).toBe('HIT');
+    expect(res.headers.get(H.RECEIPT_PERSISTED)).toBe('true');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Audit 6A Chat Completions cache', () => {
+  it.each(['json_schema', 'json_object'])('#2 keeps unchecked streaming %s out of sync hits', async (type) => {
+    const fenced = '```json\n{"ok":true}\n```';
+    const { post, flush, fetchImpl } = await setup({
+      fetchImpl: async (_, init) => {
+        const { stream, model } = JSON.parse(String(init?.body));
+        if (!stream) return completion(model, fenced);
+        const chunk = {
+          id: 'chatcmpl_test', model, object: 'chat.completion.chunk', created: now / 1000,
+          choices: [{ index: 0, delta: { role: 'assistant', content: fenced }, finish_reason: 'stop' }],
+        };
+        return new Response(createSseStream(['data: ' + JSON.stringify(chunk) + '\n\n', 'data: [DONE]\n\n']), {
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      },
+    });
+    const schema = {
+      type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false,
+    };
+    const response_format = type === 'json_object'
+      ? { type } : { type, json_schema: { name: 'answer', strict: true, schema } };
+    const body = { ...chat, response_format };
+    const res = await post('/v1/chat/completions', { ...body, stream: true }, cached);
+    expect(res.status).toBe(200);
+    expect(res.headers.get(H.CACHE)).toBe('BYPASS');
+    expect(await res.text()).toContain('[DONE]');
+    await flush();
+    const syncRes = await post('/v1/chat/completions', body, cached);
+    expect(syncRes.status).toBe(200);
+    expect(syncRes.headers.get(H.CACHE)).toBe('MISS');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    if (type === 'json_schema') {
+      expect(syncRes.headers.get(H.STRUCTURED_OUTPUT)).toBe('validated');
+      expect(await syncRes.json()).toMatchObject({ choices: [{ message: { content: '{"ok":true}' } }] });
+    }
+    await flush();
+    const repeat = await post('/v1/chat/completions', body, cached);
+    if (type === 'json_schema') {
+      expect(repeat.headers.get(H.CACHE)).toBe('HIT');
+      expect(repeat.headers.get(H.STRUCTURED_OUTPUT)).toBe('validated');
+      expect(await repeat.json()).toMatchObject({ choices: [{ message: { content: '{"ok":true}' } }] });
+    } else {
+      expect(repeat.headers.get(H.CACHE)).toBe('MISS');
+    }
+  });
+
+  it('#17 uses one resolved combo snapshot for lookup and routing, including ordered steps', async () => {
+    let steps = [{ modelId: primary }, { modelId: second }];
+    let revision = now;
+    const resolveUserCombos = vi.fn(async () => [{
+      slug: 'test', id: 'preset', name: 'Test', steps, zdrOnly: false,
+      createdAt: new Date(now).toISOString(), updatedAt: new Date(revision).toISOString(),
+    }]);
+    const { post, fetchImpl, flush } = await setup({
+      resolveUserCombos,
+      fetchImpl: async (_, init) => {
+        const { model } = JSON.parse(String(init?.body));
+        return completion(model, model);
+      },
+    });
+    async function run(expectedCache: string, model: string) {
+      const res = await post('/v1/chat/completions', { ...chat, model: 'wireseal/combo/test' }, cached);
+      expect(res.status).toBe(200);
+      expect(res.headers.get(H.CACHE)).toBe(expectedCache);
+      expect(res.headers.get(H.MODEL_SERVED)).toBe(model);
+      await flush();
+    }
+    await run('MISS', primary);
+    await run('HIT', primary);
+    steps = [...steps].reverse();
+    await run('MISS', second);
+    revision += 1000;
+    await run('MISS', second);
+    await run('HIT', second);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(resolveUserCombos).toHaveBeenCalledTimes(5);
+  });
+
+  it('#17 invalidates a warm KV-backed combo when it is deleted', async () => {
+    const { kv, post, flush, fetchImpl } = await setup({ fetchImpl: async () => completion(primary, 'hi') });
+    const key = 'combos:v1:user_audit6a';
+    kv.seed(key, [{ slug: 'test', name: 'Test', id: 'preset', steps: [{ modelId: primary }] }]);
+    const body = { ...chat, model: 'wireseal/combo/test' };
+    expect((await post('/v1/chat/completions', body, cached)).status).toBe(200);
+    await flush();
+    kv.seed(key, []);
+    expect((await post('/v1/chat/completions', body, cached)).status).toBe(404);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('#19 cancels a cached stream without persisting or counting success', async () => {
+    const { post, store, flush, used, trackLeases } = await setup({ fetchImpl: async () => completion(primary, 'hi') });
+    const headers = { ...persist, ...cached };
+    const put = vi.spyOn(store, 'putReceipt');
+    expect((await post('/v1/chat/completions', chat, headers)).status).toBe(200);
+    await flush();
+    expect(used).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledTimes(1);
+    const quota = trackLeases();
+    const res = await post('/v1/chat/completions', { ...chat, stream: true }, headers);
+    expect(res.headers.get(H.CACHE)).toBe('HIT');
+    await res.body!.cancel();
+    await flush();
+    expect(await store.getReceipt(res.headers.get(H.RECEIPT_ID)!)).toBeNull();
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(used).toHaveBeenCalledTimes(1);
+    expect(quota.release).toHaveBeenCalledTimes(1);
+    expect(quota.releaseAndRecordCall).not.toHaveBeenCalled();
+  });
+});
+
+describe('Audit 6A MCP transport and tools', () => {
+  it('#24 isolates storage exceptions and preserves sibling results and IDs', async () => {
+    const { store, post } = await setup();
+    vi.spyOn(store, 'getReceipt').mockRejectedValue(new Error('database details'));
+    const failing = tool('wireseal_verify_receipt', { receipt_id: 'rcpt_1234567890123456' }, 'failing');
+    const single = await post('/mcp', failing);
+    expect(single.status).toBe(200);
+    expect(await single.json()).toMatchObject({ id: 'failing', error: { code: -32603 } });
+    const res = await post('/mcp', [rpc('ping', 1), failing, rpc('ping', 3)]);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject([
+      { id: 1, result: {} },
+      { id: 'failing', error: { code: -32603 } },
+      { id: 3, result: {} },
+    ]);
+  });
+
+  describe.each(['/mcp', '/docs/mcp'])('%s', (path) => {
+    it('#30 detects all explicit acceptable SSE ranges and keeps discovery available', async () => {
+      const { get } = await setup();
+      for (const Accept of ['application/json, text/event-stream', 'Text/Event-Stream, application/json', 'application/json, text/event-stream;q=0.1']) {
+        const response = await get(path, { Accept });
+        expect(response.status).toBe(405);
+        expect(response.headers.get('allow')).toBe('POST, OPTIONS');
+      }
+      for (const Accept of ['application/json', 'text/html,*/*', 'application/json,text/event-stream; q=0']) {
+        const res = await get(path, { Accept });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ endpoint: path });
+      }
+    });
+
+    it('#31 rejects invalid requests without dropping valid batch members', async () => {
+      const { post } = await setup();
+      const items = [
+        rpc('ping', null),
+        rpc('ping', 'bad', 42),
+        rpc('initialize', 2, { capabilities: {}, protocolVersion: '2025-03-26' }),
+        rpc('notifications/initialized', 3),
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 4, result: {} },
+        rpc('ping', 0),
+      ];
+      const res = await post(path, items);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject([
+        { id: null, error: { code: -32600 } },
+        { id: 'bad', error: { code: -32600 } },
+        { id: 2, error: { code: -32600 } },
+        { id: 3, error: { code: -32601 } },
+        { id: 0, result: {} },
+      ]);
+      for (const item of [items[0], items[1], items[3]]) {
+        expect(await (await post(path, item)).json()).toHaveProperty('error.code');
+      }
+    });
+
+    it('#31 accepts responses and notifications with empty 202, including batches', async () => {
+      const { post } = await setup();
+      const result = { jsonrpc: '2.0', id: 10, result: {} };
+      const error = { jsonrpc: '2.0', id: 11, error: { code: -32603, message: 'down' } };
+      const notification = { jsonrpc: '2.0', method: 'ping' };
+      for (const payload of [result, error, notification, [result, error], [result, notification]]) {
+        const response = await post(path, payload);
+        expect(response.status).toBe(202);
+        expect(await response.text()).toBe('');
+      }
+      for (const payload of [{ ...result, method: 'ping' }, { ...result, error: error.error }]) {
+        expect(await (await post(path, payload)).json()).toMatchObject({ error: { code: -32600 } });
+      }
+    });
+  });
+
+  it('#32 advertises and executes string and batch embedding inputs and string decision state', async () => {
+    const { post, call } = await setup({
+      fetchImpl: async (url, init) => {
+        if (String(url).includes('/decisions')) return Response.json(answers);
+        const { input } = JSON.parse(String(init?.body));
+        const count = Array.isArray(input) ? input.length : 1;
+        return Response.json({ data: Array.from({ length: count }, (_, index) => ({ index, embedding: [1] })) });
+      },
+    });
+    const list = await (await post('/mcp', rpc('tools/list'))).json() as {
+      result: { tools: { name: string; inputSchema: unknown }[] };
+    };
+    const schema = (name: string) => list.result.tools.find((t) => t.name === name)?.inputSchema;
+    expect(schema('wireseal_create_embeddings')).toMatchObject({
+      properties: { input: { type: ['string', 'array'] }, inputs: { type: 'array' } },
+      anyOf: [{ required: ['input'] }, { required: ['inputs'] }],
+    });
+    expect(schema('wireseal_score_decision')).toMatchObject({ properties: { state: { type: ['object', 'string'] } } });
+    expect(schema('wireseal_transcribe_audio')).toMatchObject({
+      anyOf: [{ required: ['audio_url'] }, { required: ['audio_base64'] }],
+    });
+    for (const args of [{ input: 'A' }, { input: ['A', 'B'] }, { inputs: ['A', 'B'] }]) {
+      const result = await call('wireseal_create_embeddings', { ...args, model: 'nvidia/nemotron-3.5-embed-8b:free' });
+      expect(result.isError).toBe(false);
+    }
+    expect((await call('wireseal_score_decision', { ...decision, state: 'today' })).isError).toBe(false);
+    for (const invalid of [
+      tool('wireseal_create_embeddings', {}), tool('wireseal_transcribe_audio', {}),
+      tool('wireseal_score_decision', { ...decision, state: 42 }),
+    ]) {
+      expect(await (await post('/mcp', invalid)).json()).toMatchObject({ error: { code: -32602 } });
+    }
+  });
+
+  it('#32 rejects unknown arguments on each strict documentation tool', async () => {
+    const { post } = await setup();
+    const batch = [
+      tool('search_docs', { query: 'docs', extra: true }, 1),
+      tool('get_docs_page', { topic: 'overview', extra: true }, 2),
+      tool('get_endpoint', { endpoint: '/v1/models', extra: true }, 3),
+    ];
+    expect(await (await post('/docs/mcp', batch)).json()).toMatchObject(
+      batch.map(({ id }) => ({ id, error: { code: -32602 } })),
+    );
+  });
+
+  it('#33 returns empty assistant text on both live and cached null content', async () => {
+    const { call, fetchImpl, flush } = await setup({ fetchImpl: async () => completion(primary, null) });
+    const args = { prompt: 'hi', model: primary, cache: true };
+    const first = await call('wireseal_delegate_subtask', args);
+    expect(first.structuredContent.content).toBe('');
+    await flush();
+    const hit = await call('wireseal_delegate_subtask', args);
+    expect(hit.structuredContent).toMatchObject({ content: '', cache_status: 'HIT' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['{', '{"choices":[]}', '{"choices":[{"message":{"content":42}}]}'])(
+    '#33 discards malformed cached completions %s', async (bodyText) => {
+      const edge = new MockEdgeCache();
+      vi.stubGlobal('caches', { default: edge });
+      const { call, fetchImpl, flush } = await setup({ fetchImpl: async () => completion(primary, 'fresh') });
+      const args = { prompt: 'hi', model: primary, cache: true };
+      await call('wireseal_delegate_subtask', args);
+      await flush();
+      const match = edge.match.bind(edge);
+      vi.spyOn(edge, 'match').mockImplementationOnce(async (key) => {
+        const entry = await (await match(key))!.json() as Record<string, unknown>;
+        return Response.json({ ...entry, bodyText });
+      });
+      const result = await call('wireseal_delegate_subtask', args);
+      expect(result.structuredContent.content).toBe('fresh');
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('#34 excludes unavailable models from both the resource and the live tool', async () => {
+    const { env, post, call, flush } = await setup({ fetchImpl: async () => new Response(null, { status: 503 }) });
+    const model = getModelById(primary)!;
+    for (const route of model.routes) {
+      await recordProviderMaintenanceOutage(env, route.provider, 'maintenance', now);
+    }
+    const resource = await (await post('/mcp', rpc('resources/read', 1, { uri: 'wireseal://catalog/models' }))).json() as {
+      result: { contents: [{ text: string }] };
+    };
+    const payload = JSON.parse(resource.result.contents[0].text) as { modelCount: number; models: { id: string }[] };
+    const listed = await call('wireseal_list_live_models', { include_unconnected: true });
+    const ids = payload.models.map((m) => m.id);
+    expect(payload.modelCount).toBeGreaterThan(0);
+    expect(payload.modelCount).toBe(ids.length);
+    expect(ids).not.toContain(primary);
+    expect(ids).toEqual((listed.structuredContent.models as { id: string }[]).map((m) => m.id));
+    await flush();
+  });
+
+  it('#37 publishes the same account quota fields and types as the authenticated endpoint', async () => {
+    const { get, call } = await setup();
+    const endpoint = '/v1/account/quotas';
+    const res = await get(endpoint);
+    expect(res.status).toBe(200);
+    const actual = await res.json() as Record<string, unknown>;
+    const docs = await call('get_endpoint', { endpoint }, '/docs/mcp');
+    const schema = docs.structuredContent.response_schema as { properties: Record<string, { type: string }> };
+    expect(Object.keys(schema.properties).sort()).toEqual(Object.keys(actual).sort());
+    for (const [field, value] of Object.entries(actual)) {
+      expect(schema.properties[field]?.type).toBe(Array.isArray(value) ? 'array' : typeof value);
+    }
+  });
+
+  it.each([primary + ':cache,' + second, primary + ',' + second + ':cache'])(
+    '#38 honors inline cache modifiers on either step of %s', async (model) => {
+      const { call, fetchImpl, flush } = await setup({ fetchImpl: async () => completion(primary, 'cached') });
+      const args = { prompt: 'hi', model };
+      expect((await call('wireseal_delegate_subtask', args)).structuredContent.content).toBe('cached');
+      await flush();
+      const hit = await call('wireseal_delegate_subtask', args);
+      expect(hit.structuredContent).toMatchObject({ content: 'cached', cache_status: 'HIT' });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
+describe('Audit 6A public reads and sandbox', () => {
+  it.each(['throw', 'reject'])('#26 continues on cache match/put failures that %s', async (failure) => {
+    const { get, post, store, flush } = await setup({
+      fetchImpl: async (url) => String(url).endsWith('/decisions')
+        ? Response.json(answers)
+        : new Response(null, { status: 503 }),
+    });
+    const inference = await post('/v1/decisions', decision, sync);
+    const id = inference.headers.get(H.RECEIPT_ID)!;
+    const receipt = (await store.getReceipt(id))!;
+    const read = vi.spyOn(store, 'getReceipt').mockResolvedValue({ ...receipt, merkleIndex: 1 });
+    const fail = () => {
+      const error = new Error('cache failed');
+      if (failure === 'throw') throw error;
+      return Promise.reject(error);
+    };
+    const edge = { match: vi.fn(fail), put: vi.fn(fail) };
+    vi.stubGlobal('caches', { default: edge });
+    const paths = ['/v1/receipts/' + id, '/v1/status', '/v1/observatory', '/v1/incidents'];
+    // Repeat to exercise the isolate-hit write path as well.
+    for (const path of [...paths, ...paths]) {
+      const res = await get(path);
+      expect(res.status, path).toBe(200);
+      expect(await res.json()).toBeTypeOf('object');
+      await flush();
+    }
+    expect(read).toHaveBeenCalledWith(id);
+    expect(edge.match).toHaveBeenCalledTimes(8);
+    expect(edge.put).toHaveBeenCalledTimes(8);
+  });
+
+  it.each(['messages', 'responses'])('#27 emits and signs a complete %s event stream', async (protocol) => {
+    const { post, store, env, fetchImpl } = await setup();
+    const messages = protocol === 'messages';
+    const body = messages ? { stream: true, messages: chat.messages } : { stream: true, input: 'hi' };
+    const response = await post('/v1/sandbox/' + protocol, body, persist);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toMatch(/^text\/event-stream/);
+    const wire = await response.text();
+    const events = wire.trimEnd().split('\n\n').map((frame) => {
+      const [event, data] = frame.split('\n');
+      const payload = JSON.parse(data!.slice('data: '.length));
+      expect(event).toBe('event: ' + payload.type);
+      return payload;
+    });
+    if (messages) {
+      expect(events.map((e) => e.type)).toEqual([
+        'message_start', 'content_block_start', 'content_block_delta',
+        'content_block_stop', 'message_delta', 'message_stop',
+      ]);
+      expect(events[0].message).toMatchObject({ role: 'assistant', content: [], stop_reason: null });
+      expect(events[2].delta.type).toBe('text_delta');
+      expect(events[2].delta.text).toContain('hi');
+      expect(events[4].delta.stop_reason).toBe('end_turn');
+      expect(events[4].usage.output_tokens).toBeGreaterThan(0);
+    } else {
+      expect(events.map((e) => e.type)).toEqual([
+        'response.created', 'response.in_progress', 'response.output_item.added',
+        'response.content_part.added', 'response.output_text.delta', 'response.output_text.done',
+        'response.content_part.done', 'response.output_item.done', 'response.completed',
+      ]);
+      expect(events.map((e) => e.sequence_number)).toEqual(events.map((_, i) => i));
+      expect(events[4].item_id).toBe(events[2].item.id);
+      expect(events[4].delta).toContain('hi');
+      expect(events[5].text).toBe(events[4].delta);
+      expect(events[8].response).toMatchObject({
+        id: events[0].response.id, status: 'completed', output_text: events[4].delta,
+        output: [events[7].item],
+      });
+    }
+    const receipt = (await store.getReceipt(response.headers.get(H.RECEIPT_ID)!))!;
+    expect(receipt).toMatchObject({ stream: true, responseSha256: await sha256Hex(wire) });
+    expect(response.headers.get(H.SIGNATURE)).toBe(receipt.signature);
+    expect(await verifyReceipt(receipt, (await getSigningKeyMaterial(env)).publicKey)).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each(['kv', 'receipts'])('#36 fills the first page after filtering retired providers from %s', async (source) => {
+    const { get, store, kv } = await setup();
+    const incidents: IncidentRecord[] = ['retired', 'also-retired', 'openrouter', 'cohere'].map((provider, i) => ({
+      id: 'event-' + i,
+      type: 'drift-quarantine',
+      modelId: primary,
+      provider,
+      detail: 'fixture',
+      createdAt: new Date(now - i * 1000).toISOString(),
+    }));
+    if (source === 'kv') kv.seed('quarantine:incidents:v1', incidents);
+    else vi.spyOn(store, 'listIncidents').mockImplementation(async (limit) => incidents.slice(0, limit));
+    const page = await get('/v1/incidents?limit=1');
+    expect(await page.json()).toMatchObject({ count: 1, data: [{ id: 'event-2' }] });
+    const all = await get('/v1/incidents?limit=1&include_retired=true');
+    expect(await all.json()).toMatchObject({ count: 1, data: [{ id: 'event-0' }] });
+  });
+});
+
+describe('Audit 6A standalone response failures', () => {
+  async function serve(body: ReadableStream<Uint8Array>, headers: Record<string, string>) {
+    vi.stubGlobal('caches', {
+      default: { match: async () => new Response(body, { headers }), put: async () => {} },
+    });
+    const server = startStandaloneServer({ port: 0, host: '127.0.0.1', env: { ENVIRONMENT: 'test' } });
+    onTestFinished(() => server.close());
+    return fetch('http://127.0.0.1:' + await server.ready + receiptPath);
+  }
+
+  it('#4 replaces a failed stream before the first byte with a fresh 502 entity', async () => {
+    const response = await serve(new ReadableStream({
+      start(controller) { controller.error(new Error('broken')); },
+    }), {
+      'Content-Length': '4096',
+      'Content-Type': 'audio/mpeg',
+      'Content-Encoding': 'gzip',
+      ETag: 'stale',
+      [H.SIGNATURE]: 'stale',
+    });
+    expect(response.status).toBe(502);
+    expect(response.headers.get('content-length')).not.toBe('4096');
+    expect(response.headers.has('content-encoding')).toBe(false);
+    expect(response.headers.has('etag')).toBe(false);
+    expect(response.headers.has(H.SIGNATURE)).toBe(false);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toMatchObject({ error: { type: 'server_error' } });
+  });
+
+  it('#4 interrupts the socket after a partial body without a clean chunked EOF', async () => {
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const response = await serve(new ReadableStream({
+      start(controller) {
+        source = controller;
+        controller.enqueue(new TextEncoder().encode('{"data":'));
+      },
+    }), { 'Content-Type': 'application/json' });
+    expect(response.status).toBe(200);
+    const reader = response.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe('{"data":');
+    source.error(new Error('truncated'));
+    await expect(reader.read()).rejects.toThrow();
+  });
+});

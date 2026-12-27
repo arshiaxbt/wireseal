@@ -176,6 +176,27 @@ export function startStandaloneServer(options?: {
 
   // Standard Node.js 20+ HTTP server with streaming SSE support
   const server = http.createServer(async (req, res) => {
+    function fail(err: unknown, status: 413 | 500 | 502) {
+      if (res.destroyed || res.writableEnded) return;
+      if (res.headersSent) {
+        res.destroy(err instanceof Error ? err : new Error('Response stream failed'));
+        return;
+      }
+      // Discard the failed representation's length, encoding, cache and receipt headers.
+      for (const name of res.getHeaderNames()) res.removeHeader(name);
+      res.statusCode = status;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(JSON.stringify({
+        error: {
+          message: err instanceof PayloadTooLargeError ? err.message :
+            status === 502 ? 'Gateway response stream failed' : 'Internal server error',
+          type: status === 413 ? 'invalid_request_error' : 'server_error',
+          code: status === 413 ? 'payload_too_large' : 'standalone_error',
+        },
+      }));
+    }
+
     try {
       const fallbackHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : displayHost;
       const originHost = req.headers.host || `${fallbackHost}:${port}`;
@@ -205,31 +226,14 @@ export function startStandaloneServer(options?: {
       }
 
       const nodeStream = Readable.fromWeb(webRes.body as unknown as NodeWebReadableStream);
-      nodeStream.on('error', () => {
-        if (!res.writableEnded) res.end();
-      });
+      nodeStream.once('error', (err) => fail(err, 502));
       if (res.destroyed) nodeStream.destroy();
       else {
         res.once('close', () => nodeStream.destroy());
         nodeStream.pipe(res);
       }
     } catch (err) {
-      const status = err instanceof PayloadTooLargeError ? 413 : 500;
-      if (!res.headersSent) {
-        res.statusCode = status;
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.end(
-          JSON.stringify({
-            error: {
-              message: err instanceof PayloadTooLargeError ? err.message : 'Internal server error',
-              type: status === 413 ? 'invalid_request_error' : 'server_error',
-              code: status === 413 ? 'payload_too_large' : 'standalone_error',
-            },
-          }),
-        );
-      } else if (!res.writableEnded) {
-        res.end();
-      }
+      fail(err, err instanceof PayloadTooLargeError ? 413 : 500);
     }
   });
 

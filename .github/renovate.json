@@ -1,0 +1,142 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:best-practices",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "timezone": "UTC",
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "rangeStrategy": "bump",
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "groupName": "security updates",
+    "groupSlug": "security-updates",
+    "labels": [
+      "security",
+      "dependencies"
+    ],
+    "schedule": [
+      "at any time"
+    ],
+    "dependencyDashboardApproval": false
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "before 6am on monday"
+    ],
+    "groupName": "pnpm lockfile maintenance"
+  },
+  "packageRules": [
+    {
+      "description": "Isolate Apache-2.0 package non-major dependency updates to preserve open-core licensing boundaries",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchFileNames": [
+        "packages/shared/package.json",
+        "packages/sdk/package.json",
+        "packages/ai-sdk-provider/package.json",
+        "packages/cli/package.json",
+        "packages/verify-cli/package.json"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "apache-packages-non-major",
+      "groupSlug": "apache-packages-non-major",
+      "labels": [
+        "dependencies",
+        "apache-2.0"
+      ],
+      "schedule": [
+        "before 6am on monday"
+      ]
+    },
+    {
+      "description": "Keep Apache-2.0 Python SDK updates isolated under apache-2.0 boundaries",
+      "matchFileNames": [
+        "packages/python-sdk/**"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "python-sdk-non-major",
+      "groupSlug": "python-sdk-non-major",
+      "labels": [
+        "dependencies",
+        "apache-2.0",
+        "python"
+      ],
+      "schedule": [
+        "before 6am on monday"
+      ]
+    },
+    {
+      "description": "Group AGPL apps, packages/db, and root pnpm non-major updates weekly",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchFileNames": [
+        "package.json",
+        "apps/*/package.json",
+        "packages/db/package.json"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "pnpm-non-major",
+      "groupSlug": "pnpm-non-major",
+      "labels": [
+        "dependencies",
+        "agpl-3.0"
+      ],
+      "schedule": [
+        "before 6am on monday"
+      ]
+    },
+    {
+      "description": "Group weekly GitHub Actions digest and non-major updates",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "groupName": "github-actions",
+      "groupSlug": "github-actions",
+      "labels": [
+        "dependencies",
+        "ci"
+      ],
+      "schedule": [
+        "before 6am on monday"
+      ]
+    },
+    {
+      "description": "Isolate major upgrades for explicit manual review",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true,
+      "labels": [
+        "dependencies",
+        "major"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "$schema": "./node_modules/knip/schema.json",
+  "ignoreWorkspaces": [
+    "packages/python-sdk"
+  ],
+  "ignoreBinaries": [
+    "ffmpeg"
+  ],
+  "ignoreDependencies": [
+    "@playwright/test"
+  ],
+  "ignoreExportsUsedInFile": true,
+  "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/*.mjs"
+      ],
+      "project": [
+        "scripts/*.mjs"
+      ]
+    },
+    "apps/web": {
+      "entry": [
+        "src/app/**/{page,layout,loading,error,not-found,route,template,default,sitemap,robots,manifest,opengraph-image,twitter-image,icon}.{ts,tsx}",
+        "scripts/*.mjs",
+        "open-next.config.ts"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx,css}"
+      ]
+    },
+    "apps/gateway": {
+      "entry": [
+        "src/standalone.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ]
+    },
+    "apps/verifier": {
+      "project": [
+        "src/**/*.ts"
+      ]
+    },
+    "packages/*": {
+      "project": [
+        "src/**/*.ts"
+      ]
+    }
+  }
+}

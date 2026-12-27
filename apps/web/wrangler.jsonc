@@ -28,6 +28,14 @@
   "env": {
     "staging": {
       "name": "wireseal-web-staging",
+      "observability": {
+        "enabled": true,
+        "redact_query_string": true,
+        "traces": {
+          "enabled": true,
+          "head_sampling_rate": 0.1
+        }
+      },
       "vars": {
         "ENVIRONMENT": "staging",
         "BETTER_AUTH_URL": "https://wireseal-web-staging.example.workers.dev",
@@ -72,6 +80,14 @@
       "name": "wireseal-web",
       "limits": {
         "cpu_ms": 1000
+      },
+      "observability": {
+        "enabled": true,
+        "redact_query_string": true,
+        "traces": {
+          "enabled": true,
+          "head_sampling_rate": 0.1
+        }
       },
       "vars": {
         "ENVIRONMENT": "production",

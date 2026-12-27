@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "tabWidth": 2,
+  "useTabs": false,
+  "semi": true,
+  "singleQuote": true,
+  "trailingComma": "all",
+  "endOfLine": "lf",
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/dist-standalone/**",
+    "**/.next/**",
+    "**/.open-next/**",
+    "**/.turbo/**",
+    "**/.wrangler/**",
+    "**/coverage/**",
+    "packages/python-sdk/**",
+    "pnpm-lock.yaml",
+    "skills-lock.json",
+    "*.local.jsonc"
+  ]
+}

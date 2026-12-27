@@ -65,11 +65,11 @@ jobs:
           fi
 
           log "### 3. C2SP Merkle Transparency Log Verification"
-          if timeout 120s npx --yes wireseal-verify@4.3.0 log-verify --api https://api.wireseal.dev; then
+          if timeout 120s npx --yes wireseal-verify@4.4.0 log-verify --api https://api.wireseal.dev; then
             log "- PASS: wireseal-verify verified the live checkpoint signature"
           else
             status=$?
-            log "- FAIL: wireseal-verify@4.3.0 log-verify exited $status (124 means timeout). See the workflow log for diagnostics."
+            log "- FAIL: wireseal-verify@4.4.0 log-verify exited $status (124 means timeout). See the workflow log for diagnostics."
             FAILED=1
           fi
 

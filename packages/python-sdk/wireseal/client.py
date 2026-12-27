@@ -22,7 +22,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any, Literal, TypedDict
 
 DEFAULT_BASE_URL = "https://api.wireseal.dev/v1"
-SDK_VERSION = "2.3.0"
+SDK_VERSION = "2.4.0"
 
 WIRESEAL_HEADERS: dict[str, str] = {
     "RECEIPT_ID": "X-Wireseal-Receipt-Id",

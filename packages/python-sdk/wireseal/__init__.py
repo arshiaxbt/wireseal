@@ -25,7 +25,7 @@ from .client import (
     verify_receipt_signature,
 )
 
-__version__ = "2.3.0"
+__version__ = "2.4.0"
 
 __all__ = [
     "__version__",

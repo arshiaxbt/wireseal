@@ -2,6 +2,19 @@
 
 All notable changes to Wireseal are documented in this file.
 
+## [v5.2.0] - 2026-12-27
+
+### Added
+- **Coordinated Package Release (`v5.2.0`):** Publishes `@wireseal/shared@3.8.0`, `@wireseal/sdk@2.4.0`, `@wireseal/ai-sdk-provider@2.0.0`, `@wireseal/cli@4.4.0`, `wireseal-verify@4.4.0`, and PyPI `wireseal==2.4.0` with npm OIDC provenance and PyPI Trusted Publishing, synced with `server.json` / `/server.json` (`4.4.0`).
+- **Native Vercel AI SDK v6 Provider (`@wireseal/ai-sdk-provider@2.0.0`):** Full `ProviderV3` / `LanguageModelV3` / `EmbeddingModelV3` / `ImageModelV3` support with concurrency-safe Ed25519 receipt metadata.
+- **10 New CLI Client Presets (`4.4.0`):** Added `goose`, `crush`, `cherry-studio`, `librechat`, `openclaw`, `pi`, `qwen-code`, `raycast`, `factory-droid`, and `nanobot` to `wireseal init` in both `@wireseal/cli` and `wireseal-verify`.
+- **Binary 3D & HTTP 202 Async Polling SDK Support (`2.4.0`):** Added binary 3D asset & HTTP 202 async job polling support across TypeScript and Python SDKs.
+- **W3C `did:web` & Signed Agent Identity:** Published `/.well-known/did.json` and signed `/.well-known/agent-card.json` discovery manifests.
+
+### Fixed & Hardened
+- **Strict Fail-Closed `:zdr` Guarantees (`P0-01..03`):** Quarantined non-qualifying routes (including OpenRouter/Groq) from strict `:zdr` enforcement so requests never downgrade silently.
+- **Cross-Stack Audit Hardening:** Shipped Wave 1 `P0`, `P1`, and `P2` reliability, security, catalog-scanner schema (`GLM-4.6V-Flash`), privacy/docs, and CI/workflow hardening fixes across Gateway, Verifier, Web, SDKs, CLI, and Docs.
+
 ## [v7.12.0] - 2026-12-27
 
 ### Added

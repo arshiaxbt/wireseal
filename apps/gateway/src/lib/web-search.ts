@@ -139,7 +139,10 @@ export function extractSearchQueryFromMessages(messages: readonly NormalizedMess
       .replace(/\s+/g, ' ')
       .trim();
     if (cleaned.length > 0) {
-      return cleaned.slice(0, MAX_QUERY_CHARS);
+      const end = (cleaned.codePointAt(MAX_QUERY_CHARS - 1) ?? 0) > 0xffff
+        ? MAX_QUERY_CHARS - 1
+        : MAX_QUERY_CHARS;
+      return cleaned.slice(0, end);
     }
   }
   return '';
@@ -251,18 +254,49 @@ export function parseWikipediaOpenSearch(raw: unknown): WebSearchResultItem[] {
   return results;
 }
 
-async function fetchWithAbortTimeout(
+async function fetchSearchResults(
   fetchImpl: typeof globalThis.fetch,
   url: string,
-  init: RequestInit,
+  accept: string,
+  parse: (body: string) => WebSearchResultItem[],
   timeoutMs: number,
-): Promise<Response> {
+  signal?: AbortSignal,
+): Promise<WebSearchResultItem[]> {
+  if (signal?.aborted) return [];
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  const abort = () => {
+    controller.abort();
+    // A locked body can only be cancelled through its reader.
+    void reader?.cancel().catch(() => {});
+  };
+  signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, timeoutMs);
   try {
-    return await fetchImpl(url, { ...init, signal: controller.signal });
+    const res = await fetchImpl(url, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: { Accept: accept, 'User-Agent': 'Wireseal-Gateway/5.0 (+https://wireseal.dev)' },
+      signal: controller.signal,
+    });
+    if (!res.ok || controller.signal.aborted || !res.body) {
+      void res.body?.cancel().catch(() => {});
+      return [];
+    }
+
+    reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (controller.signal.aborted) return [];
+      if (done) return parse(text + decoder.decode());
+      text += decoder.decode(value, { stream: true });
+    }
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+    reader?.releaseLock();
   }
 }
 
@@ -274,40 +308,34 @@ export async function performLiveWebSearch(options: {
   readonly query: string;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
 }): Promise<readonly WebSearchResultItem[]> {
   const query = options.query.trim();
   if (!query) return [];
   const timeoutMs = options.timeoutMs ?? WEB_SEARCH_TIMEOUT_MS;
-  const encoded = encodeURIComponent(query);
+  // With the Unicode flag this matches only unpaired UTF-16 surrogates.
+  const encoded = encodeURIComponent(query.replace(/[\uD800-\uDFFF]/gu, '\uFFFD'));
 
   const ddgUrl = `https://html.duckduckgo.com/html/?q=${encoded}`;
   const wikiUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&limit=3&format=json&search=${encoded}`;
 
   const [ddgRes, wikiRes] = await Promise.allSettled([
-    fetchWithAbortTimeout(
+    fetchSearchResults(
       options.fetchImpl,
       ddgUrl,
-      {
-        method: 'GET',
-        headers: {
-          Accept: 'text/html,application/xhtml+xml',
-          'User-Agent': 'Wireseal-Gateway/5.0 (+https://wireseal.dev)',
-        },
-      },
+      'text/html,application/xhtml+xml',
+      parseDuckDuckGoHtml,
       timeoutMs,
-    ).then(async (res) => (res.ok ? parseDuckDuckGoHtml(await res.text()) : [])),
-    fetchWithAbortTimeout(
+      options.signal,
+    ),
+    fetchSearchResults(
       options.fetchImpl,
       wikiUrl,
-      {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'Wireseal-Gateway/5.0 (+https://wireseal.dev)',
-        },
-      },
+      'application/json',
+      (text) => parseWikipediaOpenSearch(JSON.parse(text)),
       timeoutMs,
-    ).then(async (res) => (res.ok ? parseWikipediaOpenSearch(await res.json()) : [])),
+      options.signal,
+    ),
   ]);
 
   const ddgItems = ddgRes.status === 'fulfilled' ? ddgRes.value : [];
@@ -401,6 +429,7 @@ export async function applyLiveWebSearchGrounding(options: {
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
   readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
 }): Promise<{
   readonly request: NormalizedChatRequest;
   readonly outcome: WebSearchGroundingOutcome;
@@ -411,6 +440,7 @@ export async function applyLiveWebSearchGrounding(options: {
         query,
         fetchImpl: options.fetchImpl,
         timeoutMs: options.timeoutMs,
+        signal: options.signal,
       })
     : [];
   const groundingBlock = formatWebSearchGroundingBlock(sources, options.nowMs);

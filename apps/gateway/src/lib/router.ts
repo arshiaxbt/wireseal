@@ -208,6 +208,32 @@ function buildCredentialRequiredError(options: {
   });
 }
 
+function buildModelOfflineError(
+  subject: string,
+  offlineProviders: readonly UpstreamProviderId[],
+  requiredProviders: readonly UpstreamProviderId[],
+  connectedProviders: readonly UpstreamProviderId[],
+  prunedReason?: string,
+): RouteResolutionError {
+  const reason = prunedReason ? ` (${prunedReason})` : '';
+  const scope = offlineProviders.length
+    ? ` on your connected provider(s) (${offlineProviders.map((p) => PROVIDER_METADATA[p]?.name ?? p).join(', ')})`
+    : ' at upstream providers';
+  return new RouteResolutionError({
+    status: 503,
+    code: 'model_offline',
+    message: `${subject} is currently offline${scope}${reason}.`,
+    retryAfterSeconds: 60,
+    wireseal: {
+      code: 'model_offline',
+      limitType: 'model_offline',
+      requiredProviders,
+      connectedProviders,
+      suggestedModifiers: [':never-stop', ':fallback'],
+    },
+  });
+}
+
 function buildCooldownExhaustedError(
   subject: string,
   minCooldownSeconds: number | null,
@@ -345,6 +371,8 @@ export interface RouteCandidate {
   readonly apiKey: string;
   readonly proofTier: ProofTier;
   readonly isFallbackModel: boolean;
+  /** Initial cooldown for a key admitted conditionally on a micro-queue wait. */
+  readonly queuedCooldown?: CooldownRecord;
 }
 
 export interface RoutedExecutionResult {
@@ -1218,6 +1246,11 @@ function scoreModelForSemanticAlias(
   }
 }
 
+function cooldownAppliesToModel(cd: CooldownRecord, model: WiresealModel): boolean {
+  // Partial Pollinations balance only blocks models priced at $5+/M output tokens.
+  return cd.reason !== PARTIAL_BALANCE_COOLDOWN_REASON || (model.estimatedListPricePer1M?.output ?? 0) >= 5;
+}
+
 function expandCandidatesForModel(options: {
   readonly model: WiresealModel;
   readonly status: NormalizedModelStatusEntry | undefined;
@@ -1233,8 +1266,7 @@ function expandCandidatesForModel(options: {
   readonly preferNativeJsonSchema?: boolean;
   readonly zdrOnly: boolean;
   readonly isFallbackModel: boolean;
-  readonly ignoreCooldowns?: boolean;
-  readonly skipBalanceExhaustedCooldowns?: boolean;
+  readonly retryAtMs?: number;
   readonly nowMs?: number;
   readonly liveSpeedMap?: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null;
 }): {
@@ -1268,8 +1300,7 @@ function expandCandidatesForModel(options: {
     preferNativeJsonSchema,
     zdrOnly,
     isFallbackModel,
-    ignoreCooldowns,
-    skipBalanceExhaustedCooldowns,
+    retryAtMs,
     nowMs = Date.now(),
     liveSpeedMap: liveSpeedMapOverride,
   } = options;
@@ -1300,6 +1331,7 @@ function expandCandidatesForModel(options: {
       skippedZdr: false,
       skippedOffline: true,
       skippedOfflineConnectedProviders: model.routes
+        .filter((r) => !restrictProvider || r.provider === restrictProvider)
         .map((r) => r.provider)
         .filter(
           (p, idx, arr) =>
@@ -1332,6 +1364,7 @@ function expandCandidatesForModel(options: {
       skippedZdr: false,
       skippedOffline: true,
       skippedOfflineConnectedProviders: model.routes
+        .filter((r) => !restrictProvider || r.provider === restrictProvider)
         .map((r) => r.provider)
         .filter(
           (p, idx, arr) =>
@@ -1429,7 +1462,6 @@ function expandCandidatesForModel(options: {
   });
 
   const proofTier: ProofTier = status?.proofTier ?? 'T1-Audited';
-  const isHighCostModel = (model.estimatedListPricePer1M?.output ?? 0) >= 5;
 
   for (const route of sortedRoutes) {
     if (zdrOnly && route.privacyPolicy !== 'zdr') {
@@ -1495,16 +1527,12 @@ function expandCandidatesForModel(options: {
 
     for (const cred of creds) {
       const cd = cooldownMap.get(cooldownKey(route.provider, cred.keyLabel));
-      // Scoped Pollinations partial-balance cooldown: only blocks high-cost flagships ($5+/M out),
-      // keeping cheap Pollinations models usable when non-zero Pollen remains!
-      const cooldownApplies =
-        cd !== undefined &&
-        (cd.reason !== PARTIAL_BALANCE_COOLDOWN_REASON || isHighCostModel);
-      const blockedByCooldown =
+      const cooldownApplies = cd && cooldownAppliesToModel(cd, model);
+      if (
         cooldownApplies &&
-        (!ignoreCooldowns ||
-          (skipBalanceExhaustedCooldowns === true && isBalanceCooldownReason(cd.reason)));
-      if (blockedByCooldown) {
+        (cd.cooldownUntilMs > (retryAtMs ?? nowMs) ||
+          (retryAtMs !== undefined && isBalanceCooldownReason(cd.reason)))
+      ) {
         skippedCooldown = true;
         skippedCooldownReasons.push(cd.reason);
         const cdIsBalance = isBalanceCooldownReason(cd.reason);
@@ -1543,6 +1571,7 @@ function expandCandidatesForModel(options: {
         apiKey: cred.apiKey,
         proofTier,
         isFallbackModel,
+        ...(retryAtMs !== undefined && cooldownApplies ? { queuedCooldown: cd } : {}),
       });
     }
   }
@@ -1884,6 +1913,15 @@ export async function planRouteExecution(options: {
     activeCooldowns.map((cd) => [cooldownKey(cd.provider, cd.keyLabel), cd]),
   );
 
+  const offlineConnected = new Set<UpstreamProviderId>();
+  const expandedRouteError = (subjectLabel: string, requiredProviders: UpstreamProviderId[]) => {
+    const offline = [...offlineConnected].filter((provider) => requiredProviders.includes(provider));
+    if (offline.length) {
+      return buildModelOfflineError(subjectLabel, offline, requiredProviders, connectedProviders);
+    }
+    return buildCredentialRequiredError({ subjectLabel, requiredProviders, connectedProviders, isAlias: true });
+  };
+
   try {
   // === Branch D: Inline Ordered Auto-Switch Chain (`model1,model2,model3[:zdr][:fast]`) ===
   if (inlineChain) {
@@ -1908,7 +1946,7 @@ export async function planRouteExecution(options: {
       ),
     ];
 
-    const expandInlineChain = (ignoreCooldowns: boolean): RouteCandidate[] => {
+    const expandInlineChain = (retryAtMs?: number): RouteCandidate[] => {
       const list: RouteCandidate[] = [];
       for (let idx = 0; idx < inlineChain.steps.length; idx++) {
         const stepModel = inlineChain.steps[idx]!.model;
@@ -1933,11 +1971,12 @@ export async function planRouteExecution(options: {
           preferNativeJsonSchema,
           zdrOnly: effectiveZdrOnly,
           isFallbackModel: idx > 0,
-          ignoreCooldowns,
+          retryAtMs,
           nowMs,
           liveSpeedMap,
         });
-        if (!ignoreCooldowns) {
+        if (retryAtMs === undefined) {
+          for (const provider of res.skippedOfflineConnectedProviders) offlineConnected.add(provider);
           if (res.skippedZdr) anySkippedZdr = true;
           if (res.skippedQuarantined) anySkippedQuarantined = true;
           if (res.skippedProviderFilter) anySkippedProviderFilter = true;
@@ -1965,7 +2004,7 @@ export async function planRouteExecution(options: {
       return list;
     };
 
-    allCandidates = expandInlineChain(false);
+    allCandidates = expandInlineChain();
     let preQueueWaitMs: number | undefined;
 
     if (
@@ -1974,11 +2013,8 @@ export async function planRouteExecution(options: {
       minCooldownSeconds !== null &&
       minCooldownSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
     ) {
-      const cooledCandidates = expandInlineChain(true);
-      if (cooledCandidates.length > 0) {
-        allCandidates = cooledCandidates;
-        preQueueWaitMs = computeMicroQueueWaitMs(minCooldownSeconds);
-      }
+      preQueueWaitMs = computeMicroQueueWaitMs(minCooldownSeconds);
+      allCandidates = expandInlineChain(nowMs + preQueueWaitMs);
     }
 
     if (disableFallbacksByPref && allCandidates.length > 1) {
@@ -2045,12 +2081,7 @@ export async function planRouteExecution(options: {
           },
         });
       }
-      throw buildCredentialRequiredError({
-        subjectLabel: `Inline failover chain "${inlineChain.raw}"`,
-        requiredProviders: inlineRequiredProviders,
-        connectedProviders,
-        isAlias: true,
-      });
+      throw expandedRouteError(`Inline failover chain "${inlineChain.raw}"`, inlineRequiredProviders);
     }
 
     return {
@@ -2107,7 +2138,7 @@ export async function planRouteExecution(options: {
       ),
     ];
 
-    const expandComboSteps = (ignoreCooldowns: boolean): RouteCandidate[] => {
+    const expandComboSteps = (retryAtMs?: number): RouteCandidate[] => {
       const list: RouteCandidate[] = [];
       for (const step of preset.steps) {
         const stepModel = getModelById(step.modelId) ?? resolveModelOrAlias(step.modelId)?.model;
@@ -2137,11 +2168,12 @@ export async function planRouteExecution(options: {
           preferNativeJsonSchema,
           zdrOnly: comboZdrOnly,
           isFallbackModel: false,
-          ignoreCooldowns,
+          retryAtMs,
           nowMs,
           liveSpeedMap,
         });
-        if (!ignoreCooldowns) {
+        if (retryAtMs === undefined) {
+          for (const provider of res.skippedOfflineConnectedProviders) offlineConnected.add(provider);
           if (res.skippedZdr) anySkippedZdr = true;
           if (res.skippedQuarantined) anySkippedQuarantined = true;
           if (res.skippedProviderFilter) anySkippedProviderFilter = true;
@@ -2170,7 +2202,7 @@ export async function planRouteExecution(options: {
       return list;
     };
 
-    allCandidates = expandComboSteps(false);
+    allCandidates = expandComboSteps();
     let preQueueWaitMs: number | undefined;
 
     if (
@@ -2179,11 +2211,8 @@ export async function planRouteExecution(options: {
       minCooldownSeconds !== null &&
       minCooldownSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
     ) {
-      const cooledCandidates = expandComboSteps(true);
-      if (cooledCandidates.length > 0) {
-        allCandidates = cooledCandidates;
-        preQueueWaitMs = computeMicroQueueWaitMs(minCooldownSeconds);
-      }
+      preQueueWaitMs = computeMicroQueueWaitMs(minCooldownSeconds);
+      allCandidates = expandComboSteps(nowMs + preQueueWaitMs);
     }
 
     if (disableFallbacksByPref && allCandidates.length > 1) {
@@ -2250,12 +2279,7 @@ export async function planRouteExecution(options: {
           },
         });
       }
-      throw buildCredentialRequiredError({
-        subjectLabel: `Combo "${preset.slug}"`,
-        requiredProviders: comboRequiredProviders,
-        connectedProviders,
-        isAlias: true,
-      });
+      throw expandedRouteError(`Combo "${preset.slug}"`, comboRequiredProviders);
     }
 
     return {
@@ -2333,7 +2357,7 @@ export async function planRouteExecution(options: {
     const sortNeverStopByLiveSpeed =
       alias.id === 'wireseal/never-stop' && !hasExplicitRouteOrdering;
 
-    const expandAliasCandidates = (ignoreCooldowns: boolean): RouteCandidate[] => {
+    const expandAliasCandidates = (retryAtMs?: number): RouteCandidate[] => {
       const list: RouteCandidate[] = [];
       for (const model of eligibleModels) {
         if (model.routes.some((r) => (userCreds.get(r.provider)?.length ?? 0) > 0)) {
@@ -2353,11 +2377,12 @@ export async function planRouteExecution(options: {
           preferNativeJsonSchema,
           zdrOnly: effectiveZdrOnly,
           isFallbackModel: false,
-          ignoreCooldowns,
+          retryAtMs,
           nowMs,
           liveSpeedMap,
         });
-        if (!ignoreCooldowns) {
+        if (retryAtMs === undefined) {
+          for (const provider of res.skippedOfflineConnectedProviders) offlineConnected.add(provider);
           if (res.skippedZdr) anySkippedZdr = true;
           if (res.skippedQuarantined) anySkippedQuarantined = true;
           if (res.skippedProviderFilter) anySkippedProviderFilter = true;
@@ -2430,7 +2455,7 @@ export async function planRouteExecution(options: {
       return list;
     };
 
-    let allCandidates = expandAliasCandidates(false);
+    let allCandidates = expandAliasCandidates();
     let preQueueWaitMs: number | undefined;
 
     if (
@@ -2439,11 +2464,8 @@ export async function planRouteExecution(options: {
       minCooldownSeconds !== null &&
       minCooldownSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
     ) {
-      const cooledCandidates = expandAliasCandidates(true);
-      if (cooledCandidates.length > 0) {
-        allCandidates = cooledCandidates;
-        preQueueWaitMs = computeMicroQueueWaitMs(minCooldownSeconds);
-      }
+      preQueueWaitMs = computeMicroQueueWaitMs(minCooldownSeconds);
+      allCandidates = expandAliasCandidates(nowMs + preQueueWaitMs);
     }
 
     if (disableFallbacksByPref && allCandidates.length > 1) {
@@ -2503,12 +2525,7 @@ export async function planRouteExecution(options: {
           },
         });
       }
-      throw buildCredentialRequiredError({
-        subjectLabel: `Alias "${alias.id}"`,
-        requiredProviders: aliasRequiredProviders,
-        connectedProviders,
-        isAlias: true,
-      });
+      throw expandedRouteError(`Alias "${alias.id}"`, aliasRequiredProviders);
     }
 
     return {
@@ -2553,8 +2570,9 @@ export async function planRouteExecution(options: {
     });
   }
 
-  const primary = expandCandidatesForModel({
+  const expandPrimary = (retryAtMs?: number) => expandCandidatesForModel({
     model: targetModel,
+    retryAtMs,
     status: statusMap.get(targetModel.id),
     healthEntry: healthSnapshot?.models[targetModel.id],
     cachedCatalog,
@@ -2571,6 +2589,7 @@ export async function planRouteExecution(options: {
     liveSpeedMap,
   });
 
+  const primary = expandPrimary();
   let primaryCandidates = [...primary.candidates];
   if (preferFast && primaryCandidates.length > 1) {
     primaryCandidates = sortProviderRoutesByFastest(primaryCandidates, nowMs, liveSpeedMap);
@@ -2582,10 +2601,7 @@ export async function planRouteExecution(options: {
   const fallbackCooldownReasons = new Set<string>();
   const fallbackExhaustedProviders: WiresealExhaustedProviderInfo[] = [];
 
-  const expandFallbackCandidates = (
-    ignoreCooldowns: boolean,
-    skipBalanceExhaustedCooldowns = false,
-  ): RouteCandidate[] => {
+  const expandFallbackCandidates = (retryAtMs?: number): RouteCandidate[] => {
     const list: RouteCandidate[] = [];
     for (const fallbackId of fallbackModelIds) {
       const fallbackModel = getModelById(fallbackId);
@@ -2606,12 +2622,11 @@ export async function planRouteExecution(options: {
         preferNativeJsonSchema,
         zdrOnly: effectiveZdrOnly,
         isFallbackModel: true,
-        ignoreCooldowns,
-        skipBalanceExhaustedCooldowns,
+        retryAtMs,
         nowMs,
         liveSpeedMap,
       });
-      if (!ignoreCooldowns && fb.skippedCooldown) {
+      if (retryAtMs === undefined && fb.skippedCooldown) {
         anyFallbackSkippedCooldown = true;
         for (const r of fb.skippedCooldownReasons) {
           fallbackCooldownReasons.add(r);
@@ -2692,22 +2707,15 @@ export async function planRouteExecution(options: {
     }
 
     // First collect strictly uncooled fallback candidates so healthy providers ALWAYS run ahead of 429-cooled providers!
-    fallbackCandidates = expandFallbackCandidates(false);
+    fallbackCandidates = expandFallbackCandidates();
   }
 
   let allCandidates: RouteCandidate[] = [...primaryCandidates, ...fallbackCandidates];
   let preQueueWaitMs: number | undefined;
 
-  const primaryCooldownReasons = new Set(primary.skippedCooldownReasons);
-  const allPrimaryCooldownsBalanceExhausted =
-    primaryCooldownReasons.size > 0 && [...primaryCooldownReasons].every(isBalanceCooldownReason);
-  const allFallbackCooldownsBalanceExhausted =
-    fallbackCooldownReasons.size > 0 &&
-    [...fallbackCooldownReasons].every(isBalanceCooldownReason);
-
   const anyEffectiveCooldown =
     primary.skippedCooldown || (allowModelFailover && anyFallbackSkippedCooldown);
-  const combinedCooldownReasons = new Set<string>(primaryCooldownReasons);
+  const combinedCooldownReasons = new Set(primary.skippedCooldownReasons);
   let combinedMinCooldownSeconds: number | null = primary.minCooldownSeconds;
   if (allowModelFailover && anyFallbackSkippedCooldown) {
     for (const reason of fallbackCooldownReasons) {
@@ -2723,59 +2731,17 @@ export async function planRouteExecution(options: {
 
   if (
     allCandidates.length === 0 &&
-    primary.skippedCooldown &&
-    !allPrimaryCooldownsBalanceExhausted &&
-    primary.minCooldownSeconds !== null &&
-    primary.minCooldownSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
+    combinedMinCooldownSeconds !== null &&
+    combinedMinCooldownSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
   ) {
-    const cooledPrimary = expandCandidatesForModel({
-      model: targetModel,
-      status: statusMap.get(targetModel.id),
-      healthEntry: healthSnapshot?.models[targetModel.id],
-      cachedCatalog,
-      providerOutages,
-      userCreds,
-      cooldownMap,
-      preferredProvider: options.principal.preferredProvider,
-      providerPrefs,
-      stickyProvider,
-      preferNativeJsonSchema,
-      zdrOnly: effectiveZdrOnly,
-      isFallbackModel: false,
-      ignoreCooldowns: true,
-      skipBalanceExhaustedCooldowns: true,
-      nowMs,
-      liveSpeedMap,
-    });
-    if (cooledPrimary.candidates.length > 0) {
-      const sortedPrimary = preferFast
-        ? sortProviderRoutesByFastest(cooledPrimary.candidates, nowMs, liveSpeedMap)
-        : cooledPrimary.candidates;
-      const cooledFallbacks = allowModelFailover ? expandFallbackCandidates(true, true) : [];
-      allCandidates = [...sortedPrimary, ...cooledFallbacks];
-      preQueueWaitMs = computeMicroQueueWaitMs(primary.minCooldownSeconds);
-    }
-  } else if (
-    allCandidates.length === 0 &&
-    allowModelFailover &&
-    anyFallbackSkippedCooldown &&
-    !allFallbackCooldownsBalanceExhausted &&
-    fallbackMinCooldownSeconds !== null &&
-    fallbackMinCooldownSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
-  ) {
-    const cooledFallbacks = expandFallbackCandidates(true, true);
-    if (cooledFallbacks.length > 0) {
-      allCandidates = cooledFallbacks;
-      preQueueWaitMs = computeMicroQueueWaitMs(fallbackMinCooldownSeconds);
-    }
-  } else if (
-    allCandidates.length === 0 &&
-    allowModelFailover &&
-    primary.skippedCooldown &&
-    !allPrimaryCooldownsBalanceExhausted
-  ) {
-    // Only fall back to 429-cooled sibling models on the same aggregator (never fire back into 402 balance-exhausted keys!)
-    allCandidates = expandFallbackCandidates(true, true);
+    preQueueWaitMs = computeMicroQueueWaitMs(combinedMinCooldownSeconds);
+    const retryAtMs = nowMs + preQueueWaitMs;
+    const retryPrimary = expandPrimary(retryAtMs).candidates;
+    const sortedPrimary = preferFast
+      ? sortProviderRoutesByFastest(retryPrimary, nowMs, liveSpeedMap)
+      : retryPrimary;
+    const retryFallbacks = allowModelFailover ? expandFallbackCandidates(retryAtMs) : [];
+    allCandidates = [...sortedPrimary, ...retryFallbacks];
   }
 
   if (disableFallbacksByPref && allCandidates.length > 1) {
@@ -2870,26 +2836,13 @@ export async function planRouteExecution(options: {
       primary.skippedOffline &&
       (!primary.missingCredential || modelFullyPruned || hasConnectedOfflineRoute)
     ) {
-      const reasonSuffix = primary.prunedReason ? ` (${primary.prunedReason})` : '';
-      const scopeSuffix =
-        hasConnectedOfflineRoute && !modelFullyPruned
-          ? ` on your connected provider(s) (${primary.skippedOfflineConnectedProviders
-              .map((p) => PROVIDER_METADATA[p]?.name ?? p)
-              .join(', ')})`
-          : ' at upstream providers';
-      throw new RouteResolutionError({
-        status: 503,
-        code: 'model_offline',
-        message: `Model "${targetModel.id}" is currently offline${scopeSuffix}${reasonSuffix}.`,
-        retryAfterSeconds: 60,
-        wireseal: {
-          code: 'model_offline',
-          limitType: 'model_offline',
-          requiredProviders: pinnedRequiredProviders,
-          connectedProviders: effectiveConnectedProviders,
-          suggestedModifiers: [':never-stop', ':fallback'],
-        },
-      });
+      throw buildModelOfflineError(
+        `Model "${targetModel.id}"`,
+        primary.skippedOfflineConnectedProviders,
+        pinnedRequiredProviders,
+        effectiveConnectedProviders,
+        primary.prunedReason,
+      );
     }
     throw buildCredentialRequiredError({
       subjectLabel: `Model "${targetModel.id}"`,
@@ -2986,7 +2939,9 @@ export async function executeRoutedInference(options: {
     throw new ClientAbortedError();
   }
 
-  // Bounded 1-shot pre-dispatch micro-queue wait when all candidate keys were in short cooldown (<=4s)
+  let candidates = plan.candidates;
+  // Only queued dispatches need another read. Other requests may have extended
+  // an individual provider/key cooldown since the planner took its snapshot.
   if (typeof plan.preQueueWaitMs === 'number' && plan.preQueueWaitMs > 0) {
     const waitMs = Math.min(MAX_MICRO_QUEUE_MS, Math.max(100, Math.round(plan.preQueueWaitMs)));
     await sleep(waitMs);
@@ -2995,17 +2950,38 @@ export async function executeRoutedInference(options: {
     }
     queuedMs += waitMs;
     hasQueued = true;
+    const retryAtMs = now?.() ?? nowMs + queuedMs;
+    const active = userId
+      ? await getActiveProviderCooldowns(env, { userId, nowMs: retryAtMs })
+      : [];
+    if (signal?.aborted) throw new ClientAbortedError();
+    const byKey = new Map(active.map((cd) => [cooldownKey(cd.provider, cd.keyLabel), cd]));
+    const reasons = new Set<string>();
+    let remaining = Infinity;
+    candidates = candidates.filter((candidate) => {
+      const cd = byKey.get(cooldownKey(candidate.route.provider, candidate.keyLabel))
+        ?? candidate.queuedCooldown;
+      if (!cd || cd.cooldownUntilMs <= retryAtMs || !cooldownAppliesToModel(cd, candidate.model)) {
+        return true;
+      }
+      reasons.add(cd.reason);
+      remaining = Math.min(remaining, Math.ceil((cd.cooldownUntilMs - retryAtMs) / 1000));
+      return false;
+    });
+    if (!candidates.length) {
+      throw buildCooldownExhaustedError(plan.requestedModelId, remaining, reasons, plan);
+    }
   }
 
   const MAX_FAILOVER_ATTEMPTS = 8;
   const failedProviderKeys = new Set<string>();
   let upstreamAttempts = 0;
 
-  for (let i = 0; i < plan.candidates.length; i++) {
+  for (let i = 0; i < candidates.length; i++) {
     if (signal?.aborted) {
       throw new ClientAbortedError();
     }
-    const candidate = plan.candidates[i]!;
+    const candidate = candidates[i]!;
     const providerKeyId = `${candidate.route.provider}:${candidate.keyLabel}`;
 
     // Skip candidates sharing a (provider, keyLabel) already proven exhausted/cooldown-failed in this request
@@ -3034,8 +3010,8 @@ export async function executeRoutedInference(options: {
     try {
       let hasNextEligibleCandidate = false;
       if (upstreamAttempts < MAX_FAILOVER_ATTEMPTS) {
-        for (let j = i + 1; j < plan.candidates.length; j++) {
-          const next = plan.candidates[j]!;
+        for (let j = i + 1; j < candidates.length; j++) {
+          const next = candidates[j]!;
           const nextKeyId = `${next.route.provider}:${next.keyLabel}`;
           if (failedProviderKeys.has(nextKeyId)) continue;
           if (
@@ -3201,7 +3177,7 @@ export async function executeRoutedInference(options: {
           env,
           candidate.route.provider,
           maintenanceReason,
-          nowMs + queuedMs,
+          getCurrentNowMs(),
         ).catch(() => {
           // Non-fatal KV outage write error
         });
@@ -3229,8 +3205,8 @@ export async function executeRoutedInference(options: {
         (isGlobalFailoverStatus || isRouteLevel4xxFailover) &&
         upstreamAttempts < MAX_FAILOVER_ATTEMPTS
       ) {
-        for (let j = i + 1; j < plan.candidates.length; j++) {
-          const next = plan.candidates[j]!;
+        for (let j = i + 1; j < candidates.length; j++) {
+          const next = candidates[j]!;
           const nextKeyId = `${next.route.provider}:${next.keyLabel}`;
           if (failedProviderKeys.has(nextKeyId)) continue;
           if (willExhaustProviderKey && nextKeyId === providerKeyId) continue;
@@ -3430,7 +3406,7 @@ export async function executeRoutedInference(options: {
           status: 402,
           compatFallbacks: lastError?.compatFallbacks,
           code: 'all_provider_routes_balance_exhausted',
-          provider: lastError?.provider ?? plan.candidates[0]!.route.provider,
+          provider: lastError?.provider ?? candidates[0]!.route.provider,
           retryAfterSeconds,
           message: msg,
           wireseal: buildWiresealCtx(402, msg),
@@ -3443,7 +3419,7 @@ export async function executeRoutedInference(options: {
         status: finalStatus,
         compatFallbacks: lastError?.compatFallbacks,
         code: anyRateLimited ? 'all_provider_routes_rate_limited' : 'all_provider_routes_unavailable',
-        provider: lastError?.provider ?? plan.candidates[0]!.route.provider,
+        provider: lastError?.provider ?? candidates[0]!.route.provider,
         retryAfterSeconds,
         message: msg,
         wireseal: buildWiresealCtx(finalStatus, msg),

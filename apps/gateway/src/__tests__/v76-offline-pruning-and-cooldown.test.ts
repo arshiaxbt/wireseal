@@ -557,7 +557,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
     let upstreamCalls = 0;
     const appWithGroq = createGatewayApp({
       now: () => nowMs,
-      sleepImpl: async () => {},
+      sleepImpl: async (ms) => { nowMs += ms; },
       fetchImpl: async (_input, init) => {
         upstreamCalls++;
         const body = JSON.parse(String(init?.body ?? '{}')) as { model: string };

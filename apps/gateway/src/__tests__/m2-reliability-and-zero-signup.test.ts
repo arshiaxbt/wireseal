@@ -847,7 +847,7 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
     });
     const masterKey = 'master-secret-m2-gate2-32bytes!';
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
-    const nowMs = 1_766_600_000_000;
+    let nowMs = 1_766_600_000_000;
 
     // Seed partial-route pruning on nemotron (blockrun + kilo-gateway pruned; openrouter/others unpruned)
     // and full pruning on upstage/solar-mini-4-5-free
@@ -932,7 +932,7 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
 
     const app = createGatewayApp({
       now: () => nowMs,
-      sleepImpl: async () => {},
+      sleepImpl: async (ms) => { nowMs += ms; },
       fetchImpl: async (input, init) => {
         const url = String(input);
         if ((init?.method ?? 'GET').toUpperCase() === 'POST') {

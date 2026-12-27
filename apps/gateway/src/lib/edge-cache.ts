@@ -46,9 +46,12 @@ interface MemoryCacheSlot {
 }
 
 const memoryFallbackCache = new Map<string, MemoryCacheSlot>();
+// Only retain generations while puts are outstanding. Equal timestamps are common.
+const pendingEdgeWrites = new Map<string, symbol>();
 
 export function resetEdgeResponseCacheForTests(): void {
   memoryFallbackCache.clear();
+  pendingEdgeWrites.clear();
 }
 
 export function parseEdgeCacheTtlSeconds(headers: Headers): number {
@@ -234,12 +237,15 @@ export async function computeEdgeCacheUrl(options: {
         }
       : undefined;
 
+  // Avoid replaying entries populated before stream aggregation retained logprobs.
+  const body = options.normalizedBody as { logprobs?: boolean; top_logprobs?: number } | null;
   const canonical = JSON.stringify(
     canonicalizeForHash({
       userId: options.userId,
       endpoint: options.endpoint,
       canonicalModel: options.canonicalModel,
       normalizedBody: options.normalizedBody,
+      ...(body?.logprobs || body?.top_logprobs != null ? { logprobsVersion: 1 } : {}),
       ...(options.providerPrefs !== undefined ? { providerPrefs: options.providerPrefs } : {}),
       ...(options.scopeKey ? { scopeKey: options.scopeKey } : {}),
       ...(normalizedRoutingPosture !== undefined
@@ -292,7 +298,7 @@ export function buildSyntheticOpenAiSseFromCachedCompletion(
     object: 'chat.completion.chunk',
     created,
     model,
-    choices: [{ index: 0, delta: firstDelta, finish_reason: null }],
+    choices: [{ index: 0, delta: firstDelta, finish_reason: null, logprobs: choice.logprobs }],
   };
   const chunk2: Record<string, unknown> = {
     id,
@@ -343,11 +349,13 @@ export function createStreamingCompletionCacheAccumulator(options: {
   let usage: OpenAiUsage | undefined;
   const contentParts: string[] = [];
   const reasoningParts: string[] = [];
+  let logprobs: Record<string, unknown[] | null> | null | undefined;
 
   function disableCaching(): void {
     eligible = false;
     contentParts.length = 0;
     reasoningParts.length = 0;
+    logprobs = undefined;
     lineBuffer = '';
   }
 
@@ -419,7 +427,35 @@ export function createStreamingCompletionCacheAccumulator(options: {
           return;
         }
         const chIndex = typeof ch.index === 'number' ? ch.index : idx;
-        if (chIndex !== 0) continue;
+        if (chIndex !== 0) {
+          // A single-choice replay cannot faithfully represent multiple choices.
+          disableCaching();
+          return;
+        }
+
+        if (ch.logprobs === null) {
+          logprobs ??= null;
+        } else if (ch.logprobs !== undefined) {
+          accumulatedBytes += encoder.encode(JSON.stringify(ch.logprobs)).byteLength;
+          if (accumulatedBytes > maxBytes || typeof ch.logprobs !== 'object' || Array.isArray(ch.logprobs)) {
+            disableCaching();
+            return;
+          }
+          // OpenAI emits ordered token arrays (content/refusal) or null per chunk.
+          const merged: Record<string, unknown[] | null> = logprobs ?? Object.create(null);
+          for (const [field, values] of Object.entries(ch.logprobs)) {
+            if (values === null) {
+              merged[field] ??= null;
+            } else if (Array.isArray(values)) {
+              const tokens = (merged[field] ??= []);
+              for (const token of values) tokens.push(token);
+            } else {
+              disableCaching();
+              return;
+            }
+          }
+          logprobs = merged;
+        }
 
         if (typeof ch.finish_reason === 'string' && ch.finish_reason.length > 0) {
           if (
@@ -526,6 +562,7 @@ export function createStreamingCompletionCacheAccumulator(options: {
               ...(fullReasoning.length > 0 ? { reasoning_content: fullReasoning } : {}),
             },
             finish_reason: finishReason ?? 'stop',
+            ...(logprobs !== undefined ? { logprobs } : {}),
           },
         ],
         ...(usage ? { usage } : {}),
@@ -583,6 +620,8 @@ export async function writeEdgeResponseCache(
 
   const edgeCache = getEdgeCache();
   if (edgeCache) {
+    const generation = Symbol();
+    pendingEdgeWrites.set(cacheUrl, generation);
     try {
       const cacheResponse = new Response(JSON.stringify(fullEntry), {
         status: 200,
@@ -592,10 +631,17 @@ export async function writeEdgeResponseCache(
         },
       });
       await edgeCache.put(new Request(cacheUrl, { method: 'GET' }), cacheResponse);
+      if (pendingEdgeWrites.get(cacheUrl) === generation) {
+        memoryFallbackCache.delete(cacheUrl);
+      }
       return;
     } catch {
-      // Non-fatal: fall through to bounded in-memory fallback
+      if (pendingEdgeWrites.get(cacheUrl) !== generation) return;
+    } finally {
+      if (pendingEdgeWrites.get(cacheUrl) === generation) pendingEdgeWrites.delete(cacheUrl);
     }
+  } else {
+    pendingEdgeWrites.delete(cacheUrl);
   }
 
   if (memoryFallbackCache.has(cacheUrl)) {

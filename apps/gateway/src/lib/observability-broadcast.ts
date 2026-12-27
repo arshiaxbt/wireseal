@@ -68,11 +68,16 @@ const isolateObsCache = new Map<
   string,
   { readonly configs: readonly EncryptedObservabilityConfigRecord[]; readonly cachedAtMs: number }
 >();
+// Keep counters only while a read can still populate a cache.
+const activeObsReads = new Map<string, { generation: number; readers: number }>();
 
 export function invalidateObservabilityIsolateCache(userId?: string): void {
   if (userId) {
+    const active = activeObsReads.get(userId);
+    if (active) active.generation++;
     isolateObsCache.delete(userId);
   } else {
+    for (const active of activeObsReads.values()) active.generation++;
     isolateObsCache.clear();
   }
 }
@@ -136,32 +141,47 @@ async function loadUserObservabilityConfigs(
   }
 
   const kvKey = `${KV_OBSERVABILITY_PREFIX}${userId}`;
-  if (env.GATEWAY_KV) {
-    try {
-      const fromKv = await env.GATEWAY_KV.get<readonly EncryptedObservabilityConfigRecord[]>(
-        kvKey,
-        'json',
-      );
-      if (Array.isArray(fromKv)) {
-        isolateObsCache.set(userId, { configs: fromKv, cachedAtMs: nowMs });
-        return fromKv;
-      }
-    } catch {
-      // Fall through to Postgres
-    }
-  }
+  const active = activeObsReads.get(userId) ?? { generation: 0, readers: 0 };
+  activeObsReads.set(userId, active);
+  active.readers++;
+  const generation = active.generation;
+  try {
+    const fromKv = await env.GATEWAY_KV
+      ?.get<readonly EncryptedObservabilityConfigRecord[]>(kvKey, 'json')
+      .catch(() => null);
+    if (active.generation !== generation) return [];
+    const kvHit = Array.isArray(fromKv);
+    const configs = kvHit ? fromKv : await readObservabilityDb(env, userId);
+    if (active.generation !== generation) return [];
 
-  const db = openObsDb(env);
-  if (!db) {
-    isolateObsCache.set(userId, { configs: [], cachedAtMs: nowMs });
-    return [];
+    if (isolateObsCache.size >= 512) {
+      const first = isolateObsCache.keys().next().value;
+      if (first !== undefined) isolateObsCache.delete(first);
+    }
+    isolateObsCache.set(userId, { configs, cachedAtMs: nowMs });
+    if (!kvHit && env.GATEWAY_KV && configs.length > 0) {
+      await env.GATEWAY_KV
+        .put(kvKey, JSON.stringify(configs), { expirationTtl: OBSERVABILITY_KV_TTL_SECONDS })
+        .catch(() => {});
+    }
+    return active.generation === generation ? configs : [];
+  } finally {
+    if (--active.readers === 0) activeObsReads.delete(userId);
   }
+}
+
+async function readObservabilityDb(
+  env: GatewayBindings,
+  userId: string,
+): Promise<readonly EncryptedObservabilityConfigRecord[]> {
+  const db = openObsDb(env);
+  if (!db) return [];
 
   try {
     const rows = await db.query.userObservabilityConfigs.findMany({
       where: (table, { and, eq }) => and(eq(table.userId, userId), eq(table.enabled, true)),
     });
-    const configs: EncryptedObservabilityConfigRecord[] = rows.map((r) => {
+    return rows.map((r) => {
       let events: ObservabilityEventType[] = ['trace', 'silent_swap', 'tool_blocked', 'quota_exhausted'];
       try {
         const parsed = JSON.parse(r.eventsJson);
@@ -185,22 +205,8 @@ async function loadUserObservabilityConfigs(
         events,
       };
     });
-
-    if (isolateObsCache.size > 512) {
-      const first = isolateObsCache.keys().next().value;
-      if (first !== undefined) isolateObsCache.delete(first);
-    }
-    isolateObsCache.set(userId, { configs, cachedAtMs: nowMs });
-    // Skip KV writes for empty observability arrays (99% of users); isolate RAM caches [] for 5m.
-    if (env.GATEWAY_KV && configs.length > 0) {
-      await env.GATEWAY_KV
-        .put(kvKey, JSON.stringify(configs), { expirationTtl: OBSERVABILITY_KV_TTL_SECONDS })
-        .catch(() => {});
-    }
-    return configs;
   } catch {
-    // Table may not exist yet in dev/unit test DBs — cache empty briefly
-    isolateObsCache.set(userId, { configs: [], cachedAtMs: nowMs });
+    // The table may not exist yet in development.
     return [];
   } finally {
     await closeWiresealDb(db).catch(() => {});
@@ -222,13 +228,19 @@ async function computeHmacSha256Hex(secret: string, body: string): Promise<strin
     .join('');
 }
 
-function buildTargetPayload(
+function randomOtlpId(size: 8 | 16): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(size));
+  if (bytes.every((byte) => byte === 0)) bytes[0] = 1;
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function buildTargetPayload(
   targetType: ObservabilityTargetType,
   endpointUrl: string,
   secret: string | null,
   event: ObservabilityBroadcastEvent,
   pseudonymousUserId: string,
-): { readonly url: string; readonly headers: Record<string, string>; readonly body: string } {
+): Promise<{ readonly url: string; readonly headers: Record<string, string>; readonly body: string }> {
   const nowNano = `${Date.parse(event.timestampIso) || Date.now()}000000`;
   const startNano = `${Math.max(0, (Date.parse(event.timestampIso) || Date.now()) - (event.latencyMs ?? 0))}000000`;
 
@@ -263,16 +275,10 @@ function buildTargetPayload(
                   scope: { name: 'wireseal.observability', version: '1.0.0' },
                   spans: [
                     {
-                      traceId: (event.receiptId ?? 'wireseal000000000000000000000000')
-                        .replace(/[^a-f0-9]/gi, '')
-                        .padEnd(32, '0')
-                        .slice(0, 32)
-                        .toLowerCase(),
-                      spanId: (event.receiptId ?? '0000000000000001')
-                        .replace(/[^a-f0-9]/gi, '')
-                        .padEnd(16, '0')
-                        .slice(0, 16)
-                        .toLowerCase(),
+                      traceId: event.receiptId
+                        ? (await sha256Hex(event.receiptId)).slice(0, 32)
+                        : randomOtlpId(16),
+                      spanId: randomOtlpId(8),
                       name: `wireseal.${event.eventType}`,
                       kind: 3,
                       startTimeUnixNano: startNano,
@@ -590,7 +596,7 @@ export async function broadcastObservabilityEvents(options: {
         const applicableEvents = events.filter((e) => cfg.events.includes(e.eventType));
         await Promise.allSettled(
           applicableEvents.map(async (event) => {
-            const payload = buildTargetPayload(
+            const payload = await buildTargetPayload(
               cfg.targetType,
               endpointUrl,
               secret,

@@ -940,10 +940,11 @@ export function createUnmaskingOpenAiSseStream(
         const choiceIdx = typeof choice.index === 'number' ? choice.index : arrIdx;
         const state = getChoiceState(choiceIdx);
         const finishReason = choice.finish_reason;
-        const delta =
+        const originalDelta =
           choice.delta && typeof choice.delta === 'object'
-            ? { ...(choice.delta as Record<string, unknown>) }
+            ? (choice.delta as Record<string, unknown>)
             : null;
+        const delta = originalDelta ? { ...originalDelta } : null;
 
         if (delta) {
           if (typeof delta.content === 'string') {
@@ -1035,14 +1036,13 @@ export function createUnmaskingOpenAiSseStream(
             : choice;
         }
 
+        // Suppress only text the unmasker actually buffered. Refusals, logprobs
+        // and any future metadata must pass through even while text is held.
+        const fields = delta ? Object.keys(delta) : [];
         const isEmptyHeldDelta =
-          delta !== null &&
-          delta.role === undefined &&
-          (delta.content === undefined || delta.content === '') &&
-          (delta.reasoning_content === undefined || delta.reasoning_content === '') &&
-          (delta.reasoning === undefined || delta.reasoning === '') &&
-          delta.function_call === undefined &&
-          (!Array.isArray(delta.tool_calls) || delta.tool_calls.length === 0);
+          delta && originalDelta && fields.length > 0 &&
+          fields.every((key) => delta[key] === '' && originalDelta[key] !== '') &&
+          Object.keys(choice).every((key) => key === 'index' || key === 'delta' || key === 'finish_reason');
         if (!isEmptyHeldDelta) {
           anyActiveOutput = true;
         }

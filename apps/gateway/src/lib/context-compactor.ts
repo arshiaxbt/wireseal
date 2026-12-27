@@ -13,8 +13,9 @@ const MIDDLE_TOOL_HEAD_CHARS = 2_000;
 const MIDDLE_TOOL_TAIL_CHARS = 1_000;
 const PRESERVED_RECENT_TURNS = 4;
 
-const STACK_FRAME_LINE_REGEX =
-  /^\s*(?:at\s+\S+|File\s+"[^"]+",\s+line\s+\d+|#\d+\s+0x[0-9a-f]+|(?:\w+\.)+\w+\([^)]*:\d+\))/i;
+const PYTHON_FRAME = /^\s*File\s+"[^"]+",\s+line\s+\d+(?:,\s+in\s+.+)?\s*$/;
+const STACK_FRAME =
+  /^\s*(?:at\s+(?:\S+:\d+:\d+|\S[^(]*\((?:[^)]*:\d+|native|Native Method|<anonymous>)\))|#\d+\s+0x[0-9a-f]+.*|(?:\w+\.)+\w+\([^)]*:\d+\))\s*$/i;
 
 const DATA_URI_BASE64_REGEX =
   /data:[a-z0-9.+-]+\/[a-z0-9.+-]+(?:;[a-z0-9.=+-]+)*;base64,[A-Za-z0-9+/=_-]{1025,}/gi;
@@ -66,53 +67,37 @@ function collapseRepeatedStackFrames(text: string): string {
 
   while (i < lines.length) {
     const line = lines[i]!;
-    const trimmed = line.trim();
-
-    // 1. Check 2-line repeating stack frame blocks (e.g. Python `File "...", line N` + code line)
-    if (
-      i + 3 < lines.length &&
-      STACK_FRAME_LINE_REGEX.test(line) &&
-      lines[i + 1]!.trim() !== trimmed &&
-      lines[i + 2]!.trim() === trimmed &&
-      lines[i + 3]!.trim() === lines[i + 1]!.trim()
-    ) {
-      let repeats = 0;
-      let cursor = i + 2;
-      while (
-        cursor + 1 < lines.length &&
-        lines[cursor]!.trim() === trimmed &&
-        lines[cursor + 1]!.trim() === lines[i + 1]!.trim()
-      ) {
-        repeats++;
-        cursor += 2;
-      }
-      const indent = /^(\s*)/.exec(line)?.[1] ?? '';
-      out.push(line, lines[i + 1]!);
-      out.push(`${indent}... (${repeats} identical frames omitted)`);
-      i = cursor;
+    const python = PYTHON_FRAME.test(line);
+    if (!python && !STACK_FRAME.test(line)) {
+      out.push(line);
+      i++;
       continue;
     }
 
-    // 2. Check single-line consecutive identical frames (stack frames >= 2 repeats, other non-empty lines >= 3 repeats)
-    if (trimmed.length > 0) {
-      let j = i + 1;
-      while (j < lines.length && lines[j]!.trim() === trimmed) {
-        j++;
-      }
-      const runLength = j - i;
-      const isStackFrame = STACK_FRAME_LINE_REGEX.test(line);
-      if ((isStackFrame && runLength >= 2) || (!isStackFrame && runLength >= 4)) {
-        const indent = /^(\s*)/.exec(line)?.[1] ?? '';
-        const omitted = runLength - 1;
-        out.push(line);
-        out.push(`${indent}... (${omitted} identical frames omitted)`);
-        i = j;
-        continue;
-      }
+    // Only Python tracebacks include the source line as part of the frame.
+    const paired = python && lines[i + 1] !== line && lines[i + 2] === line;
+    const width = paired ? 2 : 1;
+    let end = i + width;
+    while (lines[end] === line && (!paired || lines[end + 1] === lines[i + 1])) {
+      end += width;
     }
-
-    out.push(line);
-    i++;
+    const omitted = (end - i) / width - 1;
+    if (omitted === 0) {
+      out.push(line);
+      i++;
+      continue;
+    }
+    const indent = /^\s*/.exec(line)![0];
+    const marker = `${indent}... (${omitted} identical frames omitted)`;
+    const frameLength = line.length + (paired ? 1 + lines[i + 1]!.length : 0);
+    if (marker.length + 1 < omitted * (frameLength + 1)) {
+      out.push(line);
+      if (paired) out.push(lines[i + 1]!);
+      out.push(marker);
+    } else {
+      for (let j = i; j < end; j++) out.push(lines[j]!);
+    }
+    i = end;
   }
 
   return out.join('\n');
@@ -222,28 +207,24 @@ export function compactNormalizedMessages(
   const recentCutoffIndex = Math.max(0, messages.length - PRESERVED_RECENT_TURNS);
 
   const compactedMessages = messages.map((msg, index): NormalizedMessage => {
-    const isProtectedRole = msg.role === 'system' || msg.role === 'developer';
-    const isProtectedTurn = index >= recentCutoffIndex || index === latestUserIndex;
-    const shouldTrimMiddleTool = msg.role === 'tool' && !isProtectedTurn;
+    if (index >= recentCutoffIndex || index === latestUserIndex) return msg;
+    const compact = (text: string) => {
+      const protectedRole = msg.role === 'system' || msg.role === 'developer';
+      let next = protectedRole ? normalizeExcessBlankLines(text) : compactTextBlock(text);
+      if (msg.role === 'tool') next = trimMiddleToolText(next);
+      return next.length < text.length ? next : text;
+    };
 
     if (typeof msg.content === 'string') {
-      let next = isProtectedRole ? normalizeExcessBlankLines(msg.content) : compactTextBlock(msg.content);
-      if (shouldTrimMiddleTool) {
-        next = trimMiddleToolText(next);
-      }
-      return next === msg.content ? msg : { ...msg, content: next };
+      const content = compact(msg.content);
+      return content === msg.content ? msg : { ...msg, content };
     }
 
     if (Array.isArray(msg.content)) {
       const nextParts: NormalizedContentPart[] = msg.content.map((part) => {
         if (part.type !== 'text') return part;
-        let nextText = isProtectedRole
-          ? normalizeExcessBlankLines(part.text)
-          : compactTextBlock(part.text);
-        if (shouldTrimMiddleTool) {
-          nextText = trimMiddleToolText(nextText);
-        }
-        return nextText === part.text ? part : { ...part, text: nextText };
+        const text = compact(part.text);
+        return text === part.text ? part : { ...part, text };
       });
       return { ...msg, content: nextParts };
     }

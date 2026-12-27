@@ -66,7 +66,8 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
       );
     };
 
-    const app = createGatewayApp({ fetchImpl: mockFetch });
+    let nowMs = Date.parse('2026-12-27T00:00:00Z');
+    const app = createGatewayApp({ fetchImpl: mockFetch, now: () => nowMs });
     const env = createBaseTestEnv({
       GATEWAY_KV: kv,
       WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
@@ -98,9 +99,9 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
     expect(calledModels).toEqual(['z-ai/glm-5.3:free']);
     await ctx1.flushWaitUntil();
 
-    // 2. Explicit opt-in via X-Wireseal-Allow-Fallback: true -> falls back to sibling model cleanly
+    // Opting into fallback cannot bypass the same key's active cooldown.
     const ctx2 = createMockExecutionContext();
-    const res2 = await app.request(
+    const requestWithFallback = () => app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
@@ -119,6 +120,14 @@ describe('Zero-Silent-Fallback Router, Quarantine & No-Training Only Policy', ()
       env,
       ctx2.executionCtx,
     );
+    const blocked = await requestWithFallback();
+    expect(blocked.status).toBe(429);
+    expect(calledModels).toEqual(['z-ai/glm-5.3:free']);
+    await ctx2.flushWaitUntil();
+
+    // The sibling becomes eligible once the credential cooldown expires.
+    nowMs += 45_000;
+    const res2 = await requestWithFallback();
     expect(res2.status).toBe(200);
     expect(res2.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('openrouter');
     expect(res2.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).not.toBe('z-ai/glm-5.3:free');

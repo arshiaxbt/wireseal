@@ -767,18 +767,20 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       // 2. When ONLY OpenRouter is connected and its cooldown expires in <=4s (3s remaining),
       //    pinned :fallback MUST trigger the <=4s Smart Micro-Queue and serve the pinned model!
       const recordedSleeps: number[] = [];
+      let queueClock = nowMs + 57_000;
       const appMicroQueue = createGatewayApp({
         resolveUserCredentials: async () => [
           { provider: 'openrouter', apiKey: 'sk-or-v1-cooled', quotaSource: 'oauth-openrouter' },
         ],
         sleepImpl: async (ms) => {
           recordedSleeps.push(ms);
+          queueClock += ms;
         },
         fetchImpl: async (_url, init) => {
           const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
           return makeOpenAiCompletion(body.model ?? 'prime-intellect/intellect-4:free', 'micro-queued primary');
         },
-        now: () => nowMs + 57_000, // 3s remaining on 60s cooldown!
+        now: () => queueClock,
       });
 
       const mqRes = await appMicroQueue.request(
@@ -988,6 +990,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
 
       // 3. Pre-existing DO cooldown with remainingSeconds <= 4 -> pre-queue wait & succeed!
       const t3Base = currentNowMs + 60_000;
+      currentNowMs = t3Base + 9_000; // 3s left on a 12s cooldown
       const appAtT10 = createGatewayApp({
         resolveUserCredentials: async () => [
           {
@@ -999,9 +1002,10 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         ],
         sleepImpl: async (ms) => {
           recordedSleeps.push(ms);
+          currentNowMs += ms;
         },
         fetchImpl: async () => makeOpenAiCompletion('qwen/qwen3.8-27b', 'pre-queued ok'),
-        now: () => t3Base + 9_000, // 3s left on a 12s cooldown!
+        now: () => currentNowMs,
       });
 
       await setProviderCooldown(env, {

@@ -459,7 +459,13 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
           },
           body: JSON.stringify({
             model: 'google/gemma-4-31b-it:free:compact',
-            messages: [{ role: 'user', content: `Analyze dump:\n\n\n\n${hexDump}` }],
+            messages: [
+              { role: 'user', content: `Analyze dump:\n\n\n\n${hexDump}` },
+              { role: 'assistant', content: 'Which section?' },
+              { role: 'user', content: 'The header.' },
+              { role: 'assistant', content: 'The header is intact.' },
+              { role: 'user', content: 'What about the footer?' },
+            ],
           }),
         },
         env,
@@ -1800,7 +1806,13 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
           },
           body: JSON.stringify({
             model: 'google/gemma-4-31b-it:free',
-            messages: [{ role: 'user', content: 'Clean prompt\n\n\n\nno secrets' }],
+            messages: [
+              { role: 'user', content: 'Clean prompt\n\n\n\nno secrets' },
+              { role: 'assistant', content: 'Understood.' },
+              { role: 'user', content: 'Continue.' },
+              { role: 'assistant', content: 'Ready.' },
+              { role: 'user', content: 'Summarize.' },
+            ],
           }),
         },
         env,

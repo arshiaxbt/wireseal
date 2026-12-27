@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
+import { translateOpenAiSse } from './openai-sse.js';
+import type { ToolChatRequest } from './tool-safety.js';
+import { getLocalStopSequence } from './upstreams/stop-sequences.js';
 import {
   extractCachedReadTokens,
   type NormalizedCacheControl,
-  type NormalizedChatRequest,
   type NormalizedContentPart,
   type NormalizedMessage,
   type NormalizedToolCall,
@@ -677,7 +679,7 @@ function extractCacheControl(raw: unknown): NormalizedCacheControl | undefined {
  */
 export function anthropicToOpenAiRequest(
   req: AnthropicMessagesRequest,
-): NormalizedChatRequest {
+): ToolChatRequest {
   const messages: NormalizedMessage[] = [];
 
   if (req.system != null) {
@@ -896,6 +898,9 @@ export function anthropicToOpenAiRequest(
     ...(req.top_p != null ? { top_p: req.top_p } : {}),
     ...(req.stop_sequences && req.stop_sequences.length > 0 ? { stop: req.stop_sequences } : {}),
     ...(tools && tools.length > 0 ? { tools } : {}),
+    ...(typeof req.tool_choice?.disable_parallel_tool_use === 'boolean'
+      ? { parallel_tool_calls: !req.tool_choice.disable_parallel_tool_use }
+      : {}),
     ...(req.tool_choice != null ? { tool_choice: mapToolChoice(req.tool_choice) } : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(normalizedResponseFormat ? { response_format: normalizedResponseFormat } : {}),
@@ -908,29 +913,24 @@ export function mapOpenAiFinishReasonToAnthropic(
   finishReason: string | null | undefined,
   hasToolUse: boolean,
 ): AnthropicMessageResponse['stop_reason'] {
+  if (finishReason === 'length') return 'max_tokens';
+  if (finishReason === 'content_filter') return 'refusal';
   if (hasToolUse || finishReason === 'tool_calls' || finishReason === 'function_call') {
     return 'tool_use';
   }
-  switch (finishReason) {
-    case 'length':
-      return 'max_tokens';
-    case 'content_filter':
-      return 'refusal';
-    default:
-      return 'end_turn';
-  }
+  return 'end_turn';
 }
 
-function safeParseToolArguments(raw: string): Record<string, unknown> {
+function safeParseToolArguments(raw: string): Record<string, unknown> | null {
   try {
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed: unknown = JSON.parse(raw || '{}');
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>;
     }
-    return { value: parsed };
   } catch {
-    return { raw };
+    // Invalid input cannot be represented as an executable Anthropic tool block.
   }
+  return null;
 }
 
 /**
@@ -991,12 +991,19 @@ export function openAiToAnthropicResponse(
     });
   }
 
+  const stopSequence = getLocalStopSequence(choice);
+  const stopReason = stopSequence
+    ? 'stop_sequence'
+    : mapOpenAiFinishReasonToAnthropic(choice?.finish_reason, normalizedToolCalls.length > 0);
   for (const tc of normalizedToolCalls) {
+    if (stopReason !== 'tool_use') break;
+    const input = safeParseToolArguments(tc.function.arguments);
+    if (!input) continue;
     content.push({
       type: 'tool_use',
       id: tc.id,
       name: tc.function.name,
-      input: safeParseToolArguments(tc.function.arguments),
+      input,
     });
   }
 
@@ -1016,11 +1023,8 @@ export function openAiToAnthropicResponse(
     role: 'assistant',
     model: servedModelId,
     content,
-    stop_reason: mapOpenAiFinishReasonToAnthropic(
-      choice?.finish_reason,
-      normalizedToolCalls.length > 0,
-    ),
-    stop_sequence: null,
+    stop_reason: stopReason,
+    stop_sequence: stopSequence,
     usage: {
       input_tokens: completion.usage?.prompt_tokens ?? 0,
       output_tokens: completion.usage?.completion_tokens ?? 0,
@@ -1029,20 +1033,14 @@ export function openAiToAnthropicResponse(
   };
 }
 
-interface ActiveAnthropicBlock {
-  readonly index: number;
-  readonly kind: 'thinking' | 'text' | 'tool_use';
-  readonly toolIndex?: number;
-}
+type TextBlockKind = 'thinking' | 'text';
 
 interface ToolBlockState {
+  readonly kind: 'tool_use';
   readonly toolIndex: number;
   id: string;
   name: string;
   readonly bufferedArgs: string[];
-  opened: boolean;
-  closed: boolean;
-  anthropicIndex: number | null;
 }
 
 interface OpenAiSseDeltaToolCall {
@@ -1078,6 +1076,7 @@ interface OpenAiSseChunk {
       } | null;
     };
     readonly finish_reason?: string | null;
+    readonly stop_sequence?: string;
   }>;
   readonly usage?: {
     readonly prompt_tokens?: number;
@@ -1086,7 +1085,7 @@ interface OpenAiSseChunk {
 }
 
 /**
- * Zero-copy TransformStream translating OpenAI SSE chunks into valid Anthropic Messages SSE events:
+ * Translates OpenAI SSE chunks into valid Anthropic Messages SSE events:
  * `message_start`, `content_block_start`, `content_block_delta` (`text_delta` / `thinking_delta` /
  * `input_json_delta`), `content_block_stop`, `message_delta`, `message_stop`.
  * Preserves Safe-Egress firewall `error` events cleanly before closing.
@@ -1096,18 +1095,17 @@ export function createOpenAiToAnthropicSseStream(
   servedModelId: string,
   fallbackMessageId?: string,
 ): ReadableStream<Uint8Array> {
-  const decoder = new TextDecoder();
   const encoder = new TextEncoder();
-
-  let buffer = '';
   let started = false;
-  let finished = false;
   let nextBlockIndex = 0;
-  let activeBlock: ActiveAnthropicBlock | null = null;
+  let activeBlock: { index: number; kind: TextBlockKind } | null = null;
   let messageId = fallbackMessageId ?? `msg_${Date.now().toString(36)}`;
   let inputTokens = 0;
   let outputTokens = 0;
-  let sawToolUse = false;
+  let cachedTokens = 0;
+  let stopSequence: string | null = null;
+  const toolBlocks = new Map<number, ToolBlockState>();
+  const pending: Array<ToolBlockState | { kind: TextBlockKind; value: string }> = [];
   let lastFinishReason: string | null = null;
 
   function emitSse(
@@ -1166,138 +1164,94 @@ export function createOpenAiToAnthropicSseStream(
     activeBlock = null;
   }
 
-  function openBlock(
+  function emitText(
     controller: TransformStreamDefaultController<Uint8Array>,
-    kind: 'thinking' | 'text' | 'tool_use',
-    toolMeta?: { readonly toolIndex: number; readonly id: string; readonly name: string },
-  ): ActiveAnthropicBlock {
-    closeActiveBlock(controller);
-    const index = nextBlockIndex++;
-    if (kind === 'thinking') {
+    kind: TextBlockKind,
+    value: string,
+  ): void {
+    if (activeBlock?.kind !== kind) {
+      closeActiveBlock(controller);
+      activeBlock = { index: nextBlockIndex++, kind };
       emitSse(controller, 'content_block_start', {
         type: 'content_block_start',
-        index,
-        content_block: { type: 'thinking', thinking: '', signature: '' },
+        index: activeBlock.index,
+        content_block: kind === 'thinking'
+          ? { type: kind, thinking: '', signature: '' }
+          : { type: kind, text: '' },
       });
-      activeBlock = { index, kind: 'thinking' };
-    } else if (kind === 'text') {
-      emitSse(controller, 'content_block_start', {
-        type: 'content_block_start',
-        index,
-        content_block: { type: 'text', text: '' },
+    }
+    emitSse(controller, 'content_block_delta', {
+      type: 'content_block_delta',
+      index: activeBlock.index,
+      delta: kind === 'thinking'
+        ? { type: 'thinking_delta', thinking: value }
+        : { type: 'text_delta', text: value },
+    });
+  }
+
+  function finalizeStream(controller: TransformStreamDefaultController<Uint8Array>, sawDone: boolean): void {
+    ensureStarted(controller);
+    if (!sawDone && !lastFinishReason) {
+      closeActiveBlock(controller);
+      emitSse(controller, 'error', {
+        type: 'error',
+        error: {
+          type: 'api_error',
+          code: 'upstream_stream_error',
+          message: 'Upstream closed the stream before completion.',
+        },
       });
-      activeBlock = { index, kind: 'text' };
-    } else {
-      sawToolUse = true;
+      return;
+    }
+    const reason = stopSequence
+      ? 'stop_sequence'
+      : mapOpenAiFinishReasonToAnthropic(lastFinishReason, toolBlocks.size > 0);
+    // A tool index can recur after any text, thinking, or parallel call. Drain in
+    // order of first appearance only when the finish reason permits tool use.
+    for (const block of pending) {
+      if (block.kind !== 'tool_use') {
+        emitText(controller, block.kind, block.value);
+        continue;
+      }
+      if (reason !== 'tool_use' || !block.name) continue;
+      closeActiveBlock(controller);
+      const index = nextBlockIndex++;
       emitSse(controller, 'content_block_start', {
         type: 'content_block_start',
         index,
         content_block: {
           type: 'tool_use',
-          id: toolMeta?.id || `toolu_${index}`,
-          name: toolMeta?.name || 'tool',
+          id: block.id || 'toolu_' + block.toolIndex,
+          name: block.name,
           input: {},
         },
       });
-      activeBlock = { index, kind: 'tool_use', toolIndex: toolMeta?.toolIndex ?? 0 };
-    }
-    return activeBlock;
-  }
-
-  const toolBlocks = new Map<number, ToolBlockState>();
-
-  function openToolStateBlock(
-    controller: TransformStreamDefaultController<Uint8Array>,
-    state: ToolBlockState,
-  ): ActiveAnthropicBlock {
-    const blk = openBlock(controller, 'tool_use', {
-      toolIndex: state.toolIndex,
-      id: state.id,
-      name: state.name || 'tool',
-    });
-    state.opened = true;
-    state.anthropicIndex = blk.index;
-    if (state.bufferedArgs.length > 0) {
-      for (const partialJson of state.bufferedArgs) {
+      for (const partial of block.bufferedArgs.length ? block.bufferedArgs : ['{}']) {
         emitSse(controller, 'content_block_delta', {
           type: 'content_block_delta',
-          index: blk.index,
-          delta: {
-            type: 'input_json_delta',
-            partial_json: partialJson,
-          },
+          index,
+          delta: { type: 'input_json_delta', partial_json: partial },
         });
       }
-      state.bufferedArgs.length = 0;
+      emitSse(controller, 'content_block_stop', { type: 'content_block_stop', index });
     }
-    return blk;
-  }
-
-  function flushAllToolBlocks(controller: TransformStreamDefaultController<Uint8Array>): void {
-    if (activeBlock?.kind === 'tool_use') {
-      const openState =
-        activeBlock.toolIndex !== undefined ? toolBlocks.get(activeBlock.toolIndex) : undefined;
-      closeActiveBlock(controller);
-      if (openState) {
-        openState.closed = true;
-      }
-    }
-    const remaining = Array.from(toolBlocks.values())
-      .filter((s) => !s.closed)
-      .sort((a, b) => a.toolIndex - b.toolIndex);
-    for (const state of remaining) {
-      if (!state.opened) {
-        openToolStateBlock(controller, state);
-      }
-      closeActiveBlock(controller);
-      state.closed = true;
-    }
-    toolBlocks.clear();
-  }
-
-  function finalizeStream(controller: TransformStreamDefaultController<Uint8Array>): void {
-    if (finished) return;
-    finished = true;
-    ensureStarted(controller);
-    flushAllToolBlocks(controller);
     closeActiveBlock(controller);
     emitSse(controller, 'message_delta', {
       type: 'message_delta',
-      delta: {
-        stop_reason: mapOpenAiFinishReasonToAnthropic(lastFinishReason, sawToolUse),
-        stop_sequence: null,
-      },
+      delta: { stop_reason: reason, stop_sequence: stopSequence },
       usage: {
         ...(inputTokens > 0 ? { input_tokens: inputTokens } : {}),
         output_tokens: outputTokens,
+        cache_read_input_tokens: cachedTokens,
       },
     });
-    emitSse(controller, 'message_stop', {
-      type: 'message_stop',
-    });
+    emitSse(controller, 'message_stop', { type: 'message_stop' });
   }
 
-  function processLine(
+  function processChunk(
     controller: TransformStreamDefaultController<Uint8Array>,
-    line: string,
+    chunk: OpenAiSseChunk,
   ): void {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith('data:')) return;
-    const dataStr = trimmed.slice(5).trim();
-    if (!dataStr) return;
-
-    if (dataStr === '[DONE]') {
-      finalizeStream(controller);
-      return;
-    }
-
-    let chunk: OpenAiSseChunk;
-    try {
-      chunk = JSON.parse(dataStr) as OpenAiSseChunk;
-    } catch {
-      return;
-    }
-
     // Forward Safe-Egress firewall or upstream mid-stream error frames cleanly and terminate stream
     if (chunk.error) {
       closeActiveBlock(controller);
@@ -1317,11 +1271,11 @@ export function createOpenAiToAnthropicSseStream(
           ...(chunk.error.wireseal !== undefined ? { wireseal: chunk.error.wireseal } : {}),
         },
       });
-      finished = true;
       return;
     }
 
     if (chunk.usage) {
+      cachedTokens = Math.max(cachedTokens, extractCachedReadTokens(chunk.usage));
       if (typeof chunk.usage.prompt_tokens === 'number') {
         inputTokens = chunk.usage.prompt_tokens;
       }
@@ -1338,137 +1292,41 @@ export function createOpenAiToAnthropicSseStream(
 
     if (choice.finish_reason) {
       lastFinishReason = choice.finish_reason;
+      if (choice.finish_reason === 'stop' && typeof choice.stop_sequence === 'string') {
+        stopSequence = choice.stop_sequence;
+      }
     }
 
     const delta = choice.delta;
     if (!delta) return;
 
-    // 1. Thinking / reasoning delta (handle "" ?? bug and reasoning_details fallback)
-    const reasoningText =
-      delta.reasoning_content ||
-      delta.reasoning ||
-      extractReasoningDetails(delta.reasoning_details);
-    if (typeof reasoningText === 'string' && reasoningText.length > 0) {
-      if (toolBlocks.size > 0 || activeBlock?.kind === 'tool_use') {
-        flushAllToolBlocks(controller);
-      }
-      const blk =
-        activeBlock?.kind === 'thinking' ? activeBlock : openBlock(controller, 'thinking');
-      emitSse(controller, 'content_block_delta', {
-        type: 'content_block_delta',
-        index: blk.index,
-        delta: {
-          type: 'thinking_delta',
-          thinking: reasoningText,
-        },
-      });
+    const reasoning = delta.reasoning_content || delta.reasoning || extractReasoningDetails(delta.reasoning_details);
+    for (const [kind, value] of [['thinking', reasoning], ['text', delta.content]] as const) {
+      if (typeof value !== 'string' || !value) continue;
+      if (toolBlocks.size) pending.push({ kind, value });
+      else emitText(controller, kind, value);
     }
 
-    // 2. Text content delta
-    if (typeof delta.content === 'string' && delta.content.length > 0) {
-      if (toolBlocks.size > 0 || activeBlock?.kind === 'tool_use') {
-        flushAllToolBlocks(controller);
-      }
-      const blk = activeBlock?.kind === 'text' ? activeBlock : openBlock(controller, 'text');
-      emitSse(controller, 'content_block_delta', {
-        type: 'content_block_delta',
-        index: blk.index,
-        delta: {
-          type: 'text_delta',
-          text: delta.content,
-        },
-      });
-    }
-
-    // 3. Tool call deltas keyed by tc.index (normalizes legacy delta.function_call into tool_calls[0])
+    // Tool call deltas keyed by tc.index (normalizes legacy delta.function_call into tool_calls[0])
     const effectiveToolCalls: readonly OpenAiSseDeltaToolCall[] =
       Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0
         ? delta.tool_calls
         : delta.function_call && typeof delta.function_call === 'object'
           ? [{ index: 0, id: 'toolu_fc_0', function: delta.function_call }]
           : [];
-    if (effectiveToolCalls.length > 0) {
-      for (const tc of effectiveToolCalls) {
-        const toolIndex = tc.index ?? 0;
-        let state = toolBlocks.get(toolIndex);
-        if (!state) {
-          state = {
-            toolIndex,
-            id: tc.id || `toolu_${toolIndex}`,
-            name: tc.function?.name ?? '',
-            bufferedArgs: [],
-            opened: false,
-            closed: false,
-            anthropicIndex: null,
-          };
-          toolBlocks.set(toolIndex, state);
-        } else {
-          if (tc.id && state.id === `toolu_${toolIndex}`) {
-            state.id = tc.id;
-          }
-          if (typeof tc.function?.name === 'string' && tc.function.name.length > 0) {
-            // Append split name chunks only before block opens / args arrive;
-            // duplicate full declared names are already stripped upstream by safe-egress
-            if (!state.opened && state.bufferedArgs.length === 0) {
-              state.name += tc.function.name;
-            }
-          }
-        }
-
-        if (typeof tc.function?.arguments === 'string' && tc.function.arguments.length > 0) {
-          const isCurrentlyActive =
-            activeBlock?.kind === 'tool_use' && activeBlock.toolIndex === toolIndex;
-
-          if (isCurrentlyActive) {
-            emitSse(controller, 'content_block_delta', {
-              type: 'content_block_delta',
-              index: activeBlock!.index,
-              delta: {
-                type: 'input_json_delta',
-                partial_json: tc.function.arguments,
-              },
-            });
-          } else if (activeBlock?.kind !== 'tool_use' && !state.opened) {
-            // No other tool_use block is currently open: open this block immediately and stream in real time
-            const blk = openToolStateBlock(controller, state);
-            emitSse(controller, 'content_block_delta', {
-              type: 'content_block_delta',
-              index: blk.index,
-              delta: {
-                type: 'input_json_delta',
-                partial_json: tc.function.arguments,
-              },
-            });
-          } else {
-            // Another tool_use block is currently active (interleaved parallel tool calls):
-            // buffer args cleanly so each Anthropic content_block_start -> delta -> stop stays strictly ordered!
-            state.bufferedArgs.push(tc.function.arguments);
-          }
-        }
+    for (const tc of effectiveToolCalls) {
+      const toolIndex = tc.index ?? 0;
+      let state = toolBlocks.get(toolIndex);
+      if (!state) {
+        state = { kind: 'tool_use', toolIndex, id: '', name: '', bufferedArgs: [] };
+        toolBlocks.set(toolIndex, state);
+        pending.push(state);
       }
+      if (tc.id && !state.id) state.id = tc.id;
+      if (tc.function?.name && !state.bufferedArgs.length) state.name += tc.function.name;
+      if (tc.function?.arguments) state.bufferedArgs.push(tc.function.arguments);
     }
   }
 
-  const transform = new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      buffer += decoder.decode(chunk, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? '';
-      for (const line of lines) {
-        processLine(controller, line);
-      }
-    },
-    flush(controller) {
-      buffer += decoder.decode();
-      if (buffer.trim().length > 0) {
-        for (const line of buffer.split(/\r?\n/)) {
-          processLine(controller, line);
-        }
-        buffer = '';
-      }
-      finalizeStream(controller);
-    },
-  });
-
-  return source.pipeThrough(transform);
+  return translateOpenAiSse(source, processChunk, finalizeStream);
 }

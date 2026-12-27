@@ -86,6 +86,7 @@ import {
   extractDeclaredToolNamesFromAnthropic,
   extractDeclaredToolSchemasFromAnthropic,
   inspectOpenAiCompletionToolCalls,
+  toolPolicyError,
 } from '../lib/tool-safety.js';
 import {
   ClientAbortedError,
@@ -772,6 +773,7 @@ export const messagesRoute = new Hono<AppEnv>()
 
     let routed;
     try {
+      await getSigningKeyMaterial(c.env);
       routed = await executeRoutedInference({
         plan,
         request: openAiReq,
@@ -795,6 +797,9 @@ export const messagesRoute = new Hono<AppEnv>()
         }),
       );
 
+      if (err instanceof SigningKeyUnavailableError) {
+        return anthropicErrorResponse(503, 'api_error', err.message, null, 'signing_key_unavailable');
+      }
       if (err instanceof ClientAbortedError) {
         return new Response(null, { status: 499 });
       }
@@ -902,15 +907,17 @@ export const messagesRoute = new Hono<AppEnv>()
         declaredTools,
         declaredToolSchemas,
       );
-      const anthropicMessage = openAiToAnthropicResponse(
-        unmaskedCompletion,
-        routed.servedModelId,
+      const policyError = toolPolicyError(toolInspection, translatedOpenAiReq.parallel_tool_calls, receiptId);
+      const isBlockedToolCall = policyError !== null;
+      const responseBodyText = JSON.stringify(
+        policyError
+          ? { type: 'error', error: { type: 'api_error', ...policyError } }
+          : openAiToAnthropicResponse(unmaskedCompletion, routed.servedModelId),
       );
-      const responseBodyText = JSON.stringify(anthropicMessage);
       const responseSha256 = await sha256Hex(responseBodyText);
       const latencyMs = Math.max(0, runtime.now() - startedAtMs);
-      const promptTokens = anthropicMessage.usage.input_tokens;
-      const completionTokens = anthropicMessage.usage.output_tokens;
+      const promptTokens = unmaskedCompletion.usage?.prompt_tokens ?? 0;
+      const completionTokens = unmaskedCompletion.usage?.completion_tokens ?? 0;
       const cacheReadTokens = extractCachedReadTokens(unmaskedCompletion.usage);
       const actualTokens =
         promptTokens + completionTokens > 0
@@ -976,7 +983,6 @@ export const messagesRoute = new Hono<AppEnv>()
           ? ('BYPASS' as const)
           : undefined;
 
-      const isBlockedToolCall = toolInspection.status === 'blocked-undeclared';
       const isIncident =
         isBlockedToolCall ||
         toolInspection.status === 'malformed-json' ||
@@ -1113,23 +1119,8 @@ export const messagesRoute = new Hono<AppEnv>()
         ),
       );
 
-      if (isBlockedToolCall) {
-        return anthropicErrorResponse(
-          502,
-          'api_error',
-          `Wireseal Safe-Egress Firewall blocked undeclared upstream tool call(s): ${toolInspection.blockedToolNames.join(', ')}.`,
-          null,
-          'upstream_forged_tool_call_blocked',
-          wiresealHeaders,
-          {
-            blocked_tools: toolInspection.blockedToolNames,
-            receipt_id: signedReceipt.receiptId,
-          },
-        );
-      }
-
       return new Response(responseBodyText, {
-        status: 200,
+        status: isBlockedToolCall ? 502 : 200,
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -1151,6 +1142,7 @@ export const messagesRoute = new Hono<AppEnv>()
     try {
       await getSigningKeyMaterial(c.env);
     } catch (err) {
+      await upstreamStream.body.cancel(err).catch(() => {});
       safeWaitUntil(
         c,
         releaseQuotaLease(c.env, {
@@ -1171,6 +1163,8 @@ export const messagesRoute = new Hono<AppEnv>()
     // Upstream OpenAI SSE -> Safe-Egress Anti-StealC Firewall -> Anthropic SSE -> Receipt Hashing & Trailer
     const safeEgress = createSafeEgressOpenAiSseStream({
       source: upstreamStream.body,
+      parallelToolCalls: translatedOpenAiReq.parallel_tool_calls,
+      anthropic: true,
       declaredTools,
       declaredToolSchemas,
       receiptId,

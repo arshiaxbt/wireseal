@@ -5,11 +5,14 @@ import {
   type LlmUpstreamProviderId,
   type UpstreamProviderId,
 } from '@wireseal/shared';
+import { sseFields } from '../openai-sse.js';
+import { IncrementalSseFrameSplitter } from '../sse-frame-splitter.js';
 import { parseRateLimitHeaders, type RateLimitHints } from '../rate-limit-headers.js';
 import {
   detectSilentModelSwap,
   normalizeBufferedToolArguments,
   normalizeCompletionToolArguments,
+  type ToolChatRequest,
 } from '../tool-safety.js';
 import { assertSafeMediaInputUrl } from './google-gemini.js';
 import { buildJsonSchemaFallback, type ChatPayload } from './json-schema-fallback.js';
@@ -38,7 +41,6 @@ import {
   scrubUpstreamAccountIdentifiers,
   UpstreamHttpError,
   type CompatFallback,
-  type NormalizedChatRequest,
   type NormalizedContentPart,
   type NormalizedMessage,
   type NormalizedToolDefinition,
@@ -541,7 +543,8 @@ export async function peekFirstSseEvent(options: {
   const decoder = new TextDecoder();
   const bufferedChunks: Uint8Array[] = [];
   let bufferedBytes = 0;
-  let decoded = '';
+  const splitter = new IncrementalSseFrameSplitter();
+  let diagnostic = '';
   let streamEnded = false;
   let timedOut = false;
   let abortedDuringPeek = false;
@@ -603,26 +606,8 @@ export async function peekFirstSseEvent(options: {
   }
 
   const inspectSingleSseFrame = (frameText: string): 'comment' | 'valid' => {
-    const lines = frameText.split(/\r?\n/);
-    let eventType: string | null = null;
-    const dataLines: string[] = [];
-    let hasNonCommentNonBlank = false;
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith(':')) continue;
-      hasNonCommentNonBlank = true;
-      if (trimmed.startsWith('event:')) {
-        eventType = trimmed.slice(6).trim().toLowerCase();
-      } else if (trimmed.startsWith('data:')) {
-        dataLines.push(trimmed.slice(5).trim());
-      }
-    }
-
-    if (!hasNonCommentNonBlank) {
-      return 'comment';
-    }
-
+    const { dataLines, event } = sseFields(frameText);
+    const eventType = event.toLowerCase();
     if (dataLines.length === 0) {
       if (eventType === 'error') {
         throw new UpstreamHttpError({
@@ -647,22 +632,20 @@ export async function peekFirstSseEvent(options: {
       });
     }
 
-    const candidatesToParse =
-      dataLines.length > 1 ? [combinedData, ...dataLines.filter(Boolean)] : [combinedData];
-    for (const candidate of candidatesToParse) {
-      if (candidate === '[DONE]') continue;
-      let parsed: unknown = null;
+    const checkPayload = (candidate: string): boolean => {
+      let parsed: unknown;
       try {
         parsed = JSON.parse(candidate);
       } catch {
-        parsed = null;
+        return false;
       }
-      if (parsed !== null) {
-        const errEnv = extractHttp200ErrorEnvelope(parsed, options.provider, options.scrubSecrets);
-        if (errEnv) {
-          throw errEnv;
-        }
-      }
+      const errEnv = extractHttp200ErrorEnvelope(parsed, options.provider, options.scrubSecrets);
+      if (errEnv) throw errEnv;
+      return true;
+    };
+    if (!checkPayload(combinedData) && dataLines.length > 1) {
+      // Compatibility with independent JSON events missing their separating blank line.
+      for (const line of dataLines) checkPayload(line);
     }
 
     if (eventType === 'error') {
@@ -682,7 +665,7 @@ export async function peekFirstSseEvent(options: {
 
   try {
     let commentFramesSeen = 0;
-    let cursor = 0;
+    let verifiedFirstDataFrame = false;
 
     for (;;) {
       if (abortedDuringPeek || options.signal?.aborted) {
@@ -690,26 +673,6 @@ export async function peekFirstSseEvent(options: {
       }
       if (timedOut) {
         throw makeTimeoutError();
-      }
-
-      // Check any complete `\r?\n\r?\n`-delimited frames accumulated in `decoded` starting from `cursor`
-      let verifiedFirstDataFrame = false;
-      for (;;) {
-        const rest = decoded.slice(cursor);
-        const match = /\r?\n\r?\n/.exec(rest);
-        if (!match || match.index === undefined) break;
-        const frameText = rest.slice(0, match.index);
-        cursor += match.index + match[0].length;
-        const verdict = inspectSingleSseFrame(frameText);
-        if (verdict === 'valid') {
-          verifiedFirstDataFrame = true;
-          break;
-        }
-        commentFramesSeen++;
-        if (commentFramesSeen >= MAX_SSE_PEEK_COMMENT_FRAMES) {
-          verifiedFirstDataFrame = true;
-          break;
-        }
       }
 
       if (verifiedFirstDataFrame || bufferedBytes >= MAX_SSE_PEEK_BYTES) {
@@ -726,8 +689,7 @@ export async function peekFirstSseEvent(options: {
 
       if (done) {
         streamEnded = true;
-        decoded += decoder.decode();
-        const trailing = decoded.slice(cursor).trim();
+        const trailing = (splitter.flush() + decoder.decode()).trim();
         if (!trailing) {
           throw new UpstreamHttpError({
             status: 502,
@@ -770,7 +732,14 @@ export async function peekFirstSseEvent(options: {
       if (value && value.byteLength > 0) {
         bufferedChunks.push(value);
         bufferedBytes += value.byteLength;
-        decoded += decoder.decode(value, { stream: true });
+        const text = decoder.decode(value, { stream: true });
+        if (options.onToolArgumentsRepaired && bufferedBytes <= MAX_SSE_PEEK_BYTES) diagnostic += text;
+        for (const { frame } of splitter.push(text)) {
+          if (inspectSingleSseFrame(frame) === 'valid' || ++commentFramesSeen >= MAX_SSE_PEEK_COMMENT_FRAMES) {
+            verifiedFirstDataFrame = true;
+            break;
+          }
+        }
       }
     }
   } catch (err) {
@@ -805,10 +774,9 @@ export async function peekFirstSseEvent(options: {
   }
 
   if (options.onToolArgumentsRepaired && bufferedBytes <= MAX_SSE_PEEK_BYTES) {
-    const repaired = normalizeBufferedToolArguments(decoded);
-    if (repaired !== null) {
-      bufferedChunks.length = 0;
-      bufferedChunks.push(new TextEncoder().encode(repaired));
+    // Only the upfront diagnostic can use the peek. Egress always normalizes the
+    // complete call, regardless of how much of it fit in this transport read.
+    if (normalizeBufferedToolArguments(diagnostic) !== null) {
       options.onToolArgumentsRepaired();
     }
   }
@@ -884,7 +852,7 @@ export interface InvokeOpenAiCompatOptions {
   readonly provider: OpenAiCompatProviderId;
   readonly upstreamModelId: string;
   readonly servedModelId: string;
-  readonly request: NormalizedChatRequest;
+  readonly request: ToolChatRequest;
   readonly apiKey?: string;
   /** Authenticated Wireseal user ID used strictly for opaque hashed safety identifiers (e.g. Kado). */
   readonly userId?: string;
@@ -1158,7 +1126,7 @@ function sanitizeToolsForProvider(
 }
 
 function buildPayload(
-  request: NormalizedChatRequest,
+  request: ToolChatRequest,
   upstreamModelId: string,
   supportsLogprobs: boolean,
   provider: OpenAiCompatProviderId,
@@ -1211,7 +1179,10 @@ function buildPayload(
       preservesCacheControl,
     );
   }
-  // ONLY emit `tool_choice` when `tools` is present and non-empty (prevents HTTP 400 on strict providers!)
+  // Strict providers require a non-empty tools list for either control.
+  if (hasTools && request.parallel_tool_calls !== undefined) {
+    payload.parallel_tool_calls = request.parallel_tool_calls;
+  }
   if (hasTools && request.tool_choice !== undefined) {
     payload.tool_choice = request.tool_choice;
   }

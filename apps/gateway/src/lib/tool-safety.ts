@@ -9,9 +9,14 @@ import {
   type WiresealErrorContext,
 } from '@wireseal/shared';
 import { normalizeToolArguments } from './json-compat.js';
+import { openAiEvents } from './openai-sse.js';
 import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
 import { validateAgainstJsonSchema } from './structured-output.js';
-import type { OpenAiChatCompletion } from './upstreams/types.js';
+import type { NormalizedChatRequest, OpenAiChatCompletion } from './upstreams/types.js';
+
+export interface ToolChatRequest extends NormalizedChatRequest {
+  readonly parallel_tool_calls?: boolean;
+}
 
 export type DeclaredToolSchemasMap = ReadonlyMap<string, Record<string, unknown>>;
 
@@ -135,11 +140,15 @@ function validateParsedToolArguments(
   return true;
 }
 
+function completedArguments(raw: string): string {
+  return raw.trim() ? normalizeToolArguments(raw) : '{}';
+}
+
 function normalizeFunctionArguments<T extends { readonly arguments?: string } | null | undefined>(
   fn: T,
 ): T {
-  if (typeof fn?.arguments !== 'string') return fn;
-  const args = normalizeToolArguments(fn.arguments);
+  if (!fn || (fn.arguments !== undefined && typeof fn.arguments !== 'string')) return fn;
+  const args = completedArguments(fn.arguments ?? '');
   return args === fn.arguments ? fn : { ...fn, arguments: args };
 }
 
@@ -153,7 +162,7 @@ export function normalizeCompletionToolArguments(
   let changed = false;
   const normalized = choices.map((choice) => {
     const message = choice?.message;
-    if (!message) return choice;
+    if (!message || choice.finish_reason === 'length' || choice.finish_reason === 'content_filter') return choice;
     const legacy = normalizeFunctionArguments(message.function_call);
     let callsChanged = false;
     const calls = Array.isArray(message.tool_calls)
@@ -339,7 +348,7 @@ export function inspectOpenAiCompletionToolCalls(
       return;
     }
 
-    if (typeof rawArgs !== 'string' || !validateParsedToolArguments(rawArgs, name, declaredToolSchemas)) {
+    if (typeof rawArgs !== 'string' || !validateParsedToolArguments(rawArgs || '{}', name, declaredToolSchemas)) {
       if (!malformedToolNames.includes(name)) {
         malformedToolNames.push(name);
       }
@@ -394,6 +403,30 @@ export function inspectOpenAiCompletionToolCalls(
   };
 }
 
+const parallelToolError = {
+  code: 'parallel_tool_calls_not_allowed',
+  message: 'Upstream returned multiple tool calls when parallel tool calls were disabled.',
+};
+
+export function toolPolicyError(
+  inspection: ToolCallInspectionResult,
+  parallelToolCalls: boolean | undefined,
+  receiptId: string,
+) {
+  if (inspection.status === 'blocked-undeclared') {
+    return {
+      code: 'upstream_forged_tool_call_blocked',
+      message: `Wireseal Safe-Egress Firewall blocked undeclared upstream tool call(s): ${inspection.blockedToolNames.join(', ')}.`,
+      blocked_tools: inspection.blockedToolNames,
+      receipt_id: receiptId,
+    };
+  }
+  if (parallelToolCalls === false && inspection.totalToolCalls > 1) {
+    return { ...parallelToolError, receipt_id: receiptId };
+  }
+  return null;
+}
+
 export interface StreamingSafeEgressReport {
   readonly upstreamModelReturned: string | null;
   readonly silentSwapDetected: boolean;
@@ -421,21 +454,20 @@ interface StreamToolAccumulator {
   readonly choiceIdx: number;
   name: string;
   arguments: string;
-  nameComplete: boolean;
+  headerFrames: number;
+  finalized: boolean;
+  readonly fragments: SseDeltaLegacyFunctionCall[];
 }
 
 interface SseDeltaToolCall {
   readonly index?: number;
   readonly id?: string;
-  readonly function?: {
-    readonly name?: string;
-    readonly arguments?: string;
-  };
+  function?: SseDeltaLegacyFunctionCall;
 }
 
 interface SseDeltaLegacyFunctionCall {
-  readonly name?: string;
-  readonly arguments?: string;
+  name?: string;
+  arguments?: string;
 }
 
 interface OpenAiSsePayload {
@@ -451,9 +483,10 @@ interface OpenAiSsePayload {
   readonly choices?: ReadonlyArray<{
     readonly index?: number;
     readonly finish_reason?: string | null;
+    stop_sequence?: string;
     readonly delta?: {
-      readonly tool_calls?: readonly SseDeltaToolCall[];
-      readonly function_call?: SseDeltaLegacyFunctionCall | null;
+      tool_calls?: readonly SseDeltaToolCall[];
+      function_call?: SseDeltaLegacyFunctionCall | null;
     };
   }>;
 }
@@ -517,19 +550,13 @@ export function normalizeBufferedToolArguments(sse: string): string | null {
 }
 
 const MAX_PENDING_TOOL_HEADER_FRAMES = 128;
+const MAX_TOOL_ARGUMENT_CHARS = 1024 * 1024;
+const MAX_PENDING_CHARS = 8 * 1024 * 1024;
 
 /**
- * Streaming Anti-StealC Safe-Egress firewall for OpenAI-format SSE streams.
- * Runs BEFORE client emission (and before Anthropic/Responses translation):
- * 1. Captures the raw first SSE chunk `.model` and computes `silentSwapDetected`.
- * 2. Inspects ALL `choices[i]` for BOTH `delta.tool_calls` AND legacy `delta.function_call`,
- *    keying accumulators by `${choiceIdx}:tc:${toolIdx}` / `${choiceIdx}:fc`.
- * 3. NEVER permanently latches `verifiedDeclared` — re-validates accumulated `acc.name` on EVERY delta.
- * 4. Buffers tool-call header frames until every active accumulator's `function.name` is complete
- *    (non-empty `arguments` arrive OR `finish_reason` / `[DONE]` / EOF) AND exact-matched in `declaredTools`;
- *    any undeclared or partial-prefix tool call at any point (or at `[DONE]` / EOF) discards buffered frames,
- *    emits a clean blocked SSE error frame, and records `'blocked-undeclared'`.
- * 5. Validates accumulated JSON arguments for all declared tool calls to detect `'malformed-json'`.
+ * Check every choice and both tool formats before protocol translation. Keep
+ * live text streaming, then retain the ordered frames of a tool turn until its
+ * finish reason is known. Each call owns its name, limits and argument slices.
  */
 export function createSafeEgressOpenAiSseStream(options: {
   readonly source: ReadableStream<Uint8Array>;
@@ -539,6 +566,8 @@ export function createSafeEgressOpenAiSseStream(options: {
   readonly upstreamModelRequested: string;
   readonly canonicalModelId: string;
   readonly rawModelOverridePromise?: Promise<string | null>;
+  readonly parallelToolCalls?: boolean;
+  readonly anthropic?: boolean;
   readonly errorContext?: SafeEgressErrorContext;
 }): SafeEgressStreamHandle {
   const decoder = new TextDecoder();
@@ -549,291 +578,199 @@ export function createSafeEgressOpenAiSseStream(options: {
   let midStreamErrorStatus: number | undefined;
   let midStreamErrorCode: string | undefined;
   let midStreamErrorMessage: string | undefined;
-  let blocked = false;
-  let cancelled = false;
-  let enqueuedCount = 0;
-  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  const reader = options.source.getReader();
   const blockedToolNames: string[] = [];
-  const toolAccumulators = new Map<string, StreamToolAccumulator>();
-  const pendingFrames: string[] = [];
-
-  function enqueueText(
-    controller: ReadableStreamDefaultController<Uint8Array>,
-    text: string,
-  ): void {
-    if (cancelled) return;
-    enqueuedCount += 1;
-    controller.enqueue(encoder.encode(text));
-  }
+  const malformedToolNames = new Set<string>();
+  const calls = new Map<string, StreamToolAccumulator>();
+  const finishedChoices = new Set<number>();
+  type Choice = NonNullable<OpenAiSsePayload['choices']>[number];
+  type PendingFrame = { fields: string[]; payload: OpenAiSsePayload; size: number };
+  const pending = new Map<number, PendingFrame[]>();
+  let pendingChars = 0;
+  let cancelled = false;
+  let terminal = false;
+  let emitted = false;
+  let rawModel: string | null = null;
+  // A cancelled adapter may never finish resolving its metadata.
+  void options.rawModelOverridePromise?.then(model => { rawModel = model; }, () => {});
 
   let resolveReport!: (report: StreamingSafeEgressReport) => void;
-  const reportPromise = new Promise<StreamingSafeEgressReport>((resolve) => {
+  const reportPromise = new Promise<StreamingSafeEgressReport>(resolve => {
     resolveReport = resolve;
   });
 
-  let reportSettled = false;
-  const finalizeReport = async (): Promise<void> => {
-    if (reportSettled) return;
-    reportSettled = true;
-
-    let finalRawModel = upstreamModelReturned;
-    if (!finalRawModel && options.rawModelOverridePromise) {
-      try {
-        finalRawModel = await options.rawModelOverridePromise;
-      } catch {
-        // ignore
-      }
-    }
-
-    const silentSwapDetected = detectSilentModelSwap(
-      options.upstreamModelRequested,
-      finalRawModel,
-      options.canonicalModelId,
-    );
-
-    if (blocked || blockedToolNames.length > 0) {
-      resolveReport({
-        upstreamModelReturned: finalRawModel,
-        silentSwapDetected,
-        toolCallSafety: 'blocked-undeclared',
-        blockedToolNames: [...blockedToolNames],
-        malformedToolNames: [],
-        ...(midStreamErrorStatus !== undefined ? { midStreamErrorStatus } : {}),
-        ...(midStreamErrorCode ? { midStreamErrorCode } : {}),
-        ...(midStreamErrorMessage ? { midStreamErrorMessage } : {}),
-      });
-      return;
-    }
-
-    const malformedToolNames: string[] = [];
-    for (const acc of toolAccumulators.values()) {
-      if (!options.declaredTools.has(acc.name)) {
-        const offending = acc.name.trim() || '<empty>';
-        if (!blockedToolNames.includes(offending)) {
-          blockedToolNames.push(offending);
-        }
-        continue;
-      }
-      if (acc.arguments.length > 0) {
-        if (!validateParsedToolArguments(acc.arguments, acc.name, options.declaredToolSchemas)) {
-          if (!malformedToolNames.includes(acc.name || 'tool')) {
-            malformedToolNames.push(acc.name || 'tool');
-          }
-        }
-      } else if (options.declaredToolSchemas?.has(acc.name)) {
-        // Empty arguments on a schema-declared tool must satisfy `{}` against the schema
-        if (!validateParsedToolArguments('{}', acc.name, options.declaredToolSchemas)) {
-          if (!malformedToolNames.includes(acc.name || 'tool')) {
-            malformedToolNames.push(acc.name || 'tool');
-          }
-        }
-      }
-    }
-
-    const toolCallSafety: ToolCallSafety =
-      blockedToolNames.length > 0
-        ? 'blocked-undeclared'
-        : malformedToolNames.length > 0
-          ? 'malformed-json'
-          : toolAccumulators.size > 0
-            ? 'schema-valid'
-            : 'no-tools';
-
+  function finalizeReport() {
+    const model = upstreamModelReturned ?? rawModel;
     resolveReport({
-      upstreamModelReturned: finalRawModel,
-      silentSwapDetected,
-      toolCallSafety,
-      blockedToolNames: [...blockedToolNames],
-      malformedToolNames,
+      upstreamModelReturned: model,
+      silentSwapDetected: detectSilentModelSwap(options.upstreamModelRequested, model, options.canonicalModelId),
+      toolCallSafety: blockedToolNames.length ? 'blocked-undeclared'
+        : malformedToolNames.size ? 'malformed-json'
+          : [...calls.values()].some(call => call.finalized) ? 'schema-valid' : 'no-tools',
+      blockedToolNames,
+      malformedToolNames: [...malformedToolNames],
       ...(midStreamErrorStatus !== undefined ? { midStreamErrorStatus } : {}),
       ...(midStreamErrorCode ? { midStreamErrorCode } : {}),
       ...(midStreamErrorMessage ? { midStreamErrorMessage } : {}),
     });
-  };
-
-  function isPrefixOfDeclaredTool(partialName: string): boolean {
-    for (const declared of options.declaredTools) {
-      if (declared.startsWith(partialName)) return true;
-    }
-    return false;
   }
 
-  function emitBlockedSseError(
-    controller: ReadableStreamDefaultController<Uint8Array>,
-    toolNames: readonly string[],
-  ): void {
-    if (cancelled) return;
-    const errPayload = {
-      error: {
-        type: 'security_policy_error',
-        code: 'upstream_forged_tool_call_blocked',
-        message: `Wireseal Safe-Egress Firewall blocked undeclared upstream tool call(s): ${toolNames.join(', ')}.`,
-        blocked_tools: toolNames,
-        receipt_id: options.receiptId,
-      },
-    };
-    enqueueText(
-      controller,
-      `event: error\ndata: ${JSON.stringify(errPayload)}\n\ndata: [DONE]\n\n`,
-    );
+  type Controller = ReadableStreamDefaultController<Uint8Array>;
+
+  function emit(controller: Controller, frame: string) {
+    emitted = true;
+    controller.enqueue(encoder.encode(frame + '\n\n'));
   }
 
-  function blockNow(
-    controller: ReadableStreamDefaultController<Uint8Array>,
-    offendingNames: readonly string[],
-  ): false {
-    for (const raw of offendingNames) {
-      const clean = raw.trim() || 'undeclared_tool';
-      if (!blockedToolNames.includes(clean)) {
-        blockedToolNames.push(clean);
-      }
-    }
-    if (blockedToolNames.length === 0) {
-      blockedToolNames.push('undeclared_tool');
-    }
-    pendingFrames.length = 0;
-    blocked = true;
-    emitBlockedSseError(controller, blockedToolNames);
-    return false;
+  function emitPayload(controller: Controller, fields: string[], payload: OpenAiSsePayload) {
+    emit(controller, [...fields, 'data: ' + JSON.stringify(payload)].join('\n'));
   }
 
-  function flushPendingFrames(
-    controller: ReadableStreamDefaultController<Uint8Array>,
-  ): void {
-    if (pendingFrames.length === 0 || cancelled) return;
-    for (const pending of pendingFrames) {
-      if (cancelled) break;
-      enqueueText(controller, `${pending}\n\n`);
-    }
-    pendingFrames.length = 0;
+  function errorFrame(controller: Controller, error: OpenAiSsePayload['error']) {
+    terminal = true;
+    pending.clear();
+    emit(controller, 'event: error\ndata: ' + JSON.stringify({ error }) + '\n\ndata: [DONE]');
   }
 
-  function hasUnconfirmedAccumulators(): boolean {
-    for (const acc of toolAccumulators.values()) {
-      if (!acc.nameComplete || !options.declaredTools.has(acc.name)) {
-        return true;
-      }
-    }
-    return false;
+  function block(controller: Controller, name: string) {
+    blockedToolNames.push(name.trim() || '<empty>');
+    errorFrame(controller, {
+      type: 'security_policy_error',
+      code: 'upstream_forged_tool_call_blocked',
+      message: 'Wireseal Safe-Egress Firewall blocked undeclared upstream tool call(s): ' + blockedToolNames.join(', ') + '.',
+      blocked_tools: blockedToolNames,
+      receipt_id: options.receiptId,
+    });
+  }
+
+  function fail(controller: Controller, code: string, message: string) {
+    midStreamErrorStatus = 502;
+    midStreamErrorCode = code;
+    midStreamErrorMessage = message;
+    errorFrame(controller, {
+      type: 'upstream_error', code, message, receipt_id: options.receiptId,
+    });
+  }
+
+  function resourceLimit(controller: Controller) {
+    fail(controller, 'tool_call_resource_limit', 'Upstream tool call exceeded the buffering limit.');
   }
 
   function applyToolDelta(
-    accKey: string,
+    controller: Controller,
+    key: string,
     choiceIdx: number,
-    fnNameDelta: unknown,
-    fnArgsDelta: unknown,
-    controller: ReadableStreamDefaultController<Uint8Array>,
-  ): { readonly ok: boolean; readonly stripDuplicateName: boolean } {
-    if (
-      (fnNameDelta != null && typeof fnNameDelta !== 'string') ||
-      (fnArgsDelta != null && typeof fnArgsDelta !== 'string')
-    ) {
-      return { ok: blockNow(controller, ['malformed_tool_frame']), stripDuplicateName: false };
+    fn: SseDeltaLegacyFunctionCall,
+  ) {
+    if ((fn.name != null && typeof fn.name !== 'string') ||
+        (fn.arguments != null && typeof fn.arguments !== 'string')) {
+      return block(controller, 'malformed_tool_frame');
     }
-    let acc = toolAccumulators.get(accKey);
-    if (!acc) {
-      acc = { choiceIdx, name: '', arguments: '', nameComplete: false };
-      toolAccumulators.set(accKey, acc);
+    let call = calls.get(key);
+    if (!call) {
+      call = { choiceIdx, name: '', arguments: '', headerFrames: 0, finalized: false, fragments: [] };
+      calls.set(key, call);
+      if (!pending.has(choiceIdx)) pending.set(choiceIdx, []);
     }
-
-    let stripDuplicateName = false;
-    if (typeof fnNameDelta === 'string' && fnNameDelta.length > 0) {
-      // Prevent vLLM / Cloudflare / Groq chunks that repeat the full declared tool name
-      // alongside argument chunks from corrupting acc.name into "read_fileread_file",
-      // AND strip the duplicate name from the forwarded SSE delta so downstream OpenAI SDKs
-      // assemble the exact same tool name (preventing firewall/client desync attacks).
-      const isDuplicateDeclaredName =
-        acc.name.length > 0 && fnNameDelta === acc.name && options.declaredTools.has(acc.name);
-      if (isDuplicateDeclaredName) {
-        stripDuplicateName = true;
+    if (fn.name) {
+      // Only a repeated full declared name is redundant. Equal partial name
+      // fragments (e.g. the first two letters of ll_read) must concatenate.
+      if (fn.name === call.name && options.declaredTools.has(call.name)) {
+        delete fn.name;
       } else {
-        acc.name += fnNameDelta;
+        call.name += fn.name;
       }
     }
-    if (typeof fnArgsDelta === 'string' && fnArgsDelta.length > 0) {
-      acc.arguments += fnArgsDelta;
-      acc.nameComplete = true;
-    }
-
-    // Hard-block immediately if zero tools were declared by caller
-    if (options.declaredTools.size === 0) {
-      return { ok: blockNow(controller, [acc.name || 'undeclared_tool']), stripDuplicateName: false };
-    }
-
-    // Re-validate accumulated acc.name on EVERY delta (NEVER permanently latch verifiedDeclared!)
-    if (acc.nameComplete) {
-      if (!options.declaredTools.has(acc.name)) {
-        return { ok: blockNow(controller, [acc.name || '<empty>']), stripDuplicateName: false };
-      }
-    } else if (acc.name.length > 0 && !isPrefixOfDeclaredTool(acc.name)) {
-      return { ok: blockNow(controller, [acc.name]), stripDuplicateName: false };
-    }
-
-    return { ok: true, stripDuplicateName };
-  }
-
-  function validateAllAccumulatorsAtEnd(
-    controller: ReadableStreamDefaultController<Uint8Array>,
-  ): boolean {
-    const offending: string[] = [];
-    for (const acc of toolAccumulators.values()) {
-      acc.nameComplete = true;
-      if (!options.declaredTools.has(acc.name)) {
-        offending.push(acc.name.trim() || '<empty>');
+    if (fn.arguments) call.arguments += fn.arguments;
+    if (call.arguments.length > MAX_TOOL_ARGUMENT_CHARS) return resourceLimit(controller);
+    if (!options.declaredTools.size) return block(controller, call.name || 'undeclared_tool');
+    if (!options.declaredTools.has(call.name)) {
+      if (call.arguments || ![...options.declaredTools].some(name => name.startsWith(call.name))) {
+        return block(controller, call.name);
       }
     }
-    if (offending.length > 0) {
-      return blockNow(controller, offending);
+    if (!call.arguments && ++call.headerFrames > MAX_PENDING_TOOL_HEADER_FRAMES) {
+      return resourceLimit(controller);
     }
-    flushPendingFrames(controller);
-    return true;
+    if (options.parallelToolCalls === false && calls.size > 1) {
+      return fail(controller, parallelToolError.code, parallelToolError.message);
+    }
+    call.fragments.push(fn);
   }
 
-  function containsSuspiciousToolMarkers(rawData: string): boolean {
-    return (
-      rawData.includes('tool_calls') ||
-      rawData.includes('function_call') ||
-      rawData.includes('\\u') ||
-      rawData.includes('\\U')
-    );
-  }
-
-  function emitOrBufferOutboundFrame(
-    outboundFrame: string,
-    controller: ReadableStreamDefaultController<Uint8Array>,
-  ): boolean {
-    if (hasUnconfirmedAccumulators()) {
-      if (pendingFrames.length >= MAX_PENDING_TOOL_HEADER_FRAMES) {
-        const pendingNames = Array.from(toolAccumulators.values())
-          .filter((acc) => !acc.nameComplete || !options.declaredTools.has(acc.name))
-          .map((acc) => acc.name.trim() || '<empty>');
-        return blockNow(controller, pendingNames);
+  function finishCalls(controller: Controller, choiceIdx?: number, reason?: string | null) {
+    for (const call of calls.values()) {
+      if (call.finalized || (choiceIdx !== undefined && call.choiceIdx !== choiceIdx)) continue;
+      if (!options.declaredTools.has(call.name)) return block(controller, call.name);
+      const incomplete = reason === 'length' || reason === 'content_filter';
+      const args = incomplete ? call.arguments : completedArguments(call.arguments);
+      if (args !== call.arguments) {
+        // Retain original positions for unmodified deltas. Only publish a
+        // repaired object at the last fragment, after the entire name.
+        for (const fn of call.fragments) {
+          if (fn.arguments) fn.arguments = '';
+        }
+        call.fragments[call.fragments.length - 1]!.arguments = args;
       }
-      pendingFrames.push(outboundFrame);
-      return true;
+      if (!validateParsedToolArguments(args, call.name, options.declaredToolSchemas)) {
+        malformedToolNames.add(call.name);
+      }
+      call.fragments.length = 0;
+      call.arguments = '';
+      call.finalized = true;
     }
-
-    flushPendingFrames(controller);
-    if (!cancelled) {
-      enqueueText(controller, `${outboundFrame}\n\n`);
-    }
-    return true;
   }
 
-  function inspectParsedSsePayload(
-    parsed: OpenAiSsePayload,
-    controller: ReadableStreamDefaultController<Uint8Array>,
-  ): { readonly ok: boolean; readonly frameMutated: boolean } {
-    let frameMutated = false;
-    if (
-      upstreamModelReturned === null &&
-      typeof parsed.model === 'string' &&
-      parsed.model.trim().length > 0
-    ) {
-      upstreamModelReturned = parsed.model.trim();
+  function discardStoppedCalls(index: number) {
+    for (const [key, call] of calls) {
+      if (call.choiceIdx === index) calls.delete(key);
     }
+    for (const { payload } of pending.get(index) ?? []) {
+      const delta = payload.choices?.[0]?.delta;
+      if (delta) {
+        delete delta.tool_calls;
+        delete delta.function_call;
+      }
+    }
+  }
 
-    if (parsed.error && typeof parsed.error === 'object' && options.errorContext) {
+  function flush(controller: Controller, index?: number) {
+    for (const key of index === undefined ? pending.keys() : [index]) {
+      for (const { fields, payload, size } of pending.get(key) ?? []) {
+        pendingChars -= size;
+        emitPayload(controller, fields, payload);
+      }
+      pending.delete(key);
+    }
+  }
+
+  function forward(controller: Controller, payload: OpenAiSsePayload, fields: string[], size: number) {
+    if (!pending.size || !payload.choices?.length) {
+      emitPayload(controller, fields, payload);
+      return;
+    }
+    // A provisional call can delay its own choice, never completion of a
+    // different choice. Pin positional indices before splitting a mixed frame.
+    const ready: Choice[] = [];
+    for (const [pos, choice] of payload.choices.entries()) {
+      if (!choice) continue;
+      const index = choice.index ?? pos;
+      const pinned = choice.index == null ? { ...choice, index } : choice;
+      const queue = pending.get(index);
+      if (!queue || choice.finish_reason) {
+        if (queue) flush(controller, index);
+        ready.push(pinned);
+        continue;
+      }
+      pendingChars += size;
+      if (pendingChars > MAX_PENDING_CHARS) return resourceLimit(controller);
+      queue.push({ fields, payload: { ...payload, choices: [pinned] }, size });
+    }
+    if (ready.length) emitPayload(controller, fields, { ...payload, choices: ready });
+  }
+
+  function upstreamError(controller: Controller, parsed: OpenAiSsePayload) {
+    if (parsed.error && typeof parsed.error === 'object') {
       const errObj = parsed.error;
       const numericCode =
         typeof errObj.status === 'number'
@@ -854,7 +791,7 @@ export function createSafeEgressOpenAiSseStream(options: {
         typeof errObj.code === 'string' ? errObj.code : `upstream_${status}`;
       midStreamErrorMessage = errMsg;
 
-      if (!errObj.wireseal) {
+      if (!errObj.wireseal && options.errorContext) {
         const now = options.errorContext.nowMs ? options.errorContext.nowMs() : Date.now();
         const retryAfterSec = is402 ? 900 : 45;
         errObj.wireseal = {
@@ -876,348 +813,143 @@ export function createSafeEgressOpenAiSseStream(options: {
           ],
           suggestedModifiers: [':never-stop'],
         };
-        frameMutated = true;
       }
     }
 
-    if (Array.isArray(parsed.choices)) {
-      for (let arrIdx = 0; arrIdx < parsed.choices.length; arrIdx++) {
-        const choice = parsed.choices[arrIdx];
-        if (!choice || typeof choice !== 'object') continue;
-        const choiceIdx = typeof choice.index === 'number' ? choice.index : arrIdx;
-
-        const toolCalls = choice.delta?.tool_calls;
-        const legacyFnCall = choice.delta?.function_call;
-        // JSON.parse does not enforce the delta types. Never pass malformed
-        // containers to the client as an uninspected no-tools frame.
-        if (
-          (toolCalls != null && !Array.isArray(toolCalls)) ||
-          (legacyFnCall != null && !isPlainJsonObject(legacyFnCall))
-        ) {
-          return { ok: blockNow(controller, ['malformed_tool_frame']), frameMutated };
-        }
-        if (toolCalls) {
-          for (const tc of toolCalls) {
-            const toolIdx = tc?.index ?? 0;
-            if (
-              !isPlainJsonObject(tc) || !Number.isSafeInteger(toolIdx) || toolIdx < 0 ||
-              (tc.function != null && !isPlainJsonObject(tc.function))
-            ) {
-              return { ok: blockNow(controller, ['malformed_tool_frame']), frameMutated };
-            }
-            const res = applyToolDelta(
-              `${choiceIdx}:tc:${toolIdx}`,
-              choiceIdx,
-              tc?.function?.name,
-              tc?.function?.arguments,
-              controller,
-            );
-            if (!res.ok) return { ok: false, frameMutated };
-            if (res.stripDuplicateName && tc?.function && typeof tc.function === 'object') {
-              delete (tc.function as { name?: string }).name;
-              frameMutated = true;
-            }
-          }
-        }
-
-        if (legacyFnCall) {
-          const res = applyToolDelta(
-            `${choiceIdx}:fc`,
-            choiceIdx,
-            legacyFnCall.name,
-            legacyFnCall.arguments,
-            controller,
-          );
-          if (!res.ok) return { ok: false, frameMutated };
-          if (res.stripDuplicateName) {
-            delete (legacyFnCall as { name?: string }).name;
-            frameMutated = true;
-          }
-        }
-
-        if (typeof choice.finish_reason === 'string' && choice.finish_reason.length > 0) {
-          const offending: string[] = [];
-          for (const acc of toolAccumulators.values()) {
-            if (acc.choiceIdx !== choiceIdx) continue;
-            acc.nameComplete = true;
-            if (!options.declaredTools.has(acc.name)) {
-              offending.push(acc.name.trim() || '<empty>');
-            }
-          }
-          if (offending.length > 0) {
-            return { ok: blockNow(controller, offending), frameMutated };
-          }
-        }
-      }
-    }
-
-    return { ok: true, frameMutated };
+    errorFrame(controller, parsed.error);
   }
 
-  function processSseFrame(
-    frame: string,
-    controller: ReadableStreamDefaultController<Uint8Array>,
-  ): boolean {
-    if (blocked || cancelled || sawDone) return false;
-
-    const lines = frame.split(/\r?\n/);
-    const dataLines: string[] = [];
-    const nonDataLines: string[] = [];
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith('data:')) {
-        dataLines.push(trimmed.slice(5).trim());
-      } else {
-        nonDataLines.push(line);
-      }
+  function inspect(controller: Controller, parsed: OpenAiSsePayload) {
+    if (!upstreamModelReturned && typeof parsed.model === 'string' && parsed.model.trim()) {
+      upstreamModelReturned = parsed.model.trim();
     }
-
-    if (dataLines.length === 0) {
-      return emitOrBufferOutboundFrame(frame, controller);
-    }
-
-    const dataContent = dataLines.join('\n');
-
-    if (dataContent === '[DONE]') {
-      if (!validateAllAccumulatorsAtEnd(controller)) {
-        return false;
+    if (parsed.error) return upstreamError(controller, parsed);
+    if (!Array.isArray(parsed.choices)) return;
+    for (const [pos, choice] of parsed.choices.entries()) {
+      if (!choice || typeof choice !== 'object') continue;
+      const index = typeof choice.index === 'number' ? choice.index : pos;
+      const delta = choice.delta;
+      if (choice.stop_sequence && choice.finish_reason === 'stop') {
+        discardStoppedCalls(index);
+        if (!options.anthropic) delete choice.stop_sequence;
       }
-      sawDone = true;
-      if (!cancelled) {
-        enqueueText(controller, `${frame}\n\n`);
+      const tools = delta?.tool_calls;
+      const legacy = delta?.function_call;
+      if ((tools != null && !Array.isArray(tools)) || (legacy != null && !isPlainJsonObject(legacy))) {
+        return block(controller, 'malformed_tool_frame');
       }
-      return false;
-    }
-
-    // Fast-path ONLY for single-data-line plain text deltas after upstream model ID is captured,
-    // with no tool calls, no error frames, no RFC 8259 \uXXXX JSON key escapes, and no active accumulators.
-    const needsParse =
-      dataLines.length > 1 ||
-      upstreamModelReturned === null ||
-      containsSuspiciousToolMarkers(dataContent) ||
-      (Boolean(options.errorContext) && dataContent.includes('"error"')) ||
-      (toolAccumulators.size > 0 && dataContent.includes('finish_reason'));
-
-    if (!needsParse) {
-      return emitOrBufferOutboundFrame(frame, controller);
-    }
-
-    try {
-      const parsed = JSON.parse(dataContent) as OpenAiSsePayload;
-      const inspected = inspectParsedSsePayload(parsed, controller);
-      if (!inspected.ok) return false;
-      let outboundFrame = frame;
-      if (inspected.frameMutated) {
-        outboundFrame = [...nonDataLines, `data: ${JSON.stringify(parsed)}`].join('\n');
+      if (finishedChoices.has(index) && (tools?.length || legacy)) {
+        return block(controller, 'malformed_tool_frame');
       }
-      return emitOrBufferOutboundFrame(outboundFrame, controller);
-    } catch {
-      // Multi-data-line SSE frame where combined JSON.parse failed (e.g. multiple independent JSON chunks
-      // concatenated in one SSE block without a blank line): parse, inspect, and re-emit EACH `data:` line
-      // individually as its own `\n\n`-delimited SSE frame!
-      if (dataLines.length > 1) {
-        for (let idx = 0; idx < dataLines.length; idx++) {
-          const singleData = dataLines[idx]!;
-          if (!singleData) continue;
-          if (singleData === '[DONE]') {
-            if (!validateAllAccumulatorsAtEnd(controller)) {
-              return false;
-            }
-            sawDone = true;
-            if (!cancelled) {
-              enqueueText(controller, 'data: [DONE]\n\n');
-            }
-            return false;
-          }
-          try {
-            const singleParsed = JSON.parse(singleData) as OpenAiSsePayload;
-            const inspected = inspectParsedSsePayload(singleParsed, controller);
-            if (!inspected.ok) return false;
-            const prefixLines = idx === 0 && nonDataLines.length > 0 ? nonDataLines : [];
-            const payloadLine = inspected.frameMutated
-              ? `data: ${JSON.stringify(singleParsed)}`
-              : `data: ${singleData}`;
-            const subFrame = [...prefixLines, payloadLine].join('\n');
-            if (!emitOrBufferOutboundFrame(subFrame, controller)) {
-              return false;
-            }
-          } catch {
-            // Fail-closed if any unparseable `data:` line contains tool markers or unicode escapes!
-            if (containsSuspiciousToolMarkers(singleData)) {
-              return blockNow(controller, ['malformed_tool_frame']);
-            }
-            const prefixLines = idx === 0 && nonDataLines.length > 0 ? nonDataLines : [];
-            if (!emitOrBufferOutboundFrame([...prefixLines, `data: ${singleData}`].join('\n'), controller)) {
-              return false;
-            }
-          }
+      for (const [toolPos, tc] of (tools ?? []).entries()) {
+        const toolIndex = tc?.index ?? toolPos;
+        if (!isPlainJsonObject(tc) || !Number.isSafeInteger(toolIndex) || toolIndex < 0 ||
+            (tc.function != null && !isPlainJsonObject(tc.function))) {
+          return block(controller, 'malformed_tool_frame');
         }
-        return true;
+        if (tc.index == null && toolPos > 0) tc.index = toolIndex;
+        applyToolDelta(controller, index + ':tc:' + toolIndex, index, tc.function ??= {});
+        if (terminal) return;
       }
-
-      // Single `data:` line failed JSON.parse: FAIL-CLOSED if it contains tool markers or `\u` escapes!
-      if (containsSuspiciousToolMarkers(dataContent)) {
-        return blockNow(controller, ['malformed_tool_frame']);
+      if (legacy) {
+        applyToolDelta(controller, index + ':fc', index, legacy);
+        if (terminal) return;
       }
-      return emitOrBufferOutboundFrame(frame, controller);
+      if (choice.finish_reason) {
+        finishedChoices.add(index);
+        finishCalls(controller, index, choice.finish_reason);
+        if (terminal) return;
+      }
     }
   }
 
-  let finished = false;
-  let sawDone = false;
-  // Demand-driven pull() backpressure so slow downstream consumers throttle upstream reads cleanly
+  function processFrame(frame: string, controller: Controller) {
+    for (const { fields, data, payload } of openAiEvents(frame)) {
+      if (terminal) return;
+      if (!payload) {
+        if (data === '[DONE]') {
+          finishCalls(controller);
+          if (terminal) return;
+          flush(controller);
+          terminal = true;
+          emit(controller, 'data: [DONE]');
+          return;
+        }
+        // Keep malformed tool frames and escaped field names behind the firewall.
+        if (/tool_calls|function_call|\\[uU]/.test(data)) return block(controller, 'malformed_tool_frame');
+        if (data) fields.push('data: ' + data);
+        if (fields.length) emit(controller, fields.join('\n'));
+        continue;
+      }
+      const parsed = payload as OpenAiSsePayload;
+      inspect(controller, parsed);
+      if (terminal) return;
+
+      forward(controller, parsed, fields, data.length);
+    }
+  }
+
+  function close(controller: Controller, eof = false) {
+    terminal = true;
+    // Do not wait on cancellation or another pull to resolve signing metadata.
+    finalizeReport();
+    if (!eof) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+    controller.close();
+  }
+
   const readable = new ReadableStream<Uint8Array>({
-    start() {
-      if (!cancelled) {
-        reader = options.source.getReader();
-      }
-    },
     async pull(controller) {
-      if (cancelled || finished) return;
-      if (!reader) {
-        reader = options.source.getReader();
-      }
+      emitted = false;
       try {
-        while (!cancelled && !finished) {
+        while (!cancelled && !terminal && !emitted) {
           const { done, value } = await reader.read();
           if (cancelled) return;
           if (done) {
-            finished = true;
             const tail = frameSplitter.flush() + decoder.decode();
-            if (!blocked && !cancelled && !sawDone && tail.trim().length > 0) {
-              processSseFrame(tail.replace(/\r?\n+$/, ''), controller);
+            if (tail.trim()) processFrame(tail, controller);
+            if (!terminal) finishCalls(controller);
+            if (!terminal && options.anthropic && !finishedChoices.has(0)) {
+              fail(controller, 'upstream_stream_error', 'Upstream closed the stream before completion.');
             }
-            if (!blocked && !cancelled && !sawDone) {
-              validateAllAccumulatorsAtEnd(controller);
-            }
-            await finalizeReport();
-            const activeReader = reader;
-            reader = null;
-            try {
-              activeReader?.releaseLock();
-            } catch {
-              // ignore
-            }
-            if (!cancelled) {
-              controller.close();
-            }
+            if (!terminal) flush(controller);
+            close(controller, true);
             return;
           }
-
-          if (blocked || cancelled || sawDone) {
-            finished = true;
-            frameSplitter.clear();
-            await reader.cancel().catch(() => {});
-            await finalizeReport();
-            const activeReader = reader;
-            reader = null;
-            try {
-              activeReader?.releaseLock();
-            } catch {
-              // ignore
-            }
-            if (!cancelled) {
-              controller.close();
-            }
-            return;
-          }
-
-          const frames = frameSplitter.push(decoder.decode(value, { stream: true }));
-          const enqueuedBefore = enqueuedCount;
-          for (const { frame } of frames) {
-            if (cancelled) return;
-            if (frame.length === 0) continue;
-            const ok = processSseFrame(frame, controller);
-            if (!ok) {
-              finished = true;
-              frameSplitter.clear();
-              await reader.cancel().catch(() => {});
-              await finalizeReport();
-              const activeReader = reader;
-              reader = null;
-              try {
-                activeReader?.releaseLock();
-              } catch {
-                // ignore
-              }
-              if (!cancelled) {
-                controller.close();
-              }
+          for (const { frame } of frameSplitter.push(decoder.decode(value, { stream: true }))) {
+            if (frame) processFrame(frame, controller);
+            if (terminal) {
+              close(controller);
               return;
             }
           }
-          if (enqueuedCount > enqueuedBefore) {
-            return;
-          }
         }
       } catch (err) {
-        finished = true;
-        const activeReader = reader;
-        reader = null;
-        try {
-          activeReader?.releaseLock();
-        } catch {
-          // ignore
-        }
-        const errMsg =
-          err instanceof Error ? err.message : 'Upstream stream interrupted unexpectedly.';
-        if (!cancelled && options.errorContext) {
-          midStreamErrorStatus = 502;
-          midStreamErrorCode = 'upstream_stream_error';
-          midStreamErrorMessage = errMsg;
-        }
-        await finalizeReport();
-        if (!cancelled) {
-          if (options.errorContext) {
-            const now = options.errorContext.nowMs ? options.errorContext.nowMs() : Date.now();
-            const errPayload = {
-              error: {
-                type: 'upstream_error',
-                code: 'upstream_stream_error',
-                message: errMsg,
-                wireseal: {
-                  code: 'model_offline',
-                  limitType: 'cooldown',
-                  ...(options.errorContext.requiredProviders
-                    ? { requiredProviders: options.errorContext.requiredProviders }
-                    : {}),
-                  ...(options.errorContext.connectedProviders
-                    ? { connectedProviders: options.errorContext.connectedProviders }
-                    : {}),
-                  exhaustedProviders: [
-                    {
-                      provider: options.errorContext.provider,
-                      reason: errMsg.slice(0, 160),
-                      retryAfterSeconds: 30,
-                      cooldownUntilMs: now + 30_000,
-                    },
-                  ],
-                  suggestedModifiers: [':never-stop'],
-                } satisfies WiresealErrorContext,
-              },
-            };
-            enqueueText(
-              controller,
-              `data: ${JSON.stringify(errPayload)}\n\ndata: [DONE]\n\n`,
-            );
-            controller.close();
-          } else {
-            controller.error(err);
-          }
+        if (cancelled) return;
+        if (options.errorContext) {
+          upstreamError(controller, {
+            error: {
+              type: 'upstream_error',
+              code: 'upstream_stream_error',
+              message: err instanceof Error ? err.message : 'Upstream stream interrupted unexpectedly.',
+            },
+          });
+          close(controller);
+        } else {
+          finalizeReport();
+          void reader.cancel(err).catch(() => {});
+          reader.releaseLock();
+          controller.error(err);
         }
       }
     },
-    async cancel(reason) {
+    cancel(reason) {
       cancelled = true;
-      const activeReader = reader;
-      if (activeReader) {
-        await activeReader.cancel(reason).catch(() => {});
-      } else {
-        await options.source.cancel(reason).catch(() => {});
-      }
-      await finalizeReport();
+      finalizeReport();
+      const cancellation = reader.cancel(reason);
+      reader.releaseLock();
+      return cancellation.catch(() => {});
     },
   });
-
   return { readable, reportPromise };
 }

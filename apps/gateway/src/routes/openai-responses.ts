@@ -67,6 +67,7 @@ import {
   planRouteExecution,
   RouteResolutionError,
 } from '../lib/router.js';
+import { translateOpenAiSse } from '../lib/openai-sse.js';
 import { getSigningKeyMaterial, SigningKeyUnavailableError } from '../lib/signing.js';
 import {
   enforceStructuredOutput,
@@ -78,13 +79,14 @@ import {
   extractDeclaredToolNamesFromOpenAi,
   extractDeclaredToolSchemasFromOpenAi,
   inspectOpenAiCompletionToolCalls,
+  toolPolicyError,
+  type ToolChatRequest,
 } from '../lib/tool-safety.js';
 import {
   ClientAbortedError,
   extractCachedReadTokens,
   SecurityPolicyError,
   UpstreamHttpError,
-  type NormalizedChatRequest,
   type NormalizedContentPart,
   type NormalizedMessage,
   type NormalizedToolDefinition,
@@ -401,7 +403,7 @@ function serializeFunctionCallOutput(
   return { text: JSON.stringify(output), trailingImages: [] };
 }
 
-function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): NormalizedChatRequest {
+function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): ToolChatRequest {
   const messages: NormalizedMessage[] = [];
 
   if (req.instructions && req.instructions.trim().length > 0) {
@@ -565,6 +567,7 @@ function responsesToNormalizedChatRequest(req: OpenAiResponsesRequest): Normaliz
     ...(req.top_p != null ? { top_p: req.top_p } : {}),
     ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
     ...(tools.length > 0 ? { tools } : {}),
+    ...(req.parallel_tool_calls != null ? { parallel_tool_calls: req.parallel_tool_calls } : {}),
     ...(mappedToolChoice !== undefined ? { tool_choice: mappedToolChoice } : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(responseFormat ? { response_format: responseFormat } : {}),
@@ -598,6 +601,7 @@ function openAiCompletionToResponsesPayload(
   responseId: string,
 ): Record<string, unknown> {
   const choice = completion.choices?.find((c, i) => (c.index ?? i) === 0);
+  const { status, incomplete_details } = mapFinishReasonToResponseStatus(choice?.finish_reason);
   const message = choice?.message;
   const output: Array<Record<string, unknown>> = [];
 
@@ -657,17 +661,16 @@ function openAiCompletionToResponsesPayload(
     output.push({
       id: `fc_${tc.id}`,
       type: 'function_call',
-      status: 'completed',
+      status,
       call_id: tc.id,
       name: tc.function.name,
-      arguments: tc.function.arguments,
+      arguments: status === 'completed' ? tc.function.arguments || '{}' : tc.function.arguments,
     });
   }
 
   const inputTokens = completion.usage?.prompt_tokens ?? 0;
   const outputTokens = completion.usage?.completion_tokens ?? 0;
   const cachedTokens = extractCachedReadTokens(completion.usage);
-  const { status, incomplete_details } = mapFinishReasonToResponseStatus(choice?.finish_reason);
 
   return {
     id: responseId,
@@ -738,19 +741,17 @@ function createOpenAiToResponsesSseStream(
   responseId: string,
   createdAtSec: number,
 ): ReadableStream<Uint8Array> {
-  const decoder = new TextDecoder();
   const encoder = new TextEncoder();
 
-  let buffer = '';
   let createdEmitted = false;
   let reasoningItemAdded = false;
   let reasoningItemClosed = false;
   let messageItemAdded = false;
-  let finished = false;
   let fullReasoning = '';
   let fullText = '';
   let inputTokens = 0;
   let outputTokens = 0;
+  let cachedTokens = 0;
   let lastFinishReason: string | null = null;
   const reasoningItemId = `rs_${responseId.slice(5)}`;
   const msgItemId = `msg_${responseId.slice(5)}`;
@@ -886,9 +887,10 @@ function createOpenAiToResponsesSseStream(
     });
   }
 
-  function finalize(controller: TransformStreamDefaultController<Uint8Array>): void {
-    if (finished) return;
-    finished = true;
+  function finalize(controller: TransformStreamDefaultController<Uint8Array>, sawDone: boolean): void {
+    const { status, incomplete_details } = mapFinishReasonToResponseStatus(
+      lastFinishReason ?? (sawDone ? 'stop' : null),
+    );
     ensureCreated(controller);
     closeReasoningItemIfOpen(controller);
 
@@ -939,6 +941,7 @@ function createOpenAiToResponsesSseStream(
     );
     for (const tc of orderedTools) {
       const resolvedName = tc.name || 'tool';
+      if (status === 'completed' && !tc.arguments) tc.arguments = '{}';
       if (!tc.addedEmitted) {
         tc.addedEmitted = true;
         emitSse(controller, 'response.output_item.added', {
@@ -957,7 +960,7 @@ function createOpenAiToResponsesSseStream(
       const completedToolItem = {
         id: tc.id,
         type: 'function_call',
-        status: 'completed',
+        status,
         call_id: tc.callId,
         name: resolvedName,
         arguments: tc.arguments,
@@ -984,7 +987,6 @@ function createOpenAiToResponsesSseStream(
       .sort((a, b) => a.outputIndex - b.outputIndex)
       .map((entry) => entry.item);
 
-    const { status, incomplete_details } = mapFinishReasonToResponseStatus(lastFinishReason);
     const terminalEvent = status === 'incomplete' ? 'response.incomplete' : 'response.completed';
 
     emitSse(controller, terminalEvent, {
@@ -1002,32 +1004,17 @@ function createOpenAiToResponsesSseStream(
           input_tokens: inputTokens,
           output_tokens: outputTokens,
           total_tokens: inputTokens + outputTokens,
+          input_tokens_details: { cached_tokens: cachedTokens },
         },
       },
     });
     controller.enqueue(encoder.encode('data: [DONE]\n\n'));
   }
 
-  function processLine(
+  function processChunk(
     controller: TransformStreamDefaultController<Uint8Array>,
-    line: string,
+    chunk: OpenAiDeltaChunk,
   ): void {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith('data:')) return;
-    const dataStr = trimmed.slice(5).trim();
-    if (!dataStr) return;
-    if (dataStr === '[DONE]') {
-      finalize(controller);
-      return;
-    }
-
-    let chunk: OpenAiDeltaChunk;
-    try {
-      chunk = JSON.parse(dataStr) as OpenAiDeltaChunk;
-    } catch {
-      return;
-    }
-
     if (chunk.error) {
       ensureCreated(controller);
       emitSse(controller, 'error', {
@@ -1035,11 +1022,11 @@ function createOpenAiToResponsesSseStream(
         error: chunk.error,
       });
       controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-      finished = true;
       return;
     }
 
     if (chunk.usage) {
+      cachedTokens = Math.max(cachedTokens, extractCachedReadTokens(chunk.usage));
       if (typeof chunk.usage.prompt_tokens === 'number') inputTokens = chunk.usage.prompt_tokens;
       if (typeof chunk.usage.completion_tokens === 'number') {
         outputTokens = chunk.usage.completion_tokens;
@@ -1120,7 +1107,7 @@ function createOpenAiToResponsesSseStream(
           };
           toolCalls.set(idx, existing);
         } else {
-          if (tc.id && existing.callId === `call_${idx}`) {
+          if (!existing.addedEmitted && tc.id && existing.callId === `call_${idx}`) {
             existing.callId = tc.id;
             existing.id = `fc_${tc.id}`;
           }
@@ -1161,28 +1148,7 @@ function createOpenAiToResponsesSseStream(
     }
   }
 
-  const transform = new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      buffer += decoder.decode(chunk, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? '';
-      for (const line of lines) {
-        processLine(controller, line);
-      }
-    },
-    flush(controller) {
-      buffer += decoder.decode();
-      if (buffer.trim().length > 0) {
-        for (const line of buffer.split(/\r?\n/)) {
-          processLine(controller, line);
-        }
-        buffer = '';
-      }
-      finalize(controller);
-    },
-  });
-
-  return source.pipeThrough(transform);
+  return translateOpenAiSse(source, processChunk, finalize);
 }
 
 function estimateTokens(rawBody: string, maxTokens?: number): number {
@@ -1721,6 +1687,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
 
   let routed;
   try {
+    await getSigningKeyMaterial(c.env);
     routed = await executeRoutedInference({
       plan,
       request: normalizedRequest,
@@ -1744,6 +1711,9 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       }),
     );
 
+    if (err instanceof SigningKeyUnavailableError) {
+      return responsesError(503, 'server_error', 'signing_key_unavailable', err.message);
+    }
     if (err instanceof ClientAbortedError) {
       return new Response(null, { status: 499 });
     }
@@ -1851,12 +1821,13 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       declaredTools,
       declaredToolSchemas,
     );
-    const responsesObj = openAiCompletionToResponsesPayload(
-      processedCompletion,
-      routed.servedModelId,
-      responseId,
+    const policyError = toolPolicyError(toolInspection, baseNormalizedRequest.parallel_tool_calls, receiptId);
+    const isBlockedToolCall = policyError !== null;
+    const responseBodyText = JSON.stringify(
+      policyError
+        ? { error: { type: 'security_policy_error', ...policyError } }
+        : openAiCompletionToResponsesPayload(processedCompletion, routed.servedModelId, responseId),
     );
-    const responseBodyText = JSON.stringify(responsesObj);
     const responseSha256 = await sha256Hex(responseBodyText);
     const latencyMs = Math.max(0, runtime.now() - startedAtMs);
     const promptTokens = processedCompletion.usage?.prompt_tokens ?? null;
@@ -1926,7 +1897,6 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         ? ('BYPASS' as const)
         : undefined;
 
-    const isBlockedToolCall = toolInspection.status === 'blocked-undeclared';
     const isIncident =
       isBlockedToolCall ||
       toolInspection.status === 'malformed-json' ||
@@ -2062,23 +2032,8 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       ),
     );
 
-    if (isBlockedToolCall) {
-      return responsesError(
-        502,
-        'security_policy_error',
-        'upstream_forged_tool_call_blocked',
-        `Wireseal Safe-Egress Firewall blocked undeclared upstream tool call(s): ${toolInspection.blockedToolNames.join(', ')}.`,
-        null,
-        wiresealHeaders,
-        {
-          blocked_tools: toolInspection.blockedToolNames,
-          receipt_id: signedReceipt.receiptId,
-        },
-      );
-    }
-
     return new Response(responseBodyText, {
-      status: 200,
+      status: isBlockedToolCall ? 502 : 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
@@ -2099,6 +2054,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   try {
     await getSigningKeyMaterial(c.env);
   } catch (err) {
+    await upstreamStream.body.cancel(err).catch(() => {});
     safeWaitUntil(
       c,
       releaseQuotaLease(c.env, {
@@ -2117,6 +2073,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
 
   const safeEgress = createSafeEgressOpenAiSseStream({
     source: upstreamStream.body,
+    parallelToolCalls: baseNormalizedRequest.parallel_tool_calls,
     declaredTools,
     declaredToolSchemas,
     receiptId,

@@ -21,6 +21,7 @@ import {
   broadcastObservabilityEvents,
   type ObservabilityEventType,
 } from './observability-broadcast.js';
+import { sseFields } from './openai-sse.js';
 import type { QuotaRateLimitInfo } from './quota-do.js';
 import { getSigningKeyMaterial } from './signing.js';
 import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
@@ -173,6 +174,7 @@ export interface ReceiptStreamHandle {
 }
 
 export interface StreamTrailerReceiptContext {
+  readonly cachedTokens: number;
   readonly responseSha256: string;
   readonly promptTokens: number | null;
   readonly completionTokens: number | null;
@@ -227,92 +229,38 @@ export function createReceiptHashingStream(options: {
     rejectTelemetry = reject;
   });
 
-  function inspectSseFrame(frame: string): void {
-    const lines = frame.split(/\r?\n/);
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data:')) continue;
-      const payload = trimmed.slice(5).trim();
-      if (!payload || payload === '[DONE]') continue;
-      // Fast-path: 99%+ of SSE text-delta frames carry no usage object — skip JSON.parse,
-      // while guarding against RFC 8259 \uXXXX JSON key escapes (e.g. "\u0075sage").
-      if (!payload.includes('"usage"') && !payload.includes('\\u') && !payload.includes('\\U')) continue;
-
-      try {
-        const parsed = JSON.parse(payload) as Record<string, unknown>;
-
-        // OpenAI SSE / Responses SSE / Anthropic message_delta usage object
-        // Only record strictly positive (> 0) counts so zero placeholders in message_start /
-        // message_delta / intermediate chunks never suppress byte-estimate fallback when upstream omits usage.
-        if (parsed.usage && typeof parsed.usage === 'object') {
-          const u = parsed.usage as Record<string, unknown>;
-          if (typeof u.prompt_tokens === 'number' && u.prompt_tokens > 0) {
-            promptTokens = u.prompt_tokens;
-          }
-          if (typeof u.completion_tokens === 'number' && u.completion_tokens > 0) {
-            completionTokens = u.completion_tokens;
-          }
-          if (typeof u.input_tokens === 'number' && u.input_tokens > 0) {
-            promptTokens = u.input_tokens;
-          }
-          if (typeof u.output_tokens === 'number' && u.output_tokens > 0) {
-            completionTokens = u.output_tokens;
-          }
-          const readCached = extractCachedReadTokens(u);
-          if (readCached > 0) {
-            cachedTokens = readCached;
-          }
-        }
-
-        // OpenAI Responses API `response.completed` / `response.incomplete` nested usage
-        if (
-          (parsed.type === 'response.completed' || parsed.type === 'response.incomplete') &&
-          parsed.response &&
-          typeof parsed.response === 'object'
-        ) {
-          const resp = parsed.response as {
-            usage?: { input_tokens?: number; output_tokens?: number };
-          };
-          if (typeof resp.usage?.input_tokens === 'number' && resp.usage.input_tokens > 0) {
-            promptTokens = resp.usage.input_tokens;
-          }
-          if (typeof resp.usage?.output_tokens === 'number' && resp.usage.output_tokens > 0) {
-            completionTokens = resp.usage.output_tokens;
-          }
-          const readCached = extractCachedReadTokens(resp.usage);
-          if (readCached > 0) {
-            cachedTokens = readCached;
-          }
-        }
-
-        // Anthropic message_start usage (only overwrite when > 0 so 0 placeholder doesn't suppress byte fallback)
-        if (parsed.type === 'message_start' && parsed.message && typeof parsed.message === 'object') {
-          const msg = parsed.message as {
-            usage?: { input_tokens?: number; output_tokens?: number };
-          };
-          if (typeof msg.usage?.input_tokens === 'number' && msg.usage.input_tokens > 0) {
-            promptTokens = msg.usage.input_tokens;
-          }
-          if (typeof msg.usage?.output_tokens === 'number' && msg.usage.output_tokens > 0) {
-            completionTokens = msg.usage.output_tokens;
-          }
-          const readCached = extractCachedReadTokens(msg.usage);
-          if (readCached > 0) {
-            cachedTokens = readCached;
-          }
-        }
-      } catch {
-        // Ignore non-JSON SSE frames
-      }
+  function recordUsage(usage: unknown): void {
+    if (!usage || typeof usage !== 'object') return;
+    const u = usage as Record<string, unknown>;
+    // Zero placeholders should never suppress byte-estimate fallback.
+    for (const n of [u.prompt_tokens, u.input_tokens]) {
+      if (typeof n === 'number' && n > 0) promptTokens = n;
     }
+    for (const n of [u.completion_tokens, u.output_tokens]) {
+      if (typeof n === 'number' && n > 0) completionTokens = n;
+    }
+    cachedTokens = Math.max(cachedTokens, extractCachedReadTokens(u));
   }
 
-  function isTerminalFrame(frame: string): boolean {
-    const lines = frame.split(/\r?\n/).map((l) => l.trim());
-    if (protocol === 'anthropic') {
-      return lines.some((l) => l === 'event: message_stop');
+  function inspectSseFrame(frame: string): boolean {
+    const { event, dataLines } = sseFields(frame);
+    const data = dataLines.join('\n').trim();
+    // Decode usage once per event without changing any bytes entering the digest.
+    if (data.includes('"usage"') || data.includes('\\u') || data.includes('\\U')) {
+      try {
+        const parsed = JSON.parse(data);
+        recordUsage(parsed.usage);
+        if (parsed.type === 'response.completed' || parsed.type === 'response.incomplete') {
+          recordUsage(parsed.response?.usage);
+        }
+        if (parsed.type === 'message_start') recordUsage(parsed.message?.usage);
+      } catch {
+        // Ignore non-JSON SSE frames.
+      }
     }
-    return lines.some((l) => l === 'data: [DONE]' || l === 'data:[DONE]');
+    return protocol === 'anthropic'
+      ? event === 'message_stop' || event === 'error'
+      : data === '[DONE]';
   }
 
   let settled = false;
@@ -332,6 +280,7 @@ export function createReceiptHashingStream(options: {
     const latencyMs = Math.max(0, options.now() - options.startedAtMs);
     const signed = await options.signFinalReceipt({
       responseSha256,
+      cachedTokens,
       promptTokens,
       completionTokens,
       ttftMs,
@@ -386,25 +335,18 @@ export function createReceiptHashingStream(options: {
     if (ttftMs === null && bytes.byteLength > 0) {
       ttftMs = Math.max(0, options.now() - options.startedAtMs);
     }
-    inspectSseFrame(frameText);
+    const terminal = inspectSseFrame(frameText);
     bytesStreamed += bytes.byteLength;
 
-    if (!trailerEmitted && isTerminalFrame(frameText)) {
-      // Hash the terminal frame BEFORE sealing digest so stripped stream matches responseSha256 bit-for-bit!
-      hash.update(bytes);
+    hash.update(bytes);
+    if (terminal) {
+      // Seal the terminal frame, then stop pulling. No later bytes can be
+      // forwarded outside the digest, even when they share this read.
+      finished = true;
       const trailer = await buildTrailerAndSign();
       if (cancelled) return;
-      if (trailer) {
-        controller.enqueue(encoder.encode(trailer));
-      }
-      controller.enqueue(bytes);
-      return;
+      if (trailer) controller.enqueue(encoder.encode(trailer));
     }
-
-    if (finalizedHashHex === null) {
-      hash.update(bytes);
-    }
-    if (cancelled) return;
     controller.enqueue(bytes);
   };
 
@@ -459,6 +401,15 @@ export function createReceiptHashingStream(options: {
             for (const { frame, delimiter } of frames) {
               if (cancelled) return;
               await emitFrame(frame, delimiter, controller);
+              if (cancelled) return;
+              if (finished) {
+                settleTelemetry();
+                void reader.cancel().catch(() => {});
+                reader.releaseLock();
+                reader = null;
+                controller.close();
+                return;
+              }
               emittedAny = true;
             }
             if (emittedAny) {
@@ -471,6 +422,7 @@ export function createReceiptHashingStream(options: {
         const activeReader = reader;
         reader = null;
         try {
+          void activeReader?.cancel(err).catch(() => {});
           activeReader?.releaseLock();
         } catch {
           // ignore

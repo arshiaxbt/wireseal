@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { OpenAiChatCompletion } from './types.js';
+import { openAiEvents } from '../openai-sse.js';
+import { IncrementalSseFrameSplitter, type SseFrameChunk } from '../sse-frame-splitter.js';
+import type { OpenAiChatCompletion, OpenAiChatCompletionChoice } from './types.js';
 
 export function normalizeStopSequences(stop: unknown): string[] {
   if (typeof stop === 'string') {
@@ -15,253 +17,256 @@ export function normalizeStopSequences(stop: unknown): string[] {
   return [...unique];
 }
 
-function findEarliestStopIndex(text: string, stops: readonly string[]): number {
-  let earliest = -1;
-  for (const stop of stops) {
-    const idx = text.indexOf(stop);
-    if (idx !== -1 && (earliest === -1 || idx < earliest)) {
-      earliest = idx;
-    }
-  }
-  return earliest;
+// An enumerable symbol survives internal choice spreads (including unmasking)
+// without adding a field to the public Chat Completions JSON.
+const localStop = Symbol('localStop');
+
+export function getLocalStopSequence(
+  choice?: OpenAiChatCompletionChoice & { [localStop]?: string },
+): string | null {
+  return choice?.[localStop] ?? null;
 }
 
-/**
- * Enforces caller-requested `stop` sequences locally on a non-streaming completion
- * when the upstream route cannot accept `stop`.
- */
+function splitsCharacter(text: string, offset: number): boolean {
+  return offset > 0 && (text.codePointAt(offset - 1) ?? 0) > 0xffff;
+}
+
+/** Earliest start wins. At equal starts the caller's stop order breaks ties. */
+function scan(text: string, stops: readonly string[], final: boolean) {
+  let safe = text.length;
+  let match: string | null = null;
+  for (const stop of stops) {
+    if (!stop) continue;
+    const index = text.indexOf(stop);
+    if (index >= 0 && index < safe) {
+      safe = index;
+      match = stop;
+    }
+    if (final) continue;
+    // A longer stop starting earlier (or a preferred stop at the same
+    // position) may still win. Retain the match itself until that is known.
+    for (let i = Math.max(0, text.length - stop.length + 1); i < safe; i++) {
+      if (text[i] === stop[0] && stop.startsWith(text.slice(i))) {
+        safe = i;
+        match = null;
+        break;
+      }
+    }
+  }
+  if (splitsCharacter(text, safe) ||
+      (!final && safe === text.length && /[\uD800-\uDBFF]$/.test(text))) {
+    safe--;
+  }
+  return { safe, match };
+}
+
 export function applyStopSequencesToCompletion(
   completion: OpenAiChatCompletion,
   stops: readonly string[],
 ): OpenAiChatCompletion {
   if (stops.length === 0 || !Array.isArray(completion.choices)) return completion;
   let changed = false;
-  const nextChoices = completion.choices.map((choice) => {
+  const choices = completion.choices.map((choice) => {
     const content = choice?.message?.content;
-    if (typeof content !== 'string' || content.length === 0) return choice;
-    const stopIdx = findEarliestStopIndex(content, stops);
-    if (stopIdx === -1) return choice;
+    if (typeof content !== 'string' || !content) return choice;
+    const { safe, match } = scan(content, stops, true);
+    if (!match) return choice;
     changed = true;
+    const { tool_calls, function_call, ...message } = choice.message;
     return {
       ...choice,
-      message: {
-        ...choice.message,
-        content: content.slice(0, stopIdx),
-      },
+      message: { ...message, content: content.slice(0, safe) },
       finish_reason: 'stop',
+      [localStop]: match,
     };
   });
-  return changed ? { ...completion, choices: nextChoices } : completion;
+  return changed ? { ...completion, choices } : completion;
 }
 
-interface ChoiceStopState {
-  buf: string;
-  stopped: boolean;
+type Fields = Record<string, unknown>;
+interface ChoiceState {
+  text: string;
+  // Offsets keep non-text deltas in their original positions if a prefix fails.
+  pending: { offset: number; delta: Fields }[];
+  finished: boolean;
 }
 
-/**
- * Enforces caller-requested `stop` sequences locally across SSE streaming chunks
- * using a bounded carry-over buffer (`maxStopLen - 1` chars per choice index),
- * preventing partial or cross-chunk stop sequences from leaking downstream.
- */
+/** Pull only to the next deliverable event. Stop prefixes span text deltas, never tool arguments. */
 export function applyStopSequencesToSseStream(
   stream: ReadableStream<Uint8Array>,
   stops: readonly string[],
 ): ReadableStream<Uint8Array> {
   if (stops.length === 0) return stream;
-  const maxStopLen = Math.max(...stops.map((s) => s.length));
-  const holdback = Math.max(0, maxStopLen - 1);
+  const reader = stream.getReader();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
-  const states = new Map<number, ChoiceStopState>();
-  let lineRemainder = '';
-  let lastMeta: { id?: unknown; object?: unknown; created?: unknown; model?: unknown } | null = null;
+  const splitter = new IncrementalSseFrameSplitter();
+  const states = new Map<number, ChoiceState>();
+  let frames: SseFrameChunk[] = [];
+  let cursor = 0;
+  let eof = false;
   let closed = false;
-  let sawDone = false;
+  let meta: Fields = {};
+  let emitted = false;
 
-  const getState = (idx: number): ChoiceStopState => {
-    let st = states.get(idx);
-    if (!st) {
-      st = { buf: '', stopped: false };
-      states.set(idx, st);
-    }
-    return st;
-  };
+  function emit(controller: ReadableStreamDefaultController<Uint8Array>, frame: string) {
+    emitted = true;
+    controller.enqueue(encoder.encode(frame + '\n\n'));
+  }
 
-  const emitFlushFrames = (controller: ReadableStreamDefaultController<Uint8Array>): void => {
-    for (const [idx, st] of states.entries()) {
-      if (st.stopped || st.buf.length === 0) continue;
-      const text = st.buf;
-      st.buf = '';
-      const frame = {
-        ...(lastMeta?.id !== undefined ? { id: lastMeta.id } : {}),
-        object: lastMeta?.object ?? 'chat.completion.chunk',
-        ...(lastMeta?.created !== undefined ? { created: lastMeta.created } : {}),
-        ...(lastMeta?.model !== undefined ? { model: lastMeta.model } : {}),
-        choices: [{ index: idx, delta: { content: text }, finish_reason: null }],
-      };
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
-    }
-  };
+  function close(controller: ReadableStreamDefaultController<Uint8Array>) {
+    closed = true;
+    if (!eof) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+    controller.close();
+  }
 
-  const processDataPayload = (
-    rawData: string,
+  function processChoice(
     controller: ReadableStreamDefaultController<Uint8Array>,
-  ): boolean => {
-    if (rawData === '[DONE]') {
-      emitFlushFrames(controller);
-      sawDone = true;
-      controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-      return false;
-    }
+    index: number,
+    choice: Fields,
+    envelope: Fields,
+    final = false,
+  ): boolean {
+    const state = states.get(index) ?? { text: '', pending: [], finished: false };
+    if (state.finished) return false;
+    states.set(index, state);
+    const delta = { ...(choice.delta as Fields) };
+    const content = typeof delta.content === 'string' ? delta.content : '';
+    if (content) delete delta.content;
+    const hasFinish = Boolean(choice.finish_reason);
+    state.text += content;
+    const { safe, match } = scan(state.text, stops, final || hasFinish);
 
-    let parsed: Record<string, unknown>;
-    try {
-      const val = JSON.parse(rawData) as unknown;
-      if (!val || typeof val !== 'object' || Array.isArray(val)) {
-        controller.enqueue(encoder.encode(`data: ${rawData}\n\n`));
-        return false;
-      }
-      parsed = val as Record<string, unknown>;
-    } catch {
-      controller.enqueue(encoder.encode(`data: ${rawData}\n\n`));
-      return false;
-    }
-
-    lastMeta = {
-      id: parsed.id ?? lastMeta?.id,
-      object: parsed.object ?? lastMeta?.object,
-      created: parsed.created ?? lastMeta?.created,
-      model: parsed.model ?? lastMeta?.model,
+    const write = (value: Fields, last = false) => {
+      const out = last
+        ? { ...choice, index, delta: value, ...(match ? { finish_reason: 'stop', stop_sequence: match } : {}) }
+        : { index, delta: value, finish_reason: null };
+      emit(controller, 'data: ' + JSON.stringify({ ...(last ? envelope : meta), choices: [out] }));
     };
 
-    const choices = parsed.choices;
-    if (!Array.isArray(choices) || choices.length === 0) {
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify(parsed)}\n\n`));
-      return false;
+    let offset = 0;
+    let consumed = 0;
+    for (const item of state.pending) {
+      if (item.offset > safe) break;
+      // A provider can even put a reasoning delta between escaped UTF-16 halves.
+      const end = splitsCharacter(state.text, item.offset) ? item.offset + 1 : item.offset;
+      if (end > offset) write({ content: state.text.slice(offset, end) });
+      offset = end;
+      consumed++;
+      if (match) {
+        delete item.delta.tool_calls;
+        delete item.delta.function_call;
+      }
+      if (Object.keys(item.delta).length) write(item.delta);
+    }
+    const prefix = state.text.slice(offset, safe);
+    state.text = state.text.slice(safe);
+    if (consumed) state.pending.splice(0, consumed);
+    if (safe) {
+      for (const item of state.pending) item.offset -= safe;
+    }
+    if (match) {
+      state.finished = true;
+      state.pending.length = 0;
+      state.text = '';
+      write(prefix ? { content: prefix } : {}, true);
+      return true;
     }
 
-    const outChoices: Record<string, unknown>[] = [];
-    let triggeredStopNow = false;
-    for (const rawChoice of choices) {
-      if (!rawChoice || typeof rawChoice !== 'object' || Array.isArray(rawChoice)) continue;
-      const choice = rawChoice as Record<string, unknown>;
-      const idx = typeof choice.index === 'number' ? choice.index : 0;
-      const st = getState(idx);
-      if (st.stopped) continue;
+    if (state.text) {
+      if (prefix) write({ content: prefix });
+      if (Object.keys(delta).length) {
+        state.pending.push({ offset: state.text.length, delta });
+      }
+    } else {
+      if (prefix) delta.content = prefix;
+      if (!final || prefix) write(delta, true);
+    }
+    state.finished = hasFinish || final;
+    return false;
+  }
 
-      const delta =
-        choice.delta && typeof choice.delta === 'object' && !Array.isArray(choice.delta)
-          ? ({ ...(choice.delta as Record<string, unknown>) } as Record<string, unknown>)
-          : {};
-      const chunkContent = typeof delta.content === 'string' ? delta.content : '';
-      const hasFinish = choice.finish_reason !== null && choice.finish_reason !== undefined;
+  function flush(controller: ReadableStreamDefaultController<Uint8Array>) {
+    for (const index of states.keys()) {
+      processChoice(controller, index, { finish_reason: null }, meta, true);
+    }
+  }
 
-      if (chunkContent.length > 0) {
-        st.buf += chunkContent;
-        const stopIdx = findEarliestStopIndex(st.buf, stops);
-        if (stopIdx !== -1) {
-          const emitText = st.buf.slice(0, stopIdx);
-          st.buf = '';
-          st.stopped = true;
-          triggeredStopNow = true;
-          if (emitText.length > 0) {
-            delta.content = emitText;
-          } else {
-            delete delta.content;
-          }
-          outChoices.push({ ...choice, delta, finish_reason: 'stop' });
-          continue;
-        }
-        if (hasFinish) {
-          delta.content = st.buf;
-          st.buf = '';
-          outChoices.push({ ...choice, delta });
-          continue;
-        }
-        const safeLen = Math.max(0, st.buf.length - holdback);
-        if (safeLen > 0) {
-          delta.content = st.buf.slice(0, safeLen);
-          st.buf = st.buf.slice(safeLen);
-        } else {
-          delete delta.content;
-          if (Object.keys(delta).length === 0) {
-            continue;
-          }
-        }
-        outChoices.push({ ...choice, delta });
+  function processFrame(frame: string, controller: ReadableStreamDefaultController<Uint8Array>) {
+    for (const { fields, data, payload } of openAiEvents(frame)) {
+      if (!payload && data === '[DONE]') {
+        flush(controller);
+        emit(controller, 'data: [DONE]');
+        close(controller);
+        return;
+      }
+      if (payload?.error) {
+        emit(controller, 'data: ' + JSON.stringify(payload));
+        close(controller);
+        return;
+      }
+      if (!payload || !Array.isArray(payload.choices) || !payload.choices.length) {
+        const lines = [...fields];
+        if (data) lines.push('data: ' + (payload ? JSON.stringify(payload) : data));
+        if (lines.length) emit(controller, lines.join('\n'));
         continue;
       }
 
-      if (hasFinish && st.buf.length > 0) {
-        delta.content = st.buf;
-        st.buf = '';
+      const { id, model, object, created } = payload;
+      meta = { id, model, object, created };
+      let matched = false;
+      for (const [pos, choice] of payload.choices.entries()) {
+        if (!choice || typeof choice !== 'object') continue;
+        const index = typeof choice.index === 'number' ? choice.index : pos;
+        if (processChoice(controller, index, choice, payload)) matched = true;
       }
-      outChoices.push({ ...choice, delta });
-    }
-
-    if (outChoices.length > 0) {
-      controller.enqueue(
-        encoder.encode(`data: ${JSON.stringify({ ...parsed, choices: outChoices })}\n\n`),
-      );
-    }
-
-    if (triggeredStopNow) {
-      const allStopped = states.size > 0 && [...states.values()].every((s) => s.stopped);
-      if (allStopped) {
-        sawDone = true;
-        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-        return true;
+      if (matched && [...states.values()].every(s => s.finished)) {
+        emit(controller, 'data: [DONE]');
+        close(controller);
+        return;
       }
     }
-    return false;
-  };
+  }
 
-  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      reader = stream.getReader();
+    async pull(controller) {
+      emitted = false;
       try {
-        while (!closed) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          lineRemainder += decoder.decode(value, { stream: true });
-          let newlineIdx = lineRemainder.indexOf('\n');
-          while (newlineIdx !== -1) {
-            const rawLine = lineRemainder.slice(0, newlineIdx).replace(/\r$/, '');
-            lineRemainder = lineRemainder.slice(newlineIdx + 1);
-            if (rawLine.startsWith('data:')) {
-              const payload = rawLine.slice(5).trim();
-              const stopNow = processDataPayload(payload, controller);
-              if (stopNow) {
-                closed = true;
-                await reader.cancel().catch(() => {});
-                controller.close();
-                return;
-              }
-            } else if (rawLine.startsWith(':')) {
-              controller.enqueue(encoder.encode(`${rawLine}\n`));
-            }
-            newlineIdx = lineRemainder.indexOf('\n');
+        while (!closed && !emitted) {
+          if (cursor < frames.length) {
+            processFrame(frames[cursor++]!.frame, controller);
+            continue;
+          }
+          if (eof) {
+            flush(controller);
+            close(controller);
+            return;
+          }
+          const { done, value } = await reader.read();
+          if (closed) return;
+          cursor = 0;
+          if (done) {
+            eof = true;
+            const tail = splitter.flush() + decoder.decode();
+            frames = tail.trim() ? [{ frame: tail, delimiter: '' }] : [];
+          } else {
+            frames = splitter.push(decoder.decode(value, { stream: true }));
           }
         }
-        lineRemainder += decoder.decode();
-        if (lineRemainder.trim().startsWith('data:')) {
-          processDataPayload(lineRemainder.trim().slice(5).trim(), controller);
-        }
-        if (!sawDone) {
-          emitFlushFrames(controller);
-        }
-        controller.close();
       } catch (err) {
+        if (closed) return;
+        closed = true;
+        void reader.cancel(err).catch(() => {});
+        reader.releaseLock();
         controller.error(err);
-      } finally {
-        reader?.releaseLock();
       }
     },
-    async cancel(reason) {
+    cancel(reason) {
       closed = true;
-      await reader?.cancel(reason).catch(() => {});
+      const cancellation = reader.cancel(reason);
+      reader.releaseLock();
+      return cancellation.catch(() => {});
     },
-  });
+  }, { highWaterMark: 0 });
 }

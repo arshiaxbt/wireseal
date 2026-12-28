@@ -873,14 +873,16 @@ describe('wireseal init', () => {
     }
   });
 
-  it('creates 0600 non-destructive backups before overwriting existing configs and skips backups on dry-run, create, or unchanged reruns', async () => {
-    const { cwd, homeDir } = await makeTempSandbox();
+  it('creates 0600 non-destructive backups under ~/.wireseal/backups/ (0700) outside project repo and rejects symlinks', async () => {
+    const { cwd, homeDir } = await makeTempSandbox({ withGit: true });
     const claudePath = path.join(homeDir, '.claude', 'settings.json');
+    const envPath = path.join(cwd, '.env');
+    const backupsDir = path.join(homeDir, '.wireseal', 'backups');
     const mockFetch: FetchLike = async () => Response.json({ ok: true });
     const key1 = 'wsl_live_' + 'backup_test_key_1111';
     const key2 = 'wsl_live_' + 'backup_test_key_2222';
 
-    // First-time creation creates NO backup
+    // First-time creation creates NO backup and NO backups directory
     const created = await runInit({
       apiKey: key1,
       client: 'claude-code',
@@ -893,16 +895,18 @@ describe('wireseal init', () => {
     expect(created.ok).toBe(true);
     expect(created.files[0]?.action).toBe('create');
     expect(created.files[0]?.backupPath).toBeUndefined();
-    await expect(fs.access(`${claudePath}.wireseal.bak`)).rejects.toThrow();
+    await expect(fs.access(backupsDir)).rejects.toThrow();
 
-    // Seed custom original config
+    // Seed custom original config AND project .env
     const originalRaw = JSON.stringify({ env: { CUSTOM_FLAG: 'keep-me' }, model: 'custom' }, null, 2) + '\n';
+    const originalEnv = 'EXISTING_APP_FLAG=preserve\n';
     await fs.writeFile(claudePath, originalRaw, { encoding: 'utf8', mode: 0o600 });
+    await fs.writeFile(envPath, originalEnv, { encoding: 'utf8', mode: 0o600 });
 
     // --dry-run creates NO backup
     const preview = await runInit({
       apiKey: key1,
-      client: 'claude-code',
+      client: 'env',
       nonInteractive: true,
       dryRun: true,
       cwd,
@@ -912,9 +916,32 @@ describe('wireseal init', () => {
     });
     expect(preview.ok).toBe(true);
     expect(preview.files[0]?.backupPath).toBeUndefined();
-    await expect(fs.access(`${claudePath}.wireseal.bak`)).rejects.toThrow();
+    await expect(fs.access(backupsDir)).rejects.toThrow();
 
-    // First modifying run creates ~/.claude/settings.json.wireseal.bak (0600) and prints path
+    // Modifying project .env stores backup under ~/.wireseal/backups/ (NEVER inside cwd!)
+    const envMod = await runInit({
+      apiKey: key1,
+      client: 'env',
+      nonInteractive: true,
+      cwd,
+      homeDir,
+      fetchFn: mockFetch,
+      env: { NO_COLOR: '1' },
+    });
+    expect(envMod.ok).toBe(true);
+    const envBackupPath = envMod.files[0]?.backupPath;
+    expect(envBackupPath).toBeDefined();
+    expect(path.dirname(envBackupPath!)).toBe(backupsDir);
+    expect(envBackupPath!.startsWith(cwd)).toBe(false);
+    expect(path.basename(envBackupPath!)).toMatch(/^\.env-[0-9a-f]{8}-\d{8}T\d{6}Z(?:-\d+)?\.bak$/);
+    expect(await fs.readdir(cwd)).not.toContain('.env.wireseal.bak');
+    expect(await fs.readFile(envBackupPath!, 'utf8')).toBe(originalEnv);
+    expect((await fs.stat(path.join(homeDir, '.wireseal'))).mode & 0o777).toBe(0o700);
+    expect((await fs.stat(backupsDir)).mode & 0o777).toBe(0o700);
+    expect((await fs.stat(envBackupPath!)).mode & 0o777).toBe(0o600);
+    expect(formatInitResult(envMod, true)).toContain(`backup: ${envBackupPath}`);
+
+    // First modifying run for claude-code stores backup under ~/.wireseal/backups/ (0600)
     const mod1 = await runInit({
       apiKey: key1,
       client: 'claude-code',
@@ -926,10 +953,11 @@ describe('wireseal init', () => {
     });
     expect(mod1.ok).toBe(true);
     const firstBackupPath = mod1.files[0]?.backupPath;
-    expect(firstBackupPath).toBe(`${claudePath}.wireseal.bak`);
+    expect(firstBackupPath).toBeDefined();
+    expect(path.dirname(firstBackupPath!)).toBe(backupsDir);
+    expect(path.basename(firstBackupPath!)).toMatch(/^settings\.json-[0-9a-f]{8}-\d{8}T\d{6}Z(?:-\d+)?\.bak$/);
     expect(await fs.readFile(firstBackupPath!, 'utf8')).toBe(originalRaw);
     expect((await fs.stat(firstBackupPath!)).mode & 0o777).toBe(0o600);
-    expect(formatInitResult(mod1, true)).toContain(`backup: ${firstBackupPath}`);
 
     // Idempotent re-run creates NO second backup
     const unchanged = await runInit({
@@ -945,7 +973,7 @@ describe('wireseal init', () => {
     expect(unchanged.files[0]?.action).toBe('unchanged');
     expect(unchanged.files[0]?.backupPath).toBeUndefined();
 
-    // Second modifying run preserves untouched .wireseal.bak and writes a distinct timestamped backup (0600)
+    // Second modifying run preserves first backup untouched and creates a distinct file (0600)
     const mod2 = await runInit({
       apiKey: key2,
       client: 'claude-code',
@@ -959,19 +987,19 @@ describe('wireseal init', () => {
     const secondBackupPath = mod2.files[0]?.backupPath;
     expect(secondBackupPath).toBeDefined();
     expect(secondBackupPath).not.toBe(firstBackupPath);
-    expect(secondBackupPath).toMatch(/\.wireseal\.\d{8}T\d{6}Z(?:-\d+)?\.bak$/);
     expect(await fs.readFile(firstBackupPath!, 'utf8')).toBe(originalRaw);
     expect(await fs.readFile(secondBackupPath!, 'utf8')).toContain(key1);
     expect((await fs.stat(secondBackupPath!)).mode & 0o777).toBe(0o600);
 
-    // Symlink placed at primary backup path is never followed or overwritten
+    // Symlink at ~/.wireseal/backups is strictly rejected without modifying target or config
     const symlinkDir = await makeTempSandbox();
-    const targetFile = path.join(symlinkDir.cwd, 'untouched.txt');
-    await fs.writeFile(targetFile, 'SENTINEL', 'utf8');
+    const targetDir = path.join(symlinkDir.cwd, 'victim-dir');
+    await fs.mkdir(targetDir, { recursive: true });
+    await fs.mkdir(path.join(symlinkDir.homeDir, '.wireseal'), { recursive: true });
+    await fs.symlink(targetDir, path.join(symlinkDir.homeDir, '.wireseal', 'backups'));
     const symClaude = path.join(symlinkDir.homeDir, '.claude', 'settings.json');
     await fs.mkdir(path.dirname(symClaude), { recursive: true });
     await fs.writeFile(symClaude, '{"env":{"ORIGINAL":"yes"}}\n', { encoding: 'utf8', mode: 0o600 });
-    await fs.symlink(targetFile, `${symClaude}.wireseal.bak`);
 
     const modSym = await runInit({
       apiKey: key1,
@@ -982,9 +1010,9 @@ describe('wireseal init', () => {
       fetchFn: mockFetch,
       env: { NO_COLOR: '1' },
     });
-    expect(modSym.ok).toBe(true);
-    expect(modSym.files[0]?.backupPath).not.toBe(`${symClaude}.wireseal.bak`);
-    expect(await fs.readFile(targetFile, 'utf8')).toBe('SENTINEL');
-    expect(await fs.readFile(modSym.files[0]!.backupPath!, 'utf8')).toContain('"ORIGINAL":"yes"');
+    expect(modSym.ok).toBe(false);
+    expect(modSym.errors.join('\n')).toMatch(/symlink/i);
+    expect(await fs.readdir(targetDir)).toEqual([]);
+    expect(await fs.readFile(symClaude, 'utf8')).toBe('{"env":{"ORIGINAL":"yes"}}\n');
   });
 });

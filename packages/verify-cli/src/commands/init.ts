@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createHash } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -1636,20 +1638,53 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
     };
   }
 
-  async function createConfigBackup(filePath: string, originalContent: string): Promise<string> {
-    const primary = `${filePath}.wireseal.bak`;
-    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
-    const candidates = [primary, `${filePath}.wireseal.${stamp}.bak`];
-    for (let i = 1; i <= 99; i++) {
-      candidates.push(`${filePath}.wireseal.${stamp}-${i}.bak`);
-    }
-    for (const candidate of candidates) {
+  async function ensureSecureBackupDir(): Promise<string> {
+    const wiresealDir = path.join(homeDir, '.wireseal');
+    const backupsDir = path.join(wiresealDir, 'backups');
+    for (const dir of [wiresealDir, backupsDir]) {
       try {
-        await fs.writeFile(candidate, originalContent, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-        await fs.chmod(candidate, 0o600);
+        await fs.mkdir(dir, { mode: 0o700 });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      }
+      const stat = await fs.lstat(dir);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        throw new Error(`Refusing to use non-directory or symlinked backup path: ${dir}`);
+      }
+      await fs.chmod(dir, 0o700);
+    }
+    return backupsDir;
+  }
+
+  async function createConfigBackup(filePath: string, originalContent: string): Promise<string> {
+    const backupsDir = await ensureSecureBackupDir();
+    const sanitizedBase = path.basename(filePath).replace(/[^A-Za-z0-9._-]/g, '_') || 'config';
+    const pathHash = createHash('sha256').update(path.resolve(filePath)).digest('hex').slice(0, 8);
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    const stem = `${sanitizedBase}-${pathHash}-${stamp}`;
+    const candidates = [`${stem}.bak`];
+    for (let i = 1; i <= 99; i++) {
+      candidates.push(`${stem}-${i}.bak`);
+    }
+    const openFlags =
+      fsConstants.O_WRONLY |
+      fsConstants.O_CREAT |
+      fsConstants.O_EXCL |
+      (fsConstants.O_NOFOLLOW ?? 0);
+    for (const filename of candidates) {
+      const candidate = path.join(backupsDir, filename);
+      let handle: fs.FileHandle | undefined;
+      try {
+        handle = await fs.open(candidate, openFlags, 0o600);
+        await handle.chmod(0o600);
+        await handle.writeFile(originalContent, 'utf8');
+        await handle.close();
+        handle = undefined;
         return candidate;
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
+        if (handle) await handle.close().catch(() => {});
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'EEXIST' || code === 'ELOOP') continue;
         throw err;
       }
     }

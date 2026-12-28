@@ -67,14 +67,19 @@ export function parseRedactMode(headers: Headers): RedactMode {
 
 interface SecretDetectionRule {
   readonly regex: RegExp;
-  readonly mode: 'whole' | 'value' | 'url-trim' | 'env-value';
+  readonly mode: 'whole' | 'value' | 'url-trim' | 'env-value' | 'json-env-value';
 }
+
+const SENSITIVE_ENV_KEY_REGEX =
+  /^(?:[A-Za-z0-9_]{0,64}_)?(PASSWORD|PASSWD|PASS|SECRET_?KEY|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|CLIENT_?SECRET|DATABASE_URL|DB_URL)$/i;
 
 const IGNORED_ENV_SECRET_EXACT = new Set([
   'password',
   'passwd',
   'pass',
   'secret',
+  'secret_key',
+  'secretkey',
   'token',
   'api_key',
   'apikey',
@@ -184,11 +189,18 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
   { regex: /(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])AKIA[0-9A-Z]{16}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
-  // Plain env/config assignments (e.g. `export DB_PASSWORD="value"`, `API_KEY=value`, `db_pass: value`)
+  // Plain env/config assignments (e.g. `export DB_PASSWORD="value"`, `SECRET_KEY=value`, `db_pass: value`).
+  // Allows inline `;` in unquoted values (trailing `;` is trimmed in scrubCredentials) and opposite quote inside quotes.
   {
     regex:
-      /(?<![A-Za-z0-9_?&])((?:export[ \t]+)?(?:[A-Za-z0-9_]{0,64}_)?(PASSWORD|PASSWD|PASS|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|CLIENT_?SECRET|DATABASE_URL|DB_URL)(?:[ \t]*=[ \t]*(?!=)|:[ \t]+))(?:(["'])([^"'\\\r\n]{6,})\3|([^\s"'`<>\\;,()}\]]{6,}))/gi,
+      /(?<![A-Za-z0-9_?&])((?:export[ \t]+)?(?:[A-Za-z0-9_]{0,64}_)?(PASSWORD|PASSWD|PASS|SECRET_?KEY|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|CLIENT_?SECRET|DATABASE_URL|DB_URL)(?:[ \t]*=[ \t]*(?!=)|:[ \t]+))(?:"((?:[^"\\\r\n]|\\.){6,1024})"|'((?:[^'\\\r\n]|\\.){6,1024})'|([^\s"'`<>\\,()}\]]{6,1024}))/gi,
     mode: 'env-value',
+  },
+  // Quoted JSON / JS object properties embedded in prose or logs (e.g. `{"DB_PASSWORD": "value"}`).
+  {
+    regex:
+      /(["'])(?:[A-Za-z0-9_]{0,64}_)?(PASSWORD|PASSWD|PASS|SECRET_?KEY|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|CLIENT_?SECRET|DATABASE_URL|DB_URL)\1[ \t]*:[ \t]*(?:"((?:[^"\\\r\n]|\\.){6,1024})"|'((?:[^'\\\r\n]|\\.){6,1024})')/gi,
+    mode: 'json-env-value',
   },
   // A word boundary would retry the entire remaining local part after every dot.
   { regex: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, mode: 'whole' },
@@ -278,26 +290,38 @@ class SecretScrubberState {
         } else if (rule.mode === 'env-value') {
           const prefixLen = match[1]!.length;
           const keySuffix = match[2]!;
-          const quote = match[3];
-          const quotedVal = match[4];
+          const doubleQuotedVal = match[3];
+          const singleQuotedVal = match[4];
           const unquotedVal = match[5];
-          if (quote !== undefined && quotedVal !== undefined) {
-            start += prefixLen + quote.length;
+          const isQuoted = doubleQuotedVal !== undefined || singleQuotedVal !== undefined;
+          const quotedVal = doubleQuotedVal ?? singleQuotedVal;
+          if (quotedVal !== undefined) {
+            start += prefixLen + 1;
             end = start + quotedVal.length;
           } else if (unquotedVal !== undefined) {
             start += prefixLen;
             end = start + unquotedVal.length;
-            if (view.text[end] === '(') continue;
+            while (end > start && view.text[end - 1] === ';') end--;
+            if (end <= start || view.text[end] === '(') continue;
           } else {
             continue;
           }
           const candidate = view.text.slice(start, end);
           if (candidate.includes(`${PLACEHOLDER_PREFIX}${this.nonce}_`)) continue;
           const checkValue =
-            quote === undefined && candidate.startsWith('[') && view.text[end] === ']'
+            !isQuoted && candidate.startsWith('[') && view.text[end] === ']'
               ? `${candidate}]`
               : candidate;
           if (isIgnoredEnvSecretValue(checkValue, keySuffix)) continue;
+        } else if (rule.mode === 'json-env-value') {
+          const keySuffix = match[2]!;
+          const val = match[3] ?? match[4];
+          if (val === undefined) continue;
+          end = match.index + match[0].length - 1;
+          start = end - val.length;
+          const candidate = view.text.slice(start, end);
+          if (candidate.includes(`${PLACEHOLDER_PREFIX}${this.nonce}_`)) continue;
+          if (isIgnoredEnvSecretValue(candidate, keySuffix)) continue;
         } else if (rule.mode === 'url-trim') {
           while (end > start && '.,;)'.includes(view.text[end - 1]!)) end--;
         }
@@ -363,31 +387,72 @@ function isRawBase64MediaBlob(value: string): boolean {
   return true;
 }
 
-function scrubAllJsonStringLeaves(value: unknown, state: SecretScrubberState): unknown {
+function scrubJsonStringLeaf(
+  value: string,
+  parentKey: string | undefined,
+  state: SecretScrubberState,
+): string {
+  if (isBase64DataUri(value)) return value;
+  const scrubbed = state.scrubString(value);
+  if (parentKey && scrubbed === value) {
+    const keyMatch = SENSITIVE_ENV_KEY_REGEX.exec(parentKey);
+    if (keyMatch && !isIgnoredEnvSecretValue(value, keyMatch[1]!)) {
+      return state.register(value);
+    }
+  }
+  return scrubbed;
+}
+
+function scrubAllJsonStringLeaves(
+  value: unknown,
+  state: SecretScrubberState,
+  parentKey?: string,
+): unknown {
   if (typeof value === 'string') {
-    if (isBase64DataUri(value)) return value;
-    return state.scrubString(value);
+    return scrubJsonStringLeaf(value, parentKey, state);
   }
   if (Array.isArray(value)) {
     return value.map((item) => scrubAllJsonStringLeaves(item, state));
   }
   if (value !== null && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, scrubAllJsonStringLeaves(v, state)]),
+      Object.entries(value).map(([k, v]) => [k, scrubAllJsonStringLeaves(v, state, k)]),
     );
   }
   return value;
 }
 
 // Transform string values in-place so JSON numbers and whitespace never round-trip through JS.
-function mapJsonStrings(raw: string, transform: (value: string) => string): string {
+function mapJsonStrings(
+  raw: string,
+  transform: (value: string, key?: string) => string,
+): string {
   JSON.parse(raw);
-  return raw.replace(/"(?:[^"\\]|\\.)*"(\s*:)?/g, (token, key: string | undefined) => {
-    if (key) return token;
-    const value = JSON.parse(token) as string;
-    const mapped = transform(value);
-    return mapped === value ? token : JSON.stringify(mapped);
-  });
+  let pendingKey: string | undefined;
+  return raw.replace(
+    /"(?:[^"\\]|\\.)*"(\s*:)?|[{}[\],]/g,
+    (token, colon: string | undefined) => {
+      if (
+        token === '{' ||
+        token === '[' ||
+        token === '}' ||
+        token === ']' ||
+        token === ','
+      ) {
+        pendingKey = undefined;
+        return token;
+      }
+      if (colon) {
+        pendingKey = JSON.parse(token.slice(0, token.length - colon.length)) as string;
+        return token;
+      }
+      const value = JSON.parse(token) as string;
+      const key = pendingKey;
+      pendingKey = undefined;
+      const mapped = transform(value, key);
+      return mapped === value ? token : JSON.stringify(mapped);
+    },
+  );
 }
 
 function scrubSerializedJsonOrString(
@@ -399,7 +464,7 @@ function scrubSerializedJsonOrString(
   const trimmed = raw.trimStart();
   if (!requireObjectOrArray || trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
-      return mapJsonStrings(raw, (value) => state.scrubString(value));
+      return mapJsonStrings(raw, (value, key) => scrubJsonStringLeaf(value, key, state));
     } catch {
       // Fall back to direct string scrubbing when invalid JSON
     }
@@ -611,13 +676,10 @@ function scrubJsonValueRecursive(
   value: unknown,
   state: SecretScrubberState,
   skipKeys: ReadonlySet<string>,
+  parentKey?: string,
 ): unknown {
   if (typeof value === 'string') {
-    // Never mutate base64 data URIs (e.g., OCR / image payloads)
-    if (isBase64DataUri(value)) {
-      return value;
-    }
-    return state.scrubString(value);
+    return scrubJsonStringLeaf(value, parentKey, state);
   }
   if (Array.isArray(value)) {
     return value.map((item) => scrubJsonValueRecursive(item, state, skipKeys));
@@ -625,7 +687,8 @@ function scrubJsonValueRecursive(
   if (value && typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value).map(([k, v]) => [
-        k, shouldSkipJsonField(k, v, skipKeys) ? v : scrubJsonValueRecursive(v, state, skipKeys),
+        k,
+        shouldSkipJsonField(k, v, skipKeys) ? v : scrubJsonValueRecursive(v, state, skipKeys, k),
       ]),
     );
   }

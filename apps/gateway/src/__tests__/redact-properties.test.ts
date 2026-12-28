@@ -250,4 +250,110 @@ describe(':redact seeded credential corpus', () => {
     expect(session.redactedCount).toBe(0);
     expect(redactedText).toBe(safeText);
   });
+
+  it('redacts JSON secrets, SECRET_KEY names, mixed-quote values, and inline semicolons without leaking (Cod3XdecodE)', async () => {
+    const jsonPw = 'fake' + 'Value77';
+    const secKey = 'sec_' + 'val_8899';
+    const stripeSec = 'strp_' + 'val_5544';
+    const doubleWithSingle = "abc'defgh";
+    const singleWithDouble = 'abc"defgh';
+    const inlineSemi = 'fake' + 'Value;77';
+    const shellSemi = 'fake' + 'Shell77';
+
+    // 1. Standalone valid JSON (e.g., ~/.claude/settings.json)
+    const jsonConfig = JSON.stringify(
+      {
+        env: {
+          DB_PASSWORD: jsonPw,
+          STRIPE_SECRET_KEY: stripeSec,
+          SAFE_PLACEHOLDER: 'your_api_key_here',
+          EMPTY: '',
+          FLAG: true,
+          COUNT: 42,
+        },
+        DB_PASSWORD: doubleWithSingle,
+        TOKEN: singleWithDouble,
+        list: ['safe_item', { SECRET_KEY: secKey }],
+      },
+      null,
+      2,
+    );
+    const jsonRes = redactTextInMemory(jsonConfig, 'reversible');
+    for (const s of [jsonPw, secKey, stripeSec, doubleWithSingle, singleWithDouble]) {
+      expect(jsonRes.redactedText, s).not.toContain(s);
+    }
+    expect(() => JSON.parse(jsonRes.redactedText)).not.toThrow();
+    expect(jsonRes.redactedText).toContain('your_api_key_here');
+    expect(jsonRes.redactedText).toContain('safe_item');
+    expect(unmaskText(jsonRes.redactedText, jsonRes.session.placeholderToSecret, jsonRes.session.nonce)).toBe(
+      jsonConfig,
+    );
+
+    // 2. redactUnknownJsonValue (decisions / embeddings / ocr / rerank)
+    const unknownRes = redactUnknownJsonValue({
+      model: 'fixture',
+      DB_PASSWORD: jsonPw,
+      STRIPE_SECRET_KEY: stripeSec,
+      placeholder: 'your_api_key_here',
+    });
+    expect(JSON.stringify(unknownRes.value)).not.toContain(jsonPw);
+    expect(JSON.stringify(unknownRes.value)).not.toContain(stripeSec);
+    expect(unknownRes.value.model).toBe('fixture');
+    expect(unmaskUnknownJsonValue(unknownRes.value, unknownRes.session)).toEqual({
+      model: 'fixture',
+      DB_PASSWORD: jsonPw,
+      STRIPE_SECRET_KEY: stripeSec,
+      placeholder: 'your_api_key_here',
+    });
+
+    // 3. Embedded JSON in prose, SECRET_KEY, mixed quotes, and inline/shell semicolons
+    const textInput = [
+      `Config: {"DB_PASSWORD": "${jsonPw}", "STRIPE_SECRET_KEY": "${stripeSec}"}`,
+      `SECRET_KEY=${secKey}`,
+      `STRIPE_SECRET_KEY=${stripeSec}`,
+      `DB_PASSWORD="${doubleWithSingle}"`,
+      `DB_PASSWORD='${singleWithDouble}'`,
+      `DB_PASSWORD=${inlineSemi}`,
+      `export DB_PASSWORD=${shellSemi}; echo done`,
+    ].join('\n');
+    const textRes = redactTextInMemory(textInput, 'reversible');
+    for (const s of [jsonPw, secKey, stripeSec, doubleWithSingle, singleWithDouble, inlineSemi, shellSemi]) {
+      expect(textRes.redactedText, s).not.toContain(s);
+    }
+    expect(textRes.redactedText).not.toContain(';77');
+    expect(textRes.redactedText).toContain('; echo done');
+    expect(unmaskText(textRes.redactedText, textRes.session.placeholderToSecret, textRes.session.nonce)).toBe(
+      textInput,
+    );
+
+    // 4. Streaming SSE round-trip for semicolon secret split across chunks
+    const semiPlaceholder = textRes.session.secretToPlaceholder.get(inlineSemi)!;
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const splitAt = Math.floor(semiPlaceholder.length / 2);
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const chunks = [
+          { id: 'c2', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: { content: `DB_PASSWORD=${semiPlaceholder.slice(0, splitAt)}` }, finish_reason: null }] },
+          { id: 'c2', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: { content: semiPlaceholder.slice(splitAt) }, finish_reason: 'stop' }] },
+        ];
+        for (const ev of chunks) controller.enqueue(encoder.encode(`data: ${JSON.stringify(ev)}\n\n`));
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    const reader = createUnmaskingOpenAiSseStream(source, textRes.session).getReader();
+    let sse = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      sse += decoder.decode(value, { stream: true });
+    }
+    const contentOut = sse
+      .split('\n\n')
+      .filter((f) => f.startsWith('data: {'))
+      .map((f) => (JSON.parse(f.slice(6)) as { choices: Array<{ delta?: { content?: string } }> }).choices[0]?.delta?.content ?? '')
+      .join('');
+    expect(contentOut).toBe(`DB_PASSWORD=${inlineSemi}`);
+  });
 });

@@ -274,7 +274,7 @@ async function probeProviderCredential(
       const candidateModels = [
         'prime-intellect/intellect-4:free',
         'nvidia/nemotron-3.5-super-vl:free',
-        'nvidia/nemotron-3-ultra-550b-a55b:free',
+        'nvidia/nemotron-3.5-lightning:free',
       ] as const;
       let lastFailureStatus: number | null = null;
 

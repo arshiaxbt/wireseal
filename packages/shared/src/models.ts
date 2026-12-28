@@ -1651,7 +1651,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'upstream-trains',
       probeTrack: 'track-b-behavioral',
       description:
-        'Frontier 550B-A55B hybrid Transformer-Mamba reasoning powerhouse with 1M context and recurring $0 failover across OpenRouter, Kilo Gateway, Requesty, NVIDIA NIM, Waterfall, LLMTR, BlockRun, and LLM.kiwi.',
+        'Frontier 550B-A55B hybrid Transformer-Mamba reasoning powerhouse with 1M context and recurring $0 failover across OpenRouter, Requesty, NVIDIA NIM, Waterfall, LLMTR, BlockRun, and LLM.kiwi.',
       routes: [
         {
           provider: 'openrouter',
@@ -1685,16 +1685,6 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           priority: 3,
         },
         {
-          provider: 'kilo-gateway',
-          upstreamModelId: 'nvidia/nemotron-3-ultra-550b-a55b:free',
-          zeroKyc: false,
-          requiresUserCredential: true,
-          supportsLogprobs: false,
-          probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'upstream-trains',
-          priority: 4,
-        },
-        {
           provider: 'waterfall',
           upstreamModelId: 'nemotron-3-ultra-550b-a55b-free',
           zeroKyc: false,
@@ -1703,7 +1693,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           probeTrack: 'track-b-behavioral',
           privacyPolicy: 'upstream-trains',
           complianceGate: 'upstream-free-non-zdr',
-          priority: 5,
+          priority: 4,
         },
         {
           provider: 'llmtr',
@@ -1714,7 +1704,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           probeTrack: 'track-b-behavioral',
           privacyPolicy: 'upstream-trains',
           complianceGate: 'upstream-free-non-zdr',
-          priority: 6,
+          priority: 5,
         },
         {
           provider: 'blockrun',
@@ -1725,7 +1715,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           probeTrack: 'track-b-behavioral',
           privacyPolicy: 'upstream-trains',
           complianceGate: 'upstream-free-non-zdr',
-          priority: 7,
+          priority: 6,
         },
         {
           provider: 'llm-kiwi',
@@ -1736,7 +1726,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           probeTrack: 'track-b-behavioral',
           privacyPolicy: 'upstream-trains',
           complianceGate: 'upstream-free-non-zdr',
-          priority: 8,
+          priority: 7,
         },
       ],
     },

@@ -737,7 +737,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(getModelById('tencent/hy4-flash')?.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy])).toEqual([
       ['amd-token-factory', 'Hy4-flash', 'upstream-logs-no-train'],
     ]);
-    expect(getModelById('nvidia/nemotron-3-ultra-550b-a55b:free')?.routes).toHaveLength(8);
+    expect(getModelById('nvidia/nemotron-3-ultra-550b-a55b:free')?.routes).toHaveLength(7);
     expect(getModelById('z-ai/glm-5.3:free')?.routes).toHaveLength(3);
     expect(getModelById('moonshotai/kimi-k3.1-pro')?.routes).toHaveLength(2);
     expect(getModelById('minimaxai/minimax-m3.1-flash')?.routes).toHaveLength(3);
@@ -890,7 +890,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     );
 
     expect(listPublicModels({ provider: 'groq' }).map((m) => m.id)).toEqual(['qwen/qwen3.8-27b']);
-    expect(listPublicModels({ provider: 'kilo-gateway' })).toHaveLength(12);
+    expect(listPublicModels({ provider: 'kilo-gateway' })).toHaveLength(11);
     expect(listPublicModels({ provider: 'cloudflare-workers-ai' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'requesty' })).toHaveLength(4);
     expect(listPublicModels({ provider: 'cohere' })).toHaveLength(2);

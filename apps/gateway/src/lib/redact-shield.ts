@@ -187,7 +187,7 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
   // Plain env/config assignments (e.g. `export DB_PASSWORD="value"`, `API_KEY=value`, `db_pass: value`)
   {
     regex:
-      /(?<![A-Za-z0-9_?&])((?:export[ \t]+)?(?:[A-Za-z0-9_]{0,64}_)?(PASSWORD|PASSWD|PASS|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|CLIENT_?SECRET|DATABASE_URL|DB_URL)(?:[ \t]*=[ \t]*(?!=)|:[ \t]+))(?:(["'])([^"'\\\r\n]{6,})\3|([^\s"'`<>\\;,()\}\]]{6,}))/gi,
+      /(?<![A-Za-z0-9_?&])((?:export[ \t]+)?(?:[A-Za-z0-9_]{0,64}_)?(PASSWORD|PASSWD|PASS|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|CLIENT_?SECRET|DATABASE_URL|DB_URL)(?:[ \t]*=[ \t]*(?!=)|:[ \t]+))(?:(["'])([^"'\\\r\n]{6,})\3|([^\s"'`<>\\;,()}\]]{6,}))/gi,
     mode: 'env-value',
   },
   // A word boundary would retry the entire remaining local part after every dot.

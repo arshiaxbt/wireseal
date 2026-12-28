@@ -52,6 +52,13 @@ const nextConfig: NextConfig = {
       headers: [{ key: 'Content-Security-Policy', value: NON_HTML_CSP_HEADER }],
     },
     {
+      source: '/api/badge/:path*',
+      headers: [
+        { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
+        { key: 'Content-Security-Policy', value: "default-src 'none'; style-src 'unsafe-inline'" },
+      ],
+    },
+    {
       source: '/.well-known/:path*',
       headers: [
         { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },

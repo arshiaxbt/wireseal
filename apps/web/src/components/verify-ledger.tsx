@@ -32,6 +32,12 @@ import {
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { useWireseal } from './app-providers';
 import { trackFunnelEvent } from '@/lib/analytics';
+import {
+  buildReceiptBadgeMarkdown,
+  buildReceiptPermalinkUrl,
+  buildTrustBadgeMarkdown,
+  STATIC_TRUST_BADGES,
+} from '@/lib/trust-badges';
 import { CopyButton } from './copy-button';
 import { RoutingSimulator } from './routing-simulator';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
@@ -978,6 +984,34 @@ export function VerifyLedger({
                       <span className="text-verified">ZDR</span>
                     )}
                   </div>
+
+                  {lookupState.status === 'verified' && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <CopyButton
+                        value={buildReceiptPermalinkUrl(lookupState.receipt.receiptId, locale)}
+                        label="Copy Permalink"
+                        copiedLabel={t.common.copied}
+                        className="h-7 rounded-full px-2.5 text-[11px]"
+                      />
+                      <CopyButton
+                        value={buildReceiptBadgeMarkdown(lookupState.receipt.receiptId)}
+                        label="Copy README Badge"
+                        copiedLabel={t.common.copied}
+                        className="h-7 rounded-full px-2.5 text-[11px]"
+                      />
+                      <Link
+                        href={
+                          locale === 'en'
+                            ? `/verify/${encodeURIComponent(lookupState.receipt.receiptId)}`
+                            : `/${locale}/verify/${encodeURIComponent(lookupState.receipt.receiptId)}`
+                        }
+                        className="inline-flex items-center gap-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        Open permalink
+                        <ArrowUpRight className="size-3" />
+                      </Link>
+                    </div>
+                  )}
                 </div>
               </motion.div>
             )}
@@ -1392,6 +1426,40 @@ export function VerifyLedger({
           </div>
 
           {/* Independent CLI + Public JWKS / Checkpoint */}
+          <div className="space-y-3 border-b border-border pb-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-xs font-semibold text-foreground">Trust Badges</h3>
+              <span className="text-[11px] text-muted-foreground">
+                Embed live SVG verification badges in READMEs and docs.
+              </span>
+            </div>
+            <div className="divide-y divide-border/70 border-y border-border/70">
+              {STATIC_TRUST_BADGES.map((badge) => (
+                <div
+                  key={badge.slug}
+                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`/api/badge/${badge.slug}`}
+                      alt={badge.alt}
+                      height={20}
+                      className="h-5 w-auto shrink-0"
+                    />
+                    <span className="text-muted-foreground">{badge.title}</span>
+                  </div>
+                  <CopyButton
+                    value={buildTrustBadgeMarkdown(badge.slug)}
+                    label="Copy Markdown"
+                    copiedLabel={t.common.copied}
+                    className="h-7 rounded-full px-2.5 text-[11px]"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
           <div className="grid gap-8 border-b border-border pb-7 lg:grid-cols-2">
             <div className="space-y-3">
               <div className="flex items-center gap-2">

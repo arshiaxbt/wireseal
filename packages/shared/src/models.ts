@@ -2168,7 +2168,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
       name: 'Nemotron 3 Nano Omni (30B)',
       family: 'nemotron-3',
-      bestFor: '6-Pool Omni A/V',
+      bestFor: '8-Pool Omni A/V',
       category: 'vision',
       scores: { reasoning: 79, coding: 75, speed: 93 },
       typicalTokPerSec: 220,
@@ -2190,7 +2190,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Full omni-modal 30B-A3B perception and reasoning model accepting text, image, audio, and video over 256K context with 6-provider failover across OpenRouter, TokenRouter (ZDR), Requesty, NVIDIA NIM, Kilo Gateway, and BlockRun.',
+        'Full omni-modal 30B-A3B perception and reasoning model accepting text, image, audio, and video over 256K context with 8-provider failover across OpenRouter, TokenRouter (ZDR), Requesty, NVIDIA NIM, Kilo Gateway, BlockRun, Waterfall, and Plugsky (plugsky-lite text+image free tier).',
       routes: [
         {
           provider: 'openrouter',
@@ -2264,6 +2264,17 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           privacyPolicy: 'upstream-trains',
           complianceGate: 'upstream-free-non-zdr',
           priority: 7,
+        },
+        {
+          provider: 'plugsky',
+          upstreamModelId: 'plugsky-lite',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-logs-no-train',
+          complianceGate: 'upstream-free-non-zdr',
+          priority: 8,
         },
       ],
     },

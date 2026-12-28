@@ -741,7 +741,13 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(getModelById('z-ai/glm-5.3:free')?.routes).toHaveLength(3);
     expect(getModelById('moonshotai/kimi-k3.1-pro')?.routes).toHaveLength(2);
     expect(getModelById('minimaxai/minimax-m3.1-flash')?.routes).toHaveLength(3);
-    expect(getModelById('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free')?.routes).toHaveLength(7);
+    expect(getModelById('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free')?.routes).toHaveLength(8);
+    expect(getModelById('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free')?.routes[7]).toMatchObject({
+      provider: 'plugsky',
+      upstreamModelId: 'plugsky-lite',
+      privacyPolicy: 'upstream-logs-no-train',
+      complianceGate: 'upstream-free-non-zdr',
+    });
     expect(getModelById('qwen/qwen3.8-flash-next')?.routes).toHaveLength(4);
     expect(getModelById('qwen/qwen3.8-flash-next')?.routes[0]?.upstreamModelId).toBe('Qwen/Qwen3.8-Flash');
     expect(getModelById('z-ai/glm-5.3:free')?.routes[1]?.upstreamModelId).toBe('zai-org/GLM-5.3');
@@ -915,7 +921,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(listPublicModels({ provider: 'routeway' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'merkium' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'opentyphoon' })).toHaveLength(1);
-    expect(listPublicModels({ provider: 'plugsky' })).toHaveLength(1);
+    expect(listPublicModels({ provider: 'plugsky' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'malibu' })).toHaveLength(3);
     expect(listPublicModels({ provider: 'synap402' })).toHaveLength(4);
 

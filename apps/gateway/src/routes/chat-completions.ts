@@ -1178,6 +1178,10 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     );
     const responseSha256 = await sha256Hex(responseBodyText);
     const latencyMs = Math.max(0, runtime.now() - startedAtMs);
+    const attemptTtftMs = Math.max(
+      0,
+      runtime.now() - (routed.attemptStartedAtMs ?? routed.upstream.attemptStartedAtMs ?? startedAtMs),
+    );
     const promptTokens = processedCompletion.usage?.prompt_tokens ?? null;
     const completionTokens = processedCompletion.usage?.completion_tokens ?? null;
     const cacheReadTokens = extractCachedReadTokens(processedCompletion.usage);
@@ -1202,7 +1206,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         responseSha256,
         promptTokens,
         completionTokens,
-        ttftMs: latencyMs,
+        ttftMs: attemptTtftMs,
         latencyMs,
         issuedAtIso: new Date(runtime.now()).toISOString(),
         upstreamOrigin: routed.upstream.upstreamOrigin,
@@ -1451,6 +1455,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   const { readable, telemetryPromise } = createReceiptHashingStream({
     source: unmaskedStream,
     startedAtMs,
+    attemptStartedAtMs: routed.attemptStartedAtMs ?? upstreamStream.attemptStartedAtMs ?? startedAtMs,
     now: runtime.now,
     streamProtocol: 'openai',
     persistFinalReceipt: (receipt) => reportReceiptPersistence({

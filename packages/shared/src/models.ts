@@ -5642,23 +5642,96 @@ export function listPublicModels(options: ListPublicModelsOptions = {}): Wiresea
   });
 }
 
+export interface ListPriceModelUsageEntry {
+  readonly modelId: string;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+}
+
+export interface ListPriceEquivalentSummary {
+  /** Sum of USD list-price equivalents strictly across tokens with a known reference price. */
+  readonly estimatedUsd: number;
+  /** True when at least one usage entry had a known reference price. */
+  readonly hasKnownPricing: boolean;
+  /** Total tokens (prompt + completion) across all supplied entries. */
+  readonly totalTokens: number;
+  /** Tokens whose model had a known reference list price. */
+  readonly pricedTokens: number;
+  /** Tokens whose model had no known reference list price (excluded from coverage %). */
+  readonly unpricedTokens: number;
+  /** Percentage of total tokens covered by known reference prices (0-100, or null if 0 tokens). */
+  readonly coveragePct: number | null;
+  /** Sorted distinct model IDs that lacked reference pricing. */
+  readonly unpricedModels: readonly string[];
+  /** Explicit pricing basis label (list-price equivalent, not billed savings). */
+  readonly methodology: 'list-price-equivalent';
+}
+
 /**
- * Estimates USD saved relative to paid API list prices for a given model and token count.
- * Returns 0 when the model is unknown or lacks an `estimatedListPricePer1M` reference.
+ * Computes an honest list-price equivalent across one or more model usage records.
+ * Models lacking `estimatedListPricePer1M` (or unknown model IDs) are explicitly excluded from
+ * priced coverage rather than silently treated as $0.00.
+ */
+export function estimateListPriceEquivalent(
+  entries: readonly ListPriceModelUsageEntry[],
+): ListPriceEquivalentSummary {
+  let rawUsd = 0;
+  let totalTokens = 0;
+  let pricedTokens = 0;
+  let hasKnownPricing = false;
+  const unpriced = new Set<string>();
+
+  for (const entry of entries) {
+    const safePrompt =
+      Number.isFinite(entry.promptTokens) && entry.promptTokens > 0 ? entry.promptTokens : 0;
+    const safeCompletion =
+      Number.isFinite(entry.completionTokens) && entry.completionTokens > 0
+        ? entry.completionTokens
+        : 0;
+    const entryTokens = safePrompt + safeCompletion;
+    totalTokens += entryTokens;
+
+    const resolved = resolveModelOrAlias(entry.modelId);
+    const price = resolved?.model.estimatedListPricePer1M;
+    if (!price) {
+      if (entryTokens > 0) {
+        const label = entry.modelId.trim() || 'unknown';
+        unpriced.add(label);
+      }
+      continue;
+    }
+
+    hasKnownPricing = true;
+    pricedTokens += entryTokens;
+    rawUsd += (safePrompt * price.input + safeCompletion * price.output) / 1_000_000;
+  }
+
+  const unpricedTokens = Math.max(0, totalTokens - pricedTokens);
+  const coveragePct =
+    totalTokens > 0 ? Number(((pricedTokens / totalTokens) * 100).toFixed(1)) : null;
+
+  return {
+    estimatedUsd: Number(rawUsd.toFixed(6)),
+    hasKnownPricing,
+    totalTokens,
+    pricedTokens,
+    unpricedTokens,
+    coveragePct,
+    unpricedModels: Array.from(unpriced).sort(),
+    methodology: 'list-price-equivalent',
+  };
+}
+
+/**
+ * Estimates USD list-price equivalent relative to paid API list prices for a given model and token
+ * count. Returns 0 when the model is unknown or lacks an `estimatedListPricePer1M` reference.
  */
 export function estimateListPriceSavingsUsd(
   modelId: string,
   promptTokens: number,
   completionTokens: number,
 ): number {
-  const resolved = resolveModelOrAlias(modelId);
-  const price = resolved?.model.estimatedListPricePer1M;
-  if (!price) return 0;
-  const safePrompt = Number.isFinite(promptTokens) && promptTokens > 0 ? promptTokens : 0;
-  const safeCompletion =
-    Number.isFinite(completionTokens) && completionTokens > 0 ? completionTokens : 0;
-  const usd = (safePrompt * price.input + safeCompletion * price.output) / 1_000_000;
-  return Number(usd.toFixed(6));
+  return estimateListPriceEquivalent([{ modelId, promptTokens, completionTokens }]).estimatedUsd;
 }
 
 export interface ReceiptModelMatchInput {

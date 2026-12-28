@@ -1766,6 +1766,7 @@ export interface InvokeGoogleGeminiOptions {
   readonly maxOutputTokens?: number;
   readonly baseUrlOverride?: string;
   readonly ttfbTimeoutMs?: number;
+  readonly deadlineAtMs?: number;
   readonly signal?: AbortSignal;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
@@ -1809,17 +1810,30 @@ export async function invokeGoogleGemini(
     (options.request.reasoning_effort
       ? REASONING_GEMINI_TTFB_TIMEOUT_MS
       : DEFAULT_GEMINI_TTFB_TIMEOUT_MS);
+  const requestStartedAtMs = options.now ? options.now() : Date.now();
+  const effectiveTimeoutMs =
+    options.deadlineAtMs !== undefined
+      ? Math.min(ttfbTimeoutMs, options.deadlineAtMs - requestStartedAtMs)
+      : ttfbTimeoutMs;
+  if (effectiveTimeoutMs <= 0) {
+    throw new UpstreamHttpError({
+      status: 504,
+      message: 'Google Gemini interactive deadline exceeded',
+      provider: 'google-ai-studio',
+      retryAfterSeconds: 15,
+      code: 'upstream_ttfb_timeout',
+    });
+  }
   const abortController = new AbortController();
   let timedOut = false;
   const timeoutHandle = setTimeout(() => {
     timedOut = true;
-    abortController.abort(new Error(`Google Gemini TTFB timeout after ${ttfbTimeoutMs}ms`));
-  }, ttfbTimeoutMs);
+    abortController.abort(new Error(`Google Gemini TTFB timeout after ${effectiveTimeoutMs}ms`));
+  }, effectiveTimeoutMs);
   const combinedSignal = options.signal
     ? AbortSignal.any([abortController.signal, options.signal])
     : abortController.signal;
 
-  const requestStartedAtMs = Date.now();
   let response: Response;
   try {
     response = await options.fetchImpl(url, {
@@ -1974,6 +1988,7 @@ export async function invokeGoogleGemini(
       rawModelPromise,
       rateLimitHints,
       rateLimitObservedAtMs,
+      attemptStartedAtMs: requestStartedAtMs,
     };
   }
 
@@ -2062,5 +2077,6 @@ export async function invokeGoogleGemini(
     silentSwapDetected,
     rateLimitHints,
     rateLimitObservedAtMs,
+    attemptStartedAtMs: requestStartedAtMs,
   };
 }

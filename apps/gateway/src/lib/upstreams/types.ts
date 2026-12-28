@@ -199,6 +199,8 @@ export type UpstreamInvocationResult =
       readonly silentSwapDetected: boolean;
       readonly rateLimitHints?: RateLimitHints;
       readonly rateLimitObservedAtMs?: number;
+      /** Start timestamp (ms) of the winning upstream HTTP attempt, excluding prior failed hops. */
+      readonly attemptStartedAtMs?: number;
     }
   | {
       readonly stream: true;
@@ -213,6 +215,8 @@ export type UpstreamInvocationResult =
       readonly rawModelPromise?: Promise<string | null>;
       readonly rateLimitHints?: RateLimitHints;
       readonly rateLimitObservedAtMs?: number;
+      /** Start timestamp (ms) of the winning upstream HTTP attempt, excluding prior failed hops. */
+      readonly attemptStartedAtMs?: number;
     };
 
 export class UpstreamHttpError extends Error {

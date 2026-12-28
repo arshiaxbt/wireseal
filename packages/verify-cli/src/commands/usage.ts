@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+import {
+  estimateListPriceEquivalent,
+  type ListPriceEquivalentSummary,
+  type ListPriceModelUsageEntry,
+} from '@wireseal/shared';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 import { DEFAULT_API_BASE_URL, normalizeApiBaseUrl, type FetchLike } from '../lib/http.js';
 
@@ -87,6 +92,29 @@ export async function runUsage(options: UsageCommandOptions = {}): Promise<Usage
   };
 }
 
+function computeTelemetryPricingSummary(
+  telemetry: Record<string, unknown>,
+): ListPriceEquivalentSummary | null {
+  const rawByModel = telemetry['byModel'];
+  if (!Array.isArray(rawByModel) || rawByModel.length === 0) {
+    return null;
+  }
+  const entries: ListPriceModelUsageEntry[] = [];
+  for (const row of rawByModel) {
+    if (!row || typeof row !== 'object') continue;
+    const rec = row as Record<string, unknown>;
+    const modelId = typeof rec['modelId'] === 'string' ? rec['modelId'] : '';
+    if (!modelId) continue;
+    entries.push({
+      modelId,
+      promptTokens: Number(rec['promptTokens'] ?? 0),
+      completionTokens: Number(rec['completionTokens'] ?? 0),
+    });
+  }
+  if (entries.length === 0) return null;
+  return estimateListPriceEquivalent(entries);
+}
+
 export function formatUsageResult(result: UsageResult, noColor?: boolean): string {
   const s = createStyler(noColor);
   const lines: string[] = [
@@ -113,7 +141,8 @@ export function formatUsageResult(result: UsageResult, noColor?: boolean): strin
   const failovers = Number(
     totals?.['failovers'] ?? totals?.['failoversDodged'] ?? t['failoversDodgedToday'] ?? 0,
   );
-  const usdSaved = Number(totals?.['estimatedUsdSaved'] ?? t['estimatedUsdSavedToday'] ?? 0);
+  const rawUsdSaved = totals?.['estimatedUsdSaved'] ?? t['estimatedUsdSavedToday'];
+  const pricingSummary = computeTelemetryPricingSummary(t);
 
   lines.push(formatKvLine(s, 'Window', result.window));
   lines.push(formatKvLine(s, 'Requests', String(requests)));
@@ -124,8 +153,36 @@ export function formatUsageResult(result: UsageResult, noColor?: boolean): strin
       `${promptTokens.toLocaleString('en-US')} prompt / ${completionTokens.toLocaleString('en-US')} completion`,
     ),
   );
-  lines.push(formatKvLine(s, 'Failovers Dodged', String(failovers)));
-  lines.push(formatKvLine(s, 'Est. USD Saved', s.emerald(`$${usdSaved.toFixed(4)}`)));
+  lines.push(formatKvLine(s, 'Completed After Failover', String(failovers)));
+  if (pricingSummary) {
+    if (!pricingSummary.hasKnownPricing && pricingSummary.totalTokens > 0) {
+      lines.push(formatKvLine(s, 'List-Price Equiv.', s.amber('unknown (no reference prices)')));
+    } else {
+      const coverageLabel =
+        pricingSummary.coveragePct === null
+          ? ''
+          : pricingSummary.coveragePct < 100
+            ? ` (${pricingSummary.coveragePct}% priced; ${pricingSummary.unpricedModels.length} unpriced model${pricingSummary.unpricedModels.length === 1 ? '' : 's'} excluded)`
+            : ' (100% priced)';
+      lines.push(
+        formatKvLine(
+          s,
+          'List-Price Equiv.',
+          `${s.emerald(`$${pricingSummary.estimatedUsd.toFixed(4)}`)}${coverageLabel}`,
+        ),
+      );
+    }
+  } else if (typeof rawUsdSaved === 'number' && Number.isFinite(rawUsdSaved)) {
+    lines.push(
+      formatKvLine(
+        s,
+        'List-Price Equiv.',
+        `${s.emerald(`$${rawUsdSaved.toFixed(4)}`)} (coverage unknown)`,
+      ),
+    );
+  } else {
+    lines.push(formatKvLine(s, 'List-Price Equiv.', s.amber('unknown')));
+  }
 
   const byProvider =
     t['byProvider'] && typeof t['byProvider'] === 'object'

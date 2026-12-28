@@ -1,6 +1,85 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page } from '@playwright/test';
 
+test('the first fold keeps the scroll cue between the hero actions and chapter two', async ({
+  page,
+}) => {
+  await page.goto('/');
+  for (const [width, height] of [
+    [1440, 960],
+    [1280, 800],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const layout = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const cue = rect('.lusion-scroll-cue');
+      return {
+        nextChapter: rect('#chapter-2').top,
+        clearance: cue.top - rect('.lusion-hero-actions').bottom,
+        cueBottom: cue.bottom,
+      };
+    });
+    expect(layout.nextChapter).toBeGreaterThan(height - 1);
+    expect(layout.clearance).toBeGreaterThan(0);
+    expect(layout.cueBottom).toBeLessThan(height);
+  }
+});
+
+for (const path of ['/models', '/fa/models']) {
+  test(`${path} metrics stay under their sort controls through sorting and reset`, async ({
+    page,
+  }) => {
+    await page.goto(path);
+    const speed = page.locator('[data-sort-col="speed"]');
+    const reset = page.locator('[data-sort-reset]');
+    const measure = () =>
+      page.evaluate(() => {
+        const columns = (group: Element) =>
+          Array.from(group.children, (cell) => {
+            const { x, width } = cell.getBoundingClientRect();
+            return [x, width];
+          });
+        const header = document.querySelector('[data-sort-col="speed"]')!.parentElement!;
+        const rows = document.querySelectorAll('[data-model-row] .precision-row-header > button');
+        const metrics = Array.from(rows, (row) => row.children[1]!);
+        const edge = document.documentElement.dir === 'rtl' ? 'left' : 'right';
+        const range = document.createRange();
+        const textOffsets = metrics.flatMap((group) =>
+          Array.from(group.children, (cell) => {
+            range.selectNodeContents(cell);
+            return Math.abs(
+              range.getBoundingClientRect()[edge] - cell.getBoundingClientRect()[edge],
+            );
+          }),
+        );
+        return {
+          header: columns(header),
+          rows: metrics.map(columns),
+          maxTextOffset: Math.max(...textOffsets),
+        };
+      });
+
+    await expect(page.locator('[data-model-row]').first()).toBeVisible();
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      const initial = await measure();
+      await speed.click();
+      await expect(reset).toBeVisible();
+      const sorted = await measure();
+      await reset.click();
+      await expect(reset).toHaveCount(0);
+      for (const layout of [initial, sorted, await measure()]) {
+        expect(layout.header).toEqual(initial.header);
+        expect(layout.rows.length).toBeGreaterThan(0);
+        expect(layout.maxTextOffset).toBeLessThan(1);
+        for (const row of layout.rows) expect(row).toEqual(initial.header);
+      }
+    }
+  });
+}
+
 async function openKeyConsole(page: Page) {
   await page.route('**/api/auth/get-session*', (r) =>
     r.fulfill({

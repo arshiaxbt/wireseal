@@ -1528,14 +1528,14 @@ export function BeamSplitModels() {
       return (
         <ArrowUpDown
           aria-hidden="true"
-          className="size-3 opacity-35 transition-opacity group-hover:opacity-80"
+          className="size-3 shrink-0 opacity-35 transition-opacity group-hover:opacity-80"
         />
       );
     }
     return sortDir === 'asc' ? (
-      <ArrowUp aria-hidden="true" className="size-3 text-verified" />
+      <ArrowUp aria-hidden="true" className="size-3 shrink-0 text-verified" />
     ) : (
-      <ArrowDown aria-hidden="true" className="size-3 text-verified" />
+      <ArrowDown aria-hidden="true" className="size-3 shrink-0 text-verified" />
     );
   };
 
@@ -1614,9 +1614,9 @@ export function BeamSplitModels() {
               setExpandedId((prev) => (prev === model.id ? null : model.id));
               setCodeOpenFor(null);
             }}
-            className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-start sm:gap-4"
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-start sm:gap-4"
           >
-            <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
               {showBrandIcon && (
                 <BrandIcon
                   brandKey={brandKey}
@@ -1640,7 +1640,7 @@ export function BeamSplitModels() {
                   <span
                     data-compliance-gate="data-sale-optin"
                     title={ui.dataSaleWarning}
-                    className="inline-flex w-fit shrink-0 items-center rounded border border-degraded/50 bg-degraded/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wide text-degraded sm:self-center sm:text-[9.5px]"
+                    className="inline-flex w-fit max-w-full shrink-0 items-center rounded border border-degraded/50 bg-degraded/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wide text-degraded sm:self-center sm:text-[9.5px]"
                   >
                     {ui.dataSaleBadge}
                   </span>
@@ -1653,14 +1653,14 @@ export function BeamSplitModels() {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums sm:gap-5 sm:text-xs">
-              <span className="hidden w-16 text-end text-muted-foreground lg:inline">
-                {uniquePools.length}{' '}
+              <span className="hidden w-20 text-end text-muted-foreground lg:inline">
+                <bdi dir="ltr">{uniquePools.length}</bdi>{' '}
                 {uniquePools.length === 1 ? t.home.poolSingular : t.home.poolPlural}
               </span>
-              <span className="w-11 text-end text-secondary-foreground sm:w-16">
+              <span className="w-12 text-end text-secondary-foreground sm:w-16">
                 <bdi dir="ltr">{ctxLabel}</bdi>
               </span>
-              <span className="w-12 text-end text-muted-foreground sm:w-16">
+              <span className="w-14 text-end text-muted-foreground sm:w-20">
                 <bdi dir="ltr">{model.typicalTokPerSec} t/s</bdi>
               </span>
             </div>
@@ -1683,7 +1683,7 @@ export function BeamSplitModels() {
             </span>{' '}
           </button>
 
-          {/* Direct Inline Compare Icon + Fixed-width hover-only Get Key + Chevron */}
+          {/* Keep the action widths in sync with the sort header. */}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <button
               type="button"
@@ -1725,7 +1725,7 @@ export function BeamSplitModels() {
                 <button
                   type="button"
                   onClick={() => openKeyModal(model.id)}
-                  className="row-hover-action cursor-pointer whitespace-nowrap text-xs font-medium text-foreground hover:underline underline-offset-4 instrument-press"
+                  className="row-hover-action max-w-full cursor-pointer text-end text-xs font-medium leading-tight text-foreground hover:underline underline-offset-4 instrument-press"
                 >
                   {t.common.getKey}
                 </button>
@@ -2230,9 +2230,9 @@ export function BeamSplitModels() {
               setExpandedId(isOpen ? null : media.id);
               setCodeOpenFor(null);
             }}
-            className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-start sm:gap-4"
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-start sm:gap-4"
           >
-            <span className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+            <span className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
               {showBrandIcon && (
                 <BrandIcon
                   brandKey={brandKey}
@@ -2263,15 +2263,15 @@ export function BeamSplitModels() {
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-2 font-mono text-[11px] text-muted-foreground tabular-nums sm:gap-5 sm:text-xs">
-              <span className="hidden w-16 text-end lg:inline">
-                {uniqueProviders.length}{' '}
+              <span className="hidden w-20 text-end lg:inline">
+                <bdi dir="ltr">{uniqueProviders.length}</bdi>{' '}
                 {uniqueProviders.length === 1 ? t.home.poolSingular : t.home.poolPlural}
               </span>
-              <span className="w-24 whitespace-nowrap text-end text-foreground sm:w-32">
+              <span className="w-32 whitespace-nowrap text-end text-foreground sm:w-36">
                 <bdi dir="ltr">{media.specLabel}</bdi>
               </span>
-              <span className="hidden w-16 whitespace-nowrap text-end min-[420px]:inline">
-                {media.speedLabel}
+              <span className="hidden w-16 whitespace-nowrap text-end min-[420px]:inline sm:w-20">
+                <bdi dir="ltr">{media.speedLabel}</bdi>
               </span>
             </span>
             <span
@@ -2293,18 +2293,16 @@ export function BeamSplitModels() {
             </span>{' '}
           </button>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
-            <span className="hidden w-14 justify-end sm:inline-flex">
-              {!isOpen && (
-                <button
-                  type="button"
-                  onClick={() => openKeyModal(media.id)}
-                  className="row-hover-action cursor-pointer whitespace-nowrap text-xs font-medium text-foreground hover:underline underline-offset-4 instrument-press"
-                >
-                  {t.common.getKey}
-                </button>
-              )}
-            </span>
+          <div className="hidden w-14 shrink-0 justify-end sm:inline-flex">
+            {!isOpen && (
+              <button
+                type="button"
+                onClick={() => openKeyModal(media.id)}
+                className="row-hover-action max-w-full cursor-pointer text-end text-xs font-medium leading-tight text-foreground hover:underline underline-offset-4 instrument-press"
+              >
+                {t.common.getKey}
+              </button>
+            )}
           </div>
         </div>
 
@@ -3513,14 +3511,14 @@ export function BeamSplitModels() {
                         {renderSortIcon('name')}
                       </button>
 
-                      <div dir="ltr" className="flex shrink-0 items-center gap-2 sm:gap-5">
+                      <div className="flex shrink-0 items-center gap-2 sm:gap-5">
                         <button
                           type="button"
                           data-sort-col="pools"
                           aria-pressed={sortKey === 'pools'}
                           onClick={() => handleSortClick('pools')}
                           className={cn(
-                            'group hidden w-16 cursor-pointer items-center justify-end gap-1 transition-colors lg:inline-flex instrument-press',
+                            'group hidden w-20 cursor-pointer items-center justify-end gap-1 text-end transition-colors lg:inline-flex instrument-press',
                             sortKey === 'pools' ? 'text-foreground' : 'hover:text-foreground',
                           )}
                         >
@@ -3534,7 +3532,7 @@ export function BeamSplitModels() {
                           aria-pressed={sortKey === 'context'}
                           onClick={() => handleSortClick('context')}
                           className={cn(
-                            'group inline-flex min-w-11 cursor-pointer items-center justify-end gap-0.5 transition-colors sm:w-16 sm:gap-1 instrument-press',
+                            'group inline-flex w-12 cursor-pointer items-center justify-end gap-0.5 text-end transition-colors sm:w-16 sm:gap-1 instrument-press',
                             sortKey === 'context' ? 'text-foreground' : 'hover:text-foreground',
                           )}
                         >
@@ -3551,19 +3549,27 @@ export function BeamSplitModels() {
                           aria-pressed={sortKey === 'speed'}
                           onClick={() => handleSortClick('speed')}
                           className={cn(
-                            'group inline-flex w-12 cursor-pointer items-center justify-end gap-0.5 transition-colors sm:w-16 sm:gap-1 instrument-press',
+                            'group inline-flex w-14 cursor-pointer items-center justify-end gap-0.5 text-end transition-colors sm:w-20 sm:gap-1 instrument-press',
                             sortKey === 'speed' ? 'text-foreground' : 'hover:text-foreground',
                           )}
                         >
-                          <span>{t.home.sortSpeed}</span>
+                          <span className="sm:hidden" aria-hidden="true">
+                            {t.extras.modelsIndex.speedShort}
+                          </span>
+                          <span className="sr-only sm:not-sr-only">{t.home.sortSpeed}</span>
                           {renderSortIcon('speed')}
                         </button>
                       </div>
                     </div>
 
-                    {/* Mirrors right row action slot width (size-6 + gap-1.5/2.5 + w-14 + size-5) */}
-                    <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2.5">
-                      {sortKey !== null ? (
+                    {/* Mirror the chevron and action group even while Reset is visible. */}
+                    <div className="relative flex shrink-0 items-center gap-2 sm:gap-4">
+                      <span aria-hidden="true" className="size-5" />
+                      <span aria-hidden="true" className="flex gap-1.5 sm:gap-2.5">
+                        <span className="size-6" />
+                        <span className="hidden w-14 sm:inline-flex" />
+                      </span>
+                      {sortKey !== null && (
                         <button
                           type="button"
                           data-sort-reset="true"
@@ -3571,16 +3577,10 @@ export function BeamSplitModels() {
                             setSortKey(null);
                             setSortDir('desc');
                           }}
-                          className="inline-flex h-5 w-[50px] cursor-pointer items-center justify-end text-[11px] font-medium text-verified hover:underline underline-offset-4 sm:w-[120px] instrument-press"
+                          className="absolute inset-0 inline-flex cursor-pointer items-center justify-end whitespace-nowrap text-[11px] font-medium text-verified hover:underline underline-offset-4 instrument-press"
                         >
-                          {t.common.reset}
+                          <span className="truncate">{t.common.reset}</span>
                         </button>
-                      ) : (
-                        <>
-                          <span aria-hidden="true" className="inline-block size-6" />
-                          <span aria-hidden="true" className="hidden w-14 sm:inline-block" />
-                          <span aria-hidden="true" className="inline-block size-5" />
-                        </>
                       )}
                     </div>
                   </div>

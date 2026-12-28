@@ -249,6 +249,7 @@ export const es: Messages = {
     blockedCount: 'Bloqueos: {count}',
     unreported: 'Sin datos',
     runLive: 'Comprobar en vivo',
+    runLiveShort: 'Probar en vivo',
     keyHint: 'Usa tu clave guardada en /keys o una clave de un solo uso en memoria.',
     hideOptions: 'Ocultar opciones',
     customize: 'Personalizar',
@@ -500,7 +501,7 @@ export const es: Messages = {
     simulatorSub:
       'Simula un error HTTP 429 o activa Solo ZDR para observar el desvío automático o rechazo seguro.',
     incidents24hZero: '0 INCIDENTES (24H)',
-    incidentsCount: '{count} INCIDENTES',
+    incidentsCount: '{count} incidentes',
     merklePending: 'Merkle: Pendiente',
     pillarReceiptsTitle: 'Recibos Ed25519',
     pillarReceiptsBody:
@@ -756,6 +757,7 @@ export const es: Messages = {
       accessLabel: 'Acceso',
       specsLabel: 'Specs',
       contextShort: 'Ctx',
+      speedShort: 'Vel.',
     },
     chainDrawer: {
       subtitle: 'Cambia automáticamente al siguiente modelo ante límites 429 o 402.',

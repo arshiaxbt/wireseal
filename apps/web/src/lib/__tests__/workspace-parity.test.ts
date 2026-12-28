@@ -8,6 +8,9 @@ import ChatPage from '@/app/chat/page';
 import LocalizedChatPage from '@/app/[locale]/chat/page';
 import { VerifyLedger } from '@/components/verify-ledger';
 import { AppProviders } from '@/components/app-providers';
+import { ServerDirectoryProvider } from '@/components/server-directory-provider';
+import { BeamSplitModels } from '@/components/beam-split-models';
+import { ObservatoryView } from '@/components/observatory-view';
 import { WorkspaceHeaderStrip } from '@/components/workspace-header-strip';
 import { getServerMessages } from '@/lib/i18n/server';
 import { SUPPORTED_LOCALES } from '@/lib/i18n/types';
@@ -30,6 +33,31 @@ function render(child: React.ReactNode) {
 }
 
 describe('Server workspace parity', () => {
+  it('uses the same logical widths and direction for sort controls and model metrics', () => {
+    const html = render(
+      React.createElement(ServerDirectoryProvider, {
+        children: React.createElement(BeamSplitModels),
+      }),
+    );
+    const controls = html.slice(
+      html.indexOf('data-sort-col="name"'),
+      html.indexOf('data-model-row='),
+    );
+    expect(controls).not.toContain('dir="ltr"');
+    const row = html.split('data-model-row=')[1]?.split('</button>')[0] ?? '';
+    expect(row).toMatch(/<button[^>]*><div class="[^"]*min-w-0 flex-1/);
+    for (const [key, width, breakpoint] of [
+      ['pools', 'w-20', 'lg:inline'],
+      ['context', 'w-12', 'sm:w-16'],
+      ['speed', 'w-14', 'sm:w-20'],
+    ] as const) {
+      const control = controls.split(`data-sort-col="${key}"`)[1]?.split('>')[0];
+      expect(control).toContain(width);
+      expect(control).toContain(breakpoint);
+      expect(row).toMatch(new RegExp(`<span class="[^"]*${width} text-end[^"]*${breakpoint}`));
+    }
+  });
+
   it.each(SUPPORTED_LOCALES)(
     'uses the localized catalog count in the %s Chat shell and JSON-LD',
     async (locale) => {
@@ -72,8 +100,71 @@ describe('Server workspace parity', () => {
       }),
     );
     expect(html.match(/<canvas\b/g)).toHaveLength(1);
+    expect(html).toMatch(/class="[^"]*items-center[^"]*gap-3[^"]*"><h1/);
     expect(html).toMatch(
       /<header[^>]*aria-labelledby="workspace-title".*<h1 id="workspace-title".*>Catalog<\/h1>.*<button>Get key<\/button>.*<\/header>/s,
     );
   });
+
+  it('puts Refresh inside the Observatory strip and the subtitle below it', () => {
+    const html = render(React.createElement(ObservatoryView, { initialData: null }));
+    const [header, body] = html.split('</header>');
+    const t = getServerMessages('en');
+    expect(header).toContain('data-workspace-strip');
+    expect(header).toContain(`>${t.nav.observatory}<`);
+    expect(header).toContain(t.observatory.refresh);
+    expect(body).toContain(':fast');
+  });
+
+  it('distinguishes live checks from receipt lookup in every locale', () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      const { verify, proofDrawer } = getServerMessages(locale);
+      expect(proofDrawer.runLiveShort.trim(), locale).not.toBe('');
+      expect(proofDrawer.runLiveShort, locale).not.toBe(verify.lookupButton);
+    }
+  });
+
+  it.each(['silent-swap', 'upstream-offline'] as const)(
+    'shows a compact %s summary and keeps receipt lookup separate from live checks',
+    (type) => {
+      feed.incidentsLoaded = true;
+      feed.incidentFeedFailed = false;
+      const incidents = ['a', 'b'].map((id) => ({
+        id,
+        type,
+        provider: 'nvidia-nim',
+        modelId: 'example/model',
+        detail: 'Example',
+        createdAt: new Date().toISOString(),
+      }));
+      const html = render(
+        React.createElement(ServerDirectoryProvider, {
+          slimDirectory: {
+            source: 'gateway-live',
+            generatedAt: '',
+            keyId: null,
+            jwks: { keys: [] },
+            checkpoint: null,
+            modelStates: [],
+            offlineProviders: [],
+            incidents,
+          },
+          children: React.createElement(VerifyLedger),
+        }),
+      );
+      const header = html.split('</header>')[0]!;
+      expect(header).toContain(
+        type === 'silent-swap' ? '2 swaps · 2 incidents' : '0 swaps · 2 incidents',
+      );
+      expect(header).toContain(type === 'silent-swap' ? 'bg-failed' : 'bg-degraded');
+      expect(header.includes('border-failed/30')).toBe(type === 'silent-swap');
+      expect(header).toContain('backdrop-blur-md');
+      expect(header).toContain('>Live check<');
+      expect(header).not.toContain('>Check<');
+      expect(html).toMatch(
+        /<div dir="ltr"[^>]*><svg[^>]*shield-check.*?<\/svg><input[^>]*placeholder="rcpt_\.\.\."/,
+      );
+      expect(html).toContain('><bdi dir="ltr">NVIDIA NIM</bdi><span aria-hidden="true">·</span>');
+    },
+  );
 });

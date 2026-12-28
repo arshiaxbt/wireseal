@@ -8,6 +8,7 @@ import {
   PROVIDER_LIST,
 } from '@wireseal/shared/models';
 import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
 
 const TOTAL_MODELS = ALL_MODELS.length + MEDIA_MODELS.length;
 const PROVIDER_COUNT = PROVIDER_LIST.length;
@@ -62,7 +63,8 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v${GATEWAY_VERSION})
 - Developer Portal: https://wireseal.dev/developers
 - Email: support@wireseal.dev
 - GitHub Issues: https://github.com/arshiaxbt/wireseal/issues
-- X (Twitter): https://x.com/Wireseal
+- X (Twitter): ${WIRESEAL_X_URL}
+- LinkedIn: ${WIRESEAL_LINKEDIN_URL}
 `;
 
 const PRICING_MD_HEADERS = {

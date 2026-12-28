@@ -18,10 +18,10 @@ export function VerifySkeleton({ copy, loading }: { copy: Messages['verify']; lo
       <WorkspaceHeaderStrip
         title={copy.title}
         seed={4.8}
-        metadata={<div className="hidden lg:block">{health}</div>}
+        metadata={<div className="hidden lg:flex">{health}</div>}
       />
       <div className="space-y-2">
-        <div className="lg:hidden">{health}</div>
+        <div className="flex lg:hidden">{health}</div>
         <p className={pageSubtitle}>
           {formatMessage(copy.subtitleTemplate, {
             models: ALL_MODELS.length + MEDIA_MODELS.length,

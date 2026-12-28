@@ -53,6 +53,8 @@ import ModelDetailPage from '@/app/models/[...slug]/page';
 import PricingPage, { metadata as pricingMetadata } from '@/app/pricing/page';
 import { proxy } from '@/proxy';
 import { LandingLusionFlow } from '@/components/landing-lusion-flow';
+import { AppShellFrame } from '@/components/app-shell-frame';
+import { renderRouteMarkdown } from '@/lib/markdown-pages';
 import { getLocaleDirection, isRtlLocale, LOCALE_META } from '@/lib/i18n';
 import { NON_DEFAULT_LOCALES, SITEMAP_LOCALIZED_ROUTES } from '@/lib/i18n/routing';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
@@ -455,6 +457,38 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
   });
 
   describe('4. GSC Machine-Spec X-Robots-Tag & Model SSR 5xx Resilience', () => {
+    it('publishes the company profile alongside X and GitHub in both footers and discovery mirrors', async () => {
+      const linkedin = 'https://www.linkedin.com/company/wireseal';
+      const catalog = await (await getAiCatalog()).json();
+      expect(catalog.contact).toMatchObject({ linkedin, x: 'https://x.com/Wireseal' });
+      const responses = await Promise.all([getLlmsTxt(), getLlmsFullTxt(), getPricingMd()]);
+      const mirrors = await Promise.all(responses.map((response) => response.text()));
+      for (const path of ['/', '/developers', '/about', '/contact', '/pricing']) {
+        mirrors.push(renderRouteMarkdown(path).markdown);
+      }
+      for (const text of mirrors) {
+        expect(text).toContain('github.com/arshiaxbt/wireseal');
+        expect(text).toContain('https://x.com/Wireseal');
+        expect(text).toContain(linkedin);
+      }
+      const shell = React.createElement(AppShellFrame, { pathname: '/models', children: null });
+      for (const children of [shell, React.createElement(LandingLusionFlow)]) {
+        const html = renderToStaticMarkup(React.createElement(AppProviders, { children }));
+        const footer = html.match(/<footer\b.*?<\/footer>/s)?.[0];
+        expect(footer).toContain('data-footer-x="true"');
+        expect(footer).toContain('github.com/arshiaxbt/wireseal');
+        const link = footer?.match(/<a [^>]*data-footer-linkedin="true"[^>]*>.*?<\/a>/s)?.[0];
+        expect(link).toContain(`href="${linkedin}"`);
+        expect(link).toContain('rel="noopener noreferrer"');
+        if (children === shell) {
+          expect(link).toContain('aria-label="Wireseal on LinkedIn"');
+          expect(link).toContain('title="LinkedIn"');
+        } else {
+          expect(link).toContain('>LinkedIn</a>');
+        }
+      }
+    });
+
     it('emits X-Robots-Tag: noindex, follow on dynamic machine specs and static public/_headers', async () => {
       const responses = await Promise.all([
         getOpenApi(),
@@ -566,6 +600,8 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       expect(html).not.toContain('6 modalities');
       expect(html).toContain('x.com/Wireseal');
       expect(html).toContain('lusion-star-pill');
+      const hero = html.match(/<section id="chapter-1".*?<\/section>/s)?.[0];
+      expect(hero).toContain('lusion-scroll-cue');
       expect(html).not.toMatch(/\bforever\b/i);
       expect(html).not.toContain('Exact original weights');
       expect(html).not.toContain('0% Swap');

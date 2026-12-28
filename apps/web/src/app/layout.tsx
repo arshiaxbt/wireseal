@@ -7,6 +7,7 @@ import './globals.css';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/public-env';
 import { DEFAULT_LOCALE, getDefaultMessages } from '@/lib/i18n';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
+import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
 import { AppProviders } from '@/components/app-providers';
 import { AppShell } from '@/components/app-shell';
 import { ClarityTracker } from '@/components/clarity-tracker';
@@ -210,7 +211,8 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
           'https://www.npmjs.com/org/wireseal',
           'https://pypi.org/project/wireseal/',
           'https://glama.ai/mcp/connectors/dev.wireseal/gateway',
-          'https://x.com/Wireseal',
+          WIRESEAL_X_URL,
+          WIRESEAL_LINKEDIN_URL,
         ],
       },
       {

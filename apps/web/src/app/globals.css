@@ -222,6 +222,11 @@ html[lang="ar"] [dir="ltr"] {
   unicode-bidi: isolate;
 }
 
+/* Keep text-end relative to the column even when the only text is an LTR number. */
+html[dir="rtl"] .precision-row-header .text-end {
+  unicode-bidi: isolate;
+}
+
 /* Tactile Press Feedback — explicit properties only (never transition: all) */
 .instrument-press {
   transition:

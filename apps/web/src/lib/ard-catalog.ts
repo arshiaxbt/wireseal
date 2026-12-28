@@ -4,6 +4,7 @@ import {
   DOCS_MCP_DESCRIPTION, GATEWAY_MCP_DESCRIPTION, GATEWAY_VERSION,
 } from '@wireseal/shared/discovery';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
+import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/utils';
 
 const PRODUCTION_APP_URL = 'https://wireseal.dev';
@@ -308,7 +309,8 @@ export function buildAiCatalogManifest(urls: PublicPortalUrls) {
       email: 'support@wireseal.dev',
       url: `${appUrl}/contact`,
       github: 'https://github.com/arshiaxbt/wireseal',
-      x: 'https://x.com/Wireseal',
+      x: WIRESEAL_X_URL,
+      linkedin: WIRESEAL_LINKEDIN_URL,
     },
     resources: [
       {

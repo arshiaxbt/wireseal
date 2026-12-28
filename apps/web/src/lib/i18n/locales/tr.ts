@@ -248,6 +248,7 @@ export const tr: Messages = {
     blockedCount: '{count} engellendi',
     unreported: 'Bildirilmedi',
     runLive: 'Canlı Kontrol Çalıştır',
+    runLiveShort: 'Canlı kontrol',
     keyHint: '/keys içindeki kayıtlı anahtarınızı veya yalnızca bellekte tutulan tek seferlik bir anahtarı kullanır.',
     hideOptions: 'Seçenekleri gizle',
     customize: 'Özelleştir',
@@ -495,7 +496,7 @@ export const tr: Messages = {
     simulatorSub:
       'Üst sağlayıcıda HTTP 429 simüle edin veya Yalnızca ZDR zorlayın; Wireseal Edge’in sessiz değişim olmadan nasıl yeniden yönlendirdiğini veya güvenle durduğunu görün.',
     incidents24hZero: '0 OLAY (24S)',
-    incidentsCount: '{count} OLAY',
+    incidentsCount: '{count} olay',
     merklePending: 'Merkle: Beklemede',
     pillarReceiptsTitle: 'Ed25519 Makbuzları',
     pillarReceiptsBody:
@@ -752,6 +753,7 @@ export const tr: Messages = {
       accessLabel: 'Erişim',
       specsLabel: 'Özellikler',
       contextShort: 'Bağlam',
+      speedShort: 'Hız',
     },
     chainDrawer: {
       subtitle: '429 veya 402 limitlerinde liste boyunca otomatik geçiş yapar.',

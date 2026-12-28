@@ -19,6 +19,7 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
     for (const [component, seed] of [
       ['beam-split-models', '1.2'],
       ['keys-console', '2.4'],
+      ['observatory-view', '3.6'],
       ['connect-guide', 'studioSeed(effectiveModelId, target)'],
       ['verify-ledger', '4.8'],
     ]) {
@@ -79,6 +80,9 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
 
     expect(keysSrc).not.toContain('UnlockedModelsInspector');
     expect(keysSrc).toContain('<WorkspaceHeaderStrip');
+    expect(keysSrc).toMatch(
+      /label=\{baseEndpoint\}[^>]*border-border-strong\/75 bg-background\/72[^>]*backdrop-blur-md/,
+    );
     expect(keysSrc).not.toContain('pingReceiptNote');
     expect(keysSrc).not.toContain('byokMode');
     expect(keysSrc).toContain('dir="ltr"');

@@ -679,7 +679,11 @@ export function VerifyLedger({
   );
 
   const health = (
-    <div role="status" data-incident-state={feedState} className={incidentBadge}>
+    <div
+      role="status"
+      data-incident-state={feedState}
+      className={cn(incidentBadge, feedState === 'ready' && silentSwapCount > 0 && 'border-failed/30')}
+    >
       <AnimatePresence initial={false}>
         <motion.span
           key={feedState + incidents.length + ':' + silentSwapCount}
@@ -706,14 +710,15 @@ export function VerifyLedger({
             </>
           ) : (
             <>
-              <AlertTriangle
+              <span
+                aria-hidden="true"
                 className={cn(
-                  'size-3.5 shrink-0',
-                  silentSwapCount ? 'text-failed' : 'text-degraded',
+                  'size-1.5 shrink-0 rounded-full',
+                  silentSwapCount > 0 ? 'bg-failed' : 'bg-degraded',
                 )}
               />
               <span>
-                {t.observatory.swaps} · {silentSwapCount} ·{' '}
+                {silentSwapCount} {t.status.swaps} ·{' '}
                 {formatMessage(t.verify.incidentsCount, { count: incidents.length })}
               </span>
             </>
@@ -728,7 +733,7 @@ export function VerifyLedger({
       <WorkspaceHeaderStrip
         title={t.verify.title}
         seed={4.8}
-        metadata={<div className="hidden lg:block">{health}</div>}
+        metadata={<div className="hidden lg:flex">{health}</div>}
       >
         <button
           type="button"
@@ -743,13 +748,13 @@ export function VerifyLedger({
           ) : (
             <Shield className="size-3.5 shrink-0" />
           )}
-          <StripActionLabel short={poolProbeRunning ? t.common.loading : t.verify.lookupButton}>
+          <StripActionLabel short={poolProbeRunning ? t.common.loading : t.proofDrawer.runLiveShort}>
             {poolProbeRunning ? t.proofDrawer.probing : t.proofDrawer.runLive}
           </StripActionLabel>
         </button>
       </WorkspaceHeaderStrip>
       <div className="space-y-2">
-        <div className="lg:hidden">{health}</div>
+        <div className="flex lg:hidden">{health}</div>
         <p className={pageSubtitle}>
           {formatMessage(t.verify.subtitleTemplate, {
             models: directory.models.length + MEDIA_MODELS.length,
@@ -853,7 +858,10 @@ export function VerifyLedger({
         </div>
 
         <form onSubmit={handleLookupSubmit} className="flex flex-wrap items-center gap-3">
-          <div className="flex h-10 min-w-56 flex-1 items-center gap-2.5 border-b border-border px-1 focus-within:border-foreground">
+          <div
+            dir="ltr"
+            className="flex h-10 min-w-56 flex-1 items-center gap-2.5 border-b border-border px-1 focus-within:border-foreground"
+          >
             <ShieldCheck className="size-4 shrink-0 text-muted-foreground" />
             <input
               type="text"
@@ -862,7 +870,7 @@ export function VerifyLedger({
               dir="ltr"
               placeholder="rcpt_..."
               aria-label={t.proofDrawer.receiptId}
-              className="w-full bg-transparent font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+              className="min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
           </div>
           <button
@@ -1137,7 +1145,7 @@ export function VerifyLedger({
                   <div key={group.key} className="py-3 text-xs">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <span
                             className={cn(
                               'font-mono text-[11px] font-semibold',
@@ -1156,17 +1164,20 @@ export function VerifyLedger({
                               ×{group.items.length}
                             </span>
                           )}
-                          <bdi dir="ltr" className="font-mono text-foreground">
+                          <bdi dir="ltr" className="wrap-anywhere font-mono text-foreground">
                             {inc.modelId}
                           </bdi>
-                          <span className="font-mono text-[11px] text-muted-foreground">
-                            · <bdi dir="ltr">{formatProviderShort(inc.provider)}</bdi> ·{' '}
-                            <span suppressHydrationWarning>
+                          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+                            <bdi dir="ltr">{formatProviderShort(inc.provider)}</bdi>
+                            <span aria-hidden="true">·</span>
+                            <span className="whitespace-nowrap" suppressHydrationWarning>
                               {formatRelativeTime(inc.createdAt)}
                             </span>
                           </span>
                         </div>
-                        <p className="text-xs text-muted-foreground">{inc.detail}</p>
+                        <p className="wrap-anywhere text-xs text-muted-foreground rtl:text-right">
+                          {inc.detail}
+                        </p>
                       </div>
 
                       <div className="flex shrink-0 items-center gap-3">

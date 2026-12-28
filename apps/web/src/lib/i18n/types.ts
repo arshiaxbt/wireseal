@@ -304,6 +304,7 @@ export interface Messages {
     readonly blockedCount: string;
     readonly unreported: string;
     readonly runLive: string;
+    readonly runLiveShort: string;
     readonly keyHint: string;
     readonly hideOptions: string;
     readonly customize: string;
@@ -788,6 +789,7 @@ export interface MessagesExtras {
     readonly accessLabel: string;
     readonly specsLabel: string;
     readonly contextShort: string;
+    readonly speedShort: string;
   };
   readonly chainDrawer: {
     readonly subtitle: string;

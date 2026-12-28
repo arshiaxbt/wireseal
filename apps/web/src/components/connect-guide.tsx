@@ -2512,7 +2512,7 @@ export function ConnectGuide() {
       aria-label={`${copy.modelLabel}: ${effectiveModelId}`}
       onClick={() => setPickerOpen((prev) => !prev)}
       aria-expanded={pickerOpen}
-      className="instrument-press flex h-10 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-full border border-border-strong bg-background/80 px-3.5 text-xs text-foreground backdrop-blur-md transition-colors hover:bg-surface-solid"
+      className="instrument-press flex h-10 w-full min-w-0 cursor-pointer items-center gap-2 rounded-full border border-border-strong bg-background/80 px-3.5 text-xs text-foreground backdrop-blur-md transition-colors hover:bg-surface-solid"
     >
       <span className="shrink-0 text-muted-foreground">{copy.modelLabel}</span>
       <bdi dir="ltr" className="truncate font-mono">
@@ -2520,7 +2520,7 @@ export function ConnectGuide() {
       </bdi>
       <ChevronDown
         className={cn(
-          'size-4 shrink-0 text-muted-foreground transition-transform duration-[180ms] motion-reduce:transition-none',
+          'ms-auto size-4 shrink-0 text-muted-foreground transition-transform duration-[180ms] motion-reduce:transition-none',
           pickerOpen && 'rotate-180',
         )}
       />

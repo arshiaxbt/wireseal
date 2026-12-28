@@ -248,6 +248,7 @@ export const ru: Messages = {
     blockedCount: 'Заблокировано: {count}',
     unreported: 'Не указано',
     runLive: 'Запустить проверку онлайн',
+    runLiveShort: 'Онлайн-тест',
     keyHint: 'Использует ваш ключ из /keys или разовый ключ только в памяти.',
     hideOptions: 'Скрыть параметры',
     customize: 'Настроить',
@@ -498,7 +499,7 @@ export const ru: Messages = {
     simulatorSub:
       'Симулируйте HTTP 429 от провайдера или включите Только ZDR, чтобы увидеть, как Wireseal Edge переключает маршрут или срабатывает fail-closed без скрытых подмен.',
     incidents24hZero: '0 ИНЦИДЕНТОВ (24Ч)',
-    incidentsCount: 'ИНЦИДЕНТОВ: {count}',
+    incidentsCount: 'Инцидентов: {count}',
     merklePending: 'Merkle: ожидание',
     pillarReceiptsTitle: 'Квитанции Ed25519',
     pillarReceiptsBody:
@@ -754,6 +755,7 @@ export const ru: Messages = {
       accessLabel: 'Доступ',
       specsLabel: 'Параметры',
       contextShort: 'Конт.',
+      speedShort: 'Скор.',
     },
     chainDrawer: {
       subtitle: 'Автоматически переключается вниз по списку при лимитах 429 или 402.',

@@ -28,7 +28,7 @@ export function WorkspaceHeaderStrip({
         className="silk-contrast pointer-events-none absolute inset-0 rounded-[inherit] shadow-[var(--inset-highlight)]"
       />
       <div className="relative z-10 flex min-h-[68px] min-w-0 items-center justify-between gap-2 px-3 @sm/strip:gap-4 @sm/strip:px-4 py-4 sm:min-h-[76px] sm:px-6 sm:py-5">
-        <div className="flex min-w-0 items-baseline gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           <h1
             id="workspace-title"
             className="truncate text-xl @xs/strip:text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[26px]"

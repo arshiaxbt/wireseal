@@ -29,6 +29,6 @@ export const pageTitle =
 export const pageSubtitle = 'max-w-[68ch] text-xs leading-relaxed text-muted-foreground sm:text-sm';
 // Share the badge row across the server fallback and the live incident feed.
 export const incidentBadge =
-  'inline-grid min-h-8 items-center rounded-full bg-surface-solid px-2.5 align-top font-mono text-xs font-medium text-secondary-foreground tabular-nums sm:min-h-6';
+  'inline-grid min-h-7 items-center rounded-full border border-border-strong/75 bg-background/72 px-3 font-mono text-[11.5px] font-medium text-secondary-foreground backdrop-blur-md tabular-nums';
 export const workspaceAction =
   'cta-glint instrument-press inline-flex h-9 max-w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary px-2.5 @sm/strip:px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50';

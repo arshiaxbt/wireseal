@@ -248,6 +248,7 @@ export const ja: Messages = {
     blockedCount: '{count}件ブロック',
     unreported: '未報告',
     runLive: 'ライブ検証を実行',
+    runLiveShort: 'ライブ検証',
     keyHint: '/keys に保存したキー、またはメモリ保持の一時キーを使用します。',
     hideOptions: 'オプションを隠す',
     customize: 'カスタマイズ',
@@ -753,7 +754,8 @@ export const ja: Messages = {
       poolPlural: 'プール',
       accessLabel: '接続方式',
       specsLabel: '仕様',
-      contextShort: 'コンテキスト',
+      contextShort: '文脈',
+      speedShort: '速度',
     },
     chainDrawer: {
       subtitle: '429または402制限時にリスト順で自動切替します。',

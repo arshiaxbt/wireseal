@@ -3,6 +3,7 @@
 
 import { Popover } from './animated-panels';
 import { pageWidth } from '@/lib/page-layout';
+import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
 import * as React from 'react';
 import Link from 'next/link';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
@@ -16,6 +17,7 @@ import {
   GitCompareArrows,
   KeyRound,
   Layers,
+  Linkedin,
   MessageSquare,
   Monitor,
   Moon,
@@ -825,19 +827,19 @@ export function AppShellFrame({
                 <Link href="/guides" prefetch={false} className="hover:text-foreground">
                   {t.nav.guides}
                 </Link>
-                <span aria-hidden="true" className="opacity-35">
+                <span aria-hidden="true" className="hidden opacity-35 lg:inline">
                   ·
                 </span>
                 <Link href="/providers" prefetch={false} className="hover:text-foreground">
                   {t.nav.providers}
                 </Link>
-                <span aria-hidden="true" className="opacity-35">
+                <span aria-hidden="true" className="hidden opacity-35 lg:inline">
                   ·
                 </span>
                 <Link href="/compare" prefetch={false} className="hover:text-foreground">
                   {t.nav.compare}
                 </Link>
-                <span aria-hidden="true" className="opacity-35">
+                <span aria-hidden="true" className="hidden opacity-35 lg:inline">
                   ·
                 </span>
                 <Link
@@ -847,23 +849,23 @@ export function AppShellFrame({
                 >
                   {t.nav.pricing}
                 </Link>
-                <span aria-hidden="true" className="h-3 w-px bg-border" />
+                <span aria-hidden="true" className="hidden h-3 w-px bg-border lg:inline" />
                 <Link href="/developers" prefetch={false} className="hover:text-foreground">
                   {t.nav.docs}
                 </Link>
-                <span aria-hidden="true" className="opacity-35">
+                <span aria-hidden="true" className="hidden opacity-35 lg:inline">
                   ·
                 </span>
                 <Link href="/privacy" prefetch={false} className="hover:text-foreground">
                   {t.common.privacy}
                 </Link>
-                <span aria-hidden="true" className="opacity-35">
+                <span aria-hidden="true" className="hidden opacity-35 lg:inline">
                   ·
                 </span>
                 <Link href="/terms" prefetch={false} className="hover:text-foreground">
                   {t.common.terms}
                 </Link>
-                <span aria-hidden="true" className="opacity-35">
+                <span aria-hidden="true" className="hidden opacity-35 lg:inline">
                   ·
                 </span>
                 <Link
@@ -873,43 +875,56 @@ export function AppShellFrame({
                 >
                   {t.common.security}
                 </Link>
-                <span aria-hidden="true" className="h-3 w-px bg-border" />
-                <a
-                  href="https://x.com/Wireseal"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Wireseal on X"
-                  title="X"
-                  data-footer-x="true"
-                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground instrument-press"
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="currentColor"
-                    aria-hidden="true"
-                    className="size-3.5"
+                <span className="inline-flex shrink-0 items-center gap-3">
+                  <span aria-hidden="true" className="hidden h-3 w-px bg-border lg:inline" />
+                  <a
+                    href={WIRESEAL_X_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Wireseal on X"
+                    title="X"
+                    data-footer-x="true"
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground instrument-press"
                   >
-                    <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-                  </svg>
-                </a>
-                <a
-                  href={githubRepoUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Wireseal on GitHub"
-                  title="GitHub"
-                  data-footer-github="true"
-                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground instrument-press"
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="currentColor"
-                    aria-hidden="true"
-                    className="size-4"
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                      className="size-3.5"
+                    >
+                      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                    </svg>
+                  </a>
+                  <a
+                    href={WIRESEAL_LINKEDIN_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Wireseal on LinkedIn"
+                    title="LinkedIn"
+                    data-footer-linkedin="true"
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground instrument-press"
                   >
-                    <path d="M12 0.296C5.37 0.296 0 5.67 0 12.297c0 5.302 3.438 9.8 8.205 11.387.6.111.82-.261.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23A11.51 11.51 0 0 1 12 6.1c1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222 0 1.606-.014 2.898-.014 3.293 0 .319.216.694.825.576C20.565 22.092 24 17.592 24 12.297 24 5.67 18.627 0.296 12 0.296Z" />
-                  </svg>
-                </a>
+                    <Linkedin aria-hidden="true" className="size-4" />
+                  </a>
+                  <a
+                    href={githubRepoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Wireseal on GitHub"
+                    title="GitHub"
+                    data-footer-github="true"
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground instrument-press"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                      className="size-4"
+                    >
+                      <path d="M12 0.296C5.37 0.296 0 5.67 0 12.297c0 5.302 3.438 9.8 8.205 11.387.6.111.82-.261.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23A11.51 11.51 0 0 1 12 6.1c1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222 0 1.606-.014 2.898-.014 3.293 0 .319.216.694.825.576C20.565 22.092 24 17.592 24 12.297 24 5.67 18.627 0.296 12 0.296Z" />
+                    </svg>
+                  </a>
+                </span>
               </nav>
             </footer>
           )}

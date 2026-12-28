@@ -4,11 +4,10 @@
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { AnimatePresence, motion } from 'motion/react';
 import { SPRING_CONTROL, fadeMotion } from '@/lib/motion';
-import { workspaceLayout, pageHeader, pageTitle, pageSubtitle } from '@/lib/page-layout';
+import { workspaceLayout, workspaceAction, pageSubtitle } from '@/lib/page-layout';
 import * as React from 'react';
 import Link from 'next/link';
 import {
-  Activity,
   AlertTriangle,
   ArrowUpDown,
   ArrowUp,
@@ -25,6 +24,7 @@ import { localizePath } from '@/lib/i18n/routing';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { cn } from '@/lib/utils';
 import { CopyButton } from './copy-button';
+import { WorkspaceHeaderStrip } from './workspace-header-strip';
 import { formatObservatoryExport } from './observatory-export';
 import { summarizeObservatoryIntegrity, type IntegrityRoute } from './observatory-integrity';
 
@@ -410,31 +410,35 @@ export function ObservatoryView({
 
   return (
     <div className={workspaceLayout}>
-      <header className={pageHeader}>
-        <div className="min-w-0 space-y-1.5">
-          <div className="flex items-center gap-2">
-            <Activity className="size-4 text-verified" />
-            <h1 className={pageTitle}>{t.observatory.title}</h1>
-          </div>
-          <p className={pageSubtitle}>
-            {t.observatory.subtitlePrefix}{' '}
-            <code dir="ltr" className="font-mono text-foreground">
-              :fast
-            </code>{' '}
-            {t.observatory.subtitleSuffix}
-          </p>
-        </div>
-
+      <WorkspaceHeaderStrip
+        seed={3.6}
+        title={
+          <>
+            <span className="hidden @2xl/strip:inline">{t.observatory.title}</span>
+            <span className="@2xl/strip:hidden">{t.nav.observatory}</span>
+          </>
+        }
+      >
         <button
           type="button"
           onClick={() => void refresh()}
           disabled={loading}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
+          className={workspaceAction}
         >
-          <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+          <RefreshCw
+            aria-hidden="true"
+            className={cn('size-3.5 shrink-0', loading && 'animate-spin')}
+          />
           <span>{t.observatory.refresh}</span>
         </button>
-      </header>
+      </WorkspaceHeaderStrip>
+      <p className={pageSubtitle}>
+        {t.observatory.subtitlePrefix}{' '}
+        <code dir="ltr" className="font-mono text-foreground">
+          :fast
+        </code>{' '}
+        {t.observatory.subtitleSuffix}
+      </p>
 
       {/* KPI Strip with Explicit Denominators, Coverage & Neutral Below-Threshold State */}
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 rtl:text-right">

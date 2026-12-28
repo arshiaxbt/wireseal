@@ -29,6 +29,13 @@ function renderStudio(search = '') {
 }
 
 describe('Connect app studio', () => {
+  it('keeps the model label beside its value and pushes only the chevron to the end', () => {
+    const picker = renderStudio().match(/<button[^>]*aria-haspopup="listbox".*?<\/button>/s)?.[0];
+    expect(picker).toContain('wireseal/never-stop');
+    expect(picker).not.toContain('justify-between');
+    expect(picker).toMatch(/<svg[^>]*ms-auto/);
+  });
+
   it.each([
     '',
     'client=unknown',

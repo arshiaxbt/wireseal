@@ -248,6 +248,7 @@ export const pt: Messages = {
     blockedCount: '{count} bloqueadas',
     unreported: 'Não informado',
     runLive: 'Executar verificação ao vivo',
+    runLiveShort: 'Teste ao vivo',
     keyHint: 'Usa sua chave salva em /keys ou uma chave avulsa mantida apenas em memória.',
     hideOptions: 'Ocultar opções',
     customize: 'Personalizar',
@@ -498,7 +499,7 @@ export const pt: Messages = {
     simulatorSub:
       'Simule um HTTP 429 no upstream ou ative Apenas ZDR para ver como o Wireseal Edge redireciona ou aplica fail-closed sem trocas silenciosas.',
     incidents24hZero: '0 INCIDENTES (24H)',
-    incidentsCount: '{count} INCIDENTES',
+    incidentsCount: '{count} incidentes',
     merklePending: 'Merkle: Pendente',
     pillarReceiptsTitle: 'Recibos Ed25519',
     pillarReceiptsBody:
@@ -754,6 +755,7 @@ export const pt: Messages = {
       accessLabel: 'Acesso',
       specsLabel: 'Specs',
       contextShort: 'Ctx',
+      speedShort: 'Vel.',
     },
     chainDrawer: {
       subtitle: 'Troca automaticamente na lista quando atingir limites 429 ou 402.',

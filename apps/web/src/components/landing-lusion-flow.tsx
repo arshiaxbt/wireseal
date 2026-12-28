@@ -8,6 +8,7 @@ import { useRouter } from 'next/navigation';
 import { Monitor, Moon, Star, Sun } from 'lucide-react';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { getModelPageHref } from '@/lib/model-slugs';
+import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { WiresealLogo } from './wireseal-logo';
 import { useWireseal } from './app-providers';
@@ -625,9 +626,26 @@ export function LandingLusionFlow() {
     let frameSamples = 0;
     let cachedMaxScroll = 1;
     let cachedFooterTop = height;
+    let heroCenterY = height * 0.51;
+    let heroScaleLimit = width * 0.21;
     let chapterCenters: [number, number, number, number] = [0, 0.333, 0.666, 1.0];
 
     const recomputeScrollBounds = () => {
+      const hero = chapterInnerRefs.current[0];
+      const cue = scrollCueRef.current;
+      // Measure once per layout change. Keep the seal clear of localized copy and the cue.
+      if (width <= 900 && hero && cue) {
+        const mobile = width <= 640;
+        const top = mobile
+          ? hero.offsetTop + hero.offsetHeight
+          : (topbarRef.current?.offsetHeight ?? 0);
+        const bottom = mobile ? cue.offsetTop : hero.offsetTop;
+        heroCenterY = (top + bottom) / 2;
+        heroScaleLimit = Math.max(1, (bottom - top) / 2 - 12);
+      } else {
+        heroCenterY = height * 0.51;
+        heroScaleLimit = width * 0.21;
+      }
       const docMax = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
       const ch4Top = chapterRefs.current[3]?.offsetTop ?? 0;
       cachedMaxScroll = Math.max(1, ch4Top > 0 ? Math.min(ch4Top, docMax) : docMax);
@@ -1103,12 +1121,7 @@ export function LandingLusionFlow() {
           ? minDim * 0.275
           : minDim * 0.32;
 
-      const c0x = isDesktop ? width * 0.67 : width * 0.5;
-      const c0y = isDesktop
-        ? height * 0.51
-        : isSmallMobile
-          ? Math.min(Math.max(height * 0.54, 300 + baseScale), 426)
-          : height * 0.32;
+      const c0x = isDesktop ? width * 0.72 : width * 0.5;
       const c1x = width * 0.5;
       const c1y = isDesktop
         ? height * 0.61
@@ -1127,9 +1140,10 @@ export function LandingLusionFlow() {
       const c3y = Math.min(baseC3y, visibleBottom * 0.5);
 
       const cx = c0x * w0 + c1x * w1 + c2x * w2 + c3x * w3;
-      const cy = c0y * w0 + c1y * w1 + c2y * w2 + c3y * w3;
+      const cy = heroCenterY * w0 + c1y * w1 + c2y * w2 + c3y * w3;
       const portalMult = isSmallMobile ? 1.62 : 1.18;
-      const scale = baseScale * (0.94 * w0 + 1.05 * w1 + 1.02 * w2 + portalMult * w3);
+      const heroScale = Math.min(baseScale * 0.94, heroScaleLimit);
+      const scale = heroScale * w0 + baseScale * (1.05 * w1 + 1.02 * w2 + portalMult * w3);
 
       const failover = getFailoverState(t);
 
@@ -1615,6 +1629,8 @@ export function LandingLusionFlow() {
         syncOverviewChrome();
       });
       overviewResizeObserver.observe(overviewRef.current);
+      const hero = chapterInnerRefs.current[0];
+      if (hero) overviewResizeObserver.observe(hero);
     }
 
     themeSyncRef.current = (nextDark: boolean) => {
@@ -1998,12 +2014,6 @@ export function LandingLusionFlow() {
         ))}
       </nav>
 
-      {/* Subtle Scroll Hint (Hero) */}
-      <div ref={scrollCueRef} className="lusion-scroll-cue" aria-hidden="true">
-        <span className="lusion-scroll-cue-text">{t.landing.scrollCue}</span>
-        <span className="lusion-scroll-cue-line" />
-      </div>
-
       {/* 4 Minimalist Editorial Chapters */}
       <main id="main-content" className="lusion-main">
         <section
@@ -2042,6 +2052,10 @@ export function LandingLusionFlow() {
                 {t.landing.getFreeKey}
               </button>
             </div>
+          </div>
+          <div ref={scrollCueRef} className="lusion-scroll-cue" aria-hidden="true">
+            <span className="lusion-scroll-cue-text">{t.landing.scrollCue}</span>
+            <span className="lusion-scroll-cue-line" />
           </div>
         </section>
 
@@ -2264,8 +2278,25 @@ export function LandingLusionFlow() {
                     </a>
                   </li>
                   <li>
-                    <a href="https://x.com/Wireseal" target="_blank" rel="noopener noreferrer" data-footer-x="true" className="inline-flex min-h-6 items-center hover:text-foreground">
+                    <a
+                      href={WIRESEAL_X_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-footer-x="true"
+                      className="inline-flex min-h-6 items-center hover:text-foreground"
+                    >
                       X
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      href={WIRESEAL_LINKEDIN_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-footer-linkedin="true"
+                      className="inline-flex min-h-6 items-center hover:text-foreground"
+                    >
+                      LinkedIn
                     </a>
                   </li>
                 </ul>

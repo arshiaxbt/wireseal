@@ -1162,7 +1162,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
         'utf8',
       );
       expect(landingSrc).not.toContain('data-hero-429-demo="true"');
-      expect(landingSrc).toContain('x.com/Wireseal');
+      expect(landingSrc).toContain('data-footer-x="true"');
       expect(landingSrc).toContain('lusion-star-pill');
       expect(landingSrc).not.toContain('gpt-6.2-sol');
       expect(landingSrc).not.toMatch(/Exact original weights/i);

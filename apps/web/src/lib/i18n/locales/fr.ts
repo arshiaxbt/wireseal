@@ -248,6 +248,7 @@ export const fr: Messages = {
     blockedCount: '{count} bloqués',
     unreported: 'Non signalé',
     runLive: 'Lancer une vérif en direct',
+    runLiveShort: 'Test en direct',
     keyHint: 'Utilise votre clé enregistrée dans /keys ou une clé à usage unique conservée en mémoire.',
     hideOptions: 'Masquer les options',
     customize: 'Personnaliser',
@@ -498,7 +499,7 @@ export const fr: Messages = {
     simulatorSub:
       'Simulez une erreur HTTP 429 en amont ou imposez ZDR uniquement pour voir comment Wireseal Edge redirige ou échoue de manière sûre sans substitution silencieuse.',
     incidents24hZero: '0 INCIDENT (24H)',
-    incidentsCount: '{count} INCIDENTS',
+    incidentsCount: '{count} incidents',
     merklePending: 'Merkle : en attente',
     pillarReceiptsTitle: 'Reçus Ed25519',
     pillarReceiptsBody:
@@ -754,6 +755,7 @@ export const fr: Messages = {
       accessLabel: 'Accès',
       specsLabel: 'Specs',
       contextShort: 'Ctx',
+      speedShort: 'Vitesse',
     },
     chainDrawer: {
       subtitle: 'Descend automatiquement la liste en cas de limite 429 ou 402.',

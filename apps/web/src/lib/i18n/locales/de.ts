@@ -248,6 +248,7 @@ export const de: Messages = {
     blockedCount: '{count} blockiert',
     unreported: 'Nicht gemeldet',
     runLive: 'Live-Prüfung starten',
+    runLiveShort: 'Live-Prüfung',
     keyHint: 'Nutzt deinen gespeicherten Key in /keys oder einen Einmal-Key im Arbeitsspeicher.',
     hideOptions: 'Optionen ausblenden',
     customize: 'Anpassen',
@@ -498,7 +499,7 @@ export const de: Messages = {
     simulatorSub:
       'Simuliere einen Upstream-HTTP-429 oder erzwinge Nur-ZDR, um zu sehen, wie Wireseal Edge umleitet oder fail-closed ohne stille Modellwechsel abbricht.',
     incidents24hZero: '0 VORFÄLLE (24H)',
-    incidentsCount: '{count} VORFÄLLE',
+    incidentsCount: '{count} Vorfälle',
     merklePending: 'Merkle: Ausstehend',
     pillarReceiptsTitle: 'Ed25519-Belege',
     pillarReceiptsBody:
@@ -754,6 +755,7 @@ export const de: Messages = {
       accessLabel: 'Zugang',
       specsLabel: 'Specs',
       contextShort: 'Ctx',
+      speedShort: 'Tempo',
     },
     chainDrawer: {
       subtitle: 'Wechselt bei 429- oder 402-Limits automatisch die Liste hinab.',

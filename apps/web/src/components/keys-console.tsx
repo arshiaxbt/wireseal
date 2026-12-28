@@ -2039,7 +2039,7 @@ export function KeysConsole({
               value={baseEndpoint}
               label={baseEndpoint}
               ariaLabel={`${baseEndpoint} — ${ui.copyBaseUrl}`}
-              className="max-w-full rounded-full border-border-strong bg-background/80 px-2.5 font-mono text-secondary-foreground"
+              className="min-h-7 max-w-full rounded-full border-border-strong/75 bg-background/72 px-3 font-mono text-[11.5px] text-secondary-foreground backdrop-blur-md"
             />
           </div>
         }

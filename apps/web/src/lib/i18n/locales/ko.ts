@@ -248,6 +248,7 @@ export const ko: Messages = {
     blockedCount: '{count}건 차단',
     unreported: '미보고',
     runLive: '실시간 검증 실행',
+    runLiveShort: '실시간 검증',
     keyHint: '/keys에 저장된 키 또는 메모리에만 유지되는 일회성 키를 사용합니다.',
     hideOptions: '옵션 숨기기',
     customize: '사용자 지정',
@@ -753,7 +754,8 @@ export const ko: Messages = {
       poolPlural: '풀',
       accessLabel: '접근 방식',
       specsLabel: '스펙',
-      contextShort: '컨텍스트',
+      contextShort: '문맥',
+      speedShort: '속도',
     },
     chainDrawer: {
       subtitle: '429 또는 402 한도 발생 시 목록 순서대로 자동 전환합니다.',

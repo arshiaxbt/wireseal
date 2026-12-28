@@ -248,6 +248,7 @@ export const ar: Messages = {
     blockedCount: '{count} محظور',
     unreported: 'غير مُبلَّغ عنه',
     runLive: 'تشغيل فحص حي',
+    runLiveShort: 'فحص حي',
     keyHint: 'يستخدم مفتاحك المحفوظ في /keys أو مفتاحاً مؤقتاً يُحفظ في الذاكرة فقط.',
     hideOptions: 'إخفاء الخيارات',
     customize: 'تخصيص',
@@ -751,6 +752,7 @@ export const ar: Messages = {
       accessLabel: 'الوصول',
       specsLabel: 'المواصفات',
       contextShort: 'السياق',
+      speedShort: 'السرعة',
     },
     chainDrawer: {
       subtitle: 'يُبدّل تلقائياً وفق الترتيب عند بلوغ حدود 429 أو 402.',

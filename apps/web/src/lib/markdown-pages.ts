@@ -9,6 +9,7 @@ import {
 } from '@wireseal/shared/models';
 import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { getModelPageHref, resolveModelFromSlugSegments } from '@/lib/model-slugs';
+import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
 import {
   ALL_COMPARE_PAGES,
   getAllComparePageBySlug,
@@ -109,6 +110,8 @@ export function renderHomeMarkdown(): string {
 - **Full AI Reference:** ${APP_URL}/llms-full.txt
 - **Streamable HTTP MCP Server:** ${API_URL}/mcp
 - **GitHub Open-Source Repository:** https://github.com/arshiaxbt/wireseal
+- **X (Twitter):** ${WIRESEAL_X_URL}
+- **LinkedIn:** ${WIRESEAL_LINKEDIN_URL}
 - **About / Contact / Security / Privacy:** ${APP_URL}/about · ${APP_URL}/contact · ${APP_URL}/security · ${APP_URL}/privacy
 
 ## Core Capabilities
@@ -184,6 +187,8 @@ curl ${API_URL}/v1/chat/completions \\
 - Pricing (Markdown): ${APP_URL}/pricing.md
 - Agent Skill: ${APP_URL}/SKILL.md
 - Open-Source GitHub Repository: https://github.com/arshiaxbt/wireseal
+- X (Twitter): ${WIRESEAL_X_URL}
+- LinkedIn: ${WIRESEAL_LINKEDIN_URL}
 
 ## Rate Limits & Versioning Policy
 - **Standard Rate-Limit Headers:** Responses include \`RateLimit-Policy\`, \`RateLimit-Limit\`, \`RateLimit-Remaining\`, and \`RateLimit-Reset\` (plus \`Retry-After\` on \`HTTP 429\`).
@@ -208,7 +213,8 @@ function renderAboutMarkdown(): string {
 - Website: ${APP_URL}
 - Developer Portal: ${APP_URL}/developers
 - GitHub Repository: https://github.com/arshiaxbt/wireseal
-- X (Twitter): https://x.com/Wireseal
+- X (Twitter): ${WIRESEAL_X_URL}
+- LinkedIn: ${WIRESEAL_LINKEDIN_URL}
 - Contact: support@wireseal.dev (${APP_URL}/contact)`;
 }
 
@@ -221,7 +227,8 @@ function renderContactMarkdown(): string {
 - **Bug Reports & Feature Requests:** https://github.com/arshiaxbt/wireseal/issues
 - **Community Discussions:** https://github.com/arshiaxbt/wireseal/discussions
 - **Private Security Vulnerability Disclosure:** https://github.com/arshiaxbt/wireseal/security/advisories (see ${APP_URL}/security)
-- **X (Twitter):** https://x.com/Wireseal
+- **X (Twitter):** ${WIRESEAL_X_URL}
+- **LinkedIn:** ${WIRESEAL_LINKEDIN_URL}
 - **Live Service Status:** ${APP_URL}/status`;
 }
 
@@ -612,6 +619,9 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
 - ${ACCOUNT_HELP}
 - [Setup and troubleshooting](${APP_URL}/guides) includes ${ALL_GUIDE_PAGES.length} guides. ${ROUTING_HELP} ${EXHAUSTION_HELP}
 - **Machine-Readable Pricing (Markdown):** ${APP_URL}/pricing.md
+- **GitHub:** https://github.com/arshiaxbt/wireseal
+- **X (Twitter):** ${WIRESEAL_X_URL}
+- **LinkedIn:** ${WIRESEAL_LINKEDIN_URL}
 - **Model Catalog:** ${totalModels} verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision models) across ${PROVIDER_LIST.length} recurring zero-card providers.
 - **Included at $0.00 (Dec 2026 Policy):** OpenAI Chat/Responses, Anthropic \`/v1/messages\`, Calibrated Decisions (\`/v1/decisions\`), Streamable HTTP MCP (\`/mcp\`), Ed25519 receipts + 15-minute C2SP Merkle compaction, Scoped Virtual Keys, and all 8 modifiers (\`:zdr\`, \`:redact\`, \`:compact\`, \`:cache\`, \`:online\`, \`:never-stop\`, \`:fast\`, \`:fallback\`).
 - **Comparison Note:** OpenRouter charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) as of Dec 2026 and $4 per 1,000 search results for \`:online\`; Wireseal provides \`:online\` at $0.00 on your connected pools.

@@ -246,6 +246,7 @@ export const zh: Messages = {
     blockedCount: '已拦截 {count} 次',
     unreported: '未报告',
     runLive: '运行实时检查',
+    runLiveShort: '实时检查',
     keyHint: '使用保存在 /keys 中的密钥或仅存于内存的一次性密钥。',
     hideOptions: '隐藏选项',
     customize: '自定义',
@@ -735,6 +736,7 @@ export const zh: Messages = {
       accessLabel: '接入方式',
       specsLabel: '参数',
       contextShort: '上下文',
+      speedShort: '速度',
     },
     chainDrawer: {
       subtitle: '触发 429 或 402 限额时自动按顺序切换下一个模型。',

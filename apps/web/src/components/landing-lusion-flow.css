@@ -477,8 +477,10 @@ html[lang="ar"] .lusion-root {
   pointer-events: none;
 }
 
-.lusion-chapter--hero {
-  min-height: min(92vh, 760px);
+/* Keep the first fold independent of the shorter chapter breakpoints. */
+.lusion-chapter.lusion-chapter--hero {
+  min-height: 100svh;
+  padding-block: 96px calc(96px + env(safe-area-inset-bottom, 0px));
 }
 
 .lusion-chapter-inner {
@@ -486,6 +488,19 @@ html[lang="ar"] .lusion-root {
   max-width: 620px;
   width: 100%;
   text-align: start;
+}
+
+@media (min-width: 901px) {
+  .lusion-chapter--hero .lusion-chapter-inner {
+    max-width: min(41vw, 620px);
+  }
+}
+
+@media (641px <= width <= 900px) {
+  .lusion-chapter.lusion-chapter--hero {
+    /* On tablets the seal sits above the copy. */
+    padding-top: calc(96px + 36svh);
+  }
 }
 
 .lusion-chapter-inner.is-active {
@@ -625,9 +640,9 @@ html[lang="ar"] .lusion-emerald-dot {
 
 /* Subtle Hero Bottom Scroll Hint */
 .lusion-scroll-cue {
-  position: fixed;
+  position: absolute;
   left: 50%;
-  bottom: 22px;
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   z-index: 15;
   display: inline-flex;
@@ -678,10 +693,6 @@ html[lang="ar"] .lusion-emerald-dot {
     min-height: clamp(460px, 68vh, 620px);
     align-items: flex-end;
     padding: 72px 36px 56px 22px;
-  }
-
-  .lusion-chapter--hero {
-    min-height: min(84vh, 640px);
   }
 
   .lusion-chapter--highway {
@@ -790,11 +801,11 @@ html[lang="ar"] .lusion-emerald-dot {
     padding: 60px 34px 52px 18px;
   }
 
-  .lusion-chapter--hero {
-    min-height: clamp(504px, 80vh, 560px);
+  .lusion-chapter.lusion-chapter--hero {
     align-items: flex-start;
-    padding-top: calc(84px + env(safe-area-inset-top, 0px));
-    padding-bottom: 52px;
+    padding-top: calc(max(84px, 16svh) + env(safe-area-inset-top, 0px));
+    /* Leave room for the seal below the actions, even when the copy wraps. */
+    padding-bottom: calc(96px + 55vmin + env(safe-area-inset-bottom, 0px));
   }
 
   .lusion-chapter--highway {
@@ -843,7 +854,7 @@ html[lang="ar"] .lusion-emerald-dot {
   }
 
   .lusion-scroll-cue {
-    bottom: 14px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   }
 
   .lusion-orbit-label {
@@ -909,10 +920,6 @@ html[lang="ar"] .lusion-emerald-dot {
 
   .lusion-chapter {
     padding: 52px 28px 44px 12px;
-  }
-
-  .lusion-chapter--hero {
-    padding-top: calc(84px + env(safe-area-inset-top, 0px));
   }
 
   .lusion-chapter--highway {

@@ -14,6 +14,7 @@ import {
 } from '@wireseal/shared';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
+import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
 import { ALL_COMPARE_PAGES } from '../compare/compare-catalog';
 import { ALL_GUIDE_PAGES } from '../guides/guides-catalog';
 import { MULTIMODAL_HUB_LIST } from '../free/modality-hub';
@@ -162,7 +163,8 @@ export async function GET() {
     `- Contact Page: ${appUrl}/contact`,
     '- Email: support@wireseal.dev',
     '- GitHub: https://github.com/arshiaxbt/wireseal',
-    '- X (Twitter): https://x.com/Wireseal',
+    `- X (Twitter): ${WIRESEAL_X_URL}`,
+    `- LinkedIn: ${WIRESEAL_LINKEDIN_URL}`,
     '',
   ];
 

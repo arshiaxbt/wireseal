@@ -248,6 +248,7 @@ export const en: Messages = {
     blockedCount: '{count} blocked',
     unreported: 'Unreported',
     runLive: 'Run Live Check',
+    runLiveShort: 'Live check',
     keyHint: 'Uses your saved key in /keys or a one-time key held in memory.',
     hideOptions: 'Hide options',
     customize: 'Customize',
@@ -498,7 +499,7 @@ export const en: Messages = {
     simulatorSub:
       'Simulate an upstream HTTP 429 or enforce ZDR-Only to see how Wireseal Edge reroutes or fails closed with zero silent swaps.',
     incidents24hZero: '0 INCIDENTS (24H)',
-    incidentsCount: '{count} INCIDENTS',
+    incidentsCount: '{count} incidents',
     merklePending: 'Merkle: Pending',
     pillarReceiptsTitle: 'Ed25519 Receipts',
     pillarReceiptsBody:
@@ -754,6 +755,7 @@ export const en: Messages = {
       accessLabel: 'Access',
       specsLabel: 'Specs',
       contextShort: 'Ctx',
+      speedShort: 'Speed',
     },
     chainDrawer: {
       subtitle: 'Auto-switches down the list on 429 or 402 limits.',

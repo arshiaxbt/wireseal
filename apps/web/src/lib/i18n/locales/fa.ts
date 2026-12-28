@@ -248,6 +248,7 @@ export const fa: Messages = {
     blockedCount: '{count} مسدود',
     unreported: 'گزارش نشده',
     runLive: 'اجرای بررسی زنده',
+    runLiveShort: 'بررسی زنده',
     keyHint:
       'از کلید ذخیره‌شده در \u200e/keys\u200e یا کلید یک‌بارمصرف در حافظه استفاده می‌شود.',
     hideOptions: 'پنهان کردن گزینه‌ها',
@@ -756,6 +757,7 @@ export const fa: Messages = {
       accessLabel: 'دسترسی',
       specsLabel: 'مشخصات',
       contextShort: 'زمینه',
+      speedShort: 'سرعت',
     },
     chainDrawer: {
       subtitle: 'در صورت محدودیت 429 یا 402 به‌صورت خودکار به مدل بعدی سوییچ می‌کند.',

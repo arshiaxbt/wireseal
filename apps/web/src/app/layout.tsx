@@ -217,7 +217,7 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         codeRepository: 'https://github.com/arshiaxbt/wireseal',
         programmingLanguage: ['TypeScript', 'Python'],
         license: 'https://www.gnu.org/licenses/agpl-3.0.en.html',
-        version: '5.1.0',
+        version: '5.2.1',
         author: {
           '@id': `${appUrl}/#organization`,
         },
@@ -246,7 +246,7 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         applicationCategory: 'DeveloperApplication',
         applicationSubCategory: 'WebApplication',
         operatingSystem: 'Web, Linux, macOS, Windows',
-        softwareVersion: '5.1.0',
+        softwareVersion: '5.2.1',
         url: appUrl,
         image: `${appUrl}${OG_IMAGE_URL}`,
         license: 'https://github.com/arshiaxbt/wireseal/blob/main/LICENSE',

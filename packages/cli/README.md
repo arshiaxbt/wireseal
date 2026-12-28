@@ -25,7 +25,7 @@ npx @wireseal/cli doctor
 npx @wireseal/cli mcp
 ```
 
-Run `wireseal --help` to see which `init --client` targets your installed version supports. Preview changes with `--dry-run`. Version `4.4.0` includes `goose`, `crush`, `cherry-studio`, `librechat`, `openclaw`, `pi`, `qwen-code`, `raycast`, `factory-droid`, and `nanobot`.
+Run `wireseal --help` to see which `init --client` targets your installed version supports. Preview changes with `--dry-run`. Version `4.4.1` includes `goose`, `crush`, `cherry-studio`, `librechat`, `openclaw`, `pi`, `qwen-code`, `raycast`, `factory-droid`, and `nanobot`.
 
 `receipt` and `log-verify` fetch the required receipt, JWKS, checkpoint or hash tiles over the network. Cryptographic checks run locally. Keep the saved checkpoint for subsequent consistency checks.
 

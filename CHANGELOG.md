@@ -2,6 +2,20 @@
 
 All notable changes to Wireseal are documented in this file.
 
+## [v5.2.1] - 2026-12-28
+
+### Added
+- **Version Parity & Patch Releases (`v5.2.1`):** Aligns `GATEWAY_VERSION`, `/health`, `llms.txt`, `llms-full.txt`, OpenAPI 3.1 (`V5.2`), `server.json` / `/server.json`, `plugin.json`, `.well-known/mcp/server-card.json`, Sentry release tags, and skills to `5.2.1`; publishes `@wireseal/shared@3.8.1`, `@wireseal/cli@4.4.1`, and `wireseal-verify@4.4.1`.
+- **Public Receipt Permalinks (`/verify/[receiptId]`):** Shareable public verification pages for Ed25519 receipts and RFC 6962 C2SP Merkle inclusion proofs.
+- **Embeddable SVG Trust Badges (`/api/badge/*.svg`):** Live SVG status and verification badges for READMEs and docs.
+- **Automatic `0600` Config Backups in `wireseal init` (`4.4.1`):** Creates atomic non-destructive `0600` backups (`<file>.wireseal.bak`, falling back to timestamped copies on collision/symlink) before editing existing client config files, printing the backup path in text and JSON output.
+- **MCP Registry Icons (`server.json`):** Adds SVG (`icon.svg`) and PNG (`icon-192.png`) icons to `server.json` and `/server.json` per the MCP `2025-12-11` registry schema.
+
+### Fixed & Hardened
+- **AMD Token Factory Non-ZDR Quarantine (`upstream-logs-no-train`):** Reclassified `amd-token-factory`, all 6 AMD routes, and model-level `tencent/hy4-flash` from `zdr` to `upstream-logs-no-train` (2-day rolling retention, no training, excluded from fail-closed `:zdr` with HTTP `422`, personal single-user BYOK only) with updated disclosures across all 12 portal locales.
+- **`:redact` `.env` & YAML Secret Scrubbing:** Added a linear-time `env-value` rule covering `KEY=value`, `export KEY="value"`, YAML `key: value`, and schemeless `DATABASE_URL` credentials with `@` across sync and streaming SSE `:redact` paths while avoiding false positives on placeholders, empty values, query params, TS types, code refs, and prose.
+- **`SECURITY.md` Supported Versions:** Updated the supported versions table to `5.2.x / main` (`< 5.2.0` unsupported).
+
 ## [v5.2.0] - 2026-12-27
 
 ### Added

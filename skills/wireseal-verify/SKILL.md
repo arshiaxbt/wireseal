@@ -2,7 +2,7 @@
 name: wireseal-verify
 description: Verify Wireseal Ed25519 receipts, inspect model identity and check RFC 6962 Merkle transparency proofs using the CLI or SDKs.
 metadata:
-  version: "5.1.0"
+  version: "5.2.1"
   homepage: "https://wireseal.dev/verify"
 ---
 

@@ -643,7 +643,7 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
     expect(validateJsonSchema(SEP2127_SERVER_CARD_SCHEMA, card).errors).toEqual([]);
     expect(card.name).toBe('dev.wireseal/gateway');
     expect(card.title).toBe('Wireseal Verified Free AI Gateway');
-    expect(card.version).toBe('5.1.0');
+    expect(card.version).toBe('5.2.1');
     expect(card.websiteUrl).toBe('https://wireseal.dev');
     expect(card.documentationUrl).toBe('https://wireseal.dev/guides');
     expect(card.icons).toEqual([

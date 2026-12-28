@@ -9,6 +9,10 @@ export type ClientIconKey =
   | 'vscode'
   | 'windsurf'
   | 'claudecode'
+  | 'opencode'
+  | 'typescript'
+  | 'vercel'
+  | 'roo'
   | 'cline'
   | 'kilo'
   | 'openwebui'
@@ -143,6 +147,34 @@ function renderClientGlyph(client: ClientIconKey): React.ReactNode {
           strokeWidth="1.85"
           strokeLinecap="round"
           strokeLinejoin="round"
+        />
+      );
+
+    case 'opencode':
+      return (
+        <g fill="currentColor">
+          <path fillRule="evenodd" d="M4 2h16v20H4zM8 6v12h8V6z" />
+          <path fillOpacity="0.24" d="M8 10h8v8H8z" />
+        </g>
+      );
+
+    case 'typescript':
+      return (
+        <path
+          fill="currentColor"
+          fillRule="evenodd"
+          d="M2 2h20v20H2zM5 10v2h2.5v8h2.2v-8h2.5v-2zm14.7 1.5c-1.6-2.7-6.7-2.1-6.7 1.3 0 3.5 4.9 2.9 4.9 4.6 0 1.2-2.5 1.4-3.5-.3l-1.8 1.1c1.7 3.2 7.5 2.7 7.5-.9 0-3.6-4.9-3-4.9-4.6 0-1.1 1.9-1.3 2.8 0z"
+        />
+      );
+
+    case 'vercel':
+      return <path fill="currentColor" d="M12 3 23 21H1z" />;
+
+    case 'roo':
+      return (
+        <path
+          fill="currentColor"
+          d="m18 2 1 4 3 2-1 1.5-3-.3-3.5 5.3 1 3.5 4 2H14l-2.7-4C8.4 19 5 20 1 19c4.5-1.2 6.7-3.3 8-6.2C10 10.4 12 10 14 9l2.4-3.3L15 2l2.4 2.2z"
         />
       );
 

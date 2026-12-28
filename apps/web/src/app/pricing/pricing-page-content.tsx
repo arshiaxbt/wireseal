@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import Link from 'next/link';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import {
   ALL_MODELS,
   MAX_ACTIVE_KEYS_PER_USER,
@@ -86,17 +87,21 @@ export function PricingPageContent({ locale = 'en' }: { readonly locale?: Locale
         </div>
       </header>
 
-      <section className="grid gap-4 sm:grid-cols-2" aria-label="Wireseal plans">
-        <article className="space-y-3 rounded-xl border border-border bg-surface p-5">
-          <div className="flex items-baseline justify-between gap-2">
-            <h2 className="text-base font-semibold text-foreground">{p.hostedTitle}</h2>
-            <span dir="ltr" className="font-mono text-sm font-semibold text-verified">
+      <section className="grid items-start gap-4 sm:grid-cols-2" aria-label="Wireseal plans">
+        <MinimalDisclosure
+          card
+          title={p.hostedTitle}
+          meta={
+            <bdi dir="ltr" className="text-sm font-semibold text-verified">
               {p.hostedPrice}
-            </span>
-          </div>
+            </bdi>
+          }
+        >
           <p className="text-xs leading-relaxed text-secondary-foreground">
             {formatMessage(p.hostedDescBeforeHeader, { maxCreds: MAX_CREDENTIALS_PER_USER })}
-            <code dir="ltr" className="font-mono text-foreground">X-Provider-Key</code>
+            <code dir="ltr" className="font-mono text-foreground">
+              <bdi dir="ltr">X-Provider-Key</bdi>
+            </code>
             {p.hostedDescAfterHeader}
           </p>
           <ul className="space-y-1.5 text-xs text-secondary-foreground">
@@ -125,43 +130,60 @@ export function PricingPageContent({ locale = 'en' }: { readonly locale?: Locale
             </li>
             <li>
               • {p.hostedBullet4Prefix}
-              <code dir="ltr" className="font-mono">:zdr</code>,{' '}
-              <code dir="ltr" className="font-mono">:redact</code>,{' '}
-              <code dir="ltr" className="font-mono">:online</code>,{' '}
-              <code dir="ltr" className="font-mono">:cache</code>
+              <code dir="ltr" className="font-mono">
+                <bdi dir="ltr">:zdr</bdi>
+              </code>
+              ,{' '}
+              <code dir="ltr" className="font-mono">
+                <bdi dir="ltr">:redact</bdi>
+              </code>
+              ,{' '}
+              <code dir="ltr" className="font-mono">
+                <bdi dir="ltr">:online</bdi>
+              </code>
+              ,{' '}
+              <code dir="ltr" className="font-mono">
+                <bdi dir="ltr">:cache</bdi>
+              </code>
             </li>
           </ul>
-        </article>
-
-        <article className="space-y-3 rounded-xl border border-border bg-surface p-5">
-          <div className="flex items-baseline justify-between gap-2">
-            <h2 className="text-base font-semibold text-foreground">{p.selfHostedTitle}</h2>
-            <span dir="ltr" className="font-mono text-sm font-semibold text-foreground">
+        </MinimalDisclosure>
+        <MinimalDisclosure
+          card
+          title={p.selfHostedTitle}
+          meta={
+            <bdi dir="ltr" className="leading-5">
               AGPL-3.0 / Apache-2.0
-            </span>
-          </div>
+            </bdi>
+          }
+        >
           <p className="text-xs leading-relaxed text-secondary-foreground">{p.selfHostedDesc}</p>
           <ul className="space-y-1.5 text-xs text-secondary-foreground">
             <li>
               • {p.selfHostedBullet1Label}
-              <strong dir="ltr" className="text-foreground">AGPL-3.0-only</strong>
+              <strong dir="ltr" className="text-foreground">
+                AGPL-3.0-only
+              </strong>
             </li>
             <li>
               • {p.selfHostedBullet2Label}
-              <strong dir="ltr" className="text-foreground">Apache-2.0</strong>
+              <strong dir="ltr" className="text-foreground">
+                Apache-2.0
+              </strong>
             </li>
             <li>• {p.selfHostedBullet3}</li>
             <li>
               • {p.selfHostedBullet4Prefix}
-              <code dir="ltr" className="font-mono">npx wireseal-verify</code>
+              <code dir="ltr" className="font-mono">
+                <bdi dir="ltr">npx wireseal-verify</bdi>
+              </code>
             </li>
           </ul>
-        </article>
+        </MinimalDisclosure>
       </section>
 
-      <section className="space-y-3 border-t border-border pt-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-sm font-semibold text-foreground">{p.comparisonTitle}</h2>
+      <div className="border-t border-border">
+        <MinimalDisclosure title={p.comparisonTitle}>
           <Link
             href="/compare"
             prefetch={false}
@@ -169,112 +191,118 @@ export function PricingPageContent({ locale = 'en' }: { readonly locale?: Locale
           >
             {p.comparisonAllLink}
           </Link>
-        </div>
-        <div
-          className="overflow-x-auto rounded-lg border border-border"
-          tabIndex={0}
-          role="region"
-          aria-label={p.comparisonTitle}
-        >
-          <table className="w-full min-w-[520px] border-collapse text-start text-xs">
-            <thead>
-              <tr className="border-b border-border bg-surface font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                <th className="px-4 py-2.5 text-start font-medium">{p.colCapability}</th>
-                <th className="px-4 py-2.5 text-start font-semibold text-verified">Wireseal</th>
-                <th className="px-4 py-2.5 text-start font-medium">OpenRouter</th>
-                <th className="px-4 py-2.5 text-start font-medium">LiteLLM</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/70">
-              <tr>
-                <th scope="row" className="px-4 py-2.5 text-start font-medium text-foreground">
-                  {p.rowByokMarkup}
-                </th>
-                <td className="px-4 py-2.5 font-medium text-verified">{p.rowByokWireseal}</td>
-                <td className="px-4 py-2.5 text-muted-foreground">{p.rowByokOpenRouter}</td>
-                <td className="px-4 py-2.5 text-muted-foreground">{p.rowByokLiteLlm}</td>
-              </tr>
-              <tr>
-                <th scope="row" className="px-4 py-2.5 text-start font-medium text-foreground">
-                  {p.rowOnline} (<code dir="ltr" className="font-mono">:online</code>)
-                </th>
-                <td className="px-4 py-2.5 font-medium text-verified">{p.rowOnlineWireseal}</td>
-                <td className="px-4 py-2.5 text-muted-foreground">{p.rowOnlineOpenRouter}</td>
-                <td className="px-4 py-2.5 text-muted-foreground">{p.rowOnlineLiteLlm}</td>
-              </tr>
-              <tr>
-                <th scope="row" className="px-4 py-2.5 text-start font-medium text-foreground">
-                  {p.rowProviders}
-                </th>
-                <td className="px-4 py-2.5 font-medium text-verified">
-                  {formatMessage(p.rowProvidersWiresealTemplate, { providers: PROVIDER_COUNT })}
-                </td>
-                <td className="px-4 py-2.5 text-muted-foreground">{p.rowProvidersOpenRouter}</td>
-                <td className="px-4 py-2.5 text-muted-foreground">{p.rowProvidersLiteLlm}</td>
-              </tr>
-              <tr>
-                <th scope="row" className="px-4 py-2.5 text-start font-medium text-foreground">
-                  {p.rowProof}
-                </th>
-                <td className="px-4 py-2.5 font-medium text-verified">{p.rowProofWireseal}</td>
-                <td className="px-4 py-2.5 text-muted-foreground">{p.rowProofNone}</td>
-                <td className="px-4 py-2.5 text-muted-foreground">{p.rowProofNone}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="space-y-2 border-t border-border pt-6 text-xs text-secondary-foreground">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-sm font-semibold text-foreground">{p.policyTitle}</h2>
-          <a
-            dir="ltr"
-            href="/pricing.md"
-            className="font-mono text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+          <div
+            className="overflow-x-auto rounded-lg border border-border"
+            tabIndex={0}
+            role="region"
+            aria-label={p.comparisonTitle}
           >
-            /pricing.md →
-          </a>
-        </div>
-        <p className="max-w-[68ch] leading-relaxed">
-          {p.policyBodyBeforeTerms}
-          <Link href="/terms" prefetch={false} className="text-foreground underline underline-offset-4">
-            {p.policyTerms}
-          </Link>
-          {p.policyAnd}
-          <Link href="/privacy" prefetch={false} className="text-foreground underline underline-offset-4">
-            {p.policyPrivacy}
-          </Link>
-          {p.policyAfterPrivacy}
-        </p>
-      </section>
-
-      <section
-        id="support"
-        className="space-y-2 border-t border-border pt-6 text-xs text-secondary-foreground"
+            <table className="w-full min-w-[520px] border-collapse text-start text-xs">
+              <thead>
+                <tr className="border-b border-border bg-surface font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                  <th className="px-4 py-2.5 text-start font-medium">{p.colCapability}</th>
+                  <th className="px-4 py-2.5 text-start font-semibold text-verified">Wireseal</th>
+                  <th className="px-4 py-2.5 text-start font-medium">OpenRouter</th>
+                  <th className="px-4 py-2.5 text-start font-medium">LiteLLM</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/70">
+                <tr>
+                  <th scope="row" className="px-4 py-2.5 text-start font-medium text-foreground">
+                    {p.rowByokMarkup}
+                  </th>
+                  <td className="px-4 py-2.5 font-medium text-verified">{p.rowByokWireseal}</td>
+                  <td className="px-4 py-2.5 text-muted-foreground">{p.rowByokOpenRouter}</td>
+                  <td className="px-4 py-2.5 text-muted-foreground">{p.rowByokLiteLlm}</td>
+                </tr>
+                <tr>
+                  <th scope="row" className="px-4 py-2.5 text-start font-medium text-foreground">
+                    {p.rowOnline} (
+                    <code dir="ltr" className="font-mono">
+                      <bdi dir="ltr">:online</bdi>
+                    </code>
+                    )
+                  </th>
+                  <td className="px-4 py-2.5 font-medium text-verified">{p.rowOnlineWireseal}</td>
+                  <td className="px-4 py-2.5 text-muted-foreground">{p.rowOnlineOpenRouter}</td>
+                  <td className="px-4 py-2.5 text-muted-foreground">{p.rowOnlineLiteLlm}</td>
+                </tr>
+                <tr>
+                  <th scope="row" className="px-4 py-2.5 text-start font-medium text-foreground">
+                    {p.rowProviders}
+                  </th>
+                  <td className="px-4 py-2.5 font-medium text-verified">
+                    {formatMessage(p.rowProvidersWiresealTemplate, { providers: PROVIDER_COUNT })}
+                  </td>
+                  <td className="px-4 py-2.5 text-muted-foreground">{p.rowProvidersOpenRouter}</td>
+                  <td className="px-4 py-2.5 text-muted-foreground">{p.rowProvidersLiteLlm}</td>
+                </tr>
+                <tr>
+                  <th scope="row" className="px-4 py-2.5 text-start font-medium text-foreground">
+                    {p.rowProof}
+                  </th>
+                  <td className="px-4 py-2.5 font-medium text-verified">{p.rowProofWireseal}</td>
+                  <td className="px-4 py-2.5 text-muted-foreground">{p.rowProofNone}</td>
+                  <td className="px-4 py-2.5 text-muted-foreground">{p.rowProofNone}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </MinimalDisclosure>
+        <MinimalDisclosure title={p.policyTitle}>
+          <p className="max-w-[68ch] leading-relaxed">
+            {p.policyBodyBeforeTerms}
+            <Link
+              href="/terms"
+              prefetch={false}
+              className="text-foreground underline underline-offset-4"
+            >
+              {p.policyTerms}
+            </Link>
+            {p.policyAnd}
+            <Link
+              href="/privacy"
+              prefetch={false}
+              className="text-foreground underline underline-offset-4"
+            >
+              {p.policyPrivacy}
+            </Link>
+            {p.policyAfterPrivacy}
+          </p>
+        </MinimalDisclosure>
+        <MinimalDisclosure title={p.supportTitle} bodyId="support">
+          <p className="max-w-[68ch] leading-relaxed">
+            {p.supportLicenseBeforeCode}
+            <code dir="ltr" className="font-mono text-foreground">
+              <bdi dir="ltr">AGPL-3.0-only</bdi>
+            </code>
+            {p.supportLicenseAfterCode}
+            <a
+              dir="ltr"
+              href="mailto:support@wireseal.dev"
+              className="text-foreground underline underline-offset-4"
+            >
+              <bdi dir="ltr">support@wireseal.dev</bdi>
+            </a>
+            .
+          </p>
+          <p className="max-w-[68ch] leading-relaxed">
+            {p.supportCryptoPrefix}
+            <code dir="ltr" className="font-mono text-foreground">
+              <bdi dir="ltr">0xarshia.eth</bdi>
+            </code>{' '}
+            <span dir="ltr" className="font-mono text-[11px] text-muted-foreground break-all">
+              <bdi dir="ltr">(0xcd0b67a61e5e8f4616c19e421e929813b6d947df)</bdi>
+            </span>
+          </p>
+        </MinimalDisclosure>
+      </div>
+      <a
+        href="/pricing.md"
+        className="inline-flex min-h-11 items-center font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
       >
-        <h2 className="text-sm font-semibold text-foreground">{p.supportTitle}</h2>
-        <p className="max-w-[68ch] leading-relaxed">
-          {p.supportLicenseBeforeCode}
-          <code dir="ltr" className="font-mono text-foreground">AGPL-3.0-only</code>
-          {p.supportLicenseAfterCode}
-          <a
-            dir="ltr"
-            href="mailto:support@wireseal.dev"
-            className="text-foreground underline underline-offset-4"
-          >
-            support@wireseal.dev
-          </a>
-          .
-        </p>
-        <p className="max-w-[68ch] leading-relaxed">
-          {p.supportCryptoPrefix}
-          <code dir="ltr" className="font-mono text-foreground">0xarshia.eth</code>{' '}
-          <span dir="ltr" className="font-mono text-[11px] text-muted-foreground break-all">
-            (0xcd0b67a61e5e8f4616c19e421e929813b6d947df)
-          </span>
-        </p>
-      </section>
+        <bdi dir="ltr">/pricing.md →</bdi>
+      </a>
     </div>
   );
 }

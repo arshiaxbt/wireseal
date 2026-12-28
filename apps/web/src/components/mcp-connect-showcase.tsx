@@ -5,7 +5,6 @@ import * as React from 'react';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { ArrowUpRight, KeyRound, Terminal } from 'lucide-react';
 import { useI18n } from '@/lib/i18n/context';
-import type { Locale } from '@/lib/i18n';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { ClientIcon, type ClientIconKey } from './client-icons';
@@ -56,7 +55,7 @@ export function McpConnectShowcase({
   zdrOnly = false,
   onOpenKeyModal,
 }: McpConnectShowcaseProps) {
-  const { locale, t } = useI18n();
+  const { locale, isRtl, t } = useI18n();
   const copy = t.extras.mcp;
   const reduceMotion = useReducedMotion();
 
@@ -65,6 +64,9 @@ export function McpConnectShowcase({
 
   const mcpUrl = `${apiBase}/mcp`;
   const authHeaderValue = `Bearer ${apiKey}`;
+  // Mask the key on screen while preserving copy and client handoff values.
+  const maskKey = (text: string) =>
+    hasMintedKey && apiKey ? text.replaceAll(apiKey, '••••') : text;
 
   const handleSelectClient = React.useCallback(
     (next: McpClientId) => {
@@ -77,9 +79,9 @@ export function McpConnectShowcase({
   const handleClientKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
       let nextIndex: number | null = null;
-      if (event.key === 'ArrowRight') {
+      if (event.key === (isRtl ? 'ArrowLeft' : 'ArrowRight')) {
         nextIndex = (currentIndex + 1) % MCP_CLIENTS.length;
-      } else if (event.key === 'ArrowLeft') {
+      } else if (event.key === (isRtl ? 'ArrowRight' : 'ArrowLeft')) {
         nextIndex = (currentIndex - 1 + MCP_CLIENTS.length) % MCP_CLIENTS.length;
       } else if (event.key === 'Home') {
         nextIndex = 0;
@@ -97,7 +99,7 @@ export function McpConnectShowcase({
       );
       nextBtn?.focus();
     },
-    [handleSelectClient],
+    [handleSelectClient, isRtl],
   );
 
   // Real Cursor MCP deeplink (Remote HTTP or Local Stdio)
@@ -296,11 +298,7 @@ export function McpConnectShowcase({
   }, [apiBase, apiKey, authHeaderValue, mcpUrl, transport, zdrOnly]);
 
   return (
-    <section
-      aria-label={copy.title}
-      data-mcp-showcase="true"
-      className="space-y-4 border-t border-border pt-7"
-    >
+    <section aria-label={copy.title} data-mcp-showcase="true" className="min-w-0 space-y-4 pb-5">
       <div className="space-y-4">
         {/* Top Row: Title/Pitch | MCP URL Pill + Transport Toggle */}
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -308,9 +306,7 @@ export function McpConnectShowcase({
             <h2 className="text-base font-semibold tracking-[-0.02em] text-foreground">
               {copy.title}
             </h2>
-            <p className="text-xs text-muted-foreground">
-              {copy.pitch}
-            </p>
+            <p className="text-xs text-muted-foreground">{copy.pitch}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">
@@ -322,7 +318,9 @@ export function McpConnectShowcase({
               <span className="hidden font-mono text-[10px] uppercase tracking-wider text-muted-foreground sm:inline">
                 MCP
               </span>
-              <code className="truncate font-mono text-[11.5px] text-foreground">{mcpUrl}</code>
+              <code className="truncate font-mono text-[11.5px] text-foreground">
+                <bdi dir="ltr">{mcpUrl}</bdi>
+              </code>
               <CopyButton
                 value={mcpUrl}
                 label={t.common.copy}
@@ -335,7 +333,6 @@ export function McpConnectShowcase({
             {/* Clean Remote HTTP | Local Stdio segmented toggle */}
             <LayoutGroup id="mcp-transport-toggle">
               <div
-                dir="ltr"
                 role="tablist"
                 aria-label="MCP transport protocol"
                 className="inline-flex h-9 items-center rounded-full border border-border bg-inset p-0.5 font-mono text-[11px]"
@@ -353,12 +350,28 @@ export function McpConnectShowcase({
                       type="button"
                       role="tab"
                       aria-selected={active}
+                      tabIndex={active ? 0 : -1}
+                      onKeyDown={(event) => {
+                        const { key } = event;
+                        if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(key)) return;
+                        event.preventDefault();
+                        const next =
+                          key === 'Home'
+                            ? 'http'
+                            : key === 'End'
+                              ? 'stdio'
+                              : item.id === 'http'
+                                ? 'stdio'
+                                : 'http';
+                        setTransport(next);
+                        event.currentTarget.parentElement
+                          ?.querySelectorAll('button')
+                          [next === 'http' ? 0 : 1]?.focus();
+                      }}
                       onClick={() => setTransport(item.id)}
                       className={cn(
                         'relative z-10 inline-flex h-7 cursor-pointer items-center rounded-full px-3 font-medium transition-colors instrument-press',
-                        active
-                          ? 'text-foreground'
-                          : 'text-muted-foreground hover:text-foreground',
+                        active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                       )}
                     >
                       {active && (
@@ -399,9 +412,7 @@ export function McpConnectShowcase({
                   onKeyDown={(e) => handleClientKeyDown(e, index)}
                   className={cn(
                     'relative inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors duration-150 instrument-press',
-                    selected
-                      ? 'text-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
+                    selected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
                   {selected && (
@@ -474,9 +485,7 @@ export function McpConnectShowcase({
               <motion.div
                 key={`${selectedClient}:${transport}`}
                 initial={
-                  reduceMotion
-                    ? { opacity: 0 }
-                    : { opacity: 0, transform: 'translateY(5px)' }
+                  reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }
                 }
                 animate={{
                   opacity: 1,
@@ -532,7 +541,9 @@ export function McpConnectShowcase({
                         aria-label="Cursor MCP configuration snippet"
                         className="overflow-x-auto rounded-lg border border-border/80 bg-background/70 p-3.5 font-mono text-xs leading-relaxed text-secondary-foreground"
                       >
-                        <HighlightedCode code={cursorSnippet} />
+                        <bdi dir="ltr">
+                          <HighlightedCode code={maskKey(cursorSnippet)} />
+                        </bdi>
                       </pre>
                     </div>
                   </div>
@@ -575,7 +586,9 @@ export function McpConnectShowcase({
                         aria-label="VS Code MCP configuration snippet"
                         className="overflow-x-auto rounded-lg border border-border/80 bg-background/70 p-3.5 font-mono text-xs leading-relaxed text-secondary-foreground"
                       >
-                        <HighlightedCode code={vscodeSnippet} />
+                        <bdi dir="ltr">
+                          <HighlightedCode code={maskKey(vscodeSnippet)} />
+                        </bdi>
                       </pre>
                     </div>
                   </div>
@@ -603,7 +616,9 @@ export function McpConnectShowcase({
                       aria-label="Claude Code MCP command snippet"
                       className="overflow-x-auto rounded-lg border border-border/80 bg-background/70 p-3.5 font-mono text-xs leading-relaxed text-secondary-foreground"
                     >
-                      <HighlightedCode code={claudeCodeCommand} />
+                      <bdi dir="ltr">
+                        <HighlightedCode code={maskKey(claudeCodeCommand)} />
+                      </bdi>
                     </pre>
                   </div>
                 )}
@@ -658,6 +673,7 @@ export function McpConnectShowcase({
                       <ConnectorCopyField
                         label={copy.authHeaderField}
                         value={authHeaderValue}
+                        display={maskKey(authHeaderValue)}
                         copyLabel={t.common.copy}
                         copiedLabel={t.common.copied}
                       />
@@ -690,7 +706,9 @@ export function McpConnectShowcase({
                         aria-label="Claude Desktop MCP configuration snippet"
                         className="overflow-x-auto rounded-lg border border-border/80 bg-background/70 p-3.5 font-mono text-xs leading-relaxed text-secondary-foreground"
                       >
-                        <HighlightedCode code={claudeDesktopSnippet} />
+                        <bdi dir="ltr">
+                          <HighlightedCode code={maskKey(claudeDesktopSnippet)} />
+                        </bdi>
                       </pre>
                     </div>
                   ) : (
@@ -714,6 +732,7 @@ export function McpConnectShowcase({
                         <ConnectorCopyField
                           label={copy.authHeaderField}
                           value={authHeaderValue}
+                          display={maskKey(authHeaderValue)}
                           copyLabel={t.common.copy}
                           copiedLabel={t.common.copied}
                         />
@@ -756,7 +775,9 @@ export function McpConnectShowcase({
                       aria-label="Windsurf MCP configuration snippet"
                       className="overflow-x-auto rounded-lg border border-border/80 bg-background/70 p-3.5 font-mono text-xs leading-relaxed text-secondary-foreground"
                     >
-                      <HighlightedCode code={windsurfSnippet} />
+                      <bdi dir="ltr">
+                        <HighlightedCode code={maskKey(windsurfSnippet)} />
+                      </bdi>
                     </pre>
                   </div>
                 )}
@@ -772,11 +793,13 @@ export function McpConnectShowcase({
 function ConnectorCopyField({
   label,
   value,
+  display = value,
   copyLabel,
   copiedLabel,
 }: {
   readonly label: string;
   readonly value: string;
+  readonly display?: string;
   readonly copyLabel: string;
   readonly copiedLabel: string;
 }) {
@@ -785,7 +808,7 @@ function ConnectorCopyField({
       <span className="text-[10.5px] font-medium text-muted-foreground">{label}</span>
       <div dir="ltr" className="flex min-w-0 items-center justify-between gap-2">
         <code className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground">
-          {value}
+          <bdi dir="ltr">{display}</bdi>
         </code>
         <CopyButton
           value={value}

@@ -89,6 +89,9 @@ export function FloatingPanel({
   above?: boolean;
 } & React.ComponentPropsWithoutRef<typeof motion.div>) {
   const reduced = useReducedMotion();
+  const [placementStyle, setPlacementStyle] = React.useState<React.CSSProperties | undefined>(
+    undefined,
+  );
   React.useLayoutEffect(() => {
     const trigger = anchor.current;
     const node = panel.current;
@@ -110,18 +113,29 @@ export function FloatingPanel({
         (getComputedStyle(trigger).direction === 'rtl') === (align === 'start')
           ? rect.right - node.offsetWidth
           : rect.left;
-      node.style.maxWidth = Math.max(0, right - left) + 'px';
-      node.style.maxHeight = Math.max(0, up ? before : after) + 'px';
-      node.style.left = Math.max(left, Math.min(start, right - node.offsetWidth)) + 'px';
-      node.style.top =
-        Math.max(
+      const next: React.CSSProperties = {
+        maxWidth: `${Math.max(0, right - left)}px`,
+        maxHeight: `${Math.max(0, up ? before : after)}px`,
+        left: `${Math.max(left, Math.min(start, right - node.offsetWidth))}px`,
+        top: `${Math.max(
           top,
           Math.min(
             bottom - node.offsetHeight,
             up ? rect.top - node.offsetHeight - 6 : rect.bottom + 6,
           ),
-        ) + 'px';
-      node.style.transformOrigin = up ? 'bottom' : 'top';
+        )}px`,
+        transformOrigin: up ? 'bottom' : 'top',
+      };
+      setPlacementStyle((prev) =>
+        prev &&
+        prev.maxWidth === next.maxWidth &&
+        prev.maxHeight === next.maxHeight &&
+        prev.left === next.left &&
+        prev.top === next.top &&
+        prev.transformOrigin === next.transformOrigin
+          ? prev
+          : next,
+      );
     }
     place();
     const observer = new ResizeObserver(place);
@@ -147,6 +161,7 @@ export function FloatingPanel({
           {...props}
           ref={panel}
           {...panelMotion(reduced)}
+          style={placementStyle ? { ...placementStyle, ...props.style } : props.style}
           className={
             'fixed z-[80] max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-xl border border-border-strong bg-surface-solid text-foreground shadow-2xl ' +
             props.className

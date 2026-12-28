@@ -45,19 +45,11 @@ export default async function LocalizedConnectPage({
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbJsonLd }} />
-      <ServerDirectoryProvider>
-        <Suspense
-          fallback={
-            <ConnectSkeleton>
-              <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">
-                {t.connect.title}
-              </h1>
-            </ConnectSkeleton>
-          }
-        >
+      <Suspense fallback={<ConnectSkeleton title={t.connect.title} />}>
+        <ServerDirectoryProvider>
           <ConnectGuide />
-        </Suspense>
-      </ServerDirectoryProvider>
+        </ServerDirectoryProvider>
+      </Suspense>
     </>
   );
 }

@@ -1,6 +1,7 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { FloatingPanel } from './animated-panels';
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -77,7 +78,7 @@ import {
   type QuotaState,
   type VirtualRouterQuotaStatus,
 } from '@/lib/model-quota';
-import { formatMessage, type Locale } from '@/lib/i18n';
+import { formatChatSubtitle, formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn, formatContextLength, truncateMiddle } from '@/lib/utils';
@@ -90,17 +91,9 @@ import {
   type WiresealRoutingPreferences,
 } from '@/lib/routing-prefs';
 import { WiresealLogo } from './wireseal-logo';
-import {
-  blobToDataUrl,
-  ChatComposer,
-  type PendingImageAttachment,
-} from './chat/chat-composer';
+import { blobToDataUrl, ChatComposer, type PendingImageAttachment } from './chat/chat-composer';
 import { ChatThreadRail } from './chat/chat-thread-rail';
-import {
-  ChatTurn,
-  fetchReceiptWithRetry,
-  isCooldownExhaustedEntry,
-} from './chat/chat-turn';
+import { ChatTurn, fetchReceiptWithRetry, isCooldownExhaustedEntry } from './chat/chat-turn';
 
 const SESSION_KEY_STORAGE = CHAT_SESSION_KEY_STORAGE;
 const DEFAULT_CHAT_MODEL = 'wireseal/never-stop';
@@ -176,12 +169,10 @@ export function computeChatPickerQuotaMaps(params: {
   const routerMap = new Map<string, VirtualRouterQuotaStatus>();
   if (liveWiresealModels.length > 0) {
     for (const router of virtualRouters) {
-      const st = computeVirtualRouterQuotaStatus(
-        router.id,
-        liveWiresealModels,
-        quotaSnapshot,
-        { zdrOnly, nowMs },
-      );
+      const st = computeVirtualRouterQuotaStatus(router.id, liveWiresealModels, quotaSnapshot, {
+        zdrOnly,
+        nowMs,
+      });
       routerMap.set(router.id, st);
     }
   }
@@ -191,12 +182,10 @@ export function computeChatPickerQuotaMaps(params: {
     for (const combo of userCombos) {
       const comboId = `${COMBO_MODEL_PREFIX}${combo.slug}`;
       const candidateModels = resolveComboCandidateModels(combo.steps, liveWiresealModels);
-      const st = computeVirtualRouterQuotaStatus(
-        comboId,
-        candidateModels,
-        quotaSnapshot,
-        { zdrOnly: zdrOnly || Boolean(combo.zdrOnly), nowMs },
-      );
+      const st = computeVirtualRouterQuotaStatus(comboId, candidateModels, quotaSnapshot, {
+        zdrOnly: zdrOnly || Boolean(combo.zdrOnly),
+        nowMs,
+      });
       comboMap.set(comboId, st);
     }
   }
@@ -229,14 +218,8 @@ export function filterChatPickerByScope<
   readonly pickerFlatIds: readonly string[];
   readonly pickerNavIds: readonly string[];
 } {
-  const {
-    pickerScope,
-    modelSearch,
-    virtualRouters,
-    userCombos,
-    liveModels,
-    pickerQuotaMaps,
-  } = params;
+  const { pickerScope, modelSearch, virtualRouters, userCombos, liveModels, pickerQuotaMaps } =
+    params;
   const q = modelSearch.trim().toLowerCase();
   const allRouters = q
     ? virtualRouters.filter(
@@ -244,9 +227,7 @@ export function filterChatPickerByScope<
       )
     : virtualRouters;
   const allCombos = q
-    ? userCombos.filter(
-        (c) => c.slug.toLowerCase().includes(q) || c.name.toLowerCase().includes(q),
-      )
+    ? userCombos.filter((c) => c.slug.toLowerCase().includes(q) || c.name.toLowerCase().includes(q))
     : userCombos;
   const allModelsMatching = q
     ? liveModels.filter(
@@ -297,8 +278,7 @@ export function filterChatPickerByScope<
   for (const c of filteredPicker.combos) pickerFlatIds.push(`${COMBO_MODEL_PREFIX}${c.slug}`);
   for (const m of filteredPicker.models) pickerFlatIds.push(m.model.id);
 
-  const showLockedFooterVisible =
-    pickerScope === 'usable' && q.length > 0 && lockedMatches > 0;
+  const showLockedFooterVisible = pickerScope === 'usable' && q.length > 0 && lockedMatches > 0;
   const pickerNavIds = showLockedFooterVisible
     ? [...pickerFlatIds, SHOW_LOCKED_SENTINEL]
     : pickerFlatIds;
@@ -379,23 +359,19 @@ const CHAT_ONBOARDING_COPY: Readonly<
 > = {
   en: {
     retryHistory: 'Couldn’t load this chat. Try again',
-    keyPopoverHelper:
-      'Paste a wsl_live_ key — kept in memory unless saved to this tab.',
+    keyPopoverHelper: 'Paste a wsl_live_ key — kept in memory unless saved to this tab.',
   },
   es: {
     retryHistory: 'No se pudo cargar el chat. Reintentar',
-    keyPopoverHelper:
-      'Pega una clave wsl_live_ — en memoria salvo que la guardes en esta pestaña.',
+    keyPopoverHelper: 'Pega una clave wsl_live_ — en memoria salvo que la guardes en esta pestaña.',
   },
   zh: {
     retryHistory: '无法加载此对话。重试',
-    keyPopoverHelper:
-      '粘贴 wsl_live_ 密钥 — 默认仅存内存，除非保存在当前标签页。',
+    keyPopoverHelper: '粘贴 wsl_live_ 密钥 — 默认仅存内存，除非保存在当前标签页。',
   },
   fa: {
     retryHistory: 'گفتگو بارگیری نشد. تلاش دوباره',
-    keyPopoverHelper:
-      'کلید wsl_live_ را وارد کنید — فقط در حافظه می‌ماند مگر در این تب ذخیره شود.',
+    keyPopoverHelper: 'کلید wsl_live_ را وارد کنید — فقط در حافظه می‌ماند مگر در این تب ذخیره شود.',
   },
   ja: {
     retryHistory: 'このチャットを読み込めませんでした。再試行',
@@ -429,8 +405,7 @@ const CHAT_ONBOARDING_COPY: Readonly<
   },
   ar: {
     retryHistory: 'تعذّر تحميل هذه المحادثة. حاول مرة أخرى',
-    keyPopoverHelper:
-      'ألصق مفتاح wsl_live_ — يُحفظ في الذاكرة فقط ما لم تحفظه لهذه التبويبة.',
+    keyPopoverHelper: 'ألصق مفتاح wsl_live_ — يُحفظ في الذاكرة فقط ما لم تحفظه لهذه التبويبة.',
   },
   tr: {
     retryHistory: 'Bu sohbet yüklenemedi. Tekrar dene',
@@ -505,7 +480,8 @@ export function ChatWorkspace() {
   // Composer & stream state
   const [input, setInput] = React.useState('');
   const [modifiers, setModifiers] = React.useState<ChatModifierFlags>(() => ({
-    ...DEFAULT_CHAT_MODIFIERS, zdr: zdrOnly,
+    ...DEFAULT_CHAT_MODIFIERS,
+    zdr: zdrOnly,
   }));
   const [zdrOnlineNotice, setZdrOnlineNotice] = React.useState<'online' | 'zdr' | null>(null);
   const [attachment, setPendingAttachment] = React.useState<PendingImageAttachment | null>(null);
@@ -688,43 +664,40 @@ export function ChatWorkspace() {
     void refreshChatTelemetry();
   }, [refreshChatTelemetry, selectedModelId]);
 
-  const recordExhaustedErrorCooldowns = React.useCallback(
-    (errCtx?: WiresealErrorContext) => {
-      const exhausted = errCtx?.exhaustedProviders;
-      if (!exhausted || exhausted.length === 0) return;
-      const realCooldowns = exhausted.filter(isCooldownExhaustedEntry);
-      if (realCooldowns.length === 0) return;
-      const nowMs = Date.now();
-      setProviderCooldowns((prev) => {
-        const next = prev.filter((entry) => entry.cooldownUntilMs > nowMs);
-        for (const item of realCooldowns) {
-          const until =
-            item.cooldownUntilMs > nowMs
-              ? item.cooldownUntilMs
-              : nowMs + Math.max(1, item.retryAfterSeconds) * 1000;
-          const existingIdx = next.findIndex((entry) => entry.provider === item.provider);
-          if (existingIdx >= 0) {
-            if (until > next[existingIdx]!.cooldownUntilMs) {
-              next[existingIdx] = {
-                ...next[existingIdx]!,
-                reason: item.reason || next[existingIdx]!.reason,
-                cooldownUntilMs: until,
-              };
-            }
-          } else {
-            next.push({
-              provider: item.provider,
-              keyLabel: null,
-              reason: item.reason,
+  const recordExhaustedErrorCooldowns = React.useCallback((errCtx?: WiresealErrorContext) => {
+    const exhausted = errCtx?.exhaustedProviders;
+    if (!exhausted || exhausted.length === 0) return;
+    const realCooldowns = exhausted.filter(isCooldownExhaustedEntry);
+    if (realCooldowns.length === 0) return;
+    const nowMs = Date.now();
+    setProviderCooldowns((prev) => {
+      const next = prev.filter((entry) => entry.cooldownUntilMs > nowMs);
+      for (const item of realCooldowns) {
+        const until =
+          item.cooldownUntilMs > nowMs
+            ? item.cooldownUntilMs
+            : nowMs + Math.max(1, item.retryAfterSeconds) * 1000;
+        const existingIdx = next.findIndex((entry) => entry.provider === item.provider);
+        if (existingIdx >= 0) {
+          if (until > next[existingIdx]!.cooldownUntilMs) {
+            next[existingIdx] = {
+              ...next[existingIdx]!,
+              reason: item.reason || next[existingIdx]!.reason,
               cooldownUntilMs: until,
-            });
+            };
           }
+        } else {
+          next.push({
+            provider: item.provider,
+            keyLabel: null,
+            reason: item.reason,
+            cooldownUntilMs: until,
+          });
         }
-        return next;
-      });
-    },
-    [],
-  );
+      }
+      return next;
+    });
+  }, []);
 
   // Quietly load user's custom combos when signed in
   React.useEffect(() => {
@@ -808,10 +781,20 @@ export function ChatWorkspace() {
     if (!modelPickerOpen && !keyPopoverOpen) return;
     function onPointerDown(e: MouseEvent) {
       const target = e.target as Node;
-      if (modelPickerOpen && modelPickerRef.current && !modelPickerRef.current.contains(target)) {
+      if (
+        modelPickerOpen &&
+        modelPickerRef.current &&
+        !modelPickerRef.current.contains(target) &&
+        !modelPickerDialogRef.current?.contains(target)
+      ) {
         setModelPickerOpen(false);
       }
-      if (keyPopoverOpen && keyPopoverRef.current && !keyPopoverRef.current.contains(target)) {
+      if (
+        keyPopoverOpen &&
+        keyPopoverRef.current &&
+        !keyPopoverRef.current.contains(target) &&
+        !keyPopoverDialogRef.current?.contains(target)
+      ) {
         setKeyPopoverOpen(false);
       }
     }
@@ -839,7 +822,9 @@ export function ChatWorkspace() {
 
   const liveModels = React.useMemo(
     () =>
-      directory.models.filter((e) => e.liveAvailable !== false).filter((e) => e.healthState !== 'pruned'),
+      directory.models
+        .filter((e) => e.liveAvailable !== false)
+        .filter((e) => e.healthState !== 'pruned'),
     [directory.models],
   );
 
@@ -872,8 +857,7 @@ export function ChatWorkspace() {
     }
     const isOfflineModel = directory.models.some(
       (m) =>
-        m.model.id === selectedModelId &&
-        (m.liveAvailable === false || m.healthState === 'pruned'),
+        m.model.id === selectedModelId && (m.liveAvailable === false || m.healthState === 'pruned'),
     );
     if (isOfflineModel) {
       setModifiers(resetNeverStopOnModelSwitch);
@@ -908,7 +892,11 @@ export function ChatWorkspace() {
     if (mainEl && mainEl.scrollTop !== 0) {
       mainEl.scrollTop = 0;
     }
-    if (messagesScrollRef.current && messagesScrollRef.current.scrollTop !== 0 && messages.length === 0) {
+    if (
+      messagesScrollRef.current &&
+      messagesScrollRef.current.scrollTop !== 0 &&
+      messages.length === 0
+    ) {
       messagesScrollRef.current.scrollTop = 0;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -935,10 +923,10 @@ export function ChatWorkspace() {
       setIsFollowing(true);
       el.scrollTo({
         top: el.scrollHeight,
-        behavior: isStreaming ? 'auto' : 'smooth',
+        behavior: isStreaming || reduceMotion ? 'auto' : 'smooth',
       });
     }
-  }, [messages, isStreaming]);
+  }, [messages, isStreaming, reduceMotion]);
 
   // Abort active stream and revoke any pending composer preview ObjectURL on unmount
   React.useEffect(() => {
@@ -971,14 +959,7 @@ export function ChatWorkspace() {
         zdrOnly: modifiers.zdr,
         nowMs: quotaNowMs,
       }),
-    [
-      effectiveQuotaSnapshot,
-      liveModels,
-      modifiers.zdr,
-      quotaNowMs,
-      userCombos,
-      virtualRouters,
-    ],
+    [effectiveQuotaSnapshot, liveModels, modifiers.zdr, quotaNowMs, userCombos, virtualRouters],
   );
 
   const {
@@ -997,14 +978,7 @@ export function ChatWorkspace() {
         liveModels,
         pickerQuotaMaps,
       }),
-    [
-      liveModels,
-      modelSearch,
-      pickerQuotaMaps,
-      pickerScope,
-      userCombos,
-      virtualRouters,
-    ],
+    [liveModels, modelSearch, pickerQuotaMaps, pickerScope, userCombos, virtualRouters],
   );
 
   React.useEffect(() => {
@@ -1017,9 +991,7 @@ export function ChatWorkspace() {
     if (!modelPickerOpen) return;
     const listEl = modelListRef.current;
     if (!listEl) return;
-    const el = listEl.querySelector<HTMLElement>(
-      `[data-model-index="${highlightedPickerIdx}"]`,
-    );
+    const el = listEl.querySelector<HTMLElement>(`[data-model-index="${highlightedPickerIdx}"]`);
     if (!el) return;
     const itemTop = el.offsetTop;
     const itemBottom = itemTop + el.offsetHeight;
@@ -1116,7 +1088,9 @@ export function ChatWorkspace() {
     const disablingOnline = key === 'zdr' && !modifiers.zdr && modifiers.online;
     setZdrOnlineNotice(disablingOnline ? 'zdr' : null);
     setModifiers((prev) => ({
-      ...prev, [key]: !prev[key], ...(disablingOnline ? { online: false } : {}),
+      ...prev,
+      [key]: !prev[key],
+      ...(disablingOnline ? { online: false } : {}),
     }));
   }
 
@@ -1151,9 +1125,7 @@ export function ChatWorkspace() {
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       if (pickerNavIds.length > 0) {
-        setHighlightedPickerIdx(
-          (prev) => (prev - 1 + pickerNavIds.length) % pickerNavIds.length,
-        );
+        setHighlightedPickerIdx((prev) => (prev - 1 + pickerNavIds.length) % pickerNavIds.length);
       }
     } else if (event.key === 'Enter') {
       event.preventDefault();
@@ -1226,7 +1198,8 @@ export function ChatWorkspace() {
     if (matched?.modelId) setSelectedModelId(matched.modelId);
 
     const loaded = await listMessages(threadId).catch(() => null);
-    if (activeThreadIdRef.current !== threadId || loadGenerationRef.current !== nextGeneration) return;
+    if (activeThreadIdRef.current !== threadId || loadGenerationRef.current !== nextGeneration)
+      return;
     setHistory({
       loadedThreadId: loaded ? threadId : null,
       generation: nextGeneration,
@@ -1284,7 +1257,8 @@ export function ChatWorkspace() {
     const existingThread = threads.find((th) => th.id === threadId);
     const thread: ChatThread = {
       id: threadId,
-      title: existingThread?.title ??
+      title:
+        existingThread?.title ??
         deriveThreadTitle(trimmedPrompt || options.pendingImage?.name || 'Image'),
       createdAt: existingThread?.createdAt ?? now,
       modelId: effectiveModelId,
@@ -1299,15 +1273,19 @@ export function ChatWorkspace() {
       userAttachment = { ...ref, threadId, blob, createdAt: now };
       userAttachmentRefs = [{ ...ref, kind: mode === 'ocr' ? 'user-ocr' : 'user-vision' }];
     }
-    const userMsg: ChatMessage | null = options.skipSavingUserMessage ? null : {
-      id: createChatId('msg'),
-      threadId,
-      role: 'user',
-      content: trimmedPrompt,
-      attachments: userAttachmentRefs,
-      createdAt: now,
-    };
-    const conversationHistory = userMsg ? [...options.priorMessages, userMsg] : options.priorMessages;
+    const userMsg: ChatMessage | null = options.skipSavingUserMessage
+      ? null
+      : {
+          id: createChatId('msg'),
+          threadId,
+          role: 'user',
+          content: trimmedPrompt,
+          attachments: userAttachmentRefs,
+          createdAt: now,
+        };
+    const conversationHistory = userMsg
+      ? [...options.priorMessages, userMsg]
+      : options.priorMessages;
 
     const assistantMsgId = createChatId('msg');
     const isImagineCmd = /^\/imagine\s+([\s\S]+)$/i.exec(trimmedPrompt);
@@ -1348,7 +1326,8 @@ export function ChatWorkspace() {
     let thinkingStartedAtMs: number | null = null;
     let thinkingEndedAtMs: number | null = null;
     const commitAssistantMessage = (next: ChatMessage) => {
-      if (activeThreadIdRef.current !== threadId || loadGenerationRef.current !== generation) return;
+      if (activeThreadIdRef.current !== threadId || loadGenerationRef.current !== generation)
+        return;
       setHistory((prev) => ({
         ...prev,
         messages: prev.messages.map((m) => (m.id === assistantMsgId ? next : m)),
@@ -1356,7 +1335,11 @@ export function ChatWorkspace() {
     };
     const updateAssistantMessage = (next: ChatMessage, immediate = false) => {
       assistant = next;
-      if (immediate || typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      if (
+        immediate ||
+        typeof window === 'undefined' ||
+        typeof window.requestAnimationFrame !== 'function'
+      ) {
         if (streamRafRef.current !== null && typeof window !== 'undefined') {
           window.cancelAnimationFrame(streamRafRef.current);
           streamRafRef.current = null;
@@ -1544,14 +1527,18 @@ export function ChatWorkspace() {
         };
       }
       if (!controller.signal.aborted) {
-        const error = err instanceof Error && !(err instanceof TypeError) && err.name !== 'AbortError'
-          ? err.message
-          : CHAT_STREAM_INTERRUPTED;
+        const error =
+          err instanceof Error && !(err instanceof TypeError) && err.name !== 'AbortError'
+            ? err.message
+            : CHAT_STREAM_INTERRUPTED;
         assistant = { ...assistant, error: error || CHAT_STREAM_INTERRUPTED };
       }
     } finally {
-      const emptyStop = controller.signal.aborted && !assistant.content.trim() &&
-        !assistant.reasoning?.trim() && !assistant.attachments?.length;
+      const emptyStop =
+        controller.signal.aborted &&
+        !assistant.content.trim() &&
+        !assistant.reasoning?.trim() &&
+        !assistant.attachments?.length;
       if (emptyStop) {
         if (streamRafRef.current !== null && typeof window !== 'undefined') {
           window.cancelAnimationFrame(streamRafRef.current);
@@ -1559,7 +1546,8 @@ export function ChatWorkspace() {
         }
         if (activeThreadIdRef.current === threadId && loadGenerationRef.current === generation) {
           setHistory((prev) => ({
-            ...prev, messages: prev.messages.filter((m) => m.id !== assistantMsgId),
+            ...prev,
+            messages: prev.messages.filter((m) => m.id !== assistantMsgId),
           }));
         }
       } else {
@@ -1575,7 +1563,7 @@ export function ChatWorkspace() {
       }
       invalidateAccountQuotas();
       void refreshChatTelemetry();
-      if (current || await getThread(threadId)) {
+      if (current || (await getThread(threadId))) {
         if (emptyStop) await deleteMessage(assistantMsgId);
         else await putMessage(assistant);
       }
@@ -1750,7 +1738,7 @@ export function ChatWorkspace() {
               aria-label={t.chat.threads}
               className="hidden size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground lg:inline-flex instrument-press"
             >
-              <PanelLeft className="size-4" aria-hidden="true" />
+              <PanelLeft className="size-4 rtl:-scale-x-100" aria-hidden="true" />
             </button>
 
             {/* Mobile rail drawer trigger */}
@@ -1760,7 +1748,7 @@ export function ChatWorkspace() {
               aria-label={t.chat.threads}
               className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground lg:hidden instrument-press"
             >
-              <PanelLeft className="size-4" aria-hidden="true" />
+              <PanelLeft className="size-4 rtl:-scale-x-100" aria-hidden="true" />
             </button>
 
             {/* Searchable Model Picker */}
@@ -1790,8 +1778,7 @@ export function ChatWorkspace() {
                       'size-1.5 shrink-0 rounded-full',
                       activeModelQuotaState === 'ready'
                         ? 'bg-verified'
-                        : activeModelQuotaState === 'low' ||
-                            activeModelQuotaState === 'cooldown'
+                        : activeModelQuotaState === 'low' || activeModelQuotaState === 'cooldown'
                           ? 'bg-degraded'
                           : activeModelQuotaState === 'exhausted'
                             ? 'bg-failed'
@@ -1811,104 +1798,117 @@ export function ChatWorkspace() {
                 />
               </button>
 
-              {modelPickerOpen && (
-                <div
-                  ref={modelPickerDialogRef}
-                  role="dialog"
-                  aria-label={t.chat.modelPicker}
-                  className="panel-enter fixed inset-x-3 top-14 z-50 mx-auto max-w-[380px] overflow-hidden rounded-xl border border-border-strong bg-surface-solid shadow-2xl md:absolute md:inset-x-auto md:start-0 md:top-[calc(100%+6px)] md:mx-0 md:w-[380px]"
-                >
-                  <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-                    <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <input
-                      ref={modelSearchRef}
-                      type="text"
-                      role="combobox"
-                      aria-expanded="true"
-                      aria-autocomplete="list"
-                      aria-controls={MODEL_LISTBOX_ID}
-                      aria-activedescendant={
-                        highlightedPickerIdx >= 0 &&
-                        highlightedPickerIdx < pickerFlatIds.length &&
-                        pickerFlatIds[highlightedPickerIdx]
-                          ? `chat-model-opt-${highlightedPickerIdx}`
-                          : undefined
-                      }
-                      value={modelSearch}
-                      onChange={(e) => setModelSearch(e.target.value)}
-                      onKeyDown={handleModelSearchKeyDown}
-                      placeholder={t.chat.searchModels}
-                      aria-label={t.chat.searchModels}
-                      className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-                    />
-                  </div>
+              <FloatingPanel
+                open={modelPickerOpen}
+                anchor={modelPickerRef}
+                panel={modelPickerDialogRef}
+                role="dialog"
+                aria-label={t.chat.modelPicker}
+                className="flex flex-col w-[380px]"
+              >
+                <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+                  <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <input
+                    ref={modelSearchRef}
+                    type="text"
+                    role="combobox"
+                    aria-expanded="true"
+                    aria-autocomplete="list"
+                    aria-controls={MODEL_LISTBOX_ID}
+                    aria-activedescendant={
+                      highlightedPickerIdx >= 0 &&
+                      highlightedPickerIdx < pickerFlatIds.length &&
+                      pickerFlatIds[highlightedPickerIdx]
+                        ? `chat-model-opt-${highlightedPickerIdx}`
+                        : undefined
+                    }
+                    value={modelSearch}
+                    onChange={(e) => setModelSearch(e.target.value)}
+                    onKeyDown={handleModelSearchKeyDown}
+                    placeholder={t.chat.searchModels}
+                    aria-label={t.chat.searchModels}
+                    className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                  />
+                </div>
 
-                  <div className="border-b border-border/70 bg-surface/50 px-2.5 py-1.5">
-                    <div
-                      role="group"
-                      aria-label={t.chat.modelPicker}
-                      data-picker-scope-toggle="true"
-                      className="grid w-full grid-cols-2 gap-1 rounded-lg border border-border bg-inset p-0.5 text-[11px]"
-                    >
-                      <button
-                        type="button"
-                        data-picker-scope="usable"
-                        aria-pressed={pickerScope === 'usable'}
-                        onClick={() => switchPickerScope('usable')}
-                        className={cn(
-                          'inline-flex h-6 cursor-pointer items-center justify-center gap-1 rounded-md px-2 font-medium transition-colors',
-                          pickerScope === 'usable'
-                            ? 'border border-border-strong bg-surface-hover text-foreground shadow-2xs'
-                            : 'border border-transparent text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'size-1.5 shrink-0 rounded-full',
-                            pickerScope === 'usable' ? 'bg-verified' : 'bg-border-strong',
-                          )}
-                        />
-                        <span className="truncate">{t.chat.pickerUsable}</span>
-                        <span
-                          dir="ltr"
-                          className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums"
-                        >
-                          ({pickerQuotaMaps.usableConcreteCount})
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        data-picker-scope="all"
-                        aria-pressed={pickerScope === 'all'}
-                        onClick={() => switchPickerScope('all')}
-                        className={cn(
-                          'inline-flex h-6 cursor-pointer items-center justify-center gap-1 rounded-md px-2 font-medium transition-colors',
-                          pickerScope === 'all'
-                            ? 'border border-border-strong bg-surface-hover text-foreground shadow-2xs'
-                            : 'border border-transparent text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        <span className="truncate">{t.chat.pickerAll}</span>
-                        <span
-                          dir="ltr"
-                          className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums"
-                        >
-                          ({liveModels.length})
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-
+                <div className="border-b border-border/70 bg-surface/50 px-2.5 py-1.5">
                   <div
-                    ref={modelListRef}
-                    className="relative max-h-80 overflow-y-auto py-1.5 text-xs"
+                    role="group"
+                    aria-label={t.chat.modelPicker}
+                    data-picker-scope-toggle="true"
+                    className="grid w-full grid-cols-2 gap-1 rounded-lg border border-border bg-inset p-0.5 text-[11px]"
                   >
-                    <div
-                      id={MODEL_LISTBOX_ID}
-                      role="listbox"
-                      aria-label={t.chat.modelPicker}
+                    <button
+                      type="button"
+                      data-picker-scope="usable"
+                      aria-pressed={pickerScope === 'usable'}
+                      onClick={() => switchPickerScope('usable')}
+                      className={cn(
+                        'relative isolate inline-flex h-6 cursor-pointer items-center justify-center gap-1 rounded-md px-2 font-medium transition-colors instrument-press',
+                        pickerScope === 'usable'
+                          ? 'border border-transparent text-foreground'
+                          : 'border border-transparent text-muted-foreground hover:text-foreground',
+                      )}
                     >
+                      {pickerScope === 'usable' && (
+                        <motion.span
+                          aria-hidden="true"
+                          layoutId="chat-picker-scope"
+                          transition={SPRING_CONTROL}
+                          className="absolute -inset-px -z-10 rounded-md border border-border-strong bg-surface-hover shadow-2xs"
+                        />
+                      )}{' '}
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'size-1.5 shrink-0 rounded-full',
+                          pickerScope === 'usable' ? 'bg-verified' : 'bg-border-strong',
+                        )}
+                      />
+                      <span className="truncate">{t.chat.pickerUsable}</span>
+                      <span
+                        dir="ltr"
+                        className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums"
+                      >
+                        ({pickerQuotaMaps.usableConcreteCount})
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-picker-scope="all"
+                      aria-pressed={pickerScope === 'all'}
+                      onClick={() => switchPickerScope('all')}
+                      className={cn(
+                        'relative isolate inline-flex h-6 cursor-pointer items-center justify-center gap-1 rounded-md px-2 font-medium transition-colors instrument-press',
+                        pickerScope === 'all'
+                          ? 'border border-transparent text-foreground'
+                          : 'border border-transparent text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {pickerScope === 'all' && (
+                        <motion.span
+                          aria-hidden="true"
+                          layoutId="chat-picker-scope"
+                          transition={SPRING_CONTROL}
+                          className="absolute -inset-px -z-10 rounded-md border border-border-strong bg-surface-hover shadow-2xs"
+                        />
+                      )}{' '}
+                      <span className="truncate">{t.chat.pickerAll}</span>
+                      <span
+                        dir="ltr"
+                        className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums"
+                      >
+                        ({liveModels.length})
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  ref={modelListRef}
+                  className="relative min-h-0 max-h-80 overflow-y-auto py-1.5 text-xs"
+                >
+                  <div id={MODEL_LISTBOX_ID} role="listbox" aria-label={t.chat.modelPicker}>
                     {filteredPicker.routers.length > 0 && (
                       <div role="group" aria-label={t.chat.virtualRouters} className="pb-1">
                         <div
@@ -1945,7 +1945,9 @@ export function ChatWorkspace() {
                                   ? t.chat.quotaOffline
                                   : routerQuota.missingProviders[0]
                                     ? formatMessage(t.chat.quotaNeedsSetup, {
-                                        provider: formatProviderShort(routerQuota.missingProviders[0]),
+                                        provider: formatProviderShort(
+                                          routerQuota.missingProviders[0],
+                                        ),
                                       })
                                     : t.chat.notConnected
                               : undefined;
@@ -1970,10 +1972,16 @@ export function ChatWorkspace() {
                               )}
                             >
                               <div className="min-w-0">
-                                <div dir="ltr" className="truncate font-mono text-[11.5px] font-medium text-foreground">
+                                <div
+                                  dir="ltr"
+                                  className="truncate font-mono text-[11.5px] font-medium text-foreground"
+                                >
                                   {router.name}
                                 </div>
-                                <div dir="auto" className="truncate text-[10.5px] text-muted-foreground">
+                                <div
+                                  dir="auto"
+                                  className="truncate text-[10.5px] text-muted-foreground"
+                                >
                                   {router.desc}
                                 </div>
                               </div>
@@ -2046,10 +2054,16 @@ export function ChatWorkspace() {
                               )}
                             >
                               <div className="min-w-0">
-                                <div dir="auto" className="truncate text-xs font-medium text-foreground">
+                                <div
+                                  dir="auto"
+                                  className="truncate text-xs font-medium text-foreground"
+                                >
                                   {combo.name}
                                 </div>
-                                <div dir="ltr" className="truncate font-mono text-[10.5px] text-muted-foreground">
+                                <div
+                                  dir="ltr"
+                                  className="truncate font-mono text-[10.5px] text-muted-foreground"
+                                >
                                   {comboId}
                                 </div>
                               </div>
@@ -2128,7 +2142,10 @@ export function ChatWorkspace() {
                                     : 'hover:bg-surface-hover',
                               )}
                             >
-                              <span dir="ltr" className="min-w-0 truncate text-xs font-medium text-foreground">
+                              <span
+                                dir="ltr"
+                                className="min-w-0 truncate text-xs font-medium text-foreground"
+                              >
                                 {entry.model.name}
                               </span>
                               <div className="flex shrink-0 items-center gap-2">
@@ -2167,98 +2184,97 @@ export function ChatWorkspace() {
                         })}
                       </div>
                     )}
-                    </div>
+                  </div>
 
-                    {pickerScope === 'usable' &&
-                      modelSearch.trim().length === 0 &&
-                      pickerQuotaMaps.usableConcreteCount === 0 &&
-                      liveModels.length > 0 && (
-                        <div
-                          data-picker-empty-usable="true"
-                          className={cn(
-                            'space-y-2 px-3 py-2.5 text-[11px] text-muted-foreground',
-                            pickerFlatIds.length > 0 && 'border-t border-border/70',
-                          )}
-                        >
-                          <p dir="auto" className="leading-relaxed">
-                            {modifiers.zdr ? t.chat.pickerNoUsableZdr : t.chat.notConnected}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => switchPickerScope('all')}
-                              className="inline-flex h-6 cursor-pointer items-center rounded-md border border-border-strong bg-surface px-2 font-medium text-foreground hover:bg-surface-hover"
-                            >
-                              {t.chat.pickerAll} ({liveModels.length})
-                            </button>
-                            <Link
-                              href="/keys?tab=sources"
-                              onClick={() => setModelPickerOpen(false)}
-                              className="inline-flex h-6 items-center gap-1 font-medium text-verified hover:underline underline-offset-4"
-                            >
-                              <span>{t.chat.connectProvidersHint}</span>
-                              <ArrowUpRight className="size-3" aria-hidden="true" />
-                            </Link>
-                          </div>
-                        </div>
-                      )}
-
-                    {showLockedFooterVisible && (
+                  {pickerScope === 'usable' &&
+                    modelSearch.trim().length === 0 &&
+                    pickerQuotaMaps.usableConcreteCount === 0 &&
+                    liveModels.length > 0 && (
                       <div
+                        data-picker-empty-usable="true"
                         className={cn(
-                          'px-2.5 py-1.5',
+                          'space-y-2 px-3 py-2.5 text-[11px] text-muted-foreground',
                           pickerFlatIds.length > 0 && 'border-t border-border/70',
                         )}
                       >
-                        <button
-                          type="button"
-                          data-picker-show-locked="true"
-                          data-model-index={pickerFlatIds.length}
-                          data-highlighted={
-                            highlightedPickerIdx === pickerFlatIds.length ? 'true' : 'false'
-                          }
-                          onMouseEnter={() => setHighlightedPickerIdx(pickerFlatIds.length)}
-                          onClick={() => switchPickerScope('all')}
-                          className={cn(
-                            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',
-                            highlightedPickerIdx === pickerFlatIds.length
-                              ? 'border-verified/60 bg-surface-hover text-foreground ring-1 ring-verified/35'
-                              : 'border-border bg-surface text-secondary-foreground hover:border-border-strong hover:bg-surface-hover hover:text-foreground',
-                          )}
-                        >
-                          <span dir="auto" className="truncate">
-                            {formatMessage(t.chat.pickerShowLockedMatches, {
-                              count: lockedSearchMatchCount,
-                            })}
-                          </span>
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              'shrink-0 font-mono',
-                              highlightedPickerIdx === pickerFlatIds.length
-                                ? 'text-verified'
-                                : 'text-muted-foreground',
-                            )}
+                        <p dir="auto" className="leading-relaxed">
+                          {modifiers.zdr ? t.chat.pickerNoUsableZdr : t.chat.notConnected}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => switchPickerScope('all')}
+                            className="inline-flex h-6 cursor-pointer items-center rounded-md border border-border-strong bg-surface px-2 font-medium text-foreground hover:bg-surface-hover instrument-press"
                           >
-                            →
-                          </span>
-                        </button>
+                            {t.chat.pickerAll} ({liveModels.length})
+                          </button>
+                          <Link
+                            href="/keys?tab=sources"
+                            onClick={() => setModelPickerOpen(false)}
+                            className="inline-flex h-6 items-center gap-1 font-medium text-verified hover:underline underline-offset-4"
+                          >
+                            <span>{t.chat.connectProvidersHint}</span>
+                            <ArrowUpRight className="size-3" aria-hidden="true" />
+                          </Link>
+                        </div>
                       </div>
                     )}
 
-                    {pickerFlatIds.length === 0 &&
-                      modelSearch.trim().length > 0 &&
-                      !showLockedFooterVisible && (
-                        <div
-                          role="status"
-                          className="px-3 py-4 text-center text-[11px] text-muted-foreground"
-                        >
-                          {t.home.noModels}
-                        </div>
+                  {showLockedFooterVisible && (
+                    <div
+                      className={cn(
+                        'px-2.5 py-1.5',
+                        pickerFlatIds.length > 0 && 'border-t border-border/70',
                       )}
-                  </div>
+                    >
+                      <button
+                        type="button"
+                        data-picker-show-locked="true"
+                        data-model-index={pickerFlatIds.length}
+                        data-highlighted={
+                          highlightedPickerIdx === pickerFlatIds.length ? 'true' : 'false'
+                        }
+                        onMouseEnter={() => setHighlightedPickerIdx(pickerFlatIds.length)}
+                        onClick={() => switchPickerScope('all')}
+                        className={cn(
+                          'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',
+                          highlightedPickerIdx === pickerFlatIds.length
+                            ? 'border-verified/60 bg-surface-hover text-foreground ring-1 ring-verified/35'
+                            : 'border-border bg-surface text-secondary-foreground hover:border-border-strong hover:bg-surface-hover hover:text-foreground',
+                        )}
+                      >
+                        <span dir="auto" className="truncate">
+                          {formatMessage(t.chat.pickerShowLockedMatches, {
+                            count: lockedSearchMatchCount,
+                          })}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'shrink-0 font-mono',
+                            highlightedPickerIdx === pickerFlatIds.length
+                              ? 'text-verified'
+                              : 'text-muted-foreground',
+                          )}
+                        >
+                          →
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
+                  {pickerFlatIds.length === 0 &&
+                    modelSearch.trim().length > 0 &&
+                    !showLockedFooterVisible && (
+                      <div
+                        role="status"
+                        className="px-3 py-4 text-center text-[11px] text-muted-foreground"
+                      >
+                        {t.home.noModels}
+                      </div>
+                    )}
                 </div>
-              )}
+              </FloatingPanel>
             </div>
           </div>
 
@@ -2287,7 +2303,10 @@ export function ChatWorkspace() {
                 )}
               />
               {effectiveApiKey ? (
-                <span dir="ltr" className="max-w-[84px] truncate font-mono text-[11px] sm:max-w-none">
+                <span
+                  dir="ltr"
+                  className="max-w-[84px] truncate font-mono text-[11px] sm:max-w-none"
+                >
                   {truncateMiddle(effectiveApiKey, 9, 4)}
                 </span>
               ) : (
@@ -2295,97 +2314,98 @@ export function ChatWorkspace() {
               )}
             </button>
 
-            {keyPopoverOpen && (
-              <div
-                ref={keyPopoverDialogRef}
-                role="dialog"
-                aria-modal="true"
-                aria-label={t.chat.keyNeeded}
-                className="panel-enter fixed inset-x-3 top-14 z-50 mx-auto max-w-[340px] space-y-3 rounded-xl border border-border-strong bg-surface-solid p-3.5 shadow-2xl md:absolute md:inset-x-auto md:end-0 md:top-[calc(100%+6px)] md:mx-0 md:w-[340px]"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-foreground">{t.chat.keyNeeded}</span>
-                  <button
-                    type="button"
-                    onClick={() => setKeyPopoverOpen(false)}
-                    aria-label={t.common.close}
-                    className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="size-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  {onboardingCopy.keyPopoverHelper}
-                </p>
-
-                <input
-                  ref={keyInputRef}
-                  type="password"
-                  dir="ltr"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={localApiKey}
-                  onChange={(e) => {
-                    setLocalApiKey(e.target.value);
-                    if (keyError) setKeyError(null);
-                  }}
-                  placeholder={t.chat.keyPlaceholder}
-                  aria-label={t.chat.keyNeeded}
-                  className="h-9 w-full rounded-lg border border-border-strong bg-inset px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
-                />
-
-                {isProviderKeyMistake && (
-                  <p role="alert" className="flex items-start gap-1.5 text-[11px] text-degraded">
-                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                    <span>{t.chat.providerKeyWarning}</span>
-                  </p>
-                )}
-
-                {keyError && (
-                  <p role="alert" className="text-[11px] text-failed">
-                    {keyError}
-                  </p>
-                )}
-
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground">
-                    <input
-                      type="checkbox"
-                      checked={rememberInTab}
-                      onChange={(e) => setRememberInTab(e.target.checked)}
-                      className="size-3.5 accent-emerald-500"
-                    />
-                    <span>{t.chat.rememberTab}</span>
-                  </label>
-
-                  {effectiveApiKey && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLocalApiKey('');
-                        setLastMintedKey(null);
-                        setKeyError(null);
-                      }}
-                      className="cursor-pointer font-medium text-muted-foreground hover:text-failed"
-                    >
-                      {t.chat.clearKey}
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2.5">
-                  <button
-                    type="button"
-                    onClick={handleOpenMintKeyModal}
-                    className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90"
-                  >
-                    <KeyRound className="size-3.5" aria-hidden="true" />
-                    <span>{isSignedIn ? t.chat.mintChatKey : t.chat.getFreeKey}</span>
-                  </button>
-                </div>
+            <FloatingPanel
+              open={keyPopoverOpen}
+              anchor={keyPopoverRef}
+              panel={keyPopoverDialogRef}
+              align="end"
+              role="dialog"
+              aria-modal="true"
+              aria-label={t.chat.keyNeeded}
+              className="w-[340px] space-y-3 p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground">{t.chat.keyNeeded}</span>
+                <button
+                  type="button"
+                  onClick={() => setKeyPopoverOpen(false)}
+                  aria-label={t.common.close}
+                  className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground instrument-press"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
               </div>
-            )}
+
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                {onboardingCopy.keyPopoverHelper}
+              </p>
+
+              <input
+                ref={keyInputRef}
+                type="password"
+                dir="ltr"
+                autoComplete="off"
+                spellCheck={false}
+                value={localApiKey}
+                onChange={(e) => {
+                  setLocalApiKey(e.target.value);
+                  if (keyError) setKeyError(null);
+                }}
+                placeholder={t.chat.keyPlaceholder}
+                aria-label={t.chat.keyNeeded}
+                className="h-9 w-full rounded-lg border border-border-strong bg-inset px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
+              />
+
+              {isProviderKeyMistake && (
+                <p role="alert" className="flex items-start gap-1.5 text-[11px] text-degraded">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t.chat.providerKeyWarning}</span>
+                </p>
+              )}
+
+              {keyError && (
+                <p role="alert" className="text-[11px] text-failed">
+                  {keyError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={rememberInTab}
+                    onChange={(e) => setRememberInTab(e.target.checked)}
+                    className="size-3.5 accent-emerald-500"
+                  />
+                  <span>{t.chat.rememberTab}</span>
+                </label>
+
+                {effectiveApiKey && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLocalApiKey('');
+                      setLastMintedKey(null);
+                      setKeyError(null);
+                    }}
+                    className="cursor-pointer font-medium text-muted-foreground hover:text-failed instrument-press"
+                  >
+                    {t.chat.clearKey}
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2.5">
+                <button
+                  type="button"
+                  onClick={handleOpenMintKeyModal}
+                  className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90"
+                >
+                  <KeyRound className="size-3.5" aria-hidden="true" />
+                  <span>{isSignedIn ? t.chat.mintChatKey : t.chat.getFreeKey}</span>
+                </button>
+              </div>
+            </FloatingPanel>
           </div>
         </header>
 
@@ -2411,7 +2431,7 @@ export function ChatWorkspace() {
                 <button
                   type="button"
                   onClick={() => setKeyPopoverOpen(true)}
-                  className="cursor-pointer rounded-md border border-border-strong px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-surface-hover"
+                  className="cursor-pointer rounded-md border border-border-strong px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
                 >
                   {t.chat.keyNeeded}
                 </button>
@@ -2421,7 +2441,7 @@ export function ChatWorkspace() {
                   type="button"
                   onClick={() => setKeyError(null)}
                   aria-label={t.common.close}
-                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground instrument-press"
                 >
                   <X className="size-3.5" aria-hidden="true" />
                 </button>
@@ -2433,146 +2453,165 @@ export function ChatWorkspace() {
         {/* Scrollable Conversation Area */}
         <div className="relative min-h-0 flex-1">
           <div
+            data-conversation-viewport=""
             ref={messagesScrollRef}
             onScroll={handleMessagesScroll}
-            className="h-full overflow-y-auto"
+            className="flex h-full flex-col overflow-y-auto [&>*]:shrink-0"
           >
-          {loadingHistory ? (
-            <div role="status" className="p-6 text-center text-xs text-muted-foreground">
-              {loadFailed ? (
-                <button type="button" className="underline" onClick={() => void handleSelectThread(activeThreadId)}>
-                  {onboardingCopy.retryHistory}
-                </button>
-              ) : t.common.loading}
-            </div>
-          ) : messages.length === 0 ? (
-            <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-center gap-6 px-4 py-10 sm:px-6">
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-2 text-foreground">
-                  <WiresealLogo size={20} />
-                  <h1 className="text-xl font-semibold tracking-[-0.025em] sm:text-2xl">
-                    {t.chat.title}
-                  </h1>
-                </div>
-                <p
-                  dir="auto"
-                  className="text-xs leading-relaxed text-muted-foreground"
-                >
-                  {formatMessage(t.chat.subtitle, { models: liveModelCount })}
-                </p>
-
-                {!effectiveApiKey && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1.5">
-                    <button
-                      type="button"
-                      onClick={handleOpenMintKeyModal}
-                      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                    >
-                      <KeyRound className="size-3" aria-hidden="true" />
-                      <span>{isSignedIn ? t.chat.mintChatKey : t.chat.getFreeKey}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setKeyPopoverOpen(true)}
-                      className="inline-flex h-7 cursor-pointer items-center rounded-full border border-border-strong px-3 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
-                    >
-                      {t.chat.pasteKey}
-                    </button>
-                  </div>
+            {loadingHistory ? (
+              <div role="status" className="p-6 text-center text-xs text-muted-foreground">
+                {loadFailed ? (
+                  <button
+                    type="button"
+                    className="underline instrument-press"
+                    onClick={() => void handleSelectThread(activeThreadId)}
+                  >
+                    {onboardingCopy.retryHistory}
+                  </button>
+                ) : (
+                  t.common.loading
                 )}
               </div>
+            ) : messages.length === 0 ? (
+              <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-center gap-6 px-4 py-10 sm:px-6">
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-2 text-foreground">
+                    <WiresealLogo size={20} />
+                    <h1 className="text-xl font-semibold tracking-[-0.025em] sm:text-2xl">
+                      {t.chat.title}
+                    </h1>
+                  </div>
+                  <p
+                    dir="auto"
+                    className="text-xs leading-relaxed text-muted-foreground tabular-nums"
+                  >
+                    {formatChatSubtitle(t.chat.subtitle, liveModelCount, locale)}
+                  </p>
 
-              {/* 4 Crisp Hairline Starter Prompts */}
-              <div className="grid gap-2 sm:grid-cols-2">
-                {starters.map((item, idx) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => handleStarterPrompt(item.text, item.online)}
-                      className="group flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-transparent px-3.5 py-3 text-start text-xs text-secondary-foreground transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-foreground instrument-press"
-                    >
-                      <Icon
-                        className="mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-verified"
-                        aria-hidden="true"
-                      />
-                      <span dir="auto" className="line-clamp-2 leading-relaxed">
-                        {item.text}
-                      </span>
-                    </button>
-                  );
-                })}
+                  {!effectiveApiKey && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                      <button
+                        type="button"
+                        onClick={handleOpenMintKeyModal}
+                        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                      >
+                        <KeyRound className="size-3" aria-hidden="true" />
+                        <span>{isSignedIn ? t.chat.mintChatKey : t.chat.getFreeKey}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setKeyPopoverOpen(true)}
+                        className="inline-flex h-7 cursor-pointer items-center rounded-full border border-border-strong px-3 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+                      >
+                        {t.chat.pasteKey}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* 4 Crisp Hairline Starter Prompts */}
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {starters.map((item, idx) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => handleStarterPrompt(item.text, item.online)}
+                        className="group flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-transparent px-3.5 py-3 text-start text-xs text-secondary-foreground transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-foreground instrument-press"
+                      >
+                        <Icon
+                          className="mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-verified"
+                          aria-hidden="true"
+                        />
+                        <span dir="auto" className="line-clamp-2 leading-relaxed">
+                          {item.text}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="mx-auto w-full max-w-[760px] space-y-6 px-4 py-6 sm:px-6">
-              <h1 className="sr-only">{t.chat.title}</h1>
-              {messages.map((msg, idx) => (
-                <ChatTurn
-                  key={msg.id}
-                  message={msg}
-                  isStreaming={streamingMessageId === msg.id}
-                  isThinkingActive={thinkingActiveId === msg.id}
-                  onInspectReceipt={handleInspectReceipt}
-                  onRegenerate={
-                    msg.role === 'assistant' && !isStreaming && idx === messages.length - 1
-                      ? () => void handleRegenerate(idx)
-                      : undefined
-                  }
-                  onRetryWithNeverStop={
-                    msg.role === 'assistant' &&
-                    Boolean(msg.error) &&
-                    !isStreaming &&
-                    idx === messages.length - 1 &&
-                    !isVirtualRouterModel(msg.modelId ?? selectedModelId)
-                      ? () => void handleRetryWithNeverStop(idx)
-                      : undefined
-                  }
-                />
-              ))}
-            </div>
-          )}
+            ) : (
+              <div className="mx-auto w-full max-w-[760px] space-y-6 px-4 py-6 sm:px-6">
+                <h1 className="sr-only">{t.chat.title}</h1>
+                {messages.map((msg, idx) => (
+                  <ChatTurn
+                    key={msg.id}
+                    message={msg}
+                    isStreaming={streamingMessageId === msg.id}
+                    isThinkingActive={thinkingActiveId === msg.id}
+                    onInspectReceipt={handleInspectReceipt}
+                    onRegenerate={
+                      msg.role === 'assistant' && !isStreaming && idx === messages.length - 1
+                        ? () => void handleRegenerate(idx)
+                        : undefined
+                    }
+                    onRetryWithNeverStop={
+                      msg.role === 'assistant' &&
+                      Boolean(msg.error) &&
+                      !isStreaming &&
+                      idx === messages.length - 1 &&
+                      !isVirtualRouterModel(msg.modelId ?? selectedModelId)
+                        ? () => void handleRetryWithNeverStop(idx)
+                        : undefined
+                    }
+                  />
+                ))}
+              </div>
+            )}
           </div>
 
-          <AnimatePresence>
-            {messages.length > 0 && !isFollowing && (
-              <motion.button
-                key="jump-to-latest"
-                type="button"
-                onClick={jumpToLatest}
-                initial={
-                  reduceMotion
-                    ? { opacity: 0 }
-                    : { opacity: 0, transform: 'translate(-50%, 10px) scale(0.96)' }
-                }
-                animate={{
-                  opacity: 1,
-                  transform: 'translate(-50%, 0px) scale(1)',
-                  transition: reduceMotion ? { duration: 0.08 } : SPRING_CONTROL,
-                }}
-                exit={
-                  reduceMotion
-                    ? { opacity: 0, transition: { duration: 0.06 } }
-                    : { opacity: 0, transform: 'translate(-50%, 8px) scale(0.96)', transition: { duration: 0.14 } }
-                }
-                className="fixed bottom-[132px] left-1/2 z-20 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-surface-solid/95 px-3 text-xs font-medium text-foreground shadow-lg backdrop-blur-md hover:border-verified/55 hover:text-verified md:absolute md:bottom-4 instrument-press"
-              >
-                <ArrowDown className="size-3.5 text-verified" aria-hidden="true" />
-                <span>Latest</span>
-              </motion.button>
-            )}
-          </AnimatePresence>
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center">
+            <AnimatePresence initial={false}>
+              {messages.length > 0 && !isFollowing && (
+                <motion.div
+                  key="jump-to-latest"
+                  initial={
+                    reduceMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, transform: 'translateY(10px) scale(0.96)' }
+                  }
+                  animate={{
+                    opacity: 1,
+                    transform: 'translateY(0px) scale(1)',
+                    transition: reduceMotion ? { duration: 0.08 } : SPRING_CONTROL,
+                  }}
+                  exit={
+                    reduceMotion
+                      ? { opacity: 0, transition: { duration: 0.06 } }
+                      : {
+                          opacity: 0,
+                          transform: 'translateY(8px) scale(0.96)',
+                          transition: { duration: 0.14 },
+                        }
+                  }
+                >
+                  <button
+                    type="button"
+                    onClick={jumpToLatest}
+                    className="pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-surface-solid/95 px-3 text-xs font-medium text-foreground shadow-lg backdrop-blur-md hover:border-verified/55 hover:text-verified instrument-press"
+                  >
+                    <ArrowDown className="size-3.5 text-verified" aria-hidden="true" />
+                    <span>{t.workspace.latest}</span>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
 
         {/* Sticky Bottom Composer */}
         {zdrOnlineNotice === 'online' && (
-          <div role="status" className="mx-auto flex w-full max-w-[760px] flex-wrap items-center gap-2 px-4 py-2 text-[11px] text-degraded sm:px-6">
+          <div
+            role="status"
+            className="mx-auto flex w-full max-w-[760px] flex-wrap items-center gap-2 px-4 py-2 text-[11px] text-degraded sm:px-6"
+          >
             <span>{t.chat.zdrOnlineConflict}</span>
             {modifiers.zdr && !comboRequiresZdr && (
               <button
                 type="button"
-                className="cursor-pointer font-medium underline"
+                className="cursor-pointer font-medium underline instrument-press"
                 onClick={() => {
                   setModifiers((prev) => ({ ...prev, zdr: false, online: true }));
                   setZdrOnlineNotice(null);

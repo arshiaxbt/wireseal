@@ -1,6 +1,7 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import './globals.css';
 import * as React from 'react';
 import { AlertTriangle, Home, RotateCcw } from 'lucide-react';
 
@@ -38,25 +39,25 @@ export default function GlobalError({
 
   return (
     <html lang="en" data-theme="dark">
-      <body className="min-h-dvh bg-[#08090c] font-sans text-[#f4f4f6] antialiased">
+      <body className="min-h-dvh bg-background font-sans text-foreground antialiased">
         <main className="mx-auto flex min-h-dvh w-full max-w-lg flex-col items-center justify-center p-6 text-center">
-          <div className="w-full space-y-4 rounded-2xl border border-red-500/30 bg-[#101116] p-6">
-            <div className="mx-auto flex size-11 items-center justify-center rounded-xl border border-red-500/30 bg-red-500/10 text-red-400">
+          <div className="w-full space-y-4 rounded-2xl border border-failed-border bg-surface p-6">
+            <div className="mx-auto flex size-11 items-center justify-center rounded-xl border border-failed-border bg-failed-bg text-failed">
               <AlertTriangle className="size-5" />
             </div>
 
             <div className="space-y-1.5">
-              <h1 className="text-base font-semibold tracking-tight text-[#f4f4f6]">
+              <h1 className="text-xl font-semibold tracking-[-0.025em] text-foreground">
                 Wireseal hit an unexpected error
               </h1>
-              <p className="text-xs leading-relaxed text-[#a1a1aa]">
+              <p className="text-xs leading-relaxed text-muted-foreground">
                 A root layout error prevented this screen from rendering. Your encrypted vault and
                 API keys are unaffected.
               </p>
               {error.message && (
                 <p
                   dir="ltr"
-                  className="mt-2 truncate rounded-lg border border-white/10 bg-black/40 px-3 py-1.5 font-mono text-[11px] text-red-400"
+                  className="mt-2 truncate rounded-lg border border-border bg-inset px-3 py-1.5 font-mono text-[11px] text-failed"
                   title={error.message}
                 >
                   {error.message}
@@ -68,14 +69,14 @@ export default function GlobalError({
               <button
                 type="button"
                 onClick={reset}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-[#08090c] hover:opacity-90"
+                className="instrument-press inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90"
               >
                 <RotateCcw className="size-3.5" />
                 <span>Try Again</span>
               </button>
               <a
                 href="/models"
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-4 text-xs font-medium text-[#f4f4f6] hover:bg-white/10"
+                className="instrument-press inline-flex h-9 items-center gap-1.5 rounded-full border border-border-strong bg-inset px-4 text-xs font-medium text-foreground hover:bg-white/10"
               >
                 <Home className="size-3.5" />
                 <span>Back to Models</span>

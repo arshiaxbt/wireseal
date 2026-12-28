@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -66,6 +69,41 @@ describe('Landing motion and live links', () => {
 });
 
 describe('Server-rendered disclosures', () => {
+  it('keeps native semantics and renders a single indicator in compact and full variants', () => {
+    for (const compact of [false, true]) {
+      const html = renderToStaticMarkup(
+        React.createElement(MinimalDisclosure, {
+          compact,
+          card: true,
+          open: true,
+          title: 'Details',
+          headingId: 'title',
+          bodyId: 'notes',
+          children: 'Readable on the server',
+        }),
+      );
+      expect(html).toMatch(/<details[^>]* open/);
+      expect(html.match(/<svg\b/g)).toHaveLength(1);
+      expect(html).toContain('Readable on the server');
+      expect(html.includes('<h2 id="title"')).toBe(!compact);
+      if (!compact) expect(html).toContain('id="notes"');
+    }
+  });
+
+  it('uses the same two-way disclosure on every page, including the measured fallback', () => {
+    const src = join(process.cwd(), 'src');
+    for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
+      if (!file.endsWith('.tsx') || file.endsWith('minimal-disclosure.tsx')) continue;
+      expect(readFileSync(join(src, file), 'utf8'), file).not.toMatch(/<(details|summary)\b/);
+    }
+    const css = readFileSync(join(src, 'app/globals.css'), 'utf8');
+    expect(css).toContain('content-visibility 160ms allow-discrete');
+    expect(css).toContain('transition-duration: 220ms');
+    expect(readFileSync(join(src, 'components/minimal-disclosure.tsx'), 'utf8')).toContain(
+      'running.reverse()',
+    );
+  });
+
   it.each([
     [GuidesPage, '/guides/free-opencode-api', 'FAQPage'],
     [DevelopersPage, 'https://api.wireseal.dev/v1/messages', 'FAQPage'],

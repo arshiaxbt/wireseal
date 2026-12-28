@@ -1,6 +1,9 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { formatMessage } from '@/lib/i18n';
+import { accordionMotion } from '@/lib/motion';
+import { FloatingPanel } from './animated-panels';
 import * as React from 'react';
 import Link from 'next/link';
 import {
@@ -14,7 +17,6 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { EASE_OUT } from '@/lib/motion';
 import {
   UPSTREAM_PROVIDER_IDS,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
@@ -29,7 +31,6 @@ import {
   type ProviderQuotaStatus,
   type StoredCredentialMode,
 } from '@/lib/model-quota';
-import type { Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn, isRetiredProvider } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
@@ -230,7 +231,7 @@ export function PoolResetHud({
   hasOAuthBalances = false,
   defaultExpanded = false,
 }: PoolResetHudProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const reduceMotion = useReducedMotion();
   const s = t.extras.poolHud;
   const [expanded, setExpanded] = React.useState(defaultExpanded);
@@ -376,18 +377,28 @@ export function PoolResetHud({
   const [cooldownMenuOpen, setCooldownMenuOpen] = React.useState(false);
   const [clearingCooldown, setClearingCooldown] = React.useState(false);
   const [cooldownError, setCooldownError] = React.useState<string | null>(null);
+  const cooldownPanel = React.useRef<HTMLDivElement>(null);
   const cooldownMenuRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
     if (!cooldownMenuOpen) return;
+    if (activeCooldowns.length === 0 || !telemetryAvailable) {
+      setCooldownMenuOpen(false);
+      return;
+    }
+    cooldownPanel.current?.focus({ preventScroll: true });
     function onDocClick(e: MouseEvent) {
-      if (cooldownMenuRef.current && !cooldownMenuRef.current.contains(e.target as Node)) {
+      if (
+        !cooldownPanel.current?.contains(e.target as Node) &&
+        !cooldownMenuRef.current?.contains(e.target as Node)
+      ) {
         setCooldownMenuOpen(false);
       }
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         e.preventDefault();
+        cooldownMenuRef.current?.querySelector('button')?.focus();
         setCooldownMenuOpen(false);
       }
     }
@@ -397,7 +408,7 @@ export function PoolResetHud({
       document.removeEventListener('mousedown', onDocClick);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [cooldownMenuOpen]);
+  }, [cooldownMenuOpen, activeCooldowns.length, telemetryAvailable]);
 
   const handleClearCooldown = async (provider?: string, keyLabel?: string) => {
     setClearingCooldown(true);
@@ -440,10 +451,14 @@ export function PoolResetHud({
       : `${Math.max(1, Math.floor(nextResetSec / 60))}m`;
 
   const summaryParts = [
-    `${readyCount} ${readyCount === 1 ? 'source ready' : 'sources ready'}`,
-    ...(coolingCount > 0 ? [`${coolingCount} cooling down`] : []),
-    ...(exhaustedCount > 0 ? [`${exhaustedCount} exhausted`] : []),
-    `Next reset in ${nextResetLabel}`,
+    formatMessage(readyCount === 1 ? s.readyOne : s.readyMany, {
+      count: readyCount.toLocaleString(locale),
+    }),
+    ...(coolingCount > 0 ? [`${s.cooldowns} ${coolingCount.toLocaleString(locale)}`] : []),
+    ...(exhaustedCount > 0
+      ? [formatMessage(s.exhausted, { count: exhaustedCount.toLocaleString(locale) })]
+      : []),
+    formatMessage(s.nextReset, { time: nextResetLabel }),
   ];
 
   return (
@@ -452,18 +467,17 @@ export function PoolResetHud({
         <button
           type="button"
           aria-expanded={expanded}
-          onClick={() => setExpanded((prev) => !prev)}
-          className="inline-flex min-w-0 cursor-pointer items-center gap-2 text-start text-xs text-secondary-foreground transition-colors hover:text-foreground"
+          onClick={() => {
+            setCooldownMenuOpen(false);
+            setExpanded((prev) => !prev);
+          }}
+          className="inline-flex min-w-0 cursor-pointer items-center gap-2 text-start text-xs text-secondary-foreground transition-colors hover:text-foreground instrument-press"
         >
           <span
             aria-hidden="true"
             className={cn(
               'size-1.5 shrink-0 rounded-full',
-              exhaustedCount > 0
-                ? 'bg-failed'
-                : coolingCount > 0
-                  ? 'bg-degraded'
-                  : 'bg-verified',
+              exhaustedCount > 0 ? 'bg-failed' : coolingCount > 0 ? 'bg-degraded' : 'bg-verified',
             )}
           />
           <span suppressHydrationWarning className="truncate font-mono text-[11.5px] tabular-nums">
@@ -519,7 +533,9 @@ export function PoolResetHud({
                   <FlaskConical className="size-3 text-verified" />
                 )}
                 <span>
-                  {testingAll ? t.keys.testingAllKeys : `${s.testKeys} (${testableCredentials.length})`}
+                  {testingAll
+                    ? t.keys.testingAllKeys
+                    : `${s.testKeys} (${testableCredentials.length})`}
                 </span>
               </button>
             )}
@@ -531,17 +547,7 @@ export function PoolResetHud({
         {expanded && (
           <motion.div
             key="pool-hud-expanded"
-            initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-            animate={
-              reduceMotion
-                ? { opacity: 1, transition: { duration: 0.08 } }
-                : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
-            }
-            exit={
-              reduceMotion
-                ? { opacity: 0, transition: { duration: 0.06 } }
-                : { height: 0, opacity: 0, transition: { duration: 0.14, ease: EASE_OUT } }
-            }
+            {...accordionMotion(reduceMotion)}
             className="overflow-hidden"
           >
             <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/70 pt-3 text-xs">
@@ -568,7 +574,7 @@ export function PoolResetHud({
                         : pq.state === 'exhausted'
                           ? t.chat.quotaExhausted
                           : pq.remaining === null
-                            ? pq.balanceLabel ?? t.chat.quotaReady
+                            ? (pq.balanceLabel ?? t.chat.quotaReady)
                             : pq.unit === 'req' && pq.limit !== null
                               ? `${pq.remaining}/${pq.limit}`
                               : `${formatCompactCount(pq.remaining)} ${pq.unit}`;
@@ -614,12 +620,13 @@ export function PoolResetHud({
                 <div ref={cooldownMenuRef} className="relative">
                   <button
                     type="button"
+                    aria-haspopup="dialog"
                     aria-expanded={cooldownMenuOpen}
                     onClick={() => {
                       setCooldownError(null);
                       setCooldownMenuOpen((v) => !v);
                     }}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-degraded/40 bg-degraded/10 px-1.5 py-0.5 text-[11px] font-semibold text-degraded hover:bg-degraded/20"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-degraded/40 bg-degraded/10 px-1.5 py-0.5 text-[11px] font-semibold text-degraded hover:bg-degraded/20 instrument-press"
                     title={s.cooldownTooltip}
                   >
                     <span>{s.cooldowns}:</span>
@@ -627,51 +634,57 @@ export function PoolResetHud({
                       {activeCooldowns.length} ({activeCooldowns[0]!.liveRemainingSec}s)
                     </span>
                   </button>
-                  {cooldownMenuOpen && (
-                    <div className="absolute start-0 top-full z-40 mt-1.5 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-border-strong bg-surface-solid p-2.5 shadow-xl">
-                      <div className="flex items-center justify-between border-b border-border pb-1.5 text-[11px] font-semibold text-foreground">
-                        <span>{s.activeCooldowns}</span>
-                        <button
-                          type="button"
-                          disabled={clearingCooldown}
-                          onClick={() => void handleClearCooldown()}
-                          className="cursor-pointer font-mono text-[10px] text-verified hover:underline disabled:opacity-40"
-                        >
-                          {clearingCooldown ? s.clearing : s.clearAll}
-                        </button>
-                      </div>
-                      <div className="mt-1.5 space-y-1.5">
-                        {activeCooldowns.map((cd) => (
-                          <div
-                            key={`${cd.provider}:${cd.keyLabel}`}
-                            className="flex items-center justify-between gap-2 text-[11px]"
-                          >
-                            <div className="min-w-0 truncate">
-                              <span className="font-medium text-foreground">
-                                {formatProviderShort(cd.provider)}
-                              </span>{' '}
-                              <span className="font-mono text-[10px] text-muted-foreground">
-                                {cd.keyLabel} · {cd.reason || '429'} · {cd.liveRemainingSec}s
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              disabled={clearingCooldown}
-                              onClick={() => void handleClearCooldown(cd.provider, cd.keyLabel)}
-                              className="shrink-0 cursor-pointer rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-foreground hover:bg-surface-hover disabled:opacity-40"
-                            >
-                              {s.clearOne}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                      {cooldownError && (
-                        <p className="mt-2 border-t border-border/70 pt-1.5 text-[11px] text-failed">
-                          {cooldownError}
-                        </p>
-                      )}
+                  <FloatingPanel
+                    open={cooldownMenuOpen}
+                    anchor={cooldownMenuRef}
+                    panel={cooldownPanel}
+                    className="w-64 p-2.5"
+                    role="dialog"
+                    tabIndex={-1}
+                    aria-label={s.activeCooldowns}
+                  >
+                    <div className="flex items-center justify-between border-b border-border pb-1.5 text-[11px] font-semibold text-foreground">
+                      <span>{s.activeCooldowns}</span>
+                      <button
+                        type="button"
+                        disabled={clearingCooldown}
+                        onClick={() => void handleClearCooldown()}
+                        className="cursor-pointer font-mono text-[10px] text-verified hover:underline disabled:opacity-40 instrument-press"
+                      >
+                        {clearingCooldown ? s.clearing : s.clearAll}
+                      </button>
                     </div>
-                  )}
+                    <div className="mt-1.5 space-y-1.5">
+                      {activeCooldowns.map((cd) => (
+                        <div
+                          key={`${cd.provider}:${cd.keyLabel}`}
+                          className="flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="min-w-0 truncate">
+                            <span className="font-medium text-foreground">
+                              {formatProviderShort(cd.provider)}
+                            </span>{' '}
+                            <span className="font-mono text-[10px] text-muted-foreground">
+                              {cd.keyLabel} · {cd.reason || '429'} · {cd.liveRemainingSec}s
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={clearingCooldown}
+                            onClick={() => void handleClearCooldown(cd.provider, cd.keyLabel)}
+                            className="shrink-0 cursor-pointer rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-foreground hover:bg-surface-hover disabled:opacity-40 instrument-press"
+                          >
+                            {s.clearOne}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    {cooldownError && (
+                      <p className="mt-2 border-t border-border/70 pt-1.5 text-[11px] text-failed">
+                        {cooldownError}
+                      </p>
+                    )}
+                  </FloatingPanel>
                 </div>
               )}
             </div>
@@ -686,10 +699,7 @@ export function PoolResetHud({
             const outcome = probeResults[cred.id];
             if (!outcome) return null;
             return (
-              <div
-                key={cred.id}
-                className="flex items-center justify-between gap-3 py-2 text-xs"
-              >
+              <div key={cred.id} className="flex items-center justify-between gap-3 py-2 text-xs">
                 <div className="flex min-w-0 items-center gap-2">
                   {outcome.status === 'testing' ? (
                     <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />

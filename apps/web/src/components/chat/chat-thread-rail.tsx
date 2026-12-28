@@ -1,11 +1,14 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { PresencePanel } from '../animated-panels';
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
+import { SPRING_CONTROL, fadeMotion, drawerMotion } from '@/lib/motion';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { MessageSquarePlus, Search, Trash2, X } from 'lucide-react';
 import { hasChatStorageWarning, subscribeToChatStorage, type ChatThread } from '@/lib/chat-db';
-import type { Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn } from '@/lib/utils';
@@ -62,8 +65,13 @@ export function ChatThreadRail({
   onDeleteThread,
   onClearAll,
 }: ChatThreadRailProps) {
-  const { locale, t } = useI18n();
-  const storageWarning = React.useSyncExternalStore(subscribeToChatStorage, hasChatStorageWarning, () => false);
+  const { t, isRtl } = useI18n();
+  const reduceMotion = useReducedMotion();
+  const storageWarning = React.useSyncExternalStore(
+    subscribeToChatStorage,
+    hasChatStorageWarning,
+    () => false,
+  );
   const [query, setQuery] = React.useState('');
   const [confirmClear, setConfirmClear] = React.useState(false);
   const mobileDrawerRef = React.useRef<HTMLDivElement | null>(null);
@@ -89,8 +97,7 @@ export function ChatThreadRail({
     const q = query.trim().toLowerCase();
     if (!q) return threads;
     return threads.filter(
-      (th) =>
-        th.title.toLowerCase().includes(q) || th.modelId.toLowerCase().includes(q),
+      (th) => th.title.toLowerCase().includes(q) || th.modelId.toLowerCase().includes(q),
     );
   }, [query, threads]);
 
@@ -125,7 +132,7 @@ export function ChatThreadRail({
             type="button"
             onClick={onCloseMobile}
             aria-label={t.common.close}
-            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:text-foreground lg:hidden"
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:text-foreground lg:hidden instrument-press"
           >
             <X className="size-4" aria-hidden="true" />
           </button>
@@ -162,45 +169,59 @@ export function ChatThreadRail({
                 <div className="px-2 pb-1 text-[10.5px] font-medium text-muted-foreground">
                   {group.label}
                 </div>
-                {group.items.map((thread) => {
-                  const active = thread.id === activeThreadId;
-                  return (
-                    <div
-                      key={thread.id}
-                      className={cn(
-                        'group relative flex items-center rounded-lg transition-colors',
-                        active
-                          ? 'bg-surface text-foreground'
-                          : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
-                      )}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectThread(thread.id);
-                          onCloseMobile();
-                        }}
-                        className="min-w-0 flex-1 cursor-pointer truncate px-2.5 py-1.5 text-start text-xs font-medium"
+                <AnimatePresence initial={false}>
+                  {group.items.map((thread) => {
+                    const active = thread.id === activeThreadId;
+                    return (
+                      <motion.div
+                        layout="position"
+                        {...fadeMotion(reduceMotion)}
+                        key={thread.id}
+                        className={cn(
+                          'group relative isolate flex items-center rounded-lg transition-colors',
+                          active
+                            ? 'text-foreground'
+                            : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
+                        )}
                       >
-                        <span dir="auto" className="block truncate">
-                          {thread.title}
-                        </span>
-                      </button>
+                        {active && (
+                          <motion.span
+                            key="active"
+                            layoutId="active-thread"
+                            transition={SPRING_CONTROL}
+                            className="absolute inset-0 -z-10 rounded-lg bg-surface"
+                          />
+                        )}
+                        <button
+                          key="select"
+                          type="button"
+                          onClick={() => {
+                            onSelectThread(thread.id);
+                            onCloseMobile();
+                          }}
+                          className="min-w-0 flex-1 cursor-pointer truncate px-2.5 py-1.5 text-start text-xs font-medium"
+                        >
+                          <span dir="auto" className="block truncate">
+                            {thread.title}
+                          </span>
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteThread(thread.id);
-                        }}
-                        aria-label={`${t.chat.deleteThread}: ${thread.title}`}
-                        className="me-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-failed focus-visible:opacity-100 group-hover:opacity-100 max-lg:opacity-100 [@media(hover:none)]:opacity-100"
-                      >
-                        <Trash2 className="size-3" aria-hidden="true" />
-                      </button>
-                    </div>
-                  );
-                })}
+                        <button
+                          key="delete"
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteThread(thread.id);
+                          }}
+                          aria-label={`${t.chat.deleteThread}: ${thread.title}`}
+                          className="me-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-failed focus-visible:opacity-100 group-hover:opacity-100 max-lg:opacity-100 [@media(hover:none)]:opacity-100 instrument-press"
+                        >
+                          <Trash2 className="size-3" aria-hidden="true" />
+                        </button>
+                      </motion.div>
+                    );
+                  })}
+                </AnimatePresence>
               </div>
             ))}
           </div>
@@ -225,7 +246,7 @@ export function ChatThreadRail({
               onClearAll();
             }}
             className={cn(
-              'inline-flex shrink-0 cursor-pointer items-center gap-1 text-[10.5px] font-medium transition-colors',
+              'inline-flex shrink-0 cursor-pointer items-center gap-1 text-[10.5px] font-medium transition-colors instrument-press',
               confirmClear ? 'text-failed' : 'text-muted-foreground hover:text-foreground',
             )}
           >
@@ -239,37 +260,47 @@ export function ChatThreadRail({
 
   return (
     <>
-      {/* Desktop Collapsible Rail */}
-      {openDesktop && (
-        <aside
-          aria-label={t.chat.threads}
-          className="hidden h-full w-[248px] shrink-0 border-e border-border lg:block"
-        >
-          {railBody}
-        </aside>
-      )}
-
-      {/* Escape the main panel's stacking context so the mobile bars can't cover the drawer controls. */}
-      {openMobile && typeof document !== 'undefined' && createPortal(
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={t.chat.threads}
-          className="fixed inset-0 z-40 flex lg:hidden"
-        >
-          <div
-            onClick={onCloseMobile}
-            className="fixed inset-0 bg-black/55 backdrop-blur-xs"
-          />
-          <div
-            ref={mobileDrawerRef}
-            className="relative z-10 h-full w-[272px] max-w-[85vw] border-e border-border-strong shadow-2xl"
+      <AnimatePresence initial={false}>
+        {openDesktop && (
+          <motion.aside
+            {...drawerMotion(reduceMotion, !isRtl)}
+            aria-label={t.chat.threads}
+            className="hidden h-full w-[248px] shrink-0 border-e border-border lg:block"
           >
-            {railBody}
-          </div>
-        </div>,
-        document.body,
-      )}
+            <LayoutGroup id="desktop-threads">{railBody}</LayoutGroup>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence initial={false}>
+            {openMobile && (
+              <PresencePanel
+                role="dialog"
+                aria-modal="true"
+                aria-label={t.chat.threads}
+                exit={{ pointerEvents: 'none' }}
+                className="fixed inset-0 z-[80] flex justify-start lg:hidden"
+              >
+                <motion.div
+                  key="backdrop"
+                  {...fadeMotion(reduceMotion, 0.16, 0.11)}
+                  onClick={onCloseMobile}
+                  className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+                />
+                <motion.div
+                  key="panel"
+                  {...drawerMotion(reduceMotion, !isRtl)}
+                  ref={mobileDrawerRef}
+                  className="relative z-10 h-full w-[272px] max-w-[85vw] border-e border-border-strong bg-background pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl"
+                >
+                  <LayoutGroup id="mobile-threads">{railBody}</LayoutGroup>
+                </motion.div>
+              </PresencePanel>
+            )}
+          </AnimatePresence>,
+          document.body,
+        )}
     </>
   );
 }

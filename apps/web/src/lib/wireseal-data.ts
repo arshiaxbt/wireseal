@@ -119,6 +119,7 @@ export interface SlimWiresealDirectoryPayload {
   readonly jwks: WiresealJwks;
   readonly checkpoint: StoredCheckpoint | null;
   readonly modelStates: readonly SlimModelDynamicState[];
+  readonly incidentsLoaded?: boolean;
   readonly incidents: readonly IncidentRecord[];
   readonly offlineProviders: readonly UpstreamProviderId[];
 }
@@ -160,6 +161,7 @@ export function toSlimDirectoryPayload(
       latestReceiptAt: entry.latestReceiptAt,
       latestReceipt: entry.latestReceipt,
     })),
+    incidentsLoaded: full.incidentsLoaded ?? false,
     incidents: full.incidents,
     offlineProviders: full.offlineProviders,
   };
@@ -181,6 +183,7 @@ export interface WiresealDirectoryPayload {
   readonly optionalByokModels: readonly EnrichedModelEntry[];
   readonly providers: readonly ProviderMetadata[];
   readonly aliases: readonly SemanticAlias[];
+  readonly incidentsLoaded?: boolean;
   readonly incidents: readonly IncidentRecord[];
   readonly recentReceipts: readonly WiresealReceipt[];
   readonly offlineProviders: readonly UpstreamProviderId[];
@@ -673,7 +676,10 @@ async function fetchGatewayStatusFallback(): Promise<Record<string, ModelStatusR
   }
 }
 
-async function fetchGatewayIncidents(apiBase: string, limit: number): Promise<IncidentRecord[]> {
+async function fetchGatewayIncidents(
+  apiBase: string,
+  limit: number,
+): Promise<IncidentRecord[] | null> {
   try {
     const res = await fetch(`${apiBase}/v1/incidents?limit=${limit}`, {
       redirect: 'manual',
@@ -681,11 +687,11 @@ async function fetchGatewayIncidents(apiBase: string, limit: number): Promise<In
       signal: AbortSignal.timeout(1500),
       next: { revalidate: 30 },
     });
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const json = (await res.json()) as { data?: IncidentRecord[] };
-    return Array.isArray(json.data) ? json.data : [];
+    return Array.isArray(json.data) ? json.data : null;
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -739,7 +745,7 @@ export async function getObservatoryIntegrityRoutes(): Promise<readonly Integrit
     fetchGatewayStatusFallback(),
     fetchGatewayIncidents(getPublicApiBaseUrl(), 100),
   ]);
-  const swaps = incidents.filter((incident) => {
+  const swaps = (incidents ?? []).filter((incident) => {
     const at = Date.parse(incident.createdAt);
     return incident.type === 'silent-swap' && incident.receiptId && at >= since && at <= now;
   });
@@ -997,10 +1003,9 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
       : Promise.resolve(null),
     fetchPublicJwks(cfEnv).catch(() => ({ keys: [] })),
     d1Store ? d1Store.getCheckpoint().catch(() => null) : Promise.resolve(null),
-    d1Store ? d1Store.listIncidents(50).catch((): IncidentRecord[] => []) : Promise.resolve<IncidentRecord[]>([]),
+    d1Store ? d1Store.listIncidents(50).catch(() => null) : Promise.resolve(null),
     cfEnv?.RECEIPTS_D1
-      ? cfEnv.RECEIPTS_D1
-          .prepare(
+      ? cfEnv.RECEIPTS_D1.prepare(
             `SELECT receipt_json, merkle_index, merkle_root
              FROM receipts
              WHERE expires_at > ?
@@ -1057,7 +1062,8 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
   }
 
   let checkpoint: StoredCheckpoint | null = d1Checkpoint;
-  let incidents: IncidentRecord[] = mergeIncidents(d1Incidents, quarantineIncidents, 50);
+  let incidentsLoaded = d1Incidents !== null;
+  let incidents: IncidentRecord[] = mergeIncidents(d1Incidents ?? [], quarantineIncidents, 50);
   const latestReceiptByModel = new Map<string, DirectoryReceipt>();
   const recentReceipts: WiresealReceipt[] = [];
 
@@ -1144,7 +1150,8 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
       ]);
 
       checkpoint = gwCheckpoint;
-      incidents = mergeIncidents(gwIncidents, quarantineIncidents, 50);
+      incidentsLoaded = gwIncidents !== null;
+      incidents = mergeIncidents(gwIncidents ?? [], quarantineIncidents, 50);
 
       const results = await Promise.all(
         [...latestReceiptByModel].slice(0, 6).map(async ([modelId, { latestReceiptId }]) => {
@@ -1250,6 +1257,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
     optionalByokModels: models.filter((e) => optionalByokIds.has(e.model.id)),
     providers: PROVIDER_LIST,
     aliases: SEMANTIC_ALIASES,
+    incidentsLoaded,
     incidents,
     recentReceipts,
     offlineProviders,
@@ -1292,6 +1300,7 @@ function buildStaticDirectoryFallback(): WiresealDirectoryPayload {
     optionalByokModels: models.filter((e) => optionalByokIds.has(e.model.id)),
     providers: PROVIDER_LIST,
     aliases: SEMANTIC_ALIASES,
+    incidentsLoaded: false,
     incidents: [],
     recentReceipts: [],
     offlineProviders: [],

@@ -113,6 +113,7 @@ export async function GET(request: Request) {
     {
       generatedAt: directory.generatedAt,
       source: directory.source,
+      incidentsLoaded: directory.incidentsLoaded ?? false,
       count: incidents.length,
       incidents,
       quantization,

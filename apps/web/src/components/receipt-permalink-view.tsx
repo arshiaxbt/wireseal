@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { permalinkLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import Link from 'next/link';
-import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, Clock } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, Clock } from 'lucide-react';
 import { isValidReceiptModelMatch } from '@wireseal/shared/models';
 import {
   canonicalReceiptPayload,
@@ -106,7 +108,9 @@ function StatusRow({
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
         <span className={`font-medium ${toneClass}`}>{value}</span>
-        {detail && <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{detail}</span>}
+        {detail && (
+          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{detail}</span>
+        )}
       </dd>
     </div>
   );
@@ -151,7 +155,7 @@ export async function ReceiptPermalinkView({
 
   if (!validFormat) {
     return (
-      <section className="mx-auto w-full max-w-3xl space-y-6 px-5 py-10 sm:px-8">
+      <section className={permalinkLayout}>
         <Link
           href={verifyHref}
           className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
@@ -160,11 +164,9 @@ export async function ReceiptPermalinkView({
           <span>{copy.backToVerifier}</span>
         </Link>
 
-        <header className="space-y-2 border-b border-border pb-5">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
-            {copy.invalidIdTitle}
-          </h1>
-          <p className="text-xs leading-relaxed text-muted-foreground">
+        <header className="space-y-1.5 border-b border-border pb-5">
+          <h1 className={pageTitle}>{copy.invalidIdTitle}</h1>
+          <p className={pageSubtitle}>
             {copy.invalidIdDescBefore}{' '}
             <bdi dir="ltr" className="font-mono text-foreground">
               rcpt_[A-Za-z0-9_-]&#123;8,64&#125;
@@ -176,14 +178,11 @@ export async function ReceiptPermalinkView({
     );
   }
 
-  const [receipt, jwks] = await Promise.all([
-    findReceiptById(receiptId),
-    fetchPublicJwks(),
-  ]);
+  const [receipt, jwks] = await Promise.all([findReceiptById(receiptId), fetchPublicJwks()]);
 
   if (!receipt) {
     return (
-      <section className="mx-auto w-full max-w-3xl space-y-6 px-5 py-10 sm:px-8">
+      <section className={permalinkLayout}>
         <Link
           href={verifyHref}
           className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
@@ -192,15 +191,15 @@ export async function ReceiptPermalinkView({
           <span>{copy.backToVerifier}</span>
         </Link>
 
-        <header className="space-y-2 border-b border-border pb-5">
+        <header className="space-y-1.5 border-b border-border pb-5">
           <div className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <Clock className="size-3.5" aria-hidden="true" />
             <span>{copy.validFormatNotFound}</span>
           </div>
-          <h1 dir="ltr" className="break-all font-mono text-lg font-semibold text-foreground sm:text-xl">
+          <h1 dir="ltr" className={`${pageTitle} break-all font-mono`}>
             {receiptId}
           </h1>
-          <p className="max-w-[64ch] text-xs leading-relaxed text-muted-foreground">
+          <p className={pageSubtitle}>
             {copy.notFoundDescBefore}{' '}
             <bdi dir="ltr" className="font-mono text-foreground">
               X-Wireseal-Persist-Receipt: true
@@ -244,7 +243,7 @@ export async function ReceiptPermalinkView({
     : formatProviderShort(receipt.upstreamProvider);
 
   return (
-    <article className="mx-auto w-full max-w-3xl space-y-6 px-5 py-8 pb-16 sm:px-8">
+    <article className={permalinkLayout}>
       <Link
         href={verifyHref}
         className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
@@ -254,14 +253,14 @@ export async function ReceiptPermalinkView({
       </Link>
 
       {/* Swiss Typographic Receipt Header */}
-      <header className="space-y-4 border-b border-border pb-6">
+      <header className="space-y-1.5 border-b border-border pb-5">
         <div className="flex items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
             <div className="mt-0.5 shrink-0">
               <WiresealLogo size={24} />
             </div>
             <div className="min-w-0 space-y-1">
-              <h1 dir="ltr" className="break-all font-mono text-base font-semibold tracking-tight text-foreground sm:text-xl">
+              <h1 dir="ltr" className={`${pageTitle} break-all font-mono`}>
                 {receipt.modelServed}
               </h1>
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
@@ -355,31 +354,24 @@ export async function ReceiptPermalinkView({
         <StatusRow
           label={copy.merkleLabel}
           value={isCompacted ? copy.merkleCompacted : copy.merklePending}
-          detail={
-            isCompacted ? (
-              <bdi dir="ltr">leaf #{receipt.merkleIndex}</bdi>
-            ) : undefined
-          }
+          detail={isCompacted ? <bdi dir="ltr">leaf #{receipt.merkleIndex}</bdi> : undefined}
           tone={isCompacted ? 'verified' : 'neutral'}
         />
 
-        <StatusRow
-          label={copy.zdrLabel}
-          value={zdrStatus.label}
-          tone={zdrStatus.tone}
-        />
+        <StatusRow label={copy.zdrLabel} value={zdrStatus.label} tone={zdrStatus.tone} />
       </dl>
 
       {/* Collapsible Technical Proof Details */}
-      <details className="group/proof rounded-xl border border-border bg-surface">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-medium text-foreground select-none [&::-webkit-details-marker]:hidden">
-          <span>{copy.technicalProofToggle} +</span>
-          <ChevronDown
-            aria-hidden="true"
-            className="size-3.5 text-muted-foreground transition-transform duration-150 group-open/proof:rotate-180"
-          />
-        </summary>
-
+      <MinimalDisclosure
+        compact
+        className="group/proof rounded-xl border border-border bg-surface"
+        summaryClassName="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-medium text-foreground select-none [&::-webkit-details-marker]:hidden"
+        title={
+          <>
+            <span>{copy.technicalProofToggle}</span>
+          </>
+        }
+      >
         <div className="border-t border-border/80 px-4 pb-4 pt-1">
           <dl className="divide-y divide-border/70">
             <TechnicalRow label={copy.issuedAt} value={receipt.issuedAt} mono />
@@ -436,7 +428,7 @@ export async function ReceiptPermalinkView({
             .
           </p>
         </div>
-      </details>
+      </MinimalDisclosure>
     </article>
   );
 }

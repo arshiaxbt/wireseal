@@ -1,6 +1,9 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { Accordion } from '../animated-panels';
+import { motion, useReducedMotion } from 'motion/react';
+import { fadeMotion } from '@/lib/motion';
 import * as React from 'react';
 import Link from 'next/link';
 import {
@@ -18,14 +21,10 @@ import type {
   WiresealExhaustedProviderKind,
 } from '@wireseal/shared/header-constants';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
-import {
-  getAttachment,
-  type ChatMessage,
-  type ChatMessageAttachmentRef,
-} from '@/lib/chat-db';
+import { getAttachment, type ChatMessage, type ChatMessageAttachmentRef } from '@/lib/chat-db';
 import { CHAT_STREAM_INTERRUPTED, sanitizeCitationUrl } from '@/lib/chat-stream';
 import { formatProviderShort } from '@/lib/catalog-utils';
-import { formatMessage, type Locale } from '@/lib/i18n';
+import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn } from '@/lib/utils';
 import { CopyButton } from '@/components/copy-button';
@@ -150,10 +149,7 @@ export function classifyExhaustedProviderKind(item: {
   ) {
     return 'timeout';
   }
-  if (
-    (typeof item.status === 'number' && item.status >= 500) ||
-    item.retryAfterSeconds <= 0
-  ) {
+  if ((typeof item.status === 'number' && item.status >= 500) || item.retryAfterSeconds <= 0) {
     return 'upstream_error';
   }
   return 'rate_limited';
@@ -166,10 +162,7 @@ export function isCooldownExhaustedEntry(item: {
   readonly retryAfterSeconds: number;
 }): boolean {
   const kind = classifyExhaustedProviderKind(item);
-  return (
-    (kind === 'rate_limited' || kind === 'quota_exhausted') &&
-    item.retryAfterSeconds > 0
-  );
+  return (kind === 'rate_limited' || kind === 'quota_exhausted') && item.retryAfterSeconds > 0;
 }
 
 export function formatExhaustedProviderBadge(item: WiresealExhaustedProviderInfo): {
@@ -196,11 +189,15 @@ export function formatExhaustedProviderBadge(item: WiresealExhaustedProviderInfo
   }
   return {
     kind,
-    label: retrySec > 0 ? `${prov} 429 cooldown · resets in ${retrySec}s` : `${prov} 429 rate limit`,
+    label:
+      retrySec > 0 ? `${prov} 429 cooldown · resets in ${retrySec}s` : `${prov} 429 rate limit`,
   };
 }
 
-function formatLimitTypeLabel(limitType: string | undefined, code: string | undefined): string | null {
+function formatLimitTypeLabel(
+  limitType: string | undefined,
+  code: string | undefined,
+): string | null {
   if (limitType === 'rpd' || code === 'user_rpd_exceeded' || code === 'global_rpd_exceeded') {
     return 'Daily RPD exhausted';
   }
@@ -213,7 +210,11 @@ function formatLimitTypeLabel(limitType: string | undefined, code: string | unde
   if (limitType === 'balance_exhausted' || code === 'upstream_balance_exhausted') {
     return '$0 balance exhausted';
   }
-  if (limitType === 'cooldown' || code === 'provider_cooldown_exhausted' || code === 'upstream_rate_limited') {
+  if (
+    limitType === 'cooldown' ||
+    code === 'provider_cooldown_exhausted' ||
+    code === 'upstream_rate_limited'
+  ) {
     return '429 cooldown';
   }
   return null;
@@ -227,13 +228,16 @@ export const ChatTurn = React.memo(function ChatTurn({
   onRegenerate,
   onRetryWithNeverStop,
 }: ChatTurnProps) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
+  const thinkingId = React.useId();
+  const reduceMotion = useReducedMotion();
   const [thinkingOpen, setThinkingOpen] = React.useState(false);
   const [fetchingProof, setFetchingProof] = React.useState(false);
 
   const safeCitations = React.useMemo(() => {
     if (!message.citations || message.citations.length === 0) return [];
-    const out: Array<{ readonly title: string; readonly url: string; readonly snippet?: string }> = [];
+    const out: Array<{ readonly title: string; readonly url: string; readonly snippet?: string }> =
+      [];
     for (const c of message.citations) {
       const safeUrl = sanitizeCitationUrl(c.url);
       if (!safeUrl) continue;
@@ -274,7 +278,9 @@ export const ChatTurn = React.memo(function ChatTurn({
 
   const meta = message.receiptMeta;
   const displayModel = meta?.modelServed || message.modelId || 'wireseal';
-  const displayProvider = meta?.upstreamProvider ? formatProviderShort(meta.upstreamProvider) : null;
+  const displayProvider = meta?.upstreamProvider
+    ? formatProviderShort(meta.upstreamProvider)
+    : null;
   const reasoning = message.reasoning ?? '';
   const hasReasoning = reasoning.trim().length > 0;
   const thinkingSec =
@@ -293,7 +299,11 @@ export const ChatTurn = React.memo(function ChatTurn({
   }
 
   return (
-    <article aria-label="Assistant reply" className="group/turn min-w-0 space-y-2.5 wrap-anywhere">
+    <motion.article
+      {...fadeMotion(reduceMotion, 0.16)}
+      aria-label="Assistant reply"
+      className="group/turn min-w-0 space-y-2.5 wrap-anywhere"
+    >
       {/* Subtle 1-line model header */}
       <div className="flex items-center gap-2 text-[11.5px] text-muted-foreground">
         <span
@@ -328,8 +338,9 @@ export const ChatTurn = React.memo(function ChatTurn({
           <button
             type="button"
             aria-expanded={thinkingOpen}
+            aria-controls={thinkingId}
             onClick={() => setThinkingOpen((prev) => !prev)}
-            className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+            className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
           >
             {isThinkingActive && (
               <span
@@ -353,14 +364,14 @@ export const ChatTurn = React.memo(function ChatTurn({
             />
           </button>
 
-          {thinkingOpen && hasReasoning && (
+          <Accordion id={thinkingId} open={thinkingOpen && hasReasoning}>
             <div
               dir="auto"
               className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground"
             >
               {renderChatText(reasoning)}
             </div>
-          )}
+          </Accordion>
         </div>
       )}
 
@@ -436,19 +447,20 @@ export const ChatTurn = React.memo(function ChatTurn({
       )}
 
       {/* Structured Limit-Exhaustion / Provider-Accurate Error Banner */}
-      {message.error && (() => {
-        const errCtx = message.errorContext;
-        const exhausted = errCtx?.exhaustedProviders ?? [];
-        const required = errCtx?.requiredProviders ?? [];
-        const connected = errCtx?.connectedProviders ?? [];
-        const limitLabel = formatLimitTypeLabel(errCtx?.limitType, errCtx?.code);
-        const primaryTargetProvider = required[0] ?? exhausted[0]?.provider;
-        const keysHref = primaryTargetProvider
-          ? `/keys?provider=${encodeURIComponent(primaryTargetProvider)}`
-          : '/keys';
-        const retryHandler = onRetryWithNeverStop;
-        const showNeverStopRetry = Boolean(
-          retryHandler &&
+      {message.error &&
+        (() => {
+          const errCtx = message.errorContext;
+          const exhausted = errCtx?.exhaustedProviders ?? [];
+          const required = errCtx?.requiredProviders ?? [];
+          const connected = errCtx?.connectedProviders ?? [];
+          const limitLabel = formatLimitTypeLabel(errCtx?.limitType, errCtx?.code);
+          const primaryTargetProvider = required[0] ?? exhausted[0]?.provider;
+          const keysHref = primaryTargetProvider
+            ? `/keys?provider=${encodeURIComponent(primaryTargetProvider)}`
+            : '/keys';
+          const retryHandler = onRetryWithNeverStop;
+          const showNeverStopRetry = Boolean(
+            retryHandler &&
             (errCtx?.suggestedModifiers?.includes(':never-stop') ||
               exhausted.length > 0 ||
               required.length > 0 ||
@@ -464,186 +476,192 @@ export const ChatTurn = React.memo(function ChatTurn({
               /\b(401|402|429|503)\b|rate[- ]?limit|quota|cooldown|exhausted|credential|unauthorized|unavailable/i.test(
                 message.error!,
               )),
-        );
-        const showAddKeyLink =
-          errCtx?.code === 'user_credential_required' ||
-          required.length > 0 ||
-          exhausted.length > 0 ||
-          message.error!.toLowerCase().includes('credential') ||
-          message.error!.toLowerCase().includes('provider') ||
-          message.error!.toLowerCase().includes('unauthorized');
-        const openRouterUnsupported =
-          errCtx?.code === 'user_credential_required' &&
-          required.length > 0 &&
-          !required.includes('openrouter') &&
-          connected.includes('openrouter');
-        const unconnectedRequired = required.filter((p) => !connected.includes(p));
-        const displayRequired = unconnectedRequired.length > 0 ? unconnectedRequired : required;
+          );
+          const showAddKeyLink =
+            errCtx?.code === 'user_credential_required' ||
+            required.length > 0 ||
+            exhausted.length > 0 ||
+            message.error!.toLowerCase().includes('credential') ||
+            message.error!.toLowerCase().includes('provider') ||
+            message.error!.toLowerCase().includes('unauthorized');
+          const openRouterUnsupported =
+            errCtx?.code === 'user_credential_required' &&
+            required.length > 0 &&
+            !required.includes('openrouter') &&
+            connected.includes('openrouter');
+          const unconnectedRequired = required.filter((p) => !connected.includes(p));
+          const displayRequired = unconnectedRequired.length > 0 ? unconnectedRequired : required;
 
-        return (
-          <div
-            role="alert"
-            className="flex items-start gap-2.5 rounded-e-lg border-s-2 border-failed bg-failed/5 px-3 py-2.5 text-xs text-failed"
-          >
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-            <div className="min-w-0 flex-1 space-y-1.5">
-              {(exhausted.length > 0 || limitLabel || displayRequired.length > 0) && (
-                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
-                  {exhausted.map((item) => {
-                    const badge = formatExhaustedProviderBadge(item);
-                    const isTimeoutOrUpstream =
-                      badge.kind === 'timeout' || badge.kind === 'upstream_error';
-                    return (
-                      <span
-                        key={item.provider}
-                        dir="ltr"
-                        className={cn(
-                          'rounded border px-1.5 py-0.5 font-semibold',
-                          isTimeoutOrUpstream
-                            ? 'border-degraded/45 bg-degraded/10 text-degraded'
-                            : 'border-failed/35 bg-failed/10 text-failed',
-                        )}
+          return (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-e-lg border-s-2 border-failed bg-failed/5 px-3 py-2.5 text-xs text-failed"
+            >
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                {(exhausted.length > 0 || limitLabel || displayRequired.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+                    {exhausted.map((item) => {
+                      const badge = formatExhaustedProviderBadge(item);
+                      const isTimeoutOrUpstream =
+                        badge.kind === 'timeout' || badge.kind === 'upstream_error';
+                      return (
+                        <span
+                          key={item.provider}
+                          dir="ltr"
+                          className={cn(
+                            'rounded border px-1.5 py-0.5 font-semibold',
+                            isTimeoutOrUpstream
+                              ? 'border-degraded/45 bg-degraded/10 text-degraded'
+                              : 'border-failed/35 bg-failed/10 text-failed',
+                          )}
+                        >
+                          {badge.label}
+                        </span>
+                      );
+                    })}
+                    {exhausted.length === 0 && limitLabel && (
+                      <span className="rounded border border-failed/35 bg-failed/10 px-1.5 py-0.5 font-semibold text-failed">
+                        {limitLabel}
+                      </span>
+                    )}
+                    {displayRequired.length > 0 && (
+                      <span className="rounded border border-degraded/45 bg-degraded/10 px-1.5 py-0.5 font-semibold text-degraded">
+                        Requires{' '}
+                        {displayRequired
+                          .slice(0, 3)
+                          .map((p) => formatProviderShort(p))
+                          .join(' / ')}
+                        {openRouterUnsupported ? ' — OpenRouter not supported' : ''}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <p dir="auto" className="text-foreground/90">
+                  {message.error === CHAT_STREAM_INTERRUPTED
+                    ? t.extras.chat.interruptedMessage
+                    : renderChatText(message.error)}
+                </p>
+
+                {(showNeverStopRetry || showAddKeyLink) && (
+                  <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                    {showNeverStopRetry && retryHandler && (
+                      <button
+                        type="button"
+                        data-retry-never-stop="true"
+                        onClick={retryHandler}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2.5 py-0.5 text-[11px] font-medium text-verified hover:opacity-90 instrument-press"
                       >
-                        {badge.label}
-                      </span>
-                    );
-                  })}
-                  {exhausted.length === 0 && limitLabel && (
-                    <span className="rounded border border-failed/35 bg-failed/10 px-1.5 py-0.5 font-semibold text-failed">
-                      {limitLabel}
-                    </span>
-                  )}
-                  {displayRequired.length > 0 && (
-                    <span className="rounded border border-degraded/45 bg-degraded/10 px-1.5 py-0.5 font-semibold text-degraded">
-                      Requires {displayRequired.slice(0, 3).map((p) => formatProviderShort(p)).join(' / ')}
-                      {openRouterUnsupported ? ' — OpenRouter not supported' : ''}
-                    </span>
-                  )}
-                </div>
-              )}
-
-              <p dir="auto" className="text-foreground/90">
-                {message.error === CHAT_STREAM_INTERRUPTED
-                  ? t.extras.chat.interruptedMessage
-                  : renderChatText(message.error)}
-              </p>
-
-              {(showNeverStopRetry || showAddKeyLink) && (
-                <div className="flex flex-wrap items-center gap-3 pt-0.5">
-                  {showNeverStopRetry && retryHandler && (
-                    <button
-                      type="button"
-                      data-retry-never-stop="true"
-                      onClick={retryHandler}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2.5 py-0.5 text-[11px] font-medium text-verified hover:opacity-90 instrument-press"
-                    >
-                      <RefreshCw className="size-3 shrink-0" aria-hidden="true" />
-                      <span dir="auto">{t.chat.retryWithNeverStop}</span>
-                    </button>
-                  )}
-                  {showAddKeyLink && (
-                    <Link
-                      href={keysHref}
-                      className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:text-verified"
-                    >
-                      <span>
-                        {primaryTargetProvider
-                          ? `Add Free ${formatProviderShort(primaryTargetProvider)} Key`
-                          : t.chat.connectProvidersHint}
-                      </span>
-                      <ArrowUpRight className="size-3" aria-hidden="true" />
-                    </Link>
-                  )}
-                </div>
-              )}
+                        <RefreshCw className="size-3 shrink-0" aria-hidden="true" />
+                        <span dir="auto">{t.chat.retryWithNeverStop}</span>
+                      </button>
+                    )}
+                    {showAddKeyLink && (
+                      <Link
+                        href={keysHref}
+                        className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:text-verified"
+                      >
+                        <span>
+                          {primaryTargetProvider
+                            ? `Add Free ${formatProviderShort(primaryTargetProvider)} Key`
+                            : t.chat.connectProvidersHint}
+                        </span>
+                        <ArrowUpRight className="size-3" aria-hidden="true" />
+                      </Link>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        );
-      })()}
+          );
+        })()}
 
       {/* Quiet Minimal Turn Footer */}
-      {!isStreaming && (meta?.receiptId || meta?.compatFallback || message.content.trim().length > 0) && (
-        <footer className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
-          {message.content.trim().length > 0 && (
-            <CopyButton
-              value={message.content}
-              label={t.common.copy}
-              copiedLabel={t.common.copied}
-              iconOnly
-              className="size-6 rounded-md border-transparent hover:border-border"
-            />
-          )}
+      {!isStreaming &&
+        (meta?.receiptId || meta?.compatFallback || message.content.trim().length > 0) && (
+          <motion.footer
+            {...fadeMotion(reduceMotion)}
+            className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-muted-foreground"
+          >
+            {message.content.trim().length > 0 && (
+              <CopyButton
+                value={message.content}
+                label={t.common.copy}
+                copiedLabel={t.common.copied}
+                iconOnly
+                className="size-7 rounded-md border-transparent hover:border-border"
+              />
+            )}
 
-          {onRegenerate && (
-            <button
-              type="button"
-              onClick={onRegenerate}
-              aria-label={t.chat.regenerate}
-              title={t.chat.regenerate}
-              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-surface hover:text-foreground instrument-press"
-            >
-              <RefreshCw className="size-3" aria-hidden="true" />
-            </button>
-          )}
+            {onRegenerate && (
+              <button
+                type="button"
+                onClick={onRegenerate}
+                aria-label={t.chat.regenerate}
+                title={t.chat.regenerate}
+                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-surface hover:text-foreground instrument-press"
+              >
+                <RefreshCw className="size-3" aria-hidden="true" />
+              </button>
+            )}
 
-          {meta?.receiptId && (
-            <button
-              type="button"
-              onClick={() => void handleInspectClick()}
-              disabled={fetchingProof}
-              aria-label={t.chat.inspectProof}
-              title={t.chat.inspectProof}
-              className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-1.5 font-mono text-[10.5px] text-muted-foreground transition-colors hover:bg-surface hover:text-verified disabled:opacity-60 instrument-press"
-            >
-              {fetchingProof ? (
-                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-              ) : (
-                <ShieldCheck className="size-3 text-verified/80" aria-hidden="true" />
-              )}
-              {(() => {
-                const ms = typeof meta.latencyMs === 'number' ? meta.latencyMs : meta.ttftMs;
-                const parts: string[] = [];
-                if (typeof ms === 'number') parts.push(`${ms} ms`);
-                if (meta.failoverCount && meta.failoverCount > 0) {
-                  parts.push(`${meta.failoverCount} ${meta.failoverCount === 1 ? 'failover' : 'failovers'}`);
-                }
-                if (meta.zdrEnforced) parts.push('ZDR enforced');
-                if (parts.length === 0) return null;
-                return (
-                  <bdi dir="ltr" className="tabular-nums">
-                    {parts.join(' · ')}
-                  </bdi>
-                );
-              })()}
-            </button>
-          )}
+            {meta?.receiptId && (
+              <button
+                type="button"
+                onClick={() => void handleInspectClick()}
+                disabled={fetchingProof}
+                aria-label={t.chat.inspectProof}
+                title={t.chat.inspectProof}
+                className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-1.5 font-mono text-[10.5px] text-muted-foreground transition-colors hover:bg-surface hover:text-verified disabled:opacity-60 instrument-press"
+              >
+                {fetchingProof ? (
+                  <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                ) : (
+                  <ShieldCheck className="size-3 text-verified/80" aria-hidden="true" />
+                )}
+                {(() => {
+                  const ms = typeof meta.latencyMs === 'number' ? meta.latencyMs : meta.ttftMs;
+                  const parts: string[] = [];
+                  if (typeof ms === 'number') parts.push(`${ms} ms`);
+                  if (meta.failoverCount && meta.failoverCount > 0) {
+                    parts.push(`${meta.failoverCount} ${t.extras.poolHud.failovers}`);
+                  }
+                  if (meta.zdrEnforced) parts.push('ZDR enforced');
+                  if (parts.length === 0) return null;
+                  return (
+                    <bdi dir="ltr" className="tabular-nums">
+                      {parts.join(' · ')}
+                    </bdi>
+                  );
+                })()}
+              </button>
+            )}
 
-          {!meta?.receiptId && meta?.failoverCount && meta.failoverCount > 0 ? (
-            <bdi dir="ltr" className="font-mono text-[10px] text-muted-foreground tabular-nums">
-              {meta.failoverCount} {meta.failoverCount === 1 ? 'failover' : 'failovers'}
-            </bdi>
-          ) : null}
+            {!meta?.receiptId && meta?.failoverCount && meta.failoverCount > 0 ? (
+              <bdi dir="ltr" className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                {meta.failoverCount} {t.extras.poolHud.failovers}
+              </bdi>
+            ) : null}
 
-          {meta?.compatFallback && (
-            <bdi dir="ltr" title="X-Wireseal-Compat-Fallback" className="font-mono text-[10px]">
-              compat fallback · {meta.compatFallback}
-            </bdi>
-          )}
+            {meta?.compatFallback && (
+              <span title="X-Wireseal-Compat-Fallback" className="font-mono text-[10px]">
+                {t.workspace.compatibility} · <bdi dir="ltr">{meta.compatFallback}</bdi>
+              </span>
+            )}
 
-          {meta?.redactedCount && meta.redactedCount > 0 ? (
-            <span dir="ltr" className="font-mono text-[10px] text-verified/85">
-              redacted {meta.redactedCount}
-            </span>
-          ) : null}
+            {meta?.redactedCount && meta.redactedCount > 0 ? (
+              <span className="font-mono text-[10px] text-verified">
+                {t.workspace.redacted} {meta.redactedCount}
+              </span>
+            ) : null}
 
-          {meta?.cacheStatus === 'HIT' && (
-            <span dir="ltr" className="font-mono text-[10px] text-verified/85">
-              cached
-            </span>
-          )}
-        </footer>
-      )}
-    </article>
+            {meta?.cacheStatus === 'HIT' && (
+              <span className="font-mono text-[10px] text-verified">{t.extras.misc.cacheHit}</span>
+            )}
+          </motion.footer>
+        )}
+    </motion.article>
   );
 });
 

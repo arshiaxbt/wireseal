@@ -30,23 +30,6 @@ const LazyQuotaCalculatorModal = dynamic(
   { ssr: false },
 );
 
-const OVERLAY_EXIT_UNMOUNT_MS = 240;
-
-function useOverlayMounted(open: boolean): boolean {
-  const [mounted, setMounted] = React.useState(open);
-
-  React.useEffect(() => {
-    if (open) {
-      setMounted(true);
-      return;
-    }
-    const timer = window.setTimeout(() => setMounted(false), OVERLAY_EXIT_UNMOUNT_MS);
-    return () => window.clearTimeout(timer);
-  }, [open]);
-
-  return open || mounted;
-}
-
 /**
  * Conditionally mounts global overlays ONLY when opened so GetKeyModal (better-auth),
  * ProofDrawer, CommandPalette, QuotaCalculatorModal, and the static fallback catalog
@@ -57,10 +40,14 @@ function useOverlayMounted(open: boolean): boolean {
 export function LazyOverlays() {
   const { keyModalOpen, proofTargetOpen, paletteOpen, calculatorOpen } = useWireseal();
   const core = useWiresealCore();
-  const showKeyModal = useOverlayMounted(keyModalOpen);
-  const showProofDrawer = useOverlayMounted(proofTargetOpen);
-  const showPalette = useOverlayMounted(paletteOpen);
-  const showCalculator = useOverlayMounted(calculatorOpen);
+  const [retainKeyModal, setRetainKeyModal] = React.useState(false);
+  const showKeyModal = keyModalOpen || retainKeyModal;
+  const [retainProofDrawer, setRetainProofDrawer] = React.useState(false);
+  const showProofDrawer = proofTargetOpen || retainProofDrawer;
+  const [retainPalette, setRetainPalette] = React.useState(false);
+  const showPalette = paletteOpen || retainPalette;
+  const [retainCalculator, setRetainCalculator] = React.useState(false);
+  const showCalculator = calculatorOpen || retainCalculator;
 
   // Lock whether this open session needs the static fallback DirectoryProvider when an overlay
   // first opens so late-registering route providers never reparent/remount an active modal!
@@ -76,10 +63,10 @@ export function LazyOverlays() {
 
   const overlays = (
     <>
-      {showKeyModal && <LazyGetKeyModal />}
-      {showProofDrawer && <LazyProofDrawer />}
-      {showPalette && <LazyCommandPalette />}
-      {showCalculator && <LazyQuotaCalculatorModal />}
+      {showKeyModal && <LazyGetKeyModal onPresenceChange={setRetainKeyModal} />}
+      {showProofDrawer && <LazyProofDrawer onPresenceChange={setRetainProofDrawer} />}
+      {showPalette && <LazyCommandPalette onPresenceChange={setRetainPalette} />}
+      {showCalculator && <LazyQuotaCalculatorModal onPresenceChange={setRetainCalculator} />}
     </>
   );
 

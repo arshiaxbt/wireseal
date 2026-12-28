@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { getServerMessages } from '../src/lib/i18n/server';
 import { expect, test, type Page } from '@playwright/test';
-import { loadLocaleMessages } from '../src/lib/i18n';
 import { fa } from '../src/lib/i18n/locales/fa';
 import {
   getLocaleDirection,
@@ -11,10 +11,28 @@ import {
 import { localizePath } from '../src/lib/i18n/routing';
 
 // Covers Latin (en, es), CJK (zh, ja), and both RTL scripts (fa, ar) on 375px mobile viewports
-const E2E_MOBILE_LOCALES = ['en', 'fa', 'zh', 'es', 'ja', 'ar'] as const satisfies readonly Locale[];
+const E2E_MOBILE_LOCALES = [
+  'en',
+  'fa',
+  'zh',
+  'es',
+  'ja',
+  'ar',
+] as const satisfies readonly Locale[];
 
 const routes = [
-  '/', '/models', '/chat', '/keys', '/observatory', '/verify', '/providers', '/guides', '/pricing',
+  '/',
+  '/models',
+  '/chat',
+  '/keys',
+  '/connect',
+  '/status',
+  '/developers',
+  '/observatory',
+  '/verify',
+  '/providers',
+  '/guides',
+  '/pricing',
 ];
 const controls = ['button', 'textbox', 'searchbox', 'combobox', 'checkbox'] as const;
 
@@ -59,7 +77,10 @@ for (const locale of E2E_MOBILE_LOCALES) {
           path: location.pathname,
           lang: html.lang,
           dir: getComputedStyle(html).direction,
-          overflow: Math.max(html.scrollWidth - html.clientWidth, main.scrollWidth - main.clientWidth),
+          overflow: Math.max(
+            html.scrollWidth - html.clientWidth,
+            main.scrollWidth - main.clientWidth,
+          ),
         };
       });
       expect(layout).toEqual({
@@ -78,7 +99,7 @@ for (const locale of E2E_MOBILE_LOCALES) {
   test(`${locale} /observatory fits long model IDs and copies the Merkle command at 375px`, async ({
     page,
   }) => {
-    const { observatory, common } = await loadLocaleMessages(locale);
+    const { observatory, common } = getServerMessages(locale);
     const modelId = `test/${'long-model-id-'.repeat(12)}`;
     const clean = {
       modelId: 'test/matched',
@@ -155,7 +176,9 @@ for (const locale of E2E_MOBILE_LOCALES) {
 
 test('Persian Observatory keeps coverage values aligned with their labels', async ({ page }) => {
   await visit(page, 'fa', '/observatory');
-  const coverage = page.locator(`main section :text-is("${fa.observatory.kpiProviderCoverage}") + div`);
+  const coverage = page.locator(
+    `main section :text-is("${fa.observatory.kpiProviderCoverage}") + div`,
+  );
   const alignment = await coverage.evaluate((value) => {
     const range = document.createRange();
     range.selectNodeContents(value);
@@ -168,7 +191,10 @@ for (const dialog of ['key', 'proof', 'compare']) {
   test(`Persian ${dialog} dialog aligns LTR model names on the right`, async ({ page }) => {
     await visit(page, 'fa', '/models');
     if (dialog === 'key') {
-      await page.locator('nav[aria-label="Mobile navigation"] button').click();
+      await page
+        .locator('[data-workspace-strip]')
+        .getByRole('button', { name: fa.common.getFreeKey })
+        .click();
     } else if (dialog === 'proof') {
       await page.locator('[data-model-row] button[aria-expanded=false]').first().click();
       await page.getByRole('button', { name: fa.home.signedReceipt, exact: true }).first().click();
@@ -176,7 +202,9 @@ for (const dialog of ['key', 'proof', 'compare']) {
       await page.locator('[data-compare-toggle]').first().click();
       await page.locator('[data-compare-launch]').click();
     }
-    const model = page.locator(dialog === 'compare' ? '[role=dialog] h3' : '[role=dialog] h2').first();
+    const model = page
+      .locator(dialog === 'compare' ? '[role=dialog] h3' : '[role=dialog] h2')
+      .first();
     await expect(model).toBeVisible();
     const styles = await model.evaluate((heading) => ({
       dialog: getComputedStyle(heading.closest('[role=dialog]')!).direction,
@@ -188,12 +216,23 @@ for (const dialog of ['key', 'proof', 'compare']) {
 }
 
 test('Spanish comparison button fits both its icon and label', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 812 });
   await visit(page, 'es', '/models');
   const nextModel = page.locator('[data-compare-toggle][aria-pressed=false]').first();
   await nextModel.click();
   await nextModel.click();
   const button = page.locator('[data-compare-launch]');
   await expect(button).toBeVisible();
+  await expect(page.locator('[data-chain-launch]')).toBeVisible();
+  expect(
+    await page.locator('[data-compare-dock]').evaluate((dock) => {
+      const rect = dock.getBoundingClientRect();
+      const nav = document.querySelector('nav.fixed.bottom-0')!;
+      return (
+        rect.left >= 0 && rect.right <= innerWidth && rect.bottom < nav.getBoundingClientRect().top
+      );
+    }),
+  ).toBe(true);
   const { inset, iconWidth, iconHeight } = await button.evaluate((element) => {
     const label = element.querySelector('span')!;
     const icon = element.querySelector('svg')!.getBoundingClientRect();

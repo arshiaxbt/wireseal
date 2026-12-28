@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { directoryLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { MinimalDisclosure } from '@/components/minimal-disclosure';
@@ -141,16 +142,28 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`,
   },
 ];
 
+const discoveryLinks = [
+  '/.well-known/ard.json',
+  '/.well-known/api-catalog',
+  '/.well-known/mcp/server-card.json',
+  '/.well-known/ai-catalog.json',
+  '/.well-known/agent-card.json',
+  '/auth.md',
+  '/ask',
+  '/server.json',
+  '/llms-full.txt',
+  '/pricing.md',
+  '/SKILL.md',
+] as const;
+
 export default function DevelopersPage() {
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-7 px-5 py-6 pb-16 sm:px-8">
+    <div className={directoryLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: DEVELOPERS_JSON_LD }} />
 
       <header className="space-y-1.5 border-b border-border pb-5">
-        <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-          API &amp; Developer Portal
-        </h1>
-        <p className="max-w-2xl text-xs text-muted-foreground sm:text-sm">
+        <h1 className={pageTitle}>API &amp; Developer Portal</h1>
+        <p className={pageSubtitle}>
           OpenAI, Anthropic (
           <code className="font-mono text-foreground">
             <bdi dir="ltr">/v1/messages</bdi>
@@ -523,41 +536,13 @@ curl -i https://api.wireseal.dev/v1/audio/transcriptions \\
           </a>
         </div>
 
-        <MinimalDisclosure title="Agent &amp; discovery manifests" meta={11}>
+        <MinimalDisclosure title="Agent &amp; discovery manifests" meta={discoveryLinks.length}>
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 font-mono text-[11.5px] text-secondary-foreground">
-            <a href="/.well-known/ard.json" className="hover:text-verified">
-              <bdi dir="ltr">/.well-known/ard.json</bdi>
-            </a>
-            <a href="/.well-known/api-catalog" className="hover:text-verified">
-              <bdi dir="ltr">/.well-known/api-catalog</bdi>
-            </a>
-            <a href="/.well-known/mcp/server-card.json" className="hover:text-verified">
-              <bdi dir="ltr">/.well-known/mcp/server-card.json</bdi>
-            </a>
-            <a href="/.well-known/ai-catalog.json" className="hover:text-verified">
-              <bdi dir="ltr">/.well-known/ai-catalog.json</bdi>
-            </a>
-            <a href="/.well-known/agent-card.json" className="hover:text-verified">
-              <bdi dir="ltr">/.well-known/agent-card.json</bdi>
-            </a>
-            <a href="/auth.md" className="hover:text-verified">
-              <bdi dir="ltr">/auth.md</bdi>
-            </a>
-            <a href="/ask" className="hover:text-verified">
-              <bdi dir="ltr">/ask</bdi>
-            </a>
-            <a href="/server.json" className="hover:text-verified">
-              <bdi dir="ltr">/server.json</bdi>
-            </a>
-            <a href="/llms-full.txt" className="hover:text-verified">
-              <bdi dir="ltr">/llms-full.txt</bdi>
-            </a>
-            <a href="/pricing.md" className="hover:text-verified">
-              <bdi dir="ltr">/pricing.md</bdi>
-            </a>
-            <a href="/SKILL.md" className="hover:text-verified">
-              <bdi dir="ltr">/SKILL.md</bdi>
-            </a>
+            {discoveryLinks.map((href) => (
+              <a key={href} href={href} className="hover:text-verified">
+                <bdi dir="ltr">{href}</bdi>
+              </a>
+            ))}
           </div>
         </MinimalDisclosure>
       </section>

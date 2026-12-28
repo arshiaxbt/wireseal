@@ -7,8 +7,9 @@ declare module '@playwright/test' {
   export interface Locator {
     first(): Locator;
     getByRole(role: string, options?: { name?: string | RegExp; exact?: boolean }): Locator;
-    getByText(text: string, options?: { exact?: boolean }): Locator;
+    getByText(text: string | RegExp, options?: { exact?: boolean }): Locator;
     click(): Promise<void>;
+    fill(value: string): Promise<void>;
     evaluate<R>(fn: (element: HTMLElement) => R): Promise<R>;
     count(): Promise<number>;
     textContent(): Promise<string | null>;
@@ -38,10 +39,15 @@ declare module '@playwright/test' {
   }
 
   export interface Route {
-    fulfill(options: { json: unknown }): Promise<void>;
+    request(): { method(): string };
+    continue(): Promise<void>;
+    fulfill(options: { json: unknown; status?: number }): Promise<void>;
   }
 
   export interface Page {
+    keyboard: { press(key: string): Promise<void> };
+    setViewportSize(size: { width: number; height: number }): Promise<void>;
+    addInitScript(fn: () => void): Promise<void>;
     route(pattern: string, handler: (route: Route) => Promise<void>): Promise<void>;
     goto(
       url: string,
@@ -70,6 +76,8 @@ declare module '@playwright/test' {
     toBeLessThanOrEqual(expected: number): void;
     toContain(expected: string): void;
     toMatch(expected: RegExp | string): void;
+    toBeFocused(): Promise<void>;
+    toHaveValue(value: string): Promise<void>;
     toBeVisible(options?: { timeout?: number }): Promise<void>;
     toHaveAttribute(name: string, expected: string): Promise<void>;
     toHaveCount(count: number): Promise<void>;

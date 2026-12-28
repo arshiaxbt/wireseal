@@ -98,3 +98,7 @@ export {
   type LocaleMeta,
   type Messages,
 };
+
+export function formatChatSubtitle(template: string, models: number, locale: string) {
+  return formatMessage(template, { models: new Intl.NumberFormat(locale).format(models) });
+}

@@ -46,6 +46,10 @@ describe('Connect app studio', () => {
   ])('keeps the gallery closed for "%s"', (search) => {
     const html = renderStudio(search);
     expect(html).not.toMatch(/<(?:dialog|p|pre|code|form)\b/);
+    const header = html.match(/<header[^>]*data-workspace-strip[^>]*>[\s\S]*?<\/header>/)?.[0];
+    expect(header).toContain('Connect');
+    expect(header).not.toContain('gateway.example/v1');
+    expect(html.indexOf('gateway.example/v1')).toBeGreaterThan(html.indexOf('</header>'));
     expect(html).toContain('Find an app');
     expect(html).toContain('More apps');
     expect(html).toContain('MCP Server');

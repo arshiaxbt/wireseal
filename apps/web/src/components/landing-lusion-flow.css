@@ -954,6 +954,20 @@ html[lang="ar"] .lusion-emerald-dot {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .lusion-root
+    :is(
+      .lusion-icon-btn,
+      .lusion-lang-btn,
+      .lusion-star-pill,
+      .lusion-cta-pill,
+      .lusion-cta-secondary
+    ):active,
+  .lusion-rail-dot[data-active='true']::before {
+    transform: none;
+  }
+  [dir='rtl'] .lusion-root .lusion-cta-pill:hover .lusion-cta-arrow {
+    transform: scaleX(-1);
+  }
   .lusion-canvas,
   .lusion-root {
     transition: none;

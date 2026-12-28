@@ -45,7 +45,7 @@ export default function GlobalRouteError({
         </div>
 
         <div className="space-y-1.5">
-          <h1 className="text-base font-semibold tracking-tight text-foreground">
+          <h1 className="text-xl font-semibold tracking-[-0.025em] text-foreground">
             Something went wrong
           </h1>
           <p className="text-xs leading-relaxed text-muted-foreground">
@@ -67,14 +67,14 @@ export default function GlobalRouteError({
           <button
             type="button"
             onClick={reset}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
           >
             <RotateCcw className="size-3.5" />
             <span>Try Again</span>
           </button>
           <Link
             href="/models"
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border-strong bg-inset px-4 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border-strong bg-inset px-4 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
           >
             <Home className="size-3.5" />
             <span>Back to Models</span>

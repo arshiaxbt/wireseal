@@ -1,6 +1,7 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { Accordion, OverlayPresence, type OverlayProps } from './animated-panels';
 import * as React from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -26,7 +27,7 @@ import { useWireseal } from './app-providers';
 import { CopyButton } from './copy-button';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { TurnstileWidget } from './turnstile-widget';
-import { EASE_OUT } from '@/lib/motion';
+import { EASE_OUT, fadeMotion } from '@/lib/motion';
 import { formatContextLength } from '@/lib/utils';
 import { formatModelUnlockHint, formatProviderShort } from '@/lib/catalog-utils';
 import {
@@ -48,12 +49,12 @@ interface ModalCredentialSummary {
   readonly expiresAt?: string | null;
 }
 
-export function GetKeyModal() {
+export function GetKeyModal({ onPresenceChange }: OverlayProps = {}) {
   const { keyModalModel, closeKeyModal } = useWireseal();
   const reduceMotion = useReducedMotion();
 
   return (
-    <AnimatePresence>
+    <OverlayPresence onPresenceChange={onPresenceChange}>
       {keyModalModel && (
         <GetKeyModalDialog
           key="get-key-modal"
@@ -62,7 +63,7 @@ export function GetKeyModal() {
           reduceMotion={reduceMotion}
         />
       )}
-    </AnimatePresence>
+    </OverlayPresence>
   );
 }
 
@@ -224,8 +225,7 @@ function GetKeyModalDialog({
   const connectedModelRoutes = React.useMemo(
     () =>
       liveRoutes.filter(
-        (r) =>
-          activeVaultProviders.has(r.provider) && (!zdrOnly || r.privacyPolicy === 'zdr'),
+        (r) => activeVaultProviders.has(r.provider) && (!zdrOnly || r.privacyPolicy === 'zdr'),
       ),
     [liveRoutes, activeVaultProviders, zdrOnly],
   );
@@ -367,7 +367,7 @@ function GetKeyModalDialog({
         }}
         exit={{
           opacity: 0,
-          transition: { duration: reduceMotion ? 0.06 : 0.13, ease: EASE_OUT },
+          transition: { duration: reduceMotion ? 0.06 : 0.11, ease: EASE_OUT },
         }}
         onClick={onClose}
         className="fixed inset-0 bg-black/55 backdrop-blur-xs"
@@ -376,14 +376,12 @@ function GetKeyModalDialog({
       <motion.div
         ref={dialogRef}
         initial={
-          reduceMotion
-            ? { opacity: 0 }
-            : { opacity: 0, transform: 'scale(0.96) translateY(8px)' }
+          reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'scale(0.96) translateY(8px)' }
         }
         animate={{
           opacity: 1,
           transform: 'scale(1) translateY(0px)',
-          transition: { duration: reduceMotion ? 0.1 : 0.21, ease: EASE_OUT },
+          transition: { duration: reduceMotion ? 0.08 : 0.2, ease: EASE_OUT },
         }}
         exit={
           reduceMotion
@@ -431,7 +429,7 @@ function GetKeyModalDialog({
 
         {/* BLOCK 2: Primary CTA (1-Click OAuth or Create Key / Revealed Key) */}
         <div className="space-y-3 border-y border-border py-4 text-xs">
-          {isSignedIn && !loadingKeys && !zdrBlockedOnModel && (
+          <Accordion open={isSignedIn && !loadingKeys && !zdrBlockedOnModel}>
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               {connectedModelRoutes.length > 0 ? (
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5 font-medium text-verified">
@@ -439,9 +437,7 @@ function GetKeyModalDialog({
                   <span>
                     {copy.readyViaPrefix}{' '}
                     <span dir="ltr">
-                      {connectedModelRoutes
-                        .map((r) => formatProviderShort(r.provider))
-                        .join(' · ')}
+                      {connectedModelRoutes.map((r) => formatProviderShort(r.provider)).join(' · ')}
                     </span>
                     {connectedModelRoutes.every((r) =>
                       ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider),
@@ -479,143 +475,157 @@ function GetKeyModalDialog({
                 )
               )}
             </div>
-          )}
+          </Accordion>
 
-          {isSignedIn ? (
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-foreground">{copy.apiKeyLabel}</span>
-                <div className="flex items-center gap-3">
+          <AnimatePresence initial={false} mode="wait">
+            {isSignedIn ? (
+              <motion.div key="account" {...fadeMotion(reduceMotion)} className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-foreground">{copy.apiKeyLabel}</span>
+                  <div className="flex items-center gap-3">
+                    <Link
+                      href={keysHref}
+                      onClick={onClose}
+                      className="text-[11px] font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                    >
+                      {copy.manageVault}
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => void handleInstantMint()}
+                      disabled={creating}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
+                    >
+                      {creating ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <Plus className="size-3" />
+                      )}
+                      {mintedKey || existingKeys.length > 0
+                        ? copy.mintAnotherBtn
+                        : copy.createKeyBtn}
+                    </button>
+                  </div>
+                </div>
+
+                {shouldMountTurnstile && (
+                  <TurnstileWidget onToken={setTurnstileToken} resetNonce={turnstileNonce} />
+                )}
+
+                <motion.div
+                  key={
+                    mintedKey
+                      ? 'created'
+                      : loadingKeys
+                        ? 'loading'
+                        : existingKeys.length
+                          ? 'existing'
+                          : 'empty'
+                  }
+                  {...fadeMotion(reduceMotion)}
+                >
+                  {mintedKey ? (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <code
+                          dir="ltr"
+                          className="min-w-0 break-all font-mono text-xs text-verified select-all"
+                        >
+                          {mintedKey}
+                        </code>
+                        <CopyButton
+                          value={mintedKey}
+                          variant="primary"
+                          label={t.common.copy}
+                          copiedLabel={t.common.copied}
+                          className="shrink-0"
+                        />
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {copy.shownOnceBeforeLink}{' '}
+                        <Link
+                          href={connectHref}
+                          onClick={onClose}
+                          className="text-foreground underline underline-offset-4"
+                        >
+                          <span dir="ltr">/connect</span>
+                        </Link>
+                        {copy.shownOnceAfterLink}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="min-w-0 font-mono text-xs text-secondary-foreground">
+                      {loadingKeys ? (
+                        <span className="font-sans text-muted-foreground">
+                          {copy.loadingKeysVault}
+                        </span>
+                      ) : existingKeys[0] ? (
+                        <span dir="ltr" className="truncate">
+                          {existingKeys[0].start}••••••••
+                        </span>
+                      ) : (
+                        <span className="font-sans text-muted-foreground">
+                          {copy.clickCreateKeyHint}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </motion.div>
+              </motion.div>
+            ) : servingOAuthProviders.length > 0 && !zdrBlockedOnModel ? (
+              <motion.div key="oauth" {...fadeMotion(reduceMotion)} className="flex flex-col gap-2">
+                {servingOAuthProviders.map((opt, idx) => (
+                  <a
+                    key={opt.provider}
+                    href={opt.startPath}
+                    className={
+                      idx === 0
+                        ? 'inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-full bg-primary px-4 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press'
+                        : 'inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-full border border-border-strong bg-surface px-4 py-1.5 text-center text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press'
+                    }
+                  >
+                    <Zap className="size-3.5 shrink-0" />
+                    <span className="break-words">{opt.label}</span>
+                  </a>
+                ))}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-muted-foreground">
+                  <span>{copy.oneClickExplanation}</span>
                   <Link
                     href={keysHref}
                     onClick={onClose}
-                    className="text-[11px] font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                    className="shrink-0 font-medium text-foreground underline underline-offset-4 hover:opacity-85"
                   >
-                    {copy.manageVault}
+                    {copy.signInWithEmail}
                   </Link>
-                  <button
-                    type="button"
-                    onClick={() => void handleInstantMint()}
-                    disabled={creating}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
+                </div>
+              </motion.div>
+            ) : !zdrBlockedOnModel ? (
+              <motion.div key="byok" {...fadeMotion(reduceMotion)} className="flex flex-col gap-2">
+                <Link
+                  href={providerSetupHref}
+                  onClick={onClose}
+                  className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                >
+                  <KeyRound className="size-3.5 shrink-0" />
+                  <span className="break-words">
+                    {formatMessage(copy.addFreeProviderKeyCta, { provider: primaryProviderName })}
+                  </span>
+                </Link>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <span>{formatMessage(copy.byokHint, { provider: primaryProviderName })}</span>
+                  <Link
+                    href={keysHref}
+                    onClick={onClose}
+                    className="shrink-0 font-medium text-foreground underline underline-offset-4 hover:opacity-85"
                   >
-                    {creating ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : (
-                      <Plus className="size-3" />
-                    )}
-                    {mintedKey || existingKeys.length > 0
-                      ? copy.mintAnotherBtn
-                      : copy.createKeyBtn}
-                  </button>
+                    {copy.signInWithEmail}
+                  </Link>
                 </div>
-              </div>
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
 
-              {shouldMountTurnstile && (
-                <TurnstileWidget
-                  onToken={setTurnstileToken}
-                  resetNonce={turnstileNonce}
-                />
-              )}
-
-              {mintedKey ? (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <code
-                      dir="ltr"
-                      className="min-w-0 break-all font-mono text-xs text-verified select-all"
-                    >
-                      {mintedKey}
-                    </code>
-                    <CopyButton
-                      value={mintedKey}
-                      variant="primary"
-                      label={t.common.copy}
-                      copiedLabel={t.common.copied}
-                      className="shrink-0"
-                    />
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    {copy.shownOnceBeforeLink}{' '}
-                    <Link
-                      href={connectHref}
-                      onClick={onClose}
-                      className="text-foreground underline underline-offset-4"
-                    >
-                      <span dir="ltr">/connect</span>
-                    </Link>
-                    {copy.shownOnceAfterLink}
-                  </p>
-                </div>
-              ) : (
-                <div className="min-w-0 font-mono text-xs text-secondary-foreground">
-                  {loadingKeys ? (
-                    <span className="font-sans text-muted-foreground">{copy.loadingKeysVault}</span>
-                  ) : existingKeys[0] ? (
-                    <span dir="ltr" className="truncate">
-                      {existingKeys[0].start}••••••••
-                    </span>
-                  ) : (
-                    <span className="font-sans text-muted-foreground">
-                      {copy.clickCreateKeyHint}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          ) : servingOAuthProviders.length > 0 && !zdrBlockedOnModel ? (
-            <div className="flex flex-col gap-2">
-              {servingOAuthProviders.map((opt, idx) => (
-                <a
-                  key={opt.provider}
-                  href={opt.startPath}
-                  className={
-                    idx === 0
-                      ? 'inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-full bg-primary px-4 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press'
-                      : 'inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-full border border-border-strong bg-surface px-4 py-1.5 text-center text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press'
-                  }
-                >
-                  <Zap className="size-3.5 shrink-0" />
-                  <span className="break-words">{opt.label}</span>
-                </a>
-              ))}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-muted-foreground">
-                <span>{copy.oneClickExplanation}</span>
-                <Link
-                  href={keysHref}
-                  onClick={onClose}
-                  className="shrink-0 font-medium text-foreground underline underline-offset-4 hover:opacity-85"
-                >
-                  {copy.signInWithEmail}
-                </Link>
-              </div>
-            </div>
-          ) : !zdrBlockedOnModel ? (
-            <div className="flex flex-col gap-2">
-              <Link
-                href={providerSetupHref}
-                onClick={onClose}
-                className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-              >
-                <KeyRound className="size-3.5 shrink-0" />
-                <span className="break-words">
-                  {formatMessage(copy.addFreeProviderKeyCta, { provider: primaryProviderName })}
-                </span>
-              </Link>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span>{formatMessage(copy.byokHint, { provider: primaryProviderName })}</span>
-                <Link
-                  href={keysHref}
-                  onClick={onClose}
-                  className="shrink-0 font-medium text-foreground underline underline-offset-4 hover:opacity-85"
-                >
-                  {copy.signInWithEmail}
-                </Link>
-              </div>
-            </div>
-          ) : null}
-
-          {zdrBlockedOnModel && (
+          <Accordion open={zdrBlockedOnModel}>
             <div
               role="alert"
               data-modal-zdr-422="true"
@@ -645,9 +655,20 @@ function GetKeyModalDialog({
                 </Link>
               </div>
             </div>
-          )}
+          </Accordion>
 
-          {error && <p className="text-[11px] text-failed">{copy[error]}</p>}
+          <AnimatePresence initial={false}>
+            {error && (
+              <motion.p
+                role="alert"
+                key={error}
+                {...fadeMotion(reduceMotion)}
+                className="text-[11px] text-failed"
+              >
+                {copy[error]}
+              </motion.p>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* BLOCK 3: Base URL + Model ID Copy Rows + Quiet ZDR-Only Toggle & Open /connect → */}

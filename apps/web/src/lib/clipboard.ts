@@ -33,7 +33,10 @@ export async function copyTextReliable(value: string): Promise<CopyResult> {
   textarea.style.top = '-9999px';
   textarea.style.left = '-9999px';
   textarea.style.opacity = '0';
-  document.body.appendChild(textarea);
+  const previous = document.activeElement;
+  const container =
+    previous?.closest('dialog[open]') ?? document.querySelector('dialog[open]') ?? document.body;
+  container.appendChild(textarea);
 
   try {
     textarea.focus();
@@ -47,6 +50,8 @@ export async function copyTextReliable(value: string): Promise<CopyResult> {
   } catch {
     return { ok: false, method: 'failed' };
   } finally {
-    document.body.removeChild(textarea);
+    textarea.remove();
+    if (previous instanceof HTMLElement && previous.isConnected)
+      previous.focus({ preventScroll: true });
   }
 }

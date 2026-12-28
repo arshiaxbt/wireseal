@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import Link from 'next/link';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
@@ -51,24 +52,23 @@ export function ModelsCatalogView({
       {/* Server-Rendered Full Catalog Index: collapsible 3C hairline ledger preserving 100% SSR SEO discovery */}
       <section
         aria-label={idx.languageModels}
-        className="mx-auto w-full max-w-[1360px] px-4 pb-8 sm:px-8 lg:px-10"
+        className="mx-auto w-full max-w-[1360px] px-4 pb-16 sm:px-8 lg:px-10"
       >
-        <details className="group border-y border-border/70">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
-            <span>
-              {formatMessage(idx.summaryTemplate, {
-                llms: ALL_MODELS.length,
-                media: MEDIA_MODELS.length,
-              })}
-            </span>
-            <span className="font-mono text-[10.5px] text-muted-foreground group-open:hidden">
-              {idx.expand}
-            </span>
-            <span className="hidden font-mono text-[10.5px] text-muted-foreground group-open:inline">
-              {idx.collapse}
-            </span>
-          </summary>
-
+        <MinimalDisclosure
+          compact
+          className="group border-y border-border/70"
+          summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 py-3 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+          title={
+            <>
+              <span>
+                {formatMessage(idx.summaryTemplate, {
+                  llms: ALL_MODELS.length,
+                  media: MEDIA_MODELS.length,
+                })}
+              </span>
+            </>
+          }
+        >
           <div className="space-y-6 border-t border-border/60 py-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 pb-4">
               <nav aria-label="Wireseal hubs" className="flex flex-wrap gap-3 text-xs text-muted-foreground">
@@ -149,7 +149,7 @@ export function ModelsCatalogView({
               </ul>
             </div>
           </div>
-        </details>
+        </MinimalDisclosure>
       </section>
     </>
   );

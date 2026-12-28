@@ -1,6 +1,7 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { Popover } from './animated-panels';
 import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -10,7 +11,7 @@ import { getModelPageHref } from '@/lib/model-slugs';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { WiresealLogo } from './wireseal-logo';
 import { useWireseal } from './app-providers';
-import { formatMessage, LOCALE_META, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
+import { formatMessage, LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
 import './landing-lusion-flow.css';
@@ -1904,42 +1905,41 @@ export function LandingLusionFlow() {
             >
               {LOCALE_META[locale].shortLabel}
             </button>
-            {langMenuOpen && (
-              <div
-                role="menu"
-                aria-label={t.nav.language}
-                dir={isRtl ? 'rtl' : 'ltr'}
-                className="panel-enter absolute end-0 top-full z-50 mt-2 grid w-64 grid-cols-2 gap-1 rounded-2xl border border-border-strong bg-surface-solid/95 p-1.5 shadow-2xl backdrop-blur-xl"
-              >
-                {SUPPORTED_LOCALES.map((code) => {
-                  const meta = LOCALE_META[code];
-                  const active = code === locale;
-                  return (
-                    <button
-                      key={code}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={active}
-                      onClick={() => {
-                        setLocale(code);
-                        setLangMenuOpen(false);
-                        langTriggerRef.current?.focus();
-                      }}
-                      className={
-                        active
-                          ? 'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg bg-primary px-2.5 py-1.5 text-start text-xs font-semibold text-primary-foreground transition-colors'
-                          : 'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-start text-xs text-foreground transition-colors hover:bg-surface-hover'
-                      }
-                    >
-                      <span className="truncate">{meta.nativeName}</span>
-                      <span className="shrink-0 font-mono text-[10px] opacity-75">
-                        {meta.shortLabel}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <Popover
+              open={langMenuOpen}
+              role="menu"
+              aria-label={t.nav.language}
+              dir={isRtl ? 'rtl' : 'ltr'}
+              className="absolute end-0 top-full z-50 mt-2 grid w-64 grid-cols-2 gap-1 rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl backdrop-blur-xl"
+            >
+              {SUPPORTED_LOCALES.map((code) => {
+                const meta = LOCALE_META[code];
+                const active = code === locale;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    onClick={() => {
+                      setLocale(code);
+                      setLangMenuOpen(false);
+                      langTriggerRef.current?.focus();
+                    }}
+                    className={
+                      active
+                        ? 'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg bg-primary px-2.5 py-1.5 text-start text-xs font-semibold text-primary-foreground transition-colors'
+                        : 'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-start text-xs text-foreground transition-colors hover:bg-surface-hover'
+                    }
+                  >
+                    <span className="truncate">{meta.nativeName}</span>
+                    <span className="shrink-0 font-mono text-[10px] opacity-75">
+                      {meta.shortLabel}
+                    </span>
+                  </button>
+                );
+              })}
+            </Popover>
           </div>
 
           <button

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { directoryLayout, pageHeader, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { MinimalDisclosure } from '@/components/minimal-disclosure';
@@ -113,7 +114,7 @@ export default function GuidesIndexPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-7 px-5 py-6 pb-16 sm:px-8">
+    <div className={directoryLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb */}
@@ -122,7 +123,7 @@ export default function GuidesIndexPage() {
           <Link href="/" className="hover:text-foreground">
             Home
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <span className="font-medium text-foreground" aria-current="page">
             Guides
           </span>
@@ -133,42 +134,37 @@ export default function GuidesIndexPage() {
       </div>
 
       {/* Calm Header + 1-Command CLI Bar */}
-      <header className="space-y-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div className="space-y-1.5">
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-              Setup Guides
-            </h1>
-            <p className="max-w-xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              Connect Claude Code, Cursor, Codex, Cline, Aider, SDKs, or ZDR pools in under a
-              minute.
-            </p>
-          </div>
-          <Link
-            href="/connect"
-            className="cta-glint instrument-press inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
-          >
-            <Terminal className="size-3.5" aria-hidden="true" />
-            <span>Interactive Connect</span>
-          </Link>
+      <header className={pageHeader}>
+        <div className="min-w-0 space-y-1.5">
+          <h1 className={pageTitle}>Setup Guides</h1>
+          <p className={pageSubtitle}>
+            Connect Claude Code, Cursor, Codex, Cline, Aider, SDKs, or ZDR pools in under a minute.
+          </p>
         </div>
-
-        {/* One-Command Auto-Setup Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-verified-border/60 bg-surface px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <Terminal className="size-4 shrink-0 text-verified" aria-hidden="true" />
-            <code dir="ltr" className="truncate font-mono text-xs font-medium text-foreground">
-              <bdi dir="ltr">{CLI_INIT_CMD}</bdi>
-            </code>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden text-[11px] text-muted-foreground sm:inline">
-              Auto-configures local coding tools
-            </span>
-            <CopyButton value={CLI_INIT_CMD} label="Copy" copiedLabel="Copied" />
-          </div>
-        </div>
+        <Link
+          href="/connect"
+          className="cta-glint instrument-press inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
+        >
+          <Terminal className="size-3.5" aria-hidden="true" />
+          <span>Interactive Connect</span>
+        </Link>
       </header>
+
+      {/* One-Command Auto-Setup Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-verified-border/60 bg-surface px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Terminal className="size-4 shrink-0 text-verified" aria-hidden="true" />
+          <code dir="ltr" className="truncate font-mono text-xs font-medium text-foreground">
+            <bdi dir="ltr">{CLI_INIT_CMD}</bdi>
+          </code>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="hidden text-[11px] text-muted-foreground sm:inline">
+            Auto-configures local coding tools
+          </span>
+          <CopyButton value={CLI_INIT_CMD} label="Copy" copiedLabel="Copied" />
+        </div>
+      </div>
 
       <div className="border-t border-border">
         {groups.map((group) => (

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Suspense } from 'react';
 import { cookies, headers } from 'next/headers';
-import { MAX_CREDENTIALS_PER_USER } from '@wireseal/shared/models';
+import { getServerMessages } from '@/lib/i18n/server';
+import { loadKeysUiStrings } from '@/components/keys-console-locales/server';
+import { WorkspaceHeaderStrip, ConsoleSkeleton } from '@/components/workspace-header-strip';
+import { workspaceLayout } from '@/lib/page-layout';
 import { getSocialAuthAvailability } from '@/lib/auth';
 import {
   DEMO_SESSION_COOKIE_NAME,
@@ -43,6 +46,7 @@ export async function KeysPageContent({ locale = 'en' }: { readonly locale?: Loc
     resendApiKey,
     cookieStore,
     reqHeaders,
+    ui,
   ] = await Promise.all([
     readRuntimeEnvVar('DATABASE_URL'),
     getSocialAuthAvailability(),
@@ -51,6 +55,7 @@ export async function KeysPageContent({ locale = 'en' }: { readonly locale?: Loc
     readRuntimeEnvVar('RESEND_API_KEY'),
     cookies(),
     headers(),
+    loadKeysUiStrings(locale),
   ]);
 
   const isDatabaseConfigured = Boolean(databaseUrl);
@@ -65,44 +70,44 @@ export async function KeysPageContent({ locale = 'en' }: { readonly locale?: Loc
     localDemoAllowed && cookieStore.get(DEMO_SESSION_COOKIE_NAME)?.value === '1';
   const hasInitialSessionCookie = Boolean(
     cookieStore.get('better-auth.session_token')?.value ||
-      cookieStore.get('__Secure-better-auth.session_token')?.value,
+    cookieStore.get('__Secure-better-auth.session_token')?.value,
   );
   const breadcrumbJsonLd = buildKeysBreadcrumbJsonLd(locale);
+  const consoleContent = (
+    <DirectoryProvider>
+      <KeysConsole
+        ui={ui}
+        isDatabaseConfigured={isDatabaseConfigured}
+        isGithubOAuthConfigured={isGithubOAuthConfigured}
+        isGoogleOAuthConfigured={isGoogleOAuthConfigured}
+        isTwitterOAuthConfigured={isTwitterOAuthConfigured}
+        isMagicLinkEmailConfigured={isMagicLinkEmailConfigured}
+        localDemoAllowed={localDemoAllowed}
+        initialDemoSignedIn={initialDemoSignedIn}
+        hasInitialSessionCookie={hasInitialSessionCookie}
+      />
+    </DirectoryProvider>
+  );
 
   return (
     <>
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: breadcrumbJsonLd }}
-      />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbJsonLd }} />
       <div data-clarity-mask="true">
-        <Suspense
-          fallback={
-            <div className="mx-auto max-w-4xl space-y-3 p-6 text-xs text-muted-foreground">
-              <p className="font-medium text-foreground">Wireseal API Keys &amp; BYOK Vault</p>
-              <p>
-                Mint free scoped <code className="font-mono">wsl_live_...</code> keys with custom
-                expiry, 1–120 RPM limits, 1-Click OAuth (OpenRouter, Kilo, BazaarLink, OrcaRouter,
-                Cloudflare Workers AI, Kado), zero-signup pools (AI Horde, BlockRun, Kilo Gateway), and up to{' '}
-                {MAX_CREDENTIALS_PER_USER} AES-256-GCM encrypted BYOK slots with 0% BYOK markup (as
-                of Dec 2026; advance notice provided before any policy change).
-              </p>
-            </div>
-          }
-        >
-          <DirectoryProvider>
-            <KeysConsole
-              isDatabaseConfigured={isDatabaseConfigured}
-              isGithubOAuthConfigured={isGithubOAuthConfigured}
-              isGoogleOAuthConfigured={isGoogleOAuthConfigured}
-              isTwitterOAuthConfigured={isTwitterOAuthConfigured}
-              isMagicLinkEmailConfigured={isMagicLinkEmailConfigured}
-              localDemoAllowed={localDemoAllowed}
-              initialDemoSignedIn={initialDemoSignedIn}
-              hasInitialSessionCookie={hasInitialSessionCookie}
-            />
-          </DirectoryProvider>
-        </Suspense>
+        {/* The signed-out view is ready on the server and needs no interim console. */}
+        {hasInitialSessionCookie || initialDemoSignedIn ? (
+          <Suspense
+            fallback={
+              <div className={workspaceLayout}>
+                <WorkspaceHeaderStrip title={getServerMessages(locale).keys.title} seed={2.4} />
+                <ConsoleSkeleton />
+              </div>
+            }
+          >
+            {consoleContent}
+          </Suspense>
+        ) : (
+          consoleContent
+        )}
       </div>
     </>
   );

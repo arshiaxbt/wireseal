@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { proseLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import Link from 'next/link';
 import { localizePath } from '@/lib/i18n/routing';
 import { getServerPagesCopy } from '@/lib/i18n/pages';
@@ -21,14 +22,12 @@ export function AboutPageContent({ locale = 'en' }: { readonly locale?: Locale }
   }).replace(/</g, '\\u003c');
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6 px-5 py-8 pb-16 sm:px-8">
+    <div className={proseLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbJsonLd }} />
 
       <header className="space-y-1.5 border-b border-border pb-5">
-        <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-          {a.h1}
-        </h1>
-        <p className="text-xs text-muted-foreground">{a.subtitle}</p>
+        <h1 className={pageTitle}>{a.h1}</h1>
+        <p className={pageSubtitle}>{a.subtitle}</p>
       </header>
 
       <article className="divide-y divide-border">

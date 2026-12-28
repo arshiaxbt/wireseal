@@ -7,15 +7,15 @@ export default function NotFound() {
     <div
       role="region"
       aria-label="Page not found"
-      className="flex min-h-[72dvh] w-full items-center justify-center px-6 py-16"
+      className="mx-auto flex min-h-[70dvh] w-full max-w-lg items-center justify-center p-6"
     >
-      <div className="panel-enter w-full max-w-md rounded-2xl border border-border bg-surface p-8 text-center backdrop-blur-xl">
+      <div className="panel-enter w-full rounded-2xl border border-border bg-surface p-6 text-center backdrop-blur-xl">
         <div className="mx-auto mb-5 flex w-fit items-center justify-center">
           <WiresealLogo size={40} className="text-foreground" />
         </div>
 
         <p className="font-mono text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground tabular-nums">
-          <span className="mr-2 inline-block h-1.5 w-1.5 rounded-full bg-verified align-middle" />
+          <span className="me-2 inline-block h-1.5 w-1.5 rounded-full bg-verified align-middle" />
           404 · Not Found
         </p>
 
@@ -30,9 +30,9 @@ export default function NotFound() {
         <div className="mt-7 flex justify-center">
           <Link
             href="/models"
-            className="instrument-press inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
+            className="instrument-press inline-flex h-9 items-center justify-center rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90"
           >
-            Back to Models →
+            Back to Models
           </Link>
         </div>
       </div>

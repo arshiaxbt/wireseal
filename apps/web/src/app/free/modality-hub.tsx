@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { directoryLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import * as React from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -460,7 +462,7 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-9 px-5 py-6 pb-16 sm:px-8">
+    <div className={directoryLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb */}
@@ -469,11 +471,11 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
           <Link href="/" className="hover:text-foreground">
             Home
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <Link href="/free-ai-api" className="hover:text-foreground">
             Free APIs
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <span className="font-medium text-foreground" aria-current="page">
             {config.shortTitle}
           </span>
@@ -485,15 +487,11 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
       </div>
 
       {/* Header + 4-Cell Spec Strip */}
-      <header className="space-y-5">
+      <header className="space-y-1.5 border-b border-border pb-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 space-y-1.5">
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-              {config.headline}
-            </h1>
-            <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              {config.metaDescription}
-            </p>
+            <h1 className={pageTitle}>{config.headline}</h1>
+            <p className={pageSubtitle}>{config.metaDescription}</p>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -666,11 +664,16 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
         </h2>
 
         <div className="divide-y divide-border border-y border-border">
-          <details className="group py-3">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
-              <span>Recurring zero-card provider limits ({providers.length})</span>
-              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
-            </summary>
+          <MinimalDisclosure
+            compact
+            className="group py-3"
+            summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground"
+            title={
+              <>
+                <span>Recurring zero-card provider limits ({providers.length})</span>
+              </>
+            }
+          >
             <div
               className="mt-3 overflow-x-auto border-t border-border"
               tabIndex={0}
@@ -723,18 +726,24 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
                 </tbody>
               </table>
             </div>
-          </details>
+          </MinimalDisclosure>
 
           {config.faqs.map((faq) => (
-            <details key={faq.question} className="group py-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
-                <span>{faq.question}</span>
-                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
-              </summary>
+            <MinimalDisclosure
+              compact
+              key={faq.question}
+              className="group py-3"
+              summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground"
+              title={
+                <>
+                  <span>{faq.question}</span>
+                </>
+              }
+            >
               <p className="mt-2 max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </details>
+            </MinimalDisclosure>
           ))}
         </div>
       </section>

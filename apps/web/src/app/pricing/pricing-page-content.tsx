@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { directoryLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import Link from 'next/link';
 import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import {
@@ -55,14 +56,12 @@ export function PricingPageContent({ locale = 'en' }: { readonly locale?: Locale
   }).replace(/</g, '\\u003c');
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6 px-5 py-8 pb-16 sm:px-8">
+    <div className={directoryLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
-      <header className="space-y-2 border-b border-border pb-5">
-        <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-          {p.h1}
-        </h1>
-        <p className="max-w-[68ch] text-xs leading-relaxed text-muted-foreground sm:text-sm">
+      <header className="space-y-1.5 border-b border-border pb-5">
+        <h1 className={pageTitle}>{p.h1}</h1>
+        <p className={pageSubtitle}>
           {p.subtitleBeforePrice}
           <strong className="text-foreground">{p.subtitlePrice}</strong>
           {p.subtitleMiddle}
@@ -73,14 +72,14 @@ export function PricingPageContent({ locale = 'en' }: { readonly locale?: Locale
           <Link
             href={localizePath('/keys', locale)}
             prefetch={false}
-            className="inline-flex min-h-9 items-center rounded-full bg-primary px-4 font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+            className="instrument-press inline-flex min-h-9 items-center rounded-full bg-primary px-4 font-semibold text-primary-foreground transition-opacity hover:opacity-90"
           >
             {p.ctaMintKey}
           </Link>
           <Link
             href={localizePath('/models', locale)}
             prefetch={false}
-            className="inline-flex min-h-9 items-center rounded-full border border-border px-4 font-medium text-foreground transition-colors hover:border-border-strong"
+            className="instrument-press inline-flex min-h-9 items-center rounded-full border border-border px-4 font-medium text-foreground transition-colors hover:border-border-strong"
           >
             {p.ctaBrowseModels}
           </Link>

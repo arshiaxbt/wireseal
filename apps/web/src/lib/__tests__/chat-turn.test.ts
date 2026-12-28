@@ -73,14 +73,18 @@ describe('Persian chat turns', () => {
         [HEADER_WIRESEAL_COMPAT_FALLBACK]: 'json_schema, tool_arguments',
       }),
     );
-    expect(renderTurn({ receiptMeta })).toContain('compat fallback · json_schema, tool_arguments');
-    expect(renderTurn({ receiptMeta }, true)).not.toContain('compat fallback');
-    expect(renderTurn({})).not.toContain('compat fallback');
+    expect(renderTurn({ receiptMeta })).toContain(
+      `${getServerMessages('fa').workspace.compatibility} · <bdi dir="ltr">json_schema, tool_arguments</bdi>`,
+    );
+    expect(renderTurn({ receiptMeta }, true)).not.toContain(
+      getServerMessages('fa').workspace.compatibility,
+    );
+    expect(renderTurn({})).not.toContain(getServerMessages('fa').workspace.compatibility);
     expect(renderTurn({ receiptMeta: { ...receiptMeta, compatFallback: null } })).not.toContain(
       'X-Wireseal-Compat-Fallback',
     );
     expect(renderTurn({ content: '', error: 'Upstream error', receiptMeta })).toContain(
-      'compat fallback · json_schema, tool_arguments',
+      `${getServerMessages('fa').workspace.compatibility} · <bdi dir="ltr">json_schema, tool_arguments</bdi>`,
     );
   });
 });

@@ -768,7 +768,7 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
     expect(chatSrc).toContain('aria-label={`${activeModelDisplayName} — ${t.chat.modelPicker}`}');
 
     const keysSrc = readFileSync(resolve(WEB_ROOT, 'src/components/keys-console.tsx'), 'utf8');
-    expect(keysSrc).toContain('aria-label={`${baseEndpoint} — ${ui.copyBaseUrl}`}');
+    expect(keysSrc).toContain('ariaLabel={`${baseEndpoint} — ${ui.copyBaseUrl}`}');
 
     // SEO metadata length tightening
     expect(String(chatMetadata.description).length).toBeLessThanOrEqual(152);

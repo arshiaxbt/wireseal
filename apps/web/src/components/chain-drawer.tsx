@@ -25,8 +25,8 @@ import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
-import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
-import { copyTextReliable } from '@/lib/clipboard';
+import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL, drawerMotion, fadeMotion } from '@/lib/motion';
+import { useClipboardFeedback } from '@/hooks/use-clipboard-feedback';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
@@ -68,14 +68,8 @@ export interface ChainDrawerProps {
 }
 
 export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps) {
-  const {
-    directory,
-    openKeyModal,
-    paletteOpen,
-    keyModalOpen,
-    proofTargetOpen,
-    calculatorOpen,
-  } = useWireseal();
+  const { directory, openKeyModal, paletteOpen, keyModalOpen, proofTargetOpen, calculatorOpen } =
+    useWireseal();
   const { isRtl, locale, t } = useI18n();
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
@@ -84,18 +78,16 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   const [activeAliasId, setActiveAliasId] = React.useState<string | null>(null);
   const [zdrOnly, setZdrOnly] = React.useState(false);
   const [zdrFilteredNotice, setZdrFilteredNotice] = React.useState<number>(0);
-  const [copiedTarget, setCopiedTarget] = React.useState<string | null>(null);
+  const { copiedKey: copiedTarget, copy: copyValue } = useClipboardFeedback(
+    `${chainIds.join(',')}:${zdrOnly}`,
+  );
   const [quickChainsOpen, setQuickChainsOpen] = React.useState(false);
-  const copyTimerRef = React.useRef<number | null>(null);
   const wasOpenRef = React.useRef(false);
 
   useDialogFocusTrap(drawerRef, open && mounted);
 
   React.useEffect(() => {
     setMounted(true);
-    return () => {
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    };
   }, []);
 
   const offlineProviderSet = React.useMemo(
@@ -126,10 +118,14 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   const quickChainPresets = React.useMemo<readonly DynamicChainPreset[]>(() => {
     const eligible = zdrOnly ? liveModels.filter((m) => entryHasLiveZdr(m)) : liveModels;
     const shortName = (entry: EnrichedModelEntry) =>
-      entry.model.name.replace(/\s*\([^)]*\)/g, '').split(/\s+/).slice(0, 2).join(' ');
+      entry.model.name
+        .replace(/\s*\([^)]*\)/g, '')
+        .split(/\s+/)
+        .slice(0, 2)
+        .join(' ');
 
-    const neverStopIds = getNeverStopChainForModel(NEVER_STOP_ALIAS_ID, { zdrOnly }).filter((id) =>
-      modelById.has(id) && (!zdrOnly || entryHasLiveZdr(modelById.get(id)!)),
+    const neverStopIds = getNeverStopChainForModel(NEVER_STOP_ALIAS_ID, { zdrOnly }).filter(
+      (id) => modelById.has(id) && (!zdrOnly || entryHasLiveZdr(modelById.get(id)!)),
     );
 
     const presets: DynamicChainPreset[] = [
@@ -260,9 +256,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
 
   const availableToAdd = React.useMemo(
     () =>
-      liveModels.filter(
-        (e) => !chainIds.includes(e.model.id) && (!zdrOnly || entryHasLiveZdr(e)),
-      ),
+      liveModels.filter((e) => !chainIds.includes(e.model.id) && (!zdrOnly || entryHasLiveZdr(e))),
     [liveModels, chainIds, zdrOnly, entryHasLiveZdr],
   );
 
@@ -314,17 +308,6 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     );
   }, [chainModelString, zdrOnly, locale]);
 
-  const copyValue = (text: string, target: string) => {
-    void copyTextReliable(text).then((res) => {
-      if (!res.ok) return;
-      setCopiedTarget(target);
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopiedTarget((prev) => (prev === target ? null : prev));
-      }, 1500);
-    });
-  };
-
   const moveStep = (index: number, delta: -1 | 1) => {
     const visibleIds = chainEntries.map((e) => e.model.id);
     const nextIdx = index + delta;
@@ -365,42 +348,14 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
           data-chain-drawer="true"
         >
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{
-              opacity: 1,
-              transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
-            }}
-            exit={{
-              opacity: 0,
-              transition: { duration: reduceMotion ? 0.06 : 0.13, ease: EASE_OUT },
-            }}
+            {...fadeMotion(reduceMotion, 0.16, 0.11)}
             onClick={onClose}
             className="fixed inset-0 bg-black/55 backdrop-blur-xs"
           />
 
           <motion.aside
             ref={drawerRef}
-            initial={
-              reduceMotion
-                ? { opacity: 0 }
-                : { transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)' }
-            }
-            animate={
-              reduceMotion
-                ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
-                : {
-                    transform: 'translateX(0%)',
-                    transition: { duration: 0.26, ease: EASE_DRAWER },
-                  }
-            }
-            exit={
-              reduceMotion
-                ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
-                : {
-                    transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)',
-                    transition: { duration: 0.19, ease: EASE_DRAWER },
-                  }
-            }
+            {...drawerMotion(reduceMotion, isRtl)}
             className="relative z-10 flex h-full w-full max-w-2xl flex-col overflow-x-hidden border-s border-border-strong bg-surface-solid text-foreground shadow-2xl"
           >
             {/* Header */}
@@ -427,7 +382,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
             </div>
 
             {/* Body */}
-            <div className="flex-1 space-y-5 overflow-y-auto p-5">
+            <div className="flex-1 space-y-5 overflow-y-auto p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
               {/* Ordered Step Ladder (Execution Order First) */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -481,7 +436,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                       }
                     }}
                     className={cn(
-                      'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 font-mono text-[10.5px] font-medium transition-colors',
+                      'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 font-mono text-[10.5px] font-medium transition-colors instrument-press',
                       zdrOnly
                         ? 'border-verified/60 bg-verified/12 text-verified'
                         : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
@@ -497,8 +452,8 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                     <div className="flex items-center gap-1.5">
                       <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
                       <span>
-                        Excluded {zdrFilteredNotice}{' '}
-                        {zdrFilteredNotice === 1 ? 'model' : 'models'} without live ZDR routes.
+                        Excluded {zdrFilteredNotice} {zdrFilteredNotice === 1 ? 'model' : 'models'}{' '}
+                        without live ZDR routes.
                       </span>
                     </div>
                     {chainEntries.length < 2 && (
@@ -513,7 +468,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                           setZdrFilteredNotice(0);
                           setActiveAliasId(null);
                         }}
-                        className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified"
+                        className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified instrument-press"
                       >
                         {t.extras.chainDrawer.loadTopZdr}
                       </button>
@@ -533,7 +488,8 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                             .filter(
                               (r) =>
                                 evaluateRouteHealth(r, { offlineProviders: offlineProviderSet })
-                                  .live && (!zdrOnly || r.privacyPolicy === 'zdr'),
+                                  .live &&
+                                (!zdrOnly || r.privacyPolicy === 'zdr'),
                             )
                             .map((r) => formatProviderShort(r.provider)),
                         ),
@@ -632,7 +588,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                                 disabled={idx === 0}
                                 onClick={() => moveStep(idx, -1)}
                                 aria-label={`Move ${entry.model.name} up`}
-                                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-25"
+                                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-25 instrument-press"
                               >
                                 <ArrowUp className="size-3.5" />
                               </button>
@@ -641,7 +597,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                                 disabled={idx === chainEntries.length - 1}
                                 onClick={() => moveStep(idx, 1)}
                                 aria-label={`Move ${entry.model.name} down`}
-                                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-25"
+                                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-25 instrument-press"
                               >
                                 <ArrowDown className="size-3.5" />
                               </button>
@@ -649,7 +605,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                                 type="button"
                                 onClick={() => removeStep(entry.model.id)}
                                 aria-label={`Remove ${entry.model.name} from chain`}
-                                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-failed"
+                                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-failed instrument-press"
                               >
                                 <X className="size-3.5" />
                               </button>
@@ -715,12 +671,20 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                       animate={
                         reduceMotion
                           ? { opacity: 1, transition: { duration: 0.08 } }
-                          : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_DRAWER } }
+                          : {
+                              height: 'auto',
+                              opacity: 1,
+                              transition: { duration: 0.2, ease: EASE_DRAWER },
+                            }
                       }
                       exit={
                         reduceMotion
                           ? { opacity: 0, transition: { duration: 0.06 } }
-                          : { height: 0, opacity: 0, transition: { duration: 0.14, ease: EASE_OUT } }
+                          : {
+                              height: 0,
+                              opacity: 0,
+                              transition: { duration: 0.14, ease: EASE_OUT },
+                            }
                       }
                       className="overflow-hidden"
                     >
@@ -732,8 +696,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                           )
                           .map((preset) => {
                             const isNeverStop = preset.aliasId === NEVER_STOP_ALIAS_ID;
-                            const isSelected =
-                              isNeverStop && activeAliasId === NEVER_STOP_ALIAS_ID;
+                            const isSelected = isNeverStop && activeAliasId === NEVER_STOP_ALIAS_ID;
                             return (
                               <button
                                 key={preset.id}

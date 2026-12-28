@@ -1,28 +1,19 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import {
-  ArrowUpRight,
-  Check,
-  ChevronDown,
-  KeyRound,
-  Link2,
-  Plus,
-  ShieldCheck,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { ArrowUpRight, Check, KeyRound, Link2, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
 import { Badge } from './ui/badge';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
-import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
-import { copyTextReliable } from '@/lib/clipboard';
+import { EASE_OUT, drawerMotion, fadeMotion } from '@/lib/motion';
+import { useClipboardFeedback } from '@/hooks/use-clipboard-feedback';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
@@ -92,7 +83,10 @@ export function CompareDrawerContent({
   const slots = MAX_PINNED - pinnedEntries.length;
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
-  const [linkCopied, setLinkCopied] = React.useState(false);
+  const { status: copyStatus, copy: copyLink } = useClipboardFeedback(
+    pinnedEntries.map((e) => e.model.id).join(','),
+  );
+  const linkCopied = copyStatus === 'copied';
 
   useDialogFocusTrap(drawerRef, open);
 
@@ -124,10 +118,7 @@ export function CompareDrawerContent({
   );
 
   const liveCompareModels = React.useMemo(
-    () =>
-      directory.models.filter(
-        (e) => e.liveAvailable !== false && e.healthState !== 'pruned',
-      ),
+    () => directory.models.filter((e) => e.liveAvailable !== false && e.healthState !== 'pruned'),
     [directory.models],
   );
 
@@ -144,10 +135,7 @@ export function CompareDrawerContent({
     const compareUrl = `${window.location.origin}/models?compare=${pinnedEntries
       .map((e) => encodeURIComponent(e.model.id))
       .join(',')}`;
-    const res = await copyTextReliable(compareUrl);
-    if (!res.ok) return;
-    setLinkCopied(true);
-    setTimeout(() => setLinkCopied(false), 1800);
+    await copyLink(compareUrl);
   }
 
   return (
@@ -162,53 +150,26 @@ export function CompareDrawerContent({
           aria-labelledby="compare-drawer-title"
         >
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{
-              opacity: 1,
-              transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
-            }}
-            exit={{
-              opacity: 0,
-              transition: { duration: reduceMotion ? 0.06 : 0.13, ease: EASE_OUT },
-            }}
+            {...fadeMotion(reduceMotion, 0.16, 0.11)}
             onClick={onClose}
             className="fixed inset-0 bg-black/55 backdrop-blur-xs"
           />
 
           <motion.aside
             ref={drawerRef}
-            initial={
-              reduceMotion
-                ? { opacity: 0 }
-                : { transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)' }
-            }
-            animate={
-              reduceMotion
-                ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
-                : {
-                    transform: 'translateX(0%)',
-                    transition: { duration: 0.26, ease: EASE_DRAWER },
-                  }
-            }
-            exit={
-              reduceMotion
-                ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
-                : {
-                    transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)',
-                    transition: { duration: 0.19, ease: EASE_DRAWER },
-                  }
-            }
+            {...drawerMotion(reduceMotion, isRtl)}
             className="relative z-10 flex h-full w-full max-w-4xl flex-col border-s border-border-strong bg-surface-solid text-foreground shadow-2xl"
           >
             {/* Header */}
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4 sm:items-center">
               <div className="min-w-0 flex-1 basis-64">
                 <h2 id="compare-drawer-title" className="text-sm font-semibold tracking-tight">
-                  {copy.title} <bdi dir="ltr">({pinnedEntries.length}/{MAX_PINNED})</bdi>
+                  {copy.title}{' '}
+                  <bdi dir="ltr">
+                    ({pinnedEntries.length}/{MAX_PINNED})
+                  </bdi>
                 </h2>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {copy.description}
-                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{copy.description}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {pinnedEntries.length > 0 && (
@@ -258,15 +219,13 @@ export function CompareDrawerContent({
             </div>
 
             {/* Body */}
-            <div className="flex-1 space-y-5 overflow-y-auto p-5">
+            <div className="flex-1 space-y-5 overflow-y-auto p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
               <AnimatePresence mode="wait" initial={false}>
                 {pinnedEntries.length === 0 ? (
                   <motion.div
                     key="compare-empty"
                     initial={
-                      reduceMotion
-                        ? { opacity: 0 }
-                        : { opacity: 0, transform: 'translateY(6px)' }
+                      reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(6px)' }
                     }
                     animate={{
                       opacity: 1,
@@ -287,9 +246,7 @@ export function CompareDrawerContent({
                     <p className="text-sm font-medium text-foreground">
                       {formatMessage(copy.empty, { max: MAX_PINNED })}
                     </p>
-                    <p className="max-w-sm text-xs text-muted-foreground">
-                      {copy.instructions}
-                    </p>
+                    <p className="max-w-sm text-xs text-muted-foreground">{copy.instructions}</p>
                     <div className="flex flex-wrap justify-center gap-2">
                       {quickAddCandidates.map((cand) => (
                         <button
@@ -308,9 +265,7 @@ export function CompareDrawerContent({
                   <motion.div
                     key="compare-grid"
                     initial={
-                      reduceMotion
-                        ? { opacity: 0 }
-                        : { opacity: 0, transform: 'translateY(6px)' }
+                      reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(6px)' }
                     }
                     animate={{
                       opacity: 1,
@@ -339,7 +294,8 @@ export function CompareDrawerContent({
                               Spec
                             </th>
                             {pinnedEntries.map((entry) => (
-                              <th
+                              <motion.th
+                                {...fadeMotion(reduceMotion)}
                                 key={entry.model.id}
                                 scope="col"
                                 className="min-w-[180px] border-s border-border/70 px-3.5 py-3 text-start align-top font-normal"
@@ -379,12 +335,12 @@ export function CompareDrawerContent({
                                     aria-label={formatMessage(copy.remove, {
                                       model: entry.model.name,
                                     })}
-                                    className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                                    className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
                                   >
                                     <X className="size-3.5" />
                                   </button>
                                 </div>
-                              </th>
+                              </motion.th>
                             ))}
                           </tr>
                         </thead>
@@ -402,7 +358,8 @@ export function CompareDrawerContent({
                                 pinnedEntries.length > 1 &&
                                 entry.model.contextLength === maxContext;
                               return (
-                                <td
+                                <motion.td
+                                  {...fadeMotion(reduceMotion)}
                                   key={entry.model.id}
                                   className="border-s border-border/70 px-3.5 py-3 align-top"
                                 >
@@ -422,7 +379,7 @@ export function CompareDrawerContent({
                                       {formatContextLength(entry.model.maxOutputTokens)}
                                     </bdi>
                                   </div>
-                                </td>
+                                </motion.td>
                               );
                             })}
                           </tr>
@@ -439,7 +396,8 @@ export function CompareDrawerContent({
                               const isTopSpeed =
                                 pinnedEntries.length > 1 && speed.tokPerSec === maxSpeed;
                               return (
-                                <td
+                                <motion.td
+                                  {...fadeMotion(reduceMotion)}
                                   key={entry.model.id}
                                   className="border-s border-border/70 px-3.5 py-3 align-top"
                                 >
@@ -464,7 +422,7 @@ export function CompareDrawerContent({
                                       copy.awaitingCalls
                                     )}
                                   </div>
-                                </td>
+                                </motion.td>
                               );
                             })}
                           </tr>
@@ -477,7 +435,8 @@ export function CompareDrawerContent({
                               {copy.modalities}
                             </th>
                             {pinnedEntries.map((entry) => (
-                              <td
+                              <motion.td
+                                {...fadeMotion(reduceMotion)}
                                 key={entry.model.id}
                                 className="border-s border-border/70 px-3.5 py-3 align-top"
                               >
@@ -489,7 +448,7 @@ export function CompareDrawerContent({
                                     <Badge variant="outline">{copy.toolCalls}</Badge>
                                   )}
                                 </div>
-                              </td>
+                              </motion.td>
                             ))}
                           </tr>
 
@@ -508,7 +467,8 @@ export function CompareDrawerContent({
                                   }).live,
                               );
                               return (
-                                <td
+                                <motion.td
+                                  {...fadeMotion(reduceMotion)}
                                   key={entry.model.id}
                                   className="border-s border-border/70 px-3.5 py-3 align-top"
                                 >
@@ -531,14 +491,12 @@ export function CompareDrawerContent({
                                           title={privacyHints[route.privacyPolicy]}
                                           className="font-mono text-[10px]"
                                         >
-                                          <bdi dir="ltr">
-                                            {formatProviderShort(route.provider)}
-                                          </bdi>
+                                          <bdi dir="ltr">{formatProviderShort(route.provider)}</bdi>
                                         </Badge>
                                       ))
                                     )}
                                   </div>
-                                </td>
+                                </motion.td>
                               );
                             })}
                           </tr>
@@ -551,7 +509,8 @@ export function CompareDrawerContent({
                               {copy.proof}
                             </th>
                             {pinnedEntries.map((entry) => (
-                              <td
+                              <motion.td
+                                {...fadeMotion(reduceMotion)}
                                 key={entry.model.id}
                                 className="border-s border-border/70 px-3.5 py-3 align-top"
                               >
@@ -584,13 +543,13 @@ export function CompareDrawerContent({
                                       onClose();
                                       openProofForModel(entry.model.id);
                                     }}
-                                    className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                                    className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground instrument-press"
                                   >
                                     {copy.proof}
                                     <ArrowUpRight className="size-3 rtl:-scale-x-100" />
                                   </button>
                                 </div>
-                              </td>
+                              </motion.td>
                             ))}
                           </tr>
 
@@ -602,7 +561,8 @@ export function CompareDrawerContent({
                               <WiresealLogo size={16} />
                             </th>
                             {pinnedEntries.map((entry) => (
-                              <td
+                              <motion.td
+                                {...fadeMotion(reduceMotion)}
                                 key={entry.model.id}
                                 className="border-s border-border/70 px-3.5 py-3"
                               >
@@ -617,7 +577,7 @@ export function CompareDrawerContent({
                                   <KeyRound className="size-3.5" />
                                   {t.home.getApiKey}
                                 </button>
-                              </td>
+                              </motion.td>
                             ))}
                           </tr>
                         </tbody>
@@ -648,17 +608,17 @@ export function CompareDrawerContent({
               </AnimatePresence>
 
               {/* Collapsible Speed vs. Quality Scatter Plot */}
-              <details
+              <MinimalDisclosure
+                compact
                 open={pinnedEntries.length === 0}
                 className="group/plot rounded-2xl border border-border bg-inset"
+                summaryClassName="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-[11px] font-semibold text-foreground select-none [&::-webkit-details-marker]:hidden"
+                title={
+                  <>
+                    <span>{copy.chartTitle}</span>
+                  </>
+                }
               >
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-[11px] font-semibold text-foreground select-none [&::-webkit-details-marker]:hidden">
-                  <span>{copy.chartTitle}</span>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className="size-3.5 text-muted-foreground transition-transform duration-150 group-open/plot:rotate-180"
-                  />
-                </summary>
                 <div className="border-t border-border/70 p-3.5 pt-2.5">
                   <ParetoScatterPlot
                     allModels={liveCompareModels}
@@ -673,7 +633,7 @@ export function CompareDrawerContent({
                     }}
                   />
                 </div>
-              </details>
+              </MinimalDisclosure>
             </div>
           </motion.aside>
         </div>
@@ -735,10 +695,7 @@ function ParetoScatterPlot({
   const dotLabelFontSize = isMobileChart ? 11.5 : 10;
 
   const liveModels = React.useMemo(
-    () =>
-      allModels.filter(
-        (m) => m.liveAvailable !== false && m.healthState !== 'pruned',
-      ),
+    () => allModels.filter((m) => m.liveAvailable !== false && m.healthState !== 'pruned'),
     [allModels],
   );
 
@@ -764,8 +721,7 @@ function ParetoScatterPlot({
 
     const toX = (spd: number) =>
       padL + ((Math.log10(Math.max(minSpeed, spd)) - logMin) / (logMax - logMin)) * plotW;
-    const toY = (intel: number) =>
-      padT + (1 - (intel - minIntel) / (maxIntel - minIntel)) * plotH;
+    const toY = (intel: number) => padT + (1 - (intel - minIntel) / (maxIntel - minIntel)) * plotH;
 
     const pts: ScatterPoint[] = liveModels.map((entry) => {
       const { speed, measured } = resolveSpeed(entry);
@@ -816,7 +772,9 @@ function ParetoScatterPlot({
     };
   }, [liveModels, pinnedSet, plotW, plotH, padL, padT]);
 
-  const hoveredPoint = hoveredId ? points.find((p) => p.entry.model.id === hoveredId) ?? null : null;
+  const hoveredPoint = hoveredId
+    ? (points.find((p) => p.entry.model.id === hoveredId) ?? null)
+    : null;
   const gridStroke = dark ? 'rgba(255,255,255,0.08)' : 'rgba(17,18,22,0.08)';
   const labelFill = dark ? 'rgba(244,244,246,0.72)' : 'rgba(17,18,22,0.72)';
   const mutedDotFill = dark ? 'rgba(244,244,246,0.34)' : 'rgba(17,18,22,0.32)';
@@ -833,20 +791,29 @@ function ParetoScatterPlot({
         </div>
 
         <div className="min-h-[16px] font-mono text-[10.5px] text-muted-foreground tabular-nums">
-          {hoveredPoint ? (
-            <span className="text-foreground">
-              <bdi dir="ltr">{hoveredPoint.entry.model.name}</bdi> · {copy.score}{' '}
-              <bdi dir="ltr">{hoveredPoint.intelligence}</bdi> ·{' '}
-              <bdi dir="ltr">{hoveredPoint.speed}</bdi> {t.common.tokensPerSecond}{' '}
-              ({hoveredPoint.speedMeasured ? 'measured' : 'est.'}) ·{' '}
-              {hoveredPoint.isPinned ? t.home.pinned : copy.pin}
-            </span>
-          ) : (
-            <span>
-              <span className="inline-block size-2 rounded-full bg-verified align-middle" />{' '}
-              {t.home.pinned} <bdi dir="ltr">({pinnedEntries.length}/{MAX_PINNED})</bdi>
-            </span>
-          )}
+          <AnimatePresence initial={false} mode="wait">
+            {hoveredPoint ? (
+              <motion.span
+                key={hoveredPoint.entry.model.id}
+                {...fadeMotion(false)}
+                className="text-foreground"
+              >
+                <bdi dir="ltr">{hoveredPoint.entry.model.name}</bdi> · {copy.score}{' '}
+                <bdi dir="ltr">{hoveredPoint.intelligence}</bdi> ·{' '}
+                <bdi dir="ltr">{hoveredPoint.speed}</bdi> {t.common.tokensPerSecond} (
+                {hoveredPoint.speedMeasured ? 'measured' : 'est.'}) ·{' '}
+                {hoveredPoint.isPinned ? t.home.pinned : copy.pin}
+              </motion.span>
+            ) : (
+              <motion.span key="pinned" {...fadeMotion(false)}>
+                <span className="inline-block size-2 rounded-full bg-verified align-middle" />{' '}
+                {t.home.pinned}{' '}
+                <bdi dir="ltr">
+                  ({pinnedEntries.length}/{MAX_PINNED})
+                </bdi>
+              </motion.span>
+            )}
+          </AnimatePresence>
         </div>
       </div>
 

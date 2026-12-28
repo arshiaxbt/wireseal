@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { getServerMessages } from '../src/lib/i18n/server';
 import { expect, test } from '@playwright/test';
-import { loadLocaleMessages, LOCALE_COOKIE_NAME, type Locale } from '../src/lib/i18n';
+import { LOCALE_COOKIE_NAME, type Locale } from '../src/lib/i18n';
 import { localizePath } from '../src/lib/i18n/routing';
 
 const E2E_CHAT_LOCALES = ['en', 'fa', 'zh', 'es', 'ja', 'ar'] as const satisfies readonly Locale[];
@@ -13,8 +14,10 @@ test.use({
 });
 
 for (const locale of E2E_CHAT_LOCALES) {
-  test(`${locale} /chat preserves a stopped reply and fits technical text at 375px`, async ({ page }) => {
-    const { chat } = await loadLocaleMessages(locale);
+  test(`${locale} /chat preserves a stopped reply and fits technical text at 375px`, async ({
+    page,
+  }) => {
+    const { chat, workspace } = getServerMessages(locale);
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(err.message));
     page.on('console', (msg) => {
@@ -23,8 +26,9 @@ for (const locale of E2E_CHAT_LOCALES) {
     const chatPath = localizePath('/chat', locale);
     const url = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:3000';
     await page.context().addCookies([{ name: LOCALE_COOKIE_NAME, value: locale, url }]);
-    await page.goto('/robots.txt');
-    await page.evaluate(() => sessionStorage.setItem('wireseal_chat_session_key', 'test-chat'));
+    await page.addInitScript(() =>
+      sessionStorage.setItem('wireseal_chat_session_key', 'test-chat'),
+    );
     await page.goto(chatPath);
     const starter = page.getByRole('button', { name: chat.starterCode });
     const openThreads = page.getByRole('button', { name: chat.threads, exact: true });
@@ -46,6 +50,7 @@ for (const locale of E2E_CHAT_LOCALES) {
           '```ts',
           'const value = "' + 'a'.repeat(180) + '";',
           '```',
+          'More text.\n\n'.repeat(40),
         ].join('\n');
         const data = JSON.stringify({ choices: [{ delta: { content } }] });
         return new Response(
@@ -107,8 +112,32 @@ for (const locale of E2E_CHAT_LOCALES) {
       hasModel: true,
     });
 
+    const input = page.locator('main textarea').first();
+    await input.fill('second\nline\nand another\nline');
+    await code.evaluate((el) => {
+      const area = el.closest('[data-conversation-viewport]')!;
+      area.scrollTop = 0;
+      area.dispatchEvent(new Event('scroll'));
+    });
+    const latest = page.getByRole('button', { name: workspace.latest });
+    await expect(latest).toBeVisible();
+    expect(
+      await latest.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        const composer = document.querySelector('main textarea')!.getBoundingClientRect();
+        return (
+          rect.bottom < composer.top && Math.abs((rect.right + rect.left) / 2 - innerWidth / 2) <= 1
+        );
+      }),
+    ).toBe(true);
+    await latest.click();
+    await input.fill('');
+    await page.getByRole('button', { name: chat.modelPicker }).click();
+    await expect(page.getByRole('combobox', { name: chat.searchModels })).toBeVisible();
+    await page.keyboard.press('Escape');
     await openThreads.click();
     await drawer.getByRole('button', { name: chat.newChat, exact: true }).click();
+    await expect(drawer).toHaveCount(0);
     await expect(starter).toBeVisible();
     await page.goto(chatPath);
     await openThreads.click();
@@ -126,10 +155,11 @@ for (const locale of E2E_CHAT_LOCALES) {
   });
 }
 
-test('en /chat recovers from an empty stop and a mid-stream disconnect at quota', async ({ page }) => {
-  const { chat } = await loadLocaleMessages('en');
-  await page.goto('/robots.txt');
-  await page.evaluate(() => sessionStorage.setItem('wireseal_chat_session_key', 'test-chat'));
+test('en /chat recovers from an empty stop and a mid-stream disconnect at quota', async ({
+  page,
+}) => {
+  const { chat } = getServerMessages('en');
+  await page.addInitScript(() => sessionStorage.setItem('wireseal_chat_session_key', 'test-chat'));
   await page.goto('/chat');
   const starter = page.getByRole('button', { name: chat.starterCode });
   await expect(starter).toBeVisible();

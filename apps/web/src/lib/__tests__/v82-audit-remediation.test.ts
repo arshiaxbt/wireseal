@@ -11,7 +11,6 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 globalThis.React = React;
 import {
   ALL_MODELS,
-  PROVIDER_LIST,
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
   type UpstreamProviderId,
@@ -669,8 +668,10 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
         'utf8',
       );
       expect(statusSrc).toContain('summary.online}/{totalLlmDenominator} LLMs');
-      expect(statusSrc).toContain('catalogCounts.liveTotal}/{catalogCounts.totalCatalog} total');
-      expect(statusSrc).toContain('24h Incidents');
+      expect(statusSrc).toContain('catalogCounts.liveTotal}/{catalogCounts.totalCatalog}');
+      expect(statusSrc).toContain('t.workspace.total');
+      expect(statusSrc).toContain('t.workspace.incidents');
+      expect(enLocaleSrc).toContain('Incidents · 24h');
     });
 
     it('surfaces CoArena non-ZDR data-licensing warning visibly before enabling/selecting CoArena', () => {
@@ -897,8 +898,10 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
         'src/app/connect/page.tsx',
       ]) {
         const src = readFileSync(resolve(WEB_ROOT, relPath), 'utf8');
-        expect(src, `${relPath} must not have bare Loading... fallback`).not.toContain('Loading...');
-        expect(src, `${relPath} must render an <h1> in fallback`).toContain('<h1');
+        expect(src, `${relPath} must not have bare Loading... fallback`).not.toContain(
+          'Loading...',
+        );
+        expect(src).toMatch(/fallback=\{\s*<(Verify|Chat|Connect)Skeleton\b/);
       }
     });
 

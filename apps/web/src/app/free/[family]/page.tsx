@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { directoryLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import * as React from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -135,10 +137,10 @@ export default async function ModelFamilyHubPage({ params }: ModelFamilyPageProp
   const offlineProviders = directory?.offlineProviders ?? [];
 
   const familyModels = staticFamilyModels.filter((model) =>
-    evaluateLlmModelAvailability(model, {
-      entry: directoryById.get(model.id) ?? null,
-      offlineProviders,
-    }).liveAvailable,
+      evaluateLlmModelAvailability(model, {
+        entry: directoryById.get(model.id) ?? null,
+        offlineProviders,
+      }).liveAvailable,
   );
   const offlineFamilyModels = staticFamilyModels.filter(
     (model) => !familyModels.some((liveModel) => liveModel.id === model.id),
@@ -153,10 +155,10 @@ export default async function ModelFamilyHubPage({ params }: ModelFamilyPageProp
   const flagshipModel = familyModels[0];
   const maxContext = familyModels.reduce((max, m) => Math.max(max, m.contextLength), 0);
   const zdrCount = familyModels.filter((m) =>
-    evaluateLlmModelAvailability(m, {
-      entry: directoryById.get(m.id) ?? null,
-      offlineProviders,
-    }).hasLiveZdrRoute,
+      evaluateLlmModelAvailability(m, {
+        entry: directoryById.get(m.id) ?? null,
+        offlineProviders,
+      }).hasLiveZdrRoute,
   ).length;
   const hasAnyZdr = zdrCount > 0;
 
@@ -272,7 +274,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-9 px-5 py-6 pb-16 sm:px-8">
+    <div className={directoryLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb */}
@@ -281,11 +283,11 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
           <Link prefetch={false} href="/" className="hover:text-foreground">
             Home
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <Link prefetch={false} href="/free-ai-api" className="hover:text-foreground">
             Free APIs
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <span className="font-medium text-foreground" aria-current="page">
             {hub.shortTitle}
           </span>
@@ -297,15 +299,11 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
       </div>
 
       {/* Calm Header + 4-Cell Spec Strip */}
-      <header className="space-y-5">
+      <header className="space-y-1.5 border-b border-border pb-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 space-y-1.5">
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-              {hub.headline}
-            </h1>
-            <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              {hub.metaDescription}
-            </p>
+            <h1 className={pageTitle}>{hub.headline}</h1>
+            <p className={pageSubtitle}>{hub.metaDescription}</p>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -550,13 +548,22 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
 
         <div className="divide-y divide-border border-y border-border">
           {neverStopModels.length > 1 && flagshipModel && (
-            <details className="group py-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
-                <span>
-                  Never-Stop failover chain for <code dir="ltr" className="font-mono text-verified">{flagshipModel.id}:never-stop</code> ({neverStopModels.length} steps)
-                </span>
-                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
-              </summary>
+            <MinimalDisclosure
+              compact
+              className="group py-3"
+              summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground"
+              title={
+                <>
+                  <span>
+                    Never-Stop failover chain for{' '}
+                    <code dir="ltr" className="font-mono text-verified">
+                      {flagshipModel.id}:never-stop
+                    </code>{' '}
+                    ({neverStopModels.length} steps)
+                  </span>
+                </>
+              }
+            >
               <ol className="mt-3 grid grid-cols-1 gap-px border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
                 {neverStopModels.map((peer, idx) => (
                   <li key={peer.id} className="bg-background p-3">
@@ -573,15 +580,20 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
                   </li>
                 ))}
               </ol>
-            </details>
+            </MinimalDisclosure>
           )}
 
           {providers.length > 0 && (
-            <details className="group py-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
-                <span>Zero-card provider limits &amp; reset schedules ({providers.length})</span>
-                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
-              </summary>
+            <MinimalDisclosure
+              compact
+              className="group py-3"
+              summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground"
+              title={
+                <>
+                  <span>Zero-card provider limits &amp; reset schedules ({providers.length})</span>
+                </>
+              }
+            >
               <div
                 className="mt-3 overflow-x-auto border-t border-border"
                 tabIndex={0}
@@ -634,19 +646,25 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
                   </tbody>
                 </table>
               </div>
-            </details>
+            </MinimalDisclosure>
           )}
 
           {hub.faqs.map((faq) => (
-            <details key={faq.question} className="group py-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
-                <span>{faq.question}</span>
-                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
-              </summary>
+            <MinimalDisclosure
+              compact
+              key={faq.question}
+              className="group py-3"
+              summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground"
+              title={
+                <>
+                  <span>{faq.question}</span>
+                </>
+              }
+            >
               <p className="mt-2 max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </details>
+            </MinimalDisclosure>
           ))}
         </div>
       </section>

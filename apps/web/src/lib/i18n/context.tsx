@@ -222,7 +222,7 @@ export function I18nProvider({
  * Mounted inside `app/[locale]/layout.tsx` so non-default localized URLs
  * (`/fa/...`, `/zh/...`, `/es/...`) SSR-render real translated HTML immediately
  * without bundling non-English dictionaries into the root English layout, while
- * syncing the preloaded dictionary up to the outer AppShell on hydration.
+ * syncing the preloaded dictionary up to global overlays on hydration.
  */
 export function LocaleRouteProvider({
   locale,

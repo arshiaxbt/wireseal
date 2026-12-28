@@ -1,6 +1,7 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -55,16 +56,17 @@ import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { useI18n } from '@/lib/i18n/context';
-import { formatMessage, type Locale } from '@/lib/i18n';
+import { formatMessage } from '@/lib/i18n';
 import { CopyButton } from './copy-button';
 import { HighlightedCode } from './code-highlight';
 import { WiresealLogo } from './wireseal-logo';
 import { buildOpenCodeConfig } from '@/lib/opencode-config';
 import { localizePath } from '@/lib/i18n/routing';
-import { OpticalSilkCanvas } from './optical-silk-canvas';
+import { WorkspaceHeaderStrip, StripActionLabel } from './workspace-header-strip';
+import { workspaceLayout, workspaceAction } from '@/lib/page-layout';
 import { ClientIcon, type ClientIconKey } from './client-icons';
 import { McpConnectShowcase } from './mcp-connect-showcase';
-import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
+import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL, fadeMotion } from '@/lib/motion';
 import { cn, formatContextLength, formatModelMaker, truncateMiddle } from '@/lib/utils';
 import {
   formatModelUnlockHint,
@@ -298,38 +300,6 @@ function studioSeed(effectiveModelId: string, target: ConnectTarget | null) {
   return (
     3.1 + (hash % 47) / 10 + (target ? ALL_TARGETS.findIndex((a) => a.id === target) * 0.37 : 0)
   );
-}
-
-function studioStrings(locale: Locale) {
-  if (locale === 'fa')
-    return {
-      find: 'جستجوی برنامه',
-      more: 'برنامه‌های بیشتر',
-      empty: 'برنامه‌ای پیدا نشد',
-      sdk: 'کیت‌های توسعه و API',
-      advanced: 'پیشرفته',
-      reveal: 'نمایش کلید',
-      hide: 'پنهان کردن کلید',
-    };
-  if (locale === 'ar')
-    return {
-      find: 'ابحث عن تطبيق',
-      more: 'تطبيقات أخرى',
-      empty: 'لم يتم العثور على تطبيق',
-      sdk: 'حزم التطوير وواجهة API',
-      advanced: 'متقدم',
-      reveal: 'إظهار المفتاح',
-      hide: 'إخفاء المفتاح',
-    };
-  return {
-    find: 'Find an app',
-    more: 'More apps',
-    empty: 'No matching apps',
-    sdk: 'SDKs & API',
-    advanced: 'Advanced',
-    reveal: 'Reveal API key',
-    hide: 'Hide API key',
-  };
 }
 
 interface ConnectLocalCopy {
@@ -1913,7 +1883,7 @@ export function ConnectGuide() {
     return neverStopAlias?.id ?? directory.models[0]?.model.id ?? 'google/gemini-helium';
   }, [directory.aliases, directory.models, initialModelParam, sharedComboTemplate]);
 
-  const strings = studioStrings(locale);
+  const strings = t.workspace;
   const selectedModelId = defaultModelId;
   const target = resolveConnectTarget(searchParams) ?? (sharedComboTemplate ? 'py-sdk' : null);
   const [query, setQuery] = React.useState('');
@@ -2512,9 +2482,12 @@ export function ConnectGuide() {
   const apps = term ? [...STUDIO_APPS, ...MORE_TARGETS].filter(matches) : STUDIO_APPS;
   const sdks = term ? STUDIO_SDKS.filter(matches) : STUDIO_SDKS;
   const tileClass =
-    'group flex min-h-24 min-w-0 cursor-pointer flex-col items-start justify-center gap-2 rounded-2xl border border-border bg-surface px-4 py-3 text-start text-sm font-medium text-foreground shadow-[inset_0_1px_0_#ffffff06] transition-[background-color,border-color,transform] duration-200 hover:border-border-strong hover:bg-surface-hover motion-safe:hover:-translate-y-0.5 motion-safe:active:translate-y-0 motion-safe:active:scale-[0.98] motion-reduce:transition-none lg:flex-row lg:items-center lg:justify-start lg:gap-3 lg:px-5';
+    'group flex min-h-24 min-w-0 cursor-pointer flex-col items-start justify-center gap-2 rounded-2xl border border-border bg-surface px-4 py-3 text-start text-sm font-medium text-foreground shadow-[var(--inset-highlight)] transition-[background-color,border-color,translate,scale] duration-200 hover:border-border-strong hover:bg-surface-hover motion-safe:hover:-translate-y-0.5 motion-safe:active:translate-y-0 motion-safe:active:scale-[0.98] motion-reduce:transition-none lg:flex-row lg:items-center lg:justify-start lg:gap-3 lg:px-5';
   const tile = (app: TargetDef) => (
-    <button
+    <motion.button
+      layout={reduceMotion ? false : 'position'}
+      transition={{ layout: SPRING_CONTROL }}
+      {...fadeMotion(reduceMotion, 0.18, 0.13)}
       key={app.id}
       type="button"
       className={tileClass}
@@ -2522,12 +2495,14 @@ export function ConnectGuide() {
       data-connect-app={app.id}
       onClick={() => openApp(app.id)}
     >
-      <AppMark app={app} glide={!reduceMotion && !moreOpen} />
-      <bdi dir="ltr" className="min-w-0 break-words">
-        {app.label}
-      </bdi>
-      <ChevronRight className="ms-auto hidden size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 lg:block rtl:rotate-180" />
-    </button>
+      <>
+        <AppMark app={app} glide={!reduceMotion && !moreOpen} />
+        <bdi dir="ltr" className="min-w-0 break-words">
+          {app.label}
+        </bdi>
+        <ChevronRight className="ms-auto hidden size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 lg:block rtl:rotate-180" />
+      </>
+    </motion.button>
   );
 
   const pickerButton = (
@@ -2537,14 +2512,17 @@ export function ConnectGuide() {
       aria-label={`${copy.modelLabel}: ${effectiveModelId}`}
       onClick={() => setPickerOpen((prev) => !prev)}
       aria-expanded={pickerOpen}
-      className="flex h-10 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-full border border-border-strong bg-background/80 px-3.5 text-xs text-foreground backdrop-blur-md transition-colors hover:bg-surface-solid"
+      className="instrument-press flex h-10 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-full border border-border-strong bg-background/80 px-3.5 text-xs text-foreground backdrop-blur-md transition-colors hover:bg-surface-solid"
     >
       <span className="shrink-0 text-muted-foreground">{copy.modelLabel}</span>
       <bdi dir="ltr" className="truncate font-mono">
         {effectiveModelId}
       </bdi>
       <ChevronDown
-        className={cn('size-4 shrink-0 text-muted-foreground', pickerOpen && 'rotate-180')}
+        className={cn(
+          'size-4 shrink-0 text-muted-foreground transition-transform duration-[180ms] motion-reduce:transition-none',
+          pickerOpen && 'rotate-180',
+        )}
       />
     </button>
   );
@@ -2575,7 +2553,7 @@ export function ConnectGuide() {
                     transition: { duration: 0.13, ease: EASE_OUT },
                   }
             }
-            className="absolute start-0 top-[calc(100%+4px)] z-40 w-full max-w-xl origin-top-left overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl rtl:origin-top-right"
+            className="absolute start-0 top-[calc(100%+4px)] z-40 w-full max-w-xl origin-top-left overflow-hidden rounded-xl border border-border-strong bg-surface-solid shadow-2xl rtl:origin-top-right"
           >
             <div className="flex items-center gap-2 border-b border-border px-3 py-2.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-foreground/50">
               <Search className="size-3.5 shrink-0 text-muted-foreground" />
@@ -2584,7 +2562,7 @@ export function ConnectGuide() {
                 type="text"
                 value={pickerQuery}
                 onChange={(e) => setPickerQuery(e.target.value)}
-                aria-label="Filter models or providers"
+                aria-label={t.chat.searchModels}
                 placeholder={copy.searchPlaceholder(totalCatalogCount)}
                 className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
@@ -2592,8 +2570,8 @@ export function ConnectGuide() {
                 <button
                   type="button"
                   onClick={() => setPickerQuery('')}
-                  aria-label="Clear model search"
-                  className="cursor-pointer text-muted-foreground hover:text-foreground"
+                  aria-label={t.common.reset}
+                  className="cursor-pointer text-muted-foreground hover:text-foreground instrument-press"
                 >
                   <X className="size-3.5" />
                 </button>
@@ -2812,17 +2790,22 @@ export function ConnectGuide() {
   );
 
   const routing = (
-    <details className="group rounded-xl border border-border px-4 text-xs">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 font-medium">
-        <SlidersHorizontal className="size-4 text-muted-foreground" />
-        {copy.routingOptions}
-        {effectiveModifiers.length > 0 && (
-          <bdi dir="ltr" className="truncate font-mono text-verified">
-            {effectiveModifiers.join('')}
-          </bdi>
-        )}
-        <Plus className="ms-auto size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-45 motion-reduce:transition-none" />
-      </summary>
+    <MinimalDisclosure
+      compact
+      className="group rounded-xl border border-border px-4 text-xs"
+      summaryClassName="flex min-h-11 cursor-pointer list-none items-center gap-2 font-medium"
+      title={
+        <>
+          <SlidersHorizontal className="size-4 text-muted-foreground" />
+          {copy.routingOptions}
+          {effectiveModifiers.length > 0 && (
+            <bdi dir="ltr" className="truncate font-mono text-verified">
+              {effectiveModifiers.join('')}
+            </bdi>
+          )}
+        </>
+      }
+    >
       <div
         dir="ltr"
         role="group"
@@ -2871,13 +2854,13 @@ export function ConnectGuide() {
               updateZdrState(false);
               setActiveModifiers([]);
             }}
-            className="inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+            className="inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground instrument-press"
           >
             {t.connect.defaultModifier}
           </button>
         )}
       </div>
-    </details>
+    </MinimalDisclosure>
   );
 
   const modelState = (
@@ -2981,7 +2964,7 @@ export function ConnectGuide() {
           <button
             type="button"
             onClick={() => setZdrOnlineConflict(false)}
-            className="cursor-pointer text-[11px] font-medium text-foreground underline underline-offset-4"
+            className="cursor-pointer text-[11px] font-medium text-foreground underline underline-offset-4 instrument-press"
           >
             {t.common.close}
           </button>
@@ -3046,11 +3029,12 @@ export function ConnectGuide() {
             </Link>
           )}
           {isSdkTarget && (
-            <details className="group text-xs">
-              <summary className="flex min-h-10 cursor-pointer list-none items-center gap-1 font-medium">
-                {strings.advanced}
-                <ChevronDown className="size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
-              </summary>
+            <MinimalDisclosure
+              compact
+              className="group text-xs"
+              summaryClassName="flex min-h-10 cursor-pointer list-none items-center gap-1 font-medium"
+              title={<>{strings.advanced}</>}
+            >
               <SetupCode
                 {...codeProps}
                 target={selectedMediaModel ? 'curl' : target}
@@ -3061,7 +3045,7 @@ export function ConnectGuide() {
                   advancedSdk: true,
                 })}
               />
-            </details>
+            </MinimalDisclosure>
           )}
         </div>
       )}
@@ -3072,7 +3056,7 @@ export function ConnectGuide() {
           className="inline-flex min-h-9 items-center gap-2 text-xs font-medium text-verified hover:underline"
         >
           <KeyRound className="size-3.5" />
-          {locale === 'en' ? 'Get API key' : t.home.getApiKey}
+          <StripActionLabel short={t.common.getKey}>{t.home.getApiKey}</StripActionLabel>
         </Link>
       )}
       {(directOAuth || primaryProviderId) && (
@@ -3107,14 +3091,17 @@ export function ConnectGuide() {
       )}
       <div className="text-xs leading-relaxed text-muted-foreground">{copy.modelsReadyNote}</div>
       {/* Unobtrusive 1-Line Collapsible Failover Reference */}
-      <details data-failover-clarity="true" className="group text-xs">
-        <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
-          <span>{t.extras.connect.failoverModes}</span>
-          <ChevronDown
-            aria-hidden="true"
-            className="size-3.5 shrink-0 transition-transform group-open:rotate-180"
-          />
-        </summary>
+      <MinimalDisclosure
+        compact
+        data-failover-clarity="true"
+        className="group text-xs"
+        summaryClassName="inline-flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+        title={
+          <>
+            <span>{t.extras.connect.failoverModes}</span>
+          </>
+        }
+      >
         <div className="mt-2.5 grid gap-2.5">
           <div className="rounded-xl border border-border bg-surface p-3 text-xs">
             <div dir="ltr" className="font-mono text-[11px] font-semibold text-verified">
@@ -3148,57 +3135,49 @@ export function ConnectGuide() {
             </p>
           </div>
         </div>
-      </details>
+      </MinimalDisclosure>
     </>
   );
 
   return (
     <LayoutGroup id="connect-app-studio">
-      <div className="mx-auto w-full max-w-[1160px] space-y-6 px-4 py-6 pb-16 sm:px-8 lg:px-10">
-        <header className="relative rounded-2xl border border-border bg-surface shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-          <OpticalSilkCanvas
-            seed={studioSeed(effectiveModelId, target)}
-            className="pointer-events-none absolute inset-0 block h-full w-full rounded-[inherit]"
-          />
-          <div className="relative flex flex-wrap items-center justify-between gap-4 p-5 sm:px-7 sm:py-6">
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">
-              {t.connect.title}
-            </h1>
-            <button
-              type="button"
-              onClick={() =>
-                openKeyModal(
-                  selectedEntry?.model.id ?? selectedMediaModel?.id ?? selectedAlias?.targetModelId,
-                )
-              }
-              className="cta-glint instrument-press inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90"
+      <div className={workspaceLayout}>
+        <WorkspaceHeaderStrip title={t.connect.title} seed={studioSeed(effectiveModelId, target)}>
+          <button
+            type="button"
+            onClick={() =>
+              openKeyModal(
+                selectedEntry?.model.id ?? selectedMediaModel?.id ?? selectedAlias?.targetModelId,
+              )
+            }
+            aria-label={t.home.getApiKey}
+            className={workspaceAction}
+          >
+            <KeyRound className="hidden size-3.5 shrink-0 sm:block" />
+            <StripActionLabel short={t.common.getKey}>{t.home.getApiKey}</StripActionLabel>
+          </button>
+        </WorkspaceHeaderStrip>
+        <div className="flex w-full min-w-0 flex-col gap-2.5 md:flex-row">
+          <div className="inline-flex h-10 min-w-0 items-center gap-2 rounded-full border border-border-strong bg-background/80 ps-3.5 pe-1.5 backdrop-blur-md">
+            <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+              {copy.baseUrlLabel}
+            </span>
+            <bdi
+              dir="ltr"
+              className="min-w-0 truncate font-mono text-xs font-medium text-foreground"
             >
-              <KeyRound className="size-3.5" />
-              {locale === 'en' ? 'Get API key' : t.home.getApiKey}
-            </button>
-            <div className="flex w-full min-w-0 flex-col gap-2.5 md:flex-row">
-              <div className="inline-flex h-10 min-w-0 items-center gap-2 rounded-full border border-border-strong bg-background/80 ps-3.5 pe-1.5 backdrop-blur-md">
-                <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
-                  {copy.baseUrlLabel}
-                </span>
-                <bdi
-                  dir="ltr"
-                  className="min-w-0 truncate font-mono text-xs font-medium text-foreground"
-                >
-                  {apiBase}/v1
-                </bdi>
-                <CopyButton
-                  iconOnly
-                  value={`${apiBase}/v1`}
-                  copiedLabel={t.common.copied}
-                  ariaLabel={`${t.common.copy} ${copy.baseUrlLabel}`}
-                  className="ms-auto size-8 rounded-full border-transparent text-foreground"
-                />
-              </div>
-              <div className="min-w-0 md:w-[20rem]">{target ? pickerButton : picker}</div>
-            </div>
+              {apiBase}/v1
+            </bdi>
+            <CopyButton
+              iconOnly
+              value={`${apiBase}/v1`}
+              copiedLabel={t.common.copied}
+              ariaLabel={`${t.common.copy} ${copy.baseUrlLabel}`}
+              className="ms-auto size-8 rounded-full border-transparent text-foreground"
+            />
           </div>
-        </header>
+          <div className="min-w-0 md:w-[20rem]">{target ? pickerButton : picker}</div>
+        </div>
 
         <div className="flex h-11 items-center gap-3 rounded-xl border border-border bg-inset px-4 text-muted-foreground focus-within:border-border-strong">
           <Search className="size-4 shrink-0" />
@@ -3216,7 +3195,9 @@ export function ConnectGuide() {
         <section aria-label={copy.directSectionTitle} className="space-y-6">
           {apps.length > 0 && (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {apps.map(tile)}
+              <AnimatePresence initial={false} mode="popLayout">
+                {apps.map(tile)}
+              </AnimatePresence>
               {!term && (
                 <button
                   type="button"
@@ -3238,24 +3219,31 @@ export function ConnectGuide() {
           {sdks.length > 0 && (
             <div className="space-y-3">
               <h2 className="text-sm font-semibold text-secondary-foreground">{strings.sdk}</h2>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{sdks.map(tile)}</div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <AnimatePresence initial={false} mode="popLayout">
+                  {sdks.map(tile)}
+                </AnimatePresence>
+              </div>
             </div>
           )}
-          {!apps.length && !sdks.length && (
-            <div
-              role="status"
-              className="flex items-center justify-center gap-3 py-10 text-sm text-muted-foreground"
-            >
-              {strings.empty}
-              <button
-                type="button"
-                className="cursor-pointer text-foreground underline"
-                onClick={() => setQuery('')}
+          <AnimatePresence initial={false}>
+            {!apps.length && !sdks.length && (
+              <motion.div
+                {...fadeMotion(reduceMotion)}
+                role="status"
+                className="flex items-center justify-center gap-3 py-10 text-sm text-muted-foreground"
               >
-                {t.common.reset}
-              </button>
-            </div>
-          )}
+                {strings.empty}
+                <button
+                  type="button"
+                  className="cursor-pointer text-foreground underline instrument-press"
+                  onClick={() => setQuery('')}
+                >
+                  {t.common.reset}
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </section>
 
         <AnimatePresence>
@@ -3400,7 +3388,7 @@ export function ConnectGuide() {
                                 type="text"
                                 value={testPrompt}
                                 onChange={(e) => setTestPrompt(e.target.value)}
-                                aria-label="Test prompt"
+                                aria-label={copy.promptPlaceholder}
                                 placeholder={copy.promptPlaceholder}
                                 className="h-9 min-w-52 flex-1 border-b border-border bg-transparent px-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
                               />
@@ -3514,7 +3502,7 @@ export function ConnectGuide() {
                                         type="button"
                                         aria-expanded={headersOpen}
                                         onClick={() => setHeadersOpen((prev) => !prev)}
-                                        className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"
+                                        className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground instrument-press"
                                       >
                                         <span>{copy.responseHeaders}</span>
                                         <ChevronDown
@@ -3659,7 +3647,7 @@ export function ConnectGuide() {
                                             testResult.verifiedReceipt!.receipt,
                                           )
                                         }
-                                        className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-verified hover:underline underline-offset-4"
+                                        className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-verified hover:underline underline-offset-4 instrument-press"
                                       >
                                         <ShieldCheck className="size-3.5" />
                                         {t.connect.inspectReceiptDrawer}
@@ -3718,6 +3706,10 @@ function SetupSheet({
   const dialog = React.useRef<HTMLDialogElement>(null);
   const sheet = React.useRef<HTMLDivElement>(null);
   const mark = React.useRef<HTMLSpanElement>(null);
+  const scroll = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = 0;
+  }, [title]);
   const initialGlide = React.useRef(glide);
   const { t } = useI18n();
   const reduced = useReducedMotion();
@@ -3795,7 +3787,11 @@ function SetupSheet({
             {icon}
           </span>
           <h2 id="setup-title" className="flex-1 text-lg font-semibold tracking-tight">
-            <bdi>{title}</bdi>
+            <AnimatePresence initial={false} mode="wait">
+              <motion.bdi key={title} {...fadeMotion(reduced)}>
+                {title}
+              </motion.bdi>
+            </AnimatePresence>
           </h2>
           <button
             type="button"
@@ -3807,12 +3803,15 @@ function SetupSheet({
           </button>
         </div>
         <motion.div
+          ref={scroll}
           layoutScroll
           className="min-h-0 overflow-y-auto overscroll-contain px-5 py-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-7 sm:py-6"
         >
-          <div key={title} className="space-y-5">
-            {children}
-          </div>
+          <AnimatePresence initial={false} mode="wait">
+            <motion.div key={title} {...fadeMotion(reduced, 0.18, 0.1)} className="space-y-5">
+              {children}
+            </motion.div>
+          </AnimatePresence>
         </motion.div>
       </motion.div>
     </motion.dialog>
@@ -3830,8 +3829,8 @@ function SetupField({
   secret?: boolean;
   onChange?: (key: string) => void;
 }) {
-  const { locale, t } = useI18n();
-  const strings = studioStrings(locale);
+  const { t } = useI18n();
+  const strings = t.workspace;
   const [visible, setVisible] = React.useState(false);
   return (
     <div className="min-w-0 space-y-1.5">
@@ -3855,7 +3854,7 @@ function SetupField({
               aria-label={visible ? strings.hide : strings.reveal}
               aria-pressed={visible}
               onClick={() => setVisible((v) => !v)}
-              className="flex size-9 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground"
+              className="flex size-9 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground instrument-press"
             >
               {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
             </button>
@@ -3868,7 +3867,7 @@ function SetupField({
         {value && (
           <CopyButton
             iconOnly
-            className="size-9"
+            className="size-8"
             value={value}
             ariaLabel={`${t.common.copy} ${label}`}
             copiedLabel={t.common.copied}
@@ -3930,37 +3929,36 @@ function SetupCode({
   );
 }
 
-export function ConnectSkeleton({ children }: { children: React.ReactNode }) {
+export function ConnectSkeleton({ title }: { title: string }) {
+  const tileGrid = (count: number) => (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {Array.from({ length: count }, (_, n) => (
+        <div
+          key={n}
+          className="h-24 rounded-2xl border border-border bg-surface motion-safe:animate-pulse"
+        />
+      ))}
+    </div>
+  );
   return (
-    <section
-      aria-busy="true"
-      className="mx-auto w-full max-w-[1160px] space-y-6 px-4 py-6 sm:px-8 lg:px-10"
-    >
-      <div className="flex min-h-40 flex-col justify-center gap-5 rounded-2xl border border-border bg-surface p-5 sm:px-7">
-        {children}
-        <div className="flex flex-wrap gap-2">
-          {[0, 1, 2].map((n) => (
-            <span
-              key={n}
-              className="h-10 w-48 rounded-full bg-surface-hover motion-safe:animate-pulse"
-            />
-          ))}
-        </div>
+    <section aria-busy="true" className={workspaceLayout}>
+      <WorkspaceHeaderStrip title={title} seed={studioSeed('', null)} />
+      <div className="flex min-w-0 flex-col gap-2.5 md:flex-row">
+        <div className="h-10 rounded-full bg-surface-hover md:w-72" />
+        <div className="h-10 rounded-full bg-surface-hover md:w-[20rem]" />
       </div>
       <div className="h-11 rounded-xl border border-border bg-inset" />
-      {[8, 4].map((count) => (
-        <div key={count} className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {Array.from({ length: count }, (_, n) => (
-            <div
-              key={n}
-              className="h-24 rounded-2xl border border-border bg-surface motion-safe:animate-pulse"
-            />
-          ))}
+      <div className="space-y-6">
+        {tileGrid(STUDIO_APPS.length + 1)}
+        <div className="space-y-3">
+          <div className="h-5 w-28 rounded bg-surface-hover" />
+          {tileGrid(STUDIO_SDKS.length)}
         </div>
-      ))}
-      {[0, 1].map((n) => (
-        <div key={n} className="h-12 border-b border-border" />
-      ))}
+      </div>
+      <div className="divide-y divide-border border-y border-border">
+        <div className="py-7" />
+        <div className="py-7" />
+      </div>
     </section>
   );
 }

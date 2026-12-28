@@ -1,8 +1,9 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import * as React from 'react';
-import { useMotionValue, useReducedMotion, useSpring } from 'motion/react';
+import { useMotionValue, useSpring } from 'motion/react';
 
 export interface AnimatedNumberProps {
   readonly value: number;
@@ -21,6 +22,7 @@ export function AnimatedNumber({ value, format, className }: AnimatedNumberProps
   const formatRef = React.useRef(format);
   formatRef.current = format;
 
+  const initial = React.useRef(value);
   const motionValue = useMotionValue(value);
   const spring = useSpring(motionValue, {
     stiffness: 260,
@@ -33,29 +35,32 @@ export function AnimatedNumber({ value, format, className }: AnimatedNumberProps
     return fn ? fn(n) : String(Math.round(n));
   }, []);
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (reduceMotion) {
       motionValue.jump(value);
+      spring.jump(value);
       if (ref.current) {
         ref.current.textContent = formatValue(value);
       }
       return;
     }
+    if (ref.current) ref.current.textContent = formatValue(spring.get());
     motionValue.set(value);
-  }, [value, reduceMotion, motionValue, formatValue]);
+  }, [value, reduceMotion, motionValue, spring, format, formatValue]);
 
   React.useEffect(() => {
+    if (reduceMotion) return;
     const unsubscribe = spring.on('change', (latest) => {
       if (ref.current) {
         ref.current.textContent = formatValue(latest);
       }
     });
     return () => unsubscribe();
-  }, [spring, formatValue]);
+  }, [spring, reduceMotion, formatValue]);
 
   return (
     <span ref={ref} dir="ltr" className={className}>
-      {formatValue(value)}
+      {formatValue(reduceMotion ? value : initial.current)}
     </span>
   );
 }

@@ -1,4 +1,23 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+
+:root {
+  --mobile-nav-height: calc(58px + env(safe-area-inset-bottom, 0px));
+  --sidebar-width: 64px;
+  --inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+:root[data-sidebar='expanded'] {
+  --sidebar-width: 228px;
+}
+.silk-contrast {
+  background: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--bg-canvas) 52%, transparent),
+    transparent 80%
+  );
+}
+[dir='rtl'] .silk-contrast {
+  transform: scaleX(-1);
+}
 
 :root,
 [data-theme="dark"] {
@@ -469,7 +488,15 @@ html[dir="rtl"] .bar-fill-scale {
   opacity: 1;
 }
 
+.precision-row[data-open='false']:focus-within .row-hover-action {
+  opacity: 1;
+  transform: none;
+}
 @media (hover: none), (pointer: coarse) {
+  .row-hover-action {
+    opacity: 1;
+    transform: none;
+  }
   .row-compare-action {
     opacity: 0.8;
   }
@@ -645,6 +672,18 @@ html[dir="rtl"] .bar-fill-scale {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+  }
+  .row-hover-action {
+    transform: none !important;
+  }
+  .animate-spin,
+  .animate-pulse,
   .packet-fast,
   .packet-surge,
   .seal-breathe,
@@ -656,7 +695,7 @@ html[dir="rtl"] .bar-fill-scale {
   .modal-enter,
   .panel-enter {
     animation-name: reducedFade !important;
-    animation-duration: 140ms !important;
+    animation-duration: 70ms !important;
   }
 
   .slide-pill,
@@ -698,5 +737,32 @@ html[dir="rtl"] .bar-fill-scale {
   }
   to {
     opacity: 1;
+  }
+}
+
+.ws-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (interpolate-size: allow-keywords) and selector(details::details-content) and
+    (transition-behavior: allow-discrete) {
+    .ws-disclosure::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      block-size: 0;
+      opacity: 0;
+      transform: translateY(-4px);
+      transition:
+        block-size 160ms var(--ease-out),
+        opacity 160ms var(--ease-out),
+        transform 160ms var(--ease-out),
+        content-visibility 160ms allow-discrete;
+    }
+    .ws-disclosure[open]::details-content {
+      block-size: auto;
+      opacity: 1;
+      transform: translateY(0);
+      transition-duration: 220ms, 180ms, 180ms, 220ms;
+    }
   }
 }

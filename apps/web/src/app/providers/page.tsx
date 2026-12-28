@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { directoryLayout, pageHeader, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { MinimalDisclosure } from '@/components/minimal-disclosure';
@@ -188,7 +189,7 @@ export default function ProvidersDirectoryPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-8 px-5 py-6 pb-16 sm:px-8">
+    <div className={directoryLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb Bar */}
@@ -200,7 +201,7 @@ export default function ProvidersDirectoryPage() {
           <Link href="/" className="transition-colors duration-150 hover:text-foreground">
             Home
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <span className="font-medium text-foreground" aria-current="page">
             Providers
           </span>
@@ -208,62 +209,58 @@ export default function ProvidersDirectoryPage() {
       </div>
 
       {/* Header */}
-      <header className="space-y-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div className="space-y-1.5">
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-              Free AI API Providers
-            </h1>
-            <p className="text-xs text-muted-foreground">
-              Recurring $0.00 zero-card tiers behind one Wireseal key · 0% BYOK markup.
-            </p>
-            <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
-              {allProviders.length} providers · {oauthCount} OAuth · {zeroSignupCount} keyless ·{' '}
-              <span className="text-verified">{zdrCount} ZDR</span> · {totalModels} models
-            </p>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Link
-              href="/keys"
-              className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
-            >
-              <KeyRound className="size-3.5" aria-hidden="true" />
-              <span>Connect Free Keys</span>
-            </Link>
-            <Link
-              href="/models"
-              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
-            >
-              <Layers className="size-3.5 text-muted-foreground" aria-hidden="true" />
-              <span>Browse Models</span>
-            </Link>
-          </div>
+      <header className={pageHeader}>
+        <div className="min-w-0 space-y-1.5">
+          <h1 className={pageTitle}>Free AI API Providers</h1>
+          <p className={pageSubtitle}>
+            Recurring $0.00 zero-card tiers behind one Wireseal key · 0% BYOK markup.
+          </p>
+          <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
+            {allProviders.length} providers · {oauthCount} OAuth · {zeroSignupCount} keyless ·{' '}
+            <span className="text-verified">{zdrCount} ZDR</span> · {totalModels} models
+          </p>
         </div>
 
-        {/* Clean Underline Tier Navigation */}
-        <nav
-          aria-label="Provider tiers"
-          className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs"
-        >
-          {PROVIDER_GROUP_ORDER.map((groupId) => {
-            const meta = PROVIDER_GROUP_META[groupId];
-            const count = providersByGroup.get(groupId)?.length ?? 0;
-            return (
-              <a
-                key={groupId}
-                href={`#${meta.anchor}`}
-                className="inline-flex min-h-9 items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <span>{meta.shortTitle}</span>
-                <span className="font-mono text-[10.5px] text-secondary-foreground tabular-nums">
-                  {count}
-                </span>
-              </a>
-            );
-          })}
-        </nav>
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          <Link
+            href="/keys"
+            className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
+          >
+            <KeyRound className="size-3.5" aria-hidden="true" />
+            <span>Connect Free Keys</span>
+          </Link>
+          <Link
+            href="/models"
+            className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
+          >
+            <Layers className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <span>Browse Models</span>
+          </Link>
+        </div>
       </header>
+
+      {/* Clean Underline Tier Navigation */}
+      <nav
+        aria-label="Provider tiers"
+        className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs"
+      >
+        {PROVIDER_GROUP_ORDER.map((groupId) => {
+          const meta = PROVIDER_GROUP_META[groupId];
+          const count = providersByGroup.get(groupId)?.length ?? 0;
+          return (
+            <a
+              key={groupId}
+              href={`#${meta.anchor}`}
+              className="inline-flex min-h-9 items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <span>{meta.shortTitle}</span>
+              <span className="font-mono text-[10.5px] text-secondary-foreground tabular-nums">
+                {count}
+              </span>
+            </a>
+          );
+        })}
+      </nav>
 
       <div className="border-t border-border">
         {PROVIDER_GROUP_ORDER.map((groupId) => {

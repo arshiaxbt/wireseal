@@ -5,7 +5,6 @@ import * as React from 'react';
 import { AlertTriangle, RotateCcw, Shield, ShieldCheck, Zap } from 'lucide-react';
 import type { UpstreamRoute } from '@wireseal/shared/models';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
-import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
 import { cn } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
@@ -44,9 +43,7 @@ function deriveRouteNodes(entry: EnrichedModelEntry): readonly SimRouteNode[] {
  * - Demonstrates real OmniRoute 429 failover AND fail-closed `422 ZDR Guard`!
  */
 export function RoutingSimulator({ entry, compact = false, className }: RoutingSimulatorProps) {
-  const { theme } = useWireseal();
   const { t } = useI18n();
-  const dark = theme === 'dark';
 
   const [primaryTripped, setPrimaryTripped] = React.useState(false);
   const [simZdrOnly, setSimZdrOnly] = React.useState(false);
@@ -105,16 +102,11 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
 
   const svgH = nodes.length === 1 ? 78 : nodes.length === 2 ? 104 : 132;
   const centerY = svgH / 2;
-  const nodeYs =
-    nodes.length === 1
-      ? [centerY]
-      : nodes.length === 2
-        ? [28, 76]
-        : [24, 66, 108];
+  const nodeYs = nodes.length === 1 ? [centerY] : nodes.length === 2 ? [28, 76] : [24, 66, 108];
 
-  const boxFill = dark ? '#18181E' : '#F4F4F5';
-  const edgeFill = dark ? '#101116' : '#FFFFFF';
-  const strokeMuted = dark ? 'rgba(244,244,246,0.16)' : 'rgba(17,18,22,0.16)';
+  const boxFill = 'var(--bg-surface-hover)';
+  const edgeFill = 'var(--bg-surface-solid)';
+  const strokeMuted = 'var(--border-strong)';
   const emerald = 'var(--status-verified)';
   const red = 'var(--status-failed)';
   const amber = 'var(--status-degraded)';
@@ -122,13 +114,7 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
     simState.outcome === 'zdr-blocked' || simState.outcome === 'strict-429' ? red : emerald;
 
   return (
-    <div
-      className={cn(
-        'space-y-3',
-        !compact && 'border-y border-border py-4',
-        className,
-      )}
-    >
+    <div className={cn('space-y-3', !compact && 'border-y border-border py-4', className)}>
       {/* Controls & Status Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -198,13 +184,7 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
       </div>
 
       {/* Pure Composite / Stroke-Dashoffset SVG Topology (Always LTR flow for diagrams, constrained width/height) */}
-      <div
-        dir="ltr"
-        className={cn(
-          'rounded-xl px-3 py-2.5',
-          dark ? 'bg-black/30' : 'bg-zinc-100/80',
-        )}
-      >
+      <div dir="ltr" className={cn('rounded-xl px-3 py-2.5', 'bg-inset')}>
         <svg
           viewBox={`0 0 380 ${svgH}`}
           className="mx-auto h-auto max-h-[190px] w-full max-w-2xl select-none"
@@ -213,11 +193,7 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
           aria-label={`${t.simulator.title}: ${simState.statusText}`}
         >
           {/* Client -> Wireseal Edge rail */}
-          <path
-            d={`M 68 ${centerY} L 122 ${centerY}`}
-            stroke={strokeMuted}
-            strokeWidth="1.5"
-          />
+          <path d={`M 68 ${centerY} L 122 ${centerY}`} stroke={strokeMuted} strokeWidth="1.5" />
           <path
             className={primaryTripped ? 'packet-surge' : 'packet-fast'}
             d={`M 68 ${centerY} L 122 ${centerY}`}
@@ -338,13 +314,8 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
                   : node.isZdr
                     ? 'STANDBY · ZDR'
                     : 'STANDBY';
-            const subFill = isTripped || isZdrRejected
-              ? red
-              : isActive
-                ? emerald
-                : dark
-                  ? '#A1A1AA'
-                  : '#52525B';
+            const subFill =
+              isTripped || isZdrRejected ? red : isActive ? emerald : 'var(--text-secondary)';
 
             return (
               <g key={`node-${node.id}`}>

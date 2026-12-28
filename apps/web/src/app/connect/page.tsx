@@ -25,19 +25,11 @@ export default function ConnectPage() {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }} />
-      <ServerDirectoryProvider>
-        <Suspense
-          fallback={
-            <ConnectSkeleton>
-              <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]">
-                Connect
-              </h1>
-            </ConnectSkeleton>
-          }
-        >
+      <Suspense fallback={<ConnectSkeleton title="Connect" />}>
+        <ServerDirectoryProvider>
           <ConnectGuide />
-        </Suspense>
-      </ServerDirectoryProvider>
+        </ServerDirectoryProvider>
+      </Suspense>
     </>
   );
 }

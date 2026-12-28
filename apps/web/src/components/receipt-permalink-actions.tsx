@@ -1,6 +1,7 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { motion } from 'motion/react';
 import * as React from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
 import type { WiresealJwks } from '@wireseal/shared/crypto/receipt';
@@ -99,9 +100,7 @@ export function ReceiptPermalinkActions({
     }
     if (merkle.status === 'pending') {
       return (
-        <span className="font-mono text-[11px] text-muted-foreground">
-          {copy.merklePendingLag}
-        </span>
+        <span className="font-mono text-[11px] text-muted-foreground">{copy.merklePendingLag}</span>
       );
     }
     if (merkle.status === 'uncompacted') {
@@ -155,54 +154,60 @@ export function ReceiptPermalinkActions({
         />
       </div>
 
-      {check.status === 'valid' && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-2 border-s-2 border-verified ps-3 py-1 text-xs"
+      <div role="status" className="min-h-6">
+        <motion.div
+          key={check.status}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.12 }}
         >
-          <span className="inline-flex items-center gap-1.5 font-medium text-verified">
-            <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>{copy.browserSigValid}</span>
-            <bdi dir="ltr" className="font-mono text-[11px] tabular-nums opacity-85">
-              ({check.durationMs}ms · {check.kid})
-            </bdi>
-          </span>
-          {renderMerkleStatus(check.merkle)}
-        </div>
-      )}
-
-      {check.status === 'signed-mismatch' && (
-        <div
-          role="status"
-          className="space-y-1 border-s-2 border-failed ps-3 py-1 text-xs"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 font-medium text-failed">
-              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>{copy.browserSigValidModelMismatch}</span>
-              {check.durationMs !== undefined && check.kid && (
-                <bdi dir="ltr" className="font-mono text-[11px] text-verified tabular-nums">
+          {check.status === 'valid' && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 border-s-2 border-verified ps-3 py-1 text-xs"
+            >
+              <span className="inline-flex items-center gap-1.5 font-medium text-verified">
+                <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>{copy.browserSigValid}</span>
+                <bdi dir="ltr" className="font-mono text-[11px] tabular-nums opacity-85">
                   ({check.durationMs}ms · {check.kid})
                 </bdi>
-              )}
-            </span>
-            {renderMerkleStatus(check.merkle)}
-          </div>
-          <p dir="ltr" className="font-mono text-[11px] text-muted-foreground">
-            {check.reason}
-          </p>
-        </div>
-      )}
+              </span>
+              {renderMerkleStatus(check.merkle)}
+            </div>
+          )}
 
-      {check.status === 'invalid' && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 border-s-2 border-failed ps-3 py-1 text-xs text-failed"
-        >
-          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-          <span dir="auto">{check.reason}</span>
-        </div>
-      )}
+          {check.status === 'signed-mismatch' && (
+            <div role="status" className="space-y-1 border-s-2 border-failed ps-3 py-1 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-medium text-failed">
+                  <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{copy.browserSigValidModelMismatch}</span>
+                  {check.durationMs !== undefined && check.kid && (
+                    <bdi dir="ltr" className="font-mono text-[11px] text-verified tabular-nums">
+                      ({check.durationMs}ms · {check.kid})
+                    </bdi>
+                  )}
+                </span>
+                {renderMerkleStatus(check.merkle)}
+              </div>
+              <p dir="ltr" className="font-mono text-[11px] text-muted-foreground">
+                {check.reason}
+              </p>
+            </div>
+          )}
+
+          {check.status === 'invalid' && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 border-s-2 border-failed ps-3 py-1 text-xs text-failed"
+            >
+              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+              <span dir="auto">{check.reason}</span>
+            </div>
+          )}
+        </motion.div>
+      </div>
     </div>
   );
 }

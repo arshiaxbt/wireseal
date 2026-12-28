@@ -387,7 +387,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       expect(shellSrc).toContain('ref={mainRef}');
       expect(shellSrc).toContain('mainRef.current.scrollTop = 0');
       expect(shellSrc).toContain(
-        "'flex flex-col overflow-hidden pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0'",
+        "'flex flex-col overflow-hidden pb-[var(--mobile-nav-height)] md:pb-0'",
       );
       expect(shellSrc).toContain("'flex h-full min-h-0 flex-1 flex-col overflow-hidden'");
     });
@@ -427,9 +427,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       );
 
       expect(html).toContain('id="main-content"');
-      expect(html).toContain(
-        'flex flex-col overflow-hidden pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0',
-      );
+      expect(html).toContain('flex flex-col overflow-hidden pb-[var(--mobile-nav-height)] md:pb-0');
       expect(html).toContain('flex h-full min-h-0 flex-1 flex-col overflow-hidden');
       // Sidebar stays minimal without fluctuating numeric count badges (95 <-> 99)
       expect(html).not.toContain(`>${expectedLiveCount}</span>`);
@@ -445,9 +443,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
           }),
         }),
       );
-      expect(unhydratedHtml).toContain(
-        'overflow-y-auto pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0',
-      );
+      expect(unhydratedHtml).toContain('overflow-y-auto pb-[var(--mobile-nav-height)] md:pb-0');
       expect(unhydratedHtml).not.toContain(`>${totalCount}</span>`);
     });
 
@@ -458,12 +454,20 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       expect(modelsSrc).toContain('const totalCatalogCount = allModels.length + liveMediaModels.length');
 
       // /chat filters Model Picker, computes liveModelCount, and self-heals selectedModelId to DEFAULT_CHAT_MODEL
-      expect(chatSrc).toContain('directory.models.filter((e) => e.liveAvailable !== false)');
+      expect(chatSrc.replace(/\s+\./g, '.')).toContain(
+        "directory.models.filter((e) => e.liveAvailable !== false).filter((e) => e.healthState !== 'pruned')",
+      );
       expect(chatSrc).toContain('setSelectedModelId(DEFAULT_CHAT_MODEL)');
-      expect(chatSrc).toContain('formatMessage(t.chat.subtitle, { models: liveModelCount })');
+      expect(chatSrc).toContain('formatChatSubtitle(t.chat.subtitle, liveModelCount, locale)');
+
+      expect(chatSrc).toContain('absolute inset-x-0 bottom-4');
+      const css = readFileSync(resolve(process.cwd(), 'src/app/globals.css'), 'utf8');
+      expect(css).toContain('--mobile-nav-height: calc(58px + env(safe-area-inset-bottom, 0px))');
 
       // Cmd+K filters both directory.models and MEDIA_MODELS
-      expect(paletteSrc).toContain('directory.models.filter((entry) => entry.liveAvailable !== false)');
+      expect(paletteSrc.replace(/\s+\./g, '.')).toContain(
+        "directory.models.filter((entry) => entry.liveAvailable !== false).filter((entry) => entry.healthState !== 'pruned')",
+      );
       expect(paletteSrc).toContain('const totalModelsCount = liveModels.length + liveMediaModels.length');
 
       // /status keeps full transparency in 'all' tab and filters in 'online' tab

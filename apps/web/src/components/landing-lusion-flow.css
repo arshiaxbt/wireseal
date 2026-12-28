@@ -1,24 +1,24 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 
 .lusion-root {
-  --lusion-bg: #09090b;
-  --lusion-bg-rgb: 9, 9, 11;
+  --lusion-bg: var(--bg-canvas);
+  --lusion-bg-rgb: 5, 6, 8;
   --lusion-ink: #f4f4f6;
   --lusion-ink-soft: #e2e7f0;
   --lusion-ink-muted: #c8d0de;
   --lusion-hairline: rgba(255, 255, 255, 0.09);
   --lusion-hairline-strong: rgba(255, 255, 255, 0.18);
-  --lusion-glass: rgba(9, 9, 11, 0.62);
+  --lusion-glass: rgba(var(--lusion-bg-rgb), 0.62);
   --lusion-emerald: #10b981;
   --lusion-emerald-bright: #34d399;
   --lusion-emerald-soft: rgba(16, 185, 129, 0.14);
   --lusion-pill-bg: #ffffff;
   --lusion-pill-ink: #09090b;
   --lusion-pill-shadow: 0 10px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.22);
-  --lusion-icon-bg: #09090b;
+  --lusion-icon-bg: var(--lusion-bg);
   --lusion-icon-stroke: rgba(255, 255, 255, 0.16);
   --lusion-icon-bracket: #f4f4f6;
-  --lusion-label-bg: rgba(9, 9, 11, 0.78);
+  --lusion-label-bg: rgba(var(--lusion-bg-rgb), 0.78);
   --lusion-label-border: rgba(255, 255, 255, 0.13);
   --lusion-label-ink: rgba(244, 244, 246, 0.90);
   --lusion-headline-grad: linear-gradient(180deg, #ffffff 0%, #d2d7e2 100%);
@@ -707,7 +707,25 @@ html[lang="ar"] .lusion-emerald-dot {
 
 @media (max-width: 640px) {
   .lusion-canvas {
-    opacity: 0.24;
+    opacity: 0.56;
+    transition: opacity 240ms var(--lusion-ease-out);
+  }
+
+  .lusion-canvas[data-chapter="2"] {
+    opacity: 1;
+  }
+
+  .lusion-canvas[data-chapter="3"] {
+    opacity: 0.86;
+  }
+
+  .lusion-canvas[data-chapter="4"] {
+    opacity: 0.64;
+  }
+
+  .lusion-root #overview a {
+    min-height: 44px;
+    font-size: 13px;
   }
 
   .lusion-chapter--hero .lusion-chapter-inner {
@@ -773,9 +791,9 @@ html[lang="ar"] .lusion-emerald-dot {
   }
 
   .lusion-chapter--hero {
-    min-height: min(80vh, 560px);
+    min-height: clamp(504px, 80vh, 560px);
     align-items: flex-start;
-    padding-top: 84px;
+    padding-top: calc(84px + env(safe-area-inset-top, 0px));
     padding-bottom: 52px;
   }
 
@@ -829,8 +847,13 @@ html[lang="ar"] .lusion-emerald-dot {
   }
 
   .lusion-orbit-label {
-    font-size: 9.5px;
-    padding: 3px 8px 3px 6px;
+    font-size: 12px;
+    letter-spacing: normal;
+    padding: 5px 9px;
+    min-height: 30px;
+    max-width: 34vw;
+    white-space: normal;
+    line-height: 1.15;
     gap: 5px;
   }
 }
@@ -888,6 +911,14 @@ html[lang="ar"] .lusion-emerald-dot {
     padding: 52px 28px 44px 12px;
   }
 
+  .lusion-chapter--hero {
+    padding-top: calc(84px + env(safe-area-inset-top, 0px));
+  }
+
+  .lusion-chapter--highway {
+    padding-top: calc(76px + env(safe-area-inset-top, 0px));
+  }
+
   .lusion-chapter-rail {
     right: 4px;
     gap: 8px;
@@ -911,7 +942,19 @@ html[lang="ar"] .lusion-emerald-dot {
   }
 }
 
+@media (max-width: 360px) {
+  .lusion-topbar .lusion-cta-arrow,
+  .lusion-star-pill-star {
+    display: none;
+  }
+
+  .lusion-topbar .lusion-cta-pill {
+    padding-inline: 8px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .lusion-canvas,
   .lusion-root {
     transition: none;
   }

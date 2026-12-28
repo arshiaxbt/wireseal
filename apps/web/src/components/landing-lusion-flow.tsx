@@ -5,6 +5,10 @@ import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Monitor, Moon, Star, Sun } from 'lucide-react';
+import { ALL_MODELS } from '@wireseal/shared/models';
+import { getModelPageHref } from '@/lib/model-slugs';
+import type { EnrichedModelEntry } from '@/lib/wireseal-data';
+import { WiresealLogo } from './wireseal-logo';
 import { useWireseal } from './app-providers';
 import { formatMessage, LOCALE_META, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -65,13 +69,84 @@ const HOME_GUIDE_LINKS: readonly {
   { href: '/pricing', key: 'pricingLabel' },
 ];
 
-const HOME_FLAGSHIP_MODELS = [
-  { href: '/models/google/gemini-helium', label: 'Google Gemini Helium' },
-  { href: '/models/deepseek/deepseek-v4.1-flash-1214', label: 'DeepSeek V4.1 Flash' },
-  { href: '/models/z-ai/glm-5.3-free', label: 'Z.ai GLM-5.3' },
-  { href: '/models/moonshotai/kimi-k3.1-pro', label: 'Kimi K3.1 Pro' },
-  { href: '/models/qwen/qwen4-35b-a3b', label: 'Qwen4 35B-A3B' },
-] as const;
+// Keep canonical links in SSR. Refresh against the filtered directory as the footer approaches.
+const flagshipCandidates = ALL_MODELS.filter(
+  (model) =>
+    model.isFlagship && model.routes.some((route) => route.complianceGate !== 'data-sale-optin'),
+).sort((a, b) => a.popularityRank - b.popularityRank);
+
+function FlagshipLinks() {
+  const { locale, t } = useI18n();
+  const list = React.useRef<HTMLUListElement>(null);
+  const [liveIds, setLiveIds] = React.useState<ReadonlySet<string> | null>(null);
+
+  React.useEffect(() => {
+    const controller = new AbortController();
+    const refresh = async () => {
+      try {
+        const response = await fetch('/api/models?flagship=true', { signal: controller.signal });
+        if (!response.ok) return;
+        const { models } = (await response.json()) as { models: EnrichedModelEntry[] };
+        const live = models.filter(
+          (entry) =>
+            entry.liveAvailable !== false &&
+            entry.healthState !== 'pruned' &&
+            entry.healthyRoutes !== 0,
+        );
+        setLiveIds(new Set(live.map((entry) => entry.model.id)));
+      } catch {
+        // Retain the catalog snapshot when live telemetry is unavailable.
+      }
+    };
+    const observer =
+      typeof IntersectionObserver === 'undefined'
+        ? null
+        : new IntersectionObserver(
+            ([entry]) => {
+              if (!entry?.isIntersecting) return;
+              observer?.disconnect();
+              void refresh();
+            },
+            { rootMargin: '600px' },
+          );
+    if (observer && list.current) observer.observe(list.current);
+    else void refresh();
+    return () => {
+      observer?.disconnect();
+      controller.abort();
+    };
+  }, []);
+
+  const models = flagshipCandidates
+    .filter((model) => !liveIds || liveIds.has(model.id))
+    .slice(0, 5);
+  return (
+    <ul ref={list} className="space-y-1 text-secondary-foreground">
+      {models.length === 0 && (
+        <li>
+          <Link
+            href={localizePath('/models', locale)}
+            prefetch={false}
+            className="inline-flex min-h-6 items-center hover:text-foreground"
+          >
+            {t.landing.openModels}
+          </Link>
+        </li>
+      )}
+      {models.map((model) => (
+        <li key={model.id}>
+          <Link
+            href={getModelPageHref(model.id)}
+            prefetch={false}
+            className="inline-flex min-h-6 items-center hover:text-foreground"
+          >
+            <bdi dir="ltr">{model.name}</bdi>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 const N = 1860;
 const LANE_COUNT = 7;
@@ -222,20 +297,18 @@ function computeMorphWeights(
   return [1 - t01, t01 * (1 - t12), t12 * (1 - t23), t23];
 }
 
-function getFailoverState(timeSec: number): {
-  readonly failedLane: number;
-  readonly altLane: number;
-  readonly strength: number;
-  readonly phase: number;
-} {
-  const period = 4.4;
-  const phase = ((timeSec + 0.65) % period) / period;
-  const cycleIdx = Math.floor((timeSec + 0.65) / period);
-  const failedLane = FAILING_ORDER[cycleIdx % FAILING_ORDER.length] ?? 2;
-  const altLane = failedLane < LANE_COUNT - 1 ? failedLane + 1 : failedLane - 1;
-  const fadeIn = smoothstep(0.0, 0.08, phase);
-  const fadeOut = 1 - smoothstep(0.92, 1.0, phase);
-  return { failedLane, altLane, strength: Math.max(0.22, fadeIn * fadeOut), phase };
+export function getFailoverState(timeSec: number) {
+  const cycle = timeSec / 5.2;
+  const phase = cycle % 1;
+  const failedLane = FAILING_ORDER[Math.floor(cycle) % FAILING_ORDER.length] ?? 2;
+  const altLane = failedLane + 2;
+  // Leave both ends completely neutral so the next failure can move lanes invisibly.
+  const fade = 1 - smoothstep(0.78, 0.94, phase);
+  const strength = smoothstep(0.14, 0.2, phase) * fade;
+  const compression = strength * (1 - smoothstep(0.28, 0.44, phase));
+  const detour = smoothstep(0.29, 0.46, phase) * fade;
+  const recovery = smoothstep(0.46, 0.78, phase);
+  return { failedLane, altLane, strength, compression, detour, recovery };
 }
 
 function highwayLaneY(laneIndex: number, xNorm: number, timeSec: number): number {
@@ -545,7 +618,10 @@ export function LandingLusionFlow() {
     let height = window.innerHeight;
     let isNarrowMobile = width < 768;
     let dpr = Math.min(window.devicePixelRatio || 1, isNarrowMobile ? 1 : 2);
-    let activeN = isNarrowMobile ? 160 : width <= 1024 ? 900 : N;
+    let activeN = 0;
+    let previousN = 0;
+    let frameSum = 0;
+    let frameSamples = 0;
     let cachedMaxScroll = 1;
     let cachedFooterTop = height;
     let chapterCenters: [number, number, number, number] = [0, 0.333, 0.666, 1.0];
@@ -564,7 +640,8 @@ export function LandingLusionFlow() {
       height = window.innerHeight;
       isNarrowMobile = width < 768;
       dpr = Math.min(window.devicePixelRatio || 1, isNarrowMobile ? 1 : 2);
-      activeN = isNarrowMobile ? 160 : width <= 1024 ? 900 : N;
+      activeN = isNarrowMobile ? 320 : width <= 1024 ? 900 : N;
+      previousN = frameSum = frameSamples = 0;
       canvas.width = Math.max(1, Math.floor(width * dpr));
       canvas.height = Math.max(1, Math.floor(height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -652,6 +729,9 @@ export function LandingLusionFlow() {
         }
       }
 
+      const chapter = String(activeIdx + 1);
+      if (canvas.dataset.chapter !== chapter) canvas.dataset.chapter = chapter;
+
       if (scrollCueRef.current) {
         scrollCueRef.current.setAttribute('data-hidden', s > 0.06 ? 'true' : 'false');
       }
@@ -702,8 +782,8 @@ export function LandingLusionFlow() {
 
       // State 0: Precision Hairline Wireframe on L5 Stepped Harness Seal
       if (w0 > 0.04) {
-        const rotY = Math.sin(t * 0.48) * 0.24 + ptrNormX * 0.22;
-        const rotX = Math.cos(t * 0.36) * 0.14 - ptrNormY * 0.16;
+        const rotY = ptrNormX * 0.22;
+        const rotX = -ptrNormY * 0.16;
         const drawPolyWire = (
           poly: readonly (readonly [number, number])[],
           zOff: number,
@@ -766,7 +846,7 @@ export function LandingLusionFlow() {
 
         for (let l = 0; l < LANE_COUNT; l++) {
           const isFailed = l === failover.failedLane && failover.strength > 0.05;
-          const isAlt = l === failover.altLane && failover.strength > 0.05;
+          const isAlt = l === failover.altLane && failover.detour > 0;
           const zLane = (l - 3) * 0.08;
 
           ctx.beginPath();
@@ -780,7 +860,7 @@ export function LandingLusionFlow() {
           }
 
           if (isAlt) {
-            ctx.strokeStyle = `rgba(16, 185, 129, ${(w1 * (0.3 + failover.strength * 0.38)).toFixed(3)})`;
+            ctx.strokeStyle = `rgba(16, 185, 129, ${(w1 * (0.12 + failover.detour * 0.58)).toFixed(3)})`;
             ctx.lineWidth = 1.65;
           } else if (isFailed) {
             const baseCol = themeBlend > 0.5 ? '125, 134, 152' : '120, 128, 145';
@@ -794,13 +874,13 @@ export function LandingLusionFlow() {
           ctx.stroke();
         }
 
-        if (failover.strength > 0.08) {
+        if (failover.strength > 0) {
           const zFrom = (failover.failedLane - 3) * 0.08;
           const zTo = (failover.altLane - 3) * 0.08;
 
           ctx.beginPath();
           for (let k = 0; k <= 34; k++) {
-            const u = k / 34;
+            const u = (k / 34) * failover.detour;
             const xNorm = lerp(xStart, xEnd, u);
             const sCurve = u * u * (3 - 2 * u);
             const yA = highwayLaneY(failover.failedLane, xNorm, t);
@@ -811,29 +891,20 @@ export function LandingLusionFlow() {
             if (k === 0) ctx.moveTo(p.sx, p.sy);
             else ctx.lineTo(p.sx, p.sy);
           }
-          ctx.strokeStyle = `rgba(52, 211, 153, ${(w1 * failover.strength * 0.72).toFixed(3)})`;
+          ctx.strokeStyle = `rgba(52, 211, 153, ${(w1 * failover.detour * 0.94).toFixed(3)})`;
           ctx.lineWidth = 2.1;
           ctx.stroke();
 
-          const wallX = xStart + (xEnd - xStart) * 0.42;
-          const wallY = highwayLaneY(failover.failedLane, wallX, t);
-          const wp = project3D(wallX, wallY, zFrom, cx, cy, scale);
-          ctx.beginPath();
-          ctx.moveTo(wp.sx, wp.sy - 11);
-          ctx.lineTo(wp.sx, wp.sy + 11);
-          ctx.strokeStyle = `rgba(239, 68, 68, ${(w1 * failover.strength * 0.55).toFixed(3)})`;
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-
-          const nodeX = xStart + (xEnd - xStart) * 0.08;
-          const nodeY = highwayLaneY(failover.failedLane, nodeX, t);
-          const np = project3D(nodeX, nodeY, zFrom, cx, cy, scale);
-          const pulseR = 6.5 + Math.sin(t * 5.0) * 2.0;
-          ctx.beginPath();
-          ctx.arc(np.sx, np.sy, pulseR, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(16, 185, 129, ${(w1 * failover.strength * 0.75).toFixed(3)})`;
-          ctx.lineWidth = 1.25;
-          ctx.stroke();
+          if (failover.detour > 0) {
+            const waveX = lerp(xEnd, xSpan, failover.recovery);
+            const waveY = highwayLaneY(failover.altLane, waveX, t);
+            const wave = project3D(waveX, waveY, zTo, cx, cy, scale);
+            ctx.beginPath();
+            ctx.arc(wave.sx, wave.sy, 4 + 11 * failover.recovery, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(16, 185, 129, ${w1 * failover.detour * (1 - failover.recovery)})`;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
         }
       }
 
@@ -894,8 +965,15 @@ export function LandingLusionFlow() {
             const dy = p.sy - cy;
             const len = Math.max(1, Math.hypot(dx, dy));
             const pushOut = isSmallMobile ? (rIdx === 0 ? 10 : 14) : rIdx === 0 ? 14 : 18;
-            const ax = p.sx + (dx / len) * pushOut;
-            const ay = p.sy + (dy / len) * pushOut;
+            // Give each small-screen label a stable slot and attach its leader to the ring.
+            const left = isSmallMobile ? rIdx === 0 || rIdx >= 4 : dx < 0;
+            const row = rIdx < 2 ? -1 : rIdx === 2 || rIdx === 5 ? 0 : 1;
+            const ax = isSmallMobile
+              ? cx + (left ? -1 : 1) * Math.min(width * 0.13, 74)
+              : p.sx + (dx / len) * pushOut;
+            const ay = isSmallMobile
+              ? Math.max(130, cy) + row * clamp(height * 0.07, 36, 54)
+              : p.sy + (dy / len) * pushOut;
 
             ctx.beginPath();
             ctx.moveTo(p.sx, p.sy);
@@ -909,11 +987,8 @@ export function LandingLusionFlow() {
             ctx.stroke();
 
             const minSafeX = width > 900 ? width * 0.44 : 12;
-            const maxSafeX = isSmallMobile ? width - 92 : width - 116;
-            const minSafeY = isSmallMobile ? 74 : 86;
-            const maxSafeY = isSmallMobile ? height * 0.53 : height - 42;
-            const lx = clamp(ax - (dx < 0 ? 64 : -4), minSafeX, Math.max(minSafeX, maxSafeX));
-            const ly = clamp(ay - 12, minSafeY, Math.max(minSafeY, maxSafeY));
+            const lx = isSmallMobile ? ax : clamp(ax - (left ? 64 : -4), minSafeX, width - 116);
+            const ly = isSmallMobile ? ay - 15 : clamp(ay - 12, 86, height - 42);
             const labelOpacity = smoothstep(0.25, 0.72, w2);
             const interactive = labelOpacity > 0.15;
             const isLabelActive = !reducedMotion && labelOpacity > 0.01;
@@ -921,7 +996,7 @@ export function LandingLusionFlow() {
               labelEl.classList.toggle('is-active', isLabelActive);
             }
             labelEl.style.opacity = labelOpacity.toFixed(3);
-            labelEl.style.transform = `translate3d(${lx.toFixed(1)}px, ${ly.toFixed(1)}px, 0)`;
+            labelEl.style.transform = `translate3d(${lx.toFixed(1)}px, ${ly.toFixed(1)}px, 0)${isSmallMobile && left ? ' translateX(-100%)' : ''}`;
             labelEl.style.pointerEvents = interactive ? 'auto' : 'none';
             labelEl.tabIndex = interactive ? 0 : -1;
             labelEl.setAttribute('aria-hidden', interactive ? 'false' : 'true');
@@ -983,7 +1058,7 @@ export function LandingLusionFlow() {
       if (!reducedMotion) {
         elapsed += dt;
       }
-      const t = reducedMotion ? 1.15 : elapsed;
+      const t = reducedMotion ? 2.75 : elapsed;
 
       targetScroll = readScrollRatio();
       let scrollLag = 0;
@@ -1028,11 +1103,23 @@ export function LandingLusionFlow() {
           : minDim * 0.32;
 
       const c0x = isDesktop ? width * 0.67 : width * 0.5;
-      const c0y = isDesktop ? height * 0.51 : isSmallMobile ? height * 0.28 : height * 0.32;
+      const c0y = isDesktop
+        ? height * 0.51
+        : isSmallMobile
+          ? Math.min(Math.max(height * 0.54, 300 + baseScale), 426)
+          : height * 0.32;
       const c1x = width * 0.5;
-      const c1y = isDesktop ? height * 0.61 : isSmallMobile ? height * 0.64 : height * 0.6;
+      const c1y = isDesktop
+        ? height * 0.61
+        : isSmallMobile
+          ? Math.min(height * 0.49, 368)
+          : height * 0.6;
       const c2x = isDesktop ? width * 0.67 : width * 0.5;
-      const c2y = isDesktop ? height * 0.52 : isSmallMobile ? height * 0.3 : height * 0.35;
+      const c2y = isDesktop
+        ? height * 0.52
+        : isSmallMobile
+          ? Math.min(height * 0.25, 180)
+          : height * 0.35;
       const c3x = width * 0.5;
       const baseC3y = isDesktop ? height * 0.5 : isSmallMobile ? height * 0.46 : height * 0.48;
       const visibleBottom = clamp(cachedFooterTop, height * 0.52, height);
@@ -1047,9 +1134,9 @@ export function LandingLusionFlow() {
 
       drawBackgroundAndConduits(t, w0, w1, w2, w3, cx, cy, scale, failover);
 
-      const s0RotY = Math.sin(t * 0.48) * 0.24 + ptrNormX * 0.22;
-      const s0RotX = Math.cos(t * 0.36) * 0.14 - ptrNormY * 0.16;
-      const s0Breathe = 1 + Math.sin(t * 1.15) * 0.022;
+      const s0RotY = ptrNormX * 0.22;
+      const s0RotX = -ptrNormY * 0.16;
+      const diamondLight = 0.78 + Math.cos((t * Math.PI * 2) / 3.4) * 0.22;
 
       const s2TiltX = 1.04 + Math.sin(t * 0.32) * 0.042 - ptrNormY * 0.12;
       const s2TiltY = Math.cos(t * 0.25) * 0.065 + ptrNormX * 0.14;
@@ -1058,6 +1145,8 @@ export function LandingLusionFlow() {
       const xSpan = (width / scale) * 0.56;
       const xFailStart = -xSpan * 0.26;
       const xFailEnd = xSpan * 0.24;
+      const wall = lerp(xFailStart, xFailEnd, 0.56);
+      const front = lerp(xFailEnd, xSpan, failover.recovery);
       const scrollBoost = clamp(Math.abs(scrollVelocity) * 0.9, 0, 1.5);
 
       trailEmBright.length = 0;
@@ -1079,7 +1168,9 @@ export function LandingLusionFlow() {
         ctx.globalCompositeOperation = 'lighter';
       }
 
-      for (let i = 0; i < activeN; i++) {
+      // A coprime stride distributes every budget across both brackets, all rings and lanes.
+      for (let slot = 0; slot < activeN; slot++) {
+        const i = (slot * 719) % N;
         const seed = pSeed[i] ?? 0;
 
         // Target 0: 3D Extruded Wireseal L5 Stepped Harness Seal
@@ -1089,14 +1180,10 @@ export function LandingLusionFlow() {
         let e0 = 0;
         if (w0 > 0.001) {
           const role = s0Role[i] ?? 2;
-          let lx = (s0x[i] ?? 0) * s0Breathe;
-          let ly = (s0y[i] ?? 0) * s0Breathe;
-          let lz = s0z[i] ?? 0;
+          let lx = s0x[i] ?? 0;
+          let ly = s0y[i] ?? 0;
+          const lz = s0z[i] ?? 0;
           if (role === 0) {
-            const pulse = 1 + Math.sin(t * 2.2 + seed) * 0.048;
-            lx *= pulse;
-            ly *= pulse;
-            lz *= pulse;
             e0 = 1.0;
           } else if (role === 3) {
             const driftA = t * 0.14;
@@ -1108,7 +1195,6 @@ export function LandingLusionFlow() {
             ly = ry0 + Math.sin(t * 0.7 + seed) * 0.036;
             e0 = (i & 3) === 0 ? 0.72 : 0.0;
           } else {
-            lz += Math.sin(t * 1.4 + lx * 3.5 + seed) * 0.012;
             const distCenter = Math.hypot(lx, ly);
             e0 = distCenter < 0.44 ? 0.34 : 0.0;
           }
@@ -1132,32 +1218,31 @@ export function LandingLusionFlow() {
           const xNorm = lerp(-xSpan, xSpan, flow);
           const jY = s1JitterY[i] ?? 0;
           const jZ = s1JitterZ[i] ?? 0;
-          let yNorm = highwayLaneY(lane, xNorm, t) + jY;
+          const failed = lane === failover.failedLane && failover.strength > 0;
+          const queue = failed
+            ? failover.compression * (1 - smoothstep(wall, xFailEnd, xNorm))
+            : 0;
+          // Pack the stream against the barrier before releasing it into the S-curve.
+          t1x = lerp(xNorm, Math.min(xNorm, wall - 0.035 - (i % 9) * 0.009), queue);
+          let yNorm = highwayLaneY(lane, t1x, t) + jY;
           let zNorm = (lane - 3) * 0.08 + jZ;
-
-          const isFailed = lane === failover.failedLane && failover.strength > 0.05;
-          const isAlt = lane === failover.altLane && failover.strength > 0.05;
-
-          if (isFailed) {
-            if (xNorm > xFailStart) {
-              if (i % 20 < 17) {
-                const uCurve = smoothstep(xFailStart, xFailEnd, xNorm);
-                const yAlt = highwayLaneY(failover.altLane, xNorm, t) + jY;
-                const zAlt = (failover.altLane - 3) * 0.08 + jZ;
-                yNorm = lerp(yNorm, yAlt, uCurve * failover.strength);
-                zNorm = lerp(zNorm, zAlt, uCurve * failover.strength);
-                e1 = clamp(uCurve * 1.4 * failover.strength, 0, 1);
-              } else {
-                dim1 = failover.strength * 0.88;
-              }
-            }
-          } else if (isAlt) {
-            e1 = 0.94;
-          } else {
-            e1 = lane === 3 ? 0.62 : i % 7 === 0 ? 0.38 : 0.0;
+          if (failed) {
+            const bend = smoothstep(xFailStart, xFailEnd, t1x) * failover.detour;
+            const yAlt = highwayLaneY(failover.altLane, t1x, t) + jY;
+            const zAlt = (failover.altLane - 3) * 0.08 + jZ;
+            yNorm = lerp(yNorm, yAlt, bend);
+            zNorm = lerp(zNorm, zAlt, bend);
+            e1 = Math.min(1, bend * 1.6);
+            // The downstream tail fades in place until the recovery front reaches it.
+            dim1 =
+              failover.strength *
+              smoothstep(wall, xFailEnd, xNorm) *
+              (1 - failover.detour * smoothstep(xNorm - xSpan * 0.15, xNorm, front));
+          } else if (lane === failover.altLane && failover.detour > 0) {
+            const wave = 1 - smoothstep(0, xSpan * 0.21, Math.abs(xNorm - front));
+            e1 = failover.detour * (0.53 + 0.47 * wave);
           }
 
-          t1x = xNorm;
           t1y = yNorm;
           t1z = zNorm;
 
@@ -1217,7 +1302,7 @@ export function LandingLusionFlow() {
         const targetEm = e0 * w0 + e1 * w1 + e2 * w2 + e3 * w3;
         const dimFactor = dim1 * w1;
 
-        if (reducedMotion || forceStatic || wrappedHighway) {
+        if (reducedMotion || forceStatic || wrappedHighway || slot >= previousN) {
           px[i] = tx;
           py[i] = ty;
           pz[i] = tz;
@@ -1225,7 +1310,7 @@ export function LandingLusionFlow() {
           vy[i] = 0;
           vz[i] = 0;
           pEmWeight[i] = targetEm;
-          if (wrappedHighway) trailReady[i] = 0;
+          trailReady[i] = 0;
         } else {
           const morphActivity = 1 - Math.max(w0, w1, w2, w3);
           const swirl = morphActivity * 0.65;
@@ -1322,7 +1407,12 @@ export function LandingLusionFlow() {
 
         const depthAlpha = clamp(0.46 + (proj.persp - 0.78) * 1.15, 0.24, 1.0);
         const roleFade = w0 > 0.5 && s0Role[i] === 3 ? 0.5 : 1.0;
-        const alpha = clamp(depthAlpha * roleFade * (1 - dimFactor * 0.74), 0.14, 0.96);
+        const luminance = s0Role[i] === 0 ? lerp(1, diamondLight, w0) : 1;
+        const alpha = clamp(
+          depthAlpha * luminance * roleFade * (1 - dimFactor * 0.74),
+          0.14,
+          0.96,
+        );
 
         const spriteRadius =
           (pSize[i] ?? 1.2) * proj.persp * (useDarkSprites ? 2.55 : 2.15) * (1 + em * 0.18);
@@ -1337,6 +1427,8 @@ export function LandingLusionFlow() {
           spriteRadius * 2,
         );
       }
+
+      previousN = activeN;
 
       // Batched Silk Velocity Trails (4 crisp strokes total -> blazing 60fps)
       ctx.globalAlpha = 1;
@@ -1376,9 +1468,36 @@ export function LandingLusionFlow() {
       );
 
       ctx.restore();
+
+      // Paint the gate after restoring normal blending, above the compressed stream.
+      if (w1 > 0.04 && failover.strength > 0) {
+        const zFrom = (failover.failedLane - 3) * 0.08;
+        const wp = project3D(
+          wall,
+          highwayLaneY(failover.failedLane, wall, t),
+          zFrom,
+          cx,
+          cy,
+          scale,
+        );
+        const amber = themeBlend > 0.5 ? '251, 191, 36' : '180, 83, 9';
+        ctx.save();
+        ctx.globalAlpha = w1 * failover.strength;
+        ctx.fillStyle = `rgba(${amber}, 0.18)`;
+        ctx.fillRect(wp.sx - 5, wp.sy - 13, 10, 26);
+        ctx.fillStyle = `rgb(${amber})`;
+        ctx.fillRect(wp.sx - 1.5, wp.sy - 13, 3, 26);
+        ctx.fillStyle = themeBlend > 0.5 ? '#261c0b' : '#fff3d4';
+        ctx.fillRect(wp.sx - 19, wp.sy - 35, 38, 20);
+        ctx.font = 'bold 13px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = `rgb(${amber})`;
+        ctx.fillText('429', wp.sx, wp.sy - 20);
+        ctx.restore();
+      }
     };
 
-    let lastMobileDraw = 0;
+    const frameBudget = 1000 / 60;
 
     const tick = (now: number) => {
       const stillCatchingUp = Math.abs(targetScroll - scrollProgress) > 0.001;
@@ -1392,11 +1511,16 @@ export function LandingLusionFlow() {
         rafId = null;
         return;
       }
-      if (isNarrowMobile && now - lastMobileDraw < 42) {
-        rafId = window.requestAnimationFrame(tick);
-        return;
+      if (isNarrowMobile) {
+        // Measure delivered frames, including browser work. Adjust density, never skip a frame.
+        frameSum += Math.min(now - lastNow, frameBudget * 3);
+        if (++frameSamples >= 30) {
+          const mean = frameSum / frameSamples;
+          if (mean > frameBudget * 1.12) activeN = Math.max(140, Math.floor(activeN * 0.8));
+          else if (mean < frameBudget * 1.035) activeN = Math.min(600, activeN + 32);
+          frameSamples = frameSum = 0;
+        }
       }
-      lastMobileDraw = now;
       renderFrame(now, false);
       rafId = window.requestAnimationFrame(tick);
     };
@@ -1415,7 +1539,7 @@ export function LandingLusionFlow() {
         rafId === null
       ) {
         lastNow = performance.now();
-        lastMobileDraw = lastNow;
+        frameSamples = frameSum = 0;
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -1610,8 +1734,7 @@ export function LandingLusionFlow() {
     };
     };
 
-    // On narrow mobile viewports (where the canvas sits subtly at 24% opacity), yield 1 task
-    // after React hydration so initial mobile Total Blocking Time stays near 0ms.
+    // Yield to hydration before allocating mobile particle buffers.
     if (window.innerWidth <= 640) {
       deferTimer = window.setTimeout(initEngine, 80);
     } else {
@@ -1706,7 +1829,7 @@ export function LandingLusionFlow() {
   return (
     <div className="lusion-root" dir="ltr">
       {/* Fixed Living Lusion/Stripe Spring-Physics Particle & Silk Trail Canvas */}
-      <canvas ref={canvasRef} className="lusion-canvas" aria-hidden="true" />
+      <canvas ref={canvasRef} className="lusion-canvas" data-chapter="1" aria-hidden="true" />
 
       {/* Minimal Floating 3D-Projected Clickable Modality Labels (Chapter 3) */}
       <div className="lusion-orbital-labels">
@@ -1759,23 +1882,8 @@ export function LandingLusionFlow() {
               stroke="var(--lusion-icon-stroke)"
               strokeWidth="1.5"
             />
-            <g transform="translate(6.4 6.4) scale(0.8)">
-              <path
-                d="M12 18C12 14.7 14.7 12 18 12H44L36.5 20.5H20.5V34.5L12 43V18Z"
-                fill="var(--lusion-icon-bracket)"
-              />
-              <path
-                d="M52 46C52 49.3 49.3 52 46 52H20L27.5 43.5H43.5V29.5L52 21V46Z"
-                fill="var(--lusion-icon-bracket)"
-              />
-              <rect
-                x="28"
-                y="28"
-                width="8"
-                height="8"
-                transform="rotate(45 32 32)"
-                fill="#10B981"
-              />
+            <g transform="translate(6.4 6.4)" color="var(--lusion-icon-bracket)">
+              <WiresealLogo size={51.2} />
             </g>
           </svg>
           <span className="lusion-brand-name">Wireseal</span>
@@ -1914,8 +2022,7 @@ export function LandingLusionFlow() {
             className="lusion-chapter-inner"
           >
             <h1 className="lusion-headline">
-              {t.landing.ch1Line1}{' '}
-              <br />
+              {t.landing.ch1Line1} <br />
               {t.landing.ch1Line2}
               <span className="lusion-emerald-dot">.</span>
             </h1>
@@ -1977,8 +2084,7 @@ export function LandingLusionFlow() {
             className="lusion-chapter-inner"
           >
             <h2 className="lusion-headline">
-              {t.landing.ch3Line1}{' '}
-              <br />
+              {t.landing.ch3Line1} <br />
               <span className="lusion-nowrap">
                 {t.landing.ch3Line2}
                 <span className="lusion-emerald-dot">.</span>
@@ -2004,8 +2110,7 @@ export function LandingLusionFlow() {
             className="lusion-chapter-inner"
           >
             <h2 className="lusion-headline">
-              {t.landing.ch4Line1}{' '}
-              <br />
+              {t.landing.ch4Line1} <br />
               {t.landing.ch4Line2}
               <span className="lusion-emerald-dot">.</span>
             </h2>
@@ -2061,15 +2166,7 @@ export function LandingLusionFlow() {
                 >
                   {footerCopy.colFlagship}
                 </h3>
-                <ul className="space-y-1 text-secondary-foreground">
-                  {HOME_FLAGSHIP_MODELS.map((model) => (
-                    <li key={model.href}>
-                      <Link href={model.href} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">
-                        {model.label}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
+                <FlagshipLinks />
               </div>
 
               <div className="space-y-2.5">
@@ -2104,14 +2201,65 @@ export function LandingLusionFlow() {
                   {footerCopy.colResources}
                 </h3>
                 <ul className="space-y-1 text-secondary-foreground">
-                  <li><Link href={localizePath('/status', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.status}</Link></li>
-                  <li><a href="/openapi.json" className="inline-flex min-h-6 items-center hover:text-foreground">OpenAPI 3.1</a></li>
-                  <li><a href="/llms.txt" className="inline-flex min-h-6 items-center hover:text-foreground">llms.txt</a></li>
-                  <li><Link href={localizePath('/security', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.security}</Link></li>
-                  <li><Link href="/privacy" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.privacy}</Link></li>
-                  <li><Link href="/terms" prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.common.terms}</Link></li>
                   <li>
-                    <a href={githubRepoUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-6 items-center hover:text-foreground">
+                    <Link
+                      href={localizePath('/status', locale)}
+                      prefetch={false}
+                      className="inline-flex min-h-6 items-center hover:text-foreground"
+                    >
+                      {t.nav.status}
+                    </Link>
+                  </li>
+                  <li>
+                    <a
+                      href="/openapi.json"
+                      className="inline-flex min-h-6 items-center hover:text-foreground"
+                    >
+                      OpenAPI 3.1
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      href="/llms.txt"
+                      className="inline-flex min-h-6 items-center hover:text-foreground"
+                    >
+                      llms.txt
+                    </a>
+                  </li>
+                  <li>
+                    <Link
+                      href={localizePath('/security', locale)}
+                      prefetch={false}
+                      className="inline-flex min-h-6 items-center hover:text-foreground"
+                    >
+                      {t.common.security}
+                    </Link>
+                  </li>
+                  <li>
+                    <Link
+                      href="/privacy"
+                      prefetch={false}
+                      className="inline-flex min-h-6 items-center hover:text-foreground"
+                    >
+                      {t.common.privacy}
+                    </Link>
+                  </li>
+                  <li>
+                    <Link
+                      href="/terms"
+                      prefetch={false}
+                      className="inline-flex min-h-6 items-center hover:text-foreground"
+                    >
+                      {t.common.terms}
+                    </Link>
+                  </li>
+                  <li>
+                    <a
+                      href={githubRepoUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-6 items-center hover:text-foreground"
+                    >
                       GitHub
                     </a>
                   </li>

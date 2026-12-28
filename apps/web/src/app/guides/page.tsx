@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import { ArrowUpRight, ChevronRight, Terminal } from 'lucide-react';
 import {
   buildArticleGraphJsonLd,
@@ -112,7 +113,7 @@ export default function GuidesIndexPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-10 px-5 py-6 pb-16 sm:px-8">
+    <div className="mx-auto w-full max-w-5xl space-y-7 px-5 py-6 pb-16 sm:px-8">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb */}
@@ -139,7 +140,8 @@ export default function GuidesIndexPage() {
               Setup Guides
             </h1>
             <p className="max-w-xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              Connect Claude Code, Cursor, Codex, Cline, Aider, SDKs, or ZDR pools in under a minute.
+              Connect Claude Code, Cursor, Codex, Cline, Aider, SDKs, or ZDR pools in under a
+              minute.
             </p>
           </div>
           <Link
@@ -156,7 +158,7 @@ export default function GuidesIndexPage() {
           <div className="flex min-w-0 items-center gap-2.5">
             <Terminal className="size-4 shrink-0 text-verified" aria-hidden="true" />
             <code dir="ltr" className="truncate font-mono text-xs font-medium text-foreground">
-              {CLI_INIT_CMD}
+              <bdi dir="ltr">{CLI_INIT_CMD}</bdi>
             </code>
           </div>
           <div className="flex items-center gap-3">
@@ -168,15 +170,15 @@ export default function GuidesIndexPage() {
         </div>
       </header>
 
-      {/* Single Clean Grouped Directory (no duplicate table + card repetition) */}
-      <div className="space-y-8">
+      <div className="border-t border-border">
         {groups.map((group) => (
-          <section key={group.id} aria-labelledby={`group-${group.id}`} className="space-y-2.5">
-            <h2 id={`group-${group.id}`} className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              {group.title}
-            </h2>
-
-            <ul className="divide-y divide-border border-y border-border">
+          <MinimalDisclosure
+            key={group.id}
+            title={group.title}
+            meta={group.items.length}
+            bodyId={`group-${group.id}`}
+          >
+            <ul className="divide-y divide-border">
               {group.items.map((guide) => (
                 <li key={guide.slug}>
                   <Link
@@ -189,7 +191,7 @@ export default function GuidesIndexPage() {
                           {guide.shortTitle}
                         </span>
                       </div>
-                      <p className="line-clamp-1 text-xs text-muted-foreground">
+                      <p className="max-w-[72ch] text-xs leading-relaxed text-muted-foreground">
                         {guide.metaDescription}
                       </p>
                     </div>
@@ -199,7 +201,9 @@ export default function GuidesIndexPage() {
                         dir="ltr"
                         className="hidden font-mono text-[11px] text-secondary-foreground md:inline"
                       >
-                        {guide.matrixEndpoint.replace('https://api.wireseal.dev', '')}
+                        <bdi dir="ltr">
+                          {guide.matrixEndpoint.replace('https://api.wireseal.dev', '')}
+                        </bdi>
                       </code>
                       <ArrowUpRight
                         className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-verified"
@@ -210,64 +214,59 @@ export default function GuidesIndexPage() {
                 </li>
               ))}
             </ul>
-          </section>
+          </MinimalDisclosure>
         ))}
-      </div>
-
-      {/* Compact Free Model-Family & Multimodal Links */}
-      <section aria-labelledby="free-hubs-heading" className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 id="free-hubs-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Free Model &amp; Modality APIs
-          </h2>
-          <Link href="/free-ai-api" className="text-xs text-verified hover:underline">
+        <MinimalDisclosure
+          title="Free Model &amp; Modality APIs"
+          meta={MODEL_FAMILY_HUBS.length + MULTIMODAL_HUB_LIST.length}
+        >
+          <Link href="/free-ai-api" className="inline-flex text-xs text-verified hover:underline">
             All Free APIs →
           </Link>
-        </div>
-
-        <div className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-5">
-          {MODEL_FAMILY_HUBS.map((hub) => (
-            <Link
-              key={hub.family}
-              href={`/free/${hub.family}`}
-              className="group flex items-center justify-between gap-2 bg-background px-3.5 py-3 text-xs font-medium text-foreground transition-colors hover:bg-surface hover:text-verified"
-            >
-              <span className="truncate">{hub.shortTitle}</span>
-              <ArrowUpRight className="size-3 shrink-0 text-muted-foreground group-hover:text-verified" aria-hidden="true" />
-            </Link>
-          ))}
-          {MULTIMODAL_HUB_LIST.map((hub) => (
-            <Link
-              key={hub.slug}
-              href={`/${hub.slug}`}
-              className="group flex items-center justify-between gap-2 bg-background px-3.5 py-3 text-xs font-medium text-foreground transition-colors hover:bg-surface hover:text-verified"
-            >
-              <span className="truncate">{hub.shortTitle}</span>
-              <ArrowUpRight className="size-3 shrink-0 text-muted-foreground group-hover:text-verified" aria-hidden="true" />
-            </Link>
-          ))}
-        </div>
-      </section>
+          <div className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-5">
+            {MODEL_FAMILY_HUBS.map((hub) => (
+              <Link
+                key={hub.family}
+                href={`/free/${hub.family}`}
+                className="group flex items-center justify-between gap-2 bg-background px-3.5 py-3 text-xs font-medium text-foreground transition-colors hover:bg-surface hover:text-verified"
+              >
+                <span className="truncate">{hub.shortTitle}</span>
+                <ArrowUpRight
+                  className="size-3 shrink-0 text-muted-foreground group-hover:text-verified"
+                  aria-hidden="true"
+                />
+              </Link>
+            ))}
+            {MULTIMODAL_HUB_LIST.map((hub) => (
+              <Link
+                key={hub.slug}
+                href={`/${hub.slug}`}
+                className="group flex items-center justify-between gap-2 bg-background px-3.5 py-3 text-xs font-medium text-foreground transition-colors hover:bg-surface hover:text-verified"
+              >
+                <span className="truncate">{hub.shortTitle}</span>
+                <ArrowUpRight
+                  className="size-3 shrink-0 text-muted-foreground group-hover:text-verified"
+                  aria-hidden="true"
+                />
+              </Link>
+            ))}
+          </div>
+        </MinimalDisclosure>
+      </div>
 
       {/* Collapsible FAQ */}
       <section aria-labelledby="guides-faq-heading" className="space-y-2.5">
-        <h2 id="guides-faq-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        <h2
+          id="guides-faq-heading"
+          className="text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+        >
           FAQ
         </h2>
-        <div className="divide-y divide-border border-y border-border">
+        <div className="border-t border-border">
           {GUIDES_INDEX_FAQS.map((faq) => (
-            <details key={faq.question} className="group py-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
-                <span>{faq.question}</span>
-                <ChevronRight
-                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
-                  aria-hidden="true"
-                />
-              </summary>
-              <p className="mt-2 max-w-[70ch] text-xs leading-relaxed text-secondary-foreground">
-                {faq.answer}
-              </p>
-            </details>
+            <MinimalDisclosure key={faq.question} title={faq.question}>
+              <p className="max-w-[70ch]">{faq.answer}</p>
+            </MinimalDisclosure>
           ))}
         </div>
       </section>

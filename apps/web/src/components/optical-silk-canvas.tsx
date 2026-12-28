@@ -18,6 +18,8 @@ precision mediump float;
 varying vec2 v_uv;
 uniform vec2 u_res;
 uniform vec2 u_mouse;
+uniform vec2 u_ribbon;
+uniform float u_catch;
 uniform float u_time;
 uniform float u_dark;
 uniform float u_seed;
@@ -32,25 +34,29 @@ void main() {
   vec2 m = (u_mouse - 0.5) * asp;
   float t = u_time * 0.16 + u_seed * 0.5;
 
-  float d1 = sin(p.x * 1.15 - p.y * 2.1 + t) * 0.65 + cos(p.x * 0.55 + p.y * 1.1 - t * 0.5) * 0.35;
-  float d2 = cos(p.x * 0.95 + p.y * 1.7 - t * 0.65) * 0.6 + sin(p.y * 2.0 + t * 0.4) * 0.4;
-  float ribbon = exp(-pow(d1 * 2.6, 2.0));
-  float rim = exp(-pow(d2 * 3.1, 2.0));
+  vec2 slow = (v_uv - u_ribbon) * asp;
+  vec2 fast = p - m;
+  float catchLight = u_catch * exp(-dot(fast, fast) * 4.0);
+  float pull = u_catch * exp(-dot(slow, slow) * 1.35);
+  float fold = sin(p.x * 1.15 - p.y * 2.1 + t) * 0.65
+             + cos(p.x * 0.55 + p.y * 1.1 - t * 0.5) * 0.35 - pull * slow.y * 0.65;
+  float ridge = cos(p.x * 0.95 + p.y * 1.7 - t * 0.65) * 0.6
+              + sin(p.y * 2.0 + t * 0.4) * 0.4 + catchLight * fast.y;
+  float ribbon = exp(-fold * fold * 7.0);
+  float thread = exp(-fold * fold * 130.0);
+  float rim = exp(-ridge * ridge * 11.0);
+  float silver = rim * 0.048 + catchLight * (0.095 + 0.14 * rim);
 
-  float cursorCatch = exp(-length(p - m) * 2.2);
-  float specLine = smoothstep(0.74, 1.0, ribbon) * 0.36;
+  vec3 dark = vec3(5.0, 6.0, 8.0) / 255.0
+            + vec3(0.035, 0.55, 0.40) * (ribbon * 0.21 + thread * 0.12 + pull * 0.12)
+            + vec3(0.92, 0.95, 1.0) * silver;
+  vec3 pearl = vec3(0.988, 0.99, 0.995)
+             - vec3(0.12, 0.11, 0.09) * (rim + ribbon * 0.42)
+             - vec3(0.12, 0.033, 0.06) * (thread * 0.45 + pull)
+             + vec3(0.11) * catchLight;
 
-  vec3 darkBg  = vec3(0.022, 0.024, 0.028);
-  vec3 lightBg = vec3(0.988, 0.989, 0.991);
-  vec3 emCore  = vec3(0.035, 0.55, 0.40);
-  vec3 emSpec  = vec3(0.28, 0.85, 0.65);
-  vec3 silver  = vec3(0.92, 0.94, 0.98);
-
-  vec3 cDark  = darkBg  + emCore * ribbon * 0.22 + emSpec * specLine * 0.20 + silver * (rim * 0.032 + cursorCatch * 0.06);
-  vec3 cLight = lightBg + (emCore - lightBg) * ribbon * 0.085 + (emSpec - lightBg) * specLine * 0.065;
-
-  vec3 col = mix(cLight, cDark, u_dark);
-  col += (hash(gl_FragCoord.xy + fract(u_time)) - 0.5) * 0.008;
+  vec3 col = mix(pearl, dark, u_dark);
+  col += (hash(mod(gl_FragCoord.xy, 128.0)) - 0.5) * 0.008;
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -90,7 +96,7 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     if (!canvas) return;
 
     const gl = canvas.getContext('webgl', {
-      antialias: true,
+      antialias: false,
       alpha: false,
       powerPreference: 'low-power',
     });
@@ -152,6 +158,8 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
 
     const uRes = gl.getUniformLocation(prog, 'u_res');
     const uMouse = gl.getUniformLocation(prog, 'u_mouse');
+    const uRibbon = gl.getUniformLocation(prog, 'u_ribbon');
+    const uCatch = gl.getUniformLocation(prog, 'u_catch');
     const uTime = gl.getUniformLocation(prog, 'u_time');
     const uDark = gl.getUniformLocation(prog, 'u_dark');
     const uSeed = gl.getUniformLocation(prog, 'u_seed');
@@ -175,9 +183,7 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
       const entry = entries[0];
       if (entry) {
         syncSize(entry.contentRect.width, entry.contentRect.height);
-        if (reduced) {
-          draw(0.8);
-        }
+        redrawStaticRef.current?.();
       }
     });
     ro.observe(canvas);
@@ -186,13 +192,30 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     let my = 0.35;
     let smX = 0.65;
     let smY = 0.35;
+    let ribbonX = mx;
+    let ribbonY = my;
+    let intensity = 0;
+    let hovered = false;
     let curSeed = seedRef.current;
 
+    // Listen through overlay controls, but measure in strip coordinates only on input.
+    const strip = canvas.parentElement ?? canvas;
     const onPointerMove = (e: PointerEvent) => {
-      const vw = Math.max(1, window.innerWidth);
-      const vh = Math.max(1, window.innerHeight);
-      mx = e.clientX / vw;
-      my = e.clientY / vh;
+      if (hidden || reduced || !inViewport) return;
+      const rect = canvas.getBoundingClientRect();
+      hovered =
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom &&
+        rect.width > 0 &&
+        rect.height > 0;
+      if (!hovered) return;
+      mx = (e.clientX - rect.left) / rect.width;
+      my = (e.clientY - rect.top) / rect.height;
+    };
+    const onPointerLeave = () => {
+      hovered = false;
     };
 
     const motionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -200,13 +223,16 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     let hidden = document.hidden;
     let inViewport = true;
     let rafId: number | null = null;
-    const t0 = performance.now();
+    let lastTime = 0;
+    let elapsed = 0.8;
 
     const draw = (tSec: number) => {
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.useProgram(prog);
       gl.uniform2f(uRes, canvas.width, canvas.height);
       gl.uniform2f(uMouse, smX, 1.0 - smY);
+      gl.uniform2f(uRibbon, ribbonX, 1.0 - ribbonY);
+      gl.uniform1f(uCatch, intensity);
       gl.uniform1f(uTime, tSec);
       gl.uniform1f(uDark, themeRef.current === 'dark' ? 1.0 : 0.0);
       gl.uniform1f(uSeed, curSeed);
@@ -214,9 +240,9 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     };
 
     redrawStaticRef.current = () => {
-      if (reduced || !inViewport) {
+      if (reduced && inViewport && !hidden) {
         curSeed = seedRef.current;
-        draw(0.8);
+        draw(elapsed);
       }
     };
 
@@ -225,75 +251,66 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
         rafId = null;
         return;
       }
-      smX += (mx - smX) * 0.065;
-      smY += (my - smY) * 0.065;
-      curSeed += (seedRef.current - curSeed) * 0.06;
-      draw((now - t0) * 0.001);
+      const dtSeconds = Math.min(0.05, Math.max(0, (now - lastTime) * 0.001));
+      lastTime = now;
+      elapsed += dtSeconds;
+      const glide = 1 - Math.exp(-3.71 * dtSeconds);
+      const flash = 1 - Math.exp(-15 * dtSeconds);
+      smX += (mx - smX) * flash;
+      smY += (my - smY) * flash;
+      ribbonX += (mx - ribbonX) * glide;
+      ribbonY += (my - ribbonY) * glide;
+      intensity += ((hovered ? 1 : 0) - intensity) * (hovered ? flash : glide);
+      curSeed += (seedRef.current - curSeed) * glide;
+      draw(elapsed);
       rafId = window.requestAnimationFrame(tick);
     };
 
-    const start = () => {
-      if (reduced) {
-        draw(0.8);
-        return;
-      }
-      if (!hidden && inViewport && rafId === null) {
+    const syncPlayback = () => {
+      if (hidden || !inViewport || reduced) {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        rafId = null;
+        hovered = false;
+        intensity = 0;
+        redrawStaticRef.current?.();
+      } else if (rafId === null) {
+        lastTime = performance.now();
         rafId = window.requestAnimationFrame(tick);
       }
     };
 
-    let io: IntersectionObserver | null = null;
-    if (typeof IntersectionObserver !== 'undefined') {
-      io = new IntersectionObserver(
-        (entries) => {
-          const visible = entries[0]?.isIntersecting ?? true;
-          if (visible !== inViewport) {
-            inViewport = visible;
-            if (!inViewport && rafId !== null) {
-              window.cancelAnimationFrame(rafId);
-              rafId = null;
-            } else if (inViewport) {
-              start();
-            }
-          }
-        },
-        { threshold: 0.01 },
-      );
-      io.observe(canvas);
-    }
-
+    const io =
+      typeof IntersectionObserver === 'undefined'
+        ? null
+        : new IntersectionObserver(([entry]) => {
+            inViewport = entry?.isIntersecting ?? true;
+            syncPlayback();
+          });
+    io?.observe(canvas);
     const onVisChange = () => {
       hidden = document.hidden;
-      if (hidden && rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-      } else {
-        start();
-      }
+      syncPlayback();
     };
-
     const onMotionChange = (ev: MediaQueryListEvent) => {
       reduced = ev.matches;
-      if (reduced && rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-        draw(0.8);
-      } else {
-        start();
-      }
+      syncPlayback();
     };
 
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    strip.addEventListener('pointermove', onPointerMove, { passive: true });
+    strip.addEventListener('pointerleave', onPointerLeave);
+    strip.addEventListener('pointercancel', onPointerLeave);
     document.addEventListener('visibilitychange', onVisChange);
     motionMq.addEventListener('change', onMotionChange);
-    start();
+    syncPlayback();
 
     return () => {
       redrawStaticRef.current = null;
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       io?.disconnect();
       ro.disconnect();
-      window.removeEventListener('pointermove', onPointerMove);
+      strip.removeEventListener('pointermove', onPointerMove);
+      strip.removeEventListener('pointerleave', onPointerLeave);
+      strip.removeEventListener('pointercancel', onPointerLeave);
       document.removeEventListener('visibilitychange', onVisChange);
       motionMq.removeEventListener('change', onMotionChange);
       gl.deleteBuffer(buf);

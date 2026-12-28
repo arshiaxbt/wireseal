@@ -25,7 +25,7 @@ const ZH_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'amd-rocm-optin': {
     title: 'AMD Token Factory 区域路由',
-    body: '使用 AMD 开发者令牌路由至 developer.amd.com.cn/radeon（不用于训练，每日重置积分）。',
+    body: '使用个人单用户 AMD 开发者令牌路由至 developer.amd.com.cn/radeon（保留 2 天、不用于训练、排除出 :zdr、每日重置积分）。',
     checkbox: '我选择开启 AMD Token Factory 区域路由并确认账号资格。',
   },
   'modelscope-cn-kyc': {

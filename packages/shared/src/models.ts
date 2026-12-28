@@ -487,13 +487,13 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://developer.amd.com.cn/radeon',
     keyPrefixHint: 'rc-...',
     freeLimits:
-      'Official AMD ROCm daily points (20–30 RPM, no training); resets 00:00 CST (opt-in regional/SSO, zero card)',
+      'Official AMD ROCm daily points (20–30 RPM; 2-day rolling retention, no training, excluded from :zdr, personal single-user BYOK only); resets 00:00 CST (opt-in regional/SSO, zero card)',
     resetSchedule: '00:00 CST',
     estimatedDailyRequests: 300,
     estimatedDailyTokens: 600_000,
     resetScheduleType: 'utc-midnight',
     tokenExpiryDays: null,
-    privacyPolicy: 'zdr',
+    privacyPolicy: 'upstream-logs-no-train',
     complianceGate: 'amd-rocm-optin',
     hardStopGuaranteed: true,
     badgeLabel: 'Opt-in BYOK',
@@ -1858,7 +1858,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 dense 31B multimodal all-rounder with native thinking, text, image, and video understanding over 256K context and 6-provider failover across OpenRouter, CLōD (ZDR), Requesty, Google AI Studio, AMD Token Factory (ZDR), and Waterfall.',
+        'Apache-2.0 dense 31B multimodal all-rounder with native thinking, text, image, and video understanding over 256K context and 6-provider failover across OpenRouter, CLōD (ZDR), Requesty, Google AI Studio, AMD Token Factory, and Waterfall.',
       routes: [
         {
           provider: 'openrouter',
@@ -1908,7 +1908,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-logs-no-train',
           complianceGate: 'amd-rocm-optin',
           priority: 5,
         },
@@ -2917,7 +2917,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-a-logprob',
       description:
-        'Latest Dec 14, 2026 552B MoE DeepSeek V4.1 Flash checkpoint with 1M context and 9-provider recurring $0 failover across Munito (EU ZDR), TokenRouter (ZDR), OrcaRouter (1-Click OAuth), DL.new (10M/wk), TokenHarbor, Runcrate, Zro, AMD Token Factory (ZDR), and ModelScope (Track-A logprobs).',
+        'Latest Dec 14, 2026 552B MoE DeepSeek V4.1 Flash checkpoint with 1M context and 9-provider recurring $0 failover across Munito (EU ZDR), TokenRouter (ZDR), OrcaRouter (1-Click OAuth), DL.new (10M/wk), TokenHarbor, Runcrate, Zro, AMD Token Factory, and ModelScope (Track-A logprobs).',
       routes: [
         {
           provider: 'munito',
@@ -3000,7 +3000,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-logs-no-train',
           complianceGate: 'amd-rocm-optin',
           priority: 8,
         },
@@ -3235,7 +3235,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'nim-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        'Qwen4 hybrid-attention sparse MoE (35B total / 3B active, 1M context, vision) with 6-provider failover across NVIDIA NIM, Kitani (Bittensor SN132), Harvard FreeInference, AI Horde, AMD Token Factory (ZDR), and ModelScope.',
+        'Qwen4 hybrid-attention sparse MoE (35B total / 3B active, 1M context, vision) with 6-provider failover across NVIDIA NIM, Kitani (Bittensor SN132), Harvard FreeInference, AI Horde, AMD Token Factory, and ModelScope.',
       routes: [
         {
           provider: 'nvidia-nim',
@@ -3288,7 +3288,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-logs-no-train',
           complianceGate: 'amd-rocm-optin',
           priority: 5,
         },
@@ -3789,7 +3789,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'nim-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        'High-speed 1M-context multimodal GLM-5.3 Flash with 7-provider recurring $0 failover across NVIDIA NIM, OrcaRouter, Harvard FreeInference, AMD Token Factory (ZDR), Runcrate, Gonka Broker, and Malibu.',
+        'High-speed 1M-context multimodal GLM-5.3 Flash with 7-provider recurring $0 failover across NVIDIA NIM, OrcaRouter, Harvard FreeInference, AMD Token Factory, Runcrate, Gonka Broker, and Malibu.',
       routes: [
         {
           provider: 'nvidia-nim',
@@ -3830,7 +3830,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-logs-no-train',
           complianceGate: 'amd-rocm-optin',
           priority: 4,
         },
@@ -4021,7 +4021,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 Qwen3.8 27B vision and code model accelerated to ~450 tok/s with 6-provider failover across Groq LPU, Cloudflare Workers AI (ZDR), Synap402 (US ZDR), AMD Token Factory (ZDR), LLMTR, and ModelScope.',
+        'Apache-2.0 Qwen3.8 27B vision and code model accelerated to ~450 tok/s with 6-provider failover across Groq LPU, Cloudflare Workers AI (ZDR), Synap402 (US ZDR), AMD Token Factory, LLMTR, and ModelScope.',
       routes: [
         {
           provider: 'groq',
@@ -4060,7 +4060,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-logs-no-train',
           complianceGate: 'amd-rocm-optin',
           priority: 4,
         },
@@ -4539,11 +4539,11 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: true,
       inputModalities: ['text', 'image'],
-      privacyPolicy: 'zdr',
+      privacyPolicy: 'upstream-logs-no-train',
       complianceGate: 'amd-rocm-optin',
       probeTrack: 'track-b-behavioral',
       description:
-        'Nov 2026 high-throughput 512K multimodal coding subagent worker routed at $0 ZDR via official AMD Token Factory ROCm daily points.',
+        'Nov 2026 high-throughput 512K multimodal coding subagent worker routed at $0 via official AMD Token Factory ROCm daily points (2-day rolling retention, no training, non-ZDR).',
       routes: [
         {
           provider: 'amd-token-factory',
@@ -4552,7 +4552,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'zdr',
+          privacyPolicy: 'upstream-logs-no-train',
           complianceGate: 'amd-rocm-optin',
           priority: 1,
         },

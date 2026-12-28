@@ -25,7 +25,7 @@ const FA_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'amd-rocm-optin': {
     title: 'مسیریابی منطقه‌ای AMD Token Factory',
-    body: 'درخواست‌ها با توکن AMD به developer.amd.com.cn/radeon (بدون آموزش، امتیاز روزانه ROCm) هدایت می‌شوند.',
+    body: 'درخواست‌ها با توکن شخصی تک‌کاربره AMD به developer.amd.com.cn/radeon (نگهداری ۲ روزه، بدون آموزش، مستثنی از :zdr، امتیاز روزانه ROCm) هدایت می‌شوند.',
     checkbox: 'مسیریابی منطقه‌ای AMD Token Factory را می‌پذیرم و واجد شرایطم.',
   },
   'modelscope-cn-kyc': {

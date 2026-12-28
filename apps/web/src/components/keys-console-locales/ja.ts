@@ -25,7 +25,7 @@ const JA_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'amd-rocm-optin': {
     title: 'AMD Token Factory 地域限定ルーティング',
-    body: 'ご自身のAMD開発者トークンを使い、developer.amd.com.cn/radeon（学習なし・日次ROCmポイント）へルーティングします。',
+    body: 'ご自身の個人単一ユーザー用AMD開発者トークンを使い、developer.amd.com.cn/radeon（2日間保持・学習なし・:zdr対象外・日次ROCmポイント）へルーティングします。',
     checkbox: 'AMD Token Factoryの地域ルーティングにオプトインし、利用資格を確認しました。',
   },
   'modelscope-cn-kyc': {

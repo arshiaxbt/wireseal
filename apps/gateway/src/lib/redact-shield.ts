@@ -67,7 +67,82 @@ export function parseRedactMode(headers: Headers): RedactMode {
 
 interface SecretDetectionRule {
   readonly regex: RegExp;
-  readonly mode: 'whole' | 'value' | 'url-trim';
+  readonly mode: 'whole' | 'value' | 'url-trim' | 'env-value';
+}
+
+const IGNORED_ENV_SECRET_EXACT = new Set([
+  'password',
+  'passwd',
+  'pass',
+  'secret',
+  'token',
+  'api_key',
+  'apikey',
+  'private_key',
+  'access_key',
+  'auth_key',
+  'client_secret',
+  'redacted',
+  'masked',
+  'hidden',
+  'dummy',
+  'sample',
+  'default',
+  'unset',
+  'empty',
+  'none',
+  'null',
+  'nil',
+  'nan',
+  'undefined',
+  'true',
+  'false',
+  'todo',
+  'tbd',
+  'string',
+  'number',
+  'boolean',
+  'object',
+  'array',
+  'unknown',
+  'never',
+  'void',
+  'symbol',
+  'bigint',
+  'bearer',
+  'basic',
+  'digest',
+  'enabled',
+  'disabled',
+  'optional',
+  'required',
+  'missing',
+  'invalid',
+  'expired',
+  'provided',
+  'omitted',
+  'configured',
+]);
+
+function isIgnoredEnvSecretValue(value: string, keySuffix: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length < 6) return true;
+  if (trimmed.startsWith('$')) return true;
+  if (/^<[^>]+>$/.test(trimmed)) return true;
+  if (/^\[[^\]]+\]$/.test(trimmed)) return true;
+  if (/^\{\{[^}]+\}\}$/.test(trimmed)) return true;
+  if (/^%\([^)]+\)[sd]$/.test(trimmed)) return true;
+  if (/^[*xX._•?-]+$/.test(trimmed)) return true;
+  if (IGNORED_ENV_SECRET_EXACT.has(trimmed.toLowerCase())) return true;
+  if (/^(?:your[\s_-]|example[\s_-]?|placeholder|replace[\s_-]?me|change[\s_-]?me|insert[\s_-]|enter[\s_-])/i.test(trimmed)) {
+    return true;
+  }
+  if (/^(?:process\.env\.|import\.meta\.env\.|os\.environ|env\.|config\.|settings\.|this\.|self\.|req\.|ctx\.|props\.|args\.|params\.)/i.test(trimmed)) {
+    return true;
+  }
+  const upperKey = keySuffix.toUpperCase();
+  if (upperKey.endsWith('URL') && !trimmed.includes('@')) return true;
+  return false;
 }
 
 /**
@@ -109,6 +184,12 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
   { regex: /(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])AKIA[0-9A-Z]{16}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  // Plain env/config assignments (e.g. `export DB_PASSWORD="value"`, `API_KEY=value`, `db_pass: value`)
+  {
+    regex:
+      /(?<![A-Za-z0-9_?&])((?:export[ \t]+)?(?:[A-Za-z0-9_]{0,64}_)?(PASSWORD|PASSWD|PASS|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|CLIENT_?SECRET|DATABASE_URL|DB_URL)(?:[ \t]*=[ \t]*(?!=)|:[ \t]+))(?:(["'])([^"'\\\r\n]{6,})\3|([^\s"'`<>\\;,()\}\]]{6,}))/gi,
+    mode: 'env-value',
+  },
   // A word boundary would retry the entire remaining local part after every dot.
   { regex: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, mode: 'whole' },
 ];
@@ -190,9 +271,34 @@ class SecretScrubberState {
       let out = '';
       let cursor = 0;
       for (const match of view.text.matchAll(rule.regex)) {
-        const start = match.index + (rule.mode === 'value' ? match[1]!.length : 0);
+        let start = match.index;
         let end = match.index + match[0].length;
-        if (rule.mode === 'url-trim') {
+        if (rule.mode === 'value') {
+          start += match[1]!.length;
+        } else if (rule.mode === 'env-value') {
+          const prefixLen = match[1]!.length;
+          const keySuffix = match[2]!;
+          const quote = match[3];
+          const quotedVal = match[4];
+          const unquotedVal = match[5];
+          if (quote !== undefined && quotedVal !== undefined) {
+            start += prefixLen + quote.length;
+            end = start + quotedVal.length;
+          } else if (unquotedVal !== undefined) {
+            start += prefixLen;
+            end = start + unquotedVal.length;
+            if (view.text[end] === '(') continue;
+          } else {
+            continue;
+          }
+          const candidate = view.text.slice(start, end);
+          if (candidate.includes(`${PLACEHOLDER_PREFIX}${this.nonce}_`)) continue;
+          const checkValue =
+            quote === undefined && candidate.startsWith('[') && view.text[end] === ']'
+              ? `${candidate}]`
+              : candidate;
+          if (isIgnoredEnvSecretValue(checkValue, keySuffix)) continue;
+        } else if (rule.mode === 'url-trim') {
           while (end > start && '.,;)'.includes(view.text[end - 1]!)) end--;
         }
         const rawStart = view.offsets ? view.offsets[start]! : start;

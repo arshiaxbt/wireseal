@@ -98,7 +98,7 @@ const COMPLIANCE_GATE_ERRORS: Readonly<Record<ComplianceGate, string>> = {
   'harvard-research-logging':
     'Harvard FreeInference (SEAS MadSys Lab) requires acknowledging academic research prompt logging terms.',
   'amd-rocm-optin':
-    'AMD Token Factory (ROCm) is an opt-in regional/SSO provider requiring AMD ROCm developer terms attestation.',
+    'AMD Token Factory (ROCm) is an opt-in regional/SSO personal single-user BYOK provider (2-day rolling retention, no training, excluded from :zdr) requiring AMD ROCm developer terms attestation.',
   'modelscope-cn-kyc':
     'ModelScope Inference is an opt-in regional CN provider requiring ModelScope/Alibaba account KYC attestation.',
   'z-ai-regional-non-zdr':

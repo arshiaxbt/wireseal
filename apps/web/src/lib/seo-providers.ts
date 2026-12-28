@@ -233,7 +233,7 @@ const COMPLIANCE_DISCLOSURES: Readonly<
   },
   'amd-rocm-optin': {
     title: 'AMD Token Factory Regional Opt-In',
-    note: 'Routes to developer.amd.com.cn/radeon using your AMD developer token with zero model training and daily ROCm points.',
+    note: 'Routes to developer.amd.com.cn/radeon using your personal single-user AMD developer token (2-day rolling retention, no training, excluded from :zdr) with daily ROCm points.',
   },
   'modelscope-cn-kyc': {
     title: 'ModelScope CN Account Verification',

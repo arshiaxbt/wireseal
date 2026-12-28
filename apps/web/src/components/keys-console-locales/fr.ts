@@ -25,7 +25,7 @@ const FR_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'amd-rocm-optin': {
     title: 'AMD Token Factory — Régional',
-    body: 'Route vers developer.amd.com.cn/radeon (sans entraînement, points ROCm quotidiens) via votre jeton développeur AMD.',
+    body: 'Route vers developer.amd.com.cn/radeon (rétention 2 jours, sans entraînement, exclu de :zdr, points ROCm quotidiens) via votre jeton personnel mono-utilisateur AMD.',
     checkbox: 'J’active le routage régional AMD Token Factory et confirme mon éligibilité.',
   },
   'modelscope-cn-kyc': {

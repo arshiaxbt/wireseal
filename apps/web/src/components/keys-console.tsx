@@ -385,7 +385,7 @@ const SHORT_FREE_LIMITS: Readonly<Record<UpstreamProviderId, string>> = {
   orcarouter: 'PKCE OAuth (90d) · 10 RPM · 50 RPD · 00:00 UTC',
   bazaarlink: 'PKCE OAuth · 10 RPM · 60 weighted units/day · 00:00 UTC',
   'nous-portal': '~50 RPM · 500K TPM :free ZDR · Rolling 24h',
-  'amd-token-factory': 'AMD ROCm daily points · 20–30 RPM · 00:00 CST',
+  'amd-token-factory': 'AMD ROCm daily points · 20–30 RPM · 2d retention, non-ZDR · 00:00 CST',
   modelscope: '2,000 req/day · 500/model · CN KYC',
   coarena: '30 RPM · 2 conc · 4 GPT-6 + DeepSeek V4.1 · Google sign-in',
   kado: '60 RPM · 1,000 RPD / 2M TPD · Ad-Funded $0 · 00:00 UTC',

@@ -489,7 +489,8 @@ async function probeProviderCredential(
       if (res.status === 200) {
         return {
           valid: true,
-          detail: 'AMD Token Factory (ROCm) key authenticated live (daily points ZDR).',
+          detail:
+            'AMD Token Factory (ROCm) key authenticated live (daily points; 2-day retention, no training, non-ZDR).',
         };
       }
       if (res.status === 429) {

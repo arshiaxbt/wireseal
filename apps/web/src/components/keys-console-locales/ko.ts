@@ -25,7 +25,7 @@ const KO_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'amd-rocm-optin': {
     title: 'AMD Token Factory 지역 라우팅',
-    body: '본인의 AMD 개발자 토큰으로 developer.amd.com.cn/radeon(학습 없음, 일일 ROCm 포인트)에 라우팅합니다.',
+    body: '본인의 개인 단일 사용자 AMD 개발자 토큰으로 developer.amd.com.cn/radeon(2일 보관, 학습 없음, :zdr 제외, 일일 ROCm 포인트)에 라우팅합니다.',
     checkbox: 'AMD Token Factory 지역 라우팅에 옵트인하며 이용 자격을 확인합니다.',
   },
   'modelscope-cn-kyc': {

@@ -25,7 +25,7 @@ const TR_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'amd-rocm-optin': {
     title: 'AMD Token Factory Bölgesel',
-    body: 'AMD geliştirici belirteciniz üzerinden developer.amd.com.cn/radeon adresine yönlendirir (eğitim yok, günlük ROCm puanları).',
+    body: 'Kişisel tek kullanıcılı AMD geliştirici belirteciniz üzerinden developer.amd.com.cn/radeon adresine yönlendirir (2 gün saklama, eğitim yok, :zdr dışı, günlük ROCm puanları).',
     checkbox: 'AMD Token Factory bölgesel yönlendirmesine katılmayı ve uygunluğumu onaylıyorum.',
   },
   'modelscope-cn-kyc': {

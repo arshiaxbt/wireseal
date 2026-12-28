@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import {
+  createUnmaskingOpenAiSseStream,
   redactNormalizedChatRequest,
   redactTextInMemory,
   redactUnknownJsonValue,
@@ -148,5 +149,105 @@ describe(':redact seeded credential corpus', () => {
     ].join('\n');
     const { redactedText, session } = redactTextInMemory(noise + '\n' + key);
     expect(redactedText).toBe(noise + '\n' + session.secretToPlaceholder.get(key));
+  });
+
+  it('redacts plain env/config secret assignments across sync and streaming :redact paths', async () => {
+    const dbPw = 'hunter' + '2_prod_99';
+    const exportSec = 'my real ' + 'api sec' + 'ret';
+    const tok = 'tok_val' + '_abc123';
+    const apiKey = 'custom_' + 'key_7890';
+    const priv = 'priv_' + 'hex_deadbeef';
+    const access = 'acc_' + 'key_4321';
+    const shortPass = 'dbpass' + '_4242';
+    const dsn = 'admin:dsn_' + 'pw_88@db.internal:5432/app';
+    const yamlPw = 'yaml_' + 'pw_5566';
+
+    const input = [
+      `DB_PASSWORD=${dbPw}`,
+      `export API_SECRET="${exportSec}"`,
+      `MY_TOKEN='${tok}'`,
+      `SLACK_API_KEY=${apiKey}`,
+      `APP_PRIVATE_KEY=${priv}`,
+      `AWS_ACCESS_KEY=${access}`,
+      `DB_PASS=${shortPass}`,
+      `DATABASE_URL=${dsn}`,
+      `db_password: ${yamlPw}`,
+    ].join('\n');
+
+    const { redactedText, session } = redactTextInMemory(input, 'reversible');
+    for (const secret of [dbPw, exportSec, tok, apiKey, priv, access, shortPass, dsn, yamlPw]) {
+      expect(redactedText, secret).not.toContain(secret);
+    }
+    expect(redactedText).toContain('export API_SECRET="__WSL_SECRET_');
+    expect(redactedText).toContain("MY_TOKEN='__WSL_SECRET_");
+    expect(redactedText).toContain('DB_PASSWORD=__WSL_SECRET_');
+    expect(session.redactedCount).toBe(9);
+    expect(unmaskText(redactedText, session.placeholderToSecret, session.nonce)).toBe(input);
+
+    // Streaming SSE round-trip with a placeholder split across delta chunk boundaries
+    const placeholder = session.secretToPlaceholder.get(dbPw)!;
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const splitAt = Math.floor(placeholder.length / 2);
+    const sseEvents = [
+      { id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: { content: `DB_PASSWORD=${placeholder.slice(0, splitAt)}` }, finish_reason: null }] },
+      { id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: { content: placeholder.slice(splitAt) }, finish_reason: 'stop' }] },
+    ];
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const ev of sseEvents) controller.enqueue(encoder.encode(`data: ${JSON.stringify(ev)}\n\n`));
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    const outStream = createUnmaskingOpenAiSseStream(source, session);
+    const reader = outStream.getReader();
+    let combined = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      combined += decoder.decode(value, { stream: true });
+    }
+    const contentOut = combined
+      .split('\n\n')
+      .filter((f) => f.startsWith('data: {'))
+      .map((f) => {
+        const parsed = JSON.parse(f.slice(6)) as { choices: Array<{ delta?: { content?: string } }> };
+        return parsed.choices[0]?.delta?.content ?? '';
+      })
+      .join('');
+    expect(contentOut).toBe(`DB_PASSWORD=${dbPw}`);
+  });
+
+  it('does not false-positive on env placeholders, empty values, code refs, or normal prose', () => {
+    const safeText = [
+      'DB_PASSWORD=your_password',
+      'API_TOKEN="your-token-here"',
+      'TOKEN=<token>',
+      'API_KEY="<api_key>"',
+      'API_KEY=xxx',
+      'API_KEY=XXXXXXXX',
+      'SECRET=***',
+      'SECRET=******',
+      'DB_PASSWORD=[REDACTED]',
+      'DB_PASSWORD=',
+      'DB_PASSWORD=""',
+      "DB_PASSWORD=''",
+      'DB_PASSWORD=$DB_PASSWORD',
+      'API_TOKEN=${API_TOKEN}',
+      'const api_key = process.env.OPENAI_API_KEY',
+      'const token = getToken()',
+      'DATABASE_URL=sqlite:///tmp/dev.db',
+      'api_key: string',
+      'token: expired',
+      'Authorization: Bearer',
+      "if (token === 'not_an_env_assign') return;",
+      'The password is required for login.',
+      'Set your secret token in the dashboard.',
+    ].join('\n');
+
+    const { redactedText, session } = redactTextInMemory(safeText, 'reversible');
+    expect(session.redactedCount).toBe(0);
+    expect(redactedText).toBe(safeText);
   });
 });

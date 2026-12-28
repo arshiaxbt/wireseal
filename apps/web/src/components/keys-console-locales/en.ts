@@ -25,7 +25,7 @@ const EN_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'amd-rocm-optin': {
     title: 'AMD Token Factory Regional',
-    body: 'Routes to developer.amd.com.cn/radeon (no training, daily ROCm points) via your AMD developer token.',
+    body: 'Routes to developer.amd.com.cn/radeon via your personal single-user AMD developer token (2-day rolling retention, no training, excluded from :zdr, daily ROCm points).',
     checkbox: 'I opt in to AMD Token Factory regional routing and confirm eligibility.',
   },
   'modelscope-cn-kyc': {

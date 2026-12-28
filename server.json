@@ -5,6 +5,18 @@
   "description": "Access verified zero-card free AI models via OpenAI, Anthropic & MCP with Ed25519 receipts.",
   "version": "5.1.0",
   "websiteUrl": "https://wireseal.dev",
+  "icons": [
+    {
+      "src": "https://wireseal.dev/icon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    },
+    {
+      "src": "https://wireseal.dev/icon-192.png",
+      "mimeType": "image/png",
+      "sizes": ["192x192"]
+    }
+  ],
   "repository": {
     "url": "https://github.com/arshiaxbt/wireseal",
     "source": "github"

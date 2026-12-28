@@ -92,6 +92,7 @@ export interface InitFileAction {
   readonly filePath: string;
   readonly action: 'create' | 'merge' | 'dry-run-create' | 'dry-run-merge' | 'updated' | 'dry-run-update' | 'unchanged';
   readonly written: boolean;
+  readonly backupPath?: string;
   readonly content: string;
 }
 
@@ -1635,6 +1636,26 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
     };
   }
 
+  async function createConfigBackup(filePath: string, originalContent: string): Promise<string> {
+    const primary = `${filePath}.wireseal.bak`;
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    const candidates = [primary, `${filePath}.wireseal.${stamp}.bak`];
+    for (let i = 1; i <= 99; i++) {
+      candidates.push(`${filePath}.wireseal.${stamp}-${i}.bak`);
+    }
+    for (const candidate of candidates) {
+      try {
+        await fs.writeFile(candidate, originalContent, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+        await fs.chmod(candidate, 0o600);
+        return candidate;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
+        throw err;
+      }
+    }
+    throw new Error(`Could not allocate unused backup filename for ${filePath}`);
+  }
+
   // Render previews separately from an empty input. Merged client files can
   // contain arbitrary private values, even in comments and unknown fields.
   async function configure(
@@ -1654,9 +1675,13 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
       const preview = render(null, maskKey(effectiveKey));
       const changed = raw !== content;
       const written = !dryRun && changed;
+      let backupPath: string | undefined;
       if (!dryRun) {
         if (written) {
           await fs.mkdir(path.dirname(filePath), { recursive: true });
+          if (raw !== null) {
+            backupPath = await createConfigBackup(filePath, raw);
+          }
           await fs.writeFile(filePath, content, { encoding: 'utf8', mode });
         }
         if (mode === 0o600) await fs.chmod(filePath, mode);
@@ -1666,7 +1691,14 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
       else if (raw === null) action = dryRun ? 'dry-run-create' : 'create';
       else if (client === 'continue') action = dryRun ? 'dry-run-update' : 'updated';
       else action = dryRun ? 'dry-run-merge' : 'merge';
-      files.push({ client, filePath, action, written, content: preview });
+      files.push({
+        client,
+        filePath,
+        action,
+        written,
+        ...(backupPath ? { backupPath } : {}),
+        content: preview,
+      });
     } catch (err) {
       errors.push(`Failed to configure ${client} (${filePath}): ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -1902,6 +1934,9 @@ export function formatInitResult(result: InitResult, noColor?: boolean): string 
         : !file.written ? s.amber('PREVIEW')
         : s.emerald(file.action === 'create' ? 'CREATED' : file.action === 'updated' ? 'UPDATED' : 'MERGED ');
       lines.push(`  [${tag}] ${s.bold(file.client.padEnd(11))} ${file.filePath}`);
+      if (file.backupPath) {
+        lines.push(`            ${s.dim(`backup: ${file.backupPath}`)}`);
+      }
     }
   }
 

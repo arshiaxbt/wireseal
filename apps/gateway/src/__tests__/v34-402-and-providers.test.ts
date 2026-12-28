@@ -1023,4 +1023,57 @@ describe('Wireseal V3.4/V4.0 — HTTP 402 Failover, 15m Cooldowns, Zero-Card Ada
     expect(stored?.providers.clod?.ids).toContain('clod/gemma-4-31b-it');
     expect(ALL_MODELS.length).toBe(57);
   });
+
+  it('excludes amd-token-factory from fail-closed :zdr routing (returns HTTP 422 with zero upstream calls)', async () => {
+    const kv = new MockKVNamespace();
+    const d1 = new SqliteD1Database();
+    const { ns: quotaNs } = createSqliteQuotaNamespace();
+    const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv('wireseal-amd-zdr');
+    const rawKey = 'wsl_live_' + 'amd_zdr_block_test';
+    await seedApiKeyInKv(kv, rawKey, { id: 'key_amd_zdr', userId: 'user_amd_zdr' });
+
+    let upstreamCalls = 0;
+    const app = createGatewayApp({
+      resolveUserCredentials: async () => [
+        {
+          provider: 'amd-token-factory',
+          keyLabel: 'primary',
+          apiKey: 'rc-amd-' + 'test-key-0001',
+          quotaSource: 'byok',
+        },
+      ],
+      fetchImpl: async () => {
+        upstreamCalls++;
+        return new Response('should not be called', { status: 500 });
+      },
+    });
+
+    const env = createBaseTestEnv({
+      GATEWAY_KV: kv,
+      RECEIPTS_D1: d1,
+      QUOTA_DO: quotaNs,
+      WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyId,
+    });
+
+    const res = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.ZDR_ONLY]: 'true',
+        },
+        body: JSON.stringify({
+          model: 'tencent/hy4-flash:zdr',
+          messages: [{ role: 'user', content: 'hello' }],
+        }),
+      },
+      env,
+    );
+
+    expect(res.status).toBe(422);
+    expect(upstreamCalls).toBe(0);
+  });
 });

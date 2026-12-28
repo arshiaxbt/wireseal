@@ -82,7 +82,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'Which zero-card providers serve DeepSeek V4.1 Flash with Zero Data Retention?',
         answer:
-          'DeepSeek V4.1 Flash 1214 and 1017 run on multiple strict ZDR zero-card pools including Munito EU ZDR (1M TPD), TokenRouter (PaleBlueDot), Vaaya AI (200K TPD), and AMD Token Factory. Append :zdr to enforce fail-closed HTTP 422.',
+          'DeepSeek V4.1 Flash 1214 and 1017 run on multiple strict ZDR zero-card pools including Munito EU ZDR (1M TPD), TokenRouter (PaleBlueDot), and Vaaya AI (200K TPD), plus non-ZDR failover on AMD Token Factory (2-day rolling retention, no training). Append :zdr to enforce fail-closed HTTP 422.',
       },
       {
         question: 'How do I stack DeepSeek free quotas across multiple providers?',
@@ -116,12 +116,12 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'Which free Qwen models offer the fastest Zero Data Retention speed?',
         answer:
-          'Qwen3.8 27B runs ZDR across Groq Free (~450 tok/s), Cloudflare Workers AI (10,000 Neurons/day), Synap402 US ZDR, and AMD Token Factory — ideal for autocomplete, subagents, and low-latency chat.',
+          'Qwen3.8 27B runs ZDR across Groq Free (~450 tok/s), Cloudflare Workers AI (10,000 Neurons/day), and Synap402 US ZDR (with non-ZDR failover on AMD Token Factory — 2-day rolling retention, no training) — ideal for autocomplete, subagents, and low-latency chat.',
       },
       {
         question: 'Is Qwen4 35B-A3B (1M context) available without a credit card?',
         answer:
-          'Yes. Wireseal routes qwen/qwen4-35b-a3b across NVIDIA NIM, Harvard FreeInference, Kitani, AI Horde, AMD Token Factory (ZDR), and ModelScope with automatic failover.',
+          'Yes. Wireseal routes qwen/qwen4-35b-a3b across NVIDIA NIM, Harvard FreeInference, Kitani, AI Horde, AMD Token Factory (2-day retention, no training, non-ZDR), and ModelScope with automatic failover.',
       },
       {
         question: 'Does Wireseal also serve free Qwen embeddings?',
@@ -188,7 +188,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'Where does GLM-5.3 Flash run with 1M context for free?',
         answer:
-          'z-ai/glm-5.3-flash routes across 7 zero-card pools — NVIDIA NIM, OrcaRouter (1-Click OAuth), Harvard FreeInference, AMD Token Factory (ZDR), Runcrate, Gonka Broker, and Malibu Community Pool.',
+          'z-ai/glm-5.3-flash routes across 7 zero-card pools — NVIDIA NIM, OrcaRouter (1-Click OAuth), Harvard FreeInference, AMD Token Factory (2-day retention, no training, non-ZDR), Runcrate, Gonka Broker, and Malibu Community Pool.',
       },
       {
         question: 'Is GLM-5.3 good for Claude Code, Cursor, and autonomous SWE?',

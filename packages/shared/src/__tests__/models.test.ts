@@ -391,7 +391,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(PROVIDER_METADATA['amd-token-factory'].inferenceBaseUrl).toBe(
       'https://developer.amd.com.cn/radeon/api/v1',
     );
-    expect(PROVIDER_METADATA['amd-token-factory'].privacyPolicy).toBe('zdr');
+    expect(PROVIDER_METADATA['amd-token-factory'].privacyPolicy).toBe('upstream-logs-no-train');
     expect(PROVIDER_METADATA['amd-token-factory'].resetSchedule).toBe('00:00 CST');
     expect(PROVIDER_METADATA['amd-token-factory'].complianceGate).toBe('amd-rocm-optin');
     expect(PROVIDER_METADATA['modelscope'].complianceGate).toBe('modelscope-cn-kyc');
@@ -641,7 +641,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['tokenharbor', 'deepseek-v4.1-flash:free', 'upstream-trains'],
       ['runcrate', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'upstream-logs-no-train'],
       ['zro', 'deepseek-v4.1-flash', 'upstream-trains'],
-      ['amd-token-factory', 'DeepSeek-V4.1-Flash-1214', 'zdr'],
+      ['amd-token-factory', 'DeepSeek-V4.1-Flash-1214', 'upstream-logs-no-train'],
       ['modelscope', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'upstream-trains'],
       ['malibu', 'deepseek-v4.1-flash-1214-free', 'upstream-logs-no-train'],
     ]);
@@ -696,7 +696,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['groq', 'qwen/qwen3.8-27b', 'upstream-logs-no-train'],
       ['cloudflare-workers-ai', '@cf/qwen/qwen3.8-27b', 'zdr'],
       ['synap402', 'qwen3-coder-30b', 'zdr'],
-      ['amd-token-factory', 'Qwen3.8-27B', 'zdr'],
+      ['amd-token-factory', 'Qwen3.8-27B', 'upstream-logs-no-train'],
       ['llmtr', 'heabsy/qwen3.8-27b-heabsy-free', 'upstream-trains'],
       ['modelscope', 'Qwen/Qwen3.8-27B', 'upstream-trains'],
       ['runcrate', 'Qwen/Qwen3.8-27B', 'upstream-logs-no-train'],
@@ -733,9 +733,9 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['kilo-gateway', 'upstage/solar-mini-4-5-free'],
       ['nous-portal', 'upstage/solar-mini-4-5:free'],
     ]);
-    // Rescued Tencent HY4 Flash on AMD Token Factory ZDR
+    // Rescued Tencent HY4 Flash on AMD Token Factory (2-day rolling retention, no training, non-ZDR)
     expect(getModelById('tencent/hy4-flash')?.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy])).toEqual([
-      ['amd-token-factory', 'Hy4-flash', 'zdr'],
+      ['amd-token-factory', 'Hy4-flash', 'upstream-logs-no-train'],
     ]);
     expect(getModelById('nvidia/nemotron-3-ultra-550b-a55b:free')?.routes).toHaveLength(8);
     expect(getModelById('z-ai/glm-5.3:free')?.routes).toHaveLength(3);
@@ -945,10 +945,12 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
         'qwen/qwen3.8-27b',
         'merkium/charon-1.2',
         'merkium/neptune-1.1',
-        'tencent/hy4-flash',
         'upstage/solar-mini-4-5-free',
       ]),
     );
+    expect(
+      listPublicModels({ includeOptionalByok: true, zdrOnly: true }).map((m) => m.id),
+    ).not.toContain('tencent/hy4-flash');
   });
 
   it('exposes all canonical X-Wireseal-* headers, honest resetSchedule & list-price savings, and works with InMemoryReceiptStore', async () => {

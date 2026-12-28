@@ -25,7 +25,7 @@ const AR_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'amd-rocm-optin': {
     title: 'AMD Token Factory الإقليمي',
-    body: 'يوجّه الطلبات إلى developer.amd.com.cn/radeon (دون تدريب، نقاط ROCm يومية) عبر توكن مطور AMD الخاص بك.',
+    body: 'يوجّه الطلبات إلى developer.amd.com.cn/radeon (احتفاظ لمدة يومين، دون تدريب، مستبعد من :zdr، نقاط ROCm يومية) عبر توكن مطور AMD الشخصي لمستخدم واحد.',
     checkbox: 'أوافق اختيارياً على التوجيه الإقليمي عبر AMD Token Factory وأؤكد أهليتي.',
   },
   'modelscope-cn-kyc': {

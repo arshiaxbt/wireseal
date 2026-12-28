@@ -4865,6 +4865,59 @@ function getShardedUserStub(env: GatewayBindings, userId: string) {
   return env.QUOTA_DO.get(env.QUOTA_DO.idFromName(shardKey));
 }
 
+export function isTransientDurableObjectError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const rec = err as {
+    readonly message?: unknown;
+    readonly code?: unknown;
+    readonly retryable?: unknown;
+    readonly overloaded?: unknown;
+  };
+  if (rec.retryable === true || rec.overloaded === true) return true;
+  if (rec.code === 1006 || rec.code === '1006') return true;
+  const msg = typeof rec.message === 'string' ? rec.message : '';
+  return /network connection lost|durable object reset|overloaded|internal error; reference|the script will never generate a response|connection reset|hung up|cannot resolve durable object/i.test(
+    msg,
+  );
+}
+
+async function runWithQuotaDoRetry<T>(
+  env: GatewayBindings,
+  userId: string,
+  operation: string,
+  invoke: (stub: NonNullable<ReturnType<typeof getShardedUserStub>>) => Promise<T>,
+  fallback: () => T,
+): Promise<T> {
+  const firstStub = getShardedUserStub(env, userId);
+  if (!firstStub) {
+    return fallback();
+  }
+  try {
+    return await invoke(firstStub);
+  } catch (firstErr) {
+    if (!isTransientDurableObjectError(firstErr)) throw firstErr;
+    const retryStub = getShardedUserStub(env, userId);
+    if (!retryStub) {
+      return fallback();
+    }
+    try {
+      return await invoke(retryStub);
+    } catch (retryErr) {
+      if (!isTransientDurableObjectError(retryErr)) throw retryErr;
+      console.warn(
+        JSON.stringify({
+          event: 'quota_do_transient_fallback',
+          operation,
+          errorName: retryErr instanceof Error ? retryErr.name : typeof retryErr,
+          errorMessage: retryErr instanceof Error ? retryErr.message : String(retryErr),
+          retryable: true,
+        }),
+      );
+      return fallback();
+    }
+  }
+}
+
 export async function acquireQuotaLease(
   env: GatewayBindings,
   input: AcquireQuotaInput,
@@ -4888,27 +4941,31 @@ export async function acquireQuotaWithCooldowns(
   env: GatewayBindings,
   input: AcquireQuotaInput,
 ): Promise<AcquireWithCooldownsResult> {
-  const stub = getShardedUserStub(env, input.userId);
-  if (!stub) {
-    return defaultFallbackLimiter.acquireWithCooldowns(env, input);
-  }
-  if (typeof stub.acquireWithCooldowns === 'function') {
-    return (await stub.acquireWithCooldowns(input)) as AcquireWithCooldownsResult;
-  }
-  const response = await stub.fetch('https://quota-do/acquire-with-cooldowns', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  if (response.status === 404) {
-    // Graceful backward compatibility for custom test stubs without /acquire-with-cooldowns
-    const lease = await acquireQuotaLease(env, input);
-    const activeCooldowns = lease.allowed
-      ? await getActiveProviderCooldowns(env, { userId: input.userId, nowMs: input.nowMs })
-      : [];
-    return { lease, activeCooldowns };
-  }
-  return (await response.json()) as AcquireWithCooldownsResult;
+  return runWithQuotaDoRetry(
+    env,
+    input.userId,
+    'acquireQuotaWithCooldowns',
+    async (stub) => {
+      if (typeof stub.acquireWithCooldowns === 'function') {
+        return (await stub.acquireWithCooldowns(input)) as AcquireWithCooldownsResult;
+      }
+      const response = await stub.fetch('https://quota-do/acquire-with-cooldowns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      if (response.status === 404) {
+        // Graceful backward compatibility for custom test stubs without /acquire-with-cooldowns
+        const lease = await acquireQuotaLease(env, input);
+        const activeCooldowns = lease.allowed
+          ? await getActiveProviderCooldowns(env, { userId: input.userId, nowMs: input.nowMs })
+          : [];
+        return { lease, activeCooldowns };
+      }
+      return (await response.json()) as AcquireWithCooldownsResult;
+    },
+    () => defaultFallbackLimiter.acquireWithCooldowns(env, input),
+  );
 }
 
 export async function releaseQuotaAndRecordCall(
@@ -5012,19 +5069,23 @@ export async function getActiveProviderCooldowns(
   env: GatewayBindings,
   input: GetCooldownsInput,
 ): Promise<CooldownRecord[]> {
-  const stub = getShardedUserStub(env, input.userId);
-  if (!stub) {
-    return defaultFallbackLimiter.getActiveCooldowns(input);
-  }
-  if (typeof stub.getActiveCooldowns === 'function') {
-    return (await stub.getActiveCooldowns(input)) as CooldownRecord[];
-  }
-  const response = await stub.fetch('https://quota-do/cooldown/list', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  return (await response.json()) as CooldownRecord[];
+  return runWithQuotaDoRetry(
+    env,
+    input.userId,
+    'getActiveProviderCooldowns',
+    async (stub) => {
+      if (typeof stub.getActiveCooldowns === 'function') {
+        return (await stub.getActiveCooldowns(input)) as CooldownRecord[];
+      }
+      const response = await stub.fetch('https://quota-do/cooldown/list', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      return (await response.json()) as CooldownRecord[];
+    },
+    () => defaultFallbackLimiter.getActiveCooldowns(input),
+  );
 }
 
 export async function recordUserCompletedCall(

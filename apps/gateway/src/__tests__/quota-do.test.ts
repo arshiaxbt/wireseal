@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { WIRESEAL_HEADERS } from '@wireseal/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { DurableObjectNamespaceLike } from '../env.js';
 import { createGatewayApp } from '../index.js';
 import {
+  acquireQuotaWithCooldowns,
   FallbackInMemoryQuotaLimiter,
+  getActiveProviderCooldowns,
+  isTransientDurableObjectError,
   QuotaCoordinatorDO,
+  resetFallbackQuotaLimiterForTests,
 } from '../lib/quota-do.js';
 import {
   createBaseTestEnv,
@@ -361,5 +365,166 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
     });
     expect(shortFb.reason).toBe('upstream_429');
     expect(shortFb.cooldownUntilMs).toBe(t0 + 90_000);
+  });
+
+  it('retries once on a fresh DO stub for transient disconnects and degrades gracefully when both fail (WIRESEAL-C)', async () => {
+    resetFallbackQuotaLimiterForTests();
+    const t0 = Date.parse('2026-12-28T13:23:02.000Z');
+    const input = {
+      userId: 'user_do_retry',
+      modelId: 'deepseek/deepseek-v4.1-flash-1214',
+      estimatedTokens: 100,
+      quotaSource: 'byok' as const,
+      nowMs: t0,
+    };
+
+    expect(isTransientDurableObjectError(new Error('Network connection lost.'))).toBe(true);
+    expect(isTransientDurableObjectError(Object.assign(new Error('reset'), { code: 1006 }))).toBe(true);
+    expect(isTransientDurableObjectError(Object.assign(new Error('boom'), { retryable: true }))).toBe(true);
+    expect(isTransientDurableObjectError(new Error('SQLite schema corrupt'))).toBe(false);
+
+    // (a) First call throws Network connection lost. -> fresh stub retry succeeds
+    const { state } = createSqliteDoState();
+    const realDo = new QuotaCoordinatorDO(state, createBaseTestEnv());
+    let getCalls = 0;
+    const retryEnv = createBaseTestEnv({
+      QUOTA_DO: {
+        idFromName: (name) => name,
+        get: () => {
+          getCalls++;
+          const attempt = getCalls;
+          return {
+            fetch: async (url, init) => {
+              if (attempt === 1) {
+                throw new Error('Network connection lost.');
+              }
+              return realDo.fetch(new Request(url, init));
+            },
+          };
+        },
+      },
+    });
+    const recovered = await acquireQuotaWithCooldowns(retryEnv, input);
+    expect(getCalls).toBe(2);
+    expect(recovered.lease.allowed).toBe(true);
+    expect(recovered.activeCooldowns).toEqual([]);
+
+    // (b) Both calls throw Network connection lost. -> logs warning and falls back cleanly without 500
+    let failGetCalls = 0;
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const alwaysFailEnv = createBaseTestEnv({
+        QUOTA_DO: {
+          idFromName: (name) => name,
+          get: () => {
+            failGetCalls++;
+            return {
+              fetch: async () => {
+                throw new Error('Network connection lost.');
+              },
+            };
+          },
+        },
+      });
+      const fallbackRes = await acquireQuotaWithCooldowns(alwaysFailEnv, input);
+      expect(failGetCalls).toBe(2);
+      expect(fallbackRes.lease.allowed).toBe(true);
+      expect(fallbackRes.activeCooldowns).toEqual([]);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(String(warnSpy.mock.calls[0]?.[0])).toContain('quota_do_transient_fallback');
+
+      // Sibling getActiveProviderCooldowns also retries once and degrades gracefully
+      let cdCalls = 0;
+      const cdFailEnv = createBaseTestEnv({
+        QUOTA_DO: {
+          idFromName: (name) => name,
+          get: () => {
+            cdCalls++;
+            return {
+              fetch: async () => {
+                throw new Error('Durable Object reset because its code was updated.');
+              },
+            };
+          },
+        },
+      });
+      expect(await getActiveProviderCooldowns(cdFailEnv, { userId: 'user_do_retry', nowMs: t0 })).toEqual([]);
+      expect(cdCalls).toBe(2);
+
+      // (c) Non-transient errors are NOT retried and NOT swallowed
+      let hardCalls = 0;
+      const hardFailEnv = createBaseTestEnv({
+        QUOTA_DO: {
+          idFromName: (name) => name,
+          get: () => {
+            hardCalls++;
+            return {
+              fetch: async () => {
+                throw new Error('SQLite schema corrupt');
+              },
+            };
+          },
+        },
+      });
+      await expect(acquireQuotaWithCooldowns(hardFailEnv, input)).rejects.toThrow('SQLite schema corrupt');
+      expect(hardCalls).toBe(1);
+
+      // (d) End-to-end /v1/chat/completions succeeds (HTTP 200, never 500) when DO disconnects twice
+      const kv = new MockKVNamespace();
+      const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv('wireseal-do-retry');
+      const rawKey = 'wsl_live_' + 'do_transient_test_key';
+      await seedApiKeyInKv(kv, rawKey, { id: 'key_do_retry', userId: 'user_do_e2e' });
+      const app = createGatewayApp({
+        now: () => t0,
+        resolveUserCredentials: async () => [
+          {
+            provider: 'munito',
+            keyLabel: 'primary',
+            apiKey: 'munito_' + 'test_key_0001',
+            quotaSource: 'byok',
+          },
+        ],
+        fetchImpl: async () =>
+          Response.json({
+            id: 'chatcmpl_do_ok',
+            object: 'chat.completion',
+            created: Math.floor(t0 / 1000),
+            model: 'deepseek-ai/deepseek-v4.1-flash-1214',
+            choices: [
+              {
+                index: 0,
+                message: { role: 'assistant', content: 'ok' },
+                finish_reason: 'stop',
+              },
+            ],
+            usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 },
+          }),
+      });
+      const e2eEnv = createBaseTestEnv({
+        GATEWAY_KV: kv,
+        QUOTA_DO: alwaysFailEnv.QUOTA_DO,
+        WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+        WIRESEAL_ED25519_KEY_ID: keyId,
+      });
+      const res = await app.request(
+        'http://api.wireseal.dev/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${rawKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: 'deepseek/deepseek-v4.1-flash-1214',
+            messages: [{ role: 'user', content: 'hi' }],
+          }),
+        },
+        e2eEnv,
+      );
+      expect(res.status).toBe(200);
+    } finally {
+      warnSpy.mockRestore();
+      resetFallbackQuotaLimiterForTests();
+    }
   });
 });

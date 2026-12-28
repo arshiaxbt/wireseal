@@ -19,6 +19,9 @@ jobs:
   verify:
     name: OSS Boundaries, Typecheck, Tests & Package Checks
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -52,8 +55,16 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Run JS/TS unit tests
-        run: pnpm test
+      - name: Run JS/TS unit tests with lcov coverage
+        run: pnpm exec turbo run test --force -- --testTimeout=15000 --coverage --coverage.provider=v8 --coverage.reporter=lcov --coverage.reportsDirectory=coverage
+
+      - name: Upload coverage reports to Codecov
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
+        with:
+          files: apps/gateway/coverage/lcov.info,apps/verifier/coverage/lcov.info,apps/web/coverage/lcov.info,packages/shared/coverage/lcov.info,packages/db/coverage/lcov.info,packages/sdk/coverage/lcov.info,packages/ai-sdk-provider/coverage/lcov.info,packages/verify-cli/coverage/lcov.info,packages/cli/coverage/lcov.info
+          disable_search: true
+          use_oidc: true
+          fail_ci_if_error: false
 
       - name: Run Python SDK unit tests
         run: |

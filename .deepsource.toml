@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+version = 1
+
+exclude_patterns = [
+  "**/dist/**",
+  "**/.next/**",
+  "**/.open-next/**",
+  "**/coverage/**",
+  "**/*.test.ts",
+  "**/*.test.tsx",
+  "**/*.spec.ts",
+  "docs/assets/**",
+]
+
+test_patterns = [
+  "**/__tests__/**",
+  "packages/python-sdk/tests/**",
+  "**/*.test.ts",
+  "**/*.test.tsx",
+  "**/*.spec.ts",
+]
+
+[[analyzers]]
+name = "javascript"
+enabled = true
+
+  [analyzers.meta]
+  dialect = "typescript"
+  plugins = ["react"]
+  environment = ["nodejs", "browser"]
+
+[[analyzers]]
+name = "python"
+enabled = true
+
+  [analyzers.meta]
+  runtime_version = "3.x.x"
+
+[[analyzers]]
+name = "docker"
+enabled = true
+
+  [analyzers.meta]
+  dockerfile_paths = ["Dockerfile"]
+
+[[analyzers]]
+name = "secrets"
+enabled = true

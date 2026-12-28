@@ -1246,11 +1246,37 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
             telemetry: null,
             telemetryAvailable: false,
             authHeaders: () => ({}),
+            defaultExpanded: true,
           }),
         }),
       );
       expect(hudHtml).toContain('400/400');
       expect(hudHtml).not.toContain('OrcaRouter');
+
+      const collapsedHtml = renderToStaticMarkup(
+        React.createElement(I18nProvider, {
+          initialLocale: 'en',
+          initialMessages: getServerMessages('en'),
+          children: React.createElement(PoolResetHud, {
+            connectedProviderCount: 1,
+            totalProviders: 41,
+            credentials: [
+              {
+                id: 'cred_groq_valid',
+                provider: 'groq',
+                keyLabel: 'primary',
+                credentialType: 'byok',
+                keyHint: 'gsk_...abcd',
+                expiresAt: null,
+              },
+            ],
+            telemetry: null,
+            telemetryAvailable: false,
+            authHeaders: () => ({}),
+          }),
+        }),
+      );
+      expect(collapsedHtml).toContain('1 source ready');
     });
 
     it('Fix #6: cloudflare-workers-ai uses real tracked daily req usage instead of hardcoded 10K neurons and preserves multi-route req failover aggregation', () => {

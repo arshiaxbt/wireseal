@@ -73,14 +73,14 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
         return {
           outcome: 'zdr-blocked' as const,
           activeIndex: -1,
-          latencyBadge: 'HTTP 422 · 0ms leaked',
+          latencyBadge: 'HTTP 422 · ZDR guard',
           statusText: t.simulator.statusZdrBlocked,
         };
       }
       return {
         outcome: 'strict-429' as const,
         activeIndex: -1,
-        latencyBadge: 'HTTP 429 · 0 silent swaps',
+        latencyBadge: 'HTTP 429 · No swap',
         statusText: t.simulator.statusSingleStrict,
       };
     }
@@ -90,7 +90,7 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
       return {
         outcome: 'rerouted' as const,
         activeIndex,
-        latencyBadge: `Failover #${activeIndex} · +38ms`,
+        latencyBadge: `Failover #${activeIndex}`,
         statusText: t.simulator.statusRerouted,
       };
     }

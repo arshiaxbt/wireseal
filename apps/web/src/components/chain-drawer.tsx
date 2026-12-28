@@ -11,6 +11,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   Check,
+  ChevronDown,
   Copy,
   GitBranch,
   KeyRound,
@@ -24,47 +25,21 @@ import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
-import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
+import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
+import { copyTextReliable } from '@/lib/clipboard';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
 
 const NEVER_STOP_ALIAS_ID = 'wireseal/never-stop';
-const NEVER_STOP_CASCADE_IDS = getNeverStopChainForModel(NEVER_STOP_ALIAS_ID);
 
-const QUICK_CHAIN_PRESETS: readonly {
+interface DynamicChainPreset {
   readonly id: string;
   readonly label: string;
   readonly slug: string;
   readonly aliasId?: string;
   readonly models: readonly string[];
-}[] = [
-  {
-    id: 'never-stop',
-    label: 'Never-Stop · wireseal/never-stop',
-    slug: 'never-stop',
-    aliasId: NEVER_STOP_ALIAS_ID,
-    models: NEVER_STOP_CASCADE_IDS,
-  },
-  {
-    id: 'flagship-trio',
-    label: 'Gemini Helium → Inkling 2 → Kimi K3.1',
-    slug: 'helium-inkling-kimi',
-    models: ['google/gemini-helium', 'thinkingmachines/inkling-2-small', 'moonshotai/kimi-k3.1-pro'],
-  },
-  {
-    id: 'gemini-ladder',
-    label: 'Gemini Helium → 4 Hydrogen → 3.8 Flash',
-    slug: 'gemini-ladder',
-    models: ['google/gemini-helium', 'google/gemini-4-hydrogen', 'google/gemini-3.8-flash'],
-  },
-  {
-    id: 'coding-endless',
-    label: 'GLM-5.3 → DeepSeek 1214 → Qwen4 35B',
-    slug: 'endless-swe',
-    models: ['z-ai/glm-5.3:free', 'deepseek/deepseek-v4.1-flash-1214', 'qwen/qwen4-35b-a3b'],
-  },
-];
+}
 
 function encodeComboLinkPayload(
   slug: string,
@@ -110,6 +85,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   const [zdrOnly, setZdrOnly] = React.useState(false);
   const [zdrFilteredNotice, setZdrFilteredNotice] = React.useState<number>(0);
   const [copiedTarget, setCopiedTarget] = React.useState<string | null>(null);
+  const [quickChainsOpen, setQuickChainsOpen] = React.useState(false);
   const copyTimerRef = React.useRef<number | null>(null);
   const wasOpenRef = React.useRef(false);
 
@@ -147,12 +123,80 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     [liveModels],
   );
 
+  const quickChainPresets = React.useMemo<readonly DynamicChainPreset[]>(() => {
+    const eligible = zdrOnly ? liveModels.filter((m) => entryHasLiveZdr(m)) : liveModels;
+    const shortName = (entry: EnrichedModelEntry) =>
+      entry.model.name.replace(/\s*\([^)]*\)/g, '').split(/\s+/).slice(0, 2).join(' ');
+
+    const neverStopIds = getNeverStopChainForModel(NEVER_STOP_ALIAS_ID, { zdrOnly }).filter((id) =>
+      modelById.has(id) && (!zdrOnly || entryHasLiveZdr(modelById.get(id)!)),
+    );
+
+    const presets: DynamicChainPreset[] = [
+      {
+        id: 'never-stop',
+        label: `${t.home.neverStop} · ${NEVER_STOP_ALIAS_ID}`,
+        slug: 'never-stop',
+        aliasId: NEVER_STOP_ALIAS_ID,
+        models: neverStopIds,
+      },
+    ];
+
+    const byQuality = [...eligible].sort(
+      (a, b) =>
+        b.model.scores.reasoning +
+        b.model.scores.coding -
+        (a.model.scores.reasoning + a.model.scores.coding),
+    );
+    const flagshipTrio = byQuality.filter((e) => e.model.isFlagship).slice(0, 3);
+    const topTrio = flagshipTrio.length >= 2 ? flagshipTrio : byQuality.slice(0, 3);
+    if (topTrio.length >= 2) {
+      presets.push({
+        id: 'flagship-trio',
+        label: topTrio.map(shortName).join(' → '),
+        slug: 'flagship-chain',
+        models: topTrio.map((e) => e.model.id),
+      });
+    }
+
+    const codingTop = [...eligible]
+      .sort((a, b) => b.model.scores.coding - a.model.scores.coding)
+      .slice(0, 3);
+    if (
+      codingTop.length >= 2 &&
+      codingTop.map((e) => e.model.id).join(',') !== topTrio.map((e) => e.model.id).join(',')
+    ) {
+      presets.push({
+        id: 'coding-trio',
+        label: codingTop.map(shortName).join(' → '),
+        slug: 'coding-chain',
+        models: codingTop.map((e) => e.model.id),
+      });
+    }
+
+    const zdrTop = liveModels
+      .filter((e) => entryHasLiveZdr(e))
+      .sort((a, b) => b.model.typicalTokPerSec - a.model.typicalTokPerSec)
+      .slice(0, 3);
+    if (zdrTop.length >= 2) {
+      presets.push({
+        id: 'fast-zdr',
+        label: `ZDR · ${zdrTop.map(shortName).join(' → ')}`,
+        slug: 'fast-zdr',
+        models: zdrTop.map((e) => e.model.id),
+      });
+    }
+
+    return presets;
+  }, [entryHasLiveZdr, liveModels, modelById, t.home.neverStop, zdrOnly]);
+
   // Seed chain only on closed → open transition so ZDR toggling never wipes edits or notice
   React.useEffect(() => {
     const justOpened = open && !wasOpenRef.current;
     wasOpenRef.current = open;
     if (!justOpened) return;
     setZdrFilteredNotice(0);
+    setQuickChainsOpen(false);
     const validInitial = initialModelIds.filter((id) => {
       const m = modelById.get(id);
       return Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
@@ -169,15 +213,17 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
       if (peers.length >= 2) {
         setChainIds(peers.slice(0, MAX_COMBO_STEPS));
       } else {
-        const backups = [
-          'google/gemini-helium',
-          'moonshotai/kimi-k3.1-pro',
-          'z-ai/glm-5.3:free',
-        ].filter((id) => {
-          const m = modelById.get(id);
-          return id !== first && Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
-        });
-        setChainIds([first, ...backups.slice(0, 2)]);
+        const backups = liveModels
+          .filter((entry) => entry.model.id !== first && (!zdrOnly || entryHasLiveZdr(entry)))
+          .sort(
+            (a, b) =>
+              b.model.scores.reasoning +
+              b.model.scores.coding -
+              (a.model.scores.reasoning + a.model.scores.coding),
+          )
+          .slice(0, 2)
+          .map((entry) => entry.model.id);
+        setChainIds([first, ...backups]);
       }
       setActiveAliasId(null);
     } else {
@@ -189,7 +235,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
       setChainIds(liveCascade.slice(0, MAX_COMBO_STEPS));
       setActiveAliasId(NEVER_STOP_ALIAS_ID);
     }
-  }, [open, initialModelIds, modelById, zdrOnly, entryHasLiveZdr]);
+  }, [open, initialModelIds, liveModels, modelById, zdrOnly, entryHasLiveZdr]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -269,14 +315,14 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   }, [chainModelString, zdrOnly, locale]);
 
   const copyValue = (text: string, target: string) => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(text).catch(() => {});
-    }
-    setCopiedTarget(target);
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => {
-      setCopiedTarget((prev) => (prev === target ? null : prev));
-    }, 1500);
+    void copyTextReliable(text).then((res) => {
+      if (!res.ok) return;
+      setCopiedTarget(target);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedTarget((prev) => (prev === target ? null : prev));
+      }, 1500);
+    });
   };
 
   const moveStep = (index: number, delta: -1 | 1) => {
@@ -382,85 +428,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
 
             {/* Body */}
             <div className="flex-1 space-y-5 overflow-y-auto p-5">
-              {/* Quick Presets */}
-              <div className="space-y-2">
-                <div className="text-[11px] font-medium text-muted-foreground">
-                  {t.extras.chainDrawer.quickChains}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {QUICK_CHAIN_PRESETS.filter((preset) => {
-                    if (preset.aliasId === NEVER_STOP_ALIAS_ID) return true;
-                    const liveEligible = preset.models.filter((id) => {
-                      const m = modelById.get(id);
-                      return Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
-                    });
-                    return liveEligible.length >= 2;
-                  }).map((preset) => {
-                    const isNeverStop = preset.aliasId === NEVER_STOP_ALIAS_ID;
-                    const isSelected = isNeverStop && activeAliasId === NEVER_STOP_ALIAS_ID;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        data-chain-preset={preset.id}
-                        aria-pressed={isNeverStop ? isSelected : undefined}
-                        title={isNeverStop ? t.home.neverStopHint : undefined}
-                        onClick={() => {
-                          if (isNeverStop) {
-                            const cascade = getNeverStopChainForModel(NEVER_STOP_ALIAS_ID, {
-                              zdrOnly,
-                            }).filter((id) => {
-                              const m = modelById.get(id);
-                              return Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
-                            });
-                            setZdrFilteredNotice(0);
-                            setChainIds(cascade.slice(0, MAX_COMBO_STEPS));
-                            setActiveAliasId(NEVER_STOP_ALIAS_ID);
-                          } else {
-                            const liveCandidates = preset.models.filter((id) =>
-                              modelById.has(id),
-                            );
-                            const eligible = zdrOnly
-                              ? liveCandidates.filter((id) => {
-                                  const m = modelById.get(id);
-                                  return Boolean(m && entryHasLiveZdr(m));
-                                })
-                              : liveCandidates;
-                            setZdrFilteredNotice(
-                              zdrOnly ? Math.max(0, liveCandidates.length - eligible.length) : 0,
-                            );
-                            setChainIds(eligible.slice(0, MAX_COMBO_STEPS));
-                            setActiveAliasId(null);
-                          }
-                        }}
-                        className={cn(
-                          'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors instrument-press',
-                          isSelected
-                            ? 'border-verified/55 bg-verified/12 text-verified'
-                            : 'border-border text-secondary-foreground hover:border-border-strong hover:text-foreground',
-                        )}
-                      >
-                        {isNeverStop && (
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              'size-1.5 rounded-full',
-                              isSelected ? 'bg-verified' : 'bg-muted-foreground/50',
-                            )}
-                          />
-                        )}
-                        <span>
-                          {isNeverStop
-                            ? `${t.home.neverStop} · ${NEVER_STOP_ALIAS_ID}`
-                            : preset.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Ordered Step Ladder */}
+              {/* Ordered Step Ladder (Execution Order First) */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-medium text-muted-foreground">
@@ -529,8 +497,8 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                     <div className="flex items-center gap-1.5">
                       <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
                       <span>
-                        Excluded {zdrFilteredNotice} non-ZDR{' '}
-                        {zdrFilteredNotice === 1 ? 'model' : 'models'} while ZDR Only is active.
+                        Excluded {zdrFilteredNotice}{' '}
+                        {zdrFilteredNotice === 1 ? 'model' : 'models'} without live ZDR routes.
                       </span>
                     </div>
                     {chainEntries.length < 2 && (
@@ -557,6 +525,8 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                   <AnimatePresence mode="popLayout" initial={false}>
                     {chainEntries.map((entry, idx) => {
                       const hasZdr = entryHasLiveZdr(entry);
+                      const roleLabel = idx === 0 ? 'Primary' : 'Fallback';
+                      const stepNumber = String(idx + 1).padStart(2, '0');
                       const pools = Array.from(
                         new Set(
                           entry.model.routes
@@ -571,6 +541,8 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                       return (
                         <motion.div
                           key={entry.model.id}
+                          layout={reduceMotion ? false : 'position'}
+                          transition={SPRING_CONTROL}
                           initial={
                             reduceMotion
                               ? { opacity: 0 }
@@ -599,14 +571,15 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                           <div className="flex items-center justify-between gap-3">
                             <div className="flex min-w-0 items-center gap-2.5">
                               <span
+                                dir="ltr"
                                 className={cn(
-                                  'inline-flex size-5 shrink-0 items-center justify-center rounded-full font-mono text-[10.5px] font-semibold',
+                                  'inline-flex h-5 shrink-0 items-center justify-center rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums',
                                   idx === 0
                                     ? 'bg-verified/15 text-verified'
                                     : 'border border-border text-muted-foreground',
                                 )}
                               >
-                                {idx + 1}
+                                {stepNumber}
                               </span>
                               <BrandIcon
                                 brandKey={getModelBrandKey(entry.model)}
@@ -617,9 +590,17 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                                 <div className="flex min-w-0 items-baseline gap-2">
                                   <span
                                     dir="ltr"
-                                    className="max-w-[58%] shrink-0 truncate text-xs font-semibold text-foreground"
+                                    className="max-w-[56%] shrink-0 truncate text-xs font-semibold text-foreground"
                                   >
                                     {entry.model.name}
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      'shrink-0 font-mono text-[9.5px] font-medium uppercase tracking-wide',
+                                      idx === 0 ? 'text-verified' : 'text-muted-foreground',
+                                    )}
+                                  >
+                                    {roleLabel}
                                   </span>
                                   {hasZdr && (
                                     <span
@@ -678,7 +659,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                           {idx < chainEntries.length - 1 && (
                             <div
                               aria-hidden="true"
-                              className="ms-[9px] mt-1.5 h-2.5 w-px bg-border-strong"
+                              className="ms-[13px] mt-1.5 h-3 w-px bg-verified/55"
                             />
                           )}
                         </motion.div>
@@ -707,6 +688,88 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                     </select>
                   </div>
                 )}
+              </div>
+
+              {/* Collapsible Quick Presets */}
+              <div className="border-t border-border/70 pt-3">
+                <button
+                  type="button"
+                  aria-expanded={quickChainsOpen}
+                  onClick={() => setQuickChainsOpen((prev) => !prev)}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 text-start text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                >
+                  <span>{t.extras.chainDrawer.quickChains}</span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn(
+                      'size-3.5 transition-transform duration-150',
+                      quickChainsOpen && 'rotate-180',
+                    )}
+                  />
+                </button>
+                <AnimatePresence initial={false}>
+                  {quickChainsOpen && (
+                    <motion.div
+                      key="quick-chains-panel"
+                      initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                      animate={
+                        reduceMotion
+                          ? { opacity: 1, transition: { duration: 0.08 } }
+                          : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_DRAWER } }
+                      }
+                      exit={
+                        reduceMotion
+                          ? { opacity: 0, transition: { duration: 0.06 } }
+                          : { height: 0, opacity: 0, transition: { duration: 0.14, ease: EASE_OUT } }
+                      }
+                      className="overflow-hidden"
+                    >
+                      <div className="flex flex-wrap gap-1.5 pt-2.5">
+                        {quickChainPresets
+                          .filter(
+                            (preset) =>
+                              preset.aliasId === NEVER_STOP_ALIAS_ID || preset.models.length >= 2,
+                          )
+                          .map((preset) => {
+                            const isNeverStop = preset.aliasId === NEVER_STOP_ALIAS_ID;
+                            const isSelected =
+                              isNeverStop && activeAliasId === NEVER_STOP_ALIAS_ID;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                data-chain-preset={preset.id}
+                                aria-pressed={isNeverStop ? isSelected : undefined}
+                                title={isNeverStop ? t.home.neverStopHint : undefined}
+                                onClick={() => {
+                                  setZdrFilteredNotice(0);
+                                  setChainIds(preset.models.slice(0, MAX_COMBO_STEPS));
+                                  setActiveAliasId(isNeverStop ? NEVER_STOP_ALIAS_ID : null);
+                                }}
+                                className={cn(
+                                  'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors instrument-press',
+                                  isSelected
+                                    ? 'border-verified/55 bg-verified/12 text-verified'
+                                    : 'border-border text-secondary-foreground hover:border-border-strong hover:text-foreground',
+                                )}
+                              >
+                                {isNeverStop && (
+                                  <span
+                                    aria-hidden="true"
+                                    className={cn(
+                                      'size-1.5 rounded-full',
+                                      isSelected ? 'bg-verified' : 'bg-muted-foreground/50',
+                                    )}
+                                  />
+                                )}
+                                <span dir="ltr">{preset.label}</span>
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
 
               {/* Instant Model String + Open in /connect */}

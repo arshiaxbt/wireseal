@@ -91,8 +91,7 @@ export function buildReceiptBadgeMarkdown(
 ): string {
   const origin = (originOverride ?? getPublicAppUrl()).replace(/\/+$/, '');
   const permalink = `${origin}/verify/${encodeURIComponent(receiptId)}`;
-  const badgeUrl = `${origin}/api/badge/verified.svg`;
-  return `[![Wireseal Verified](${badgeUrl})](${permalink})`;
+  return `[Inspect Wireseal receipt](${permalink})`;
 }
 
 export function buildTrustBadgeMarkdown(

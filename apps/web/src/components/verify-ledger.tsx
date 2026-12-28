@@ -58,6 +58,7 @@ interface RowCheckState {
 interface ReceiptLookupState {
   readonly status: 'idle' | 'loading' | 'verified' | 'invalid' | 'sample' | 'error';
   readonly receipt?: WiresealReceipt;
+  readonly signatureValid?: boolean;
   readonly ed25519Ms?: number;
   readonly kid?: string;
   readonly merkle?: BrowserMerkleVerifyResult;
@@ -323,6 +324,9 @@ export function VerifyLedger({
 
   // Live Cryptographic Drift, Quantization & Tool-Hijack Radar
   const [incidents, setIncidents] = React.useState<readonly IncidentRecord[]>(directory.incidents);
+  const [expandedAlertGroups, setExpandedAlertGroups] = React.useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [quantizationMap, setQuantizationMap] = React.useState<Record<string, QuantizationSummary>>(
     () => buildQuantizationMap(directory.models),
   );
@@ -339,6 +343,37 @@ export function VerifyLedger({
     () => incidents.filter((i) => i.type === 'silent-swap').length,
     [incidents],
   );
+
+  const groupedIncidents = React.useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        readonly key: string;
+        readonly type: IncidentRecord['type'];
+        readonly provider: IncidentRecord['provider'];
+        readonly modelId: string;
+        readonly latest: IncidentRecord;
+        readonly items: IncidentRecord[];
+      }
+    >();
+    for (const inc of incidents) {
+      const key = `${inc.type}::${inc.provider}::${inc.modelId}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.items.push(inc);
+      } else {
+        groups.set(key, {
+          key,
+          type: inc.type,
+          provider: inc.provider,
+          modelId: inc.modelId,
+          latest: inc,
+          items: [inc],
+        });
+      }
+    }
+    return Array.from(groups.values());
+  }, [incidents]);
 
   const offlineProviderSet = React.useMemo(
     () => toOfflineProviderSet(directory.offlineProviders),
@@ -448,6 +483,9 @@ export function VerifyLedger({
         setLookupState({
           status: 'invalid',
           receipt,
+          signatureValid: sigCheck.signatureValid,
+          ed25519Ms: sigCheck.durationMs,
+          kid: sigCheck.kid,
           merkle: merkleCheck,
           message: sigCheck.reason,
         });
@@ -912,6 +950,16 @@ export function VerifyLedger({
                         <ShieldCheck className="size-3.5" />
                         {t.extras.verify.sampleNotice}
                       </span>
+                    ) : lookupState.signatureValid ? (
+                      <span className="inline-flex flex-wrap items-center gap-1.5 font-medium text-failed">
+                        <AlertTriangle className="size-3.5 shrink-0" />
+                        <span>Signature valid · Model mismatch</span>
+                        {lookupState.ed25519Ms !== undefined && (
+                          <bdi dir="ltr" className="font-mono text-[11px] text-verified tabular-nums">
+                            ({lookupState.ed25519Ms}ms)
+                          </bdi>
+                        )}
+                      </span>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 font-medium text-failed">
                         <AlertTriangle className="size-3.5" />
@@ -933,8 +981,8 @@ export function VerifyLedger({
                           {t.extras.verify.pendingSync}
                         </span>
                       ) : lookupState.merkle?.status === 'pending' ? (
-                        <span className="font-mono text-[11px] text-degraded">
-                          Checkpoint lagging · retry
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          Checkpoint pending · retry
                         </span>
                       ) : (
                         <span className="font-mono text-[11px] text-failed">
@@ -995,7 +1043,7 @@ export function VerifyLedger({
                       />
                       <CopyButton
                         value={buildReceiptBadgeMarkdown(lookupState.receipt.receiptId)}
-                        label="Copy README Badge"
+                        label="Copy Inspect Link"
                         copiedLabel={t.common.copied}
                         className="h-7 rounded-full px-2.5 text-[11px]"
                       />
@@ -1028,46 +1076,133 @@ export function VerifyLedger({
             </p>
           </div>
           <div className="divide-y divide-border">
-            {incidents.map((inc) => (
-              <div
-                key={inc.id}
-                className="flex flex-col gap-2 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={cn(
-                        'font-mono text-[11px] font-semibold',
-                        inc.type === 'forged-tool-blocked' || inc.type === 'silent-swap'
-                          ? 'text-failed'
-                          : 'text-degraded',
+            {groupedIncidents.map((group) => {
+              const inc = group.latest;
+              const hasMultiple = group.items.length > 1;
+              const isExpanded = expandedAlertGroups.has(group.key);
+              return (
+                <div key={group.key} className="py-3 text-xs">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={cn(
+                            'font-mono text-[11px] font-semibold',
+                            inc.type === 'forged-tool-blocked' || inc.type === 'silent-swap'
+                              ? 'text-failed'
+                              : 'text-degraded',
+                          )}
+                        >
+                          {incidentBadgeLabel(inc.type)}
+                        </span>
+                        {hasMultiple && (
+                          <span
+                            dir="ltr"
+                            className="rounded-full border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground tabular-nums"
+                          >
+                            ×{group.items.length}
+                          </span>
+                        )}
+                        <bdi dir="ltr" className="font-mono text-foreground">
+                          {inc.modelId}
+                        </bdi>
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          · <bdi dir="ltr">{formatProviderShort(inc.provider)}</bdi> ·{' '}
+                          <span suppressHydrationWarning>{formatRelativeTime(inc.createdAt)}</span>
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground">{inc.detail}</p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-3">
+                      {hasMultiple && (
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() =>
+                            setExpandedAlertGroups((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(group.key)) next.delete(group.key);
+                              else next.add(group.key);
+                              return next;
+                            })
+                          }
+                          className="inline-flex cursor-pointer items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                        >
+                          <span>{isExpanded ? 'Hide' : `${group.items.length} events`}</span>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className={cn(
+                              'size-3 transition-transform duration-150',
+                              isExpanded && 'rotate-180',
+                            )}
+                          />
+                        </button>
                       )}
-                    >
-                      {incidentBadgeLabel(inc.type)}
-                    </span>
-                    <span className="font-mono text-foreground">{inc.modelId}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      · {formatProviderShort(inc.provider)} ·{' '}
-                      <span suppressHydrationWarning>{formatRelativeTime(inc.createdAt)}</span>
-                    </span>
+                      {inc.receiptId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLookupId(inc.receiptId!);
+                            void runReceiptLookup(inc.receiptId!);
+                          }}
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-xs text-verified hover:underline underline-offset-4"
+                        >
+                          <ShieldCheck className="size-3.5" />
+                          <bdi dir="ltr">{truncateMiddle(inc.receiptId, 10, 4)}</bdi>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <p className="text-xs text-muted-foreground">{inc.detail}</p>
+
+                  <AnimatePresence initial={false}>
+                    {hasMultiple && isExpanded && (
+                      <motion.ul
+                        key={`${group.key}-timeline`}
+                        initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                        animate={
+                          reduceMotion
+                            ? { opacity: 1, transition: { duration: 0.08 } }
+                            : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
+                        }
+                        exit={
+                          reduceMotion
+                            ? { opacity: 0, transition: { duration: 0.06 } }
+                            : { height: 0, opacity: 0, transition: { duration: 0.14, ease: EASE_OUT } }
+                        }
+                        className="mt-2.5 space-y-1.5 overflow-hidden border-s border-border ps-3"
+                      >
+                        {group.items.map((item) => (
+                          <li
+                            key={item.id}
+                            className="flex flex-wrap items-baseline justify-between gap-2 text-[11px] text-muted-foreground"
+                          >
+                            <span className="min-w-0 truncate">{item.detail}</span>
+                            <span className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
+                              <span suppressHydrationWarning>
+                                {formatRelativeTime(item.createdAt)}
+                              </span>
+                              {item.receiptId && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setLookupId(item.receiptId!);
+                                    void runReceiptLookup(item.receiptId!);
+                                  }}
+                                  className="cursor-pointer text-verified hover:underline underline-offset-4"
+                                >
+                                  <bdi dir="ltr">{truncateMiddle(item.receiptId, 8, 4)}</bdi>
+                                </button>
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </motion.ul>
+                    )}
+                  </AnimatePresence>
                 </div>
-                {inc.receiptId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLookupId(inc.receiptId!);
-                      void runReceiptLookup(inc.receiptId!);
-                    }}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-xs text-verified hover:underline underline-offset-4"
-                  >
-                    <ShieldCheck className="size-3.5" />
-                    {truncateMiddle(inc.receiptId, 10, 4)}
-                  </button>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}

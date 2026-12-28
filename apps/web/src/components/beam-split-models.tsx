@@ -51,7 +51,9 @@ import { AnimatedNumber } from './animated-number';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
-import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CATEGORY } from '@/lib/motion';
+import { EASE_DRAWER, EASE_OUT, getRevealBeatDelay, getWaveDelay, SPRING_CATEGORY } from '@/lib/motion';
+import { copyTextReliable } from '@/lib/clipboard';
+import { createSpotlightHandlers } from '@/lib/pointer-spotlight';
 import { cn, formatContextLength, formatModelMaker } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
 import { useSession } from '@/lib/auth-client';
@@ -246,7 +248,7 @@ export function BeamSplitModels() {
     setZdrOnly,
   } = useWireseal();
   const { liveError, isLiveLoading, retryLiveFeed } = useDirectory();
-  const { locale, t } = useI18n();
+  const { locale, isRtl, t } = useI18n();
   const ui = React.useMemo(() => {
     const m = t.extras.modelsUi;
     return {
@@ -435,70 +437,39 @@ export function BeamSplitModels() {
   const initialActiveModelIdRef = React.useRef<string>(activeModelId);
   const copyTimerRef = React.useRef<number | null>(null);
   const sweepTimerRef = React.useRef<number | null>(null);
-  const rowRectCacheRef = React.useRef<WeakMap<HTMLElement, DOMRect>>(new WeakMap());
-
-  React.useEffect(() => {
-    rowRectCacheRef.current = new WeakMap();
-  }, [expandedId]);
-
-  React.useEffect(() => {
-    const invalidate = () => {
-      rowRectCacheRef.current = new WeakMap();
-    };
-    window.addEventListener('scroll', invalidate, { passive: true });
-    window.addEventListener('resize', invalidate, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', invalidate);
-      window.removeEventListener('resize', invalidate);
-    };
-  }, []);
-
-  const handleRowPointerEnter = React.useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (reduceMotion) return;
-      rowRectCacheRef.current.set(e.currentTarget, e.currentTarget.getBoundingClientRect());
-    },
+  const spotlightHandlers = React.useMemo(
+    () => createSpotlightHandlers(Boolean(reduceMotion)),
     [reduceMotion],
   );
 
-  const handleRowPointerMove = React.useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (reduceMotion) return;
-      const el = e.currentTarget;
-      let rect = rowRectCacheRef.current.get(el);
-      if (!rect) {
-        rect = el.getBoundingClientRect();
-        rowRectCacheRef.current.set(el, rect);
+  const handleTabListKeyDown = React.useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (
+        e.key !== 'ArrowRight' &&
+        e.key !== 'ArrowLeft' &&
+        e.key !== 'Home' &&
+        e.key !== 'End'
+      ) {
+        return;
       }
-      el.style.setProperty('--mx', `${e.clientX - rect.left}px`);
-      el.style.setProperty('--my', `${e.clientY - rect.top}px`);
+      const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+      if (tabs.length === 0) return;
+      const currentIndex = tabs.findIndex((tab) => tab === document.activeElement);
+      if (currentIndex < 0) return;
+      e.preventDefault();
+      let nextIndex = currentIndex;
+      const stepRight = isRtl ? -1 : 1;
+      if (e.key === 'ArrowRight') nextIndex = (currentIndex + stepRight + tabs.length) % tabs.length;
+      else if (e.key === 'ArrowLeft')
+        nextIndex = (currentIndex - stepRight + tabs.length) % tabs.length;
+      else if (e.key === 'Home') nextIndex = 0;
+      else if (e.key === 'End') nextIndex = tabs.length - 1;
+      const targetTab = tabs[nextIndex];
+      targetTab?.focus();
+      targetTab?.click();
     },
-    [reduceMotion],
+    [isRtl],
   );
-
-  const handleTabListKeyDown = React.useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (
-      e.key !== 'ArrowRight' &&
-      e.key !== 'ArrowLeft' &&
-      e.key !== 'Home' &&
-      e.key !== 'End'
-    ) {
-      return;
-    }
-    const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    if (tabs.length === 0) return;
-    const currentIndex = tabs.findIndex((tab) => tab === document.activeElement);
-    if (currentIndex < 0) return;
-    e.preventDefault();
-    let nextIndex = currentIndex;
-    if (e.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
-    else if (e.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
-    else if (e.key === 'Home') nextIndex = 0;
-    else if (e.key === 'End') nextIndex = tabs.length - 1;
-    const targetTab = tabs[nextIndex];
-    targetTab?.focus();
-    targetTab?.click();
-  }, []);
 
   React.useEffect(() => {
     if (compareOpen) setCompareEverOpened(true);
@@ -1396,14 +1367,14 @@ export function BeamSplitModels() {
   ]);
 
   const copyText = React.useCallback((value: string, key: string) => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(value).catch(() => {});
-    }
-    setCopiedKey(key);
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => {
-      setCopiedKey((prev) => (prev === key ? null : prev));
-    }, 1400);
+    void copyTextReliable(value).then((res) => {
+      if (!res.ok) return;
+      setCopiedKey(key);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1400);
+    });
   }, []);
 
   const handleRunLiveCheck = React.useCallback(
@@ -1615,8 +1586,7 @@ export function BeamSplitModels() {
       >
         {/* Precision Row Header (Optical Pointer Spotlight + Left Emerald Tick + Zero Layout Thrash) */}
         <div
-          onPointerEnter={handleRowPointerEnter}
-          onPointerMove={handleRowPointerMove}
+          {...spotlightHandlers}
           className={cn(
             'precision-row-header flex items-center justify-between gap-2 px-2 py-3.5 transition-colors duration-150 sm:gap-4 sm:px-2.5',
             isOpen ? 'bg-surface' : 'hover:bg-surface-hover',
@@ -1661,12 +1631,6 @@ export function BeamSplitModels() {
                     {ui.dataSaleBadge}
                   </span>
                 )}
-                <span
-                  dir="ltr"
-                  className="hidden truncate text-xs text-muted-foreground sm:inline"
-                >
-                  {model.bestFor}
-                </span>
                 {!entry.liveAvailable && (
                   <span className="w-fit shrink-0 font-mono text-[10px] text-failed">
                     {t.common.offline}
@@ -1813,13 +1777,18 @@ export function BeamSplitModels() {
                       transform: 'translateY(0px)',
                       transition: {
                         duration: reduceMotion ? 0 : 0.2,
-                        delay: 0,
+                        delay: getRevealBeatDelay(0, reduceMotion),
                         ease: EASE_OUT,
                       },
                     }}
                     className="space-y-1.5 md:col-span-4"
                   >
-                    <div className="text-muted-foreground">{t.home.authenticity}</div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="text-muted-foreground">{t.home.authenticity}</span>
+                      <span dir="ltr" className="text-[11px] text-muted-foreground/85">
+                        · {model.bestFor}
+                      </span>
+                    </div>
                     <div className="flex items-center gap-2">
                       {checkState?.status === 'checking' ? (
                         <Loader2 className="size-3.5 shrink-0 animate-spin text-verified" />
@@ -1911,7 +1880,7 @@ export function BeamSplitModels() {
                       transform: 'translateY(0px)',
                       transition: {
                         duration: reduceMotion ? 0 : 0.2,
-                        delay: reduceMotion ? 0 : 0.035,
+                        delay: getRevealBeatDelay(1, reduceMotion),
                         ease: EASE_OUT,
                       },
                     }}
@@ -1998,7 +1967,7 @@ export function BeamSplitModels() {
                       transform: 'translateY(0px)',
                       transition: {
                         duration: reduceMotion ? 0 : 0.2,
-                        delay: reduceMotion ? 0 : 0.065,
+                        delay: getRevealBeatDelay(2, reduceMotion),
                         ease: EASE_OUT,
                       },
                     }}
@@ -2248,8 +2217,7 @@ export function BeamSplitModels() {
       >
         {/* Precision Row Header (Matches LLM Row Pointer Spotlight + Left Emerald Tick) */}
         <div
-          onPointerEnter={handleRowPointerEnter}
-          onPointerMove={handleRowPointerMove}
+          {...spotlightHandlers}
           className={cn(
             'precision-row-header group flex items-center justify-between gap-2 px-2 py-3.5 transition-colors duration-150 sm:gap-4 sm:px-2.5',
             isOpen ? 'bg-surface' : 'hover:bg-surface-hover',
@@ -2287,12 +2255,6 @@ export function BeamSplitModels() {
                     {getCategoryLabel(media.tabGroup)}
                   </span>
                 )}
-                <span
-                  dir="ltr"
-                  className="hidden truncate text-xs text-muted-foreground sm:inline"
-                >
-                  {media.bestFor}
-                </span>
                 {!mediaAvailability.liveAvailable && (
                   <span className="w-fit shrink-0 font-mono text-[10px] text-failed">
                     {t.common.offline}
@@ -2386,7 +2348,7 @@ export function BeamSplitModels() {
                       transform: 'translateY(0px)',
                       transition: {
                         duration: reduceMotion ? 0.01 : 0.2,
-                        delay: 0,
+                        delay: getRevealBeatDelay(0, reduceMotion),
                         ease: EASE_OUT,
                       },
                     }}
@@ -2419,7 +2381,7 @@ export function BeamSplitModels() {
                       transform: 'translateY(0px)',
                       transition: {
                         duration: reduceMotion ? 0.01 : 0.2,
-                        delay: reduceMotion ? 0 : 0.035,
+                        delay: getRevealBeatDelay(1, reduceMotion),
                         ease: EASE_OUT,
                       },
                     }}
@@ -2498,7 +2460,7 @@ export function BeamSplitModels() {
                       transform: 'translateY(0px)',
                       transition: {
                         duration: reduceMotion ? 0.01 : 0.2,
-                        delay: reduceMotion ? 0 : 0.065,
+                        delay: getRevealBeatDelay(2, reduceMotion),
                         ease: EASE_OUT,
                       },
                     }}
@@ -3888,29 +3850,37 @@ export function BeamSplitModels() {
             }
             className="fixed bottom-16 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-1 rounded-full border border-border-strong bg-surface-solid/95 px-2 py-2 shadow-2xl backdrop-blur-xl sm:gap-2 sm:px-3 md:bottom-6"
           >
-            <div className="hidden items-center gap-1.5 sm:flex">
-              {pinnedEntries.slice(0, 3).map((entry) => (
-                <span
-                  key={entry.model.id}
-                  dir="ltr"
-                  className="inline-flex max-w-[132px] items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground"
-                >
-                  <span className="truncate">{splitBrandPrefix(entry.model.name).rest}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${entry.model.name}`}
-                    onClick={() => removePin(entry.model.id)}
-                    className="cursor-pointer text-muted-foreground hover:text-foreground"
+            <div className="flex items-center gap-1.5">
+              <span
+                dir="ltr"
+                className="inline-flex h-7 items-center rounded-full border border-border bg-surface px-2.5 font-mono text-[11px] font-medium text-foreground tabular-nums"
+              >
+                {pinnedEntries.length} selected
+              </span>
+              <div className="hidden items-center gap-1 sm:flex">
+                {pinnedEntries.slice(0, 3).map((entry) => (
+                  <span
+                    key={entry.model.id}
+                    dir="ltr"
+                    className="inline-flex max-w-[120px] items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
                   >
-                    <X className="size-3" />
-                  </button>
-                </span>
-              ))}
-              {pinnedEntries.length > 3 && (
-                <span className="font-mono text-[11px] text-muted-foreground">
-                  +{pinnedEntries.length - 3}
-                </span>
-              )}
+                    <span className="truncate">{splitBrandPrefix(entry.model.name).rest}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${entry.model.name}`}
+                      onClick={() => removePin(entry.model.id)}
+                      className="cursor-pointer text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                ))}
+                {pinnedEntries.length > 3 && (
+                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                    +{pinnedEntries.length - 3}
+                  </span>
+                )}
+              </div>
             </div>
 
             <button
@@ -3920,7 +3890,11 @@ export function BeamSplitModels() {
               className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-verified/55 bg-verified/12 px-2 text-xs font-semibold text-verified hover:bg-verified/20 sm:px-3.5 instrument-press"
             >
               <GitBranch className="size-3.5" aria-hidden="true" />
-              <span>{t.home.autoSwitchChain}</span>
+              <span>
+                {pinnedEntries.length > 1
+                  ? `Chain all ${pinnedEntries.length}`
+                  : t.home.autoSwitchChain}
+              </span>
             </button>
 
             <button
@@ -3931,9 +3905,11 @@ export function BeamSplitModels() {
             >
               <Columns2 className="size-3.5 shrink-0" aria-hidden="true" />
               <span>
-                {formatMessage(t.home.compareSelected, {
-                  count: Math.min(pinnedEntries.length, MAX_COMPARE_COLUMNS),
-                })}
+                {pinnedEntries.length > MAX_COMPARE_COLUMNS
+                  ? `Compare first ${MAX_COMPARE_COLUMNS}`
+                  : formatMessage(t.home.compareSelected, {
+                      count: Math.min(pinnedEntries.length, MAX_COMPARE_COLUMNS),
+                    })}
               </span>
             </button>
 

@@ -4,8 +4,10 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowUpRight,
   Check,
   ChevronDown,
@@ -19,6 +21,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { SPRING_CONTROL } from '@/lib/motion';
 import {
   COMBO_MODEL_PREFIX,
   detectProviderFromKeyPrefix,
@@ -517,8 +520,11 @@ export function ChatWorkspace() {
   const messagesScrollRef = React.useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = React.useRef<boolean>(true);
   const forceScrollToBottomRef = React.useRef<boolean>(false);
+  const streamRafRef = React.useRef<number | null>(null);
   const activeThreadIdRef = React.useRef<string | null>(null);
   const attachmentRef = React.useRef<PendingImageAttachment | null>(null);
+  const reduceMotion = useReducedMotion();
+  const [isFollowing, setIsFollowing] = React.useState(true);
 
   useDialogFocusTrap(keyPopoverDialogRef, keyPopoverOpen, { initialFocusRef: keyInputRef });
   useDialogFocusTrap(modelPickerDialogRef, modelPickerOpen, { initialFocusRef: modelSearchRef });
@@ -879,8 +885,22 @@ export function ChatWorkspace() {
     const el = messagesScrollRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    isNearBottomRef.current = distanceFromBottom <= 180;
+    const following = distanceFromBottom <= 80;
+    isNearBottomRef.current = following;
+    setIsFollowing((prev) => (prev === following ? prev : following));
   }, []);
+
+  const jumpToLatest = React.useCallback(() => {
+    const el = messagesScrollRef.current;
+    isNearBottomRef.current = true;
+    forceScrollToBottomRef.current = false;
+    setIsFollowing(true);
+    if (!el) return;
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: reduceMotion ? 'auto' : 'smooth',
+    });
+  }, [reduceMotion]);
 
   // Guard #main-content scrollTop at 0 on mount so prior scrollable routes never clip /chat header
   React.useEffect(() => {
@@ -894,7 +914,7 @@ export function ChatWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auto-scroll ONLY messagesScrollRef (never ancestor <main>) when near bottom or on fresh turn
+  // Auto-scroll ONLY messagesScrollRef (never ancestor <main>) when following or on fresh turn
   React.useEffect(() => {
     const mainEl = document.getElementById('main-content');
     if (mainEl && mainEl.scrollTop !== 0) {
@@ -906,13 +926,13 @@ export function ChatWorkspace() {
       el.scrollTop = 0;
       isNearBottomRef.current = true;
       forceScrollToBottomRef.current = false;
+      setIsFollowing(true);
       return;
     }
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const nearBottom = isNearBottomRef.current || distanceFromBottom <= 180;
-    if (forceScrollToBottomRef.current || nearBottom) {
+    if (forceScrollToBottomRef.current || isNearBottomRef.current) {
       forceScrollToBottomRef.current = false;
       isNearBottomRef.current = true;
+      setIsFollowing(true);
       el.scrollTo({
         top: el.scrollHeight,
         behavior: isStreaming ? 'auto' : 'smooth',
@@ -923,6 +943,10 @@ export function ChatWorkspace() {
   // Abort active stream and revoke any pending composer preview ObjectURL on unmount
   React.useEffect(() => {
     return () => {
+      if (streamRafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(streamRafRef.current);
+        streamRafRef.current = null;
+      }
       abortRef.current?.abort();
       abortRef.current = null;
       activeThreadIdRef.current = null;
@@ -1323,13 +1347,28 @@ export function ChatWorkspace() {
     let assistant = initialAssistantMsg;
     let thinkingStartedAtMs: number | null = null;
     let thinkingEndedAtMs: number | null = null;
-    const updateAssistantMessage = (next: ChatMessage) => {
-      assistant = next;
+    const commitAssistantMessage = (next: ChatMessage) => {
       if (activeThreadIdRef.current !== threadId || loadGenerationRef.current !== generation) return;
       setHistory((prev) => ({
         ...prev,
         messages: prev.messages.map((m) => (m.id === assistantMsgId ? next : m)),
       }));
+    };
+    const updateAssistantMessage = (next: ChatMessage, immediate = false) => {
+      assistant = next;
+      if (immediate || typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+        if (streamRafRef.current !== null && typeof window !== 'undefined') {
+          window.cancelAnimationFrame(streamRafRef.current);
+          streamRafRef.current = null;
+        }
+        commitAssistantMessage(next);
+        return;
+      }
+      if (streamRafRef.current !== null) return;
+      streamRafRef.current = window.requestAnimationFrame(() => {
+        streamRafRef.current = null;
+        commitAssistantMessage(assistant);
+      });
     };
 
     try {
@@ -1514,13 +1553,17 @@ export function ChatWorkspace() {
       const emptyStop = controller.signal.aborted && !assistant.content.trim() &&
         !assistant.reasoning?.trim() && !assistant.attachments?.length;
       if (emptyStop) {
+        if (streamRafRef.current !== null && typeof window !== 'undefined') {
+          window.cancelAnimationFrame(streamRafRef.current);
+          streamRafRef.current = null;
+        }
         if (activeThreadIdRef.current === threadId && loadGenerationRef.current === generation) {
           setHistory((prev) => ({
             ...prev, messages: prev.messages.filter((m) => m.id !== assistantMsgId),
           }));
         }
       } else {
-        updateAssistantMessage(assistant);
+        updateAssistantMessage(assistant, true);
       }
 
       // Release the composer independently of the final IndexedDB transaction.
@@ -2388,11 +2431,12 @@ export function ChatWorkspace() {
         )}
 
         {/* Scrollable Conversation Area */}
-        <div
-          ref={messagesScrollRef}
-          onScroll={handleMessagesScroll}
-          className="min-h-0 flex-1 overflow-y-auto"
-        >
+        <div className="relative min-h-0 flex-1">
+          <div
+            ref={messagesScrollRef}
+            onScroll={handleMessagesScroll}
+            className="h-full overflow-y-auto"
+          >
           {loadingHistory ? (
             <div role="status" className="p-6 text-center text-xs text-muted-foreground">
               {loadFailed ? (
@@ -2489,6 +2533,36 @@ export function ChatWorkspace() {
               ))}
             </div>
           )}
+          </div>
+
+          <AnimatePresence>
+            {messages.length > 0 && !isFollowing && (
+              <motion.button
+                key="jump-to-latest"
+                type="button"
+                onClick={jumpToLatest}
+                initial={
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, transform: 'translate(-50%, 10px) scale(0.96)' }
+                }
+                animate={{
+                  opacity: 1,
+                  transform: 'translate(-50%, 0px) scale(1)',
+                  transition: reduceMotion ? { duration: 0.08 } : SPRING_CONTROL,
+                }}
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.06 } }
+                    : { opacity: 0, transform: 'translate(-50%, 8px) scale(0.96)', transition: { duration: 0.14 } }
+                }
+                className="fixed bottom-[132px] left-1/2 z-20 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-surface-solid/95 px-3 text-xs font-medium text-foreground shadow-lg backdrop-blur-md hover:border-verified/55 hover:text-verified md:absolute md:bottom-4 instrument-press"
+              >
+                <ArrowDown className="size-3.5 text-verified" aria-hidden="true" />
+                <span>Latest</span>
+              </motion.button>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Sticky Bottom Composer */}

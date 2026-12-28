@@ -30,6 +30,7 @@ import {
   type UserRoutingPresetStep,
 } from '@wireseal/shared/models';
 import { useI18n } from '@/lib/i18n/context';
+import { copyTextReliable } from '@/lib/clipboard';
 import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { CopyButton } from './copy-button';
 import { cn } from '@/lib/utils';
@@ -388,12 +389,10 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
     if (typeof window === 'undefined') return;
     const encoded = encodeComboTemplate(combo);
     const shareUrl = `${window.location.origin}/connect?combo=${encodeURIComponent(encoded)}`;
-    try {
-      await navigator.clipboard?.writeText(shareUrl);
+    const res = await copyTextReliable(shareUrl);
+    if (res.ok) {
       setCopiedTemplateId(combo.id);
       setTimeout(() => setCopiedTemplateId(null), 1800);
-    } catch {
-      // Ignore clipboard errors
     }
   }
 

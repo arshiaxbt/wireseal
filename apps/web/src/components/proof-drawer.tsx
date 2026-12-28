@@ -49,7 +49,13 @@ type LocalVerifyState =
       kid: string;
       merkle: BrowserMerkleVerifyResult;
     }
-  | { status: 'invalid'; code: Extract<BrowserVerifyResult, { ok: false }>['code'] };
+  | {
+      status: 'invalid';
+      code: Extract<BrowserVerifyResult, { ok: false }>['code'];
+      signatureValid?: boolean;
+      durationMs?: number;
+      kid?: string;
+    };
 
 export function ProofDrawer() {
   const { proofTarget, closeProof, directory, apiBaseUrl, onReceiptMinted, zdrOnly } =
@@ -160,7 +166,13 @@ export function ProofDrawer() {
             zdrEnforced: Boolean(receiptToVerify.zdrEnforced),
           });
         } else {
-          setVerifyState({ status: 'invalid', code: sigResult.code });
+          setVerifyState({
+            status: 'invalid',
+            code: sigResult.code,
+            signatureValid: sigResult.signatureValid,
+            durationMs: sigResult.durationMs,
+            kid: sigResult.kid,
+          });
         }
       } catch {
         if (verifySeqRef.current !== seq) return;
@@ -552,9 +564,25 @@ export function ProofDrawer() {
                             }
                             className="overflow-hidden"
                           >
-                            <div className="flex items-center gap-2 border-s-2 border-failed ps-3 py-1 text-xs text-failed">
-                              <AlertTriangle className="size-3.5 shrink-0" />
-                              <span>{copy[verifyState.code]}</span>
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-s-2 border-failed ps-3 py-1 text-xs">
+                              <span className="inline-flex items-center gap-1.5 font-medium text-failed">
+                                <AlertTriangle className="size-3.5 shrink-0" />
+                                <span>
+                                  {verifyState.signatureValid
+                                    ? `Signature valid · ${copy[verifyState.code]}`
+                                    : copy[verifyState.code]}
+                                </span>
+                              </span>
+                              {verifyState.signatureValid &&
+                                verifyState.durationMs !== undefined &&
+                                verifyState.kid && (
+                                  <span
+                                    dir="ltr"
+                                    className="font-mono text-[11px] text-verified tabular-nums"
+                                  >
+                                    {verifyState.durationMs}ms · {verifyState.kid}
+                                  </span>
+                                )}
                             </div>
                           </motion.div>
                         )}

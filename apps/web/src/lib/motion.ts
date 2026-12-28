@@ -28,6 +28,21 @@ export const SPRING_CATEGORY = {
   mass: 0.8,
 };
 
+export const SPRING_DRAWER = {
+  type: 'spring' as const,
+  stiffness: 520,
+  damping: 41,
+  mass: 0.8,
+};
+
+/** Three-beat spring expansion reveal delays (0ms -> 35ms -> 65ms). */
+export const REVEAL_BEAT_DELAYS = [0, 0.035, 0.065] as const;
+
+export function getRevealBeatDelay(beat: 0 | 1 | 2, reduced: boolean | null): number {
+  if (reduced) return 0;
+  return REVEAL_BEAT_DELAYS[beat];
+}
+
 /**
  * Non-uniform shrinking entrance wave delays (in seconds) for the first 6 visible
  * groups/rows on filter/tab change. Gaps shrink organically: 25ms, 20ms, 17ms, 14ms, 12ms.

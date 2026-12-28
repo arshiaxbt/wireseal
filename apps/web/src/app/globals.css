@@ -53,16 +53,16 @@
 
   --bg-canvas: #ffffff;
   --bg-rail: #ffffff;
-  --bg-surface: rgba(9, 9, 11, 0.018);
+  --bg-surface: rgba(9, 9, 11, 0.024);
   --bg-surface-solid: #ffffff;
-  --bg-surface-hover: rgba(9, 9, 11, 0.032);
-  --bg-inset: #fafbfd;
+  --bg-surface-hover: rgba(9, 9, 11, 0.045);
+  --bg-inset: #f4f6fa;
   --bg-tooltip: #ffffff;
-  --border-hairline: rgba(9, 9, 11, 0.085);
-  --border-strong: rgba(9, 9, 11, 0.18);
+  --border-hairline: rgba(9, 9, 11, 0.125);
+  --border-strong: rgba(9, 9, 11, 0.24);
   --text-primary: #09090b;
-  --text-secondary: #4e5058;
-  --text-muted: #6c6f7a;
+  --text-secondary: #43464f;
+  --text-muted: #5d616e;
   --cta-primary: #09090b;
   --cta-primary-ink: #ffffff;
   --spot-color: rgba(9, 9, 11, 0.032);
@@ -240,15 +240,37 @@ html[lang="ar"] [dir="ltr"] {
 @keyframes sealBreathe {
   0%,
   100% {
-    opacity: 0.85;
+    opacity: 0.92;
   }
   50% {
-    opacity: 0.2;
+    opacity: 0.34;
   }
 }
 
 .seal-breathe {
-  animation: sealBreathe 2.3s var(--ease-out) infinite;
+  animation: sealBreathe 3.4s var(--ease-out) infinite;
+}
+
+@keyframes diamondVerifiedFlash {
+  0% {
+    opacity: 0.45;
+    transform: scale(0.92) rotate(45deg);
+    filter: brightness(1);
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1.16) rotate(45deg);
+    filter: brightness(1.35);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(45deg);
+    filter: brightness(1);
+  }
+}
+
+.diamond-verified-flash {
+  animation: diamondVerifiedFlash 560ms var(--ease-out) 1 both;
 }
 
 /* Crisp Entrances — never scale(0), always GPU-composited */
@@ -432,9 +454,9 @@ html[dir="rtl"] .bar-fill-scale {
     transform 160ms var(--ease-out);
 }
 
-/* Inline row compare toggle: softly discoverable at rest, crisp on row hover or when pinned */
+/* Inline row compare toggle: readable at rest (~0.8), crisp on hover or when pinned */
 .row-compare-action {
-  opacity: 0.42;
+  opacity: 0.8;
   transition:
     opacity 140ms ease,
     color 140ms ease,
@@ -481,29 +503,38 @@ html[dir="rtl"] .bar-fill-scale {
   transform: scaleY(1);
 }
 
+/* GPU-composited pointer spotlight (zero full-row gradient repaint per mousemove) */
 .precision-row-header::after {
   content: "";
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: 260px;
+  height: 260px;
+  margin-left: -130px;
+  margin-top: -130px;
   pointer-events: none;
+  border-radius: 9999px;
   background: radial-gradient(
-    260px circle at var(--mx, 50%) var(--my, 50%),
-    rgba(16, 185, 129, 0.065),
-    transparent 65%
+    circle at center,
+    rgba(16, 185, 129, 0.07),
+    transparent 68%
   );
+  transform: translate3d(var(--mx, -200px), var(--my, -200px), 0);
   opacity: 0;
-  transition: opacity 180ms ease;
+  will-change: transform, opacity;
+  transition: opacity 160ms ease;
 }
 
 [data-theme="light"] .precision-row-header::after {
   background: radial-gradient(
-    260px circle at var(--mx, 50%) var(--my, 50%),
-    rgba(5, 150, 105, 0.06),
-    transparent 65%
+    circle at center,
+    rgba(5, 150, 105, 0.075),
+    transparent 68%
   );
 }
 
-/* Restrained Optical CTA Diagonal Glint (hover-only, zero idle loop) */
+/* Narrow 420ms Optical Pearl Sheen CTA Glint (hover-only, zero idle loop) */
 .cta-glint {
   position: relative;
   overflow: hidden;
@@ -514,21 +545,21 @@ html[dir="rtl"] .bar-fill-scale {
   position: absolute;
   inset: -40% -20%;
   background: linear-gradient(
-    105deg,
-    transparent 38%,
-    rgba(255, 255, 255, 0.32) 50%,
-    transparent 62%
+    108deg,
+    transparent 44%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 56%
   );
-  transform: translateX(-125%);
+  transform: translate3d(-125%, 0, 0);
   pointer-events: none;
 }
 
 [data-theme="dark"] .cta-glint::after {
   background: linear-gradient(
-    105deg,
-    transparent 38%,
-    rgba(16, 185, 129, 0.24) 50%,
-    transparent 62%
+    108deg,
+    transparent 44%,
+    rgba(236, 253, 245, 0.45) 50%,
+    transparent 56%
   );
 }
 
@@ -554,8 +585,8 @@ html[dir="rtl"] .bar-fill-scale {
   }
 
   .cta-glint:hover::after {
-    transform: translateX(125%);
-    transition: transform 540ms var(--ease-out);
+    transform: translate3d(125%, 0, 0);
+    transition: transform 420ms var(--ease-out);
   }
 }
 
@@ -617,6 +648,7 @@ html[dir="rtl"] .bar-fill-scale {
   .packet-fast,
   .packet-surge,
   .seal-breathe,
+  .diamond-verified-flash,
   .verify-sweep {
     animation: none !important;
   }

@@ -10,10 +10,10 @@ import {
   UPSTREAM_PROVIDER_IDS,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
-import { formatMessage } from '@/lib/i18n';
 import { useWireseal } from './app-providers';
 import { AnimatedNumber } from './animated-number';
 import { useI18n } from '@/lib/i18n/context';
+import { copyTextReliable } from '@/lib/clipboard';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn } from '@/lib/utils';
 
@@ -207,13 +207,9 @@ export function QuotaCalculator({
 
     const sessionsByReq = dailyRequests / preset.reqPerSession;
     const sessionsByTok = dailyTokens / preset.tokensPerSession;
+    const limitingResource: 'requests' | 'tokens' =
+      sessionsByReq <= sessionsByTok ? 'requests' : 'tokens';
     const agentSessionsPerDay = Math.floor(Math.min(sessionsByReq, sessionsByTok));
-
-    const usableDailyTokens = Math.min(
-      dailyTokens,
-      agentSessionsPerDay * preset.tokensPerSession,
-    );
-    const monthlyValueUsd = ((usableDailyTokens * 30) / 1_000_000) * preset.paidPricePer1MTokens;
 
     return {
       baselineDailyRequests,
@@ -226,8 +222,8 @@ export function QuotaCalculator({
       zdrProviderCount,
       perModelCount,
       sharedPoolCount,
+      limitingResource,
       agentSessionsPerDay,
-      monthlyValueUsd,
     };
   }, [selectedProviders, keysPerProvider, preset]);
 
@@ -250,12 +246,10 @@ export function QuotaCalculator({
     url.searchParams.set('calc', selectedProviders.join(','));
     url.searchParams.set('keys', String(keysPerProvider));
     url.searchParams.set('preset', presetId);
-    try {
-      await navigator.clipboard?.writeText(url.toString());
+    const res = await copyTextReliable(url.toString());
+    if (res.ok) {
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 1800);
-    } catch {
-      // Ignore clipboard permission errors
     }
   }
 
@@ -311,49 +305,40 @@ export function QuotaCalculator({
             </span>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
-          <div className="bg-background px-3 py-3">
-            <div className="text-[10.5px] text-muted-foreground">
-              {keysPerProvider === 1 ? `${t.calculator.estReqDay} (Baseline)` : `${t.calculator.estReqDay} (Ceiling)`}
+        <div className="space-y-3 border-y border-border py-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-medium text-muted-foreground">
+                {t.calculator.agentSessionsDay}
+              </div>
+              <div className="mt-1 flex items-baseline gap-2.5">
+                <span
+                  dir="ltr"
+                  className="font-mono text-3xl font-semibold tracking-tight text-foreground tabular-nums"
+                >
+                  <AnimatedNumber value={metrics.agentSessionsPerDay} format={formatCompact} />
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  sessions / day · limited by{' '}
+                  <strong className="font-medium text-foreground">
+                    {metrics.limitingResource}
+                  </strong>
+                </span>
+              </div>
             </div>
-            <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-              <AnimatedNumber value={metrics.dailyRequests} format={formatCompact} />
-            </div>
-          </div>
-
-          <div className="bg-background px-3 py-3">
-            <div className="text-[10.5px] text-muted-foreground">
-              {keysPerProvider === 1 ? `${t.calculator.estTokDay} (Baseline)` : `${t.calculator.estTokDay} (Ceiling)`}
-            </div>
-            <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-              <AnimatedNumber value={metrics.dailyTokens} format={formatCompact} />
-            </div>
-          </div>
-
-          <div className="bg-background px-3 py-3">
-            <div className="text-[10.5px] text-muted-foreground">{t.calculator.zdrShare}</div>
-            <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
+              <span dir="ltr">
+                {formatCompact(metrics.dailyRequests)} req/d
+              </span>
+              <span dir="ltr">
+                {formatCompact(metrics.dailyTokens)} tok/d
+              </span>
               <span
                 dir="ltr"
-                className={cn(
-                  'text-lg font-semibold',
-                  metrics.zdrSharePct >= 50 ? 'text-verified' : 'text-foreground',
-                )}
+                className={metrics.zdrSharePct >= 50 ? 'font-medium text-verified' : ''}
               >
-                <AnimatedNumber value={metrics.zdrSharePct} format={(n) => `${Math.round(n)}%`} />
+                {metrics.zdrSharePct}% ZDR ({metrics.zdrProviderCount}/{selectedProviders.length})
               </span>
-              <span dir="ltr" className="text-[10px] text-muted-foreground">
-                reqs · {metrics.zdrProviderCount}/{selectedProviders.length} ZDR pools
-              </span>
-            </div>
-          </div>
-
-          <div className="bg-background px-3 py-3">
-            <div className="text-[10.5px] text-muted-foreground">
-              {t.calculator.agentSessionsDay}
-            </div>
-            <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-              <AnimatedNumber value={metrics.agentSessionsPerDay} format={formatCompact} />
             </div>
           </div>
         </div>
@@ -522,13 +507,8 @@ export function QuotaCalculator({
         </div>
       </div>
 
-      {/* Quiet, Muted Equivalent Paid Footnote & Conservative Baseline Note */}
-      <div className="space-y-1 text-[11px] text-muted-foreground">
-        <p>
-          {formatMessage(t.calculator.paidEstimateFootnote, {
-            amount: Math.round(metrics.monthlyValueUsd),
-          })}
-        </p>
+      {/* Conservative Baseline Note */}
+      <div className="text-[11px] text-muted-foreground">
         <p>
           Conservative baseline counts 1x key/provider using pool-deduped limits (shared-pool
           providers share one quota across models; per-model limits apply per chat model).

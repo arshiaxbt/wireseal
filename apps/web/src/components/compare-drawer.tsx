@@ -7,6 +7,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowUpRight,
   Check,
+  ChevronDown,
   KeyRound,
   Link2,
   Plus,
@@ -21,6 +22,7 @@ import { WiresealLogo } from './wireseal-logo';
 import { Badge } from './ui/badge';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
+import { copyTextReliable } from '@/lib/clipboard';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
@@ -37,6 +39,15 @@ export interface CompareDrawerProps {
 }
 
 const MAX_PINNED = 3;
+
+function resolveModelSpeed(entry: EnrichedModelEntry): {
+  readonly tokPerSec: number;
+  readonly measured: boolean;
+} {
+  const measured = entry.passive.p50TokPerSec !== null;
+  const tokPerSec = Math.round(entry.passive.p50TokPerSec ?? entry.model.typicalTokPerSec);
+  return { tokPerSec, measured };
+}
 
 export function CompareDrawer(props: CompareDrawerProps) {
   const [mounted, setMounted] = React.useState(false);
@@ -103,7 +114,7 @@ export function CompareDrawerContent({
     [pinnedEntries],
   );
   const maxSpeed = React.useMemo(
-    () => Math.max(0, ...pinnedEntries.map((e) => e.model.typicalTokPerSec)),
+    () => Math.max(0, ...pinnedEntries.map((e) => resolveModelSpeed(e).tokPerSec)),
     [pinnedEntries],
   );
 
@@ -133,13 +144,10 @@ export function CompareDrawerContent({
     const compareUrl = `${window.location.origin}/models?compare=${pinnedEntries
       .map((e) => encodeURIComponent(e.model.id))
       .join(',')}`;
-    try {
-      await navigator.clipboard?.writeText(compareUrl);
-      setLinkCopied(true);
-      setTimeout(() => setLinkCopied(false), 1800);
-    } catch {
-      // Ignore clipboard permission errors
-    }
+    const res = await copyTextReliable(compareUrl);
+    if (!res.ok) return;
+    setLinkCopied(true);
+    setTimeout(() => setLinkCopied(false), 1800);
   }
 
   return (
@@ -251,20 +259,6 @@ export function CompareDrawerContent({
 
             {/* Body */}
             <div className="flex-1 space-y-5 overflow-y-auto p-5">
-              {/* Restrained Zero-Dependency Interactive SVG Speed vs. Quality Scatter Plot */}
-              <ParetoScatterPlot
-                allModels={liveCompareModels}
-                pinnedEntries={pinnedEntries}
-                dark={theme === 'dark'}
-                onTogglePin={(modelId) => {
-                  if (pinnedEntries.some((e) => e.model.id === modelId)) {
-                    onRemovePin(modelId);
-                  } else if (pinnedEntries.length < MAX_PINNED) {
-                    onAddPin(modelId);
-                  }
-                }}
-              />
-
               <AnimatePresence mode="wait" initial={false}>
                 {pinnedEntries.length === 0 ? (
                   <motion.div
@@ -332,197 +326,239 @@ export function CompareDrawerContent({
                             transition: { duration: 0.12, ease: EASE_OUT },
                           }
                     }
-                    className="space-y-5"
+                    className="space-y-4"
                   >
-                    <div
-                      className={cn(
-                        'relative grid gap-4',
-                        pinnedEntries.length === 1
-                          ? 'grid-cols-1 max-w-md'
-                          : pinnedEntries.length === 2
-                            ? 'grid-cols-1 md:grid-cols-2'
-                            : 'grid-cols-1 md:grid-cols-3',
-                      )}
-                    >
-                      <AnimatePresence mode="popLayout" initial={false}>
-                        {pinnedEntries.map((entry) => {
-                          const isTopContext =
-                            pinnedEntries.length > 1 && entry.model.contextLength === maxContext;
-                          const isTopSpeed =
-                            pinnedEntries.length > 1 && entry.model.typicalTokPerSec === maxSpeed;
-
-                          return (
-                            <motion.div
-                              key={entry.model.id}
-                              initial={
-                                reduceMotion
-                                  ? { opacity: 0 }
-                                  : { opacity: 0, transform: 'translateY(8px) scale(0.98)' }
-                              }
-                              animate={
-                                reduceMotion
-                                  ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
-                                  : {
-                                      opacity: 1,
-                                      transform: 'translateY(0px) scale(1)',
-                                      transition: { duration: 0.2, ease: EASE_OUT },
-                                    }
-                              }
-                              exit={
-                                reduceMotion
-                                  ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
-                                  : {
-                                      opacity: 0,
-                                      transform: 'translateY(-4px) scale(0.97)',
-                                      transition: { duration: 0.14, ease: EASE_OUT },
-                                    }
-                              }
-                              className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface p-4 backdrop-blur-xl"
+                    <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
+                      <table className="w-full min-w-[540px] border-collapse text-xs">
+                        <thead className="sticky top-0 z-10 border-b border-border bg-surface-solid/95 backdrop-blur-sm">
+                          <tr>
+                            <th
+                              scope="col"
+                              className="sticky start-0 z-20 w-32 bg-surface-solid px-3.5 py-3 text-start text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground"
                             >
-                          <div className="space-y-4">
-                            {/* Column Header */}
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex min-w-0 items-start gap-2.5">
-                                <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-inset text-foreground">
-                                  <BrandIcon
-                                    brandKey={getModelBrandKey(entry.model)}
-                                    size={15}
-                                  />
-                                </div>
-                                <div className="min-w-0">
-                                  <div className="truncate text-[11px] text-muted-foreground">
-                                    <bdi dir="ltr">{formatModelMaker(entry.model)}</bdi> ·{' '}
-                                    {locale === 'en'
-                                      ? entry.model.bestFor
-                                      : categories[entry.model.category]}
-                                  </div>
-                                  <h3 dir="ltr" className="mt-0.5 truncate text-sm font-semibold text-foreground rtl:text-right">
-                                    {entry.model.name}
-                                  </h3>
-                                  <div
-                                    dir="ltr"
-                                    className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground rtl:text-right"
-                                  >
-                                    {entry.model.id}
-                                  </div>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => onRemovePin(entry.model.id)}
-                                aria-label={formatMessage(copy.remove, { model: entry.model.name })}
-                                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                              Spec
+                            </th>
+                            {pinnedEntries.map((entry) => (
+                              <th
+                                key={entry.model.id}
+                                scope="col"
+                                className="min-w-[180px] border-s border-border/70 px-3.5 py-3 text-start align-top font-normal"
                               >
-                                <X className="size-3.5" />
-                              </button>
-                            </div>
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex min-w-0 items-start gap-2">
+                                    <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-inset text-foreground">
+                                      <BrandIcon
+                                        brandKey={getModelBrandKey(entry.model)}
+                                        size={14}
+                                      />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="truncate text-[10.5px] text-muted-foreground">
+                                        <bdi dir="ltr">{formatModelMaker(entry.model)}</bdi> ·{' '}
+                                        {locale === 'en'
+                                          ? entry.model.bestFor
+                                          : categories[entry.model.category]}
+                                      </div>
+                                      <h3
+                                        dir="ltr"
+                                        className="mt-0.5 truncate text-[13px] font-semibold text-foreground rtl:text-right"
+                                      >
+                                        {entry.model.name}
+                                      </h3>
+                                      <div
+                                        dir="ltr"
+                                        className="truncate font-mono text-[10px] text-muted-foreground rtl:text-right"
+                                      >
+                                        {entry.model.id}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => onRemovePin(entry.model.id)}
+                                    aria-label={formatMessage(copy.remove, {
+                                      model: entry.model.name,
+                                    })}
+                                    className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                                  >
+                                    <X className="size-3.5" />
+                                  </button>
+                                </div>
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
 
-                            {/* Context & Speed Key Metrics */}
-                            <div className="grid grid-cols-2 gap-2">
-                              <div className="rounded-xl border border-border bg-inset p-2.5">
-                                <div className="text-[10px] text-muted-foreground">{t.home.context}</div>
-                                <div
-                                  className={cn(
-                                    'mt-0.5 font-mono text-sm font-semibold tabular-nums',
-                                    isTopContext ? 'text-verified' : 'text-foreground',
-                                  )}
+                        <tbody className="divide-y divide-border/75">
+                          <tr>
+                            <th
+                              scope="row"
+                              className="sticky start-0 z-10 bg-surface px-3.5 py-3 text-start text-[11px] font-medium text-muted-foreground"
+                            >
+                              {t.home.context}
+                            </th>
+                            {pinnedEntries.map((entry) => {
+                              const isTopContext =
+                                pinnedEntries.length > 1 &&
+                                entry.model.contextLength === maxContext;
+                              return (
+                                <td
+                                  key={entry.model.id}
+                                  className="border-s border-border/70 px-3.5 py-3 align-top"
                                 >
-                                  <bdi dir="ltr">{formatContextLength(entry.model.contextLength)}</bdi>
-                                </div>
-                                <div className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                                  {copy.output}{' '}
-                                  <bdi dir="ltr">{formatContextLength(entry.model.maxOutputTokens)}</bdi>
-                                </div>
-                              </div>
+                                  <div
+                                    className={cn(
+                                      'font-mono text-sm font-semibold tabular-nums',
+                                      isTopContext ? 'text-verified' : 'text-foreground',
+                                    )}
+                                  >
+                                    <bdi dir="ltr">
+                                      {formatContextLength(entry.model.contextLength)}
+                                    </bdi>
+                                  </div>
+                                  <div className="mt-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                                    {copy.output}{' '}
+                                    <bdi dir="ltr">
+                                      {formatContextLength(entry.model.maxOutputTokens)}
+                                    </bdi>
+                                  </div>
+                                </td>
+                              );
+                            })}
+                          </tr>
 
-                              <div className="rounded-xl border border-border bg-inset p-2.5">
-                                <div className="text-[10px] text-muted-foreground">{t.home.speed}</div>
-                                <div
-                                  className={cn(
-                                    'mt-0.5 font-mono text-sm font-semibold tabular-nums',
-                                    isTopSpeed ? 'text-verified' : 'text-foreground',
-                                  )}
+                          <tr>
+                            <th
+                              scope="row"
+                              className="sticky start-0 z-10 bg-surface px-3.5 py-3 text-start text-[11px] font-medium text-muted-foreground"
+                            >
+                              {t.home.speed}
+                            </th>
+                            {pinnedEntries.map((entry) => {
+                              const speed = resolveModelSpeed(entry);
+                              const isTopSpeed =
+                                pinnedEntries.length > 1 && speed.tokPerSec === maxSpeed;
+                              return (
+                                <td
+                                  key={entry.model.id}
+                                  className="border-s border-border/70 px-3.5 py-3 align-top"
                                 >
-                                  <bdi dir="ltr">
-                                    {Math.round(entry.passive.p50TokPerSec ?? entry.model.typicalTokPerSec)}
-                                  </bdi>{' '}
-                                  {t.common.tokensPerSecond}
-                                </div>
-                                <div className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                                  {entry.passive.p50TtftMs !== null ? (
-                                    <bdi dir="ltr">{Math.round(entry.passive.p50TtftMs)}ms p50 TTFT</bdi>
-                                  ) : (
-                                    copy.awaitingCalls
+                                  <div
+                                    className={cn(
+                                      'font-mono text-sm font-semibold tabular-nums',
+                                      isTopSpeed ? 'text-verified' : 'text-foreground',
+                                    )}
+                                  >
+                                    <bdi dir="ltr">{speed.tokPerSec}</bdi>{' '}
+                                    {t.common.tokensPerSecond}{' '}
+                                    <span className="font-sans text-[10px] font-normal text-muted-foreground">
+                                      {speed.measured ? 'measured' : 'est.'}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                                    {entry.passive.p50TtftMs !== null ? (
+                                      <bdi dir="ltr">
+                                        {Math.round(entry.passive.p50TtftMs)}ms p50 TTFT
+                                      </bdi>
+                                    ) : (
+                                      copy.awaitingCalls
+                                    )}
+                                  </div>
+                                </td>
+                              );
+                            })}
+                          </tr>
+
+                          <tr>
+                            <th
+                              scope="row"
+                              className="sticky start-0 z-10 bg-surface px-3.5 py-3 text-start text-[11px] font-medium text-muted-foreground"
+                            >
+                              {copy.modalities}
+                            </th>
+                            {pinnedEntries.map((entry) => (
+                              <td
+                                key={entry.model.id}
+                                className="border-s border-border/70 px-3.5 py-3 align-top"
+                              >
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Badge variant="neutral" className="whitespace-normal">
+                                    {formatModalitiesLabel(entry.model, copy)}
+                                  </Badge>
+                                  {entry.model.supportsTools && (
+                                    <Badge variant="outline">{copy.toolCalls}</Badge>
                                   )}
                                 </div>
-                              </div>
-                            </div>
+                              </td>
+                            ))}
+                          </tr>
 
-                            {/* Modalities */}
-                            <div className="space-y-1">
-                              <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                                {copy.modalities}
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge variant="neutral" className="whitespace-normal">
-                                  {formatModalitiesLabel(entry.model, copy)}
-                                </Badge>
-                                {entry.model.supportsTools && (
-                                  <Badge variant="outline">{copy.toolCalls}</Badge>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Free Access Providers */}
-                            <div className="space-y-1.5">
-                              <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                                {copy.providers}
-                              </div>
-                              <div className="flex flex-wrap gap-1">
-                                {(() => {
-                                  const liveRoutes = entry.model.routes.filter(
-                                    (route) =>
-                                      evaluateRouteHealth(route, {
-                                        offlineProviders: offlineProviderSet,
-                                      }).live,
-                                  );
-                                  if (liveRoutes.length === 0) {
-                                    return (
+                          <tr>
+                            <th
+                              scope="row"
+                              className="sticky start-0 z-10 bg-surface px-3.5 py-3 text-start text-[11px] font-medium text-muted-foreground"
+                            >
+                              {copy.providers}
+                            </th>
+                            {pinnedEntries.map((entry) => {
+                              const liveRoutes = entry.model.routes.filter(
+                                (route) =>
+                                  evaluateRouteHealth(route, {
+                                    offlineProviders: offlineProviderSet,
+                                  }).live,
+                              );
+                              return (
+                                <td
+                                  key={entry.model.id}
+                                  className="border-s border-border/70 px-3.5 py-3 align-top"
+                                >
+                                  <div className="flex flex-wrap gap-1">
+                                    {liveRoutes.length === 0 ? (
                                       <Badge variant="failed" className="font-mono text-[10px]">
                                         {copy.noRoutes}
                                       </Badge>
-                                    );
-                                  }
-                                  return liveRoutes.map((route) => {
-                                    return (
-                                      <Badge
-                                        key={`${entry.model.id}-${route.provider}`}
-                                        variant={
-                                          route.privacyPolicy === 'zdr'
-                                            ? 'verified'
-                                            : route.privacyPolicy === 'upstream-logs-no-train'
-                                              ? 'neutral'
-                                              : 'degraded'
-                                        }
-                                        title={privacyHints[route.privacyPolicy]}
-                                        className="font-mono text-[10px]"
-                                      >
-                                        <bdi dir="ltr">{formatProviderShort(route.provider)}</bdi>
-                                      </Badge>
-                                    );
-                                  });
-                                })()}
-                              </div>
-                            </div>
+                                    ) : (
+                                      liveRoutes.map((route) => (
+                                        <Badge
+                                          key={`${entry.model.id}-${route.provider}`}
+                                          variant={
+                                            route.privacyPolicy === 'zdr'
+                                              ? 'verified'
+                                              : route.privacyPolicy === 'upstream-logs-no-train'
+                                                ? 'neutral'
+                                                : 'degraded'
+                                          }
+                                          title={privacyHints[route.privacyPolicy]}
+                                          className="font-mono text-[10px]"
+                                        >
+                                          <bdi dir="ltr">
+                                            {formatProviderShort(route.provider)}
+                                          </bdi>
+                                        </Badge>
+                                      ))
+                                    )}
+                                  </div>
+                                </td>
+                              );
+                            })}
+                          </tr>
 
-                            {/* Honest Verification Status Summary (Zero fake /100 ring) */}
-                            <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-                              <div className="flex items-center gap-2">
-                                <WiresealLogo size={18} />
-                                <div>
+                          <tr>
+                            <th
+                              scope="row"
+                              className="sticky start-0 z-10 bg-surface px-3.5 py-3 text-start text-[11px] font-medium text-muted-foreground"
+                            >
+                              {copy.proof}
+                            </th>
+                            {pinnedEntries.map((entry) => (
+                              <td
+                                key={entry.model.id}
+                                className="border-s border-border/70 px-3.5 py-3 align-top"
+                              >
+                                <div className="flex items-center justify-between gap-2">
                                   <div
                                     className={cn(
-                                      'flex items-center gap-1 text-[11px] font-medium',
+                                      'flex items-center gap-1.5 text-[11px] font-medium',
                                       !entry.liveAvailable || entry.healthState === 'pruned'
                                         ? 'text-failed'
                                         : entry.verificationState === 'challenge-verified' ||
@@ -531,47 +567,61 @@ export function CompareDrawerContent({
                                           : 'text-foreground',
                                     )}
                                   >
-                                    <ShieldCheck className="size-3" />
-                                    {!entry.liveAvailable || entry.healthState === 'pruned'
-                                      ? t.home.upstreamOffline
-                                      : entry.verificationState === 'challenge-verified'
-                                        ? t.status.challengeVerified
-                                        : entry.verificationState === 'traffic-observed'
-                                          ? t.status.trafficObserved
-                                          : t.status.catalogLive}
+                                    <ShieldCheck className="size-3 shrink-0" />
+                                    <span>
+                                      {!entry.liveAvailable || entry.healthState === 'pruned'
+                                        ? t.home.upstreamOffline
+                                        : entry.verificationState === 'challenge-verified'
+                                          ? t.status.challengeVerified
+                                          : entry.verificationState === 'traffic-observed'
+                                            ? t.status.trafficObserved
+                                            : t.status.catalogLive}
+                                    </span>
                                   </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onClose();
+                                      openProofForModel(entry.model.id);
+                                    }}
+                                    className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                                  >
+                                    {copy.proof}
+                                    <ArrowUpRight className="size-3 rtl:-scale-x-100" />
+                                  </button>
                                 </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onClose();
-                                  openProofForModel(entry.model.id);
-                                }}
-                                className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                              >
-                                {copy.proof}
-                                <ArrowUpRight className="size-3 rtl:-scale-x-100" />
-                              </button>
-                            </div>
-                          </div>
+                              </td>
+                            ))}
+                          </tr>
 
-                              {/* 1-Click Get API Key */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onClose();
-                                  openKeyModal(entry.model.id);
-                                }}
-                                className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                          <tr>
+                            <th
+                              scope="row"
+                              className="sticky start-0 z-10 bg-surface px-3.5 py-3 text-start text-[11px] font-medium text-muted-foreground"
+                            >
+                              <WiresealLogo size={16} />
+                            </th>
+                            {pinnedEntries.map((entry) => (
+                              <td
+                                key={entry.model.id}
+                                className="border-s border-border/70 px-3.5 py-3"
                               >
-                                <KeyRound className="size-3.5" />
-                                {t.home.getApiKey}
-                              </button>
-                            </motion.div>
-                          );
-                        })}
-                      </AnimatePresence>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onClose();
+                                    openKeyModal(entry.model.id);
+                                  }}
+                                  className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                                >
+                                  <KeyRound className="size-3.5" />
+                                  {t.home.getApiKey}
+                                </button>
+                              </td>
+                            ))}
+                          </tr>
+                        </tbody>
+                      </table>
                     </div>
 
                     {/* Quick-Add bar if < 3 models pinned */}
@@ -596,6 +646,34 @@ export function CompareDrawerContent({
                   </motion.div>
                 )}
               </AnimatePresence>
+
+              {/* Collapsible Speed vs. Quality Scatter Plot */}
+              <details
+                open={pinnedEntries.length === 0}
+                className="group/plot rounded-2xl border border-border bg-inset"
+              >
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-[11px] font-semibold text-foreground select-none [&::-webkit-details-marker]:hidden">
+                  <span>{copy.chartTitle}</span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="size-3.5 text-muted-foreground transition-transform duration-150 group-open/plot:rotate-180"
+                  />
+                </summary>
+                <div className="border-t border-border/70 p-3.5 pt-2.5">
+                  <ParetoScatterPlot
+                    allModels={liveCompareModels}
+                    pinnedEntries={pinnedEntries}
+                    dark={theme === 'dark'}
+                    onTogglePin={(modelId) => {
+                      if (pinnedEntries.some((e) => e.model.id === modelId)) {
+                        onRemovePin(modelId);
+                      } else if (pinnedEntries.length < MAX_PINNED) {
+                        onAddPin(modelId);
+                      }
+                    }}
+                  />
+                </div>
+              </details>
             </div>
           </motion.aside>
         </div>
@@ -607,6 +685,7 @@ export function CompareDrawerContent({
 interface ScatterPoint {
   readonly entry: EnrichedModelEntry;
   readonly speed: number;
+  readonly speedMeasured: boolean;
   readonly intelligence: number;
   readonly x: number;
   readonly y: number;
@@ -667,12 +746,11 @@ function ParetoScatterPlot({
     if (liveModels.length === 0) {
       return { points: [] as ScatterPoint[], paretoPath: '', xTicks: [], yTicks: [] };
     }
-    const resolveSpeed = (entry: EnrichedModelEntry) =>
-      Math.max(
-        20,
-        Math.round(entry.passive.p50TokPerSec ?? entry.model.typicalTokPerSec),
-      );
-    const speeds = liveModels.map(resolveSpeed);
+    const resolveSpeed = (entry: EnrichedModelEntry) => {
+      const info = resolveModelSpeed(entry);
+      return { speed: Math.max(20, info.tokPerSec), measured: info.measured };
+    };
+    const speeds = liveModels.map((entry) => resolveSpeed(entry).speed);
     const minSpeed = Math.min(30, ...speeds);
     const maxSpeed = Math.max(550, ...speeds);
     const logMin = Math.log10(minSpeed);
@@ -690,13 +768,14 @@ function ParetoScatterPlot({
       padT + (1 - (intel - minIntel) / (maxIntel - minIntel)) * plotH;
 
     const pts: ScatterPoint[] = liveModels.map((entry) => {
-      const speed = resolveSpeed(entry);
+      const { speed, measured } = resolveSpeed(entry);
       const intelligence = Number(
         ((entry.model.scores.reasoning + entry.model.scores.coding) / 2).toFixed(1),
       );
       return {
         entry,
         speed,
+        speedMeasured: measured,
         intelligence,
         x: toX(speed),
         y: toY(intelligence),
@@ -743,12 +822,9 @@ function ParetoScatterPlot({
   const mutedDotFill = dark ? 'rgba(244,244,246,0.34)' : 'rgba(17,18,22,0.32)';
 
   return (
-    <section className="rounded-2xl border border-border bg-inset p-3.5">
+    <section>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-foreground">
-            {copy.chartTitle}
-          </span>
           <span className="font-mono text-[10px] text-muted-foreground">
             {liveModels.length === 1
               ? copy.oneLiveModel
@@ -761,7 +837,8 @@ function ParetoScatterPlot({
             <span className="text-foreground">
               <bdi dir="ltr">{hoveredPoint.entry.model.name}</bdi> · {copy.score}{' '}
               <bdi dir="ltr">{hoveredPoint.intelligence}</bdi> ·{' '}
-              <bdi dir="ltr">{hoveredPoint.speed}</bdi> {t.common.tokensPerSecond} ·{' '}
+              <bdi dir="ltr">{hoveredPoint.speed}</bdi> {t.common.tokensPerSecond}{' '}
+              ({hoveredPoint.speedMeasured ? 'measured' : 'est.'}) ·{' '}
               {hoveredPoint.isPinned ? t.home.pinned : copy.pin}
             </span>
           ) : (

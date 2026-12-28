@@ -381,11 +381,21 @@ function canonicalReceiptPayload(payload: WiresealReceiptPayload): string {
 }
 
 export type BrowserVerifyResult =
-  | { readonly ok: true; readonly durationMs: number; readonly kid: string }
+  | {
+      readonly ok: true;
+      readonly signatureValid: true;
+      readonly modelMatched: true;
+      readonly durationMs: number;
+      readonly kid: string;
+    }
   | {
       readonly ok: false;
       readonly code: 'invalidReceipt' | 'missingJwk' | 'silentSwap' | 'mismatch' | 'invalidSignature';
       readonly reason: string;
+      readonly signatureValid: boolean;
+      readonly modelMatched: boolean;
+      readonly durationMs?: number;
+      readonly kid?: string;
     };
 
 export type BrowserMerkleVerifyResult =
@@ -574,6 +584,8 @@ export async function verifyReceiptInBrowser(
         ok: false,
         code: 'invalidReceipt',
         reason: 'Receipt payload failed schema validation.',
+        signatureValid: false,
+        modelMatched: false,
       };
     }
     if (typeof receiptToVerify.signature !== 'string' || receiptToVerify.signature.length === 0) {
@@ -581,6 +593,8 @@ export async function verifyReceiptInBrowser(
         ok: false,
         code: 'invalidReceipt',
         reason: 'Receipt payload failed schema validation (missing Ed25519 signature).',
+        signatureValid: false,
+        modelMatched: false,
       };
     }
 
@@ -591,6 +605,8 @@ export async function verifyReceiptInBrowser(
         ok: false,
         code: 'invalidReceipt',
         reason: 'Receipt payload failed schema validation.',
+        signatureValid: false,
+        modelMatched: false,
       };
     }
 
@@ -602,6 +618,8 @@ export async function verifyReceiptInBrowser(
         ok: false,
         code: 'invalidReceipt',
         reason: 'Receipt payload failed schema validation (invalid base64url signature).',
+        signatureValid: false,
+        modelMatched: false,
       };
     }
     if (signatureBytes.byteLength !== 64) {
@@ -609,6 +627,8 @@ export async function verifyReceiptInBrowser(
         ok: false,
         code: 'invalidReceipt',
         reason: 'Receipt payload failed schema validation (signature must be 64 bytes).',
+        signatureValid: false,
+        modelMatched: false,
       };
     }
 
@@ -624,6 +644,8 @@ export async function verifyReceiptInBrowser(
         ok: false,
         code: 'missingJwk',
         reason: `No public Ed25519 JWK found for kid "${receiptToVerify.keyId}".`,
+        signatureValid: false,
+        modelMatched: isValidReceiptModelMatch(receiptToVerify).ok,
       };
     }
 
@@ -643,19 +665,44 @@ export async function verifyReceiptInBrowser(
     const modelCheck = isValidReceiptModelMatch(receiptToVerify);
 
     if (verifiedJwk && modelCheck.ok) {
-      return { ok: true, durationMs, kid: verifiedJwk.kid };
+      return {
+        ok: true,
+        signatureValid: true,
+        modelMatched: true,
+        durationMs,
+        kid: verifiedJwk.kid,
+      };
     }
     if (verifiedJwk && receiptToVerify.silentSwapDetected) {
       return {
         ok: false,
         code: 'silentSwap',
+        signatureValid: true,
+        modelMatched: false,
+        durationMs,
+        kid: verifiedJwk.kid,
         reason: `Signed incident receipt: upstream silent swap detected (requested ${receiptToVerify.upstreamModelRequested ?? receiptToVerify.modelRequested}, returned ${receiptToVerify.upstreamModelReturned ?? receiptToVerify.modelServed}).`,
+      };
+    }
+    if (verifiedJwk && !modelCheck.ok) {
+      return {
+        ok: false,
+        code: 'mismatch',
+        signatureValid: true,
+        modelMatched: false,
+        durationMs,
+        kid: verifiedJwk.kid,
+        reason:
+          modelCheck.reason ??
+          `Model mismatch: requested ${receiptToVerify.modelRequested}, served ${receiptToVerify.modelServed}.`,
       };
     }
     if (!modelCheck.ok) {
       return {
         ok: false,
         code: 'mismatch',
+        signatureValid: false,
+        modelMatched: false,
         reason:
           modelCheck.reason ??
           `Model mismatch: requested ${receiptToVerify.modelRequested}, served ${receiptToVerify.modelServed}.`,
@@ -664,12 +711,16 @@ export async function verifyReceiptInBrowser(
     return {
       ok: false,
       code: 'invalidSignature',
+      signatureValid: false,
+      modelMatched: true,
       reason: 'Ed25519 signature verification failed (payload or key mismatch).',
     };
   } catch (err) {
     return {
       ok: false,
       code: 'invalidSignature',
+      signatureValid: false,
+      modelMatched: false,
       reason: err instanceof Error ? err.message : 'Browser Ed25519 verification failed.',
     };
   }

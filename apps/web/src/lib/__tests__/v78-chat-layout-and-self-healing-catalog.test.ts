@@ -376,7 +376,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       expect(chatSrc).not.toContain('scrollEndRef');
       expect(chatSrc).toContain('messagesScrollRef');
       expect(chatSrc).toContain('el.scrollTo({');
-      expect(chatSrc).toContain('distanceFromBottom <= 180');
+      expect(chatSrc).toContain('distanceFromBottom <= 80');
       expect(chatSrc).toContain(
         'className="flex h-full min-h-0 w-full flex-1 overflow-hidden bg-background text-foreground"',
       );
@@ -386,7 +386,9 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       expect(shellSrc).not.toMatch(/^import\s+.*from\s+['"]@wireseal\/shared/m);
       expect(shellSrc).toContain('ref={mainRef}');
       expect(shellSrc).toContain('mainRef.current.scrollTop = 0');
-      expect(shellSrc).toContain("'flex flex-col overflow-hidden pb-14 md:pb-0'");
+      expect(shellSrc).toContain(
+        "'flex flex-col overflow-hidden pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0'",
+      );
       expect(shellSrc).toContain("'flex h-full min-h-0 flex-1 flex-col overflow-hidden'");
     });
 
@@ -425,7 +427,9 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       );
 
       expect(html).toContain('id="main-content"');
-      expect(html).toContain('flex flex-col overflow-hidden pb-14 md:pb-0');
+      expect(html).toContain(
+        'flex flex-col overflow-hidden pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0',
+      );
       expect(html).toContain('flex h-full min-h-0 flex-1 flex-col overflow-hidden');
       // Sidebar stays minimal without fluctuating numeric count badges (95 <-> 99)
       expect(html).not.toContain(`>${expectedLiveCount}</span>`);
@@ -441,7 +445,9 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
           }),
         }),
       );
-      expect(unhydratedHtml).toContain('overflow-y-auto pb-16 md:pb-0');
+      expect(unhydratedHtml).toContain(
+        'overflow-y-auto pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0',
+      );
       expect(unhydratedHtml).not.toContain(`>${totalCount}</span>`);
     });
 

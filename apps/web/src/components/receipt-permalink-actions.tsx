@@ -10,6 +10,8 @@ import {
   verifyReceiptMerkleInclusionInBrowser,
   type BrowserMerkleVerifyResult,
 } from '@/lib/verify-client';
+import { getReceiptPermalinkCopy } from '@/lib/receipt-permalink-i18n';
+import type { Locale } from '@/lib/i18n/types';
 import { CopyButton } from './copy-button';
 
 export interface ReceiptPermalinkActionsProps {
@@ -19,6 +21,7 @@ export interface ReceiptPermalinkActionsProps {
   readonly cliCommand: string;
   readonly jwks: WiresealJwks;
   readonly apiBaseUrl: string;
+  readonly locale?: Locale;
 }
 
 type BrowserCheckState =
@@ -30,6 +33,13 @@ type BrowserCheckState =
       readonly kid: string;
       readonly merkle: BrowserMerkleVerifyResult;
     }
+  | {
+      readonly status: 'signed-mismatch';
+      readonly durationMs?: number;
+      readonly kid?: string;
+      readonly reason: string;
+      readonly merkle: BrowserMerkleVerifyResult;
+    }
   | { readonly status: 'invalid'; readonly reason: string };
 
 export function ReceiptPermalinkActions({
@@ -39,7 +49,9 @@ export function ReceiptPermalinkActions({
   cliCommand,
   jwks,
   apiBaseUrl,
+  locale = 'en',
 }: ReceiptPermalinkActionsProps) {
+  const copy = getReceiptPermalinkCopy(locale);
   const [check, setCheck] = React.useState<BrowserCheckState>({ status: 'idle' });
 
   async function runClientVerification() {
@@ -50,6 +62,16 @@ export function ReceiptPermalinkActions({
         verifyReceiptMerkleInclusionInBrowser(receipt, jwks, undefined, apiBaseUrl),
       ]);
       if (!sig.ok) {
+        if (sig.signatureValid) {
+          setCheck({
+            status: 'signed-mismatch',
+            durationMs: sig.durationMs,
+            kid: sig.kid,
+            reason: sig.reason,
+            merkle,
+          });
+          return;
+        }
         setCheck({ status: 'invalid', reason: sig.reason });
         return;
       }
@@ -60,8 +82,40 @@ export function ReceiptPermalinkActions({
         merkle,
       });
     } catch {
-      setCheck({ status: 'invalid', reason: 'Browser cryptographic verification failed.' });
+      setCheck({ status: 'invalid', reason: copy.browserSigInvalid });
     }
+  }
+
+  function renderMerkleStatus(merkle: BrowserMerkleVerifyResult) {
+    if (merkle.status === 'verified') {
+      return (
+        <span className="font-mono text-[11px] text-verified">
+          {copy.merkleVerified}{' '}
+          <bdi dir="ltr">
+            (#{merkle.merkleIndex}/{merkle.treeSize})
+          </bdi>
+        </span>
+      );
+    }
+    if (merkle.status === 'pending') {
+      return (
+        <span className="font-mono text-[11px] text-muted-foreground">
+          {copy.merklePendingLag}
+        </span>
+      );
+    }
+    if (merkle.status === 'uncompacted') {
+      return (
+        <span className="font-mono text-[11px] text-muted-foreground">
+          {copy.merklePendingCompaction}
+        </span>
+      );
+    }
+    return (
+      <span className="font-mono text-[11px] text-failed">
+        {merkle.reason || copy.verifyOfflineFailed}
+      </span>
+    );
   }
 
   return (
@@ -78,20 +132,25 @@ export function ReceiptPermalinkActions({
           ) : (
             <ShieldCheck className="size-3.5" aria-hidden="true" />
           )}
-          <span>Verify in browser</span>
+          <span>{copy.verifyInBrowser}</span>
         </button>
 
-        <CopyButton value={permalinkUrl} label="Copy Permalink" copiedLabel="Copied" className="h-8 rounded-full px-3" />
+        <CopyButton
+          value={permalinkUrl}
+          label={copy.copyPermalink}
+          copiedLabel={copy.copied}
+          className="h-8 rounded-full px-3"
+        />
         <CopyButton
           value={badgeMarkdown}
-          label="Copy README Badge"
-          copiedLabel="Copied"
+          label={copy.copyInspectLink}
+          copiedLabel={copy.copied}
           className="h-8 rounded-full px-3"
         />
         <CopyButton
           value={cliCommand}
-          label="Copy CLI"
-          copiedLabel="Copied"
+          label={copy.copyCli}
+          copiedLabel={copy.copied}
           className="h-8 rounded-full px-3"
         />
       </div>
@@ -99,21 +158,39 @@ export function ReceiptPermalinkActions({
       {check.status === 'valid' && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-2 border-s-2 border-verified ps-3 py-1 text-xs text-verified"
+          className="flex flex-wrap items-center justify-between gap-2 border-s-2 border-verified ps-3 py-1 text-xs"
         >
-          <span className="inline-flex items-center gap-1.5 font-medium">
+          <span className="inline-flex items-center gap-1.5 font-medium text-verified">
             <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-            Browser Ed25519 signature valid ({check.durationMs}ms · {check.kid})
+            <span>{copy.browserSigValid}</span>
+            <bdi dir="ltr" className="font-mono text-[11px] tabular-nums opacity-85">
+              ({check.durationMs}ms · {check.kid})
+            </bdi>
           </span>
-          <span className="font-mono text-[11px] opacity-90">
-            {check.merkle.status === 'verified'
-              ? `Merkle proof verified (#${check.merkle.merkleIndex}/${check.merkle.treeSize})`
-              : check.merkle.status === 'pending'
-                ? 'Checkpoint lagging — retry shortly'
-                : check.merkle.status === 'uncompacted'
-                  ? 'Pending 15m C2SP compaction'
-                  : check.merkle.reason}
-          </span>
+          {renderMerkleStatus(check.merkle)}
+        </div>
+      )}
+
+      {check.status === 'signed-mismatch' && (
+        <div
+          role="status"
+          className="space-y-1 border-s-2 border-failed ps-3 py-1 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-medium text-failed">
+              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{copy.browserSigValidModelMismatch}</span>
+              {check.durationMs !== undefined && check.kid && (
+                <bdi dir="ltr" className="font-mono text-[11px] text-verified tabular-nums">
+                  ({check.durationMs}ms · {check.kid})
+                </bdi>
+              )}
+            </span>
+            {renderMerkleStatus(check.merkle)}
+          </div>
+          <p dir="ltr" className="font-mono text-[11px] text-muted-foreground">
+            {check.reason}
+          </p>
         </div>
       )}
 
@@ -123,7 +200,7 @@ export function ReceiptPermalinkActions({
           className="flex items-center gap-2 border-s-2 border-failed ps-3 py-1 text-xs text-failed"
         >
           <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-          <span>{check.reason}</span>
+          <span dir="auto">{check.reason}</span>
         </div>
       )}
     </div>

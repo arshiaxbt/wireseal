@@ -52,6 +52,8 @@ import { MEDIA_MODELS, type MediaModality } from '@wireseal/shared/media-models'
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import { trackFunnelEvent } from '@/lib/analytics';
+import { copyTextReliable } from '@/lib/clipboard';
+import { createSpotlightHandlers } from '@/lib/pointer-spotlight';
 import { clearChatTabSessionKey, readRoutingPrefs } from '@/lib/routing-prefs';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
 import type { CredentialBalancesPayload } from '@/app/api/credentials/balances/route';
@@ -102,7 +104,7 @@ import type { ComplianceItem, KeysUiStrings } from './keys-console-locales/types
 import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
 import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
-import { cn, formatRelativeTime, isRetiredCredential } from '@/lib/utils';
+import { cn, formatRelativeTime, isRetiredCredential, truncateMiddle } from '@/lib/utils';
 import { formatProviderName, formatProviderShort } from '@/lib/catalog-utils';
 import { computeSmartPoolAdvice, type SmartPoolAdvice } from '@/lib/smart-pool-advisor';
 
@@ -742,6 +744,7 @@ export function KeysConsole({
   const [loadingKeys, setLoadingKeys] = React.useState(false);
   const [hasLoadedKeys, setHasLoadedKeys] = React.useState(false);
   const [createBarOpen, setCreateBarOpen] = React.useState(false);
+  const [moreSignInOpen, setMoreSignInOpen] = React.useState(false);
   const [newKeyName, setNewKeyName] = React.useState('Default Key');
   const [newKeyZdrOnly, setNewKeyZdrOnly] = React.useState(false);
   const [keyRulesOpen, setKeyRulesOpen] = React.useState(false);
@@ -1197,12 +1200,12 @@ export function KeysConsole({
   }, [authHeaders, autoKeyParam, isAuthenticated, loadConsoleData, setLastMintedKey]);
 
   function handleCopyBaseUrl() {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(baseEndpoint).catch(() => {});
-    }
-    setBaseUrlCopied(true);
-    if (baseUrlTimerRef.current) clearTimeout(baseUrlTimerRef.current);
-    baseUrlTimerRef.current = setTimeout(() => setBaseUrlCopied(false), 1500);
+    void copyTextReliable(baseEndpoint).then((res) => {
+      if (!res.ok) return;
+      setBaseUrlCopied(true);
+      if (baseUrlTimerRef.current) clearTimeout(baseUrlTimerRef.current);
+      baseUrlTimerRef.current = setTimeout(() => setBaseUrlCopied(false), 1500);
+    });
   }
 
   function handleHeroNewKeyClick() {
@@ -1210,7 +1213,7 @@ export function KeysConsole({
       setConsoleTab('keys');
       setCreateBarOpen(true);
     } else {
-      setCreateBarOpen((prev) => (keys.length === 0 ? true : !prev));
+      setCreateBarOpen((prev) => !prev);
     }
     window.requestAnimationFrame(() => {
       createKeyInputRef.current?.focus();
@@ -2005,7 +2008,7 @@ export function KeysConsole({
     setAutoMintedBanner(false);
   }
 
-  const showCreateBar = createBarOpen || (hasLoadedKeys && keys.length === 0);
+  const showCreateBar = createBarOpen;
 
   const byokGroups: readonly {
     readonly key: ByokGroupKey;
@@ -2485,193 +2488,275 @@ export function KeysConsole({
               {t.keys.orSignInEmailGithub}
             </h2>
 
-            {(isGithubOAuthConfigured || isGoogleOAuthConfigured || isTwitterOAuthConfigured) && (
-              <div className="space-y-2.5">
-                {isGithubOAuthConfigured && (
-                  <button
-                    type="button"
-                    onClick={() => void handleSocialSignIn('github')}
-                    disabled={authBusy}
-                    className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                  >
-                    {authBusyProvider === 'github' ? (
-                      <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Github className="size-4 shrink-0" aria-hidden="true" />
-                    )}
-                    <span>{t.keys.continueWithGithub}</span>
-                  </button>
+            {isGithubOAuthConfigured && (
+              <button
+                type="button"
+                onClick={() => void handleSocialSignIn('github')}
+                disabled={authBusy}
+                className="cta-glint inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
+              >
+                {authBusyProvider === 'github' ? (
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Github className="size-4 shrink-0" aria-hidden="true" />
                 )}
-
-                {(isGoogleOAuthConfigured || isTwitterOAuthConfigured) && (
-                  <div
-                    className={cn(
-                      'grid gap-2.5',
-                      isGoogleOAuthConfigured && isTwitterOAuthConfigured
-                        ? 'grid-cols-2'
-                        : 'grid-cols-1',
-                    )}
-                  >
-                    {isGoogleOAuthConfigured && (
-                      <button
-                        type="button"
-                        onClick={() => void handleSocialSignIn('google')}
-                        disabled={authBusy}
-                        aria-label={t.keys.continueWithGoogle}
-                        className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                      >
-                        {authBusyProvider === 'google' ? (
-                          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <GoogleAuthIcon className="size-4 shrink-0" />
-                        )}
-                        <span>
-                          {isTwitterOAuthConfigured ? 'Google' : t.keys.continueWithGoogle}
-                        </span>
-                      </button>
-                    )}
-
-                    {isTwitterOAuthConfigured && (
-                      <button
-                        type="button"
-                        onClick={() => void handleSocialSignIn('twitter')}
-                        disabled={authBusy}
-                        aria-label={t.keys.continueWithTwitter}
-                        className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                      >
-                        {authBusyProvider === 'twitter' ? (
-                          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <XAuthIcon className="size-3.5 shrink-0" />
-                        )}
-                        <span>
-                          {isGoogleOAuthConfigured ? 'X' : t.keys.continueWithTwitter}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
+                <span>{t.keys.continueWithGithub}</span>
+              </button>
             )}
 
-            <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-              <span className="h-px flex-1 bg-border" aria-hidden="true" />
-              <span>{ui.orDivider}</span>
-              <span className="h-px flex-1 bg-border" aria-hidden="true" />
-            </div>
+            {!isGithubOAuthConfigured && isGoogleOAuthConfigured && (
+              <button
+                type="button"
+                onClick={() => void handleSocialSignIn('google')}
+                disabled={authBusy}
+                aria-label={t.keys.continueWithGoogle}
+                className="cta-glint inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
+              >
+                {authBusyProvider === 'google' ? (
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <GoogleAuthIcon className="size-4 shrink-0" />
+                )}
+                <span>{t.keys.continueWithGoogle}</span>
+              </button>
+            )}
 
-            <AnimatePresence mode="wait" initial={false}>
-              {magicLinkSent ? (
+            {!isGithubOAuthConfigured && !isGoogleOAuthConfigured && isTwitterOAuthConfigured && (
+              <button
+                type="button"
+                onClick={() => void handleSocialSignIn('twitter')}
+                disabled={authBusy}
+                aria-label={t.keys.continueWithTwitter}
+                className="cta-glint inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
+              >
+                {authBusyProvider === 'twitter' ? (
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <XAuthIcon className="size-3.5 shrink-0" />
+                )}
+                <span>{t.keys.continueWithTwitter}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              aria-expanded={moreSignInOpen || magicLinkSent}
+              onClick={() => setMoreSignInOpen((v) => !v)}
+              className="inline-flex w-full cursor-pointer items-center justify-between rounded-lg py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <span>More sign-in options</span>
+              <ChevronDown
+                className={cn(
+                  'size-3.5 transition-transform duration-150',
+                  (moreSignInOpen || magicLinkSent) && 'rotate-180',
+                )}
+                aria-hidden="true"
+              />
+            </button>
+
+            <AnimatePresence initial={false}>
+              {(moreSignInOpen || magicLinkSent) && (
                 <motion.div
-                  key="magic-link-sent"
-                  initial={
-                    reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }
+                  key="more-signin-options"
+                  initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                  animate={
+                    reduceMotion
+                      ? { opacity: 1, transition: { duration: 0.08 } }
+                      : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
                   }
-                  animate={{
-                    opacity: 1,
-                    transform: 'translateY(0px)',
-                    transition: { duration: reduceMotion ? 0.01 : 0.18, ease: EASE_OUT },
-                  }}
                   exit={
                     reduceMotion
-                      ? { opacity: 0, transition: { duration: 0.01 } }
-                      : {
-                          opacity: 0,
-                          transform: 'translateY(4px)',
-                          transition: { duration: 0.11, ease: EASE_OUT },
-                        }
+                      ? { opacity: 0, transition: { duration: 0.06 } }
+                      : { height: 0, opacity: 0, transition: { duration: 0.14, ease: EASE_OUT } }
                   }
-                  className="border-s-2 border-verified ps-3 text-xs text-verified"
+                  className="overflow-hidden"
                 >
-                  {ui.magicLinkSentPrefix}{' '}
-                  <span dir="ltr" className="font-mono font-medium">
-                    {email}
-                  </span>
-                  . {ui.magicLinkExpires}
+                  <div className="space-y-3 pt-1">
+                    {isGithubOAuthConfigured &&
+                      (isGoogleOAuthConfigured || isTwitterOAuthConfigured) && (
+                        <div
+                          className={cn(
+                            'grid gap-2.5',
+                            isGoogleOAuthConfigured && isTwitterOAuthConfigured
+                              ? 'grid-cols-2'
+                              : 'grid-cols-1',
+                          )}
+                        >
+                          {isGoogleOAuthConfigured && (
+                            <button
+                              type="button"
+                              onClick={() => void handleSocialSignIn('google')}
+                              disabled={authBusy}
+                              aria-label={t.keys.continueWithGoogle}
+                              className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                            >
+                              {authBusyProvider === 'google' ? (
+                                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <GoogleAuthIcon className="size-4 shrink-0" />
+                              )}
+                              <span>
+                                {isTwitterOAuthConfigured ? 'Google' : t.keys.continueWithGoogle}
+                              </span>
+                            </button>
+                          )}
+
+                          {isTwitterOAuthConfigured && (
+                            <button
+                              type="button"
+                              onClick={() => void handleSocialSignIn('twitter')}
+                              disabled={authBusy}
+                              aria-label={t.keys.continueWithTwitter}
+                              className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                            >
+                              {authBusyProvider === 'twitter' ? (
+                                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <XAuthIcon className="size-3.5 shrink-0" />
+                              )}
+                              <span>
+                                {isGoogleOAuthConfigured ? 'X' : t.keys.continueWithTwitter}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                    {!isGithubOAuthConfigured &&
+                      isGoogleOAuthConfigured &&
+                      isTwitterOAuthConfigured && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSocialSignIn('twitter')}
+                          disabled={authBusy}
+                          aria-label={t.keys.continueWithTwitter}
+                          className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                        >
+                          {authBusyProvider === 'twitter' ? (
+                            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <XAuthIcon className="size-3.5 shrink-0" />
+                          )}
+                          <span>{t.keys.continueWithTwitter}</span>
+                        </button>
+                      )}
+
+                    <AnimatePresence mode="wait" initial={false}>
+                      {magicLinkSent ? (
+                        <motion.div
+                          key="magic-link-sent"
+                          initial={
+                            reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }
+                          }
+                          animate={{
+                            opacity: 1,
+                            transform: 'translateY(0px)',
+                            transition: { duration: reduceMotion ? 0.01 : 0.18, ease: EASE_OUT },
+                          }}
+                          exit={
+                            reduceMotion
+                              ? { opacity: 0, transition: { duration: 0.01 } }
+                              : {
+                                  opacity: 0,
+                                  transform: 'translateY(4px)',
+                                  transition: { duration: 0.11, ease: EASE_OUT },
+                                }
+                          }
+                          className="border-s-2 border-verified ps-3 text-xs text-verified"
+                        >
+                          {ui.magicLinkSentPrefix}{' '}
+                          <span dir="ltr" className="font-mono font-medium">
+                            {email}
+                          </span>
+                          . {ui.magicLinkExpires}
+                        </motion.div>
+                      ) : (
+                        <motion.form
+                          key="magic-link-form"
+                          initial={
+                            reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }
+                          }
+                          animate={{
+                            opacity: 1,
+                            transform: 'translateY(0px)',
+                            transition: { duration: reduceMotion ? 0.01 : 0.18, ease: EASE_OUT },
+                          }}
+                          exit={
+                            reduceMotion
+                              ? { opacity: 0, transition: { duration: 0.01 } }
+                              : {
+                                  opacity: 0,
+                                  transform: 'translateY(4px)',
+                                  transition: { duration: 0.11, ease: EASE_OUT },
+                                }
+                          }
+                          onSubmit={handleMagicLinkSubmit}
+                          className="space-y-3.5"
+                        >
+                          <input
+                            type="email"
+                            required
+                            dir="ltr"
+                            aria-label={ui.emailAria}
+                            value={email}
+                            onFocus={() => setEmailFormEngaged(true)}
+                            onChange={(e) => {
+                              setEmailFormEngaged(true);
+                              setEmail(e.target.value);
+                            }}
+                            placeholder="you@domain.com"
+                            className="h-10 w-full border-b border-border bg-transparent px-1 text-sm text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
+                          />
+
+                          <AnimatePresence initial={false}>
+                            {(emailFormEngaged || email.trim().length > 0) && (
+                              <motion.div
+                                key="magic-turnstile"
+                                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                                animate={
+                                  reduceMotion
+                                    ? { opacity: 1, transition: { duration: 0.01 } }
+                                    : {
+                                        height: 'auto',
+                                        opacity: 1,
+                                        transition: { duration: 0.2, ease: EASE_DRAWER },
+                                      }
+                                }
+                                exit={
+                                  reduceMotion
+                                    ? { opacity: 0, transition: { duration: 0.01 } }
+                                    : {
+                                        height: 0,
+                                        opacity: 0,
+                                        transition: { duration: 0.14, ease: EASE_OUT },
+                                      }
+                                }
+                                className="overflow-hidden"
+                              >
+                                <TurnstileWidget
+                                  onToken={setMagicTurnstileToken}
+                                  resetNonce={magicTurnstileNonce}
+                                />
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+
+                          <button
+                            type="submit"
+                            disabled={authBusy}
+                            className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                          >
+                            <Mail className="size-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {t.keys.emailMagicLink}
+                              {isMagicLinkEmailConfigured ? '' : ` ${ui.previewTag}`}
+                            </span>
+                          </button>
+                        </motion.form>
+                      )}
+                    </AnimatePresence>
+                  </div>
                 </motion.div>
-              ) : (
-                <motion.form
-                  key="magic-link-form"
-                  initial={
-                    reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }
-                  }
-                  animate={{
-                    opacity: 1,
-                    transform: 'translateY(0px)',
-                    transition: { duration: reduceMotion ? 0.01 : 0.18, ease: EASE_OUT },
-                  }}
-                  exit={
-                    reduceMotion
-                      ? { opacity: 0, transition: { duration: 0.01 } }
-                      : {
-                          opacity: 0,
-                          transform: 'translateY(4px)',
-                          transition: { duration: 0.11, ease: EASE_OUT },
-                        }
-                  }
-                  onSubmit={handleMagicLinkSubmit}
-                  className="space-y-3.5"
-                >
-                  <input
-                    type="email"
-                    required
-                    dir="ltr"
-                    aria-label={ui.emailAria}
-                    value={email}
-                    onFocus={() => setEmailFormEngaged(true)}
-                    onChange={(e) => {
-                      setEmailFormEngaged(true);
-                      setEmail(e.target.value);
-                    }}
-                    placeholder="you@domain.com"
-                    className="h-10 w-full border-b border-border bg-transparent px-1 text-sm text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
-                  />
-
-                  <AnimatePresence initial={false}>
-                    {(emailFormEngaged || email.trim().length > 0) && (
-                      <motion.div
-                        key="magic-turnstile"
-                        initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                        animate={
-                          reduceMotion
-                            ? { opacity: 1, transition: { duration: 0.01 } }
-                            : {
-                                height: 'auto',
-                                opacity: 1,
-                                transition: { duration: 0.2, ease: EASE_DRAWER },
-                              }
-                        }
-                        exit={
-                          reduceMotion
-                            ? { opacity: 0, transition: { duration: 0.01 } }
-                            : {
-                                height: 0,
-                                opacity: 0,
-                                transition: { duration: 0.14, ease: EASE_OUT },
-                              }
-                        }
-                        className="overflow-hidden"
-                      >
-                        <TurnstileWidget
-                          onToken={setMagicTurnstileToken}
-                          resetNonce={magicTurnstileNonce}
-                        />
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-
-                  <button
-                    type="submit"
-                    disabled={authBusy}
-                    className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                  >
-                    <Mail className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span>
-                      {t.keys.emailMagicLink}
-                      {isMagicLinkEmailConfigured ? '' : ` ${ui.previewTag}`}
-                    </span>
-                  </button>
-                </motion.form>
               )}
             </AnimatePresence>
 
@@ -2863,10 +2948,22 @@ export function KeysConsole({
                         }
                         className="overflow-hidden"
                       >
-                        <section className="space-y-3 rounded-xl border border-verified-border bg-verified-bg/50 px-5 py-4">
+                        <section className="relative overflow-hidden space-y-3 rounded-xl border border-verified-border bg-verified-bg/45 px-5 py-4">
+                          {pinging && !reduceMotion && (
+                            <span
+                              aria-hidden="true"
+                              className="verify-sweep pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-emerald-400/25 to-transparent"
+                            />
+                          )}
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2 text-xs font-semibold text-verified">
-                              <CheckCircle2 className="size-4 shrink-0" />
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  'inline-block size-2 rounded-[1px] bg-verified',
+                                  !reduceMotion && 'diamond-verified-flash',
+                                )}
+                              />
                               <span>
                                 {autoMintedBanner ? ui.autoMintedHeadline : ui.createdKeyHeadline}
                               </span>
@@ -2883,23 +2980,67 @@ export function KeysConsole({
                             </button>
                           </div>
 
-                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-verified-border/60 bg-background/60 px-3.5 py-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-verified-border/60 bg-background/60 px-3.5 py-2.5">
                             <code
                               dir="ltr"
                               className="min-w-0 flex-1 truncate font-mono text-xs text-foreground select-all"
                             >
                               {revealedKey}
                             </code>
-                            <CopyButton
-                              value={revealedKey}
-                              variant="primary"
-                              label={ui.copyKey}
-                              copiedLabel={t.common.copied}
-                              className="shrink-0 rounded-full px-3"
-                            />
+                            <div className="flex shrink-0 items-center gap-2">
+                              <CopyButton
+                                value={revealedKey}
+                                variant="primary"
+                                label={ui.copyKey}
+                                copiedLabel={t.common.copied}
+                                className="shrink-0 rounded-full px-3"
+                              />
+                              <button
+                                type="button"
+                                disabled={pinging}
+                                onClick={() => void handleTestPing()}
+                                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-verified-border bg-background/80 px-3 text-[11px] font-medium text-foreground transition-colors hover:bg-surface-hover disabled:opacity-50 instrument-press"
+                              >
+                                {pinging ? (
+                                  <Loader2 className="size-3 animate-spin text-verified" aria-hidden="true" />
+                                ) : (
+                                  <Zap className="size-3 text-verified" aria-hidden="true" />
+                                )}
+                                <span>{pinging ? 'Testing…' : 'Test key'}</span>
+                              </button>
+                            </div>
                           </div>
 
-                          <div className="flex justify-end text-[11px] text-muted-foreground">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                            <div className="flex flex-wrap items-center gap-2 font-mono">
+                              {pingState.error ? (
+                                <span className="text-failed">{pingState.error}</span>
+                              ) : pingState.connected ? (
+                                <>
+                                  <span className="text-verified">
+                                    {pingState.upstreamProvider
+                                      ? formatProviderShort(pingState.upstreamProvider)
+                                      : 'Gateway'}
+                                    {pingState.latencyMs !== undefined
+                                      ? ` · ${pingState.latencyMs} ms`
+                                      : ''}
+                                  </span>
+                                  {pingState.receiptId && (
+                                    <Link
+                                      href={
+                                        pingState.verifyUrl ??
+                                        `/verify/${encodeURIComponent(pingState.receiptId)}`
+                                      }
+                                      prefetch={false}
+                                      className="text-foreground underline underline-offset-4 hover:text-verified"
+                                    >
+                                      {truncateMiddle(pingState.receiptId, 10, 4)}
+                                    </Link>
+                                  )}
+                                </>
+                              ) : null}
+                            </div>
+
                             <Link
                               href={connectGuideHref}
                               prefetch={false}
@@ -5730,12 +5871,7 @@ function ProviderLedgerRow({
     >
       {/* Collapsed 52px Precision Row Header */}
       <div
-        onPointerMove={(e) => {
-          if (reduceMotion) return;
-          const rect = e.currentTarget.getBoundingClientRect();
-          e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
-          e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
-        }}
+        {...createSpotlightHandlers(reduceMotion)}
         className={cn(
           'precision-row-header transition-colors duration-150',
           isOpen ? 'bg-surface' : 'hover:bg-surface-hover',

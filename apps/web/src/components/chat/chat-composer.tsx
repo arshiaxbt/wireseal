@@ -306,17 +306,46 @@ export function ChatComposer({
   const visibleModifiers = isVirtualRouter
     ? MODIFIER_ITEMS.filter((item) => item.key !== 'neverStop')
     : MODIFIER_ITEMS;
-  const activeModifierCount = visibleModifiers.reduce(
-    (count, item) => count + (modifiers[item.key] ? 1 : 0),
-    0,
-  );
+  const activeModifierItems = visibleModifiers.filter((item) => modifiers[item.key]);
+  const activePillNames: Record<keyof ChatModifierFlags, string> = {
+    neverStop: 'Never-Stop',
+    zdr: 'ZDR',
+    redact: 'Redact',
+    cache: 'Cache',
+    online: 'Web',
+  };
 
   return (
     <div className="shrink-0 border-t border-border bg-background/95 px-3 py-3 backdrop-blur-md sm:px-6">
       <div className="mx-auto w-full max-w-[760px] space-y-2">
-        {(activeModelCooldownLabel || zdrOnlineNotice || attachError) && (
+        {(activeModifierItems.length > 0 || activeModelCooldownLabel || zdrOnlineNotice || attachError) && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {activeModifierItems.length > 0 && (
+                <div
+                  role="group"
+                  aria-label={t.extras.chat.optionsButtonLabel}
+                  className="inline-flex flex-wrap items-center gap-1 rounded-full border border-verified/35 bg-verified-bg/40 px-2 py-0.5 font-mono text-[10px] font-medium text-verified"
+                >
+                  {activeModifierItems.map((item, idx) => (
+                    <React.Fragment key={item.key}>
+                      {idx > 0 && (
+                        <span aria-hidden="true" className="opacity-45">
+                          ·
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onToggleModifier(item.key)}
+                        aria-label={`${t.common.remove} ${activePillNames[item.key]}`}
+                        className="cursor-pointer hover:underline underline-offset-2"
+                      >
+                        <bdi dir="ltr">{activePillNames[item.key]}</bdi>
+                      </button>
+                    </React.Fragment>
+                  ))}
+                </div>
+              )}
               {zdrOnlineNotice && (
                 <p className="text-degraded" role="status">
                   {t.chat.zdrOnlineConflict}
@@ -484,21 +513,13 @@ export function ChatComposer({
                 title={t.extras.chat.optionsButtonLabel}
                 onClick={() => setOptionsOpen((prev) => !prev)}
                 className={cn(
-                  'relative inline-flex h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl px-2 transition-colors instrument-press',
-                  optionsOpen || activeModifierCount > 0
+                  'relative inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors instrument-press',
+                  optionsOpen || activeModifierItems.length > 0
                     ? 'bg-verified-bg/60 text-verified'
                     : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
                 )}
               >
                 <SlidersHorizontal className="size-4" aria-hidden="true" />
-                {activeModifierCount > 0 && (
-                  <span
-                    dir="ltr"
-                    className="font-mono text-[10px] font-semibold leading-none tabular-nums"
-                  >
-                    {activeModifierCount}
-                  </span>
-                )}
               </button>
 
               <div

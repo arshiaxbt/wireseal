@@ -26,6 +26,7 @@ import { LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath, stripLocalePrefix } from '@/lib/i18n/routing';
 import { EASE_OUT } from '@/lib/motion';
+import { copyTextReliable } from '@/lib/clipboard';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn, formatModelMaker } from '@/lib/utils';
 import { formatProviderName, formatProviderShort } from '@/lib/catalog-utils';
@@ -236,7 +237,7 @@ export function CommandPalette() {
         keywords: 'copy endpoint url base openai',
         icon: Copy,
         run: () => {
-          void navigator.clipboard?.writeText(baseUrl);
+          void copyTextReliable(baseUrl);
         },
       },
       {
@@ -277,7 +278,7 @@ export function CommandPalette() {
         keywords: 'cli terminal verify receipt offline doctor',
         icon: Terminal,
         run: () => {
-          void navigator.clipboard?.writeText('npx wireseal-verify doctor');
+          void copyTextReliable('npx wireseal-verify doctor');
         },
       },
     ];
@@ -577,14 +578,27 @@ export function CommandPalette() {
           )}
         </div>
 
-            <div className="flex items-center justify-between border-t border-border bg-inset px-4 py-2 text-[11px] text-muted-foreground">
-              <span>
-                ↑↓ · ↵ ·{' '}
+            <div className="flex items-center justify-between gap-3 border-t border-border bg-inset px-4 py-2 text-[11px] text-muted-foreground">
+              <span className="truncate">
+                {activeItem
+                  ? `↵ ${
+                      activeItem.group === 'Models'
+                        ? activeItem.id.startsWith('media-')
+                          ? 'Open model'
+                          : 'Get API key'
+                        : activeItem.id === 'action-copy-base'
+                          ? 'Copy base URL'
+                          : activeItem.id === 'action-copy-cli'
+                            ? 'Copy CLI command'
+                            : activeItem.label
+                    }`
+                  : `↑↓ · ↵ · ${filtered.length}`}
+              </span>
+              <span className="shrink-0 font-mono text-[10.5px]">
                 {deferredQuery.trim()
                   ? `${filtered.length}${totalMatches > filtered.length ? ` / ${totalMatches}` : ''}`
-                  : `${filtered.length} · ${totalMatches}`}
+                  : t.extras.commandPalette.title}
               </span>
-              <span className="font-mono">{t.extras.commandPalette.title}</span>
             </div>
           </motion.div>
         </div>

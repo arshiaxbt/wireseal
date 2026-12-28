@@ -6,12 +6,15 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   FlaskConical,
   Loader2,
   RefreshCw,
   X,
   XCircle,
 } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { EASE_OUT } from '@/lib/motion';
 import {
   UPSTREAM_PROVIDER_IDS,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
@@ -165,6 +168,7 @@ export interface PoolResetHudProps {
   readonly onRefreshBalances?: () => Promise<void> | void;
   readonly balancesLoading?: boolean;
   readonly hasOAuthBalances?: boolean;
+  readonly defaultExpanded?: boolean;
 }
 
 interface KeyProbeOutcome {
@@ -224,9 +228,12 @@ export function PoolResetHud({
   onRefreshBalances,
   balancesLoading = false,
   hasOAuthBalances = false,
+  defaultExpanded = false,
 }: PoolResetHudProps) {
   const { t } = useI18n();
+  const reduceMotion = useReducedMotion();
   const s = t.extras.poolHud;
+  const [expanded, setExpanded] = React.useState(defaultExpanded);
   const { snapshot: quotaSnapshot, nowMs: quotaNowMs } = useAccountQuotas({
     authHeaders: React.useMemo(() => authHeaders(), [authHeaders]),
   });
@@ -421,140 +428,55 @@ export function PoolResetHud({
     }
   };
 
+  const readyCount = trackedProviderQuotas.filter(
+    (pq) => pq.state === 'ready' || pq.state === 'low',
+  ).length;
+  const coolingCount = trackedProviderQuotas.filter((pq) => pq.state === 'cooldown').length;
+  const exhaustedCount = trackedProviderQuotas.filter((pq) => pq.state === 'exhausted').length;
+  const nextResetSec = Math.min(utcSec, ptSec);
+  const nextResetLabel =
+    nextResetSec >= 3600
+      ? `${Math.floor(nextResetSec / 3600)}h ${Math.floor((nextResetSec % 3600) / 60)}m`
+      : `${Math.max(1, Math.floor(nextResetSec / 60))}m`;
+
+  const summaryParts = [
+    `${readyCount} ${readyCount === 1 ? 'source ready' : 'sources ready'}`,
+    ...(coolingCount > 0 ? [`${coolingCount} cooling down`] : []),
+    ...(exhaustedCount > 0 ? [`${exhaustedCount} exhausted`] : []),
+    `Next reset in ${nextResetLabel}`,
+  ];
+
   return (
     <section aria-label={t.keys.poolResetHud} className="border-b border-border pb-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
-          <div
-            className="flex items-center gap-1.5 whitespace-nowrap"
-            title={`00:00 UTC in ${formatHms(utcSec)} · Midnight PT in ${formatHms(ptSec)}`}
-          >
-            <span className="text-muted-foreground">{s.resets}</span>
-            <span
-              dir="ltr"
-              suppressHydrationWarning
-              className="font-mono font-medium text-secondary-foreground tabular-nums"
-            >
-              UTC {formatHm(utcSec)} · PT {formatHm(ptSec)}
-            </span>
-          </div>
-
-          {trackedProviderQuotas.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {trackedProviderQuotas.map((pq) => {
-                const label =
-                  pq.state === 'cooldown'
-                    ? `429 · ${pq.cooldownSeconds ?? 1}s`
-                    : pq.state === 'exhausted'
-                      ? t.chat.quotaExhausted
-                      : pq.remaining === null
-                        ? pq.balanceLabel ?? t.chat.quotaReady
-                        : pq.unit === 'req' && pq.limit !== null
-                          ? `${pq.remaining}/${pq.limit}`
-                          : `${formatCompactCount(pq.remaining)} ${pq.unit}`;
-                return (
-                  <Link
-                    key={pq.provider}
-                    href={`/keys?provider=${encodeURIComponent(pq.provider)}`}
-                    data-pool-chip-state={pq.state}
-                    title={`${formatProviderShort(pq.provider)} · ${pq.resetSchedule}`}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10.5px] transition-colors hover:border-border-strong',
-                      pq.state === 'exhausted'
-                        ? 'border-failed/40 bg-failed/10 text-failed'
-                        : pq.state === 'cooldown' || pq.state === 'low'
-                          ? 'border-degraded/40 bg-degraded/10 text-degraded'
-                          : 'border-border bg-surface text-secondary-foreground hover:text-foreground',
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'size-1.5 shrink-0 rounded-full',
-                        pq.state === 'exhausted'
-                          ? 'bg-failed'
-                          : pq.state === 'cooldown' || pq.state === 'low'
-                            ? 'bg-degraded'
-                            : 'bg-verified',
-                      )}
-                    />
-                    <span dir="ltr" className="font-medium text-foreground">
-                      {formatProviderShort(pq.provider)}
-                    </span>
-                    <span dir="auto" className="tabular-nums opacity-85">
-                      {label}
-                    </span>
-                  </Link>
-                );
-              })}
-            </div>
-          )}
-
-          {telemetryAvailable && activeCooldowns.length > 0 && (
-            <div ref={cooldownMenuRef} className="relative">
-              <button
-                type="button"
-                aria-expanded={cooldownMenuOpen}
-                onClick={() => {
-                  setCooldownError(null);
-                  setCooldownMenuOpen((v) => !v);
-                }}
-                className="inline-flex cursor-pointer items-center gap-1 rounded border border-degraded/40 bg-degraded/10 px-1.5 py-0.5 text-[11px] font-semibold text-degraded hover:bg-degraded/20"
-                title={s.cooldownTooltip}
-              >
-                <span>{s.cooldowns}:</span>
-                <span dir="ltr" className="font-mono tabular-nums">
-                  {activeCooldowns.length} ({activeCooldowns[0]!.liveRemainingSec}s)
-                </span>
-              </button>
-              {cooldownMenuOpen && (
-                <div className="absolute start-0 top-full z-40 mt-1.5 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-border-strong bg-surface-solid p-2.5 shadow-xl">
-                  <div className="flex items-center justify-between border-b border-border pb-1.5 text-[11px] font-semibold text-foreground">
-                    <span>{s.activeCooldowns}</span>
-                    <button
-                      type="button"
-                      disabled={clearingCooldown}
-                      onClick={() => void handleClearCooldown()}
-                      className="cursor-pointer font-mono text-[10px] text-verified hover:underline disabled:opacity-40"
-                    >
-                      {clearingCooldown ? s.clearing : s.clearAll}
-                    </button>
-                  </div>
-                  <div className="mt-1.5 space-y-1.5">
-                    {activeCooldowns.map((cd) => (
-                      <div
-                        key={`${cd.provider}:${cd.keyLabel}`}
-                        className="flex items-center justify-between gap-2 text-[11px]"
-                      >
-                        <div className="min-w-0 truncate">
-                          <span className="font-medium text-foreground">
-                            {formatProviderShort(cd.provider)}
-                          </span>{' '}
-                          <span className="font-mono text-[10px] text-muted-foreground">
-                            {cd.keyLabel} · {cd.reason || '429'} · {cd.liveRemainingSec}s
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={clearingCooldown}
-                          onClick={() => void handleClearCooldown(cd.provider, cd.keyLabel)}
-                          className="shrink-0 cursor-pointer rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-foreground hover:bg-surface-hover disabled:opacity-40"
-                        >
-                          {s.clearOne}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  {cooldownError && (
-                    <p className="mt-2 border-t border-border/70 pt-1.5 text-[11px] text-failed">
-                      {cooldownError}
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
+          className="inline-flex min-w-0 cursor-pointer items-center gap-2 text-start text-xs text-secondary-foreground transition-colors hover:text-foreground"
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              'size-1.5 shrink-0 rounded-full',
+              exhaustedCount > 0
+                ? 'bg-failed'
+                : coolingCount > 0
+                  ? 'bg-degraded'
+                  : 'bg-verified',
+            )}
+          />
+          <span suppressHydrationWarning className="truncate font-mono text-[11.5px] tabular-nums">
+            {summaryParts.join(' · ')}
+          </span>
+          <ChevronDown
+            className={cn(
+              'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+              expanded && 'rotate-180',
+            )}
+            aria-hidden="true"
+          />
+        </button>
 
         {(hasOAuthBalances && onRefreshBalances) || testableCredentials.length > 0 ? (
           <div className="flex shrink-0 items-center gap-3">
@@ -604,6 +526,158 @@ export function PoolResetHud({
           </div>
         ) : null}
       </div>
+
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            key="pool-hud-expanded"
+            initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+            animate={
+              reduceMotion
+                ? { opacity: 1, transition: { duration: 0.08 } }
+                : { height: 'auto', opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }
+            }
+            exit={
+              reduceMotion
+                ? { opacity: 0, transition: { duration: 0.06 } }
+                : { height: 0, opacity: 0, transition: { duration: 0.14, ease: EASE_OUT } }
+            }
+            className="overflow-hidden"
+          >
+            <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/70 pt-3 text-xs">
+              <div
+                className="flex items-center gap-1.5 whitespace-nowrap"
+                title={`00:00 UTC in ${formatHms(utcSec)} · Midnight PT in ${formatHms(ptSec)}`}
+              >
+                <span className="text-muted-foreground">{s.resets}</span>
+                <span
+                  dir="ltr"
+                  suppressHydrationWarning
+                  className="font-mono font-medium text-secondary-foreground tabular-nums"
+                >
+                  UTC {formatHm(utcSec)} · PT {formatHm(ptSec)}
+                </span>
+              </div>
+
+              {trackedProviderQuotas.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {trackedProviderQuotas.map((pq) => {
+                    const label =
+                      pq.state === 'cooldown'
+                        ? `429 · ${pq.cooldownSeconds ?? 1}s`
+                        : pq.state === 'exhausted'
+                          ? t.chat.quotaExhausted
+                          : pq.remaining === null
+                            ? pq.balanceLabel ?? t.chat.quotaReady
+                            : pq.unit === 'req' && pq.limit !== null
+                              ? `${pq.remaining}/${pq.limit}`
+                              : `${formatCompactCount(pq.remaining)} ${pq.unit}`;
+                    return (
+                      <Link
+                        key={pq.provider}
+                        href={`/keys?provider=${encodeURIComponent(pq.provider)}`}
+                        data-pool-chip-state={pq.state}
+                        title={`${formatProviderShort(pq.provider)} · ${pq.resetSchedule}`}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10.5px] transition-colors hover:border-border-strong',
+                          pq.state === 'exhausted'
+                            ? 'border-failed/40 bg-failed/10 text-failed'
+                            : pq.state === 'cooldown' || pq.state === 'low'
+                              ? 'border-degraded/40 bg-degraded/10 text-degraded'
+                              : 'border-border bg-surface text-secondary-foreground hover:text-foreground',
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'size-1.5 shrink-0 rounded-full',
+                            pq.state === 'exhausted'
+                              ? 'bg-failed'
+                              : pq.state === 'cooldown' || pq.state === 'low'
+                                ? 'bg-degraded'
+                                : 'bg-verified',
+                          )}
+                        />
+                        <span dir="ltr" className="font-medium text-foreground">
+                          {formatProviderShort(pq.provider)}
+                        </span>
+                        <span dir="auto" className="tabular-nums opacity-85">
+                          {label}
+                        </span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+
+              {telemetryAvailable && activeCooldowns.length > 0 && (
+                <div ref={cooldownMenuRef} className="relative">
+                  <button
+                    type="button"
+                    aria-expanded={cooldownMenuOpen}
+                    onClick={() => {
+                      setCooldownError(null);
+                      setCooldownMenuOpen((v) => !v);
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-degraded/40 bg-degraded/10 px-1.5 py-0.5 text-[11px] font-semibold text-degraded hover:bg-degraded/20"
+                    title={s.cooldownTooltip}
+                  >
+                    <span>{s.cooldowns}:</span>
+                    <span dir="ltr" className="font-mono tabular-nums">
+                      {activeCooldowns.length} ({activeCooldowns[0]!.liveRemainingSec}s)
+                    </span>
+                  </button>
+                  {cooldownMenuOpen && (
+                    <div className="absolute start-0 top-full z-40 mt-1.5 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-border-strong bg-surface-solid p-2.5 shadow-xl">
+                      <div className="flex items-center justify-between border-b border-border pb-1.5 text-[11px] font-semibold text-foreground">
+                        <span>{s.activeCooldowns}</span>
+                        <button
+                          type="button"
+                          disabled={clearingCooldown}
+                          onClick={() => void handleClearCooldown()}
+                          className="cursor-pointer font-mono text-[10px] text-verified hover:underline disabled:opacity-40"
+                        >
+                          {clearingCooldown ? s.clearing : s.clearAll}
+                        </button>
+                      </div>
+                      <div className="mt-1.5 space-y-1.5">
+                        {activeCooldowns.map((cd) => (
+                          <div
+                            key={`${cd.provider}:${cd.keyLabel}`}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0 truncate">
+                              <span className="font-medium text-foreground">
+                                {formatProviderShort(cd.provider)}
+                              </span>{' '}
+                              <span className="font-mono text-[10px] text-muted-foreground">
+                                {cd.keyLabel} · {cd.reason || '429'} · {cd.liveRemainingSec}s
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={clearingCooldown}
+                              onClick={() => void handleClearCooldown(cd.provider, cd.keyLabel)}
+                              className="shrink-0 cursor-pointer rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-foreground hover:bg-surface-hover disabled:opacity-40"
+                            >
+                              {s.clearOne}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      {cooldownError && (
+                        <p className="mt-2 border-t border-border/70 pt-1.5 text-[11px] text-failed">
+                          {cooldownError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Hairline Per-Key Probe Results */}
       {probeEntries.length > 0 && (

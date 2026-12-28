@@ -3,6 +3,7 @@
 
 import * as React from 'react';
 import { Check, Copy, Loader2, Pause, Play, RefreshCw, X } from 'lucide-react';
+import { copyTextReliable } from '@/lib/clipboard';
 import type { MaskedApiKeyRecord } from '@/lib/credentials-store';
 import { EN_KEYS_UI } from '../keys-console-locales/en';
 import type { KeysUiStrings } from '../keys-console-locales/types';
@@ -316,9 +317,11 @@ export function KeyEditModal({
                   type="button"
                   aria-label={ui.editModalCopyRotatedAria}
                   onClick={() => {
-                    void navigator.clipboard.writeText(rotatedKey);
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 1800);
+                    void copyTextReliable(rotatedKey).then((res) => {
+                      if (!res.ok) return;
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 1800);
+                    });
                   }}
                   className="shrink-0 cursor-pointer"
                 >

@@ -301,7 +301,7 @@ export const ChatTurn = React.memo(function ChatTurn({
           className={cn(
             'size-1.5 shrink-0 rounded-full',
             isStreaming
-              ? 'animate-pulse bg-verified'
+              ? 'seal-breathe bg-verified'
               : message.error
                 ? 'bg-failed'
                 : 'bg-verified/80',
@@ -371,11 +371,6 @@ export const ChatTurn = React.memo(function ChatTurn({
           copyLabel={t.common.copy}
           copiedLabel={t.common.copied}
         />
-      ) : isStreaming && !isThinkingActive && !message.error ? (
-        <div className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="size-3.5 animate-spin text-verified" aria-hidden="true" />
-          <span>{t.common.loading}</span>
-        </div>
       ) : null}
 
       {/* Generated Image Attachments (/imagine) */}
@@ -598,25 +593,35 @@ export const ChatTurn = React.memo(function ChatTurn({
               disabled={fetchingProof}
               aria-label={t.chat.inspectProof}
               title={t.chat.inspectProof}
-              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 font-mono text-[10.5px] text-muted-foreground transition-colors hover:bg-surface hover:text-verified disabled:opacity-60 instrument-press"
+              className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-1.5 font-mono text-[10.5px] text-muted-foreground transition-colors hover:bg-surface hover:text-verified disabled:opacity-60 instrument-press"
             >
               {fetchingProof ? (
                 <Loader2 className="size-3 animate-spin" aria-hidden="true" />
               ) : (
                 <ShieldCheck className="size-3 text-verified/80" aria-hidden="true" />
               )}
-              {typeof meta.ttftMs === 'number' && (
-                <span dir="ltr" className="tabular-nums">
-                  {meta.ttftMs}ms
-                </span>
-              )}
+              {(() => {
+                const ms = typeof meta.latencyMs === 'number' ? meta.latencyMs : meta.ttftMs;
+                const parts: string[] = [];
+                if (typeof ms === 'number') parts.push(`${ms} ms`);
+                if (meta.failoverCount && meta.failoverCount > 0) {
+                  parts.push(`${meta.failoverCount} ${meta.failoverCount === 1 ? 'failover' : 'failovers'}`);
+                }
+                if (meta.zdrEnforced) parts.push('ZDR enforced');
+                if (parts.length === 0) return null;
+                return (
+                  <bdi dir="ltr" className="tabular-nums">
+                    {parts.join(' · ')}
+                  </bdi>
+                );
+              })()}
             </button>
           )}
 
-          {meta?.failoverCount && meta.failoverCount > 0 ? (
-            <span dir="ltr" className="font-mono text-[10px] text-muted-foreground">
-              failover ×{meta.failoverCount}
-            </span>
+          {!meta?.receiptId && meta?.failoverCount && meta.failoverCount > 0 ? (
+            <bdi dir="ltr" className="font-mono text-[10px] text-muted-foreground tabular-nums">
+              {meta.failoverCount} {meta.failoverCount === 1 ? 'failover' : 'failovers'}
+            </bdi>
           ) : null}
 
           {meta?.compatFallback && (

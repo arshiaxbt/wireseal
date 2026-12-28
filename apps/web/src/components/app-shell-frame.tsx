@@ -3,6 +3,8 @@
 
 import * as React from 'react';
 import Link from 'next/link';
+import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { SPRING_CONTROL } from '@/lib/motion';
 import {
   Activity,
   BookOpen,
@@ -16,7 +18,6 @@ import {
   Monitor,
   Moon,
   MoreHorizontal,
-  Plus,
   Search,
   Server,
   ShieldCheck,
@@ -46,9 +47,9 @@ export function AppShellFrame({
     themePreference,
     cycleTheme,
     setPaletteOpen,
-    openKeyModal,
   } = useWiresealCore();
   const { locale, setLocale, t } = useI18n();
+  const reduceMotion = useReducedMotion();
 
   const [langMenuOpen, setLangMenuOpen] = React.useState(false);
   const [mobileLangOpen, setMobileLangOpen] = React.useState(false);
@@ -794,8 +795,8 @@ export function AppShellFrame({
         className={cn(
           'relative z-10 min-h-0 min-w-0 flex-1',
           isChatRoute
-            ? 'flex flex-col overflow-hidden pb-14 md:pb-0'
-            : 'overflow-y-auto pb-16 md:pb-0',
+            ? 'flex flex-col overflow-hidden pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0'
+            : 'overflow-y-auto pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0',
         )}
       >
         <div
@@ -918,45 +919,41 @@ export function AppShellFrame({
         </div>
       </main>
 
-      {/* Mobile Bottom Precision Bar (<md) */}
+      {/* Mobile Bottom Precision Bar (<md) — 5 equal-width labeled destinations */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-30 flex h-14 items-center justify-around border-t border-border bg-rail px-1 backdrop-blur-2xl md:hidden"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        className="fixed inset-x-0 bottom-0 z-30 grid min-h-[58px] grid-cols-5 items-stretch border-t border-border bg-rail/95 backdrop-blur-2xl md:hidden"
       >
-        {navItems.map((item, idx) => {
-          const Icon = item.icon;
-          const isActive = idx === activeNavIndex;
-          return (
-            <Link
-              key={item.href}
-              href={localizePath(item.href, locale)}
-              prefetch={false}
-              aria-current={isActive ? 'page' : undefined}
-              className={cn(
-                'relative flex h-full min-w-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-medium whitespace-nowrap instrument-press',
-                isActive ? 'text-foreground' : 'text-muted-foreground',
-              )}
-            >
-              {isActive && (
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-1 top-0 h-[2px] rounded-b-full bg-verified"
-                />
-              )}
-              <Icon className={cn('size-4', isActive && 'text-verified')} aria-hidden="true" />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
-
-        <button
-          type="button"
-          onClick={() => openKeyModal()}
-          aria-label={t.nav.getFreeKey}
-          className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-primary text-primary-foreground instrument-press"
-        >
-          <Plus className="size-4" aria-hidden="true" />
-        </button>
+        <LayoutGroup id="mobile-nav-indicator">
+          {navItems.map((item, idx) => {
+            const Icon = item.icon;
+            const isActive = idx === activeNavIndex;
+            return (
+              <Link
+                key={item.href}
+                href={localizePath(item.href, locale)}
+                prefetch={false}
+                aria-current={isActive ? 'page' : undefined}
+                className={cn(
+                  'relative flex min-h-[56px] w-full flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium leading-none whitespace-nowrap instrument-press',
+                  isActive ? 'text-foreground' : 'text-muted-foreground',
+                )}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="mobile-nav-active-pill"
+                    aria-hidden="true"
+                    transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
+                    className="pointer-events-none absolute inset-x-3 top-0 h-[2px] rounded-b-full bg-verified"
+                  />
+                )}
+                <Icon className={cn('size-[18px] shrink-0', isActive && 'text-verified')} aria-hidden="true" />
+                <span className="max-w-full truncate">{item.label}</span>
+              </Link>
+            );
+          })}
+        </LayoutGroup>
       </nav>
     </div>
   );

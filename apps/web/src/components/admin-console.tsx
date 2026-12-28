@@ -54,6 +54,8 @@ interface AuditEntry {
   readonly targetType: 'user' | 'provider' | 'controls' | 'cache' | 'ops';
   readonly targetId: string;
   readonly count?: number;
+  readonly outcome?: 'ok' | 'error';
+  readonly status?: number;
 }
 
 interface OverviewPayload {
@@ -1619,15 +1621,18 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
         </div>
 
         <div className="rounded-lg border border-border bg-surface p-4">
-          <h2 className="text-sm font-semibold text-foreground">Admin Audit Log (PII-Free · 30d Retention)</h2>
+          <h2 className="text-sm font-semibold text-foreground">
+            Admin Audit Log (PII-Free · Last 100 events / up to 30 days)
+          </h2>
           <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-xs">
+            <table className="w-full min-w-[700px] text-left text-xs">
               <thead>
                 <tr className="border-b border-border text-[11px] text-muted-foreground">
                   <th className="pb-2 pr-3 font-medium">Timestamp</th>
                   <th className="pb-2 pr-3 font-medium">Actor ID</th>
                   <th className="pb-2 pr-3 font-medium">Action</th>
                   <th className="pb-2 pr-3 font-medium">Target</th>
+                  <th className="pb-2 pr-3 font-medium">Outcome</th>
                   <th className="pb-2 text-right font-medium">Count</th>
                 </tr>
               </thead>
@@ -1646,6 +1651,21 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                     <td className="py-2 pr-3 font-mono text-muted-foreground">
                       {entry.targetType}:{entry.targetId}
                     </td>
+                    <td
+                      className={
+                        entry.outcome === 'error'
+                          ? 'whitespace-nowrap py-2 pr-3 font-mono text-[11px] text-failed'
+                          : entry.outcome === 'ok'
+                            ? 'whitespace-nowrap py-2 pr-3 font-mono text-[11px] text-verified'
+                            : 'whitespace-nowrap py-2 pr-3 font-mono text-[11px] text-muted-foreground'
+                      }
+                    >
+                      {entry.outcome
+                        ? entry.status
+                          ? `${entry.outcome} (${entry.status})`
+                          : entry.outcome
+                        : '—'}
+                    </td>
                     <td className="py-2 text-right tabular-nums text-muted-foreground">
                       {entry.count !== undefined ? formatNumber(entry.count) : '—'}
                     </td>
@@ -1653,7 +1673,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                 ))}
                 {(overview?.auditLog ?? overview?.recentAudit ?? []).length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-4 text-muted-foreground">
+                    <td colSpan={6} className="py-4 text-muted-foreground">
                       No admin actions recorded yet.
                     </td>
                   </tr>

@@ -2,7 +2,11 @@
 import { sql } from 'drizzle-orm';
 import { createNeonHttpDb } from '@wireseal/db';
 import { PROVIDER_LIST } from '@wireseal/shared/models';
-import { adminJson, requireAdminApiRequest } from '@/lib/admin-auth';
+import {
+  adminJson,
+  rejectUnsupportedAdminMethod,
+  requireAdminApiRequest,
+} from '@/lib/admin-auth';
 import {
   KV_PROVIDER_MANUAL_PAUSES_KEY,
   readAdminAuditLogWithStatus,
@@ -380,3 +384,9 @@ export async function GET(request: Request) {
     generatedAt: new Date().toISOString(),
   });
 }
+
+export const POST = rejectUnsupportedAdminMethod;
+export const PUT = rejectUnsupportedAdminMethod;
+export const PATCH = rejectUnsupportedAdminMethod;
+export const DELETE = rejectUnsupportedAdminMethod;
+export const OPTIONS = rejectUnsupportedAdminMethod;

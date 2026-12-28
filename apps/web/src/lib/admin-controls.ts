@@ -61,6 +61,8 @@ export const AdminAuditEntrySchema = z.object({
   targetType: AdminAuditTargetTypeSchema,
   targetId: z.string().max(160),
   count: z.number().int().nonnegative().optional(),
+  outcome: z.enum(['ok', 'error']).optional(),
+  status: z.number().int().min(100).max(599).optional(),
 });
 
 export type AdminAuditEntry = z.infer<typeof AdminAuditEntrySchema>;
@@ -431,6 +433,8 @@ export async function appendAdminAuditLog(entry: {
   readonly targetType: AdminAuditTargetType;
   readonly targetId: string;
   readonly count?: number;
+  readonly outcome?: 'ok' | 'error';
+  readonly status?: number;
 }): Promise<boolean> {
   try {
     const cfEnv = await getCloudflareEnv();
@@ -458,6 +462,13 @@ export async function appendAdminAuditLog(entry: {
       targetId: entry.targetId.slice(0, 160),
       ...(typeof entry.count === 'number' && Number.isInteger(entry.count) && entry.count >= 0
         ? { count: entry.count }
+        : {}),
+      ...(entry.outcome ? { outcome: entry.outcome } : {}),
+      ...(typeof entry.status === 'number' &&
+      Number.isInteger(entry.status) &&
+      entry.status >= 100 &&
+      entry.status <= 599
+        ? { status: entry.status }
         : {}),
     };
 

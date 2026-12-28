@@ -13,10 +13,43 @@ export interface AdminActor {
 }
 
 export const ADMIN_NO_STORE_HEADERS: Readonly<Record<string, string>> = {
-  'Cache-Control': 'no-store, private, max-age=0',
+  'Cache-Control': 'private, no-store, max-age=0',
   'X-Robots-Tag': 'noindex, nofollow',
   Vary: 'Cookie, Authorization',
 };
+
+const ADMIN_MUTATION_RATE_WINDOW_MS = 60_000;
+const ADMIN_MUTATION_RATE_MAX = 60;
+const ADMIN_MUTATION_MAX_ACTORS = 256;
+const adminMutationHits = new Map<string, number[]>();
+
+export function resetAdminMutationRateLimitForTests(): void {
+  adminMutationHits.clear();
+}
+
+function checkAdminMutationRateLimit(actorUserId: string, nowMs = Date.now()): {
+  readonly allowed: boolean;
+  readonly retryAfterSeconds: number;
+} {
+  const cutoff = nowMs - ADMIN_MUTATION_RATE_WINDOW_MS;
+  const recent = (adminMutationHits.get(actorUserId) ?? []).filter((ts) => ts > cutoff);
+  if (recent.length >= ADMIN_MUTATION_RATE_MAX) {
+    adminMutationHits.set(actorUserId, recent);
+    const oldest = recent[0] ?? nowMs;
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((oldest + ADMIN_MUTATION_RATE_WINDOW_MS - nowMs) / 1000),
+    );
+    return { allowed: false, retryAfterSeconds };
+  }
+  recent.push(nowMs);
+  if (adminMutationHits.size >= ADMIN_MUTATION_MAX_ACTORS && !adminMutationHits.has(actorUserId)) {
+    const oldestKey = adminMutationHits.keys().next().value;
+    if (oldestKey !== undefined) adminMutationHits.delete(oldestKey);
+  }
+  adminMutationHits.set(actorUserId, recent);
+  return { allowed: true, retryAfterSeconds: 0 };
+}
 
 function parseAllowlist(raw: string | undefined, lowercase: boolean): string[] {
   if (!raw) return [];
@@ -150,7 +183,34 @@ export async function requireAdminApiRequest(
     if (csrfError) {
       return { ok: false, response: withAdminHeaders(csrfError) };
     }
+    const rate = checkAdminMutationRateLimit(admin.userId);
+    if (!rate.allowed) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { error: 'Admin mutation rate limit exceeded. Please wait before retrying.' },
+          {
+            status: 429,
+            headers: {
+              ...ADMIN_NO_STORE_HEADERS,
+              'Retry-After': String(rate.retryAfterSeconds),
+            },
+          },
+        ),
+      };
+    }
   }
 
   return { ok: true, admin };
+}
+
+/**
+ * Eliminates HTTP 405 stealth enumeration on `/api/admin/**`:
+ * - Unauthenticated / non-admin callers receive stealth `404` with `ADMIN_NO_STORE_HEADERS`.
+ * - Authenticated owner admins receive `405` with `ADMIN_NO_STORE_HEADERS`.
+ */
+export async function rejectUnsupportedAdminMethod(request: Request): Promise<NextResponse> {
+  const authResult = await requireAdminApiRequest(request);
+  if (!authResult.ok) return authResult.response;
+  return adminJson({ error: 'Method not allowed.' }, 405);
 }

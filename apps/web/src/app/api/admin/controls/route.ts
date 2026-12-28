@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
-import { adminJson, requireAdminApiRequest } from '@/lib/admin-auth';
+import {
+  adminJson,
+  rejectUnsupportedAdminMethod,
+  requireAdminApiRequest,
+} from '@/lib/admin-auth';
 import {
   ADMIN_MAX_BLOCKED_DOMAINS,
   appendAdminAuditLog,
@@ -161,6 +165,8 @@ export async function POST(request: Request) {
         targetType: 'controls',
         targetId: auditTargetId,
         count: persisted.extraBlockedEmailDomains.length,
+        outcome: 'ok',
+        status: 200,
       });
       return adminJson({
         ok: true,
@@ -168,6 +174,14 @@ export async function POST(request: Request) {
         ...(auditRecorded ? {} : { auditWarning: true }),
       });
     } catch {
+      await appendAdminAuditLog({
+        actorUserId: admin.userId,
+        action: auditAction,
+        targetType: 'controls',
+        targetId: auditTargetId,
+        outcome: 'error',
+        status: 503,
+      });
       return adminJson({ error: 'GATEWAY_KV write failed; controls not saved.' }, 503);
     }
   }
@@ -222,6 +236,8 @@ export async function POST(request: Request) {
         targetType: 'ops',
         targetId: INDEXNOW_HOST,
         count: urls.length,
+        outcome: ok ? 'ok' : 'error',
+        status: ok ? 200 : 502,
       });
 
       return adminJson(
@@ -234,6 +250,14 @@ export async function POST(request: Request) {
         ok ? 200 : 502,
       );
     } catch {
+      await appendAdminAuditLog({
+        actorUserId: admin.userId,
+        action: 'ops.ping_indexnow',
+        targetType: 'ops',
+        targetId: INDEXNOW_HOST,
+        outcome: 'error',
+        status: 502,
+      });
       return adminJson({ ok: false, error: 'IndexNow submission failed.' }, 502);
     }
   }
@@ -287,6 +311,8 @@ export async function POST(request: Request) {
       targetType: 'ops',
       targetId: 'wireseal-verifier',
       ...(Number.isInteger(compactedCount) && compactedCount >= 0 ? { count: compactedCount } : {}),
+      outcome: ok ? 'ok' : 'error',
+      status: ok ? 200 : 502,
     });
 
     return adminJson(
@@ -300,6 +326,21 @@ export async function POST(request: Request) {
       ok ? 200 : 502,
     );
   } catch {
+    await appendAdminAuditLog({
+      actorUserId: admin.userId,
+      action: 'ops.trigger_compactor',
+      targetType: 'ops',
+      targetId: 'wireseal-verifier',
+      outcome: 'error',
+      status: 502,
+    });
     return adminJson({ ok: false, error: 'Merkle compactor request failed.' }, 502);
   }
 }
+
+export const GET = rejectUnsupportedAdminMethod;
+export const HEAD = rejectUnsupportedAdminMethod;
+export const PUT = rejectUnsupportedAdminMethod;
+export const PATCH = rejectUnsupportedAdminMethod;
+export const DELETE = rejectUnsupportedAdminMethod;
+export const OPTIONS = rejectUnsupportedAdminMethod;

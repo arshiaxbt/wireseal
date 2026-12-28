@@ -138,6 +138,7 @@ vi.mock('@wireseal/db', () => ({
   }),
 }));
 
+import { resetAdminMutationRateLimitForTests } from '@/lib/admin-auth';
 import {
   resetAdminControlsCacheForTests,
   readAdminRuntimeControls,
@@ -148,10 +149,25 @@ import {
   KV_PROVIDER_MANUAL_PAUSES_KEY,
 } from '@/lib/admin-controls';
 import { isDisposableEmailDomain } from '@/lib/email-guard';
-import { GET as getUsers, POST as postUsers } from '@/app/api/admin/users/route';
-import { GET as getProviders, POST as postProviders } from '@/app/api/admin/providers/route';
-import { POST as postControls } from '@/app/api/admin/controls/route';
-import { GET as getOverview } from '@/app/api/admin/overview/route';
+import {
+  GET as getUsers,
+  POST as postUsers,
+  DELETE as deleteUsers,
+} from '@/app/api/admin/users/route';
+import {
+  GET as getProviders,
+  POST as postProviders,
+  DELETE as deleteProviders,
+} from '@/app/api/admin/providers/route';
+import {
+  GET as getControls,
+  DELETE as deleteControls,
+  POST as postControls,
+} from '@/app/api/admin/controls/route';
+import {
+  GET as getOverview,
+  POST as postOverview,
+} from '@/app/api/admin/overview/route';
 import { GET as getAuthRoute } from '@/app/api/auth/[...all]/route';
 import { KV_CATALOG_LIVE_KEY, KV_PROVIDER_OUTAGES_KEY } from '@/lib/wireseal-data';
 
@@ -159,6 +175,7 @@ describe('Wireseal Owner Admin Panel security & audit remediation', () => {
   beforeEach(() => {
     kvStore.clear();
     resetAdminControlsCacheForTests();
+    resetAdminMutationRateLimitForTests();
     delete mockEnv.ADMIN_USER_IDS;
     delete mockEnv.ADMIN_EMAILS;
     mockSessionUser.current = null;
@@ -668,5 +685,118 @@ describe('Wireseal Owner Admin Panel security & audit remediation', () => {
     expect(json.stats.realUsers).toBe(1);
     expect(json.stats.usersWithPools).toBe(2);
     expect(json.stats.usersWithPoolsReal).toBe(1);
+  });
+
+  it('stealth-hides unsupported HTTP methods behind 404 for unauthenticated callers and 405+no-store for admins', async () => {
+    const unauthCalls = [
+      getControls(new Request('https://wireseal.dev/api/admin/controls', { method: 'GET' })),
+      deleteControls(new Request('https://wireseal.dev/api/admin/controls', { method: 'DELETE' })),
+      postOverview(new Request('https://wireseal.dev/api/admin/overview', { method: 'POST' })),
+      deleteUsers(new Request('https://wireseal.dev/api/admin/users', { method: 'DELETE' })),
+      deleteProviders(new Request('https://wireseal.dev/api/admin/providers', { method: 'DELETE' })),
+    ];
+
+    for (const p of unauthCalls) {
+      const res = await p;
+      expect(res.status).toBe(404);
+      expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+      expect(res.headers.get('cache-control')).toBe('private, no-store, max-age=0');
+    }
+
+    mockEnv.ADMIN_USER_IDS = 'usr_owner';
+    mockSessionUser.current = {
+      id: 'usr_owner',
+      email: 'owner@wireseal.dev',
+      name: 'Owner',
+      emailVerified: true,
+    };
+
+    const admin405 = await getControls(
+      new Request('https://wireseal.dev/api/admin/controls', { method: 'GET' }),
+    );
+    expect(admin405.status).toBe(405);
+    expect(admin405.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(admin405.headers.get('cache-control')).toBe('private, no-store, max-age=0');
+  });
+
+  it('records outcome/status on ok and failed audit events and rate-limits authenticated admin mutations cleanly', async () => {
+    mockEnv.ADMIN_USER_IDS = 'usr_owner';
+    mockSessionUser.current = {
+      id: 'usr_owner',
+      email: 'owner@wireseal.dev',
+      name: 'Owner',
+      emailVerified: true,
+    };
+
+    mockVerifierFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: false, error: 'boom' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const failedCompactor = await postControls(
+      new Request('https://wireseal.dev/api/admin/controls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'trigger_compactor' }),
+      }),
+    );
+    expect(failedCompactor.status).toBe(502);
+    const auditEntries = JSON.parse(kvStore.get(KV_ADMIN_AUDIT_KEY)!) as Array<{
+      action: string;
+      outcome?: string;
+      status?: number;
+    }>;
+    expect(auditEntries[0]?.action).toBe('ops.trigger_compactor');
+    expect(auditEntries[0]?.outcome).toBe('error');
+    expect(auditEntries[0]?.status).toBe(502);
+
+    // Exhaust remaining 59 mutations in the 60/min window -> 61st returns 429 with ADMIN_NO_STORE_HEADERS
+    for (let i = 0; i < 59; i++) {
+      const okRes = await postControls(
+        new Request('https://wireseal.dev/api/admin/controls', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'add_domain', domain: `spam${i}.xyz` }),
+        }),
+      );
+      expect(okRes.status).toBe(200);
+    }
+
+    const limitedRes = await postControls(
+      new Request('https://wireseal.dev/api/admin/controls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'add_domain', domain: 'spam-over.xyz' }),
+      }),
+    );
+    expect(limitedRes.status).toBe(429);
+    expect(limitedRes.headers.get('retry-after')).toBeTruthy();
+    expect(limitedRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(limitedRes.headers.get('cache-control')).toBe('private, no-store, max-age=0');
+
+    // Unauthenticated callers STILL receive stealth 404 even while admin actor is rate-limited
+    mockSessionUser.current = null;
+    const stealthRes = await postControls(
+      new Request('https://wireseal.dev/api/admin/controls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'add_domain', domain: 'probe.xyz' }),
+      }),
+    );
+    expect(stealthRes.status).toBe(404);
+
+    // Verify honest dual retention copy + explicit Next/edge headers
+    const consoleSrc = readFileSync(
+      resolve(import.meta.dirname, '../../components/admin-console.tsx'),
+      'utf8',
+    );
+    expect(consoleSrc).toContain('Last 100 events / up to 30 days');
+    const nextCfg = readFileSync(resolve(import.meta.dirname, '../../../next.config.ts'), 'utf8');
+    expect(nextCfg).toContain("source: '/admin'");
+    expect(nextCfg).toContain("source: '/api/admin/:path*'");
+    expect(nextCfg).toContain("value: 'noindex, nofollow'");
+    expect(nextCfg).toContain("value: 'private, no-store, max-age=0'");
   });
 });

@@ -3,7 +3,11 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { createNeonHttpDb } from '@wireseal/db';
 import { MAX_ACTIVE_KEYS_PER_USER } from '@wireseal/shared/models';
-import { adminJson, requireAdminApiRequest } from '@/lib/admin-auth';
+import {
+  adminJson,
+  rejectUnsupportedAdminMethod,
+  requireAdminApiRequest,
+} from '@/lib/admin-auth';
 import {
   appendAdminAuditLog,
   readAdminPausedUsersStrict,
@@ -359,6 +363,8 @@ export async function POST(request: Request) {
         targetType: 'user',
         targetId: userId,
         count: affectedKeys,
+        outcome: kvSyncPending ? 'error' : 'ok',
+        status: kvSyncPending ? 503 : 200,
       });
 
       if (kvSyncPending) {
@@ -483,6 +489,8 @@ export async function POST(request: Request) {
         targetType: 'user',
         targetId: userId,
         count: affectedKeys,
+        outcome: kvSyncPending ? 'error' : 'ok',
+        status: kvSyncPending ? 503 : 200,
       });
 
       if (kvSyncPending) {
@@ -532,6 +540,8 @@ export async function POST(request: Request) {
       targetType: 'user',
       targetId: userId,
       count: revokedSessions,
+      outcome: 'ok',
+      status: 200,
     });
 
     return adminJson({
@@ -542,6 +552,19 @@ export async function POST(request: Request) {
       ...(auditRecorded ? {} : { auditWarning: true }),
     });
   } catch {
+    await appendAdminAuditLog({
+      actorUserId: admin.userId,
+      action: `user.${action}`,
+      targetType: 'user',
+      targetId: userId,
+      outcome: 'error',
+      status: 500,
+    });
     return adminJson({ error: 'Unable to apply user action.' }, 500);
   }
 }
+
+export const PUT = rejectUnsupportedAdminMethod;
+export const PATCH = rejectUnsupportedAdminMethod;
+export const DELETE = rejectUnsupportedAdminMethod;
+export const OPTIONS = rejectUnsupportedAdminMethod;

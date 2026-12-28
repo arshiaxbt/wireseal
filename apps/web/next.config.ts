@@ -52,6 +52,27 @@ const nextConfig: NextConfig = {
       headers: [{ key: 'Content-Security-Policy', value: NON_HTML_CSP_HEADER }],
     },
     {
+      source: '/admin',
+      headers: [
+        { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        { key: 'Cache-Control', value: 'private, no-store, max-age=0' },
+      ],
+    },
+    {
+      source: '/admin/:path*',
+      headers: [
+        { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        { key: 'Cache-Control', value: 'private, no-store, max-age=0' },
+      ],
+    },
+    {
+      source: '/api/admin/:path*',
+      headers: [
+        { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        { key: 'Cache-Control', value: 'private, no-store, max-age=0' },
+      ],
+    },
+    {
       source: '/api/badge/:path*',
       headers: [
         { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },

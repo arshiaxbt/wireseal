@@ -591,12 +591,28 @@ function isPrivateApiPath(pathname) {
   );
 }
 
+function isAdminRoutePath(pathname) {
+  const p = (pathname || "").toLowerCase();
+  return (
+    p === "/admin" ||
+    p.startsWith("/admin/") ||
+    p === "/api/admin" ||
+    p.startsWith("/api/admin/")
+  );
+}
+
 function isPrivateRoutePath(pathname) {
   const p = (pathname || "").toLowerCase();
   return isPrivateHtmlPath(p) || isPrivateApiPath(p);
 }
 
 function enforcePrivateResponseHeaders(headers, pathname) {
+  if (isAdminRoutePath(pathname)) {
+    headers.set("Cache-Control", "private, no-store, max-age=0");
+    headers.set("X-Robots-Tag", "noindex, nofollow");
+    appendVaryTokens(headers, ["Cookie", "Authorization"]);
+    return;
+  }
   if (!isPrivateRoutePath(pathname)) return;
   headers.set("Cache-Control", "private, no-store, no-cache, must-revalidate");
   appendVaryTokens(headers, ["Cookie", "Authorization"]);
@@ -1118,13 +1134,14 @@ export default {
       return fastHead;
     }
 
-    // 2. Bypass edge cache for authenticated, RSC, API, private, or staging requests
-    if (!isCacheablePublicGet(safeRequest, url)) {
+    // 2. Bypass edge cache for authenticated, RSC, API, private, admin, or staging requests
+    if (!isCacheablePublicGet(safeRequest, url) || isAdminRoutePath(url.pathname)) {
       const uncachedResp = await innerWorker.fetch(safeRequest, env, ctx);
       const ct = (uncachedResp.headers.get("content-type") || "").toLowerCase();
       const isPrivate = isPrivateRoutePath(url.pathname);
+      const isAdmin = isAdminRoutePath(url.pathname);
       const isStaging = isStagingRequest(url, env);
-      if (!ct.includes("text/html") && !isPrivate && !isStaging) {
+      if (!ct.includes("text/html") && !isPrivate && !isAdmin && !isStaging) {
         return uncachedResp;
       }
       const patchedHeaders = new Headers(uncachedResp.headers);

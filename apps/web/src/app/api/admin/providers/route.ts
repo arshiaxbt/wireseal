@@ -2,7 +2,11 @@
 import { z } from 'zod';
 import { ALL_MODELS, PROVIDER_LIST, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
-import { adminJson, requireAdminApiRequest } from '@/lib/admin-auth';
+import {
+  adminJson,
+  rejectUnsupportedAdminMethod,
+  requireAdminApiRequest,
+} from '@/lib/admin-auth';
 import { appendAdminAuditLog, KV_PROVIDER_MANUAL_PAUSES_KEY } from '@/lib/admin-controls';
 import { getCloudflareEnv, getGatewayServiceBinding } from '@/lib/runtime-env';
 import { getPublicApiBaseUrl } from '@/lib/utils';
@@ -312,6 +316,8 @@ export async function POST(request: Request) {
       action: 'cache.delete_catalog_snapshot',
       targetType: 'cache',
       targetId: KV_CATALOG_LIVE_KEY,
+      outcome: 'ok',
+      status: 200,
     });
     return adminJson({
       ok: true,
@@ -400,6 +406,8 @@ export async function POST(request: Request) {
         targetType: 'provider',
         targetId: provider,
         count: minutes,
+        outcome: 'ok',
+        status: 200,
       });
 
       return adminJson({
@@ -439,6 +447,8 @@ export async function POST(request: Request) {
       action: 'provider.manual_restore',
       targetType: 'provider',
       targetId: provider,
+      outcome: 'ok',
+      status: 200,
     });
 
     return adminJson({
@@ -449,6 +459,19 @@ export async function POST(request: Request) {
       ...(auditRecorded ? {} : { auditWarning: true }),
     });
   } catch {
+    await appendAdminAuditLog({
+      actorUserId: admin.userId,
+      action: action === 'set_outage' ? 'provider.manual_pause' : 'provider.manual_restore',
+      targetType: 'provider',
+      targetId: provider,
+      outcome: 'error',
+      status: 500,
+    });
     return adminJson({ error: 'Unable to update manual provider pause state.' }, 500);
   }
 }
+
+export const PUT = rejectUnsupportedAdminMethod;
+export const PATCH = rejectUnsupportedAdminMethod;
+export const DELETE = rejectUnsupportedAdminMethod;
+export const OPTIONS = rejectUnsupportedAdminMethod;

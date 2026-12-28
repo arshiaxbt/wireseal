@@ -33,6 +33,13 @@ const {
   mockNextHeadersState: { current: new Headers() },
 }));
 
+// Render the option content inline in Node so both router modes can be
+// inspected without a browser or a document.body portal target.
+vi.mock('@/components/animated-panels', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/animated-panels')>()),
+  FloatingPanel: ({ children }: { children: React.ReactNode }) => children,
+}));
+
 vi.mock('next/headers', () => ({
   headers: async () => mockNextHeadersState.current,
 }));
@@ -1150,9 +1157,14 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
       // Model picker flex track truncates cleanly on narrow mobile viewports
       expect(chatWorkspaceSrc).toContain('min-w-0 flex-1 max-w-[260px]');
       expect(chatWorkspaceSrc).toContain('w-full min-w-0 max-w-full');
-      // Model picker & key popovers use viewport-safe fixed positioning below md
-      expect(chatWorkspaceSrc).toContain('fixed inset-x-3 top-14');
-      expect(chatWorkspaceSrc).toContain('md:absolute md:inset-x-auto md:start-0');
+      expect(chatWorkspaceSrc.match(/<FloatingPanel/g)).toHaveLength(2);
+      const floating = readFileSync(
+        join(process.cwd(), 'src/components/animated-panels.tsx'),
+        'utf8',
+      );
+      expect(floating).toContain('window.visualViewport');
+      expect(floating).toContain('createPortal');
+      expect(floating).toContain('Math.min(start, right - node.offsetWidth)');
       // Decluttered header has no redundant quotaPopover or duplicate Mint chat key button
       expect(chatWorkspaceSrc).not.toContain('quotaPopoverOpen');
       expect(chatWorkspaceSrc).not.toContain('readyExplainBanner');
@@ -1246,11 +1258,37 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
             telemetry: null,
             telemetryAvailable: false,
             authHeaders: () => ({}),
+            defaultExpanded: true,
           }),
         }),
       );
       expect(hudHtml).toContain('400/400');
       expect(hudHtml).not.toContain('OrcaRouter');
+
+      const collapsedHtml = renderToStaticMarkup(
+        React.createElement(I18nProvider, {
+          initialLocale: 'en',
+          initialMessages: getServerMessages('en'),
+          children: React.createElement(PoolResetHud, {
+            connectedProviderCount: 1,
+            totalProviders: 41,
+            credentials: [
+              {
+                id: 'cred_groq_valid',
+                provider: 'groq',
+                keyLabel: 'primary',
+                credentialType: 'byok',
+                keyHint: 'gsk_...abcd',
+                expiresAt: null,
+              },
+            ],
+            telemetry: null,
+            telemetryAvailable: false,
+            authHeaders: () => ({}),
+          }),
+        }),
+      );
+      expect(collapsedHtml).toContain('1 source ready');
     });
 
     it('Fix #6: cloudflare-workers-ai uses real tracked daily req usage instead of hardcoded 10K neurons and preserves multi-route req failover aggregation', () => {

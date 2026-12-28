@@ -36,6 +36,7 @@ export interface DirectoryContextValue extends ResolvedDirectorySlice {
   readonly liveError: string | null;
   readonly isLiveLoading: boolean;
   readonly incidentsLoaded: boolean;
+  readonly incidentFeedFailed: boolean;
   readonly retryLiveFeed: () => void;
 }
 
@@ -46,10 +47,7 @@ const OPTIONAL_BYOK_MODEL_ID_SET = new Set(OPTIONAL_BYOK_MODELS.map((m) => m.id)
 const ALIASES_BY_MODEL_ID = new Map<string, readonly string[]>();
 for (const alias of SEMANTIC_ALIASES) {
   const existing = ALIASES_BY_MODEL_ID.get(alias.targetModelId);
-  ALIASES_BY_MODEL_ID.set(
-    alias.targetModelId,
-    existing ? [...existing, alias.id] : [alias.id],
-  );
+  ALIASES_BY_MODEL_ID.set(alias.targetModelId, existing ? [...existing, alias.id] : [alias.id]);
 }
 
 const EMPTY_PASSIVE_METRICS: PassiveModelMetrics = {
@@ -181,6 +179,7 @@ function hydrateSlimDirectory(slim: SlimWiresealDirectoryPayload): WiresealDirec
     optionalByokModels: models.filter((e) => OPTIONAL_BYOK_MODEL_ID_SET.has(e.model.id)),
     providers: PROVIDER_LIST,
     aliases: SEMANTIC_ALIASES,
+    incidentsLoaded: slim.incidentsLoaded ?? false,
     incidents: slim.incidents,
     recentReceipts: [],
     offlineProviders: slim.offlineProviders ?? [],
@@ -265,7 +264,6 @@ function buildFallbackUnknownEntry(
     contextLength: 131_072,
     maxOutputTokens: 8192,
     license: 'Upstream',
-    releasedAt: '2026-01-01',
     popularityRank: 999,
     isFeaturedTop: false,
     isElite: false,
@@ -324,8 +322,7 @@ function adaptMediaModelToEntry(
     name: media.name,
     family: media.family,
     bestFor: media.bestFor,
-    category:
-      media.modality === 'decision' ? 'reasoning' : media.isSubagent ? 'fast' : 'vision',
+    category: media.modality === 'decision' ? 'reasoning' : media.isSubagent ? 'fast' : 'vision',
     scores: { reasoning: media.powerScore, coding: media.powerScore, speed: media.powerScore },
     typicalTokPerSec: 100,
     accessMode: media.accessMode,
@@ -449,7 +446,11 @@ function hydrateFromApiPayload(raw: unknown): WiresealDirectoryPayload | null {
   }
   if (Array.isArray(payload.recentReceipts)) {
     for (const receipt of payload.recentReceipts) {
-      if (receipt && typeof receipt.receiptId === 'string' && !receiptsById.has(receipt.receiptId)) {
+      if (
+        receipt &&
+        typeof receipt.receiptId === 'string' &&
+        !receiptsById.has(receipt.receiptId)
+      ) {
         receiptsById.set(receipt.receiptId, receipt);
       }
     }
@@ -461,7 +462,8 @@ function hydrateFromApiPayload(raw: unknown): WiresealDirectoryPayload | null {
 
   return {
     source: payload.source ?? 'gateway-live',
-    generatedAt: typeof payload.generatedAt === 'string' ? payload.generatedAt : new Date().toISOString(),
+    generatedAt:
+      typeof payload.generatedAt === 'string' ? payload.generatedAt : new Date().toISOString(),
     keyId: payload.keyId ?? null,
     jwks: payload.jwks ?? { keys: [] },
     checkpoint: payload.checkpoint ?? null,
@@ -470,6 +472,9 @@ function hydrateFromApiPayload(raw: unknown): WiresealDirectoryPayload | null {
     optionalByokModels: models.filter((e) => OPTIONAL_BYOK_MODEL_ID_SET.has(e.model.id)),
     providers: PROVIDER_LIST,
     aliases: SEMANTIC_ALIASES,
+    incidentsLoaded:
+      Array.isArray(payload.incidents) &&
+      (payload.incidentsLoaded ?? payload.source !== 'static-catalog'),
     incidents: Array.isArray(payload.incidents) ? payload.incidents : [],
     recentReceipts,
     offlineProviders: Array.isArray(payload.offlineProviders) ? payload.offlineProviders : [],
@@ -629,7 +634,8 @@ export function DirectoryProvider({
       };
 
       const matched =
-        findInCatalog(targetId) ?? (strippedId !== targetId ? findInCatalog(strippedId) : undefined);
+        findInCatalog(targetId) ??
+        (strippedId !== targetId ? findInCatalog(strippedId) : undefined);
       if (matched) return matched;
 
       if (explicitId) {
@@ -653,8 +659,7 @@ export function DirectoryProvider({
             m.liveAvailable !== false &&
             m.healthState !== 'pruned' &&
             m.model.accessMode === 'openrouter-free',
-        ) ??
-        directory.models.find((m) => m.liveAvailable !== false && m.healthState !== 'pruned');
+        ) ?? directory.models.find((m) => m.liveAvailable !== false && m.healthState !== 'pruned');
       if (oauthFlagship) return oauthFlagship;
     }
     return resolveEntry(core.keyModalRequest.modelId) ?? null;
@@ -703,10 +708,14 @@ export function DirectoryProvider({
     [directory, keyModalModel, proofTarget, liveModelsCount],
   );
 
-  const incidentsLoaded = Boolean(
-    liveDirectory !== null ||
-      (slimDirectory && slimDirectory.source !== 'static-catalog'),
-  );
+  // The model catalog can succeed even when incident telemetry failed.
+  const incidentsLoaded = directory.incidentsLoaded === true;
+  const incidentFeedFailed =
+    !incidentsLoaded &&
+    Boolean(
+      liveError || liveDirectory || (slimDirectory && slimDirectory.source !== 'static-catalog'),
+    ) &&
+    !isLiveLoading;
 
   const contextValue = React.useMemo<DirectoryContextValue>(
     () => ({
@@ -715,9 +724,18 @@ export function DirectoryProvider({
       liveError,
       isLiveLoading,
       incidentsLoaded,
+      incidentFeedFailed,
       retryLiveFeed,
     }),
-    [slice, liveFetchedAt, liveError, isLiveLoading, incidentsLoaded, retryLiveFeed],
+    [
+      slice,
+      liveFetchedAt,
+      liveError,
+      isLiveLoading,
+      incidentsLoaded,
+      incidentFeedFailed,
+      retryLiveFeed,
+    ],
   );
 
   React.useEffect(() => {
@@ -753,11 +771,13 @@ export function useDirectory(): DirectoryContextValue {
     directory,
     keyModalModel: fallbackSlice?.keyModalModel ?? null,
     proofTarget: fallbackSlice?.proofTarget ?? null,
-    liveModelsCount: fallbackSlice?.liveModelsCount ?? directory.models.length + MEDIA_MODELS.length,
+    liveModelsCount:
+      fallbackSlice?.liveModelsCount ?? directory.models.length + MEDIA_MODELS.length,
     liveFetchedAt: directory.generatedAt || null,
     liveError: null,
     isLiveLoading: false,
     incidentsLoaded: false,
+    incidentFeedFailed: false,
     retryLiveFeed: NOOP_RETRY,
   };
 }

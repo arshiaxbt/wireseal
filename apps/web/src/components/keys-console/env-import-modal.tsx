@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 
+import { SecretDialog } from '../animated-panels';
 import * as React from 'react';
 import { AlertTriangle, Check, FileUp, Loader2, Upload, X } from 'lucide-react';
 import {
@@ -93,7 +94,10 @@ export function parseEnvKeysText(rawText: string): DetectedEnvEntry[] {
     let rawVal = line;
     const eqIdx = line.indexOf('=');
     if (eqIdx > 0) {
-      envVar = line.slice(0, eqIdx).replace(/^export\s+/i, '').trim();
+      envVar = line
+        .slice(0, eqIdx)
+        .replace(/^export\s+/i, '')
+        .trim();
       rawVal = line.slice(eqIdx + 1).trim();
     }
     const cleanVal = rawVal.replace(/^["']|["']$/g, '').trim();
@@ -130,13 +134,18 @@ export function parseEnvKeysText(rawText: string): DetectedEnvEntry[] {
 }
 
 export function EnvImportModal({
-  open,
+  open = true,
+  ...props
+}: React.ComponentProps<typeof ImportForm> & { open?: boolean }) {
+  return open ? <ImportForm {...props} /> : null;
+}
+
+function ImportForm({
   onClose,
   onImported,
   authHeaders,
   ui = EN_KEYS_UI,
 }: {
-  readonly open: boolean;
   readonly onClose: () => void;
   readonly onImported: () => Promise<void> | void;
   readonly authHeaders?: () => HeadersInit;
@@ -151,6 +160,21 @@ export function EnvImportModal({
   const [statusFailed, setStatusFailed] = React.useState(false);
   const [dragging, setDragging] = React.useState(false);
 
+  // The dialog shell can outlive dismissal while its exit animation plays.
+  // Discard the pasted text, file reads and parsed credentials immediately.
+  const readId = React.useRef(0);
+  const dismiss = () => {
+    readId.current++;
+    setRawText('');
+    setEntries([]);
+    setRowOutcomes({});
+    setComplianceAcknowledged(false);
+    setStatusMsg(null);
+    setStatusFailed(false);
+    setDragging(false);
+    onClose();
+  };
+
   React.useEffect(() => {
     setEntries(parseEnvKeysText(rawText));
     setRowOutcomes({});
@@ -158,18 +182,6 @@ export function EnvImportModal({
     setStatusMsg(null);
     setStatusFailed(false);
   }, [rawText]);
-
-  React.useEffect(() => {
-    if (!open) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !saving) {
-        e.preventDefault();
-        onClose();
-      }
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, saving, onClose]);
 
   const gatedSelectedProviders = React.useMemo(() => {
     const names: string[] = [];
@@ -189,8 +201,6 @@ export function EnvImportModal({
     setComplianceAcknowledged(false);
   }, [gatedSignature]);
 
-  if (!open) return null;
-
   const selectedCount = entries.filter((e) => e.selected).length;
   const requiresComplianceAck = gatedSelectedProviders.length > 0;
   const importBlockedByCompliance = requiresComplianceAck && !complianceAcknowledged;
@@ -201,8 +211,9 @@ export function EnvImportModal({
       setStatusFailed(true);
       return;
     }
+    const request = ++readId.current;
     const text = await file.text();
-    setRawText(text);
+    if (request === readId.current) setRawText(text);
     setStatusMsg(null);
     setStatusFailed(false);
   };
@@ -248,217 +259,212 @@ export function EnvImportModal({
     }
 
     setRowOutcomes(outcomes);
-    setSaving(false);
     setStatusFailed(failed > 0);
     setStatusMsg(
       failed === 0
         ? formatMessage(ui.envImportSuccessMsg, { count: saved })
         : formatMessage(ui.envImportPartialMsg, { saved, failed }),
     );
-    if (saved > 0) {
-      await onImported();
-      if (failed === 0) {
-        setRawText('');
-        onClose();
+    try {
+      if (saved > 0) {
+        await onImported();
+        if (failed === 0) {
+          dismiss();
+        }
       }
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={ui.envImportAria}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-xs sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose();
-      }}
-    >
-      <div className="max-h-[calc(100dvh-1.5rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-border-strong bg-surface-solid p-4 shadow-2xl sm:p-5">
-        <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
-          <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground">
-            <FileUp className="size-4 shrink-0 text-verified" />
-            <span className="truncate">{ui.envImportTitle}</span>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={ui.editModalCloseAria}
-            className="shrink-0 cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-          >
-            <X className="size-4" />
-          </button>
+    <SecretDialog label={ui.envImportAria} busy={saving} onClose={dismiss} wide>
+      <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+        <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground">
+          <FileUp className="size-4 shrink-0 text-verified" />
+          <span className="truncate">{ui.envImportTitle}</span>
         </div>
-
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            const f = e.dataTransfer.files?.[0];
-            if (f) void handleFile(f);
-          }}
-          className={cn(
-            'mt-3 rounded-lg border border-dashed p-3 transition-colors',
-            dragging ? 'border-verified bg-verified/5' : 'border-border',
-          )}
+        <button
+          type="button"
+          disabled={saving}
+          onClick={dismiss}
+          aria-label={ui.editModalCloseAria}
+          className="shrink-0 cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
         >
-          <textarea
-            dir="ltr"
-            value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
-            rows={5}
-            spellCheck={false}
-            placeholder={`GROQ_API_KEY=gsk_...\nGEMINI_API_KEY=AIza...\nNVIDIA_API_KEY=nvapi-...`}
-            className="w-full resize-none bg-transparent font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-          />
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-            <span className="min-w-0 leading-snug">
-              {formatMessage(ui.envImportDetectHint, { count: UPSTREAM_PROVIDER_IDS.length })}
-            </span>
-            <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-foreground hover:underline">
-              <Upload className="size-3 shrink-0" />
-              <span>{ui.envImportChooseFile}</span>
-              <input
-                type="file"
-                accept=".env,.txt,text/plain"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleFile(f);
-                }}
-              />
-            </label>
-          </div>
-        </div>
+          <X className="size-4" />
+        </button>
+      </div>
 
-        {entries.length > 0 && (
-          <div className="mt-3 max-h-44 space-y-1.5 overflow-y-auto border-t border-border pt-3">
-            {entries.map((item, idx) => {
-              const rowKey = `${item.provider}:${item.keyLabel}`;
-              const outcome = rowOutcomes[rowKey] ?? 'idle';
-              const meta = PROVIDER_METADATA[item.provider];
-              return (
-                <label
-                  key={`${item.provider}-${item.keyLabel}-${idx}`}
-                  className={cn(
-                    'flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs hover:bg-surface-hover sm:flex-nowrap',
-                    outcome === 'failed'
-                      ? 'border-failed/60 bg-failed/5'
-                      : 'border-border/70',
-                  )}
-                >
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2">
-                    <input
-                      type="checkbox"
-                      checked={item.selected}
-                      onChange={() =>
-                        setEntries((prev) =>
-                          prev.map((row, i) =>
-                            i === idx ? { ...row, selected: !row.selected } : row,
-                          ),
-                        )
-                      }
-                      className="shrink-0 accent-verified"
-                    />
-                    <span
-                      dir="ltr"
-                      className={cn(
-                        'truncate font-medium',
-                        outcome === 'failed' ? 'text-failed' : 'text-foreground',
-                      )}
-                    >
-                      {item.providerName}
-                    </span>
-                    <PrivacyPolicyPill policy={meta.privacyPolicy} />
-                    <span
-                      dir="ltr"
-                      className="shrink-0 rounded border border-border px-1 font-mono text-[10px] text-muted-foreground"
-                    >
-                      {item.keyLabel}
-                    </span>
-                  </div>
-                  <span
-                    dir={outcome === 'idle' ? 'ltr' : undefined}
-                    className={cn(
-                      'shrink-0 font-mono text-[11px]',
-                      outcome === 'failed'
-                        ? 'text-failed'
-                        : outcome === 'saved'
-                          ? 'text-verified'
-                          : 'text-muted-foreground',
-                    )}
-                  >
-                    {outcome === 'failed'
-                      ? ui.envImportFailedBadge
-                      : outcome === 'saved'
-                        ? ui.envImportSavedBadge
-                        : item.masked}
-                  </span>
-                </label>
-              );
-            })}
-          </div>
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          const f = e.dataTransfer.files?.[0];
+          if (f) void handleFile(f);
+        }}
+        className={cn(
+          'mt-3 rounded-lg border border-dashed p-3 transition-colors',
+          dragging ? 'border-verified bg-verified/5' : 'border-border',
         )}
-
-        {requiresComplianceAck && (
-          <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-lg border border-degraded/45 bg-degraded/10 p-2.5 text-[11px] text-foreground">
+      >
+        <textarea
+          dir="ltr"
+          aria-label={ui.envImportAria}
+          value={rawText}
+          onChange={(e) => {
+            readId.current++;
+            setRawText(e.target.value);
+          }}
+          rows={5}
+          spellCheck={false}
+          placeholder={`GROQ_API_KEY=gsk_...\nGEMINI_API_KEY=AIza...\nNVIDIA_API_KEY=nvapi-...`}
+          className="w-full resize-none bg-transparent font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+        />
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <span className="min-w-0 leading-snug">
+            {formatMessage(ui.envImportDetectHint, { count: UPSTREAM_PROVIDER_IDS.length })}
+          </span>
+          <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-foreground hover:underline">
+            <Upload className="size-3 shrink-0" />
+            <span>{ui.envImportChooseFile}</span>
             <input
-              type="checkbox"
-              checked={complianceAcknowledged}
-              onChange={(e) => setComplianceAcknowledged(e.target.checked)}
-              className="mt-0.5 shrink-0 accent-verified"
+              type="file"
+              accept=".env,.txt,text/plain"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleFile(f);
+              }}
             />
-            <span className="leading-relaxed">
-              <span className="inline-flex items-center gap-1 font-semibold text-degraded">
-                <AlertTriangle className="size-3 shrink-0" />
-                {ui.envImportComplianceTitle}
-              </span>{' '}
-              {ui.envImportCompliancePrefix}{' '}
-              <span dir="ltr" className="font-medium">
-                {gatedSelectedProviders.join(', ')}
-              </span>{' '}
-              {ui.envImportComplianceSuffix}
-            </span>
           </label>
-        )}
-
-        {statusMsg && (
-          <p className={cn('mt-2.5 text-xs', statusFailed ? 'text-failed' : 'text-verified')}>
-            {statusMsg}
-          </p>
-        )}
-
-        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="cursor-pointer rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
-          >
-            {ui.envImportCancelBtn}
-          </button>
-          <button
-            type="button"
-            disabled={saving || selectedCount === 0 || importBlockedByCompliance}
-            onClick={() => void handleImport()}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-40"
-          >
-            {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-            <span>
-              {ui.envImportSubmitBtn}{' '}
-              {selectedCount > 0 ? (
-                <span dir="ltr" className="font-mono tabular-nums">
-                  ({selectedCount})
-                </span>
-              ) : null}
-            </span>
-          </button>
         </div>
       </div>
-    </div>
+
+      {entries.length > 0 && (
+        <div className="mt-3 max-h-44 space-y-1.5 overflow-y-auto border-t border-border pt-3">
+          {entries.map((item, idx) => {
+            const rowKey = `${item.provider}:${item.keyLabel}`;
+            const outcome = rowOutcomes[rowKey] ?? 'idle';
+            const meta = PROVIDER_METADATA[item.provider];
+            return (
+              <label
+                key={`${item.provider}-${item.keyLabel}-${idx}`}
+                className={cn(
+                  'flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs hover:bg-surface-hover sm:flex-nowrap',
+                  outcome === 'failed' ? 'border-failed/60 bg-failed/5' : 'border-border/70',
+                )}
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2">
+                  <input
+                    type="checkbox"
+                    checked={item.selected}
+                    onChange={() =>
+                      setEntries((prev) =>
+                        prev.map((row, i) =>
+                          i === idx ? { ...row, selected: !row.selected } : row,
+                        ),
+                      )
+                    }
+                    className="shrink-0 accent-verified"
+                  />
+                  <span
+                    dir="ltr"
+                    className={cn(
+                      'truncate font-medium',
+                      outcome === 'failed' ? 'text-failed' : 'text-foreground',
+                    )}
+                  >
+                    {item.providerName}
+                  </span>
+                  <PrivacyPolicyPill policy={meta.privacyPolicy} />
+                  <span
+                    dir="ltr"
+                    className="shrink-0 rounded border border-border px-1 font-mono text-[10px] text-muted-foreground"
+                  >
+                    {item.keyLabel}
+                  </span>
+                </div>
+                <span
+                  dir={outcome === 'idle' ? 'ltr' : undefined}
+                  className={cn(
+                    'shrink-0 font-mono text-[11px]',
+                    outcome === 'failed'
+                      ? 'text-failed'
+                      : outcome === 'saved'
+                        ? 'text-verified'
+                        : 'text-muted-foreground',
+                  )}
+                >
+                  {outcome === 'failed'
+                    ? ui.envImportFailedBadge
+                    : outcome === 'saved'
+                      ? ui.envImportSavedBadge
+                      : item.masked}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+
+      {requiresComplianceAck && (
+        <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-lg border border-degraded/45 bg-degraded/10 p-2.5 text-[11px] text-foreground">
+          <input
+            type="checkbox"
+            checked={complianceAcknowledged}
+            onChange={(e) => setComplianceAcknowledged(e.target.checked)}
+            className="mt-0.5 shrink-0 accent-verified"
+          />
+          <span className="leading-relaxed">
+            <span className="inline-flex items-center gap-1 font-semibold text-degraded">
+              <AlertTriangle className="size-3 shrink-0" />
+              {ui.envImportComplianceTitle}
+            </span>{' '}
+            {ui.envImportCompliancePrefix}{' '}
+            <span dir="ltr" className="font-medium">
+              {gatedSelectedProviders.join(', ')}
+            </span>{' '}
+            {ui.envImportComplianceSuffix}
+          </span>
+        </label>
+      )}
+
+      {statusMsg && (
+        <p className={cn('mt-2.5 text-xs', statusFailed ? 'text-failed' : 'text-verified')}>
+          {statusMsg}
+        </p>
+      )}
+
+      <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={dismiss}
+          className="cursor-pointer rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground instrument-press"
+        >
+          {ui.envImportCancelBtn}
+        </button>
+        <button
+          type="button"
+          disabled={saving || selectedCount === 0 || importBlockedByCompliance}
+          onClick={() => void handleImport()}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-40 instrument-press"
+        >
+          {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+          <span>
+            {ui.envImportSubmitBtn}{' '}
+            {selectedCount > 0 ? (
+              <span dir="ltr" className="font-mono tabular-nums">
+                ({selectedCount})
+              </span>
+            ) : null}
+          </span>
+        </button>
+      </div>
+    </SecretDialog>
   );
 }

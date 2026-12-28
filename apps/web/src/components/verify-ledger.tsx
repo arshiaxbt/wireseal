@@ -1,10 +1,15 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
+import { useDirectory } from './directory-provider';
+import { WorkspaceHeaderStrip, StripActionLabel } from './workspace-header-strip';
+import { incidentBadge, workspaceLayout, workspaceAction, pageSubtitle } from '@/lib/page-layout';
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -40,7 +45,7 @@ import {
 } from '@/lib/trust-badges';
 import { CopyButton } from './copy-button';
 import { RoutingSimulator } from './routing-simulator';
-import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
+import { EASE_OUT, SPRING_CONTROL, accordionMotion, fadeMotion } from '@/lib/motion';
 import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn, formatModelMaker, formatRelativeTime, truncateMiddle } from '@/lib/utils';
@@ -58,6 +63,7 @@ interface RowCheckState {
 interface ReceiptLookupState {
   readonly status: 'idle' | 'loading' | 'verified' | 'invalid' | 'sample' | 'error';
   readonly receipt?: WiresealReceipt;
+  readonly signatureValid?: boolean;
   readonly ed25519Ms?: number;
   readonly kid?: string;
   readonly merkle?: BrowserMerkleVerifyResult;
@@ -154,8 +160,7 @@ const RECEIPT_LIFECYCLE_COPY: Readonly<
     catalogLiveTitle: 'Catalog Live',
     catalogLiveDesc: 'Route is online in the catalog — not proof of a past call.',
     signedResponseTitle: 'Signed response (100%)',
-    signedResponseDesc:
-      'Every response includes Ed25519 signature and SHA-256 digest headers.',
+    signedResponseDesc: 'Every response includes Ed25519 signature and SHA-256 digest headers.',
     savedReceiptTitle: 'Saved receipt (7 days)',
     savedReceiptDesc:
       'Stored 7 days for rcpt_ lookup on incidents, 1% sampling, or X-Wireseal-Persist-Receipt: true.',
@@ -164,8 +169,7 @@ const RECEIPT_LIFECYCLE_COPY: Readonly<
     catalogLiveTitle: 'Catalog Live',
     catalogLiveDesc: 'Ruta disponible en el catálogo — no prueba una llamada previa.',
     signedResponseTitle: 'Respuesta firmada (100%)',
-    signedResponseDesc:
-      'Cada respuesta incluye firma Ed25519 y resúmenes SHA-256 en cabeceras.',
+    signedResponseDesc: 'Cada respuesta incluye firma Ed25519 y resúmenes SHA-256 en cabeceras.',
     savedReceiptTitle: 'Recibo guardado (7 días)',
     savedReceiptDesc:
       'Guardado 7 días para consulta rcpt_ en incidentes, muestreo del 1% o X-Wireseal-Persist-Receipt: true.',
@@ -174,8 +178,7 @@ const RECEIPT_LIFECYCLE_COPY: Readonly<
     catalogLiveTitle: 'Catalog Live（目录在线）',
     catalogLiveDesc: '仅表示路由在线，不作为历史调用证明。',
     signedResponseTitle: '签名响应（100%）',
-    signedResponseDesc:
-      '每次响应均附带 Ed25519 签名与 SHA-256 摘要响应头。',
+    signedResponseDesc: '每次响应均附带 Ed25519 签名与 SHA-256 摘要响应头。',
     savedReceiptTitle: '已保存回执（7 天）',
     savedReceiptDesc:
       '在异常事件、默认 1% 采样或传入 X-Wireseal-Persist-Receipt: true 时保留 7 天供 rcpt_ 查询。',
@@ -184,8 +187,7 @@ const RECEIPT_LIFECYCLE_COPY: Readonly<
     catalogLiveTitle: 'Catalog Live (در دسترس)',
     catalogLiveDesc: 'فقط نشان‌دهنده آنلاین بودن مسیر در کاتالوگ است، نه گواهی فراخوانی گذشته.',
     signedResponseTitle: 'پاسخ امضاشده (۱۰۰٪)',
-    signedResponseDesc:
-      'همه پاسخ‌ها دارای هدر امضای Ed25519 و چکیده SHA-256 هستند.',
+    signedResponseDesc: 'همه پاسخ‌ها دارای هدر امضای Ed25519 و چکیده SHA-256 هستند.',
     savedReceiptTitle: 'رسید ذخیره‌شده (۷ روز)',
     savedReceiptDesc:
       'در رخدادها، نمونه‌برداری ۱٪ یا با X-Wireseal-Persist-Receipt: true به مدت ۷ روز برای جستجوی rcpt_ نگهداری می‌شود.',
@@ -204,8 +206,7 @@ const RECEIPT_LIFECYCLE_COPY: Readonly<
     catalogLiveTitle: 'Catalog Live (온라인)',
     catalogLiveDesc: '카탈로그상 경로 온라인 여부만 나타내며 과거 호출 증명은 아닙니다.',
     signedResponseTitle: '서명된 응답 (100%)',
-    signedResponseDesc:
-      '모든 응답에 Ed25519 서명과 SHA-256 다이제스트 헤더가 포함됩니다.',
+    signedResponseDesc: '모든 응답에 Ed25519 서명과 SHA-256 다이제스트 헤더가 포함됩니다.',
     savedReceiptTitle: '저장된 영수증 (7일)',
     savedReceiptDesc:
       '인시던트, 1% 샘플링 또는 X-Wireseal-Persist-Receipt: true 시 rcpt_ 조회용으로 7일간 보관됩니다.',
@@ -214,8 +215,7 @@ const RECEIPT_LIFECYCLE_COPY: Readonly<
     catalogLiveTitle: 'Catalog Live (Online)',
     catalogLiveDesc: 'Route ist im Katalog online — kein Nachweis für frühere Aufrufe.',
     signedResponseTitle: 'Signierte Antwort (100 %)',
-    signedResponseDesc:
-      'Jede Antwort enthält Ed25519-Signatur- und SHA-256-Digest-Header.',
+    signedResponseDesc: 'Jede Antwort enthält Ed25519-Signatur- und SHA-256-Digest-Header.',
     savedReceiptTitle: 'Gespeicherter Beleg (7 Tage)',
     savedReceiptDesc:
       '7 Tage für rcpt_-Abfragen bei Vorfällen, 1-%-Sampling oder X-Wireseal-Persist-Receipt: true gespeichert.',
@@ -234,8 +234,7 @@ const RECEIPT_LIFECYCLE_COPY: Readonly<
     catalogLiveTitle: 'Catalog Live (Online)',
     catalogLiveDesc: 'Rota online no catálogo — não comprova uma chamada anterior.',
     signedResponseTitle: 'Resposta assinada (100%)',
-    signedResponseDesc:
-      'Toda resposta inclui cabeçalhos de assinatura Ed25519 e resumo SHA-256.',
+    signedResponseDesc: 'Toda resposta inclui cabeçalhos de assinatura Ed25519 e resumo SHA-256.',
     savedReceiptTitle: 'Recibo salvo (7 dias)',
     savedReceiptDesc:
       'Salvo por 7 dias para consulta rcpt_ em incidentes, amostragem de 1% ou X-Wireseal-Persist-Receipt: true.',
@@ -244,8 +243,7 @@ const RECEIPT_LIFECYCLE_COPY: Readonly<
     catalogLiveTitle: 'Catalog Live (Онлайн)',
     catalogLiveDesc: 'Маршрут доступен в каталоге — это не доказательство прошлых вызовов.',
     signedResponseTitle: 'Подписанный ответ (100%)',
-    signedResponseDesc:
-      'Каждый ответ содержит заголовки подписи Ed25519 и дайджеста SHA-256.',
+    signedResponseDesc: 'Каждый ответ содержит заголовки подписи Ed25519 и дайджеста SHA-256.',
     savedReceiptTitle: 'Сохранённая квитанция (7 дней)',
     savedReceiptDesc:
       'Хранится 7 дней для поиска rcpt_ при инцидентах, выборке 1% или X-Wireseal-Persist-Receipt: true.',
@@ -254,18 +252,17 @@ const RECEIPT_LIFECYCLE_COPY: Readonly<
     catalogLiveTitle: 'Catalog Live (متاح)',
     catalogLiveDesc: 'يشير إلى توفر المسار في الكتالوج — وليس إثباتاً لطلب سابق.',
     signedResponseTitle: 'استجابة موقّعة (100%)',
-    signedResponseDesc:
-      'تتضمن كل استجابة ترويسات توقيع Ed25519 وبصمة SHA-256.',
+    signedResponseDesc: 'تتضمن كل استجابة ترويسات توقيع Ed25519 وبصمة SHA-256.',
     savedReceiptTitle: 'إيصال محفوظ (7 أيام)',
     savedReceiptDesc:
       'يُحفظ 7 أيام للبحث عبر rcpt_ عند الحوادث أو العيّنة 1% أو X-Wireseal-Persist-Receipt: true.',
   },
   tr: {
     catalogLiveTitle: 'Catalog Live (Çevrimiçi)',
-    catalogLiveDesc: 'Rotanın katalogda çevrimiçi olduğunu gösterir — geçmiş çağrı kanıtı değildir.',
+    catalogLiveDesc:
+      'Rotanın katalogda çevrimiçi olduğunu gösterir — geçmiş çağrı kanıtı değildir.',
     signedResponseTitle: 'İmzalı yanıt (%100)',
-    signedResponseDesc:
-      'Her yanıt Ed25519 imza ve SHA-256 özet üstbilgilerini içerir.',
+    signedResponseDesc: 'Her yanıt Ed25519 imza ve SHA-256 özet üstbilgilerini içerir.',
     savedReceiptTitle: 'Kayıtlı makbuz (7 gün)',
     savedReceiptDesc:
       'Olaylarda, %1 örneklemede veya X-Wireseal-Persist-Receipt: true ile rcpt_ sorgusu için 7 gün saklanır.',
@@ -322,14 +319,24 @@ export function VerifyLedger({
   const lastHandledSampleRef = React.useRef<boolean>(false);
 
   // Live Cryptographic Drift, Quantization & Tool-Hijack Radar
-  const [incidents, setIncidents] = React.useState<readonly IncidentRecord[]>(directory.incidents);
+  const { incidentsLoaded, incidentFeedFailed } = useDirectory();
+  // A manual response takes precedence over an older, still in-flight directory request.
+  const [radar, setRadar] = React.useState<readonly IncidentRecord[] | 'error' | null>(null);
+  const incidents = radar && radar !== 'error' ? radar : directory.incidents;
+  const feedState =
+    radar === 'error'
+      ? 'error'
+      : radar !== null || incidentsLoaded
+        ? 'ready'
+        : incidentFeedFailed
+          ? 'error'
+          : 'loading';
+  const [expandedAlertGroups, setExpandedAlertGroups] = React.useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [quantizationMap, setQuantizationMap] = React.useState<Record<string, QuantizationSummary>>(
     () => buildQuantizationMap(directory.models),
   );
-
-  React.useEffect(() => {
-    setIncidents(directory.incidents);
-  }, [directory.incidents]);
 
   React.useEffect(() => {
     setQuantizationMap(buildQuantizationMap(directory.models));
@@ -339,6 +346,37 @@ export function VerifyLedger({
     () => incidents.filter((i) => i.type === 'silent-swap').length,
     [incidents],
   );
+
+  const groupedIncidents = React.useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        readonly key: string;
+        readonly type: IncidentRecord['type'];
+        readonly provider: IncidentRecord['provider'];
+        readonly modelId: string;
+        readonly latest: IncidentRecord;
+        readonly items: IncidentRecord[];
+      }
+    >();
+    for (const inc of incidents) {
+      const key = `${inc.type}::${inc.provider}::${inc.modelId}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.items.push(inc);
+      } else {
+        groups.set(key, {
+          key,
+          type: inc.type,
+          provider: inc.provider,
+          modelId: inc.modelId,
+          latest: inc,
+          items: [inc],
+        });
+      }
+    }
+    return Array.from(groups.values());
+  }, [incidents]);
 
   const offlineProviderSet = React.useMemo(
     () => toOfflineProviderSet(directory.offlineProviders),
@@ -448,6 +486,9 @@ export function VerifyLedger({
         setLookupState({
           status: 'invalid',
           receipt,
+          signatureValid: sigCheck.signatureValid,
+          ed25519Ms: sigCheck.durationMs,
+          kid: sigCheck.kid,
           merkle: merkleCheck,
           message: sigCheck.reason,
         });
@@ -499,7 +540,7 @@ export function VerifyLedger({
           if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
           setLookupState({
             status: 'error',
-            message: errJson.error ?? `Receipt lookup failed (HTTP ${res.status}).`,
+            message: errJson.error ?? `${t.workspace.lookupError} (HTTP ${res.status})`,
           });
           return;
         }
@@ -519,11 +560,11 @@ export function VerifyLedger({
         }
         setLookupState({
           status: 'error',
-          message: 'Network error while fetching receipt.',
+          message: t.workspace.lookupError,
         });
       }
     },
-    [verifyReceiptLocally],
+    [verifyReceiptLocally, t.workspace.lookupError],
   );
 
   // Auto-lookup `?receipt=rcpt_...` or `?sample=1` query param (supports client-side param changes cleanly)
@@ -573,18 +614,23 @@ export function VerifyLedger({
     setRefreshingRadar(true);
     try {
       const res = await fetch('/api/incidents', { cache: 'no-store' });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          incidents?: IncidentRecord[];
-          quantization?: Record<string, QuantizationSummary>;
-        };
-        if (Array.isArray(data.incidents)) {
-          setIncidents(data.incidents);
-        }
-        if (data.quantization && typeof data.quantization === 'object') {
-          setQuantizationMap(data.quantization);
-        }
-      }
+      if (!res.ok) throw new Error();
+      const data = (await res.json()) as {
+        incidents?: IncidentRecord[];
+        incidentsLoaded?: boolean;
+        source?: string;
+        quantization?: Record<string, QuantizationSummary>;
+      };
+      if (
+        !Array.isArray(data.incidents) ||
+        !(data.incidentsLoaded ?? data.source !== 'static-catalog')
+      )
+        throw new Error();
+      setRadar(data.incidents);
+      if (data.quantization && typeof data.quantization === 'object')
+        setQuantizationMap(data.quantization);
+    } catch {
+      setRadar('error');
     } finally {
       setRefreshingRadar(false);
     }
@@ -632,135 +678,160 @@ export function VerifyLedger({
     [quantizationMap, directory.models],
   );
 
-  return (
-    <div className="mx-auto w-full max-w-[1360px] space-y-8 px-5 py-6 pb-16 sm:px-8 lg:px-10">
-      {/* Header + Quiet 24h Health Status */}
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
-        <div>
-          <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[28px]">
-            {t.verify.title}
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {formatMessage(t.verify.subtitleTemplate, {
-              models: directory.models.length + MEDIA_MODELS.length,
-            })}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <button
-            type="button"
-            disabled={poolProbeRunning}
-            onClick={() => void runPoolTrustChallenge()}
-            title="Run 1-click opt-in BYOK TrustScore challenges across up to 3 connected free models ($0 operator spend)"
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1 font-medium text-foreground hover:border-foreground/40 disabled:opacity-50 instrument-press"
-          >
-            {poolProbeRunning ? (
-              <Loader2 className="size-3 animate-spin" />
-            ) : (
-              <Shield className="size-3 text-verified" />
-            )}
-            <span>
-              {poolProbeRunning ? t.proofDrawer.probing : t.proofDrawer.runLive}
-            </span>
-          </button>
-          {incidents.length === 0 ? (
-            <span className="inline-flex items-center gap-1.5 font-mono text-verified">
-              <CheckCircle2 className="size-3.5 shrink-0" />
-              <span>{t.verify.noSwaps24h}</span>
-            </span>
-          ) : silentSwapCount > 0 ? (
-            <span className="inline-flex items-center gap-1.5 font-mono text-failed">
-              <AlertTriangle className="size-3.5 shrink-0" />
-              <span>
-                {silentSwapCount} {silentSwapCount === 1 ? 'swap' : 'swaps'} · {incidents.length}{' '}
-                {incidents.length === 1 ? 'incident' : 'incidents'} (24h)
-              </span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 font-mono text-degraded">
-              <AlertTriangle className="size-3.5 shrink-0" />
-              <span>
-                0 swaps · {incidents.length} {incidents.length === 1 ? 'incident' : 'incidents'}{' '}
-                (24h)
-              </span>
-            </span>
-          )}
-        </div>
-      </header>
-
-      {poolProbeOutcome && (
-        <section className="rounded-lg border border-border bg-surface/50 px-3.5 py-2.5 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-foreground">{t.extras.verify.optInChallenge}</span>
+  const health = (
+    <div role="status" data-incident-state={feedState} className={incidentBadge}>
+      <AnimatePresence initial={false}>
+        <motion.span
+          key={feedState + incidents.length + ':' + silentSwapCount}
+          className="col-start-1 row-start-1 inline-flex items-center gap-1.5"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.12 }}
+        >
+          {feedState === 'loading' ? (
+            t.common.loading
+          ) : feedState === 'error' ? (
             <button
               type="button"
-              onClick={() => setPoolProbeOutcome(null)}
-              className="cursor-pointer text-muted-foreground hover:text-foreground"
-              aria-label="Dismiss"
+              className="instrument-press text-degraded"
+              disabled={refreshingRadar}
+              onClick={() => void handleRefreshRadar()}
             >
-              <X className="size-3.5" />
+              {t.workspace.feedError} · {t.verify.refresh}
             </button>
-          </div>
-          {poolProbeOutcome.error ? (
-            <p className="mt-1 text-degraded">
-              <span>{poolProbeOutcome.error}</span>
-              {(poolProbeOutcome.status === 401 ||
-                poolProbeOutcome.code === 'auth_required' ||
-                poolProbeOutcome.code === 'no_connected_providers') && (
-                <Link
-                  href="/keys"
-                  className="ms-1.5 font-medium text-foreground underline underline-offset-2 hover:text-verified"
-                >
-                  Open /keys →
-                </Link>
-              )}
-            </p>
+          ) : incidents.length === 0 ? (
+            <>
+              <CheckCircle2 className="size-3.5 shrink-0 text-verified" />
+              <span className="text-verified">{t.verify.noSwaps24h}</span>
+            </>
           ) : (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {(poolProbeOutcome.results ?? []).map((item) => (
-                <div
-                  key={item.modelId}
-                  className="inline-flex items-center gap-2 rounded-md border border-border bg-background/60 px-2.5 py-1 font-mono text-[11px]"
-                >
-                  <span
-                    className={
-                      item.ok
-                        ? item.passed
-                          ? 'text-verified'
-                          : 'text-degraded'
-                        : 'text-failed'
-                    }
-                  >
-                    {item.ok
-                      ? typeof item.trustScore === 'number' && Number.isFinite(item.trustScore)
-                        ? `${item.trustScore}/100`
-                        : item.passed
-                          ? 'PASS'
-                          : 'FAIL'
-                      : 'ERR'}
-                  </span>
-                  <span className="text-foreground">{item.modelId}</span>
-                  {item.receiptId ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLookupId(item.receiptId!);
-                        void runReceiptLookup(item.receiptId!);
-                      }}
-                      className="cursor-pointer text-muted-foreground underline hover:text-foreground"
-                    >
-                      {truncateMiddle(item.receiptId, 8, 4)}
-                    </button>
-                  ) : (
-                    <span className="text-muted-foreground">{item.error}</span>
-                  )}
-                </div>
-              ))}
-            </div>
+            <>
+              <AlertTriangle
+                className={cn(
+                  'size-3.5 shrink-0',
+                  silentSwapCount ? 'text-failed' : 'text-degraded',
+                )}
+              />
+              <span>
+                {t.observatory.swaps} · {silentSwapCount} ·{' '}
+                {formatMessage(t.verify.incidentsCount, { count: incidents.length })}
+              </span>
+            </>
           )}
-        </section>
-      )}
+        </motion.span>
+      </AnimatePresence>
+    </div>
+  );
+
+  return (
+    <div className={workspaceLayout}>
+      <WorkspaceHeaderStrip
+        title={t.verify.title}
+        seed={4.8}
+        metadata={<div className="hidden lg:block">{health}</div>}
+      >
+        <button
+          type="button"
+          disabled={poolProbeRunning}
+          onClick={() => void runPoolTrustChallenge()}
+          aria-label={poolProbeRunning ? t.proofDrawer.probing : t.proofDrawer.runLive}
+          title={t.proofDrawer.runLive}
+          className={workspaceAction}
+        >
+          {poolProbeRunning ? (
+            <Loader2 className="size-3.5 shrink-0 animate-spin" />
+          ) : (
+            <Shield className="size-3.5 shrink-0" />
+          )}
+          <StripActionLabel short={poolProbeRunning ? t.common.loading : t.verify.lookupButton}>
+            {poolProbeRunning ? t.proofDrawer.probing : t.proofDrawer.runLive}
+          </StripActionLabel>
+        </button>
+      </WorkspaceHeaderStrip>
+      <div className="space-y-2">
+        <div className="lg:hidden">{health}</div>
+        <p className={pageSubtitle}>
+          {formatMessage(t.verify.subtitleTemplate, {
+            models: directory.models.length + MEDIA_MODELS.length,
+          })}
+        </p>
+      </div>
+
+      <AnimatePresence initial={false}>
+        {poolProbeOutcome && (
+          <motion.section
+            {...fadeMotion(reduceMotion, 0.18, 0.13)}
+            className="rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-foreground">
+                {t.extras.verify.optInChallenge}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPoolProbeOutcome(null)}
+                className="cursor-pointer text-muted-foreground hover:text-foreground instrument-press"
+                aria-label={t.common.close}
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+            {poolProbeOutcome.error ? (
+              <p className="mt-1 text-degraded">
+                <span>{poolProbeOutcome.error}</span>
+                {(poolProbeOutcome.status === 401 ||
+                  poolProbeOutcome.code === 'auth_required' ||
+                  poolProbeOutcome.code === 'no_connected_providers') && (
+                  <Link
+                    href="/keys"
+                    className="ms-1.5 font-medium text-foreground underline underline-offset-2 hover:text-verified"
+                  >
+                    {t.status.connectInKeys}
+                  </Link>
+                )}
+              </p>
+            ) : (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {(poolProbeOutcome.results ?? []).map((item) => (
+                  <div
+                    key={item.modelId}
+                    className="inline-flex items-center gap-2 rounded-md border border-border bg-background/60 px-2.5 py-1 font-mono text-[11px]"
+                  >
+                    <span
+                      className={
+                        item.ok ? (item.passed ? 'text-verified' : 'text-degraded') : 'text-failed'
+                      }
+                    >
+                      {item.ok
+                        ? typeof item.trustScore === 'number' && Number.isFinite(item.trustScore)
+                          ? `${item.trustScore}/100`
+                          : item.passed
+                            ? 'PASS'
+                            : 'FAIL'
+                        : 'ERR'}
+                    </span>
+                    <span className="text-foreground">{item.modelId}</span>
+                    {item.receiptId ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLookupId(item.receiptId!);
+                          void runReceiptLookup(item.receiptId!);
+                        }}
+                        className="cursor-pointer text-muted-foreground underline hover:text-foreground instrument-press"
+                      >
+                        {truncateMiddle(item.receiptId, 8, 4)}
+                      </button>
+                    ) : (
+                      <span className="text-muted-foreground">{item.error}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </motion.section>
+        )}
+      </AnimatePresence>
 
       {/* Borderless Receipt Lookup Bar (Direct on Canvas — Zero Gray Box) */}
       <section className="space-y-4 border-b border-border pb-7">
@@ -790,7 +861,7 @@ export function VerifyLedger({
               onChange={(e) => setLookupId(e.target.value)}
               dir="ltr"
               placeholder="rcpt_..."
-              aria-label="Wireseal receipt ID"
+              aria-label={t.proofDrawer.receiptId}
               className="w-full bg-transparent font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
           </div>
@@ -808,17 +879,20 @@ export function VerifyLedger({
           </button>
         </form>
 
-        <details data-receipt-lifecycle="true" className="group pt-0.5 text-[11px] text-muted-foreground">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
-            <span>
-              {lifecycleCopy.catalogLiveTitle} · {lifecycleCopy.signedResponseTitle} ·{' '}
-              {lifecycleCopy.savedReceiptTitle}
-            </span>
-            <ChevronDown
-              aria-hidden="true"
-              className="size-3 shrink-0 transition-transform duration-150 group-open:rotate-180"
-            />
-          </summary>
+        <MinimalDisclosure
+          compact
+          data-receipt-lifecycle="true"
+          className="group pt-0.5 text-[11px] text-muted-foreground"
+          summaryClassName="inline-flex cursor-pointer list-none items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden"
+          title={
+            <>
+              <span>
+                {lifecycleCopy.catalogLiveTitle} · {lifecycleCopy.signedResponseTitle} ·{' '}
+                {lifecycleCopy.savedReceiptTitle}
+              </span>
+            </>
+          }
+        >
           <div className="mt-2 grid gap-3 border-t border-border/60 pt-2.5 sm:grid-cols-3">
             <div>
               <div className="font-mono font-medium text-foreground">
@@ -845,9 +919,18 @@ export function VerifyLedger({
               </p>
             </div>
           </div>
-        </details>
+        </MinimalDisclosure>
 
-        <AnimatePresence initial={false} mode="wait">
+        {/* A new lookup must remove the old verdict synchronously. */}
+        <div role="status" aria-busy={lookupState.status === 'loading'} className="min-h-5">
+          {lookupState.status === 'loading' && (
+            <motion.div
+              {...fadeMotion(reduceMotion)}
+              className="min-h-32 text-xs text-muted-foreground"
+            >
+              {t.common.loading}
+            </motion.div>
+          )}
           {lookupState.status === 'error' && (
             <motion.div
               key={`lookup-error-${lookupState.message}`}
@@ -912,6 +995,21 @@ export function VerifyLedger({
                         <ShieldCheck className="size-3.5" />
                         {t.extras.verify.sampleNotice}
                       </span>
+                    ) : lookupState.signatureValid ? (
+                      <span className="inline-flex flex-wrap items-center gap-1.5 font-medium text-failed">
+                        <AlertTriangle className="size-3.5 shrink-0" />
+                        <span>
+                          {t.proofDrawer.validSignature} · {t.proofDrawer.mismatch}
+                        </span>
+                        {lookupState.ed25519Ms !== undefined && (
+                          <bdi
+                            dir="ltr"
+                            className="font-mono text-[11px] text-verified tabular-nums"
+                          >
+                            ({lookupState.ed25519Ms}ms)
+                          </bdi>
+                        )}
+                      </span>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 font-medium text-failed">
                         <AlertTriangle className="size-3.5" />
@@ -933,8 +1031,8 @@ export function VerifyLedger({
                           {t.extras.verify.pendingSync}
                         </span>
                       ) : lookupState.merkle?.status === 'pending' ? (
-                        <span className="font-mono text-[11px] text-degraded">
-                          Checkpoint lagging · retry
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          Checkpoint pending · retry
                         </span>
                       ) : (
                         <span className="font-mono text-[11px] text-failed">
@@ -946,7 +1044,7 @@ export function VerifyLedger({
                         onClick={() =>
                           openProofForModel(lookupState.receipt!.modelServed, lookupState.receipt)
                         }
-                        className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-foreground hover:underline underline-offset-4"
+                        className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-foreground hover:underline underline-offset-4 instrument-press"
                       >
                         {t.verify.fullProof}
                         <ArrowUpRight className="size-3" />
@@ -956,7 +1054,8 @@ export function VerifyLedger({
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-secondary-foreground">
                     <span>
-                      Model: <strong className="text-foreground">{lookupState.receipt.modelServed}</strong>
+                      Model:{' '}
+                      <strong className="text-foreground">{lookupState.receipt.modelServed}</strong>
                     </span>
                     <span>
                       Provider: {formatProviderShort(lookupState.receipt.upstreamProvider)}
@@ -995,7 +1094,7 @@ export function VerifyLedger({
                       />
                       <CopyButton
                         value={buildReceiptBadgeMarkdown(lookupState.receipt.receiptId)}
-                        label="Copy README Badge"
+                        label="Copy Inspect Link"
                         copiedLabel={t.common.copied}
                         className="h-7 rounded-full px-2.5 text-[11px]"
                       />
@@ -1015,62 +1114,150 @@ export function VerifyLedger({
                 </div>
               </motion.div>
             )}
-        </AnimatePresence>
+        </div>
       </section>
 
       {/* Active Incidents (Only rendered when >0 incidents exist) */}
-      {incidents.length > 0 && (
-        <section className="space-y-3 border-b border-border pb-7">
-          <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-failed">{t.extras.verify.recentAlerts}</h2>
-            <p className="text-xs text-muted-foreground">
-              {t.extras.verify.alertsSub}
-            </p>
-          </div>
-          <div className="divide-y divide-border">
-            {incidents.map((inc) => (
-              <div
-                key={inc.id}
-                className="flex flex-col gap-2 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={cn(
-                        'font-mono text-[11px] font-semibold',
-                        inc.type === 'forged-tool-blocked' || inc.type === 'silent-swap'
-                          ? 'text-failed'
-                          : 'text-degraded',
+      <AnimatePresence initial={false}>
+        {incidents.length > 0 && (
+          <motion.section
+            {...fadeMotion(reduceMotion)}
+            className="space-y-3 border-b border-border pb-7"
+          >
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-failed">{t.extras.verify.recentAlerts}</h2>
+              <p className="text-xs text-muted-foreground">{t.extras.verify.alertsSub}</p>
+            </div>
+            <div className="divide-y divide-border">
+              {groupedIncidents.map((group) => {
+                const inc = group.latest;
+                const hasMultiple = group.items.length > 1;
+                const isExpanded = expandedAlertGroups.has(group.key);
+                return (
+                  <div key={group.key} className="py-3 text-xs">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={cn(
+                              'font-mono text-[11px] font-semibold',
+                              inc.type === 'forged-tool-blocked' || inc.type === 'silent-swap'
+                                ? 'text-failed'
+                                : 'text-degraded',
+                            )}
+                          >
+                            {incidentBadgeLabel(inc.type)}
+                          </span>
+                          {hasMultiple && (
+                            <span
+                              dir="ltr"
+                              className="rounded-full border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground tabular-nums"
+                            >
+                              ×{group.items.length}
+                            </span>
+                          )}
+                          <bdi dir="ltr" className="font-mono text-foreground">
+                            {inc.modelId}
+                          </bdi>
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            · <bdi dir="ltr">{formatProviderShort(inc.provider)}</bdi> ·{' '}
+                            <span suppressHydrationWarning>
+                              {formatRelativeTime(inc.createdAt)}
+                            </span>
+                          </span>
+                        </div>
+                        <p className="text-xs text-muted-foreground">{inc.detail}</p>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-3">
+                        {hasMultiple && (
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() =>
+                              setExpandedAlertGroups((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(group.key)) next.delete(group.key);
+                                else next.add(group.key);
+                                return next;
+                              })
+                            }
+                            className="inline-flex cursor-pointer items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground instrument-press"
+                          >
+                            <span>
+                              {isExpanded
+                                ? t.observatory.showLess
+                                : formatMessage(t.workspace.events, { count: group.items.length })}
+                            </span>
+                            <ChevronDown
+                              aria-hidden="true"
+                              className={cn(
+                                'size-3 transition-transform duration-[180ms]',
+                                isExpanded && 'rotate-180',
+                              )}
+                            />
+                          </button>
+                        )}
+                        {inc.receiptId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLookupId(inc.receiptId!);
+                              void runReceiptLookup(inc.receiptId!);
+                            }}
+                            className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-xs text-verified hover:underline underline-offset-4 instrument-press"
+                          >
+                            <ShieldCheck className="size-3.5" />
+                            <bdi dir="ltr">{truncateMiddle(inc.receiptId, 10, 4)}</bdi>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <AnimatePresence initial={false}>
+                      {hasMultiple && isExpanded && (
+                        <motion.div
+                          key={`${group.key}-timeline`}
+                          {...accordionMotion(reduceMotion)}
+                          className="overflow-hidden"
+                        >
+                          <ul className="mt-2.5 space-y-1.5 border-s border-border ps-3">
+                            {group.items.map((item) => (
+                              <li
+                                key={item.id}
+                                className="flex flex-wrap items-baseline justify-between gap-2 text-[11px] text-muted-foreground"
+                              >
+                                <span className="min-w-0 truncate">{item.detail}</span>
+                                <span className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
+                                  <span suppressHydrationWarning>
+                                    {formatRelativeTime(item.createdAt)}
+                                  </span>
+                                  {item.receiptId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setLookupId(item.receiptId!);
+                                        void runReceiptLookup(item.receiptId!);
+                                      }}
+                                      className="cursor-pointer text-verified hover:underline underline-offset-4 instrument-press"
+                                    >
+                                      <bdi dir="ltr">{truncateMiddle(item.receiptId, 8, 4)}</bdi>
+                                    </button>
+                                  )}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </motion.div>
                       )}
-                    >
-                      {incidentBadgeLabel(inc.type)}
-                    </span>
-                    <span className="font-mono text-foreground">{inc.modelId}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      · {formatProviderShort(inc.provider)} ·{' '}
-                      <span suppressHydrationWarning>{formatRelativeTime(inc.createdAt)}</span>
-                    </span>
+                    </AnimatePresence>
                   </div>
-                  <p className="text-xs text-muted-foreground">{inc.detail}</p>
-                </div>
-                {inc.receiptId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLookupId(inc.receiptId!);
-                      void runReceiptLookup(inc.receiptId!);
-                    }}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-xs text-verified hover:underline underline-offset-4"
-                  >
-                    <ShieldCheck className="size-3.5" />
-                    {truncateMiddle(inc.receiptId, 10, 4)}
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+                );
+              })}
+            </div>
+          </motion.section>
+        )}
+      </AnimatePresence>
 
       {/* Curated Models Verification List — Matches Home 3C Hairline Style (Zero Gray Boxes) */}
       <section className="space-y-1">
@@ -1081,7 +1268,10 @@ export function VerifyLedger({
                 [
                   { id: 'all', label: `${t.verify.filterAll} (${directory.models.length})` },
                   { id: 'openrouter-free', label: `OpenRouter (${directory.eliteModels.length})` },
-                  { id: 'free-byok', label: `Free BYOK (${directory.optionalByokModels.length})` },
+                  {
+                    id: 'free-byok',
+                    label: `${t.workspace.freeByok} (${directory.optionalByokModels.length})`,
+                  },
                 ] as const
               ).map((tab) => {
                 const active = accessFilter === tab.id;
@@ -1092,7 +1282,7 @@ export function VerifyLedger({
                     aria-pressed={active}
                     onClick={() => setAccessFilter(tab.id)}
                     className={cn(
-                      'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
+                      'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150 instrument-press',
                       active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
@@ -1124,7 +1314,7 @@ export function VerifyLedger({
                   else e.currentTarget.blur();
                 }
               }}
-              aria-label="Filter verified models"
+              aria-label={t.status.searchPlaceholder}
               placeholder={formatMessage(t.verify.filterModelsPlaceholder, {
                 count: directory.models.length,
               })}
@@ -1134,8 +1324,8 @@ export function VerifyLedger({
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                aria-label="Clear filter"
-                className="cursor-pointer text-muted-foreground hover:text-foreground"
+                aria-label={t.common.reset}
+                className="cursor-pointer text-muted-foreground hover:text-foreground instrument-press"
               >
                 <X className="size-3.5" aria-hidden="true" />
               </button>
@@ -1146,11 +1336,7 @@ export function VerifyLedger({
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={accessFilter}
-            initial={
-              reduceMotion
-                ? { opacity: 0 }
-                : { opacity: 0, transform: 'translateY(4px)' }
-            }
+            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(4px)' }}
             animate={{
               opacity: 1,
               transform: 'translateY(0px)',
@@ -1168,113 +1354,117 @@ export function VerifyLedger({
             className="divide-y divide-border/80"
           >
             {filteredModels.map((entry) => {
-            const check = rowStates[entry.model.id];
-            const receipt = check?.receipt ?? entry.latestReceipt;
-            const isOnline = entry.liveAvailable && entry.healthState !== 'pruned';
-            const hasLiveZdrRoute =
-              isOnline &&
-              entry.model.routes.some(
-                (r) =>
-                  r.privacyPolicy === 'zdr' &&
-                  evaluateRouteHealth(r, { offlineProviders: offlineProviderSet }).live,
-              );
-            return (
-              <div
-                key={entry.model.id}
-                className="flex flex-col gap-2.5 px-2 py-3.5 transition-colors hover:bg-surface-hover sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="inline-flex items-center gap-2">
-                    <span
-                      className={cn(
-                        'size-1.5 shrink-0 rounded-full',
-                        isOnline ? 'bg-verified' : 'bg-failed',
-                      )}
-                      aria-hidden="true"
-                    />
-                    <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
-                      {entry.model.name}
-                    </span>
-                  </span>
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {formatProviderShort(entry.activeProvider)}
-                  </span>
-                  {hasLiveZdrRoute && (
-                    <span className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-verified">
-                      <Shield className="size-2.5" aria-hidden="true" />
-                      <span>ZDR</span>
-                    </span>
-                  )}
-                  {!isOnline ? (
-                    <span className="font-mono text-[11px] text-failed">{t.common.offline}</span>
-                  ) : receipt ? (
-                    <span
-                      dir="ltr"
-                      className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums"
-                    >
-                      ed25519:{truncateMiddle(receipt.signature, 6, 4)}
-                    </span>
-                  ) : null}
-                  {check?.status === 'error' && check.message && (
-                    <span className="text-xs text-failed">{check.message}</span>
-                  )}
-                </div>
-
-                {/* Clean Inline Actions */}
-                <div className="flex shrink-0 items-center gap-4 text-xs">
-                  {receipt ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={check?.status === 'checking'}
-                        onClick={() => void handleVerifyRowLocal(entry.model.id, receipt)}
+              const check = rowStates[entry.model.id];
+              const receipt = check?.receipt ?? entry.latestReceipt;
+              const isOnline = entry.liveAvailable && entry.healthState !== 'pruned';
+              const hasLiveZdrRoute =
+                isOnline &&
+                entry.model.routes.some(
+                  (r) =>
+                    r.privacyPolicy === 'zdr' &&
+                    evaluateRouteHealth(r, { offlineProviders: offlineProviderSet }).live,
+                );
+              return (
+                <div
+                  key={entry.model.id}
+                  className="flex flex-col gap-2.5 px-2 py-3.5 transition-colors hover:bg-surface-hover sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="inline-flex items-center gap-2">
+                      <span
                         className={cn(
-                          'inline-flex cursor-pointer items-center gap-1.5 font-medium hover:underline underline-offset-4 instrument-press',
-                          check?.status === 'verified'
-                            ? 'text-verified'
-                            : 'text-foreground',
+                          'size-1.5 shrink-0 rounded-full',
+                          isOnline ? 'bg-verified' : 'bg-failed',
                         )}
+                        aria-hidden="true"
+                      />
+                      <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
+                        {entry.model.name}
+                      </span>
+                    </span>
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {formatProviderShort(entry.activeProvider)}
+                    </span>
+                    {hasLiveZdrRoute && (
+                      <span className="inline-flex items-center gap-0.5 font-mono text-[10.5px] text-verified">
+                        <Shield className="size-2.5" aria-hidden="true" />
+                        <span>ZDR</span>
+                      </span>
+                    )}
+                    {!isOnline ? (
+                      <span className="font-mono text-[11px] text-failed">{t.common.offline}</span>
+                    ) : receipt ? (
+                      <span
+                        dir="ltr"
+                        className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums"
                       >
-                        {check?.status === 'checking' ? (
-                          <>
-                            <Loader2 className="size-3 animate-spin" />
-                            Checking...
-                          </>
-                        ) : check?.status === 'verified' ? (
-                          <>
-                            <CheckCircle2 className="size-3.5" />
-                            Verified ({check.durationMs}ms)
-                          </>
-                        ) : (
-                          t.verify.verifyReceipt
-                        )}
-                      </button>
+                        ed25519:{truncateMiddle(receipt.signature, 6, 4)}
+                      </span>
+                    ) : null}
+                    {check?.status === 'error' && check.message && (
+                      <span className="text-xs text-failed">{check.message}</span>
+                    )}
+                  </div>
 
+                  {/* Clean Inline Actions */}
+                  <div className="flex shrink-0 items-center gap-4 text-xs">
+                    {receipt ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={check?.status === 'checking'}
+                          onClick={() => void handleVerifyRowLocal(entry.model.id, receipt)}
+                          className={cn(
+                            'inline-flex cursor-pointer items-center gap-1.5 font-medium hover:underline underline-offset-4 instrument-press',
+                            check?.status === 'verified' ? 'text-verified' : 'text-foreground',
+                          )}
+                        >
+                          <motion.span
+                            key={check?.status ?? 'idle'}
+                            {...fadeMotion(reduceMotion)}
+                            className="inline-flex min-h-5 items-center gap-1"
+                          >
+                            {check?.status === 'checking' ? (
+                              <>
+                                <Loader2 className="size-3 animate-spin" />
+                                {t.common.loading}
+                              </>
+                            ) : check?.status === 'verified' ? (
+                              <>
+                                <CheckCircle2 className="size-3.5" />
+                                {t.common.verified} ({check.durationMs}ms)
+                              </>
+                            ) : (
+                              t.verify.verifyReceipt
+                            )}
+                          </motion.span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => openProofForModel(entry.model.id, receipt)}
+                          aria-label={`${t.verify.proof} — ${entry.model.name}`}
+                          className="inline-flex cursor-pointer items-center gap-0.5 text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
+                        >
+                          {t.verify.proof}
+                          <ArrowUpRight className="size-3 rtl:-scale-x-100" aria-hidden="true" />
+                        </button>
+                      </>
+                    ) : (
                       <button
                         type="button"
-                        onClick={() => openProofForModel(entry.model.id, receipt)}
+                        onClick={() => openProofForModel(entry.model.id)}
                         aria-label={`${t.verify.proof} — ${entry.model.name}`}
-                        className="inline-flex cursor-pointer items-center gap-0.5 text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
+                        className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
                       >
-                        {t.verify.proof}
+                        <span>{t.verify.proof}</span>
                         <ArrowUpRight className="size-3 rtl:-scale-x-100" aria-hidden="true" />
                       </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => openProofForModel(entry.model.id)}
-                      aria-label={`${t.verify.proof} — ${entry.model.name}`}
-                      className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
-                    >
-                      <span>{t.verify.proof}</span>
-                      <ArrowUpRight className="size-3 rtl:-scale-x-100" aria-hidden="true" />
-                    </button>
-                  )}
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
 
             {filteredModels.length === 0 && (
               <div className="py-10 text-center text-xs text-muted-foreground">
@@ -1299,7 +1489,7 @@ export function VerifyLedger({
               Technical proof &amp; audit tools
             </span>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Merkle log, JWKS, CLI &amp; failover simulator.
+              Merkle · JWKS · CLI · {t.verify.simulatorTitle}
             </p>
           </div>
           <ChevronDown
@@ -1339,276 +1529,307 @@ export function VerifyLedger({
             >
               <div className="pt-6">
                 <div className="space-y-8 border-t border-dashed border-border pt-6">
-          {/* Merkle Checkpoint & Feeds */}
-          <div className="space-y-4 border-b border-border pb-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="grid flex-1 grid-cols-2 gap-6 sm:grid-cols-4">
-                <div>
-                  <div className="text-[11px] text-muted-foreground">{t.extras.verify.treeSize}</div>
-                  <div dir="ltr" className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
-                    {directory.checkpoint ? `#${directory.checkpoint.treeSize}` : t.proofDrawer.pending}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-muted-foreground">{t.extras.verify.rootHash}</div>
-                  <div
-                    dir="ltr"
-                    className="mt-0.5 truncate font-mono text-xs text-foreground"
-                    title={directory.checkpoint?.rootHashBase64}
-                  >
-                    {directory.checkpoint
-                      ? truncateMiddle(directory.checkpoint.rootHashBase64, 10, 6)
-                      : t.proofDrawer.pending}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-muted-foreground">{t.extras.verify.signingKeyId}</div>
-                  <div dir="ltr" className="mt-0.5 truncate font-mono text-xs text-foreground">
-                    {directory.keyId ?? '—'}
-                  </div>
-                </div>
-                <div className="flex items-end gap-4 font-mono text-xs">
-                  <a
-                    dir="ltr"
-                    href="/.well-known/wireseal-jwks.json"
-                    className="text-foreground hover:underline underline-offset-4"
-                  >
-                    /.well-known/wireseal-jwks.json
-                  </a>
-                  <a
-                    href="/api/incidents?format=rss"
-                    target="_blank"
-                    rel="nofollow noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
-                  >
-                    <Rss className="size-3 text-verified" />
-                    {t.verify.rssFeed}
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => void handleRefreshRadar()}
-                    disabled={refreshingRadar}
-                    className="inline-flex cursor-pointer items-center gap-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
-                  >
-                    <RefreshCw className={cn('size-3', refreshingRadar && 'animate-spin')} />
-                    {t.verify.refresh}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {quantizationEntries.length > 0 && (
-              <div className="space-y-2.5 pt-2">
-                <div className="text-xs font-medium text-muted-foreground">
-                  OpenRouter endpoint quantization ({quantizationEntries.length} models)
-                </div>
-                <div className="grid gap-x-8 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {quantizationEntries.slice(0, 6).map(({ modelId, modelName, summary }) => (
-                    <div
-                      key={modelId}
-                      className="flex items-baseline justify-between gap-2 border-b border-border/60 py-1.5 text-xs"
-                    >
-                      <span dir="ltr" className="truncate font-medium text-foreground">
-                        {modelName}
-                      </span>
-                      <span
-                        dir="ltr"
-                        className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums"
-                      >
-                        <span className="text-verified">FP8+ {Math.round(summary.fp8PlusPct)}%</span>
-                        {' · '}4-bit {Math.round(summary.fourBitPct)}%
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Independent CLI + Public JWKS / Checkpoint */}
-          <div className="space-y-3 border-b border-border pb-6">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-xs font-semibold text-foreground">Trust Badges</h3>
-              <span className="text-[11px] text-muted-foreground">
-                Embed live SVG verification badges in READMEs and docs.
-              </span>
-            </div>
-            <div className="divide-y divide-border/70 border-y border-border/70">
-              {STATIC_TRUST_BADGES.map((badge) => (
-                <div
-                  key={badge.slug}
-                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={`/api/badge/${badge.slug}`}
-                      alt={badge.alt}
-                      height={20}
-                      className="h-5 w-auto shrink-0"
-                    />
-                    <span className="text-muted-foreground">{badge.title}</span>
-                  </div>
-                  <CopyButton
-                    value={buildTrustBadgeMarkdown(badge.slug)}
-                    label="Copy Markdown"
-                    copiedLabel={t.common.copied}
-                    className="h-7 rounded-full px-2.5 text-[11px]"
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid gap-8 border-b border-border pb-7 lg:grid-cols-2">
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <Terminal className="size-3.5 text-foreground" />
-                <h3 className="text-xs font-semibold text-foreground">
-                  {t.verify.independentCliTitle}
-                </h3>
-              </div>
-              <div className="divide-y divide-border/70">
-                {CLI_COMMANDS.map((item) => (
-                  <div key={item.cmd} className="space-y-1 py-2.5">
-                    <span className="block text-[11px] text-muted-foreground">{item.label}</span>
-                    <div className="flex items-center justify-between gap-2">
-                      <code
-                        dir="ltr"
-                        className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
-                      >
-                        {item.cmd}
-                      </code>
-                      <CopyButton value={item.cmd} iconOnly ariaLabel={`Copy ${item.label}`} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-3 lg:border-s lg:border-border lg:ps-8">
-              <div className="flex items-center justify-between gap-2 border-b border-border">
-                <LayoutGroup id="verify-crypto-tabs">
-                  <div className="flex items-center gap-5 text-xs">
-                    {(
-                      [
-                        { id: 'jwks', label: 'Ed25519 JWKS' },
-                        { id: 'checkpoint', label: 'C2SP Checkpoint' },
-                      ] as const
-                    ).map((tab) => {
-                      const active = cryptoTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => setCryptoTab(tab.id)}
-                          className={cn(
-                            'relative cursor-pointer pb-2.5 font-medium transition-colors',
-                            active
-                              ? 'text-foreground'
-                              : 'text-muted-foreground hover:text-foreground',
-                          )}
-                        >
-                          <span>{tab.label}</span>
-                          {active && (
-                            <motion.span
-                              layoutId="verify-crypto-pill"
-                              aria-hidden="true"
-                              transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                              className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
+                  {/* Merkle Checkpoint & Feeds */}
+                  <div className="space-y-4 border-b border-border pb-6">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="grid flex-1 grid-cols-2 gap-6 sm:grid-cols-4">
+                        <div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {t.extras.verify.treeSize}
+                          </div>
+                          <div
+                            dir="ltr"
+                            className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums"
+                          >
+                            {directory.checkpoint
+                              ? `#${directory.checkpoint.treeSize}`
+                              : t.proofDrawer.pending}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {t.extras.verify.rootHash}
+                          </div>
+                          <div
+                            dir="ltr"
+                            className="mt-0.5 truncate font-mono text-xs text-foreground"
+                            title={directory.checkpoint?.rootHashBase64}
+                          >
+                            {directory.checkpoint
+                              ? truncateMiddle(directory.checkpoint.rootHashBase64, 10, 6)
+                              : t.proofDrawer.pending}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {t.extras.verify.signingKeyId}
+                          </div>
+                          <div
+                            dir="ltr"
+                            className="mt-0.5 truncate font-mono text-xs text-foreground"
+                          >
+                            {directory.keyId ?? '—'}
+                          </div>
+                        </div>
+                        <div className="flex items-end gap-4 font-mono text-xs">
+                          <a
+                            dir="ltr"
+                            href="/.well-known/wireseal-jwks.json"
+                            className="text-foreground hover:underline underline-offset-4"
+                          >
+                            /.well-known/wireseal-jwks.json
+                          </a>
+                          <a
+                            href="/api/incidents?format=rss"
+                            target="_blank"
+                            rel="nofollow noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+                          >
+                            <Rss className="size-3 text-verified" />
+                            {t.verify.rssFeed}
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void handleRefreshRadar()}
+                            disabled={refreshingRadar}
+                            className="inline-flex cursor-pointer items-center gap-1 text-muted-foreground hover:text-foreground disabled:opacity-50 instrument-press"
+                          >
+                            <RefreshCw
+                              className={cn('size-3', refreshingRadar && 'animate-spin')}
                             />
-                          )}
-                        </button>
-                      );
-                    })}
+                            {t.verify.refresh}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {quantizationEntries.length > 0 && (
+                      <div className="space-y-2.5 pt-2">
+                        <div className="text-xs font-medium text-muted-foreground">
+                          OpenRouter endpoint quantization ({quantizationEntries.length} models)
+                        </div>
+                        <div className="grid gap-x-8 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
+                          {quantizationEntries
+                            .slice(0, 6)
+                            .map(({ modelId, modelName, summary }) => (
+                              <div
+                                key={modelId}
+                                className="flex items-baseline justify-between gap-2 border-b border-border/60 py-1.5 text-xs"
+                              >
+                                <span dir="ltr" className="truncate font-medium text-foreground">
+                                  {modelName}
+                                </span>
+                                <span
+                                  dir="ltr"
+                                  className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums"
+                                >
+                                  <span className="text-verified">
+                                    FP8+ {Math.round(summary.fp8PlusPct)}%
+                                  </span>
+                                  {' · '}4-bit {Math.round(summary.fourBitPct)}%
+                                </span>
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </LayoutGroup>
 
-                <CopyButton
-                  value={
-                    cryptoTab === 'jwks'
-                      ? JSON.stringify(directory.jwks, null, 2)
-                      : directory.checkpoint?.note ?? 'No C2SP checkpoint published yet.'
-                  }
-                  label="Copy"
-                  copiedLabel="Copied"
-                  className="mb-1.5"
-                />
-              </div>
+                  {/* Independent CLI + Public JWKS / Checkpoint */}
+                  <div className="space-y-3 border-b border-border pb-6">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <h3 className="text-xs font-semibold text-foreground">
+                        {t.workspace.trustBadges}
+                      </h3>
+                      <span className="text-[11px] text-muted-foreground">
+                        Embed live SVG verification badges in READMEs and docs.
+                      </span>
+                    </div>
+                    <div className="divide-y divide-border/70 border-y border-border/70">
+                      {STATIC_TRUST_BADGES.map((badge) => (
+                        <div
+                          key={badge.slug}
+                          className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={`/api/badge/${badge.slug}`}
+                              alt={badge.alt}
+                              height={20}
+                              className="h-5 w-auto shrink-0"
+                            />
+                            <span className="text-muted-foreground">{badge.title}</span>
+                          </div>
+                          <CopyButton
+                            value={buildTrustBadgeMarkdown(badge.slug)}
+                            label="Copy Markdown"
+                            copiedLabel={t.common.copied}
+                            className="h-7 rounded-full px-2.5 text-[11px]"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
 
-              <div className="overflow-hidden rounded-lg border border-border bg-inset">
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.pre
-                    key={cryptoTab}
-                    dir="ltr"
-                    tabIndex={0}
-                    role="region"
-                    aria-label={
-                      cryptoTab === 'jwks'
-                        ? 'Public Ed25519 JWKS JSON'
-                        : 'C2SP Signed Merkle Checkpoint'
-                    }
-                    initial={
-                      reduceMotion
-                        ? { opacity: 0 }
-                        : { opacity: 0, transform: 'translateY(3px)' }
-                    }
-                    animate={{
-                      opacity: 1,
-                      transform: 'translateY(0px)',
-                      transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
-                    }}
-                    exit={
-                      reduceMotion
-                        ? { opacity: 0, transition: { duration: 0.06 } }
-                        : {
-                            opacity: 0,
-                            transform: 'translateY(-2px)',
-                            transition: { duration: 0.11, ease: EASE_OUT },
+                  <div className="grid gap-8 border-b border-border pb-7 lg:grid-cols-2">
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-2">
+                        <Terminal className="size-3.5 text-foreground" />
+                        <h3 className="text-xs font-semibold text-foreground">
+                          {t.verify.independentCliTitle}
+                        </h3>
+                      </div>
+                      <div className="divide-y divide-border/70">
+                        {CLI_COMMANDS.map((item) => (
+                          <div key={item.cmd} className="space-y-1 py-2.5">
+                            <span className="block text-[11px] text-muted-foreground">
+                              {item.label}
+                            </span>
+                            <div className="flex items-center justify-between gap-2">
+                              <code
+                                dir="ltr"
+                                className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
+                              >
+                                {item.cmd}
+                              </code>
+                              <CopyButton
+                                value={item.cmd}
+                                iconOnly
+                                ariaLabel={`Copy ${item.label}`}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-3 lg:border-s lg:border-border lg:ps-8">
+                      <div className="flex items-center justify-between gap-2 border-b border-border">
+                        <LayoutGroup id="verify-crypto-tabs">
+                          <div className="flex items-center gap-5 text-xs">
+                            {(
+                              [
+                                { id: 'jwks', label: 'Ed25519 JWKS' },
+                                { id: 'checkpoint', label: 'C2SP Checkpoint' },
+                              ] as const
+                            ).map((tab) => {
+                              const active = cryptoTab === tab.id;
+                              return (
+                                <button
+                                  key={tab.id}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => setCryptoTab(tab.id)}
+                                  className={cn(
+                                    'relative cursor-pointer pb-2.5 font-medium transition-colors instrument-press',
+                                    active
+                                      ? 'text-foreground'
+                                      : 'text-muted-foreground hover:text-foreground',
+                                  )}
+                                >
+                                  <span>{tab.label}</span>
+                                  {active && (
+                                    <motion.span
+                                      layoutId="verify-crypto-pill"
+                                      aria-hidden="true"
+                                      transition={
+                                        reduceMotion ? { duration: 0.01 } : SPRING_CONTROL
+                                      }
+                                      className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
+                                    />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </LayoutGroup>
+
+                        <CopyButton
+                          value={
+                            cryptoTab === 'jwks'
+                              ? JSON.stringify(directory.jwks, null, 2)
+                              : (directory.checkpoint?.note ?? 'No C2SP checkpoint published yet.')
                           }
-                    }
-                    className="max-h-52 overflow-auto p-3.5 font-mono text-[11px] leading-relaxed text-secondary-foreground"
-                  >
-                    {cryptoTab === 'jwks'
-                      ? JSON.stringify(directory.jwks, null, 2)
-                      : directory.checkpoint?.note ??
-                        '# No C2SP Merkle checkpoint published yet.\n# Compacts every 15 minutes once receipts are persisted.'}
-                  </motion.pre>
-                </AnimatePresence>
-              </div>
-            </div>
-          </div>
+                          label="Copy"
+                          copiedLabel="Copied"
+                          className="mb-1.5"
+                        />
+                      </div>
 
-          {/* Routing & Failover Simulator */}
-          {(() => {
-            const simEntry =
-              directory.models.find((m) => m.model.id === simModelId) ?? directory.models[0];
-            if (!simEntry) return null;
-            return (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold text-foreground">
-                    {t.verify.simulatorTitle}
-                  </h3>
-                  <select
-                    aria-label="Select model to simulate failover"
-                    value={simEntry.model.id}
-                    onChange={(e) => setSimModelId(e.target.value)}
-                    className="h-8 border-b border-border bg-background px-2 text-xs text-foreground focus:border-foreground focus:outline-none"
-                  >
-                    {directory.models.map((m) => (
-                      <option key={m.model.id} value={m.model.id}>
-                        {m.model.name} ({m.model.routes.length}{' '}
-                        {m.model.routes.length === 1 ? 'route' : 'routes'})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <RoutingSimulator entry={simEntry} compact />
-              </div>
-            );
-          })()}
+                      <div className="overflow-hidden rounded-lg border border-border bg-inset">
+                        <AnimatePresence mode="wait" initial={false}>
+                          <motion.pre
+                            key={cryptoTab}
+                            dir="ltr"
+                            tabIndex={0}
+                            role="region"
+                            aria-label={
+                              cryptoTab === 'jwks'
+                                ? 'Public Ed25519 JWKS JSON'
+                                : 'C2SP Signed Merkle Checkpoint'
+                            }
+                            initial={
+                              reduceMotion
+                                ? { opacity: 0 }
+                                : { opacity: 0, transform: 'translateY(3px)' }
+                            }
+                            animate={{
+                              opacity: 1,
+                              transform: 'translateY(0px)',
+                              transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
+                            }}
+                            exit={
+                              reduceMotion
+                                ? { opacity: 0, transition: { duration: 0.06 } }
+                                : {
+                                    opacity: 0,
+                                    transform: 'translateY(-2px)',
+                                    transition: { duration: 0.11, ease: EASE_OUT },
+                                  }
+                            }
+                            className="max-h-52 overflow-auto p-3.5 font-mono text-[11px] leading-relaxed text-secondary-foreground"
+                          >
+                            {cryptoTab === 'jwks'
+                              ? JSON.stringify(directory.jwks, null, 2)
+                              : (directory.checkpoint?.note ??
+                                '# No C2SP Merkle checkpoint published yet.\n# Compacts every 15 minutes once receipts are persisted.')}
+                          </motion.pre>
+                        </AnimatePresence>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Routing & Failover Simulator */}
+                  {(() => {
+                    const simEntry =
+                      directory.models.find((m) => m.model.id === simModelId) ??
+                      directory.models[0];
+                    if (!simEntry) return null;
+                    return (
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-xs font-semibold text-foreground">
+                            {t.verify.simulatorTitle}
+                          </h3>
+                          <select
+                            aria-label={t.chat.modelPicker}
+                            value={simEntry.model.id}
+                            onChange={(e) => setSimModelId(e.target.value)}
+                            className="h-8 border-b border-border bg-background px-2 text-xs text-foreground focus:border-foreground focus:outline-none"
+                          >
+                            {directory.models.map((m) => (
+                              <option key={m.model.id} value={m.model.id}>
+                                {m.model.name} ({m.model.routes.length}{' '}
+                                {m.model.routes.length === 1 ? 'route' : 'routes'})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <RoutingSimulator entry={simEntry} compact />
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             </motion.div>

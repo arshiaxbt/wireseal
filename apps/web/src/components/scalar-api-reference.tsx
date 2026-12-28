@@ -55,16 +55,16 @@ const ENDPOINT_INDEX: ReadonlyArray<{
 const LazyApiReferenceReact = dynamic(
   () => import('./scalar-api-reference-client'),
   {
-    ssr: false,
-    loading: () => (
-      <div
-        role="status"
-        aria-live="polite"
-        className="flex min-h-[50vh] items-center justify-center border-y border-border bg-background px-6 py-16 text-xs text-muted-foreground"
-      >
-        Loading interactive OpenAPI 3.1 explorer…
-      </div>
-    ),
+  ssr: false,
+  loading: () => (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex min-h-[70dvh] items-center justify-center border-y border-border bg-background px-6 py-16 text-xs text-muted-foreground"
+    >
+      Loading interactive OpenAPI 3.1 explorer…
+    </div>
+  ),
   },
 );
 
@@ -122,14 +122,14 @@ export function ScalarApiReference({ specUrl = '/openapi.json' }: ScalarApiRefer
 
   if (interactiveEnabled) {
     return (
-      <div data-scalar-reference="true" className="min-h-[70vh] w-full overflow-x-clip">
+      <div data-scalar-reference="true" className="min-h-[70dvh] w-full overflow-x-clip">
         <LazyApiReferenceReact configuration={configuration} />
       </div>
     );
   }
 
   return (
-    <div data-scalar-reference="index" className="mx-auto w-full max-w-5xl space-y-8 px-5 py-8 sm:px-8">
+    <div data-scalar-reference="index" className="min-h-[70dvh] w-full space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-6">
         <div className="max-w-[60ch] space-y-1.5">
           <p className="text-sm font-medium text-foreground">

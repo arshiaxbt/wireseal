@@ -1,6 +1,7 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { Accordion, OverlayPresence, type OverlayProps } from './animated-panels';
 import * as React from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -34,7 +35,7 @@ import { trackFunnelEvent } from '@/lib/analytics';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { CopyButton } from './copy-button';
-import { EASE_DRAWER, EASE_OUT } from '@/lib/motion';
+import { EASE_OUT, drawerMotion, fadeMotion } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn, formatRelativeTime, truncateMiddle } from '@/lib/utils';
@@ -49,9 +50,15 @@ type LocalVerifyState =
       kid: string;
       merkle: BrowserMerkleVerifyResult;
     }
-  | { status: 'invalid'; code: Extract<BrowserVerifyResult, { ok: false }>['code'] };
+  | {
+      status: 'invalid';
+      code: Extract<BrowserVerifyResult, { ok: false }>['code'];
+      signatureValid?: boolean;
+      durationMs?: number;
+      kid?: string;
+    };
 
-export function ProofDrawer() {
+export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
   const { proofTarget, closeProof, directory, apiBaseUrl, onReceiptMinted, zdrOnly } =
     useWireseal();
   const { isRtl, locale, dir, t } = useI18n();
@@ -160,7 +167,13 @@ export function ProofDrawer() {
             zdrEnforced: Boolean(receiptToVerify.zdrEnforced),
           });
         } else {
-          setVerifyState({ status: 'invalid', code: sigResult.code });
+          setVerifyState({
+            status: 'invalid',
+            code: sigResult.code,
+            signatureValid: sigResult.signatureValid,
+            durationMs: sigResult.durationMs,
+            kid: sigResult.kid,
+          });
         }
       } catch {
         if (verifySeqRef.current !== seq) return;
@@ -223,7 +236,9 @@ export function ProofDrawer() {
         zdrEnforced: Boolean(data.zdrEnforced ?? data.receipt.zdrEnforced),
       });
       onReceiptMinted(targetModelId, data.receipt);
-      setLiveOutput(data.outputPreview || JSON.stringify(data.telemetry ?? { passed: data.passed }, null, 2));
+      setLiveOutput(
+        data.outputPreview || JSON.stringify(data.telemetry ?? { passed: data.passed }, null, 2),
+      );
       await runBrowserEd25519Verify(data.receipt, data.publicJwk, merkleBundle);
     } catch {
       if (controller.signal.aborted || liveSeqRef.current !== seq) return;
@@ -246,7 +261,7 @@ export function ProofDrawer() {
   );
   const receipt = hasMissingExpectedReceipt
     ? null
-    : (activeReceipt ?? (expectedReceiptId ? null : entry?.latestReceipt ?? null));
+    : (activeReceipt ?? (expectedReceiptId ? null : (entry?.latestReceipt ?? null)));
   const failovers = receipt?.failoverCount ?? 0;
   const cliCmd = receipt
     ? `npx wireseal-verify receipt ${receipt.receiptId}`
@@ -263,7 +278,7 @@ export function ProofDrawer() {
     : '/keys';
 
   return (
-    <AnimatePresence>
+    <OverlayPresence onPresenceChange={onPresenceChange}>
       {proofTarget && entry && (
         <div
           key="proof-drawer-dialog"
@@ -274,46 +289,18 @@ export function ProofDrawer() {
           aria-labelledby="proof-drawer-title"
         >
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{
-              opacity: 1,
-              transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
-            }}
-            exit={{
-              opacity: 0,
-              transition: { duration: reduceMotion ? 0.06 : 0.13, ease: EASE_OUT },
-            }}
+            {...fadeMotion(reduceMotion, 0.16, 0.11)}
             onClick={closeProof}
             className="fixed inset-0 bg-black/55 backdrop-blur-xs"
           />
 
           <motion.aside
             ref={drawerRef}
-            initial={
-              reduceMotion
-                ? { opacity: 0 }
-                : { transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)' }
-            }
-            animate={
-              reduceMotion
-                ? { opacity: 1, transition: { duration: 0.1, ease: EASE_OUT } }
-                : {
-                    transform: 'translateX(0%)',
-                    transition: { duration: 0.28, ease: EASE_DRAWER },
-                  }
-            }
-            exit={
-              reduceMotion
-                ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
-                : {
-                    transform: isRtl ? 'translateX(-100%)' : 'translateX(100%)',
-                    transition: { duration: 0.2, ease: EASE_DRAWER },
-                  }
-            }
-            className="relative z-10 flex h-full w-full max-w-xl flex-col border-s border-border-strong bg-background text-foreground shadow-2xl"
+            {...drawerMotion(reduceMotion, isRtl)}
+            className="relative z-10 flex h-full w-full max-w-xl flex-col border-s border-border-strong bg-surface-solid text-foreground shadow-2xl"
           >
             {/* Header */}
-            <div className="flex items-start justify-between gap-3 border-b border-border px-6 py-4">
+            <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-4 sm:px-6">
               <div className="flex min-w-0 flex-col gap-1.5">
                 <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
                   {(() => {
@@ -390,7 +377,8 @@ export function ProofDrawer() {
                   <bdi dir="ltr">{receipt ? receipt.modelServed : entry.model.id}</bdi> ·{' '}
                   <bdi dir="ltr">
                     {formatProviderShort(receipt?.upstreamProvider ?? entry.activeProvider)}
-                  </bdi> ·{' '}
+                  </bdi>{' '}
+                  ·{' '}
                   {receipt ? (
                     <span suppressHydrationWarning>
                       {formatMessage(copy.signed, {
@@ -414,14 +402,12 @@ export function ProofDrawer() {
             </div>
 
             {/* Scrollable Body — Unified 3C Inline Ledger */}
-            <div className="flex-1 overflow-y-auto px-6 py-5">
+            <div className="flex-1 overflow-y-auto px-6 py-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
               <div className="flex flex-col divide-y divide-border">
                 {/* BLOCK 1: Real Persisted Cryptographic Receipt + [Verify Local] */}
                 <section className="flex flex-col gap-3 pb-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold text-foreground">
-                      {copy.receipt}
-                    </h3>
+                    <h3 className="text-xs font-semibold text-foreground">{copy.receipt}</h3>
                     {receipt && (
                       <div className="flex flex-wrap items-center gap-1.5">
                         <CopyButton
@@ -552,9 +538,25 @@ export function ProofDrawer() {
                             }
                             className="overflow-hidden"
                           >
-                            <div className="flex items-center gap-2 border-s-2 border-failed ps-3 py-1 text-xs text-failed">
-                              <AlertTriangle className="size-3.5 shrink-0" />
-                              <span>{copy[verifyState.code]}</span>
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-s-2 border-failed ps-3 py-1 text-xs">
+                              <span className="inline-flex items-center gap-1.5 font-medium text-failed">
+                                <AlertTriangle className="size-3.5 shrink-0" />
+                                <span>
+                                  {verifyState.signatureValid
+                                    ? `Signature valid · ${copy[verifyState.code]}`
+                                    : copy[verifyState.code]}
+                                </span>
+                              </span>
+                              {verifyState.signatureValid &&
+                                verifyState.durationMs !== undefined &&
+                                verifyState.kid && (
+                                  <span
+                                    dir="ltr"
+                                    className="font-mono text-[11px] text-verified tabular-nums"
+                                  >
+                                    {verifyState.durationMs}ms · {verifyState.kid}
+                                  </span>
+                                )}
                             </div>
                           </motion.div>
                         )}
@@ -637,15 +639,22 @@ export function ProofDrawer() {
                                 ? t.common.zdrOnly
                                 : receipt.privacyPolicy
                                   ? privacyLabels[receipt.privacyPolicy]
-                                  : copy.standard} ·{' '}
+                                  : copy.standard}{' '}
+                              ·{' '}
                               {failovers === 1
                                 ? copy.oneFailover
                                 : formatMessage(copy.failovers, { count: failovers })}
-                              {receipt.attemptedProviders && receipt.attemptedProviders.length > 0 && (
-                                <bdi dir="ltr">
-                                  {' '}({receipt.attemptedProviders.map(formatProviderShort).join(' → ')})
-                                </bdi>
-                              )}
+                              {receipt.attemptedProviders &&
+                                receipt.attemptedProviders.length > 0 && (
+                                  <bdi dir="ltr">
+                                    {' '}
+                                    (
+                                    {receipt.attemptedProviders
+                                      .map(formatProviderShort)
+                                      .join(' → ')}
+                                    )
+                                  </bdi>
+                                )}
                             </>
                           }
                           status={receipt.zdrEnforced ? 'verified' : undefined}
@@ -675,7 +684,10 @@ export function ProofDrawer() {
                               <>
                                 {formatMessage(copy.leaf, { index: receipt.merkleIndex })}
                                 {receipt.merkleRoot && (
-                                  <bdi dir="ltr"> · {truncateMiddle(receipt.merkleRoot, 12, 6)}</bdi>
+                                  <bdi dir="ltr">
+                                    {' '}
+                                    · {truncateMiddle(receipt.merkleRoot, 12, 6)}
+                                  </bdi>
                                 )}
                               </>
                             ) : (
@@ -683,12 +695,14 @@ export function ProofDrawer() {
                             )
                           }
                           status={
-                            verifyState.status === 'valid' && verifyState.merkle.status === 'verified'
+                            verifyState.status === 'valid' &&
+                            verifyState.merkle.status === 'verified'
                               ? 'verified'
                               : undefined
                           }
                           badge={
-                            verifyState.status === 'valid' && verifyState.merkle.status === 'verified'
+                            verifyState.status === 'valid' &&
+                            verifyState.merkle.status === 'verified'
                               ? copy.proven
                               : receipt.merkleIndex !== null && receipt.merkleIndex !== undefined
                                 ? copy.compacted
@@ -703,9 +717,7 @@ export function ProofDrawer() {
                 {/* BLOCK 3: Real 24h Passive Telemetry & Quantization (Hairline Grid) */}
                 <section className="flex flex-col gap-3 py-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold text-foreground">
-                      {copy.telemetry}
-                    </h3>
+                    <h3 className="text-xs font-semibold text-foreground">{copy.telemetry}</h3>
                   </div>
 
                   <div className="grid grid-cols-2 gap-px border-y border-border/70 bg-border/70 sm:grid-cols-4">
@@ -744,9 +756,7 @@ export function ProofDrawer() {
                       <div className="text-[10.5px] text-muted-foreground">
                         <bdi dir="ltr">p50</bdi> {t.status.colLatency}
                       </div>
-                      <div
-                        className="mt-1 flex flex-wrap items-baseline gap-1.5 font-mono text-sm font-semibold text-foreground tabular-nums"
-                      >
+                      <div className="mt-1 flex flex-wrap items-baseline gap-1.5 font-mono text-sm font-semibold text-foreground tabular-nums">
                         <span dir="ltr">
                           {entry.passive.p50TtftMs !== null
                             ? `${Math.round(entry.passive.p50TtftMs)}ms`
@@ -765,22 +775,24 @@ export function ProofDrawer() {
 
                     <div className="bg-surface-solid px-3 py-2.5">
                       <div className="text-[10.5px] text-muted-foreground">{copy.toolSafety}</div>
-                      <div
-                        className="mt-1 flex flex-wrap items-baseline gap-1.5 font-mono text-sm font-semibold text-foreground tabular-nums"
-                      >
+                      <div className="mt-1 flex flex-wrap items-baseline gap-1.5 font-mono text-sm font-semibold text-foreground tabular-nums">
                         <span dir="ltr">
                           {entry.passive.toolSafetyPct !== null
                             ? `${entry.passive.toolSafetyPct}%`
                             : '—'}
                         </span>
                         <span className="text-[10.5px] font-normal text-muted-foreground">
-                          {formatMessage(copy.blockedCount, { count: entry.passive.toolBlockCount24h })}
+                          {formatMessage(copy.blockedCount, {
+                            count: entry.passive.toolBlockCount24h,
+                          })}
                         </span>
                       </div>
                     </div>
 
                     <div className="bg-surface-solid px-3 py-2.5">
-                      <div className="text-[10.5px] text-muted-foreground">{t.status.colQuantization}</div>
+                      <div className="text-[10.5px] text-muted-foreground">
+                        {t.status.colQuantization}
+                      </div>
                       <div
                         dir={entry.quantization ? 'ltr' : dir}
                         className="mt-1 font-mono text-xs font-semibold text-foreground tabular-nums"
@@ -797,23 +809,21 @@ export function ProofDrawer() {
                 <section className="flex flex-col gap-3 pt-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-xs font-semibold text-foreground">
-                        {copy.runLive}
-                      </h3>
-                      <p className="text-[11px] text-muted-foreground">
-                        {copy.keyHint}
-                      </p>
+                      <h3 className="text-xs font-semibold text-foreground">{copy.runLive}</h3>
+                      <p className="text-[11px] text-muted-foreground">{copy.keyHint}</p>
                     </div>
                     <button
                       type="button"
+                      aria-controls="challenge-options"
+                      aria-expanded={showAdvancedChallenge}
                       onClick={() => setShowAdvancedChallenge((prev) => !prev)}
-                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground instrument-press"
                     >
                       <span>{showAdvancedChallenge ? copy.hideOptions : copy.customize}</span>
                     </button>
                   </div>
 
-                  {showAdvancedChallenge && (
+                  <Accordion open={showAdvancedChallenge} id="challenge-options">
                     <div className="flex flex-col gap-2.5">
                       <div className="flex items-end gap-2">
                         <label className="flex flex-1 flex-col gap-1">
@@ -834,7 +844,7 @@ export function ProofDrawer() {
                           }}
                           title={copy.newNonce}
                           aria-label={copy.newNonce}
-                          className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border px-2.5 font-mono text-[11px] text-muted-foreground hover:border-border-strong hover:text-foreground"
+                          className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border px-2.5 font-mono text-[11px] text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
                         >
                           <RefreshCw className="size-3" />
                         </button>
@@ -855,9 +865,7 @@ export function ProofDrawer() {
                       </label>
 
                       <label className="flex flex-col gap-1">
-                        <span className="text-[11px] text-muted-foreground">
-                          {copy.prompt}
-                        </span>
+                        <span className="text-[11px] text-muted-foreground">{copy.prompt}</span>
                         <textarea
                           rows={2}
                           dir="auto"
@@ -867,7 +875,7 @@ export function ProofDrawer() {
                         />
                       </label>
                     </div>
-                  )}
+                  </Accordion>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <span className="font-mono text-[10.5px] text-muted-foreground">
@@ -886,7 +894,8 @@ export function ProofDrawer() {
                       </span>
                       {liveSelectedMeta ? (
                         <bdi dir="ltr">
-                          {' '}· last: {formatProviderShort(liveSelectedMeta.provider)} (
+                          {' '}
+                          · last: {formatProviderShort(liveSelectedMeta.provider)} (
                           {liveSelectedMeta.zdrEnforced ? 'ZDR' : 'non-ZDR'})
                         </bdi>
                       ) : null}
@@ -945,7 +954,9 @@ export function ProofDrawer() {
                                   className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90"
                                 >
                                   <Zap className="size-3" />
-                                  {formatMessage(copy.connectOAuth, { provider: directOAuth.providerName })}
+                                  {formatMessage(copy.connectOAuth, {
+                                    provider: directOAuth.providerName,
+                                  })}
                                   <ArrowRight className="size-3 rtl:rotate-180" />
                                 </a>
                               ) : (
@@ -1024,7 +1035,7 @@ export function ProofDrawer() {
           </motion.aside>
         </div>
       )}
-    </AnimatePresence>
+    </OverlayPresence>
   );
 }
 

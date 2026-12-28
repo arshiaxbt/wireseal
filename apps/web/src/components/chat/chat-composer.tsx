@@ -1,6 +1,9 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { SPRING_CONTROL, fadeMotion, accordionMotion } from '@/lib/motion';
+import { FloatingPanel } from '../animated-panels';
 import * as React from 'react';
 import {
   ArrowUp,
@@ -14,7 +17,6 @@ import {
   X,
 } from 'lucide-react';
 import type { ChatModifierFlags } from '@/lib/chat-stream';
-import type { Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn } from '@/lib/utils';
 
@@ -175,9 +177,11 @@ export function ChatComposer({
   onSubmit,
   onStop,
 }: ChatComposerProps) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const reduceMotion = useReducedMotion();
+  const optionsPanel = React.useRef<HTMLDivElement>(null);
   const optionsRef = React.useRef<HTMLDivElement | null>(null);
   const optionsTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const mountedRef = React.useRef(true);
@@ -201,7 +205,11 @@ export function ChatComposer({
   React.useEffect(() => {
     if (!optionsOpen) return;
     function onPointerDown(e: MouseEvent) {
-      if (optionsRef.current && !optionsRef.current.contains(e.target as Node)) {
+      if (
+        optionsRef.current &&
+        !optionsRef.current.contains(e.target as Node) &&
+        !optionsPanel.current?.contains(e.target as Node)
+      ) {
         setOptionsOpen(false);
       }
     }
@@ -220,12 +228,12 @@ export function ChatComposer({
     };
   }, [optionsOpen]);
 
-  // Auto-resize textarea cleanly from exact 36px single-line height up to 200px
-  React.useEffect(() => {
+  // Only typed content should grow the composer. Long placeholders wrap on narrow screens.
+  React.useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(200, Math.max(36, el.scrollHeight))}px`;
+    if (value) el.style.height = `${Math.min(200, Math.max(36, el.scrollHeight))}px`;
   }, [value]);
 
   const imageErrorMessage = t.extras.chat.imageAttachError;
@@ -306,117 +314,189 @@ export function ChatComposer({
   const visibleModifiers = isVirtualRouter
     ? MODIFIER_ITEMS.filter((item) => item.key !== 'neverStop')
     : MODIFIER_ITEMS;
-  const activeModifierCount = visibleModifiers.reduce(
-    (count, item) => count + (modifiers[item.key] ? 1 : 0),
-    0,
-  );
+  const activeModifierItems = visibleModifiers.filter((item) => modifiers[item.key]);
+  const activePillNames: Record<keyof ChatModifierFlags, string> = {
+    neverStop: t.chat.fallbackToggle,
+    zdr: 'ZDR',
+    redact: t.extras.chat.modRedact,
+    cache: t.extras.chat.modCache,
+    online: t.extras.chat.webSearchLabel,
+  };
 
   return (
-    <div className="shrink-0 border-t border-border bg-background/95 px-3 py-3 backdrop-blur-md sm:px-6">
+    <div className="shrink-0 border-t border-border bg-background/95 px-4 py-3 backdrop-blur-md sm:px-6">
       <div className="mx-auto w-full max-w-[760px] space-y-2">
-        {(activeModelCooldownLabel || zdrOnlineNotice || attachError) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex flex-wrap items-center gap-2">
-              {zdrOnlineNotice && (
-                <p className="text-degraded" role="status">
-                  {t.chat.zdrOnlineConflict}
-                </p>
-              )}
-              {attachError && (
-                <div role="alert" className="inline-flex items-center gap-1.5 text-failed">
-                  <span>{attachError}</span>
-                  <button
-                    type="button"
-                    onClick={() => setAttachError(null)}
-                    aria-label={t.common.close}
-                    className="inline-flex size-4 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="size-3" aria-hidden="true" />
-                  </button>
+        <AnimatePresence initial={false}>
+          {(activeModifierItems.length > 0 ||
+            activeModelCooldownLabel ||
+            zdrOnlineNotice ||
+            attachError) && (
+            <motion.div
+              key="notices"
+              {...accordionMotion(reduceMotion)}
+              className="overflow-hidden"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <AnimatePresence initial={false}>
+                    {activeModifierItems.length > 0 && (
+                      <motion.div
+                        {...fadeMotion(reduceMotion, 0.16, 0.11)}
+                        role="group"
+                        aria-label={t.extras.chat.optionsButtonLabel}
+                        className="inline-flex flex-wrap items-center gap-1 rounded-full border border-verified/35 bg-verified-bg/40 px-2 py-0.5 font-mono text-[10px] font-medium text-verified"
+                      >
+                        <AnimatePresence initial={false}>
+                          {activeModifierItems.map((item, idx) => (
+                            <motion.span
+                              layout="position"
+                              key={item.key}
+                              className="inline-flex items-center gap-1"
+                              {...fadeMotion(reduceMotion, 0.16, 0.11)}
+                            >
+                              {idx > 0 && (
+                                <span aria-hidden="true" className="opacity-45">
+                                  ·
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onToggleModifier(item.key)}
+                                aria-label={`${t.common.remove} ${activePillNames[item.key]}`}
+                                className="instrument-press cursor-pointer hover:underline underline-offset-2"
+                              >
+                                <bdi>{activePillNames[item.key]}</bdi>
+                              </button>
+                            </motion.span>
+                          ))}
+                        </AnimatePresence>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                  {zdrOnlineNotice && (
+                    <p className="text-degraded" role="status">
+                      {t.chat.zdrOnlineConflict}
+                    </p>
+                  )}
+                  {attachError && (
+                    <div role="alert" className="inline-flex items-center gap-1.5 text-failed">
+                      <span>{attachError}</span>
+                      <button
+                        type="button"
+                        onClick={() => setAttachError(null)}
+                        aria-label={t.common.close}
+                        className="inline-flex size-4 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground instrument-press"
+                      >
+                        <X className="size-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
 
-            {activeModelCooldownLabel && (
-              <span
-                role="status"
-                dir="ltr"
-                className="inline-flex items-center gap-1 rounded-full border border-degraded/45 bg-degraded/10 px-2 py-0.5 font-mono text-[10px] font-medium text-degraded"
-              >
-                <span className="size-1.5 rounded-full bg-degraded" aria-hidden="true" />
-                {activeModelCooldownLabel}
-              </span>
-            )}
-          </div>
-        )}
+                {activeModelCooldownLabel && (
+                  <span
+                    role="status"
+                    dir="ltr"
+                    className="inline-flex items-center gap-1 rounded-full border border-degraded/45 bg-degraded/10 px-2 py-0.5 font-mono text-[10px] font-medium text-degraded"
+                  >
+                    <span className="size-1.5 rounded-full bg-degraded" aria-hidden="true" />
+                    {activeModelCooldownLabel}
+                  </span>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Attached Image Preview + Vision vs OCR Toggle */}
-        {attachment && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-2.5 py-2">
-            <div className="flex min-w-0 items-center gap-2.5">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={attachment.previewUrl}
-                alt={attachment.name}
-                className="size-11 shrink-0 rounded-lg border border-border object-cover"
-              />
-              <div className="min-w-0 text-xs">
-                <div dir="auto" className="max-w-[180px] truncate font-medium text-foreground">
-                  {attachment.name}
+        <AnimatePresence initial={false}>
+          {attachment && (
+            <motion.div
+              key="attachment"
+              {...accordionMotion(reduceMotion)}
+              className="overflow-hidden"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-2.5 py-2">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={attachment.previewUrl}
+                    alt={attachment.name}
+                    className="size-11 shrink-0 rounded-lg border border-border object-cover"
+                  />
+                  <div className="min-w-0 text-xs">
+                    <div dir="auto" className="max-w-[180px] truncate font-medium text-foreground">
+                      {attachment.name}
+                    </div>
+                    <div dir="ltr" className="font-mono text-[10px] text-muted-foreground">
+                      {attachment.width}×{attachment.height}
+                    </div>
+                  </div>
                 </div>
-                <div dir="ltr" className="font-mono text-[10px] text-muted-foreground">
-                  {attachment.width}×{attachment.height}
+
+                <div className="flex items-center gap-2">
+                  <div
+                    role="group"
+                    aria-label={t.workspace.processing}
+                    className="inline-flex rounded-full border border-border bg-inset p-0.5 text-[11px]"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={attachment.mode === 'vision'}
+                      onClick={() => onAttachmentChange({ ...attachment, mode: 'vision' })}
+                      className={cn(
+                        'relative isolate instrument-press inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2.5 font-medium transition-colors',
+                        attachment.mode === 'vision'
+                          ? 'text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {attachment.mode === 'vision' && (
+                        <motion.span
+                          layoutId="chat-image-mode"
+                          transition={SPRING_CONTROL}
+                          className="absolute inset-0 -z-10 rounded-full bg-primary"
+                        />
+                      )}{' '}
+                      <Eye className="size-3" aria-hidden="true" />
+                      <span>{t.chat.modeVision}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={attachment.mode === 'ocr'}
+                      onClick={() => onAttachmentChange({ ...attachment, mode: 'ocr' })}
+                      className={cn(
+                        'relative isolate instrument-press inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2.5 font-medium transition-colors',
+                        attachment.mode === 'ocr'
+                          ? 'text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {attachment.mode === 'ocr' && (
+                        <motion.span
+                          layoutId="chat-image-mode"
+                          transition={SPRING_CONTROL}
+                          className="absolute inset-0 -z-10 rounded-full bg-primary"
+                        />
+                      )}{' '}
+                      <FileText className="size-3" aria-hidden="true" />
+                      <span>{t.chat.modeOcr}</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleClearAttachment}
+                    aria-label={t.common.remove}
+                    className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground instrument-press"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div
-                role="group"
-                aria-label="Image processing mode"
-                className="inline-flex rounded-full border border-border bg-inset p-0.5 text-[11px]"
-              >
-                <button
-                  type="button"
-                  aria-pressed={attachment.mode === 'vision'}
-                  onClick={() => onAttachmentChange({ ...attachment, mode: 'vision' })}
-                  className={cn(
-                    'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2.5 font-medium transition-colors',
-                    attachment.mode === 'vision'
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <Eye className="size-3" aria-hidden="true" />
-                  <span>{t.chat.modeVision}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={attachment.mode === 'ocr'}
-                  onClick={() => onAttachmentChange({ ...attachment, mode: 'ocr' })}
-                  className={cn(
-                    'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2.5 font-medium transition-colors',
-                    attachment.mode === 'ocr'
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <FileText className="size-3" aria-hidden="true" />
-                  <span>{t.chat.modeOcr}</span>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleClearAttachment}
-                aria-label={t.common.remove}
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-              >
-                <X className="size-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        )}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Unified Hairline Input Frame */}
         <div
@@ -484,31 +564,23 @@ export function ChatComposer({
                 title={t.extras.chat.optionsButtonLabel}
                 onClick={() => setOptionsOpen((prev) => !prev)}
                 className={cn(
-                  'relative inline-flex h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl px-2 transition-colors instrument-press',
-                  optionsOpen || activeModifierCount > 0
+                  'relative inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors instrument-press',
+                  optionsOpen || activeModifierItems.length > 0
                     ? 'bg-verified-bg/60 text-verified'
                     : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
                 )}
               >
                 <SlidersHorizontal className="size-4" aria-hidden="true" />
-                {activeModifierCount > 0 && (
-                  <span
-                    dir="ltr"
-                    className="font-mono text-[10px] font-semibold leading-none tabular-nums"
-                  >
-                    {activeModifierCount}
-                  </span>
-                )}
               </button>
 
-              <div
+              <FloatingPanel
+                open={optionsOpen}
+                anchor={optionsTriggerRef}
+                panel={optionsPanel}
+                above
                 role="dialog"
                 aria-label={t.extras.chat.optionsButtonLabel}
-                hidden={!optionsOpen}
-                className={cn(
-                  'panel-enter absolute bottom-[calc(100%+8px)] start-0 z-40 w-60 rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl',
-                  !optionsOpen && 'hidden',
-                )}
+                className="w-60 p-1.5"
               >
                 <div className="space-y-0.5">
                   {visibleModifiers.map((item) => {
@@ -538,19 +610,27 @@ export function ChatComposer({
                       >
                         <span className="min-w-0 truncate font-medium">{humanLabel}</span>
                         <span className="flex shrink-0 items-center gap-1.5">
-                          <span
-                            dir="ltr"
-                            className="font-mono text-[10.5px] text-muted-foreground"
-                          >
+                          <span dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
                             {item.label}
                           </span>
-                          {active && <Check className="size-3.5 shrink-0 text-verified" aria-hidden="true" />}
+                          <span className="size-3.5">
+                            <AnimatePresence initial={false}>
+                              {active && (
+                                <motion.span {...fadeMotion(reduceMotion)}>
+                                  <Check
+                                    className="size-3.5 shrink-0 text-verified"
+                                    aria-hidden="true"
+                                  />
+                                </motion.span>
+                              )}
+                            </AnimatePresence>
+                          </span>
                         </span>
                       </button>
                     );
                   })}
                 </div>
-              </div>
+              </FloatingPanel>
             </div>
           </div>
 
@@ -564,29 +644,35 @@ export function ChatComposer({
             onKeyDown={handleKeyDown}
             aria-label={t.chat.composerPlaceholder}
             placeholder={t.chat.composerPlaceholder}
-            className="max-h-[200px] min-h-[36px] flex-1 resize-none bg-transparent py-[7px] text-sm leading-[22px] text-foreground placeholder:text-muted-foreground focus:outline-none"
+            className="max-h-[200px] min-h-[36px] min-w-0 flex-1 resize-none bg-transparent py-[7px] text-sm leading-[22px] text-foreground placeholder:text-muted-foreground placeholder-shown:truncate focus:outline-none"
           />
 
-          {isStreaming ? (
-            <button
-              type="button"
-              onClick={onStop}
-              aria-label={t.chat.stop}
-              className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border-strong bg-surface text-foreground transition-colors hover:border-failed/60 hover:text-failed instrument-press"
-            >
-              <Square className="size-3.5 fill-current" aria-hidden="true" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onSubmit}
-              disabled={!canSend}
-              aria-label={t.chat.send}
-              className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35 instrument-press"
-            >
-              <ArrowUp className="size-4" aria-hidden="true" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={isStreaming ? onStop : onSubmit}
+            disabled={!isStreaming && !canSend}
+            aria-label={isStreaming ? t.chat.stop : t.chat.send}
+            className={cn(
+              'instrument-press inline-grid size-9 shrink-0 cursor-pointer place-items-center rounded-xl transition-colors disabled:cursor-not-allowed disabled:opacity-35',
+              isStreaming
+                ? 'border border-border-strong bg-surface text-foreground hover:border-failed/60 hover:text-failed'
+                : 'bg-primary text-primary-foreground hover:opacity-90',
+            )}
+          >
+            <AnimatePresence initial={false}>
+              <motion.span
+                key={isStreaming ? 'stop' : 'send'}
+                className="col-start-1 row-start-1"
+                {...fadeMotion(reduceMotion)}
+              >
+                {isStreaming ? (
+                  <Square className="size-3.5 fill-current" aria-hidden="true" />
+                ) : (
+                  <ArrowUp className="size-4" aria-hidden="true" />
+                )}
+              </motion.span>
+            </AnimatePresence>
+          </button>
         </div>
       </div>
     </div>

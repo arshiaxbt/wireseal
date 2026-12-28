@@ -937,6 +937,10 @@ export const messagesRoute = new Hono<AppEnv>()
       );
       const responseSha256 = await sha256Hex(responseBodyText);
       const latencyMs = Math.max(0, runtime.now() - startedAtMs);
+      const attemptTtftMs = Math.max(
+        0,
+        runtime.now() - (routed.attemptStartedAtMs ?? routed.upstream.attemptStartedAtMs ?? startedAtMs),
+      );
       const promptTokens = unmaskedCompletion.usage?.prompt_tokens ?? 0;
       const completionTokens = unmaskedCompletion.usage?.completion_tokens ?? 0;
       const cacheReadTokens = extractCachedReadTokens(unmaskedCompletion.usage);
@@ -961,7 +965,7 @@ export const messagesRoute = new Hono<AppEnv>()
           responseSha256,
           promptTokens,
           completionTokens,
-          ttftMs: latencyMs,
+          ttftMs: attemptTtftMs,
           latencyMs,
           issuedAtIso: new Date(runtime.now()).toISOString(),
           upstreamOrigin: routed.upstream.upstreamOrigin,
@@ -1221,6 +1225,7 @@ export const messagesRoute = new Hono<AppEnv>()
     const { readable, telemetryPromise } = createReceiptHashingStream({
       source: anthropicSseStream,
       startedAtMs,
+      attemptStartedAtMs: routed.attemptStartedAtMs ?? upstreamStream.attemptStartedAtMs ?? startedAtMs,
       now: runtime.now,
       streamProtocol: 'anthropic',
       persistFinalReceipt: (receipt) => reportReceiptPersistence({

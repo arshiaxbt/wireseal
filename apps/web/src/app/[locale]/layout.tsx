@@ -4,6 +4,7 @@ import { getLocaleDirection } from '@/lib/i18n/types';
 import { getServerMessages } from '@/lib/i18n/server';
 import { isNonDefaultLocale, NON_DEFAULT_LOCALES } from '@/lib/i18n/routing';
 import { LocaleRouteProvider } from '@/lib/i18n/context';
+import { AppShell } from '@/components/app-shell';
 
 export const dynamicParams = false;
 
@@ -29,7 +30,7 @@ export default async function LocaleLayout({
   return (
     <LocaleRouteProvider locale={locale} initialMessages={messages}>
       <div lang={locale} dir={dir} className="contents">
-        {children}
+        <AppShell localized>{children}</AppShell>
       </div>
     </LocaleRouteProvider>
   );

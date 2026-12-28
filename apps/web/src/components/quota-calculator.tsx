@@ -1,6 +1,9 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { OverlayPresence, type OverlayProps } from './animated-panels';
+import { motion, useReducedMotion } from 'motion/react';
+import { SPRING_CONTROL, fadeMotion, panelMotion } from '@/lib/motion';
 import * as React from 'react';
 import { Calculator, Check, Link2, X } from 'lucide-react';
 import {
@@ -10,10 +13,10 @@ import {
   UPSTREAM_PROVIDER_IDS,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
-import { formatMessage } from '@/lib/i18n';
 import { useWireseal } from './app-providers';
 import { AnimatedNumber } from './animated-number';
 import { useI18n } from '@/lib/i18n/context';
+import { useClipboardFeedback } from '@/hooks/use-clipboard-feedback';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn } from '@/lib/utils';
 
@@ -99,8 +102,7 @@ export function QuotaCalculator({
     if (connectedProviders && connectedProviders.length > 0) {
       const valid = connectedProviders.filter(
         (id): id is UpstreamProviderId =>
-          (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id) &&
-          activeProviderIdSet.has(id),
+          (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id) && activeProviderIdSet.has(id),
       );
       if (valid.length > 0) return Array.from(new Set(valid));
     }
@@ -110,16 +112,19 @@ export function QuotaCalculator({
   const [selectedProviders, setSelectedProviders] =
     React.useState<UpstreamProviderId[]>(initialProviders);
   const [keysPerProvider, setKeysPerProvider] = React.useState<number>(1);
+  const presetGroup = React.useId();
   const [presetId, setPresetId] = React.useState<WorkloadPresetId>('cursor');
-  const [copiedLink, setCopiedLink] = React.useState(false);
+  const { status: copyStatus, copy } = useClipboardFeedback(
+    `${selectedProviders.join(',')}:${keysPerProvider}:${presetId}`,
+  );
+  const copiedLink = copyStatus === 'copied';
   const hydratedRef = React.useRef(false);
 
   React.useEffect(() => {
     if (!hydratedRef.current && connectedProviders && connectedProviders.length > 0) {
       const valid = connectedProviders.filter(
         (id): id is UpstreamProviderId =>
-          (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id) &&
-          activeProviderIdSet.has(id),
+          (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id) && activeProviderIdSet.has(id),
       );
       if (valid.length > 0) {
         setSelectedProviders(Array.from(new Set(valid)));
@@ -207,13 +212,9 @@ export function QuotaCalculator({
 
     const sessionsByReq = dailyRequests / preset.reqPerSession;
     const sessionsByTok = dailyTokens / preset.tokensPerSession;
+    const limitingResource: 'requests' | 'tokens' =
+      sessionsByReq <= sessionsByTok ? 'requests' : 'tokens';
     const agentSessionsPerDay = Math.floor(Math.min(sessionsByReq, sessionsByTok));
-
-    const usableDailyTokens = Math.min(
-      dailyTokens,
-      agentSessionsPerDay * preset.tokensPerSession,
-    );
-    const monthlyValueUsd = ((usableDailyTokens * 30) / 1_000_000) * preset.paidPricePer1MTokens;
 
     return {
       baselineDailyRequests,
@@ -226,8 +227,8 @@ export function QuotaCalculator({
       zdrProviderCount,
       perModelCount,
       sharedPoolCount,
+      limitingResource,
       agentSessionsPerDay,
-      monthlyValueUsd,
     };
   }, [selectedProviders, keysPerProvider, preset]);
 
@@ -250,13 +251,7 @@ export function QuotaCalculator({
     url.searchParams.set('calc', selectedProviders.join(','));
     url.searchParams.set('keys', String(keysPerProvider));
     url.searchParams.set('preset', presetId);
-    try {
-      await navigator.clipboard?.writeText(url.toString());
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 1800);
-    } catch {
-      // Ignore clipboard permission errors
-    }
+    await copy(url.toString());
   }
 
   return (
@@ -311,49 +306,36 @@ export function QuotaCalculator({
             </span>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
-          <div className="bg-background px-3 py-3">
-            <div className="text-[10.5px] text-muted-foreground">
-              {keysPerProvider === 1 ? `${t.calculator.estReqDay} (Baseline)` : `${t.calculator.estReqDay} (Ceiling)`}
+        <div className="space-y-3 border-y border-border py-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-medium text-muted-foreground">
+                {t.calculator.agentSessionsDay}
+              </div>
+              <div className="mt-1 flex items-baseline gap-2.5">
+                <span
+                  dir="ltr"
+                  className="font-mono text-3xl font-semibold tracking-tight text-foreground tabular-nums"
+                >
+                  <AnimatedNumber value={metrics.agentSessionsPerDay} format={formatCompact} />
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  sessions / day · limited by{' '}
+                  <strong className="font-medium text-foreground">
+                    {metrics.limitingResource}
+                  </strong>
+                </span>
+              </div>
             </div>
-            <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-              <AnimatedNumber value={metrics.dailyRequests} format={formatCompact} />
-            </div>
-          </div>
-
-          <div className="bg-background px-3 py-3">
-            <div className="text-[10.5px] text-muted-foreground">
-              {keysPerProvider === 1 ? `${t.calculator.estTokDay} (Baseline)` : `${t.calculator.estTokDay} (Ceiling)`}
-            </div>
-            <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-              <AnimatedNumber value={metrics.dailyTokens} format={formatCompact} />
-            </div>
-          </div>
-
-          <div className="bg-background px-3 py-3">
-            <div className="text-[10.5px] text-muted-foreground">{t.calculator.zdrShare}</div>
-            <div className="mt-1 flex items-baseline gap-1.5 font-mono tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
+              <span dir="ltr">{formatCompact(metrics.dailyRequests)} req/d</span>
+              <span dir="ltr">{formatCompact(metrics.dailyTokens)} tok/d</span>
               <span
                 dir="ltr"
-                className={cn(
-                  'text-lg font-semibold',
-                  metrics.zdrSharePct >= 50 ? 'text-verified' : 'text-foreground',
-                )}
+                className={metrics.zdrSharePct >= 50 ? 'font-medium text-verified' : ''}
               >
-                <AnimatedNumber value={metrics.zdrSharePct} format={(n) => `${Math.round(n)}%`} />
+                {metrics.zdrSharePct}% ZDR ({metrics.zdrProviderCount}/{selectedProviders.length})
               </span>
-              <span dir="ltr" className="text-[10px] text-muted-foreground">
-                reqs · {metrics.zdrProviderCount}/{selectedProviders.length} ZDR pools
-              </span>
-            </div>
-          </div>
-
-          <div className="bg-background px-3 py-3">
-            <div className="text-[10.5px] text-muted-foreground">
-              {t.calculator.agentSessionsDay}
-            </div>
-            <div dir="ltr" className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
-              <AnimatedNumber value={metrics.agentSessionsPerDay} format={formatCompact} />
             </div>
           </div>
         </div>
@@ -377,12 +359,19 @@ export function QuotaCalculator({
                   setPresetId(item.id);
                 }}
                 className={cn(
-                  'cursor-pointer rounded-xl border px-2.5 py-2 text-start text-[11px] font-medium transition-colors instrument-press',
+                  'relative isolate cursor-pointer rounded-xl border px-2.5 py-2 text-start text-[11px] font-medium transition-colors instrument-press',
                   active
-                    ? 'border-primary bg-primary text-primary-foreground'
+                    ? 'border-primary text-primary-foreground'
                     : 'border-border bg-inset text-muted-foreground hover:border-border-strong hover:text-foreground',
                 )}
               >
+                {active && (
+                  <motion.span
+                    layoutId={presetGroup}
+                    transition={SPRING_CONTROL}
+                    className="absolute -inset-px -z-10 rounded-xl bg-primary"
+                  />
+                )}
                 <div className="truncate font-semibold">{presetLabel(item.id)}</div>
                 <div
                   dir="ltr"
@@ -403,13 +392,16 @@ export function QuotaCalculator({
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
           <span>
-            {t.calculator.providersLabel} ({selectedProviders.length}/{activeProviders.length} LLM-capable · {totalProviderCount} total)
+            {t.calculator.providersLabel} ({selectedProviders.length}/{activeProviders.length}{' '}
+            LLM-capable · {totalProviderCount} total)
           </span>
           <span className="normal-case tracking-normal text-[10px]">
             Groq = 100 req / 200K tok/d (Qwen3.8 27B; STT/TTS separate)
           </span>
         </div>
-        <div className={cn('grid gap-1.5 sm:grid-cols-2', compact && 'max-h-52 overflow-y-auto pe-1')}>
+        <div
+          className={cn('grid gap-1.5 sm:grid-cols-2', compact && 'max-h-52 overflow-y-auto pe-1')}
+        >
           {activeProviders.map((provider) => {
             const checked = selectedProviders.includes(provider.id);
             const quotaScope = getQuotaScopeLabel(provider.id);
@@ -472,7 +464,10 @@ export function QuotaCalculator({
                     </span>
                   </div>
                 </div>
-                <span dir="ltr" className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                <span
+                  dir="ltr"
+                  className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                >
                   {formatCompact(provider.estimatedDailyRequests * keysPerProvider)}/d ·{' '}
                   {formatCompact(provider.estimatedDailyTokens * keysPerProvider)}
                 </span>
@@ -522,13 +517,8 @@ export function QuotaCalculator({
         </div>
       </div>
 
-      {/* Quiet, Muted Equivalent Paid Footnote & Conservative Baseline Note */}
-      <div className="space-y-1 text-[11px] text-muted-foreground">
-        <p>
-          {formatMessage(t.calculator.paidEstimateFootnote, {
-            amount: Math.round(metrics.monthlyValueUsd),
-          })}
-        </p>
+      {/* Conservative Baseline Note */}
+      <div className="text-[11px] text-muted-foreground">
         <p>
           Conservative baseline counts 1x key/provider using pool-deduped limits (shared-pool
           providers share one quota across models; per-model limits apply per chat model).
@@ -541,50 +531,56 @@ export function QuotaCalculator({
 /**
  * Lazy-loaded accessible modal wrapper for opening the Free Quota Capacity Calculator from `/`, `/keys`, or `⌘K`.
  */
-export function QuotaCalculatorModal() {
+export function QuotaCalculatorModal({ onPresenceChange }: OverlayProps = {}) {
   const { calculatorOpen, closeCalculator } = useWireseal();
   const { t } = useI18n();
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
 
   useDialogFocusTrap(dialogRef, calculatorOpen);
 
-  if (!calculatorOpen) return null;
-
+  const reduced = useReducedMotion();
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="quota-calc-modal-title"
-    >
-      <div
-        onClick={closeCalculator}
-        className="fixed inset-0 bg-black/55 backdrop-blur-xs"
-      />
-      <div
-        ref={dialogRef}
-        onClick={(e) => e.stopPropagation()}
-        className="modal-enter relative z-10 max-h-[90dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-border-strong bg-background p-6 text-foreground shadow-2xl"
-      >
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 id="quota-calc-modal-title" className="text-base font-semibold tracking-tight">
-              {t.calculator.title}
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">{t.calculator.subtitle}</p>
-          </div>
-          <button
-            type="button"
+    <OverlayPresence onPresenceChange={onPresenceChange}>
+      {calculatorOpen && (
+        <motion.div
+          exit={{ pointerEvents: 'none' }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="quota-calc-modal-title"
+        >
+          <motion.div
+            {...fadeMotion(reduced, 0.16, 0.11)}
             onClick={closeCalculator}
-            aria-label={t.common.close}
-            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+            className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+          />
+          <motion.div
+            {...panelMotion(reduced, true)}
+            ref={dialogRef}
+            onClick={(e) => e.stopPropagation()}
+            className="relative z-10 max-h-[90dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-border-strong bg-surface-solid p-6 text-foreground shadow-2xl"
           >
-            <X className="size-4" />
-          </button>
-        </div>
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 id="quota-calc-modal-title" className="text-base font-semibold tracking-tight">
+                  {t.calculator.title}
+                </h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">{t.calculator.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={closeCalculator}
+                aria-label={t.common.close}
+                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
 
-        <QuotaCalculator compact />
-      </div>
-    </div>
+            <QuotaCalculator compact />
+          </motion.div>
+        </motion.div>
+      )}
+    </OverlayPresence>
   );
 }

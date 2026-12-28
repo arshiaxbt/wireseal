@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { workspaceLayout, pageTitle } from '@/lib/page-layout';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound, permanentRedirect } from 'next/navigation';
@@ -260,11 +262,11 @@ function buildModelFaqs(
     return [
       {
         question: `How do I use ${model.name} (${model.id}) free without a credit card via Wireseal?`,
-        answer: `Create a wsl_live_ key at /keys using ${accessSummary}. Then point any OpenAI SDK, Anthropic SDK, Claude Code, Cursor, or cURL client to ${apiBaseUrl}/v1 with model "${model.id}". As of Dec 2026, Wireseal enforces 100% Zero-Operator-AI-Spend and 0% BYOK markup (with advance notice before any policy change).`,
+        answer: `Create a wsl_live_ key at /keys using ${accessSummary}. Then point any OpenAI SDK, Anthropic SDK, Claude Code, Cursor, or cURL client to ${apiBaseUrl}/v1 with model "${model.id}". Wireseal enforces 100% Zero-Operator-AI-Spend and 0% BYOK markup (with advance notice before any policy change).`,
       },
       {
         question: `What are ${model.name}'s specifications, context window, and upstream provider limits?`,
-        answer: `${model.name} (${model.releasedAt ?? '2026'}, ${model.license}) offers a ${ctx} context window (${model.contextLength.toLocaleString('en-US')} tokens), ${maxOut} max output, ~${model.typicalTokPerSec} tok/s throughput, ${formatModalitiesLabel(model)} support, and ${hasZdr ? 'Zero-Data-Retention (ZDR) routing available' : 'upstream free-tier retention policies'}. Configured zero-card routes: ${limitsSummary}.`,
+        answer: `${model.name} (${[model.releasedAt, model.license].filter(Boolean).join(', ')}) offers a ${ctx} context window (${model.contextLength.toLocaleString('en-US')} tokens), ${maxOut} max output, ~${model.typicalTokPerSec} tok/s throughput, ${formatModalitiesLabel(model)} support, and ${hasZdr ? 'Zero-Data-Retention (ZDR) routing available' : 'upstream free-tier retention policies'}. Configured zero-card routes: ${limitsSummary}.`,
       },
       {
         question: `How does Wireseal verify ${model.name} responses with Ed25519 receipts and Never-Stop failover?`,
@@ -293,7 +295,7 @@ function buildModelFaqs(
   return [
     {
       question: `How do I use ${model.name} (${model.id}) free without a credit card via Wireseal?`,
-      answer: `Issue a free wsl_live_ key at /keys with ${accessSummary}, then send authenticated POST requests to ${apiBaseUrl}${model.endpoint} with model "${model.id}". As of Dec 2026, Wireseal charges $0 platform fees and 0% BYOK markup (with advance notice before any policy change).`,
+      answer: `Issue a free wsl_live_ key at /keys with ${accessSummary}, then send authenticated POST requests to ${apiBaseUrl}${model.endpoint} with model "${model.id}". Wireseal charges $0 platform fees and 0% BYOK markup (with advance notice before any policy change).`,
     },
     {
       question: `What are ${model.name}'s specifications, capabilities, and free provider limits?`,
@@ -386,7 +388,7 @@ function buildModelJsonLd(
         applicationSubCategory,
         operatingSystem: 'Web, Linux, macOS, Windows',
         url: pageUrl,
-        datePublished: model.releasedAt ?? '2026-01-01',
+        datePublished: model.releasedAt,
         license: model.license,
         isAccessibleForFree: true,
         description: model.description,
@@ -661,11 +663,8 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
         ];
 
   return (
-    <div className="mx-auto w-full max-w-[1360px] space-y-10 px-5 py-6 pb-16 sm:px-8 lg:px-10">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: jsonLd }}
-      />
+    <div className={workspaceLayout}>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4 text-xs">
@@ -677,9 +676,9 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
           >
             Models
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <span className="text-secondary-foreground">{brandMeta.name}</span>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <span className="font-medium text-foreground" aria-current="page">
             {model.name}
           </span>
@@ -696,7 +695,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
       </div>
 
       {/* Hero Header */}
-      <header className="space-y-6">
+      <header className="space-y-1.5 border-b border-border pb-5">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 space-y-4">
             <div className="flex flex-wrap items-center gap-2.5 text-xs">
@@ -721,20 +720,22 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
             </div>
 
             <div className="space-y-2.5">
-              <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-                {model.name}
-              </h1>
+              <h1 className={pageTitle}>{model.name}</h1>
 
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
-                <code dir="ltr" className="font-mono text-foreground">
+                <code dir="ltr" className="min-w-0 wrap-anywhere font-mono text-foreground">
                   {model.id}
                 </code>
                 <CopyButton value={model.id} label="Copy" copiedLabel="Copied" />
                 <span className="text-border-strong">·</span>
-                <span className="font-mono text-[11px] text-muted-foreground">
-                  {model.releasedAt ?? '2026'}
-                </span>
-                <span className="text-border-strong">·</span>
+                {model.releasedAt && (
+                  <>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {model.releasedAt}
+                    </span>
+                    <span className="text-border-strong">·</span>
+                  </>
+                )}
                 <span className="text-[11px] text-muted-foreground">{model.license}</span>
               </div>
 
@@ -958,7 +959,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
               </h2>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 Pass{' '}
-                <code dir="ltr" className="font-mono text-foreground">
+                <code dir="ltr" className="min-w-0 wrap-anywhere font-mono text-foreground">
                   {model.id}:never-stop
                 </code>{' '}
                 or header{' '}
@@ -1118,18 +1119,21 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
         </h2>
         <div className="divide-y divide-border border-y border-border">
           {faqs.map((faq) => (
-            <details key={faq.question} className="group py-3.5">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground [&::-webkit-details-marker]:hidden">
-                <span>{faq.question}</span>
-                <ChevronRight
-                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
-                  aria-hidden="true"
-                />
-              </summary>
+            <MinimalDisclosure
+              compact
+              key={faq.question}
+              className="group py-3.5"
+              summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground [&::-webkit-details-marker]:hidden"
+              title={
+                <>
+                  <span>{faq.question}</span>
+                </>
+              }
+            >
               <p className="mt-2 max-w-[74ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </details>
+            </MinimalDisclosure>
           ))}
         </div>
       </section>

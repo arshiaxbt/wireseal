@@ -1,9 +1,11 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { workspaceLayout, pageHeader, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import * as React from 'react';
 import Link from 'next/link';
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   ArrowRight,
   ChevronDown,
@@ -31,7 +33,7 @@ import { useWireseal } from './app-providers';
 import { useDirectory } from './directory-provider';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { Sparkline24h } from './sparkline-24h';
-import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CONTROL } from '@/lib/motion';
+import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL, fadeMotion, getWaveDelay } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { cn, formatContextLength, formatModelMaker } from '@/lib/utils';
@@ -175,7 +177,7 @@ function formatCompactLimitSummary(
 
 export function StatusRegistry() {
   const { directory, openKeyModal, openProofForModel } = useWireseal();
-  const { incidentsLoaded, isLiveLoading, liveError } = useDirectory();
+  const { incidentsLoaded, incidentFeedFailed } = useDirectory();
   const { t } = useI18n();
   const reduceMotion = useReducedMotion();
 
@@ -245,9 +247,7 @@ export function StatusRegistry() {
   );
   const hasCriticalIncident = React.useMemo(
     () =>
-      directory.incidents.some(
-        (i) => i.type === 'silent-swap' || i.type === 'forged-tool-blocked',
-      ),
+      directory.incidents.some((i) => i.type === 'silent-swap' || i.type === 'forged-tool-blocked'),
     [directory.incidents],
   );
 
@@ -282,21 +282,23 @@ export function StatusRegistry() {
   }, [directory.models, filter, deferredSearchQuery, offlineProviderSet]);
 
   return (
-    <div className="mx-auto w-full max-w-[1360px] space-y-7 px-5 py-6 pb-24 sm:px-8 sm:pb-16 lg:px-10">
+    <div className={workspaceLayout}>
       {/* Header */}
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
+      <header className={pageHeader}>
         <div>
-          <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[28px]">
-            {t.status.title}
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <h1 className={pageTitle}>{t.status.title}</h1>
+          <p className={pageSubtitle}>
             {formatMessage(t.status.subtitleTemplate, {
               models: catalogCounts.totalCatalog,
               llms: totalLlmDenominator,
               providers: directory.providers.length,
             })}{' '}
             <span dir="ltr" className="font-mono text-[11px] text-secondary-foreground">
-              ({totalLlmDenominator} LLMs · {MEDIA_MODELS.length} Multimodal &amp; Decision)
+              {formatMessage(t.extras.modelsUi.catalogScopeTemplate, {
+                total: catalogCounts.totalCatalog,
+                llms: totalLlmDenominator,
+                media: MEDIA_MODELS.length,
+              })}
             </span>
           </p>
         </div>
@@ -342,8 +344,12 @@ export function StatusRegistry() {
             <span dir="ltr" className="text-verified">
               {summary.online}/{totalLlmDenominator} LLMs
             </span>
-            <span dir="ltr" className="text-[11px] font-normal text-muted-foreground">
-              ({catalogCounts.liveTotal}/{catalogCounts.totalCatalog} total)
+            <span className="text-[11px] font-normal text-muted-foreground">
+              (
+              <bdi dir="ltr">
+                {catalogCounts.liveTotal}/{catalogCounts.totalCatalog}
+              </bdi>{' '}
+              {t.workspace.total})
             </span>
             {summary.offline > 0 && (
               <span className="text-xs font-normal text-failed">
@@ -395,21 +401,33 @@ export function StatusRegistry() {
             },
           }}
         >
-          <div className="text-xs text-muted-foreground">24h Incidents</div>
-          <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
+          <div className="text-xs text-muted-foreground">{t.workspace.incidents}</div>
+          <div
+            role="status"
+            data-incident-state={
+              incidentsLoaded ? 'ready' : incidentFeedFailed ? 'error' : 'loading'
+            }
+            className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums"
+          >
             {!incidentsLoaded ? (
               <>
                 <span className="text-muted-foreground">
-                  {liveError ? 'Unavailable' : isLiveLoading ? 'Loading…' : '—'}
+                  {incidentFeedFailed ? '—' : t.common.loading}
                 </span>
-                <span className="text-xs font-normal text-muted-foreground">
-                  {liveError ? 'feed error' : 'checking live feed'}
-                </span>
+                {incidentFeedFailed ? (
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {t.workspace.feedError}
+                  </span>
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="h-3 w-14 self-center rounded bg-surface-hover motion-safe:animate-pulse"
+                  />
+                )}
               </>
             ) : (
               <>
                 <span
-                  dir="ltr"
                   className={
                     incidentCount === 0
                       ? 'text-verified'
@@ -418,12 +436,10 @@ export function StatusRegistry() {
                         : 'text-degraded'
                   }
                 >
-                  {incidentCount} {incidentCount === 1 ? 'incident' : 'incidents'}
+                  {formatMessage(t.verify.incidentsCount, { count: incidentCount })}
                 </span>
                 <span className="text-xs font-normal text-muted-foreground">
-                  {silentSwapCount === 0
-                    ? '0 silent swaps'
-                    : `${silentSwapCount} ${silentSwapCount === 1 ? 'silent swap' : 'silent swaps'}`}
+                  {silentSwapCount} {t.status.swaps}
                 </span>
               </>
             )}
@@ -437,7 +453,7 @@ export function StatusRegistry() {
           <div
             tabIndex={0}
             role="region"
-            aria-label="Status filter tabs"
+            aria-label={t.status.title}
             className="no-scrollbar flex max-w-full items-center gap-6 overflow-x-auto overflow-y-hidden text-xs"
           >
             {FILTER_TABS.map((tab) => {
@@ -457,7 +473,7 @@ export function StatusRegistry() {
                   aria-pressed={active}
                   onClick={() => setFilter(tab.id)}
                   className={cn(
-                    'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
+                    'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150 instrument-press',
                     active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -490,15 +506,15 @@ export function StatusRegistry() {
               }
             }}
             placeholder={t.status.searchPlaceholder}
-            aria-label="Filter status registry"
+            aria-label={t.status.searchPlaceholder}
             className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              aria-label="Clear filter"
-              className="cursor-pointer text-muted-foreground hover:text-foreground"
+              aria-label={t.common.reset}
+              className="cursor-pointer text-muted-foreground hover:text-foreground instrument-press"
             >
               <X className="size-3.5" />
             </button>
@@ -507,108 +523,125 @@ export function StatusRegistry() {
       </div>
 
       {/* Mobile Stacked Layout (<768px — zero horizontal overflow on 390px) */}
-      <section aria-label="Live status cards" className="divide-y divide-border border-y border-border md:hidden">
-        {filteredModels.map((entry) => {
-          const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
-          const hasLiveZdr = entryHasLiveZdrRoute(entry, offlineProviderSet);
-          const brandKey = getModelBrandKey(entry.model);
-          const limitLine = formatCompactLimitSummary(entry, primaryMeta);
-          const routeCountExtra =
-            entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
-          const isOffline = !entry.liveAvailable || entry.healthState === 'pruned';
-          const isDegraded = !isOffline && entry.healthState === 'degraded';
+      <AnimatePresence initial={false} mode="wait">
+        <motion.section
+          key={filter}
+          {...fadeMotion(reduceMotion, 0.17, 0.1)}
+          aria-label={t.status.title}
+          className="divide-y divide-border border-y border-border md:hidden"
+        >
+          {filteredModels.map((entry) => {
+            const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
+            const hasLiveZdr = entryHasLiveZdrRoute(entry, offlineProviderSet);
+            const brandKey = getModelBrandKey(entry.model);
+            const limitLine = formatCompactLimitSummary(entry, primaryMeta);
+            const routeCountExtra =
+              entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
+            const isOffline = !entry.liveAvailable || entry.healthState === 'pruned';
+            const isDegraded = !isOffline && entry.healthState === 'degraded';
 
-          return (
-            <article key={entry.model.id} className="space-y-2.5 py-3.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <BrandIcon brandKey={brandKey} size={15} className="shrink-0 text-foreground" />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span dir="ltr" className="truncate text-[13px] font-semibold text-foreground">
-                        {entry.model.name}
-                      </span>
-                      <span dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
-                        {formatContextLength(entry.model.contextLength)}
-                      </span>
+            return (
+              <article key={entry.model.id} className="space-y-2.5 py-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <BrandIcon
+                      brandKey={brandKey}
+                      size={15}
+                      className="mt-0.5 shrink-0 self-start text-foreground"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          dir="ltr"
+                          className="truncate text-[13px] font-semibold text-foreground"
+                        >
+                          {entry.model.name}
+                        </span>
+                        <span dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
+                          {formatContextLength(entry.model.contextLength)}
+                        </span>
+                      </div>
+                      <div
+                        dir="ltr"
+                        className="truncate font-mono text-[10px] text-muted-foreground"
+                      >
+                        {entry.model.id}
+                      </div>
                     </div>
-                    <div dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
-                      {entry.model.id}
-                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openKeyModal(entry.model.id)}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+                  >
+                    <KeyRound className="size-3 opacity-75" />
+                    <span>{t.common.getKey}</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => openProofForModel(entry.model.id)}
+                    title={entry.prunedReason ?? undefined}
+                    className="inline-flex cursor-pointer items-center gap-1.5 font-mono hover:underline underline-offset-4 instrument-press"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'size-1.5 shrink-0 rounded-full',
+                        isOffline ? 'bg-failed' : isDegraded ? 'bg-degraded' : 'bg-verified',
+                      )}
+                    />
+                    {isOffline ? (
+                      <span className="text-failed">{t.common.offline}</span>
+                    ) : isDegraded ? (
+                      <span className="text-degraded">{t.extras.status.degraded}</span>
+                    ) : (
+                      <span className="text-verified">{t.common.online}</span>
+                    )}
+                  </button>
+
+                  <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+                    <span dir="ltr" className="text-foreground">
+                      {entry.passive.p50TtftMs !== null
+                        ? `${Math.round(entry.passive.p50TtftMs)}ms`
+                        : '—'}
+                    </span>
+                    <span dir="ltr" className="text-muted-foreground">
+                      {entry.passive.p50TokPerSec !== null
+                        ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
+                        : `${entry.model.typicalTokPerSec} t/s`}
+                    </span>
+                    {hasLiveZdr && (
+                      <span className="inline-flex items-center gap-1 font-medium text-verified">
+                        <Shield className="size-3 shrink-0" />
+                        {t.common.zdr}
+                      </span>
+                    )}
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => openKeyModal(entry.model.id)}
-                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover"
-                >
-                  <KeyRound className="size-3 opacity-75" />
-                  <span>{t.common.getKey}</span>
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => openProofForModel(entry.model.id)}
-                  title={entry.prunedReason ?? undefined}
-                  className="inline-flex cursor-pointer items-center gap-1.5 font-mono hover:underline underline-offset-4"
-                >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'size-1.5 shrink-0 rounded-full',
-                      isOffline ? 'bg-failed' : isDegraded ? 'bg-degraded' : 'bg-verified',
+                <div className="font-mono text-[10.5px] text-secondary-foreground">
+                  <span dir="ltr">
+                    {limitLine}
+                    {routeCountExtra && (
+                      <span className="text-muted-foreground">{routeCountExtra}</span>
                     )}
-                  />
-                  {isOffline ? (
-                    <span className="text-failed">{t.common.offline}</span>
-                  ) : isDegraded ? (
-                    <span className="text-degraded">{t.extras.status.degraded}</span>
-                  ) : (
-                    <span className="text-verified">{t.common.online}</span>
-                  )}
-                </button>
-
-                <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
-                  <span dir="ltr" className="text-foreground">
-                    {entry.passive.p50TtftMs !== null
-                      ? `${Math.round(entry.passive.p50TtftMs)}ms`
-                      : '—'}
                   </span>
-                  <span dir="ltr" className="text-muted-foreground">
-                    {entry.passive.p50TokPerSec !== null
-                      ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
-                      : `${entry.model.typicalTokPerSec} t/s`}
-                  </span>
-                  {hasLiveZdr && (
-                    <span className="inline-flex items-center gap-1 font-medium text-verified">
-                      <Shield className="size-3 shrink-0" />
-                      {t.common.zdr}
-                    </span>
-                  )}
                 </div>
-              </div>
+              </article>
+            );
+          })}
 
-              <div className="font-mono text-[10.5px] text-secondary-foreground">
-                <span dir="ltr">
-                  {limitLine}
-                  {routeCountExtra && (
-                    <span className="text-muted-foreground">{routeCountExtra}</span>
-                  )}
-                </span>
-              </div>
-            </article>
-          );
-        })}
-
-        {filteredModels.length === 0 && (
-          <div className="py-10 text-center text-xs text-muted-foreground">
-            {t.status.noMatchingModels}
-          </div>
-        )}
-      </section>
+          {filteredModels.length === 0 && (
+            <div className="py-10 text-center text-xs text-muted-foreground">
+              {t.status.noMatchingModels}
+            </div>
+          )}
+        </motion.section>
+      </AnimatePresence>
 
       {/* Borderless Hairline Live Status Table (>=768px Desktop) */}
       <AnimatePresence mode="wait" initial={false}>
@@ -635,164 +668,181 @@ export function StatusRegistry() {
             className="overflow-x-auto"
             tabIndex={0}
             role="region"
-            aria-label="Live model status and limits table"
+            aria-label={t.status.title}
           >
             <table className="w-full min-w-[880px] border-collapse text-start text-xs">
-          <thead>
-            <tr className="border-b border-border text-[11px] text-muted-foreground">
-              <th className="sticky start-0 z-10 bg-background py-2.5 pe-4 text-start font-medium">
-                {t.status.colModel}
-              </th>
-              <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
-                {t.status.colStatus}
-              </th>
-              <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
-                {t.status.colSparkline}
-              </th>
-              <th className="whitespace-nowrap px-3 py-2.5 text-end font-medium">
-                {t.status.colLatency}
-              </th>
-              <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
-                {t.status.colPrivacy}
-              </th>
-              <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
-                {t.status.colLimits}
-              </th>
-              <th className="whitespace-nowrap py-2.5 ps-4 text-end font-medium">
-                {t.status.colAction}
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/80">
-            {filteredModels.map((entry) => {
-              const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
-              const hasLiveZdr = entryHasLiveZdrRoute(entry, offlineProviderSet);
-              const brandKey = getModelBrandKey(entry.model);
-              const limitLine = formatCompactLimitSummary(entry, primaryMeta);
-              const routeCountExtra =
-                entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
-              const isOffline = !entry.liveAvailable || entry.healthState === 'pruned';
-              const isDegraded = !isOffline && entry.healthState === 'degraded';
-
-              return (
-                <tr key={entry.model.id} className="group transition-colors hover:bg-surface-hover">
-                  {/* Model + BrandIcon */}
-                  <td className="sticky start-0 z-10 bg-background py-3 pe-4 after:pointer-events-none after:absolute after:inset-0 after:transition-colors group-hover:after:bg-surface-hover">
-                    <div className="relative z-10 flex items-center gap-2.5">
-                      <BrandIcon brandKey={brandKey} size={14} className="shrink-0 text-foreground" />
-                      <div className="min-w-0 leading-tight">
-                        <div className="flex items-center gap-2">
-                          <span dir="ltr" className="truncate text-[13.5px] font-medium text-foreground">
-                            {entry.model.name}
-                          </span>
-                          <span dir="ltr" className="font-mono text-[11px] text-muted-foreground">
-                            {formatContextLength(entry.model.contextLength)}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </td>
-
-                  {/* Clean Status */}
-                  <td className="whitespace-nowrap px-3 py-3">
-                    <div className="space-y-0.5">
-                      <button
-                        type="button"
-                        onClick={() => openProofForModel(entry.model.id)}
-                        title={entry.prunedReason ?? undefined}
-                        className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-xs hover:underline underline-offset-4"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'size-1.5 shrink-0 rounded-full',
-                            isOffline ? 'bg-failed' : isDegraded ? 'bg-degraded' : 'bg-verified',
-                          )}
-                        />
-                        {isOffline ? (
-                          <span className="text-failed">{t.common.offline}</span>
-                        ) : isDegraded ? (
-                          <span className="text-degraded">{t.extras.status.degraded}</span>
-                        ) : (
-                          <span className="text-verified">{t.common.online}</span>
-                        )}
-                      </button>
-                    </div>
-                  </td>
-
-                  {/* 24h Sparkline */}
-                  <td className="whitespace-nowrap px-3 py-3">
-                    <Sparkline24h
-                      buckets={entry.hourly24h}
-                      modelName={entry.model.name}
-                      liveAvailable={!isOffline}
-                      variant="compact"
-                    />
-                  </td>
-
-                  {/* Speed & Latency */}
-                  <td className="whitespace-nowrap px-3 py-3 text-end font-mono text-xs tabular-nums">
-                    <span dir="ltr" className="text-foreground">
-                      {entry.passive.p50TtftMs !== null
-                        ? `${Math.round(entry.passive.p50TtftMs)}ms`
-                        : '—'}
-                    </span>
-                    <span dir="ltr" className="ms-2 text-[11px] text-muted-foreground">
-                      {entry.passive.p50TokPerSec !== null
-                        ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
-                        : `${entry.model.typicalTokPerSec} t/s`}
-                    </span>
-                  </td>
-
-                  {/* Privacy */}
-                  <td className="whitespace-nowrap px-3 py-3">
-                    {hasLiveZdr ? (
-                      <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-verified">
-                        <Shield className="size-3 shrink-0" />
-                        {t.common.zdr}
-                      </span>
-                    ) : (
-                      <span className="font-mono text-[11px] text-muted-foreground">—</span>
-                    )}
-                  </td>
-
-                  {/* Limits */}
-                  <td
-                    className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground"
-                    title={primaryMeta?.freeLimits}
-                  >
-                    <span dir="ltr">
-                      {limitLine}
-                      {routeCountExtra && (
-                        <span className="text-muted-foreground">{routeCountExtra}</span>
-                      )}
-                    </span>
-                  </td>
-
-                  {/* Quiet Get Key Action */}
-                  <td className="whitespace-nowrap py-3 ps-4 text-end">
-                    <button
-                      type="button"
-                      onClick={() => openKeyModal(entry.model.id)}
-                      className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap text-xs font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
-                    >
-                      <KeyRound className="size-3 shrink-0 opacity-75" />
-                      {t.common.getKey}
-                    </button>
-                  </td>
+              <thead>
+                <tr className="border-b border-border text-[11px] text-muted-foreground">
+                  <th className="sticky start-0 z-10 bg-background py-2.5 pe-4 text-start font-medium">
+                    {t.status.colModel}
+                  </th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
+                    {t.status.colStatus}
+                  </th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
+                    {t.status.colSparkline}
+                  </th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-end font-medium">
+                    {t.status.colLatency}
+                  </th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
+                    {t.status.colPrivacy}
+                  </th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
+                    {t.status.colLimits}
+                  </th>
+                  <th className="whitespace-nowrap py-2.5 ps-4 text-end font-medium">
+                    {t.status.colAction}
+                  </th>
                 </tr>
-              );
-            })}
+              </thead>
+              <tbody className="divide-y divide-border/80">
+                {filteredModels.map((entry) => {
+                  const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
+                  const hasLiveZdr = entryHasLiveZdrRoute(entry, offlineProviderSet);
+                  const brandKey = getModelBrandKey(entry.model);
+                  const limitLine = formatCompactLimitSummary(entry, primaryMeta);
+                  const routeCountExtra =
+                    entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
+                  const isOffline = !entry.liveAvailable || entry.healthState === 'pruned';
+                  const isDegraded = !isOffline && entry.healthState === 'degraded';
 
-            {filteredModels.length === 0 && (
-              <tr>
-                <td colSpan={7} className="py-10 text-center text-xs text-muted-foreground">
-                  {t.status.noMatchingModels}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+                  return (
+                    <tr
+                      key={entry.model.id}
+                      className="group transition-colors hover:bg-surface-hover"
+                    >
+                      {/* Model + BrandIcon */}
+                      <td className="sticky start-0 z-10 bg-background py-3 pe-4 after:pointer-events-none after:absolute after:inset-0 after:transition-colors group-hover:after:bg-surface-hover">
+                        <div className="relative z-10 flex items-center gap-2.5">
+                          <BrandIcon
+                            brandKey={brandKey}
+                            size={14}
+                            className="shrink-0 text-foreground"
+                          />
+                          <div className="min-w-0 leading-tight">
+                            <div className="flex items-center gap-2">
+                              <span
+                                dir="ltr"
+                                className="truncate text-[13.5px] font-medium text-foreground"
+                              >
+                                {entry.model.name}
+                              </span>
+                              <span
+                                dir="ltr"
+                                className="font-mono text-[11px] text-muted-foreground"
+                              >
+                                {formatContextLength(entry.model.contextLength)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Clean Status */}
+                      <td className="whitespace-nowrap px-3 py-3">
+                        <div className="space-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() => openProofForModel(entry.model.id)}
+                            title={entry.prunedReason ?? undefined}
+                            className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-xs hover:underline underline-offset-4 instrument-press"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                'size-1.5 shrink-0 rounded-full',
+                                isOffline
+                                  ? 'bg-failed'
+                                  : isDegraded
+                                    ? 'bg-degraded'
+                                    : 'bg-verified',
+                              )}
+                            />
+                            {isOffline ? (
+                              <span className="text-failed">{t.common.offline}</span>
+                            ) : isDegraded ? (
+                              <span className="text-degraded">{t.extras.status.degraded}</span>
+                            ) : (
+                              <span className="text-verified">{t.common.online}</span>
+                            )}
+                          </button>
+                        </div>
+                      </td>
+
+                      {/* 24h Sparkline */}
+                      <td className="whitespace-nowrap px-3 py-3">
+                        <Sparkline24h
+                          buckets={entry.hourly24h}
+                          modelName={entry.model.name}
+                          liveAvailable={!isOffline}
+                          variant="compact"
+                        />
+                      </td>
+
+                      {/* Speed & Latency */}
+                      <td className="whitespace-nowrap px-3 py-3 text-end font-mono text-xs tabular-nums">
+                        <span dir="ltr" className="text-foreground">
+                          {entry.passive.p50TtftMs !== null
+                            ? `${Math.round(entry.passive.p50TtftMs)}ms`
+                            : '—'}
+                        </span>
+                        <span dir="ltr" className="ms-2 text-[11px] text-muted-foreground">
+                          {entry.passive.p50TokPerSec !== null
+                            ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
+                            : `${entry.model.typicalTokPerSec} t/s`}
+                        </span>
+                      </td>
+
+                      {/* Privacy */}
+                      <td className="whitespace-nowrap px-3 py-3">
+                        {hasLiveZdr ? (
+                          <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-verified">
+                            <Shield className="size-3 shrink-0" />
+                            {t.common.zdr}
+                          </span>
+                        ) : (
+                          <span className="font-mono text-[11px] text-muted-foreground">—</span>
+                        )}
+                      </td>
+
+                      {/* Limits */}
+                      <td
+                        className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground"
+                        title={primaryMeta?.freeLimits}
+                      >
+                        <span dir="ltr">
+                          {limitLine}
+                          {routeCountExtra && (
+                            <span className="text-muted-foreground">{routeCountExtra}</span>
+                          )}
+                        </span>
+                      </td>
+
+                      {/* Quiet Get Key Action */}
+                      <td className="whitespace-nowrap py-3 ps-4 text-end">
+                        <button
+                          type="button"
+                          onClick={() => openKeyModal(entry.model.id)}
+                          className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap text-xs font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
+                        >
+                          <KeyRound className="size-3 shrink-0 opacity-75" />
+                          {t.common.getKey}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+
+                {filteredModels.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="py-10 text-center text-xs text-muted-foreground">
+                      {t.status.noMatchingModels}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </section>
         </motion.div>
       </AnimatePresence>

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { directoryLayout, pageHeader, pageTitle, pageSubtitle } from '@/lib/page-layout';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowUpRight, ChevronRight, KeyRound } from 'lucide-react';
@@ -65,7 +67,7 @@ export default function CompareIndexPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-9 px-5 py-6 pb-16 sm:px-8">
+    <div className={directoryLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb */}
@@ -74,7 +76,7 @@ export default function CompareIndexPage() {
           <Link href="/" className="hover:text-foreground">
             Home
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <span className="font-medium text-foreground" aria-current="page">
             Compare
           </span>
@@ -86,13 +88,12 @@ export default function CompareIndexPage() {
       </div>
 
       {/* Calm Header */}
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-1.5">
-          <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-            AI Gateway Comparisons
-          </h1>
-          <p className="max-w-xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
-            Honest side-by-side audits against {ALL_COMPARE_PAGES.length} gateways on BYOK fees, zero-card free pools, and verification.
+      <header className={pageHeader}>
+        <div className="min-w-0 space-y-1.5">
+          <h1 className={pageTitle}>AI Gateway Comparisons</h1>
+          <p className={pageSubtitle}>
+            Honest side-by-side audits against {ALL_COMPARE_PAGES.length} gateways on BYOK fees,
+            zero-card free pools, and verification.
           </p>
         </div>
 
@@ -183,24 +184,42 @@ export default function CompareIndexPage() {
         </h2>
         <div className="divide-y divide-border border-y border-border">
           {COMPARE_INDEX_FAQS.map((faq) => (
-            <details key={faq.question} className="group py-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
-                <span>{faq.question}</span>
-                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
-              </summary>
+            <MinimalDisclosure
+              compact
+              key={faq.question}
+              className="group py-3"
+              summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground"
+              title={
+                <>
+                  <span>{faq.question}</span>
+                </>
+              }
+            >
               <p className="mt-2 max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </details>
+            </MinimalDisclosure>
           ))}
 
-          <details className="group py-3">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-muted-foreground hover:text-foreground">
-              <span>Pricing &amp; specification sources</span>
-              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
-            </summary>
+          <MinimalDisclosure
+            compact
+            className="group py-3"
+            summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-muted-foreground hover:text-foreground"
+            title={
+              <>
+                <span>Pricing &amp; specification sources</span>
+              </>
+            }
+          >
             <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-              <a href="https://openrouter.ai/docs/faq#credits-and-fees" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">OpenRouter FAQ</a>
+              <a
+                href="https://openrouter.ai/docs/faq#credits-and-fees"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-4 hover:text-foreground"
+              >
+                OpenRouter FAQ
+              </a>
               {' · '}
               <a href="https://docs.litellm.ai/docs/proxy/quick_start" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">LiteLLM Docs</a>
               {' · '}
@@ -212,9 +231,16 @@ export default function CompareIndexPage() {
               {' · '}
               <a href="https://datatracker.ietf.org/doc/html/rfc6962" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">RFC 6962</a>
               {' · '}
-              <a href="https://c2sp.org/tlog-checkpoint" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">C2SP Checkpoint</a>
+              <a
+                href="https://c2sp.org/tlog-checkpoint"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-4 hover:text-foreground"
+              >
+                C2SP Checkpoint
+              </a>
             </p>
-          </details>
+          </MinimalDisclosure>
         </div>
       </section>
     </div>

@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { directoryLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import Link from 'next/link';
-import {
-  ArrowUpRight,
-  ChevronRight,
-  ExternalLink,
-  KeyRound,
-  ShieldCheck,
-} from 'lucide-react';
+import { ArrowUpRight, ChevronRight, ExternalLink, KeyRound, ShieldCheck } from 'lucide-react';
 import { PROVIDER_LIST } from '@wireseal/shared/models';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { MODEL_FAMILY_HUBS } from '@/app/free/family-catalog';
@@ -92,7 +88,7 @@ export function FreeAiApiPageContent({ locale = 'en' }: { readonly locale?: Loca
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-9 px-5 py-6 pb-16 sm:px-8">
+    <div className={directoryLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb */}
@@ -113,13 +109,11 @@ export function FreeAiApiPageContent({ locale = 'en' }: { readonly locale?: Loca
       </div>
 
       {/* Header + 4-Cell Spec Strip */}
-      <header className="space-y-5">
+      <header className="space-y-1.5 border-b border-border pb-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 space-y-1.5">
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-              {c.h1}
-            </h1>
-            <p className="max-w-xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
+            <h1 className={pageTitle}>{c.h1}</h1>
+            <p className={pageSubtitle}>
               {formatMessage(c.subtitleTemplate, { providers: STATS.providerCount })}
             </p>
           </div>
@@ -358,11 +352,20 @@ export function FreeAiApiPageContent({ locale = 'en' }: { readonly locale?: Loca
         </div>
 
         <div className="divide-y divide-border border-y border-border">
-          <details className="group py-3">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
-              <span>{formatMessage(c.allProvidersSummaryTemplate, { providers: PROVIDER_LIST.length })}</span>
-              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90 rtl:rotate-180" aria-hidden="true" />
-            </summary>
+          <MinimalDisclosure
+            compact
+            className="group py-3"
+            summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground"
+            title={
+              <>
+                <span>
+                  {formatMessage(c.allProvidersSummaryTemplate, {
+                    providers: PROVIDER_LIST.length,
+                  })}
+                </span>
+              </>
+            }
+          >
             <div
               className="mt-3 overflow-x-auto border-t border-border"
               tabIndex={0}
@@ -418,18 +421,24 @@ export function FreeAiApiPageContent({ locale = 'en' }: { readonly locale?: Loca
                 </tbody>
               </table>
             </div>
-          </details>
+          </MinimalDisclosure>
 
           {faqs.map((faq) => (
-            <details key={faq.question} className="group py-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
-                <span>{faq.question}</span>
-                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90 rtl:rotate-180" aria-hidden="true" />
-              </summary>
+            <MinimalDisclosure
+              compact
+              key={faq.question}
+              className="group py-3"
+              summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground"
+              title={
+                <>
+                  <span>{faq.question}</span>
+                </>
+              }
+            >
               <p className="mt-2 max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </details>
+            </MinimalDisclosure>
           ))}
         </div>
       </section>

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { SPRING_CONTROL, fadeMotion } from '@/lib/motion';
+import { workspaceLayout, pageHeader, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
@@ -189,6 +192,7 @@ function formatActionConsequence(
 }
 
 export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
+  const reduced = useReducedMotion();
   const [tab, setTab] = useState<AdminTab>('overview');
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -256,9 +260,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
     setControlsDraft(next);
     if (forceResetDirty || !maxKeysDirtyRef.current) {
       setMaxKeysInput(
-        next.maxActiveKeysPerUserOverride !== null
-          ? String(next.maxActiveKeysPerUserOverride)
-          : '',
+        next.maxActiveKeysPerUserOverride !== null ? String(next.maxActiveKeysPerUserOverride) : '',
       );
       if (forceResetDirty) {
         maxKeysDirtyRef.current = false;
@@ -514,10 +516,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
           : action === 'enable_keys'
             ? `Restored ${data.affectedKeys ?? 0} admin-paused key(s).`
             : `Revoked ${data.revokedSessions ?? 0} session(s).`;
-      flashNotice(
-        'ok',
-        data.auditWarning ? `${detail} (audit write warning)` : detail,
-      );
+      flashNotice('ok', data.auditWarning ? `${detail} (audit write warning)` : detail);
       setPendingUserConfirm(null);
       void loadUsers(userQuery, userFilter, usersOffset);
       void loadOverview();
@@ -675,22 +674,18 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
   }
 
   return (
-    <div
-      data-clarity-mask="true"
-      className="mx-auto w-full max-w-[1360px] space-y-6 px-5 py-6 pb-16 sm:px-8 lg:px-10"
-    >
-      <header className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-1">
+    <div data-clarity-mask="true" className={workspaceLayout}>
+      <header className={pageHeader}>
+        <div className="min-w-0 space-y-1.5">
           <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-            <Shield className="size-3.5 text-emerald-500" aria-hidden="true" />
+            <Shield className="size-3.5 text-verified" aria-hidden="true" />
             <span>Owner Operations · Zero-Knowledge</span>
           </div>
-          <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground">
-            Wireseal Admin Console
-          </h1>
-          <p className="text-xs text-muted-foreground">
-            Signed in as <span className="font-mono text-foreground">{admin.email || admin.userId}</span>.
-            No private keys, tokens, or plaintext secrets are ever decrypted or queried.
+          <h1 className={pageTitle}>Wireseal Admin Console</h1>
+          <p className={pageSubtitle}>
+            Signed in as{' '}
+            <span className="font-mono text-foreground">{admin.email || admin.userId}</span>. No
+            private keys, tokens, or plaintext secrets are ever decrypted or queried.
           </p>
         </div>
 
@@ -702,40 +697,47 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
             if (tab === 'providers') void loadProviders();
           }}
           disabled={overviewLoading || usersLoading || providersLoading}
-          className="inline-flex h-9 items-center gap-1.5 self-start rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover disabled:opacity-50 sm:self-auto"
+          className="inline-flex h-9 items-center gap-1.5 self-start rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover disabled:opacity-50 sm:self-auto instrument-press"
         >
-          <RefreshCw className={`size-3.5 ${overviewLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <RefreshCw
+            className={`size-3.5 ${overviewLoading ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
           Refresh
         </button>
       </header>
 
-      {notice ? (
-        <div
-          role="status"
-          className={`flex items-center justify-between gap-3 rounded-md border px-3.5 py-2.5 text-xs ${
-            notice.tone === 'ok'
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {notice.tone === 'ok' ? (
-              <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
-            )}
-            <span>{notice.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            aria-label="Dismiss message"
-            className="opacity-70 hover:opacity-100"
+      <AnimatePresence initial={false}>
+        {notice ? (
+          <motion.div
+            key={notice.text}
+            {...fadeMotion(reduced)}
+            role="status"
+            className={`flex items-center justify-between gap-3 rounded-md border px-3.5 py-2.5 text-xs ${
+              notice.tone === 'ok'
+                ? 'border-verified-border bg-verified-bg text-verified'
+                : 'border-failed-border bg-failed-bg text-failed'
+            }`}
           >
-            <X className="size-3.5" aria-hidden="true" />
-          </button>
-        </div>
-      ) : null}
+            <div className="flex items-center gap-2">
+              {notice.tone === 'ok' ? (
+                <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>{notice.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Dismiss message"
+              className="opacity-70 hover:opacity-100 instrument-press"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
 
       <div
         role="tablist"
@@ -758,12 +760,19 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
               tabIndex={active ? 0 : -1}
               onClick={() => setTab(id)}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-medium transition-colors ${
+              className={`relative -mb-px inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-medium transition-colors ${
                 active
-                  ? 'border-foreground text-foreground'
+                  ? 'border-transparent text-foreground'
                   : 'border-transparent text-muted-foreground hover:text-foreground'
               }`}
             >
+              {active && (
+                <motion.span
+                  layoutId="admin-tab"
+                  transition={SPRING_CONTROL}
+                  className="absolute inset-x-0 -bottom-0.5 h-0.5 bg-foreground"
+                />
+              )}
               <Icon className="size-3.5" aria-hidden="true" />
               {label}
             </button>
@@ -780,7 +789,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
         className="space-y-6"
       >
         {activeOutagesNow.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-degraded-border bg-degraded-bg px-4 py-2.5 text-xs text-degraded">
             <PauseCircle className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="font-medium">Active Pauses / Outages:</span>
             {activeOutagesNow.map((o) => {
@@ -789,7 +798,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
               return (
                 <span
                   key={`${o.source ?? 'outage'}:${o.provider}`}
-                  className="rounded border border-amber-500/30 px-1.5 py-0.5 font-mono text-[11px]"
+                  className="rounded border border-degraded-border px-1.5 py-0.5 font-mono text-[11px]"
                 >
                   {o.provider} ({o.source === 'manual' ? 'manual' : 'auto'}) · {rem}
                 </span>
@@ -849,12 +858,13 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
               <span
                 className={`inline-block size-2 rounded-full ${
                   overview?.infra.gatewayOk && overview?.infra.merkleOk
-                    ? 'bg-emerald-500'
-                    : 'bg-amber-500'
+                    ? 'bg-verified'
+                    : 'bg-degraded'
                 }`}
                 aria-hidden="true"
               />
-              {overview?.infra.merkleTreeSize !== null && overview?.infra.merkleTreeSize !== undefined
+              {overview?.infra.merkleTreeSize !== null &&
+              overview?.infra.merkleTreeSize !== undefined
                 ? formatNumber(overview.infra.merkleTreeSize)
                 : '—'}
             </div>
@@ -873,7 +883,9 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
               {(overview?.authBreakdown ?? []).map((row) => (
                 <div key={row.method} className="flex items-center justify-between py-2">
                   <span className="font-mono text-foreground">{row.method}</span>
-                  <span className="tabular-nums text-muted-foreground">{formatNumber(row.count)}</span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {formatNumber(row.count)}
+                  </span>
                 </div>
               ))}
               {!overviewLoading && (overview?.authBreakdown.length ?? 0) === 0 ? (
@@ -888,7 +900,9 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
               {(overview?.topProviders ?? []).slice(0, 8).map((row) => (
                 <div key={row.provider} className="flex items-center justify-between py-1.5">
                   <span className="font-mono text-foreground">{row.provider}</span>
-                  <span className="tabular-nums text-muted-foreground">{formatNumber(row.count)}</span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {formatNumber(row.count)}
+                  </span>
                 </div>
               ))}
             </div>
@@ -918,7 +932,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                       </td>
                       <td className="py-2 text-right">
                         {row.isBlocked ? (
-                          <span className="rounded border border-red-500/30 bg-red-500/10 px-1.5 py-0.5 text-[10px] font-medium text-red-600 dark:text-red-400">
+                          <span className="rounded border border-failed-border bg-failed-bg px-1.5 py-0.5 text-[10px] font-medium text-failed">
                             Blocked
                           </span>
                         ) : row.isMajor ? (
@@ -928,7 +942,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                             type="button"
                             disabled={busyKey !== null || !controlsWritable}
                             onClick={() => void handleBlockDomainQuick(row.domain)}
-                            className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-surface-hover disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
                           >
                             <Ban className="size-3" aria-hidden="true" />
                             Block
@@ -949,13 +963,13 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
             <button
               type="button"
               onClick={() => selectTabWithFocus('controls')}
-              className="text-xs text-muted-foreground hover:text-foreground"
+              className="text-xs text-muted-foreground hover:text-foreground instrument-press"
             >
               View full log →
             </button>
           </div>
           {overview?.auditError ? (
-            <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+            <p className="mt-2 text-xs text-degraded">
               Audit log read failed — existing KV entries were preserved.
             </p>
           ) : null}
@@ -1017,7 +1031,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
           >
             <div className="relative flex-1">
               <Search
-                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
               />
               <input
@@ -1029,12 +1043,12 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                 }}
                 placeholder="Search email, name, or user ID"
                 aria-label="Search users"
-                className="h-9 w-full rounded-md border border-border bg-background pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                className="h-9 w-full rounded-md border border-border bg-background ps-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
               />
             </div>
             <button
               type="submit"
-              className="h-9 rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-hover"
+              className="h-9 rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
             >
               Search
             </button>
@@ -1058,15 +1072,16 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                 {f === 'recent' ? '24h' : f}
               </button>
             ))}
-            <span className="ml-2 text-xs tabular-nums text-muted-foreground">
+            <span className="ms-2 text-xs tabular-nums text-muted-foreground">
               {formatNumber(usersMatched)} matched
             </span>
           </div>
         </div>
 
         {usersError ? (
-          <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-            Last search failed — displayed rows are stale and destructive actions are disabled until refresh succeeds.
+          <div className="rounded-md border border-degraded-border bg-degraded-bg px-3 py-2 text-xs text-degraded">
+            Last search failed — displayed rows are stale and destructive actions are disabled until
+            refresh succeeds.
           </div>
         ) : null}
 
@@ -1094,12 +1109,12 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                       <div className="flex items-center gap-1.5">
                         <span className="font-medium text-foreground">{u.name || 'Unnamed'}</span>
                         {u.isDisposableDomain ? (
-                          <span className="rounded border border-red-500/30 bg-red-500/10 px-1.5 py-0.5 text-[10px] text-red-600 dark:text-red-400">
+                          <span className="rounded border border-failed-border bg-failed-bg px-1.5 py-0.5 text-[10px] text-failed">
                             disposable
                           </span>
                         ) : null}
                         {isSelf ? (
-                          <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-600 dark:text-emerald-400">
+                          <span className="rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 text-[10px] text-verified">
                             you
                           </span>
                         ) : null}
@@ -1118,13 +1133,9 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                     <td className="px-3 py-2.5 text-right tabular-nums">
                       <span className="text-foreground">{u.activeKeys}</span>
                       {u.adminPausedKeys > 0 ? (
-                        <span className="ml-1 text-red-600 dark:text-red-400">
-                          ({u.adminPausedKeys} admin-paused)
-                        </span>
+                        <span className="ms-1 text-failed">({u.adminPausedKeys} admin-paused)</span>
                       ) : u.disabledKeys > 0 ? (
-                        <span className="ml-1 text-amber-600 dark:text-amber-400">
-                          ({u.disabledKeys} user-off)
-                        </span>
+                        <span className="ms-1 text-degraded">({u.disabledKeys} user-off)</span>
                       ) : null}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
@@ -1135,7 +1146,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                         <span className="text-[11px] text-muted-foreground">Protected</span>
                       ) : confirming ? (
                         <div className="inline-flex flex-col items-end gap-1">
-                          <span className="text-[10px] text-red-600 dark:text-red-400">
+                          <span className="text-[10px] text-failed">
                             Target: {u.email || u.id} — {formatActionConsequence(confirming)}
                           </span>
                           <div className="inline-flex items-center gap-1.5">
@@ -1143,7 +1154,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                               type="button"
                               disabled={actionsDisabled}
                               onClick={() => void handleUserAction(u.id, confirming)}
-                              className="rounded border border-red-500/40 bg-red-500/15 px-2 py-1 text-[11px] font-medium text-red-700 hover:bg-red-500/25 disabled:opacity-50 dark:text-red-300"
+                              className="rounded border border-failed-border bg-failed/15 px-2 py-1 text-[11px] font-medium text-failed hover:bg-failed/25 disabled:opacity-50 instrument-press"
                             >
                               Confirm{' '}
                               {confirming === 'disable_keys'
@@ -1155,7 +1166,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                             <button
                               type="button"
                               onClick={() => setPendingUserConfirm(null)}
-                              className="rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+                              className="rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground instrument-press"
                             >
                               Cancel
                             </button>
@@ -1174,7 +1185,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                                   action: 'disable_keys',
                                 })
                               }
-                              className="rounded border border-border px-2 py-1 text-[11px] text-foreground hover:bg-surface-hover disabled:opacity-50"
+                              className="rounded border border-border px-2 py-1 text-[11px] text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
                             >
                               Pause Keys
                             </button>
@@ -1190,7 +1201,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                                   action: 'enable_keys',
                                 })
                               }
-                              className="rounded border border-emerald-500/30 px-2 py-1 text-[11px] text-emerald-700 hover:bg-emerald-500/10 disabled:opacity-50 dark:text-emerald-300"
+                              className="rounded border border-verified-border px-2 py-1 text-[11px] text-verified hover:bg-verified-bg disabled:opacity-50 instrument-press"
                             >
                               Restore Keys
                             </button>
@@ -1205,7 +1216,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                                 action: 'revoke_sessions',
                               })
                             }
-                            className="rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-50"
+                            className="rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-50 instrument-press"
                           >
                             Revoke Sessions
                           </button>
@@ -1235,8 +1246,10 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
             <button
               type="button"
               disabled={usersOffset === 0 || usersLoading}
-              onClick={() => void loadUsers(userQuery, userFilter, Math.max(0, usersOffset - USERS_PAGE_SIZE))}
-              className="inline-flex h-8 items-center gap-1 rounded border border-border bg-surface px-2.5 text-xs text-foreground hover:bg-surface-hover disabled:opacity-40"
+              onClick={() =>
+                void loadUsers(userQuery, userFilter, Math.max(0, usersOffset - USERS_PAGE_SIZE))
+              }
+              className="inline-flex h-8 items-center gap-1 rounded border border-border bg-surface px-2.5 text-xs text-foreground hover:bg-surface-hover disabled:opacity-40 instrument-press"
             >
               <ChevronLeft className="size-3.5" aria-hidden="true" />
               Prev
@@ -1245,7 +1258,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
               type="button"
               disabled={!usersHasMore || usersLoading}
               onClick={() => void loadUsers(userQuery, userFilter, usersOffset + USERS_PAGE_SIZE)}
-              className="inline-flex h-8 items-center gap-1 rounded border border-border bg-surface px-2.5 text-xs text-foreground hover:bg-surface-hover disabled:opacity-40"
+              className="inline-flex h-8 items-center gap-1 rounded border border-border bg-surface px-2.5 text-xs text-foreground hover:bg-surface-hover disabled:opacity-40 instrument-press"
             >
               Next
               <ChevronRight className="size-3.5" aria-hidden="true" />
@@ -1265,7 +1278,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative w-full max-w-sm">
             <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+              className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
             />
             <input
@@ -1274,7 +1287,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
               onChange={(e) => setProviderQuery(e.target.value)}
               placeholder="Filter providers…"
               aria-label="Filter providers"
-              className="h-9 w-full rounded-md border border-border bg-background pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+              className="h-9 w-full rounded-md border border-border bg-background ps-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
             />
           </div>
 
@@ -1289,7 +1302,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
               disabled={busyKey !== null}
               title="Deletes the shared catalog:live:v2 KV snapshot; gateway isolate memory caches refresh shortly thereafter."
               onClick={() => void handleDeleteCatalogSnapshot()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
             >
               <Trash2 className="size-3.5" aria-hidden="true" />
               Delete KV Catalog Snapshot
@@ -1298,7 +1311,11 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
         </div>
 
         <p className="text-[11px] text-muted-foreground">
-          Manual pauses live in <code className="font-mono text-foreground">provider:manual-pause:v1</code> and are never cleared by automatic gateway recovery. Deleting the KV catalog snapshot removes <code className="font-mono text-foreground">catalog:live:v2</code>; isolate memory caches refresh shortly thereafter.
+          Manual pauses live in{' '}
+          <code className="font-mono text-foreground">provider:manual-pause:v1</code> and are never
+          cleared by automatic gateway recovery. Deleting the KV catalog snapshot removes{' '}
+          <code className="font-mono text-foreground">catalog:live:v2</code>; isolate memory caches
+          refresh shortly thereafter.
         </p>
 
         <div className="overflow-x-auto rounded-lg border border-border bg-surface">
@@ -1316,20 +1333,24 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
             </thead>
             <tbody className="divide-y divide-border/70">
               {filteredProviders.map((p) => {
-                const manualRem = p.manualPause ? formatRemainingMs(p.manualPause.expiresAtMs, nowMs) : null;
-                const autoRem = p.autoOutage ? formatRemainingMs(p.autoOutage.expiresAtMs, nowMs) : null;
+                const manualRem = p.manualPause
+                  ? formatRemainingMs(p.manualPause.expiresAtMs, nowMs)
+                  : null;
+                const autoRem = p.autoOutage
+                  ? formatRemainingMs(p.autoOutage.expiresAtMs, nowMs)
+                  : null;
                 return (
                   <tr key={p.id}>
                     <td className="px-4 py-2.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium text-foreground">{p.name}</span>
                         {manualRem ? (
-                          <span className="rounded border border-red-500/30 bg-red-500/10 px-1.5 py-0.5 text-[10px] font-medium text-red-600 dark:text-red-400">
+                          <span className="rounded border border-failed-border bg-failed-bg px-1.5 py-0.5 text-[10px] font-medium text-failed">
                             Manual pause · {manualRem}
                           </span>
                         ) : null}
                         {autoRem ? (
-                          <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                          <span className="rounded border border-degraded-border bg-degraded-bg px-1.5 py-0.5 text-[10px] font-medium text-degraded">
                             Auto outage · {autoRem}
                           </span>
                         ) : null}
@@ -1353,7 +1374,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
                       {p.prunedRoutes > 0 ? (
-                        <span className="text-amber-600 dark:text-amber-400">{p.prunedRoutes}</span>
+                        <span className="text-degraded">{p.prunedRoutes}</span>
                       ) : (
                         '0'
                       )}
@@ -1364,7 +1385,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                           type="button"
                           disabled={busyKey !== null}
                           onClick={() => void handleProviderOutage(p.id)}
-                          className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                          className="inline-flex items-center gap-1 rounded border border-verified-border bg-verified-bg px-2 py-1 text-[11px] font-medium text-verified hover:bg-verified/20 instrument-press"
                         >
                           <PlayCircle className="size-3" aria-hidden="true" />
                           Restore
@@ -1377,7 +1398,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                               type="button"
                               disabled={busyKey !== null}
                               onClick={() => void handleProviderOutage(p.id, mins)}
-                              className="rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                              className="rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-surface-hover hover:text-foreground instrument-press"
                             >
                               Pause {mins / 60}h
                             </button>
@@ -1409,8 +1430,9 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
         className="space-y-6"
       >
         {!controlsLoaded || !controlsWritable ? (
-          <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300">
-            Controls are read-only until <code className="font-mono">admin:controls:v1</code> loads cleanly from Cloudflare KV.
+          <div className="rounded-md border border-degraded-border bg-degraded-bg px-3.5 py-2.5 text-xs text-degraded">
+            Controls are read-only until <code className="font-mono">admin:controls:v1</code> loads
+            cleanly from Cloudflare KV.
           </div>
         ) : null}
 
@@ -1420,14 +1442,15 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
               <div>
                 <h2 className="text-sm font-semibold text-foreground">Magic Link Kill-Switch</h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Pauses both email magic-link issuance and verification (OAuth login stays active). Propagates via KV eventual consistency (~15–60s).
+                  Pauses both email magic-link issuance and verification (OAuth login stays active).
+                  Propagates via KV eventual consistency (~15–60s).
                 </p>
               </div>
               <span
                 className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
                   controlsDraft.magicLinkDisabled
-                    ? 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'
-                    : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    ? 'border-failed-border bg-failed-bg text-failed'
+                    : 'border-verified-border bg-verified-bg text-verified'
                 }`}
               >
                 {controlsDraft.magicLinkDisabled ? 'Paused' : 'Active'}
@@ -1444,7 +1467,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                     'Re-enabled Magic Link',
                   )
                 }
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 text-xs font-medium text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-verified-border bg-verified-bg px-3 text-xs font-medium text-verified hover:bg-verified/20 disabled:opacity-50 instrument-press"
               >
                 <PlayCircle className="size-3.5" aria-hidden="true" />
                 Resume Magic Link
@@ -1460,14 +1483,14 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                       'Paused Magic Link',
                     )
                   }
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-red-500/40 bg-red-500/15 px-3 text-xs font-medium text-red-700 hover:bg-red-500/25 disabled:opacity-50 dark:text-red-300"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-failed-border bg-failed/15 px-3 text-xs font-medium text-failed hover:bg-failed/25 disabled:opacity-50 instrument-press"
                 >
                   Confirm Pause
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmKillSwitch(false)}
-                  className="h-8 rounded-md border border-border px-3 text-xs text-muted-foreground hover:text-foreground"
+                  className="h-8 rounded-md border border-border px-3 text-xs text-muted-foreground hover:text-foreground instrument-press"
                 >
                   Cancel
                 </button>
@@ -1477,7 +1500,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                 type="button"
                 disabled={!controlsWritable}
                 onClick={() => setConfirmKillSwitch(true)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
               >
                 <PauseCircle className="size-3.5" aria-hidden="true" />
                 Pause Magic Link
@@ -1491,7 +1514,8 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                 Max Active Keys / User Override
               </h2>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Whole integer (1–100) enforced centrally across manual, MCP OAuth, and admin restore. Leave blank for default.
+                Whole integer (1–100) enforced centrally across manual, MCP OAuth, and admin
+                restore. Leave blank for default.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1512,7 +1536,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                 type="button"
                 disabled={busyKey !== null || !controlsWritable}
                 onClick={handleSaveMaxKeys}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
               >
                 <KeyRound className="size-3.5" aria-hidden="true" />
                 Save Override
@@ -1527,7 +1551,9 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
               Dynamic Blocked Email Domains ({controlsDraft.extraBlockedEmailDomains.length}/200)
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Stored atomically in Cloudflare KV (<code className="font-mono">v{controlsDraft.version}</code>); updates propagate across edge isolates within ~15–60s without redeploying.
+              Stored atomically in Cloudflare KV (
+              <code className="font-mono">v{controlsDraft.version}</code>); updates propagate across
+              edge isolates within ~15–60s without redeploying.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1544,7 +1570,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
               type="button"
               disabled={busyKey !== null || !controlsWritable || !domainInput.trim()}
               onClick={handleAddDomain}
-              className="h-8 rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50"
+              className="h-8 rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
             >
               Add Domain
             </button>
@@ -1566,14 +1592,16 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
                       `Removed blocked domain ${domain}`,
                     )
                   }
-                  className="text-muted-foreground hover:text-foreground disabled:opacity-40"
+                  className="text-muted-foreground hover:text-foreground disabled:opacity-40 instrument-press"
                 >
                   <X className="size-3" aria-hidden="true" />
                 </button>
               </span>
             ))}
             {controlsDraft.extraBlockedEmailDomains.length === 0 ? (
-              <span className="text-xs text-muted-foreground">No dynamic domain overrides configured.</span>
+              <span className="text-xs text-muted-foreground">
+                No dynamic domain overrides configured.
+              </span>
             ) : null}
           </div>
         </div>
@@ -1582,20 +1610,23 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
           <div className="space-y-2.5 rounded-lg border border-border bg-surface p-4">
             <h2 className="text-sm font-semibold text-foreground">Submit IndexNow</h2>
             <p className="text-xs text-muted-foreground">
-              Re-reads live <code className="font-mono text-foreground">sitemap.xml</code> and notifies IndexNow endpoints for{' '}
+              Re-reads live <code className="font-mono text-foreground">sitemap.xml</code> and
+              notifies IndexNow endpoints for{' '}
               <code className="font-mono text-foreground">wireseal.dev</code>.
             </p>
             <button
               type="button"
               disabled={busyKey !== null}
               onClick={() => void handleOpsAction('ping_indexnow')}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
             >
               <Send className="size-3.5" aria-hidden="true" />
               {busyKey === 'ops:ping_indexnow' ? 'Submitting…' : 'Ping IndexNow'}
             </button>
             {opsFeedback.indexnow ? (
-              <div className="font-mono text-[11px] text-muted-foreground">{opsFeedback.indexnow}</div>
+              <div className="font-mono text-[11px] text-muted-foreground">
+                {opsFeedback.indexnow}
+              </div>
             ) : null}
           </div>
 
@@ -1603,19 +1634,22 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
             <h2 className="text-sm font-semibold text-foreground">Run Merkle Compactor</h2>
             <p className="text-xs text-muted-foreground">
               Invokes <code className="font-mono text-foreground">wireseal-verifier</code>{' '}
-              <code className="font-mono text-foreground">/internal/compact</code> to compact pending receipts into the C2SP log.
+              <code className="font-mono text-foreground">/internal/compact</code> to compact
+              pending receipts into the C2SP log.
             </p>
             <button
               type="button"
               disabled={busyKey !== null}
               onClick={() => void handleOpsAction('trigger_compactor')}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50 instrument-press"
             >
               <Shield className="size-3.5" aria-hidden="true" />
               {busyKey === 'ops:trigger_compactor' ? 'Running…' : 'Run Compactor'}
             </button>
             {opsFeedback.compactor ? (
-              <div className="font-mono text-[11px] text-muted-foreground">{opsFeedback.compactor}</div>
+              <div className="font-mono text-[11px] text-muted-foreground">
+                {opsFeedback.compactor}
+              </div>
             ) : null}
           </div>
         </div>

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { directoryLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -71,7 +73,7 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-9 px-5 py-6 pb-16 sm:px-8">
+    <div className={directoryLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb */}
@@ -80,11 +82,11 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
           <Link href="/" className="hover:text-foreground">
             Home
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <Link href="/compare" className="hover:text-foreground">
             Compare
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <span className="font-medium text-foreground" aria-current="page">
             Wireseal vs {page.competitor}
           </span>
@@ -105,15 +107,11 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
       </div>
 
       {/* Header + 4-Cell Summary Strip */}
-      <header className="space-y-5">
+      <header className="space-y-1.5 border-b border-border pb-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div className="space-y-1.5">
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-              {page.headline}
-            </h1>
-            <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              {page.metaDescription}
-            </p>
+          <div className="min-w-0 space-y-1.5">
+            <h1 className={pageTitle}>{page.headline}</h1>
+            <p className={pageSubtitle}>{page.metaDescription}</p>
           </div>
 
           <Link
@@ -129,7 +127,7 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
           {page.tldrStats.map((stat) => (
             <div key={stat.label} className="bg-background px-3.5 py-3">
               <dt className="text-[11px] text-muted-foreground">{stat.label}</dt>
-              <dd className="mt-1 space-y-0.5 text-xs">
+              <dd className="mt-1 space-y-1.5 text-xs">
                 <div className="font-mono font-semibold text-verified">
                   Wireseal: {stat.wiresealValue}
                 </div>
@@ -245,22 +243,33 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
         </h2>
         <div className="divide-y divide-border border-y border-border">
           {page.faqs.map((faq) => (
-            <details key={faq.question} className="group py-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
-                <span>{faq.question}</span>
-                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
-              </summary>
+            <MinimalDisclosure
+              compact
+              key={faq.question}
+              className="group py-3"
+              summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground"
+              title={
+                <>
+                  <span>{faq.question}</span>
+                </>
+              }
+            >
               <p className="mt-2 max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </details>
+            </MinimalDisclosure>
           ))}
 
-          <details className="group py-3">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-muted-foreground hover:text-foreground">
-              <span>Primary sources</span>
-              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
-            </summary>
+          <MinimalDisclosure
+            compact
+            className="group py-3"
+            summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-muted-foreground hover:text-foreground"
+            title={
+              <>
+                <span>Primary sources</span>
+              </>
+            }
+          >
             <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
               {COMPARE_SOURCE_URLS[page.slug] && (
                 <>
@@ -287,7 +296,7 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
                 C2SP Checkpoint
               </a>
             </p>
-          </details>
+          </MinimalDisclosure>
         </div>
       </section>
 

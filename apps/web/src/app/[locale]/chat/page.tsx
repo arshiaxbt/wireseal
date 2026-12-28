@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { formatChatSubtitle } from '@/lib/i18n';
+import { ALL_MODELS } from '@wireseal/shared/models';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { ChatSkeleton } from '@/components/workspace-skeletons';
 import { Suspense } from 'react';
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ChatWorkspace } from '@/components/chat-workspace';
 import { ServerDirectoryProvider } from '@/components/server-directory-provider';
@@ -33,6 +36,11 @@ export default async function LocalizedChatPage({
   }
 
   const t = getServerMessages(locale);
+  const subtitle = formatChatSubtitle(
+    t.chat.subtitle,
+    ALL_MODELS.length + MEDIA_MODELS.length,
+    locale,
+  );
   const homeUrl = `${SEO_APP_URL}${localizePath('/', locale)}`;
   const chatUrl = `${SEO_APP_URL}${localizePath('/chat', locale)}`;
   const jsonLd = serializeJsonLd({
@@ -54,7 +62,7 @@ export default async function LocalizedChatPage({
         inLanguage: locale,
         applicationCategory: 'DeveloperApplication',
         operatingSystem: 'Any',
-        description: t.chat.subtitle,
+        description: subtitle,
         offers: {
           '@type': 'Offer',
           price: '0',
@@ -68,63 +76,11 @@ export default async function LocalizedChatPage({
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
-      <ServerDirectoryProvider>
-        <Suspense
-          fallback={
-            <section className="mx-auto flex h-full w-full max-w-4xl flex-col justify-center gap-4 p-6">
-              <h1 className="text-xl font-semibold tracking-tight text-foreground">{t.chat.title}</h1>
-              <p className="text-xs leading-relaxed text-muted-foreground">{t.chat.subtitle}</p>
-              <p className="text-xs leading-relaxed text-muted-foreground">{t.chat.localOnlyNote}</p>
-              <div className="grid gap-3 sm:grid-cols-2 text-xs text-muted-foreground">
-                <div className="rounded-xl border border-border bg-surface p-3">
-                  <div dir="ltr" className="font-mono text-foreground">wireseal/never-stop</div>
-                  <p className="mt-1">{t.chat.routerNeverStopDesc}</p>
-                </div>
-                <div className="rounded-xl border border-border bg-surface p-3">
-                  <div dir="ltr" className="font-mono text-foreground">wireseal/auto-code</div>
-                  <p className="mt-1">{t.chat.routerAutoCodeDesc}</p>
-                </div>
-                <div className="rounded-xl border border-border bg-surface p-3">
-                  <div dir="ltr" className="font-mono text-foreground">wireseal/reasoning</div>
-                  <p className="mt-1">{t.chat.routerReasoningDesc}</p>
-                </div>
-                <div className="rounded-xl border border-border bg-surface p-3">
-                  <div dir="ltr" className="font-mono text-foreground">wireseal/vision</div>
-                  <p className="mt-1">{t.chat.routerVisionDesc}</p>
-                </div>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {t.chat.emptyKeyPrompt} {t.chat.connectProvidersHint}
-              </p>
-              <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-                <Link
-                  href={localizePath('/keys', locale)}
-                  prefetch={false}
-                  className="underline hover:text-foreground"
-                >
-                  {t.nav.keys}
-                </Link>
-                <Link
-                  href={localizePath('/models', locale)}
-                  prefetch={false}
-                  className="underline hover:text-foreground"
-                >
-                  {t.nav.models}
-                </Link>
-                <Link
-                  href={localizePath('/verify', locale)}
-                  prefetch={false}
-                  className="underline hover:text-foreground"
-                >
-                  {t.nav.verify}
-                </Link>
-              </div>
-            </section>
-          }
-        >
+      <Suspense fallback={<ChatSkeleton copy={t.chat} subtitle={subtitle} />}>
+        <ServerDirectoryProvider>
           <ChatWorkspace />
-        </Suspense>
-      </ServerDirectoryProvider>
+        </ServerDirectoryProvider>
+      </Suspense>
     </>
   );
 }

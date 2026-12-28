@@ -10,12 +10,41 @@ function readWeb(relPath: string): string {
 }
 
 describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
+  it('shares strip geometry while keeping one live canvas per workspace', () => {
+    const strip = readWeb('src/components/workspace-header-strip.tsx');
+    expect(strip).toContain('<OpticalSilkCanvas');
+    expect(strip).not.toContain('key={seed}');
+    expect(strip).toContain('min-h-[68px]');
+    expect(strip).toContain('sm:min-h-[76px]');
+    for (const [component, seed] of [
+      ['beam-split-models', '1.2'],
+      ['keys-console', '2.4'],
+      ['connect-guide', 'studioSeed(effectiveModelId, target)'],
+      ['verify-ledger', '4.8'],
+    ]) {
+      const source = readWeb(`src/components/${component}.tsx`);
+      expect(source).toContain('<WorkspaceHeaderStrip');
+      expect(source).toContain(`seed={${seed}}`);
+      expect(source).not.toContain('<OpticalSilkCanvas');
+    }
+  });
+
+  it('opens a fresh key editor per selection without reinitializing drafts or rotation on refresh', () => {
+    const parent = readWeb('src/components/keys-console.tsx');
+    const edit = readWeb('src/components/keys-console/key-edit-modal.tsx');
+    expect(parent).toContain('key={editingKey.id}');
+    expect(parent).toContain('apiKeyRecord={editingKey}');
+    expect(edit).toContain('React.useState(apiKeyRecord.name)');
+    expect(edit).not.toContain('setRotatedKey(null)');
+    expect(edit).not.toContain('}, [apiKeyRecord])');
+  });
+
   it('removes per-row Needs/Free Cloud quota pills and raw {provider} fallback from /models', () => {
     const modelsSrc = readWeb('src/components/beam-split-models.tsx');
     expect(modelsSrc).not.toContain('data-model-quota-state');
     expect(modelsSrc).not.toContain('data-unlocked-indicator');
     expect(modelsSrc).not.toContain('t.chat.quotaNeedsSetup');
-    expect(modelsSrc).toContain('OpticalSilkCanvas');
+    expect(modelsSrc).toContain('<WorkspaceHeaderStrip');
     // RTL logical utilities fixed
     expect(modelsSrc).toContain('rtl:bg-gradient-to-r');
     expect(modelsSrc).toContain('lg:border-s');
@@ -49,9 +78,9 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
     const usageSrc = readWeb('src/components/usage-dashboard.tsx');
 
     expect(keysSrc).not.toContain('UnlockedModelsInspector');
-    expect(keysSrc).toContain('OpticalSilkCanvas');
+    expect(keysSrc).toContain('<WorkspaceHeaderStrip');
     expect(keysSrc).not.toContain('pingReceiptNote');
-    expect(keysSrc).not.toContain("byokMode");
+    expect(keysSrc).not.toContain('byokMode');
     expect(keysSrc).toContain('dir="ltr"');
     expect(keysSrc).toContain('rtl:rotate-180');
 
@@ -72,7 +101,8 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
     const proofSrc = readWeb('src/components/proof-drawer.tsx');
 
     expect(dataSrc).toContain('gte(table.createdAt');
-    expect(verifySrc).toContain('setIncidents(directory.incidents)');
+    expect(verifySrc).toContain('directory.incidents');
+    expect(verifySrc).toContain('incidentsLoaded');
     expect(verifySrc).not.toContain('Saved receipt (D1 · 7d)');
     expect(verifySrc).not.toContain('Non-ZDR / Trains');
     expect(statusSrc).not.toContain('Non-ZDR / Trains');
@@ -88,7 +118,7 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
     const connectSrc = readWeb('src/components/connect-guide.tsx');
     const mcpSrc = readWeb('src/components/mcp-connect-showcase.tsx');
 
-    expect(connectSrc).toContain('OpticalSilkCanvas');
+    expect(connectSrc).toContain('<WorkspaceHeaderStrip');
     expect(connectSrc).not.toContain('0 deps · Apache-2.0');
     expect(connectSrc).not.toContain("transformOrigin: 'top left'");
     expect(connectSrc).toContain('start-0');
@@ -141,6 +171,7 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
     expect(enLocale).toContain("composerPlaceholder: 'Message Wireseal...'");
 
     // Dark-mode Usable | All toggle in Model Picker uses high-contrast active pill
-    expect(chatSrc).toContain('border border-border-strong bg-surface-hover text-foreground');
+    expect(chatSrc).toContain('layoutId="chat-picker-scope"');
+    expect(chatSrc).toContain('border border-border-strong bg-surface-hover');
   });
 });

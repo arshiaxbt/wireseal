@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { proseLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -85,7 +87,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
   });
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-9 px-5 py-6 pb-16 sm:px-8">
+    <div className={proseLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb */}
@@ -94,11 +96,11 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
           <Link href="/" className="hover:text-foreground">
             Home
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <Link href="/guides" className="hover:text-foreground">
             Guides
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <span className="font-medium text-foreground" aria-current="page">
             {guide.shortTitle}
           </span>
@@ -119,15 +121,11 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
       </div>
 
       {/* Header + 1-Command CLI Setup Hero + Spec Strip */}
-      <header className="space-y-5">
+      <header className="space-y-1.5 border-b border-border pb-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 space-y-1.5">
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-              {guide.headline}
-            </h1>
-            <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              {guide.metaDescription}
-            </p>
+            <h1 className={pageTitle}>{guide.headline}</h1>
+            <p className={pageSubtitle}>{guide.metaDescription}</p>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -386,38 +384,44 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
 
         <div className="divide-y divide-border border-y border-border">
           {guide.safetyTips.map((tip) => (
-            <details key={tip.title} className="group py-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
-                <span className="flex items-center gap-2">
-                  <code dir="ltr" className="font-mono text-[11px] font-semibold text-verified">
-                    {tip.modifier}
-                  </code>
-                  <span>{tip.title}</span>
-                </span>
-                <ChevronRight
-                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
-                  aria-hidden="true"
-                />
-              </summary>
+            <MinimalDisclosure
+              compact
+              key={tip.title}
+              className="group py-3"
+              summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground"
+              title={
+                <>
+                  <span className="flex items-center gap-2">
+                    <code dir="ltr" className="font-mono text-[11px] font-semibold text-verified">
+                      {tip.modifier}
+                    </code>
+                    <span>{tip.title}</span>
+                  </span>
+                </>
+              }
+            >
               <p className="mt-2 max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
                 {tip.detail}
               </p>
-            </details>
+            </MinimalDisclosure>
           ))}
 
           {guide.faqs.map((faq) => (
-            <details key={faq.question} className="group py-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
-                <span>{faq.question}</span>
-                <ChevronRight
-                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
-                  aria-hidden="true"
-                />
-              </summary>
+            <MinimalDisclosure
+              compact
+              key={faq.question}
+              className="group py-3"
+              summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground"
+              title={
+                <>
+                  <span>{faq.question}</span>
+                </>
+              }
+            >
               <p className="mt-2 max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </details>
+            </MinimalDisclosure>
           ))}
         </div>
       </section>

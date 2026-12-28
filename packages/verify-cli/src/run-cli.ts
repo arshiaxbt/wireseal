@@ -12,6 +12,11 @@ import {
   SUPPORTED_INIT_CLIENTS,
   type InitClientTarget,
 } from './commands/init.js';
+import {
+  isSupportedRunClient,
+  runManagedClient,
+  SUPPORTED_RUN_CLIENTS,
+} from './commands/run.js';
 import { formatLoginResult, runLogin } from './commands/login.js';
 import { formatModelsResult, runModels } from './commands/models.js';
 import {
@@ -69,6 +74,7 @@ const HELP_TEXT = `wireseal / wireseal-verify v${CLI_VERSION} — Setup, Inferen
 Usage:
   wireseal login [--key wsl_live_...] [--api URL] [--no-open] [--json]
   wireseal init [--key wsl_live_...] [--base-url URL] [--web-url URL] [--client <${SUPPORTED_INIT_CLIENTS.join('|')}>] [--model MODEL] [--never-stop|--no-never-stop] [--zdr|--no-zdr] [--redact] [--compact] [--cache] [--online] [--non-interactive] [--dry-run] [--json]
+  wireseal run [--model MODEL] [--never-stop|--no-never-stop] [--zdr|--no-zdr] [--redact] [--api URL] [--api-key KEY] -- <${SUPPORTED_RUN_CLIENTS.join('|')}> [args...]
   wireseal models [--zdr] [--modality <m>] [--api URL] [--api-key KEY] [--json]
   wireseal usage [--window <${SUPPORTED_USAGE_WINDOWS.join('|')}>] [--api URL] [--api-key KEY] [--json]
   wireseal chat [prompt] [--stdin] [--model wireseal/never-stop] [--never-stop] [--zdr] [--redact] [--online] [--compact] [--cache] [--system TEXT] [--no-stream] [--no-think] [--api URL] [--api-key KEY] [--json]
@@ -571,6 +577,57 @@ export async function runCli(
         });
         io.stdout(jsonMode ? JSON.stringify(result, null, 2) : formatInitResult(result, noColor));
         return result.ok ? 0 : 1;
+      }
+
+      case 'run': {
+        const clientRaw = parsed.positionals[0];
+        if (!clientRaw || !isSupportedRunClient(clientRaw)) {
+          io.stderr(
+            `Error: usage: wireseal run [options] -- <${SUPPORTED_RUN_CLIENTS.join('|')}> [args...]`,
+          );
+          return 1;
+        }
+        let zdr: boolean | undefined;
+        if (getBooleanFlag(parsed.flags, 'no-zdr') || parsed.flags['zdr'] === 'false') {
+          zdr = false;
+        } else if (hasFlag(parsed.flags, 'zdr')) {
+          zdr = getBooleanFlag(parsed.flags, 'zdr');
+        }
+        let neverStop: boolean | undefined;
+        if (
+          getBooleanFlag(parsed.flags, 'no-never-stop') ||
+          parsed.flags['never-stop'] === 'false'
+        ) {
+          neverStop = false;
+        } else if (hasFlag(parsed.flags, 'never-stop')) {
+          neverStop = getBooleanFlag(parsed.flags, 'never-stop');
+        }
+        if (getBooleanFlag(parsed.flags, 'zdr') && getBooleanFlag(parsed.flags, 'no-zdr')) {
+          throw new Error('Cannot combine --zdr with --no-zdr.');
+        }
+        if (getBooleanFlag(parsed.flags, 'never-stop') && getBooleanFlag(parsed.flags, 'no-never-stop')) {
+          throw new Error('Cannot combine --never-stop with --no-never-stop.');
+        }
+        const { apiKey, apiBaseUrl } = await resolveSavedApiKey(credentials);
+        const result = await runManagedClient({
+          client: clientRaw,
+          clientArgs: parsed.positionals.slice(1),
+          apiKey,
+          apiBaseUrl,
+          model: getStringFlag(parsed.flags, 'model'),
+          zdr,
+          neverStop,
+          redact: getBooleanFlag(parsed.flags, 'redact'),
+          cwd: io.cwd,
+          env,
+          fetchFn: io.fetchFn,
+          reportStream: (text) => io.stderr(text),
+          noColor,
+        });
+        if (result.error) {
+          io.stderr(`Error: ${result.error}`);
+        }
+        return result.exitCode;
       }
 
       case 'mcp': {

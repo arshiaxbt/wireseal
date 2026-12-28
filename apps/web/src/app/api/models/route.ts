@@ -120,6 +120,7 @@ export async function GET(request: Request) {
 
   const payload = {
     source: data.source,
+    incidentsLoaded: data.incidentsLoaded ?? false,
     generatedAt: data.generatedAt,
     keyId: data.keyId,
     jwks: data.jwks,

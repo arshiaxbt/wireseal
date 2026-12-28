@@ -1,10 +1,12 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { Accordion } from './animated-panels';
 import * as React from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -37,28 +39,34 @@ import {
 } from '@wireseal/shared/media-models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
-import {
-  evaluateMediaModelAvailability,
-} from '@/lib/live-availability';
+import { evaluateMediaModelAvailability } from '@/lib/live-availability';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { useDirectory } from './directory-provider';
 import { WiresealLogo } from './wireseal-logo';
-import { OpticalSilkCanvas } from './optical-silk-canvas';
+import { WorkspaceHeaderStrip, StripActionLabel } from './workspace-header-strip';
+import { workspaceLayout, workspaceAction } from '@/lib/page-layout';
 import { HighlightedCode } from './code-highlight';
 import { AnimatedNumber } from './animated-number';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
-import { EASE_DRAWER, EASE_OUT, getWaveDelay, SPRING_CATEGORY } from '@/lib/motion';
+import {
+  EASE_DRAWER,
+  EASE_OUT,
+  SPRING_CATEGORY,
+  SPRING_CONTROL,
+  fadeMotion,
+  getRevealBeatDelay,
+  getWaveDelay,
+} from '@/lib/motion';
+import { useClipboardFeedback } from '@/hooks/use-clipboard-feedback';
+import { createSpotlightHandlers } from '@/lib/pointer-spotlight';
 import { cn, formatContextLength, formatModelMaker } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
 import { useSession } from '@/lib/auth-client';
-import {
-  syncAccountQuotaSessionUser,
-  useAccountQuotas,
-} from '@/hooks/use-account-quotas';
+import { syncAccountQuotaSessionUser, useAccountQuotas } from '@/hooks/use-account-quotas';
 import {
   computeMediaModelQuotaStatus,
   computeModelQuotaStatus,
@@ -143,14 +151,7 @@ export function computeModelsAccountAccess<
   readonly zdrOnly: boolean;
   readonly quotaNowMs: number;
 }): ModelsAccountAccessState<TModelEntry> {
-  const {
-    allModels,
-    liveMediaModels,
-    quotaSnapshot,
-    quotaHydrated,
-    zdrOnly,
-    quotaNowMs,
-  } = params;
+  const { allModels, liveMediaModels, quotaSnapshot, quotaHydrated, zdrOnly, quotaNowMs } = params;
   const llmMap = new Map<string, ModelQuotaStatus>();
   const mediaMap = new Map<string, ModelQuotaStatus>();
   const readyNowIds = new Set<string>();
@@ -246,23 +247,21 @@ export function BeamSplitModels() {
     setZdrOnly,
   } = useWireseal();
   const { liveError, isLiveLoading, retryLiveFeed } = useDirectory();
-  const { locale, t } = useI18n();
+  const { isRtl, t } = useI18n();
   const ui = React.useMemo(() => {
     const m = t.extras.modelsUi;
     return {
       ...m,
       hiddenOfflineSearchBanner: (count: number) =>
-        formatMessage(
-          count === 1 ? m.hiddenOfflineSingleTemplate : m.hiddenOfflinePluralTemplate,
-          { count },
-        ),
+        formatMessage(count === 1 ? m.hiddenOfflineSingleTemplate : m.hiddenOfflinePluralTemplate, {
+          count,
+        }),
       catalogScopeLabel: (total: number, llms: number, media: number) =>
         formatMessage(m.catalogScopeTemplate, { total, llms, media }),
       matchingCountLabel: (count: number) =>
-        formatMessage(
-          count === 1 ? m.matchingCountSingleTemplate : m.matchingCountPluralTemplate,
-          { count },
-        ),
+        formatMessage(count === 1 ? m.matchingCountSingleTemplate : m.matchingCountPluralTemplate, {
+          count,
+        }),
     };
   }, [t.extras.modelsUi]);
   const reduceMotion = useReducedMotion();
@@ -285,11 +284,7 @@ export function BeamSplitModels() {
 
   const renderRouteQuotaLine = (route: RouteQuotaDetail) => {
     const methodLabel =
-      route.accessMethod === 'oauth'
-        ? 'OAuth'
-        : route.accessMethod === 'byok'
-          ? 'BYOK'
-          : null;
+      route.accessMethod === 'oauth' ? 'OAuth' : route.accessMethod === 'byok' ? 'BYOK' : null;
     const quotaText =
       route.state === 'cooldown'
         ? `429 · ${route.cooldownSeconds ?? 1}s`
@@ -298,7 +293,7 @@ export function BeamSplitModels() {
           : route.source === 'free-cloud'
             ? t.chat.quotaReady
             : route.remaining === null
-              ? route.balanceLabel ?? t.chat.quotaReady
+              ? (route.balanceLabel ?? t.chat.quotaReady)
               : route.unit === 'req' && route.limit !== null
                 ? `${route.remaining}/${route.limit}`
                 : `${formatCompactCount(route.remaining)} ${route.unit}`;
@@ -400,6 +395,21 @@ export function BeamSplitModels() {
   const deferredSearchQuery = React.useDeferredValue(searchQuery);
   const [sortKey, setSortKey] = React.useState<SortKey | null>(null);
   const [sortDir, setSortDir] = React.useState<SortDir>('desc');
+  const sortedList = React.useRef<HTMLDivElement>(null);
+  const order = `${sortKey}-${sortDir}`;
+  const previousOrder = React.useRef(order);
+  React.useLayoutEffect(() => {
+    if (previousOrder.current === order) return;
+    previousOrder.current = order;
+    if (reduceMotion) return;
+    // Keep expanded rows and focus intact when the sort order changes.
+    const transition = sortedList.current?.animate([{ opacity: 0.72 }, { opacity: 1 }], {
+      duration: 140,
+      easing: 'ease-out',
+    });
+    return () => transition?.cancel();
+  }, [order, reduceMotion]);
+
   const [showAllModels, setShowAllModels] = React.useState(false);
   const [expandedId, setExpandedId] = React.useState<string | null>(null);
 
@@ -419,7 +429,7 @@ export function BeamSplitModels() {
   const [codeOpenFor, setCodeOpenFor] = React.useState<string | null>(null);
   const [codeLang, setCodeLang] = React.useState<CodeLang>('any');
   const [neverStopOverrides, setNeverStopOverrides] = React.useState<Record<string, boolean>>({});
-  const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
+  const { copiedKey, copy: copyText } = useClipboardFeedback(`${codeLang}:${zdrOnly}`);
   const [sweepingId, setSweepingId] = React.useState<string | null>(null);
   const [liveChecks, setLiveChecks] = React.useState<Record<string, LiveCheckState>>({});
   const [pinnedIds, setPinnedIds] = React.useState<string[]>([]);
@@ -429,76 +439,41 @@ export function BeamSplitModels() {
   const [chainEverOpened, setChainEverOpened] = React.useState(false);
   const [chainSeedIds, setChainSeedIds] = React.useState<string[]>([]);
 
+  const compactSearchRef = React.useRef<HTMLInputElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const urlHydratedRef = React.useRef(false);
   const hasUrlSyncIntentRef = React.useRef(false);
   const initialActiveModelIdRef = React.useRef<string>(activeModelId);
-  const copyTimerRef = React.useRef<number | null>(null);
   const sweepTimerRef = React.useRef<number | null>(null);
-  const rowRectCacheRef = React.useRef<WeakMap<HTMLElement, DOMRect>>(new WeakMap());
-
-  React.useEffect(() => {
-    rowRectCacheRef.current = new WeakMap();
-  }, [expandedId]);
-
-  React.useEffect(() => {
-    const invalidate = () => {
-      rowRectCacheRef.current = new WeakMap();
-    };
-    window.addEventListener('scroll', invalidate, { passive: true });
-    window.addEventListener('resize', invalidate, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', invalidate);
-      window.removeEventListener('resize', invalidate);
-    };
-  }, []);
-
-  const handleRowPointerEnter = React.useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (reduceMotion) return;
-      rowRectCacheRef.current.set(e.currentTarget, e.currentTarget.getBoundingClientRect());
-    },
+  const spotlightHandlers = React.useMemo(
+    () => createSpotlightHandlers(Boolean(reduceMotion)),
     [reduceMotion],
   );
 
-  const handleRowPointerMove = React.useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (reduceMotion) return;
-      const el = e.currentTarget;
-      let rect = rowRectCacheRef.current.get(el);
-      if (!rect) {
-        rect = el.getBoundingClientRect();
-        rowRectCacheRef.current.set(el, rect);
+  const handleTabListKeyDown = React.useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') {
+        return;
       }
-      el.style.setProperty('--mx', `${e.clientX - rect.left}px`);
-      el.style.setProperty('--my', `${e.clientY - rect.top}px`);
+      const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+      if (tabs.length === 0) return;
+      const currentIndex = tabs.findIndex((tab) => tab === document.activeElement);
+      if (currentIndex < 0) return;
+      e.preventDefault();
+      let nextIndex = currentIndex;
+      const stepRight = isRtl ? -1 : 1;
+      if (e.key === 'ArrowRight')
+        nextIndex = (currentIndex + stepRight + tabs.length) % tabs.length;
+      else if (e.key === 'ArrowLeft')
+        nextIndex = (currentIndex - stepRight + tabs.length) % tabs.length;
+      else if (e.key === 'Home') nextIndex = 0;
+      else if (e.key === 'End') nextIndex = tabs.length - 1;
+      const targetTab = tabs[nextIndex];
+      targetTab?.focus();
+      targetTab?.click();
     },
-    [reduceMotion],
+    [isRtl],
   );
-
-  const handleTabListKeyDown = React.useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (
-      e.key !== 'ArrowRight' &&
-      e.key !== 'ArrowLeft' &&
-      e.key !== 'Home' &&
-      e.key !== 'End'
-    ) {
-      return;
-    }
-    const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    if (tabs.length === 0) return;
-    const currentIndex = tabs.findIndex((tab) => tab === document.activeElement);
-    if (currentIndex < 0) return;
-    e.preventDefault();
-    let nextIndex = currentIndex;
-    if (e.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
-    else if (e.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
-    else if (e.key === 'Home') nextIndex = 0;
-    else if (e.key === 'End') nextIndex = tabs.length - 1;
-    const targetTab = tabs[nextIndex];
-    targetTab?.focus();
-    targetTab?.click();
-  }, []);
 
   React.useEffect(() => {
     if (compareOpen) setCompareEverOpened(true);
@@ -515,7 +490,6 @@ export function BeamSplitModels() {
 
   React.useEffect(() => {
     return () => {
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       if (sweepTimerRef.current !== null) window.clearTimeout(sweepTimerRef.current);
     };
   }, []);
@@ -622,7 +596,7 @@ export function BeamSplitModels() {
           window.requestAnimationFrame(() => {
             document
               .querySelector<HTMLElement>(`[data-media-row="${CSS.escape(matchedMedia.id)}"]`)
-              ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              ?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
           });
         }
       }
@@ -670,7 +644,7 @@ export function BeamSplitModels() {
         window.requestAnimationFrame(() => {
           document
             .querySelector<HTMLElement>(`[data-media-row="${CSS.escape(detail.modelId!)}"]`)
-            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            ?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
         });
       }
     }
@@ -747,7 +721,11 @@ export function BeamSplitModels() {
       url.searchParams.delete('offline');
     }
 
-    if (activeModelId && category !== 'my-access' && activeModelId !== initialActiveModelIdRef.current) {
+    if (
+      activeModelId &&
+      category !== 'my-access' &&
+      activeModelId !== initialActiveModelIdRef.current
+    ) {
       url.searchParams.set('model', activeModelId);
     } else if (category === 'my-access') {
       url.searchParams.delete('model');
@@ -1213,7 +1191,14 @@ export function BeamSplitModels() {
   const visibleModels = React.useMemo(() => {
     if (!isDefaultUnfilteredView || isSortedFlatView) return filteredModels;
     return showAllModels ? [...featuredModels, ...extraModels] : featuredModels;
-  }, [isDefaultUnfilteredView, isSortedFlatView, filteredModels, showAllModels, featuredModels, extraModels]);
+  }, [
+    isDefaultUnfilteredView,
+    isSortedFlatView,
+    filteredModels,
+    showAllModels,
+    featuredModels,
+    extraModels,
+  ]);
 
   const sortedFlatModels = React.useMemo(() => {
     if (!sortKey) return visibleModels;
@@ -1307,7 +1292,7 @@ export function BeamSplitModels() {
 
       if (event.key === '/') {
         event.preventDefault();
-        searchInputRef.current?.focus();
+        (searchInputRef.current?.offsetWidth ? searchInputRef : compactSearchRef).current?.focus();
         return;
       }
 
@@ -1343,7 +1328,9 @@ export function BeamSplitModels() {
 
       if (event.key === 'ArrowDown') {
         event.preventDefault();
-        const curIdx = navigableModels.findIndex((e) => e.model.id === (expandedId ?? activeModelId));
+        const curIdx = navigableModels.findIndex(
+          (e) => e.model.id === (expandedId ?? activeModelId),
+        );
         const next = navigableModels[curIdx < 0 ? 0 : (curIdx + 1) % navigableModels.length];
         if (next) {
           setActiveModelId(next.model.id);
@@ -1352,7 +1339,9 @@ export function BeamSplitModels() {
         }
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
-        const curIdx = navigableModels.findIndex((e) => e.model.id === (expandedId ?? activeModelId));
+        const curIdx = navigableModels.findIndex(
+          (e) => e.model.id === (expandedId ?? activeModelId),
+        );
         const prev =
           navigableModels[
             curIdx < 0
@@ -1394,17 +1383,6 @@ export function BeamSplitModels() {
     selectedEntry,
     setActiveModelId,
   ]);
-
-  const copyText = React.useCallback((value: string, key: string) => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(value).catch(() => {});
-    }
-    setCopiedKey(key);
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => {
-      setCopiedKey((prev) => (prev === key ? null : prev));
-    }, 1400);
-  }, []);
 
   const handleRunLiveCheck = React.useCallback(
     async (entry: EnrichedModelEntry) => {
@@ -1599,7 +1577,14 @@ export function BeamSplitModels() {
     const slugCopied = copiedKey === `slug:${model.id}`;
     const codeCopied = copiedKey === `code:${model.id}`;
     const snippet = isCodeOpen
-      ? buildUniversalSnippet(baseSnippetSlug, codeLang, baseUrl, displayKey, neverStopPeers, zdrOnly)
+      ? buildUniversalSnippet(
+          baseSnippetSlug,
+          codeLang,
+          baseUrl,
+          displayKey,
+          neverStopPeers,
+          zdrOnly,
+        )
       : '';
 
     return (
@@ -1615,8 +1600,7 @@ export function BeamSplitModels() {
       >
         {/* Precision Row Header (Optical Pointer Spotlight + Left Emerald Tick + Zero Layout Thrash) */}
         <div
-          onPointerEnter={handleRowPointerEnter}
-          onPointerMove={handleRowPointerMove}
+          {...spotlightHandlers}
           className={cn(
             'precision-row-header flex items-center justify-between gap-2 px-2 py-3.5 transition-colors duration-150 sm:gap-4 sm:px-2.5',
             isOpen ? 'bg-surface' : 'hover:bg-surface-hover',
@@ -1661,12 +1645,6 @@ export function BeamSplitModels() {
                     {ui.dataSaleBadge}
                   </span>
                 )}
-                <span
-                  dir="ltr"
-                  className="hidden truncate text-xs text-muted-foreground sm:inline"
-                >
-                  {model.bestFor}
-                </span>
                 {!entry.liveAvailable && (
                   <span className="w-fit shrink-0 font-mono text-[10px] text-failed">
                     {t.common.offline}
@@ -1674,20 +1652,35 @@ export function BeamSplitModels() {
                 )}
               </div>
             </div>
-
-            <div
-              dir="ltr"
-              className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums sm:gap-5 sm:text-xs"
-            >
-              <span className="hidden w-16 text-right text-muted-foreground lg:inline">
+            <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums sm:gap-5 sm:text-xs">
+              <span className="hidden w-16 text-end text-muted-foreground lg:inline">
                 {uniquePools.length}{' '}
                 {uniquePools.length === 1 ? t.home.poolSingular : t.home.poolPlural}
               </span>
-              <span className="w-11 text-right text-secondary-foreground sm:w-16">{ctxLabel}</span>
-              <span className="w-12 text-right text-muted-foreground sm:w-16">
-                {model.typicalTokPerSec} t/s
+              <span className="w-11 text-end text-secondary-foreground sm:w-16">
+                <bdi dir="ltr">{ctxLabel}</bdi>
+              </span>
+              <span className="w-12 text-end text-muted-foreground sm:w-16">
+                <bdi dir="ltr">{model.typicalTokPerSec} t/s</bdi>
               </span>
             </div>
+            <span
+              aria-hidden="true"
+              className="inline-flex size-5 shrink-0 items-center justify-center"
+            >
+              {' '}
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  'size-3.5 motion-reduce:transition-none',
+                  'motion-safe:transition-transform duration-[180ms]',
+                  isOpen ? 'text-verified' : 'text-muted-foreground',
+                )}
+                style={{
+                  transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                }}
+              />
+            </span>{' '}
           </button>
 
           {/* Direct Inline Compare Icon + Fixed-width hover-only Get Key + Chevron */}
@@ -1738,28 +1731,6 @@ export function BeamSplitModels() {
                 </button>
               )}
             </span>
-
-            <span
-              aria-hidden="true"
-              onClick={() => {
-                setActiveModelId(model.id);
-                setExpandedId((prev) => (prev === model.id ? null : model.id));
-                setCodeOpenFor(null);
-              }}
-              className="inline-flex size-5 cursor-pointer items-center justify-center"
-            >
-              <ChevronDown
-                aria-hidden="true"
-                className={cn(
-                  'size-3.5 motion-reduce:transition-none',
-                  !reduceMotion && 'transition-transform duration-200',
-                  isOpen ? 'text-verified' : 'text-muted-foreground',
-                )}
-                style={{
-                  transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                }}
-              />
-            </span>
           </div>
         </div>
 
@@ -1793,7 +1764,7 @@ export function BeamSplitModels() {
               className="overflow-hidden"
             >
               <div className="relative px-2 pb-6 pt-3">
-                {isSweeping && (
+                {!reduceMotion && isSweeping && (
                   <div
                     aria-hidden="true"
                     className="verify-sweep pointer-events-none absolute inset-y-0 z-20 w-1/2 bg-gradient-to-r from-transparent via-emerald-500/15 to-transparent"
@@ -1803,23 +1774,24 @@ export function BeamSplitModels() {
                 <div className="relative z-10 grid grid-cols-1 gap-5 border-t border-dashed border-border pt-4 text-xs md:grid-cols-12">
                   {/* Col 1: Authenticity (Reading-order micro-wave beat 0) */}
                   <motion.div
-                    initial={
-                      reduceMotion
-                        ? false
-                        : { opacity: 0, transform: 'translateY(5px)' }
-                    }
+                    initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(5px)' }}
                     animate={{
                       opacity: 1,
                       transform: 'translateY(0px)',
                       transition: {
                         duration: reduceMotion ? 0 : 0.2,
-                        delay: 0,
+                        delay: getRevealBeatDelay(0, reduceMotion),
                         ease: EASE_OUT,
                       },
                     }}
                     className="space-y-1.5 md:col-span-4"
                   >
-                    <div className="text-muted-foreground">{t.home.authenticity}</div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="text-muted-foreground">{t.home.authenticity}</span>
+                      <span dir="ltr" className="text-[11px] text-muted-foreground">
+                        · {model.bestFor}
+                      </span>
+                    </div>
                     <div className="flex items-center gap-2">
                       {checkState?.status === 'checking' ? (
                         <Loader2 className="size-3.5 shrink-0 animate-spin text-verified" />
@@ -1901,17 +1873,13 @@ export function BeamSplitModels() {
 
                   {/* Col 2: Auto-Failover Pools & Model Slug (Beat 1: 35ms) */}
                   <motion.div
-                    initial={
-                      reduceMotion
-                        ? false
-                        : { opacity: 0, transform: 'translateY(5px)' }
-                    }
+                    initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(5px)' }}
                     animate={{
                       opacity: 1,
                       transform: 'translateY(0px)',
                       transition: {
                         duration: reduceMotion ? 0 : 0.2,
-                        delay: reduceMotion ? 0 : 0.035,
+                        delay: getRevealBeatDelay(1, reduceMotion),
                         ease: EASE_OUT,
                       },
                     }}
@@ -1953,16 +1921,11 @@ export function BeamSplitModels() {
                       })()}
                     </div>
                     {modelQuota.routes.length > 0 ? (
-                      <div
-                        data-model-route-quotas={model.id}
-                        className="space-y-1 pt-0.5"
-                      >
+                      <div data-model-route-quotas={model.id} className="space-y-1 pt-0.5">
                         {modelQuota.routes.map((route) => renderRouteQuotaLine(route))}
                       </div>
                     ) : (
-                      <div className="font-medium text-foreground">
-                        {uniquePools.join('  →  ')}
-                      </div>
+                      <div className="font-medium text-foreground">{uniquePools.join('  →  ')}</div>
                     )}
                     <button
                       type="button"
@@ -1988,17 +1951,13 @@ export function BeamSplitModels() {
 
                   {/* Col 3: Clean Actions (Beat 2: 65ms — zero duplicate Compare button!) */}
                   <motion.div
-                    initial={
-                      reduceMotion
-                        ? false
-                        : { opacity: 0, transform: 'translateY(5px)' }
-                    }
+                    initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(5px)' }}
                     animate={{
                       opacity: 1,
                       transform: 'translateY(0px)',
                       transition: {
                         duration: reduceMotion ? 0 : 0.2,
-                        delay: reduceMotion ? 0 : 0.065,
+                        delay: getRevealBeatDelay(2, reduceMotion),
                         ease: EASE_OUT,
                       },
                     }}
@@ -2085,14 +2044,22 @@ export function BeamSplitModels() {
                               <button
                                 key={lang.id}
                                 type="button"
+                                aria-pressed={codeLang === lang.id}
                                 onClick={() => setCodeLang(lang.id)}
                                 className={cn(
-                                  'cursor-pointer font-medium transition-colors',
+                                  'relative instrument-press cursor-pointer font-medium transition-colors',
                                   codeLang === lang.id
                                     ? 'text-foreground'
                                     : 'text-muted-foreground hover:text-foreground',
                                 )}
                               >
+                                {codeLang === lang.id && (
+                                  <motion.span
+                                    layoutId={`lang-${model.id}`}
+                                    transition={SPRING_CONTROL}
+                                    className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-verified"
+                                  />
+                                )}
                                 {lang.label}
                               </button>
                             ))}
@@ -2233,7 +2200,9 @@ export function BeamSplitModels() {
       ...new Set(effectiveMediaRoutes.map((r) => formatProviderShort(r.provider))),
     ];
     const copiedMediaSlug = applyZdrSlug(media.id, zdrOnly);
-    const snippet = showCode ? buildMediaSnippet(media, codeLang, baseUrl, displayKey, zdrOnly) : '';
+    const snippet = showCode
+      ? buildMediaSnippet(media, codeLang, baseUrl, displayKey, zdrOnly)
+      : '';
 
     return (
       <div
@@ -2248,8 +2217,7 @@ export function BeamSplitModels() {
       >
         {/* Precision Row Header (Matches LLM Row Pointer Spotlight + Left Emerald Tick) */}
         <div
-          onPointerEnter={handleRowPointerEnter}
-          onPointerMove={handleRowPointerMove}
+          {...spotlightHandlers}
           className={cn(
             'precision-row-header group flex items-center justify-between gap-2 px-2 py-3.5 transition-colors duration-150 sm:gap-4 sm:px-2.5',
             isOpen ? 'bg-surface' : 'hover:bg-surface-hover',
@@ -2287,12 +2255,6 @@ export function BeamSplitModels() {
                     {getCategoryLabel(media.tabGroup)}
                   </span>
                 )}
-                <span
-                  dir="ltr"
-                  className="hidden truncate text-xs text-muted-foreground sm:inline"
-                >
-                  {media.bestFor}
-                </span>
                 {!mediaAvailability.liveAvailable && (
                   <span className="w-fit shrink-0 font-mono text-[10px] text-failed">
                     {t.common.offline}
@@ -2300,22 +2262,35 @@ export function BeamSplitModels() {
                 )}
               </span>
             </span>
-
-            <span
-              dir="ltr"
-              className="flex shrink-0 items-center gap-2 font-mono text-[11px] text-muted-foreground tabular-nums sm:gap-5 sm:text-xs"
-            >
-              <span className="hidden w-16 text-right lg:inline">
+            <span className="flex shrink-0 items-center gap-2 font-mono text-[11px] text-muted-foreground tabular-nums sm:gap-5 sm:text-xs">
+              <span className="hidden w-16 text-end lg:inline">
                 {uniqueProviders.length}{' '}
                 {uniqueProviders.length === 1 ? t.home.poolSingular : t.home.poolPlural}
               </span>
-              <span className="w-24 whitespace-nowrap text-right text-foreground/85 sm:w-32">
-                {media.specLabel}
+              <span className="w-24 whitespace-nowrap text-end text-foreground sm:w-32">
+                <bdi dir="ltr">{media.specLabel}</bdi>
               </span>
-              <span className="hidden w-16 whitespace-nowrap text-right min-[420px]:inline">
+              <span className="hidden w-16 whitespace-nowrap text-end min-[420px]:inline">
                 {media.speedLabel}
               </span>
             </span>
+            <span
+              aria-hidden="true"
+              className="inline-flex size-5 shrink-0 items-center justify-center"
+            >
+              {' '}
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  'size-3.5 motion-reduce:transition-none',
+                  'motion-safe:transition-transform duration-[180ms]',
+                  isOpen && 'text-verified',
+                )}
+                style={{
+                  transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                }}
+              />
+            </span>{' '}
           </button>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
@@ -2329,26 +2304,6 @@ export function BeamSplitModels() {
                   {t.common.getKey}
                 </button>
               )}
-            </span>
-            <span
-              aria-hidden="true"
-              onClick={() => {
-                setExpandedId(isOpen ? null : media.id);
-                setCodeOpenFor(null);
-              }}
-              className="inline-flex size-5 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground"
-            >
-              <ChevronDown
-                aria-hidden="true"
-                className={cn(
-                  'size-3.5 motion-reduce:transition-none',
-                  !reduceMotion && 'transition-transform duration-200',
-                  isOpen && 'text-verified',
-                )}
-                style={{
-                  transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                }}
-              />
             </span>
           </div>
         </div>
@@ -2378,15 +2333,13 @@ export function BeamSplitModels() {
                 <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
                   {/* Col 1: Endpoint & Receipt (Micro-wave beat 0) */}
                   <motion.div
-                    initial={
-                      reduceMotion ? false : { opacity: 0, transform: 'translateY(5px)' }
-                    }
+                    initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(5px)' }}
                     animate={{
                       opacity: 1,
                       transform: 'translateY(0px)',
                       transition: {
                         duration: reduceMotion ? 0.01 : 0.2,
-                        delay: 0,
+                        delay: getRevealBeatDelay(0, reduceMotion),
                         ease: EASE_OUT,
                       },
                     }}
@@ -2411,15 +2364,13 @@ export function BeamSplitModels() {
 
                   {/* Col 2: Pools & Model Slug (Micro-wave beat 1: 35ms) */}
                   <motion.div
-                    initial={
-                      reduceMotion ? false : { opacity: 0, transform: 'translateY(5px)' }
-                    }
+                    initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(5px)' }}
                     animate={{
                       opacity: 1,
                       transform: 'translateY(0px)',
                       transition: {
                         duration: reduceMotion ? 0.01 : 0.2,
-                        delay: reduceMotion ? 0 : 0.035,
+                        delay: getRevealBeatDelay(1, reduceMotion),
                         ease: EASE_OUT,
                       },
                     }}
@@ -2462,10 +2413,7 @@ export function BeamSplitModels() {
                       })()}
                     </div>
                     {mediaQuota.routes.length > 0 ? (
-                      <div
-                        data-model-route-quotas={media.id}
-                        className="space-y-1 pt-0.5"
-                      >
+                      <div data-model-route-quotas={media.id} className="space-y-1 pt-0.5">
                         {mediaQuota.routes.map((route) => renderRouteQuotaLine(route))}
                       </div>
                     ) : (
@@ -2479,7 +2427,9 @@ export function BeamSplitModels() {
                       onClick={() => copyText(copiedMediaSlug, `id:${media.id}`)}
                       className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-muted-foreground hover:text-foreground instrument-press"
                     >
-                      <span>{copiedKey === `id:${media.id}` ? t.home.copiedModelId : copiedMediaSlug}</span>
+                      <span>
+                        {copiedKey === `id:${media.id}` ? t.home.copiedModelId : copiedMediaSlug}
+                      </span>
                       {copiedKey === `id:${media.id}` ? (
                         <Check className="size-3 text-verified" />
                       ) : (
@@ -2490,15 +2440,13 @@ export function BeamSplitModels() {
 
                   {/* Col 3: Actions (Micro-wave beat 2: 65ms) */}
                   <motion.div
-                    initial={
-                      reduceMotion ? false : { opacity: 0, transform: 'translateY(5px)' }
-                    }
+                    initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(5px)' }}
                     animate={{
                       opacity: 1,
                       transform: 'translateY(0px)',
                       transition: {
                         duration: reduceMotion ? 0.01 : 0.2,
-                        delay: reduceMotion ? 0 : 0.065,
+                        delay: getRevealBeatDelay(2, reduceMotion),
                         ease: EASE_OUT,
                       },
                     }}
@@ -2554,7 +2502,11 @@ export function BeamSplitModels() {
                       exit={
                         reduceMotion
                           ? { opacity: 0, transition: { duration: 0.01 } }
-                          : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }
+                          : {
+                              height: 0,
+                              opacity: 0,
+                              transition: { duration: 0.15, ease: EASE_OUT },
+                            }
                       }
                       className="overflow-hidden"
                     >
@@ -2567,14 +2519,22 @@ export function BeamSplitModels() {
                                 <button
                                   key={lang.id}
                                   type="button"
+                                  aria-pressed={codeLang === lang.id}
                                   onClick={() => setCodeLang(lang.id)}
                                   className={cn(
-                                    'cursor-pointer text-xs font-medium transition-colors',
+                                    'relative instrument-press cursor-pointer text-xs font-medium transition-colors',
                                     active
-                                      ? 'text-foreground underline decoration-verified decoration-2 underline-offset-4'
+                                      ? 'text-foreground'
                                       : 'text-muted-foreground hover:text-foreground',
                                   )}
                                 >
+                                  {codeLang === lang.id && (
+                                    <motion.span
+                                      layoutId={`lang-${media.id}`}
+                                      transition={SPRING_CONTROL}
+                                      className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-verified"
+                                    />
+                                  )}
                                   {lang.label}
                                 </button>
                               );
@@ -2584,7 +2544,7 @@ export function BeamSplitModels() {
                           <button
                             type="button"
                             onClick={() => copyText(snippet, `code:${media.id}`)}
-                            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground instrument-press"
                           >
                             {copiedKey === `code:${media.id}` ? (
                               <>
@@ -2646,80 +2606,89 @@ export function BeamSplitModels() {
     );
   };
 
+  const searchField = (compact: boolean) => (
+    <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-border-strong bg-background/85 px-3.5 backdrop-blur-md transition-colors focus-within:border-foreground/45 ">
+      <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <input
+        ref={compact ? compactSearchRef : searchInputRef}
+        type="text"
+        value={searchQuery}
+        onChange={(e) => setSearchQuery(e.target.value)}
+        aria-label={t.home.searchPlaceholder}
+        placeholder={t.home.searchPlaceholder}
+        className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+      />
+      {searchQuery ? (
+        <button
+          type="button"
+          onClick={() => setSearchQuery('')}
+          aria-label={t.common.reset}
+          className="instrument-press inline-flex size-7 items-center justify-center cursor-pointer text-muted-foreground hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </button>
+      ) : (
+        <span aria-hidden="true" className="font-mono text-[11px] text-secondary-foreground">
+          /
+        </span>
+      )}
+    </div>
+  );
+  const count = (
+    <>
+      {' '}
+      <span
+        data-hero-model-count="true"
+        className="inline-flex items-baseline gap-1 font-mono text-xs text-secondary-foreground tabular-nums"
+      >
+        <AnimatedNumber
+          value={heroModelCount}
+          className="font-medium text-secondary-foreground tabular-nums"
+        />
+        <span>{heroModelCount === 1 ? ui.modelSingular : ui.modelPlural}</span>
+      </span>
+      {liveError && (
+        <button
+          type="button"
+          onClick={retryLiveFeed}
+          disabled={isLiveLoading}
+          className="instrument-press inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-degraded underline underline-offset-4 hover:text-foreground"
+        >
+          <RefreshCw className={cn('size-3', isLiveLoading && 'animate-spin')} />
+          <span>{ui.retryFeedBtn}</span>
+        </button>
+      )}
+    </>
+  );
   return (
     <>
-      <div className="mx-auto w-full max-w-[1360px] px-4 py-6 pb-6 sm:px-8 lg:px-10">
-        {/* Band 1: Signature OpticalSilkCanvas Hero Strip + Inline Search & Primary CTA */}
-        <section
-          aria-label="Wireseal catalog overview"
-          className="relative mb-5 overflow-hidden rounded-2xl border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-        >
-          <OpticalSilkCanvas seed={1.2} className="absolute inset-0 block h-full w-full" />
-          <div className="relative z-10 flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:px-6 sm:py-5">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[26px]">
-                {t.home.title}
-              </h1>
-              <span
-                data-hero-model-count="true"
-                className="inline-flex items-baseline gap-1 font-mono text-xs text-muted-foreground tabular-nums"
-              >
-                <AnimatedNumber
-                  value={heroModelCount}
-                  className="font-medium text-secondary-foreground tabular-nums"
-                />
-                <span>{heroModelCount === 1 ? ui.modelSingular : ui.modelPlural}</span>
-              </span>
-              {liveError && (
-                <button
-                  type="button"
-                  onClick={retryLiveFeed}
-                  disabled={isLiveLoading}
-                  className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-degraded underline underline-offset-4 hover:text-foreground"
-                >
-                  <RefreshCw className={cn('size-3', isLiveLoading && 'animate-spin')} />
-                  <span>{ui.retryFeedBtn}</span>
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 sm:flex-nowrap">
-              <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-border-strong bg-background/55 px-3.5 backdrop-blur-md transition-colors focus-within:border-foreground/45 sm:w-64 sm:flex-initial">
-                <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  aria-label={t.home.searchPlaceholder}
-                  placeholder={t.home.searchPlaceholder}
-                  className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-                />
-                {searchQuery ? (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="Clear search"
-                    className="cursor-pointer text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                ) : (
-                  <span aria-hidden="true" className="font-mono text-[11px] text-muted-foreground/65">
-                    /
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => openKeyModal()}
-                className="cta-glint inline-flex h-9 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-              >
-                {t.common.getFreeKey}
-              </button>
-            </div>
+      <div className={cn(workspaceLayout, '@container/catalog space-y-0 pb-6')}>
+        <div className="mb-6 space-y-3">
+          <WorkspaceHeaderStrip
+            seed={1.2}
+            title={
+              <>
+                <span className="hidden @lg/catalog:inline">{t.home.title}</span>
+                <span className="@lg/catalog:hidden">{t.nav.models}</span>
+              </>
+            }
+            metadata={<div className="hidden items-baseline gap-2 @2xl/catalog:flex">{count}</div>}
+          >
+            <div className="hidden w-64 @4xl/catalog:flex">{searchField(false)}</div>
+            <button
+              type="button"
+              onClick={() => openKeyModal()}
+              className={workspaceAction}
+              aria-label={t.common.getFreeKey}
+            >
+              <StripActionLabel short={t.common.getKey}>{t.common.getFreeKey}</StripActionLabel>
+            </button>
+          </WorkspaceHeaderStrip>
+          <div className="flex items-center gap-3 @4xl/catalog:hidden">
+            {searchField(true)}
+            <div className="flex flex-wrap items-baseline gap-1 @2xl/catalog:hidden">{count}</div>
           </div>
-        </section>
+        </div>
 
         {/* Band 2: Single Unified Control Bar (Category Tabs + Compact Filters) */}
         <div className="mb-4 space-y-2.5">
@@ -2730,7 +2699,7 @@ export function BeamSplitModels() {
                   <div
                     role="tablist"
                     tabIndex={0}
-                    aria-label="Filter models by category"
+                    aria-label={t.workspace.category}
                     onKeyDown={handleTabListKeyDown}
                     className="no-scrollbar flex max-w-full items-center gap-4 overflow-x-auto overflow-y-hidden pe-8 sm:gap-5 md:pe-0"
                   >
@@ -2752,8 +2721,10 @@ export function BeamSplitModels() {
                             setSortKey(null);
                           }}
                           className={cn(
-                            'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
-                            active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                            'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150 instrument-press',
+                            active
+                              ? 'text-foreground'
+                              : 'text-muted-foreground hover:text-foreground',
                           )}
                         >
                           <span className="inline-flex items-center gap-1.5">
@@ -2813,8 +2784,10 @@ export function BeamSplitModels() {
                             setCodeOpenFor(null);
                           }}
                           className={cn(
-                            'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150',
-                            active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                            'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150 instrument-press',
+                            active
+                              ? 'text-foreground'
+                              : 'text-muted-foreground hover:text-foreground',
                           )}
                         >
                           {getCategoryLabel(cat.id)}
@@ -2928,48 +2901,54 @@ export function BeamSplitModels() {
             </div>
           </div>
 
-          {hiddenOfflineSearchCount > 0 && (
-            <div
-              data-hidden-offline-banner="true"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-degraded-border bg-degraded-bg/40 px-3.5 py-2 text-xs text-secondary-foreground"
-            >
-              <span className="flex items-center gap-2">
-                <AlertTriangle className="size-3.5 shrink-0 text-degraded" aria-hidden="true" />
-                <span>{ui.hiddenOfflineSearchBanner(hiddenOfflineSearchCount)}</span>
-              </span>
-              <button
-                type="button"
-                data-show-offline-btn="true"
-                onClick={() => setShowOffline(true)}
-                className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified"
+          <AnimatePresence initial={false}>
+            {hiddenOfflineSearchCount > 0 && (
+              <motion.div
+                key="hidden-offline"
+                {...fadeMotion(reduceMotion)}
+                data-hidden-offline-banner="true"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-degraded-border bg-degraded-bg/40 px-3.5 py-2 text-xs text-secondary-foreground"
               >
-                {ui.showOfflineModelsBtn}
-              </button>
-            </div>
-          )}
+                <span className="flex items-center gap-2">
+                  <AlertTriangle className="size-3.5 shrink-0 text-degraded" aria-hidden="true" />
+                  <span>{ui.hiddenOfflineSearchBanner(hiddenOfflineSearchCount)}</span>
+                </span>
+                <button
+                  type="button"
+                  data-show-offline-btn="true"
+                  onClick={() => setShowOffline(true)}
+                  className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified instrument-press"
+                >
+                  {ui.showOfflineModelsBtn}
+                </button>
+              </motion.div>
+            )}
 
-          {showOffline && !isMyAccessView && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3.5 py-2 text-xs text-muted-foreground">
-              <span>{ui.showingOfflineNotice}</span>
-              <button
-                type="button"
-                data-hide-offline-btn="true"
-                onClick={() => setShowOffline(false)}
-                className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified"
+            {showOffline && !isMyAccessView && (
+              <motion.div
+                key="show-offline"
+                {...fadeMotion(reduceMotion)}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3.5 py-2 text-xs text-muted-foreground"
               >
-                {ui.hideOfflineModelsBtn}
-              </button>
-            </div>
-          )}
+                <span>{ui.showingOfflineNotice}</span>
+                <button
+                  type="button"
+                  data-hide-offline-btn="true"
+                  onClick={() => setShowOffline(false)}
+                  className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified instrument-press"
+                >
+                  {ui.hideOfflineModelsBtn}
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Main Catalog View Swap (My Access vs Media tabs vs LLM tabs) */}
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={category}
-            initial={
-              reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }
-            }
+            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }}
             animate={{
               opacity: 1,
               transform: 'translateY(0px)',
@@ -2985,96 +2964,347 @@ export function BeamSplitModels() {
                   }
             }
           >
-        {isMyAccessView ? (
-          (!quotaHydrated && quotaLoading) || (unlockedTotalCount === 0 && quotaLoading) ? (
-            <div className="flex items-center justify-center gap-2 py-16 text-xs text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin text-verified" aria-hidden="true" />
-              <span>{t.common.loading}</span>
-            </div>
-          ) : unlockedTotalCount === 0 ? (
-            <div
-              data-my-access-empty="true"
-              className="mx-auto max-w-xl border-y border-border/80 py-14 text-center"
-            >
-              <div className="mx-auto mb-4 inline-flex size-9 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground">
-                <KeyRound className="size-4" aria-hidden="true" />
-              </div>
-              <h2 className="text-sm font-semibold tracking-[-0.01em] text-foreground">
-                {ui.myAccessEmptyTitle}
-              </h2>
-              <p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-muted-foreground">
-                {ui.myAccessEmptyBeforeKey}
-                <code
-                  dir="ltr"
-                  className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-[11px] text-foreground"
+            {isMyAccessView ? (
+              (!quotaHydrated && quotaLoading) || (unlockedTotalCount === 0 && quotaLoading) ? (
+                <motion.div
+                  {...fadeMotion(reduceMotion)}
+                  className="flex items-center justify-center gap-2 py-16 text-xs text-muted-foreground"
                 >
-                  wsl_live_
-                </code>
-                {ui.myAccessEmptyAfterKey}
-              </p>
-              <div className="mt-5">
-                <Link
-                  href="/keys"
-                  data-connect-free-sources="true"
-                  className="cta-glint inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                  <Loader2 className="size-3.5 animate-spin text-verified" aria-hidden="true" />
+                  <span>{t.common.loading}</span>
+                </motion.div>
+              ) : unlockedTotalCount === 0 ? (
+                <div
+                  data-my-access-empty="true"
+                  className="mx-auto max-w-xl border-y border-border/80 py-14 text-center"
                 >
-                  <span>{ui.connectFreeSources}</span>
-                  <span aria-hidden="true" className="inline-block rtl:scale-x-[-1]">
-                    →
-                  </span>
-                </Link>
-              </div>
-            </div>
-          ) : (
-            <div>
-              {/* Slim Unlocked Access Summary Strip */}
-              <div
-                data-my-access-strip="true"
-                className="mb-7 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5 text-xs"
-              >
-                <div className="flex min-w-0 items-center gap-2 text-secondary-foreground">
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 shrink-0 rounded-full bg-verified"
-                  />
-                  <span>
-                    {ui.stripBeforeKey}
+                  <div className="mx-auto mb-4 inline-flex size-9 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground">
+                    <KeyRound className="size-4" aria-hidden="true" />
+                  </div>
+                  <h2 className="text-sm font-semibold tracking-[-0.01em] text-foreground">
+                    {ui.myAccessEmptyTitle}
+                  </h2>
+                  <p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-muted-foreground">
+                    {ui.myAccessEmptyBeforeKey}
                     <code
                       dir="ltr"
-                      className="font-mono font-medium text-foreground"
+                      className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-[11px] text-foreground"
                     >
                       wsl_live_
                     </code>
-                    {ui.stripBetweenKeyAndCount}
-                    <span className="font-mono font-semibold text-verified tabular-nums">
-                      {unlockedTotalCount}
-                    </span>
-                    {ui.stripOf}
-                    <span className="font-mono font-semibold text-foreground tabular-nums">
-                      {totalCatalogCount}
-                    </span>
-                    {ui.stripAcross}
-                    <span className="font-mono font-semibold text-foreground tabular-nums">
-                      {connectedSourceCount}
-                    </span>
-                    {connectedSourceCount === 1
-                      ? ui.stripSourceSingular
-                      : ui.stripSourcePlural}
-                  </span>
+                    {ui.myAccessEmptyAfterKey}
+                  </p>
+                  <div className="mt-5">
+                    <Link
+                      href="/keys"
+                      data-connect-free-sources="true"
+                      className="cta-glint inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                    >
+                      <span>{ui.connectFreeSources}</span>
+                      <span aria-hidden="true" className="inline-block rtl:scale-x-[-1]">
+                        →
+                      </span>
+                    </Link>
+                  </div>
                 </div>
-                <Link
-                  href="/keys"
-                  data-unlock-more-sources="true"
-                  className="inline-flex shrink-0 items-center gap-1 font-medium text-verified hover:underline underline-offset-4 instrument-press"
-                >
-                  <span>{ui.unlockMoreSources}</span>
-                  <span aria-hidden="true" className="inline-block rtl:scale-x-[-1]">
-                    →
-                  </span>
-                </Link>
-              </div>
+              ) : (
+                <div>
+                  {/* Slim Unlocked Access Summary Strip */}
+                  <div
+                    data-my-access-strip="true"
+                    className="mb-7 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5 text-xs"
+                  >
+                    <div className="flex min-w-0 items-center gap-2 text-secondary-foreground">
+                      <span
+                        aria-hidden="true"
+                        className="size-1.5 shrink-0 rounded-full bg-verified"
+                      />
+                      <span>
+                        {ui.stripBeforeKey}
+                        <code dir="ltr" className="font-mono font-medium text-foreground">
+                          wsl_live_
+                        </code>
+                        {ui.stripBetweenKeyAndCount}
+                        <span className="font-mono font-semibold text-verified tabular-nums">
+                          {unlockedTotalCount}
+                        </span>
+                        {ui.stripOf}
+                        <span className="font-mono font-semibold text-foreground tabular-nums">
+                          {totalCatalogCount}
+                        </span>
+                        {ui.stripAcross}
+                        <span className="font-mono font-semibold text-foreground tabular-nums">
+                          {connectedSourceCount}
+                        </span>
+                        {connectedSourceCount === 1 ? ui.stripSourceSingular : ui.stripSourcePlural}
+                      </span>
+                    </div>
+                    <Link
+                      href="/keys"
+                      data-unlock-more-sources="true"
+                      className="inline-flex shrink-0 items-center gap-1 font-medium text-verified hover:underline underline-offset-4 instrument-press"
+                    >
+                      <span>{ui.unlockMoreSources}</span>
+                      <span aria-hidden="true" className="inline-block rtl:scale-x-[-1]">
+                        →
+                      </span>
+                    </Link>
+                  </div>
 
-              {filteredUnlockedLlms.length === 0 && filteredUnlockedMedia.length === 0 ? (
+                  {filteredUnlockedLlms.length === 0 && filteredUnlockedMedia.length === 0 ? (
+                    isNoSignupZdrZeroMatch ? (
+                      <div
+                        data-no-signup-zdr-empty="true"
+                        className="mx-auto max-w-xl rounded-2xl border border-border bg-surface px-5 py-10 text-center text-xs"
+                      >
+                        <ShieldCheck
+                          className="mx-auto mb-3 size-5 text-verified"
+                          aria-hidden="true"
+                        />
+                        <h2 className="text-sm font-semibold text-foreground">
+                          {ui.noSignupZdrEmptyTitle}
+                        </h2>
+                        <p className="mt-2 leading-relaxed text-muted-foreground">
+                          {ui.noSignupZdrEmptyBody}
+                        </p>
+                        <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                          <button
+                            type="button"
+                            data-relax-no-signup="true"
+                            onClick={() => setAccessFilter(null)}
+                            className="cursor-pointer rounded-full bg-primary px-4 py-1.5 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                          >
+                            {ui.relaxNoSignupBtn}
+                          </button>
+                          <button
+                            type="button"
+                            data-turn-off-zdr="true"
+                            onClick={() => setZdrOnly(false)}
+                            className="cursor-pointer rounded-full border border-border-strong px-4 py-1.5 font-medium text-foreground hover:bg-surface-hover instrument-press"
+                          >
+                            {ui.turnOffZdrBtn}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="py-16 text-center text-xs text-muted-foreground">
+                        <p>{t.home.noModels}</p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReadyNowOnly(false);
+                            setZdrOnly(false);
+                            setAccessFilter(null);
+                            setSearchQuery('');
+                          }}
+                          className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4 instrument-press"
+                        >
+                          {t.home.resetFilters}
+                        </button>
+                      </div>
+                    )
+                  ) : (
+                    <div className="space-y-10">
+                      {myAccessLlmGroups.length > 0 && (
+                        <div className="space-y-9">
+                          {myAccessMediaGroups.length > 0 && (
+                            <div className="flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                              <span>{ui.sectionLlms}</span>
+                              <span className="tabular-nums">· {filteredUnlockedLlms.length}</span>
+                            </div>
+                          )}
+                          {myAccessLlmGroups.map((group, groupIdx) => {
+                            const collapsed = Boolean(collapsedBrands[group.brandKey]);
+                            const waveDelay = getWaveDelay(groupIdx, reduceMotion);
+                            return (
+                              <motion.section
+                                key={group.brandKey}
+                                aria-label={group.meta.name}
+                                initial={
+                                  reduceMotion
+                                    ? false
+                                    : { opacity: 0, transform: 'translateY(4px)' }
+                                }
+                                animate={{
+                                  opacity: 1,
+                                  transform: 'translateY(0px)',
+                                  transition: {
+                                    duration: reduceMotion ? 0.01 : 0.2,
+                                    delay: waveDelay,
+                                    ease: EASE_OUT,
+                                  },
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  aria-expanded={!collapsed}
+                                  onClick={() => toggleBrand(group.brandKey)}
+                                  className="flex w-full cursor-pointer items-center justify-between border-b border-border pb-2.5 text-start"
+                                >
+                                  <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                                    <BrandIcon
+                                      brandKey={group.brandKey}
+                                      size={14}
+                                      className="text-foreground"
+                                    />
+                                    <span>{group.meta.name}</span>
+                                    <span className="font-mono font-normal text-muted-foreground tabular-nums">
+                                      {group.models.length}
+                                    </span>
+                                  </span>
+                                  <ChevronDown
+                                    aria-hidden="true"
+                                    className={cn(
+                                      'size-3.5 text-muted-foreground motion-reduce:transition-none',
+                                      'motion-safe:transition-transform duration-[180ms]',
+                                      collapsed && '-rotate-90 rtl:rotate-90',
+                                    )}
+                                  />
+                                </button>
+
+                                <AnimatePresence initial={false}>
+                                  {!collapsed && (
+                                    <motion.div
+                                      key={`${group.brandKey}-my-access-llm-rows`}
+                                      initial={
+                                        reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
+                                      }
+                                      animate={
+                                        reduceMotion
+                                          ? { opacity: 1, transition: { duration: 0.01 } }
+                                          : {
+                                              height: 'auto',
+                                              opacity: 1,
+                                              transition: { duration: 0.22, ease: EASE_DRAWER },
+                                            }
+                                      }
+                                      exit={
+                                        reduceMotion
+                                          ? { opacity: 0, transition: { duration: 0.01 } }
+                                          : {
+                                              height: 0,
+                                              opacity: 0,
+                                              transition: { duration: 0.16, ease: EASE_OUT },
+                                            }
+                                      }
+                                      className="overflow-hidden"
+                                    >
+                                      <div role="list">
+                                        {group.models.map((entry) => renderModelRow(entry, false))}
+                                      </div>
+                                    </motion.div>
+                                  )}
+                                </AnimatePresence>
+                              </motion.section>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {myAccessMediaGroups.length > 0 && (
+                        <div className="space-y-9">
+                          {myAccessLlmGroups.length > 0 && (
+                            <div className="flex items-center gap-2 border-t border-dashed border-border pt-6 font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                              <span>{ui.sectionMedia}</span>
+                              <span className="tabular-nums">· {filteredUnlockedMedia.length}</span>
+                            </div>
+                          )}
+                          {myAccessMediaGroups.map((group, groupIdx) => {
+                            const sectionKey = `my-access-media:${group.brandKey}`;
+                            const collapsed = Boolean(collapsedBrands[sectionKey]);
+                            const waveDelay = getWaveDelay(groupIdx, reduceMotion);
+                            return (
+                              <motion.section
+                                key={sectionKey}
+                                aria-label={`${group.meta.name} (${ui.sectionMedia})`}
+                                initial={
+                                  reduceMotion
+                                    ? false
+                                    : { opacity: 0, transform: 'translateY(4px)' }
+                                }
+                                animate={{
+                                  opacity: 1,
+                                  transform: 'translateY(0px)',
+                                  transition: {
+                                    duration: reduceMotion ? 0.01 : 0.2,
+                                    delay: waveDelay,
+                                    ease: EASE_OUT,
+                                  },
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  aria-expanded={!collapsed}
+                                  onClick={() => toggleBrand(sectionKey)}
+                                  className="flex w-full cursor-pointer items-center justify-between border-b border-border pb-2.5 text-start"
+                                >
+                                  <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                                    <BrandIcon
+                                      brandKey={group.brandKey}
+                                      size={14}
+                                      className="text-foreground"
+                                    />
+                                    <span>{group.meta.name}</span>
+                                    <span className="font-mono font-normal text-muted-foreground tabular-nums">
+                                      {group.models.length}
+                                    </span>
+                                  </span>
+                                  <ChevronDown
+                                    aria-hidden="true"
+                                    className={cn(
+                                      'size-3.5 text-muted-foreground motion-reduce:transition-none',
+                                      'motion-safe:transition-transform duration-[180ms]',
+                                      collapsed && '-rotate-90 rtl:rotate-90',
+                                    )}
+                                  />
+                                </button>
+
+                                <AnimatePresence initial={false}>
+                                  {!collapsed && (
+                                    <motion.div
+                                      key={`${sectionKey}-rows`}
+                                      initial={
+                                        reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
+                                      }
+                                      animate={
+                                        reduceMotion
+                                          ? { opacity: 1, transition: { duration: 0.01 } }
+                                          : {
+                                              height: 'auto',
+                                              opacity: 1,
+                                              transition: { duration: 0.22, ease: EASE_DRAWER },
+                                            }
+                                      }
+                                      exit={
+                                        reduceMotion
+                                          ? { opacity: 0, transition: { duration: 0.01 } }
+                                          : {
+                                              height: 0,
+                                              opacity: 0,
+                                              transition: { duration: 0.16, ease: EASE_OUT },
+                                            }
+                                      }
+                                      className="overflow-hidden"
+                                    >
+                                      <div role="list">
+                                        {group.models.map((media) =>
+                                          renderMediaRow(media, false, true),
+                                        )}
+                                      </div>
+                                    </motion.div>
+                                  )}
+                                </AnimatePresence>
+                              </motion.section>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            ) : activeMediaView ? (
+              filteredMediaModels.length === 0 ? (
                 isNoSignupZdrZeroMatch ? (
                   <div
                     data-no-signup-zdr-empty="true"
@@ -3112,38 +3342,354 @@ export function BeamSplitModels() {
                     <button
                       type="button"
                       onClick={() => {
+                        setCategory('all');
                         setReadyNowOnly(false);
                         setZdrOnly(false);
                         setAccessFilter(null);
                         setSearchQuery('');
+                        setShowOffline(false);
                       }}
-                      className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
+                      className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4 instrument-press"
                     >
                       {t.home.resetFilters}
                     </button>
                   </div>
                 )
               ) : (
-                <div className="space-y-10">
-                  {myAccessLlmGroups.length > 0 && (
-                    <div className="space-y-9">
-                      {myAccessMediaGroups.length > 0 && (
-                        <div className="flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                          <span>{ui.sectionLlms}</span>
-                          <span className="tabular-nums">· {filteredUnlockedLlms.length}</span>
-                        </div>
+                <div className="space-y-9">
+                  {mediaBrandGroups.map((group, groupIdx) => {
+                    const collapsed = Boolean(collapsedBrands[group.brandKey]);
+                    const waveDelay = getWaveDelay(groupIdx, reduceMotion);
+                    const primaryMedia = group.models.filter(
+                      (m) => !SECONDARY_MEDIA_MODEL_IDS.has(m.id),
+                    );
+                    const secondaryMedia = group.models.filter((m) =>
+                      SECONDARY_MEDIA_MODEL_IDS.has(m.id),
+                    );
+                    const canTuckMedia =
+                      isDefaultUnfilteredMedia &&
+                      primaryMedia.length >= 1 &&
+                      secondaryMedia.length >= 1;
+                    const mediaMoreKey = `media:${category}:${group.brandKey}`;
+                    const isMediaMoreExpanded = Boolean(expandedBrandMore[mediaMoreKey]);
+                    const baseMediaModels = canTuckMedia ? primaryMedia : group.models;
+                    return (
+                      <motion.section
+                        key={group.brandKey}
+                        aria-label={group.meta.name}
+                        initial={
+                          reduceMotion ? false : { opacity: 0, transform: 'translateY(4px)' }
+                        }
+                        animate={{
+                          opacity: 1,
+                          transform: 'translateY(0px)',
+                          transition: {
+                            duration: reduceMotion ? 0.01 : 0.2,
+                            delay: waveDelay,
+                            ease: EASE_OUT,
+                          },
+                        }}
+                      >
+                        <button
+                          type="button"
+                          aria-expanded={!collapsed}
+                          onClick={() => toggleBrand(group.brandKey)}
+                          className="flex w-full cursor-pointer items-center justify-between border-b border-border pb-2.5 text-start"
+                        >
+                          <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                            <BrandIcon
+                              brandKey={group.brandKey}
+                              size={14}
+                              className="text-foreground"
+                            />
+                            <span>{group.meta.name}</span>
+                            <span className="font-mono font-normal text-muted-foreground tabular-nums">
+                              {group.models.length}
+                            </span>
+                          </span>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className={cn(
+                              'size-3.5 text-muted-foreground motion-reduce:transition-none',
+                              'motion-safe:transition-transform duration-[180ms]',
+                              collapsed && '-rotate-90 rtl:rotate-90',
+                            )}
+                          />
+                        </button>
+
+                        <AnimatePresence initial={false}>
+                          {!collapsed && (
+                            <motion.div
+                              key={`${group.brandKey}-media-rows`}
+                              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                              animate={
+                                reduceMotion
+                                  ? { opacity: 1, transition: { duration: 0.01 } }
+                                  : {
+                                      height: 'auto',
+                                      opacity: 1,
+                                      transition: { duration: 0.22, ease: EASE_DRAWER },
+                                    }
+                              }
+                              exit={
+                                reduceMotion
+                                  ? { opacity: 0, transition: { duration: 0.01 } }
+                                  : {
+                                      height: 0,
+                                      opacity: 0,
+                                      transition: { duration: 0.16, ease: EASE_OUT },
+                                    }
+                              }
+                              className="overflow-hidden"
+                            >
+                              <div role="list">
+                                {baseMediaModels.map((media) => renderMediaRow(media, false))}
+                                <Accordion open={canTuckMedia && isMediaMoreExpanded}>
+                                  <div>
+                                    {secondaryMedia.map((media) => renderMediaRow(media, false))}
+                                  </div>
+                                </Accordion>
+                              </div>
+                              {canTuckMedia && (
+                                <div className="pt-2">
+                                  <button
+                                    type="button"
+                                    data-media-brand-more={group.brandKey}
+                                    aria-expanded={isMediaMoreExpanded}
+                                    onClick={() => toggleBrandMore(mediaMoreKey)}
+                                    className="inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
+                                  >
+                                    <span>
+                                      {isMediaMoreExpanded
+                                        ? t.home.showLessBrand
+                                        : formatMessage(t.home.showMoreBrand, {
+                                            count: secondaryMedia.length,
+                                          })}
+                                    </span>
+                                    <ChevronDown
+                                      aria-hidden="true"
+                                      className={cn(
+                                        'size-3 motion-reduce:transition-none',
+                                        'motion-safe:transition-transform duration-[180ms]',
+                                      )}
+                                      style={{
+                                        transform: isMediaMoreExpanded
+                                          ? 'rotate(180deg)'
+                                          : 'rotate(0deg)',
+                                      }}
+                                    />
+                                  </button>
+                                </div>
+                              )}
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </motion.section>
+                    );
+                  })}
+                </div>
+              )
+            ) : (
+              <>
+                {/* Clickable Sortable Column Header Bar (pixel-aligned with precision rows) */}
+                {visibleModels.length > 0 && (
+                  <div
+                    role="group"
+                    aria-label={t.workspace.sort}
+                    className="mb-4 flex items-center justify-between gap-2 border-b border-border/60 px-2 pb-2.5 text-[11px] font-medium text-muted-foreground sm:gap-4 sm:px-2.5"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center justify-between gap-2 sm:gap-4">
+                      <button
+                        type="button"
+                        data-sort-col="name"
+                        aria-pressed={sortKey === 'name'}
+                        onClick={() => handleSortClick('name')}
+                        className={cn(
+                          'group inline-flex cursor-pointer items-center gap-1 transition-colors instrument-press',
+                          sortKey === 'name' ? 'text-foreground' : 'hover:text-foreground',
+                        )}
+                      >
+                        <span>{t.home.colModel}</span>
+                        {renderSortIcon('name')}
+                      </button>
+
+                      <div dir="ltr" className="flex shrink-0 items-center gap-2 sm:gap-5">
+                        <button
+                          type="button"
+                          data-sort-col="pools"
+                          aria-pressed={sortKey === 'pools'}
+                          onClick={() => handleSortClick('pools')}
+                          className={cn(
+                            'group hidden w-16 cursor-pointer items-center justify-end gap-1 transition-colors lg:inline-flex instrument-press',
+                            sortKey === 'pools' ? 'text-foreground' : 'hover:text-foreground',
+                          )}
+                        >
+                          <span>{t.home.colPools}</span>
+                          {renderSortIcon('pools')}
+                        </button>
+
+                        <button
+                          type="button"
+                          data-sort-col="context"
+                          aria-pressed={sortKey === 'context'}
+                          onClick={() => handleSortClick('context')}
+                          className={cn(
+                            'group inline-flex min-w-11 cursor-pointer items-center justify-end gap-0.5 transition-colors sm:w-16 sm:gap-1 instrument-press',
+                            sortKey === 'context' ? 'text-foreground' : 'hover:text-foreground',
+                          )}
+                        >
+                          <span className="sm:hidden" aria-hidden="true">
+                            {t.extras.modelsIndex.contextShort}
+                          </span>
+                          <span className="sr-only sm:not-sr-only">{t.home.sortContext}</span>
+                          {renderSortIcon('context')}
+                        </button>
+
+                        <button
+                          type="button"
+                          data-sort-col="speed"
+                          aria-pressed={sortKey === 'speed'}
+                          onClick={() => handleSortClick('speed')}
+                          className={cn(
+                            'group inline-flex w-12 cursor-pointer items-center justify-end gap-0.5 transition-colors sm:w-16 sm:gap-1 instrument-press',
+                            sortKey === 'speed' ? 'text-foreground' : 'hover:text-foreground',
+                          )}
+                        >
+                          <span>{t.home.sortSpeed}</span>
+                          {renderSortIcon('speed')}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Mirrors right row action slot width (size-6 + gap-1.5/2.5 + w-14 + size-5) */}
+                    <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2.5">
+                      {sortKey !== null ? (
+                        <button
+                          type="button"
+                          data-sort-reset="true"
+                          onClick={() => {
+                            setSortKey(null);
+                            setSortDir('desc');
+                          }}
+                          className="inline-flex h-5 w-[50px] cursor-pointer items-center justify-end text-[11px] font-medium text-verified hover:underline underline-offset-4 sm:w-[120px] instrument-press"
+                        >
+                          {t.common.reset}
+                        </button>
+                      ) : (
+                        <>
+                          <span aria-hidden="true" className="inline-block size-6" />
+                          <span aria-hidden="true" className="hidden w-14 sm:inline-block" />
+                          <span aria-hidden="true" className="inline-block size-5" />
+                        </>
                       )}
-                      {myAccessLlmGroups.map((group, groupIdx) => {
+                    </div>
+                  </div>
+                )}
+
+                {/* Sorted Flat Leaderboard OR Brand-Grouped Precision Rows + 3C Inline Ledger */}
+                {visibleModels.length === 0 && inlineMediaMatches.length === 0 ? (
+                  isNoSignupZdrZeroMatch ? (
+                    <div
+                      data-no-signup-zdr-empty="true"
+                      className="mx-auto max-w-xl rounded-2xl border border-border bg-surface px-5 py-10 text-center text-xs"
+                    >
+                      <ShieldCheck
+                        className="mx-auto mb-3 size-5 text-verified"
+                        aria-hidden="true"
+                      />
+                      <h2 className="text-sm font-semibold text-foreground">
+                        {ui.noSignupZdrEmptyTitle}
+                      </h2>
+                      <p className="mt-2 leading-relaxed text-muted-foreground">
+                        {ui.noSignupZdrEmptyBody}
+                      </p>
+                      <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                        <button
+                          type="button"
+                          data-relax-no-signup="true"
+                          onClick={() => setAccessFilter(null)}
+                          className="cursor-pointer rounded-full bg-primary px-4 py-1.5 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                        >
+                          {ui.relaxNoSignupBtn}
+                        </button>
+                        <button
+                          type="button"
+                          data-turn-off-zdr="true"
+                          onClick={() => setZdrOnly(false)}
+                          className="cursor-pointer rounded-full border border-border-strong px-4 py-1.5 font-medium text-foreground hover:bg-surface-hover instrument-press"
+                        >
+                          {ui.turnOffZdrBtn}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="py-16 text-center text-xs text-muted-foreground">
+                      <p>{t.home.noModels}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCategory('all');
+                          setReadyNowOnly(false);
+                          setZdrOnly(false);
+                          setAccessFilter(null);
+                          setSearchQuery('');
+                          setSortKey(null);
+                          setShowOffline(false);
+                        }}
+                        className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4 instrument-press"
+                      >
+                        {t.home.resetFilters}
+                      </button>
+                    </div>
+                  )
+                ) : isSortedFlatView ? (
+                  <motion.div
+                    ref={sortedList}
+                    data-sort={order}
+                    role="list"
+                    className="border-t border-border/60"
+                  >
+                    {sortedFlatModels.map((entry) => renderModelRow(entry, true))}
+                  </motion.div>
+                ) : isTrendingView ? (
+                  <div
+                    key="trending-leaderboard"
+                    data-trending-leaderboard="true"
+                    role="list"
+                    className="border-t border-border/60"
+                  >
+                    {visibleModels.map((entry) => renderModelRow(entry, true))}
+                  </div>
+                ) : (
+                  <div className="space-y-6">
+                    <AnimatePresence>
+                      {brandGroups.map((group, groupIdx) => {
                         const collapsed = Boolean(collapsedBrands[group.brandKey]);
                         const waveDelay = getWaveDelay(groupIdx, reduceMotion);
+                        const primaryModels = group.models.filter(
+                          (e) => !SECONDARY_MODEL_IDS.has(e.model.id),
+                        );
+                        const secondaryModels = group.models.filter((e) =>
+                          SECONDARY_MODEL_IDS.has(e.model.id),
+                        );
+                        const canTuckSecondary =
+                          isDefaultUnfilteredView &&
+                          primaryModels.length >= 2 &&
+                          secondaryModels.length >= 1;
+                        const isMoreExpanded = Boolean(expandedBrandMore[group.brandKey]);
+                        const baseModels = canTuckSecondary ? primaryModels : group.models;
+
                         return (
                           <motion.section
                             key={group.brandKey}
+                            exit={{
+                              opacity: 0,
+                              pointerEvents: 'none',
+                              transition: { duration: reduceMotion ? 0.06 : 0.14 },
+                            }}
                             aria-label={group.meta.name}
                             initial={
-                              reduceMotion
-                                ? false
-                                : { opacity: 0, transform: 'translateY(4px)' }
+                              reduceMotion ? false : { opacity: 0, transform: 'translateY(4px)' }
                             }
                             animate={{
                               opacity: 1,
@@ -3176,7 +3722,7 @@ export function BeamSplitModels() {
                                 aria-hidden="true"
                                 className={cn(
                                   'size-3.5 text-muted-foreground motion-reduce:transition-none',
-                                  !reduceMotion && 'transition-transform duration-200',
+                                  'motion-safe:transition-transform duration-[180ms]',
                                   collapsed && '-rotate-90 rtl:rotate-90',
                                 )}
                               />
@@ -3185,7 +3731,7 @@ export function BeamSplitModels() {
                             <AnimatePresence initial={false}>
                               {!collapsed && (
                                 <motion.div
-                                  key={`${group.brandKey}-my-access-llm-rows`}
+                                  key={`${group.brandKey}-rows`}
                                   initial={
                                     reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
                                   }
@@ -3210,653 +3756,135 @@ export function BeamSplitModels() {
                                   className="overflow-hidden"
                                 >
                                   <div role="list">
-                                    {group.models.map((entry) => renderModelRow(entry, false))}
-                                  </div>
-                                </motion.div>
-                              )}
-                            </AnimatePresence>
-                          </motion.section>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {myAccessMediaGroups.length > 0 && (
-                    <div className="space-y-9">
-                      {myAccessLlmGroups.length > 0 && (
-                        <div className="flex items-center gap-2 border-t border-dashed border-border pt-6 font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                          <span>{ui.sectionMedia}</span>
-                          <span className="tabular-nums">· {filteredUnlockedMedia.length}</span>
-                        </div>
-                      )}
-                      {myAccessMediaGroups.map((group, groupIdx) => {
-                        const sectionKey = `my-access-media:${group.brandKey}`;
-                        const collapsed = Boolean(collapsedBrands[sectionKey]);
-                        const waveDelay = getWaveDelay(groupIdx, reduceMotion);
-                        return (
-                          <motion.section
-                            key={sectionKey}
-                            aria-label={`${group.meta.name} (${ui.sectionMedia})`}
-                            initial={
-                              reduceMotion
-                                ? false
-                                : { opacity: 0, transform: 'translateY(4px)' }
-                            }
-                            animate={{
-                              opacity: 1,
-                              transform: 'translateY(0px)',
-                              transition: {
-                                duration: reduceMotion ? 0.01 : 0.2,
-                                delay: waveDelay,
-                                ease: EASE_OUT,
-                              },
-                            }}
-                          >
-                            <button
-                              type="button"
-                              aria-expanded={!collapsed}
-                              onClick={() => toggleBrand(sectionKey)}
-                              className="flex w-full cursor-pointer items-center justify-between border-b border-border pb-2.5 text-start"
-                            >
-                              <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                                <BrandIcon
-                                  brandKey={group.brandKey}
-                                  size={14}
-                                  className="text-foreground"
-                                />
-                                <span>{group.meta.name}</span>
-                                <span className="font-mono font-normal text-muted-foreground tabular-nums">
-                                  {group.models.length}
-                                </span>
-                              </span>
-                              <ChevronDown
-                                aria-hidden="true"
-                                className={cn(
-                                  'size-3.5 text-muted-foreground motion-reduce:transition-none',
-                                  !reduceMotion && 'transition-transform duration-200',
-                                  collapsed && '-rotate-90 rtl:rotate-90',
-                                )}
-                              />
-                            </button>
-
-                            <AnimatePresence initial={false}>
-                              {!collapsed && (
-                                <motion.div
-                                  key={`${sectionKey}-rows`}
-                                  initial={
-                                    reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
-                                  }
-                                  animate={
-                                    reduceMotion
-                                      ? { opacity: 1, transition: { duration: 0.01 } }
-                                      : {
-                                          height: 'auto',
-                                          opacity: 1,
-                                          transition: { duration: 0.22, ease: EASE_DRAWER },
-                                        }
-                                  }
-                                  exit={
-                                    reduceMotion
-                                      ? { opacity: 0, transition: { duration: 0.01 } }
-                                      : {
-                                          height: 0,
-                                          opacity: 0,
-                                          transition: { duration: 0.16, ease: EASE_OUT },
-                                        }
-                                  }
-                                  className="overflow-hidden"
-                                >
-                                  <div role="list">
-                                    {group.models.map((media) =>
-                                      renderMediaRow(media, false, true),
+                                    {baseModels.map((entry) => renderModelRow(entry, false))}
+                                    {canTuckSecondary && (
+                                      <AnimatePresence initial={false}>
+                                        {isMoreExpanded && (
+                                          <motion.div
+                                            key={`${group.brandKey}-secondary`}
+                                            initial={
+                                              reduceMotion
+                                                ? { opacity: 0 }
+                                                : { height: 0, opacity: 0 }
+                                            }
+                                            animate={
+                                              reduceMotion
+                                                ? { opacity: 1, transition: { duration: 0.01 } }
+                                                : {
+                                                    height: 'auto',
+                                                    opacity: 1,
+                                                    transition: {
+                                                      duration: 0.2,
+                                                      ease: EASE_DRAWER,
+                                                    },
+                                                  }
+                                            }
+                                            exit={
+                                              reduceMotion
+                                                ? { opacity: 0, transition: { duration: 0.01 } }
+                                                : {
+                                                    height: 0,
+                                                    opacity: 0,
+                                                    transition: { duration: 0.14, ease: EASE_OUT },
+                                                  }
+                                            }
+                                            className="overflow-hidden"
+                                          >
+                                            {secondaryModels.map((entry) =>
+                                              renderModelRow(entry, false),
+                                            )}
+                                          </motion.div>
+                                        )}
+                                      </AnimatePresence>
                                     )}
                                   </div>
+
+                                  {canTuckSecondary && (
+                                    <div className="pt-2">
+                                      <button
+                                        type="button"
+                                        data-brand-more={group.brandKey}
+                                        aria-expanded={isMoreExpanded}
+                                        onClick={() => toggleBrandMore(group.brandKey)}
+                                        className="inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
+                                      >
+                                        <span>
+                                          {isMoreExpanded
+                                            ? t.home.showLessBrand
+                                            : formatMessage(t.home.showMoreBrand, {
+                                                count: secondaryModels.length,
+                                              })}
+                                        </span>
+                                        <ChevronDown
+                                          aria-hidden="true"
+                                          className={cn(
+                                            'size-3 motion-reduce:transition-none',
+                                            'motion-safe:transition-transform duration-[180ms]',
+                                          )}
+                                          style={{
+                                            transform: isMoreExpanded
+                                              ? 'rotate(180deg)'
+                                              : 'rotate(0deg)',
+                                          }}
+                                        />
+                                      </button>
+                                    </div>
+                                  )}
                                 </motion.div>
                               )}
                             </AnimatePresence>
                           </motion.section>
                         );
                       })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )
-        ) : activeMediaView ? (
-          filteredMediaModels.length === 0 ? (
-            isNoSignupZdrZeroMatch ? (
-              <div
-                data-no-signup-zdr-empty="true"
-                className="mx-auto max-w-xl rounded-2xl border border-border bg-surface px-5 py-10 text-center text-xs"
-              >
-                <ShieldCheck className="mx-auto mb-3 size-5 text-verified" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-foreground">
-                  {ui.noSignupZdrEmptyTitle}
-                </h2>
-                <p className="mt-2 leading-relaxed text-muted-foreground">
-                  {ui.noSignupZdrEmptyBody}
-                </p>
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    data-relax-no-signup="true"
-                    onClick={() => setAccessFilter(null)}
-                    className="cursor-pointer rounded-full bg-primary px-4 py-1.5 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                  >
-                    {ui.relaxNoSignupBtn}
-                  </button>
-                  <button
-                    type="button"
-                    data-turn-off-zdr="true"
-                    onClick={() => setZdrOnly(false)}
-                    className="cursor-pointer rounded-full border border-border-strong px-4 py-1.5 font-medium text-foreground hover:bg-surface-hover instrument-press"
-                  >
-                    {ui.turnOffZdrBtn}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="py-16 text-center text-xs text-muted-foreground">
-                <p>{t.home.noModels}</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCategory('all');
-                    setReadyNowOnly(false);
-                    setZdrOnly(false);
-                    setAccessFilter(null);
-                    setSearchQuery('');
-                    setShowOffline(false);
-                  }}
-                  className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
-                >
-                  {t.home.resetFilters}
-                </button>
-              </div>
-            )
-          ) : (
-            <div className="space-y-9">
-              {mediaBrandGroups.map((group, groupIdx) => {
-                const collapsed = Boolean(collapsedBrands[group.brandKey]);
-                const waveDelay = getWaveDelay(groupIdx, reduceMotion);
-                const primaryMedia = group.models.filter((m) => !SECONDARY_MEDIA_MODEL_IDS.has(m.id));
-                const secondaryMedia = group.models.filter((m) => SECONDARY_MEDIA_MODEL_IDS.has(m.id));
-                const canTuckMedia =
-                  isDefaultUnfilteredMedia &&
-                  primaryMedia.length >= 1 &&
-                  secondaryMedia.length >= 1;
-                const mediaMoreKey = `media:${category}:${group.brandKey}`;
-                const isMediaMoreExpanded = Boolean(expandedBrandMore[mediaMoreKey]);
-                const baseMediaModels = canTuckMedia ? primaryMedia : group.models;
-                return (
-                  <motion.section
-                    key={group.brandKey}
-                    aria-label={group.meta.name}
-                    initial={
-                      reduceMotion ? false : { opacity: 0, transform: 'translateY(4px)' }
-                    }
-                    animate={{
-                      opacity: 1,
-                      transform: 'translateY(0px)',
-                      transition: {
-                        duration: reduceMotion ? 0.01 : 0.2,
-                        delay: waveDelay,
-                        ease: EASE_OUT,
-                      },
-                    }}
-                  >
-                    <button
-                      type="button"
-                      aria-expanded={!collapsed}
-                      onClick={() => toggleBrand(group.brandKey)}
-                      className="flex w-full cursor-pointer items-center justify-between border-b border-border pb-2.5 text-start"
-                    >
-                      <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                        <BrandIcon brandKey={group.brandKey} size={14} className="text-foreground" />
-                        <span>{group.meta.name}</span>
-                        <span className="font-mono font-normal text-muted-foreground tabular-nums">
-                          {group.models.length}
-                        </span>
-                      </span>
-                      <ChevronDown
-                        aria-hidden="true"
-                        className={cn(
-                          'size-3.5 text-muted-foreground motion-reduce:transition-none',
-                          !reduceMotion && 'transition-transform duration-200',
-                          collapsed && '-rotate-90 rtl:rotate-90',
-                        )}
-                      />
-                    </button>
-
-                    <AnimatePresence initial={false}>
-                      {!collapsed && (
-                        <motion.div
-                          key={`${group.brandKey}-media-rows`}
-                          initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                          animate={
-                            reduceMotion
-                              ? { opacity: 1, transition: { duration: 0.01 } }
-                              : {
-                                  height: 'auto',
-                                  opacity: 1,
-                                  transition: { duration: 0.22, ease: EASE_DRAWER },
-                                }
-                          }
-                          exit={
-                            reduceMotion
-                              ? { opacity: 0, transition: { duration: 0.01 } }
-                              : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
-                          }
-                          className="overflow-hidden"
-                        >
-                          <div role="list">
-                            {baseMediaModels.map((media) => renderMediaRow(media, false))}
-                            {canTuckMedia && isMediaMoreExpanded && (
-                              <div>
-                                {secondaryMedia.map((media) => renderMediaRow(media, false))}
-                              </div>
-                            )}
-                          </div>
-                          {canTuckMedia && (
-                            <div className="pt-2">
-                              <button
-                                type="button"
-                                data-media-brand-more={group.brandKey}
-                                aria-expanded={isMediaMoreExpanded}
-                                onClick={() => toggleBrandMore(mediaMoreKey)}
-                                className="inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
-                              >
-                                <span>
-                                  {isMediaMoreExpanded
-                                    ? t.home.showLessBrand
-                                    : formatMessage(t.home.showMoreBrand, {
-                                        count: secondaryMedia.length,
-                                      })}
-                                </span>
-                                <ChevronDown
-                                  aria-hidden="true"
-                                  className={cn(
-                                    'size-3 motion-reduce:transition-none',
-                                    !reduceMotion && 'transition-transform duration-200',
-                                  )}
-                                  style={{
-                                    transform: isMediaMoreExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
-                                  }}
-                                />
-                              </button>
-                            </div>
-                          )}
-                        </motion.div>
-                      )}
                     </AnimatePresence>
-                  </motion.section>
-                );
-              })}
-            </div>
-          )
-        ) : (
-          <>
-        {/* Clickable Sortable Column Header Bar (pixel-aligned with precision rows) */}
-        {visibleModels.length > 0 && (
-          <div
-            role="group"
-            aria-label="Sort models"
-            className="mb-4 flex items-center justify-between gap-2 border-b border-border/60 px-2 pb-2.5 text-[11px] font-medium text-muted-foreground sm:gap-4 sm:px-2.5"
-          >
-            <div className="flex min-w-0 flex-1 items-center justify-between gap-2 sm:gap-4">
-              <button
-                type="button"
-                data-sort-col="name"
-                aria-pressed={sortKey === 'name'}
-                onClick={() => handleSortClick('name')}
-                className={cn(
-                  'group inline-flex cursor-pointer items-center gap-1 transition-colors',
-                  sortKey === 'name' ? 'text-foreground' : 'hover:text-foreground',
+
+                    {/* Clean Specialist Models Hairline Toggle (keeps initial list focused while exposing all 46 LLM models) */}
+                    {isDefaultUnfilteredView && extraModels.length > 0 && (
+                      <div className="flex justify-center pt-2">
+                        <button
+                          type="button"
+                          data-show-more-brands="true"
+                          onClick={() => setShowAllModels((prev) => !prev)}
+                          className="inline-flex cursor-pointer items-center gap-2 border-b border-transparent pb-1 text-xs font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
+                        >
+                          <span>
+                            {showAllModels
+                              ? formatMessage(t.home.hideSpecialist, { count: extraModels.length })
+                              : formatMessage(t.home.showSpecialist, { count: extraModels.length })}
+                          </span>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className={cn(
+                              'size-3.5 motion-reduce:transition-none',
+                              'motion-safe:transition-transform duration-[180ms]',
+                            )}
+                            style={{ transform: showAllModels ? 'rotate(180deg)' : 'rotate(0deg)' }}
+                          />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
-              >
-                <span>{t.home.colModel}</span>
-                {renderSortIcon('name')}
-              </button>
-
-              <div dir="ltr" className="flex shrink-0 items-center gap-2 sm:gap-5">
-                <button
-                  type="button"
-                  data-sort-col="pools"
-                  aria-pressed={sortKey === 'pools'}
-                  onClick={() => handleSortClick('pools')}
-                  className={cn(
-                    'group hidden w-16 cursor-pointer items-center justify-end gap-1 transition-colors lg:inline-flex',
-                    sortKey === 'pools' ? 'text-foreground' : 'hover:text-foreground',
-                  )}
-                >
-                  <span>{t.home.colPools}</span>
-                  {renderSortIcon('pools')}
-                </button>
-
-                <button
-                  type="button"
-                  data-sort-col="context"
-                  aria-pressed={sortKey === 'context'}
-                  onClick={() => handleSortClick('context')}
-                  className={cn(
-                    'group inline-flex min-w-11 cursor-pointer items-center justify-end gap-0.5 transition-colors sm:w-16 sm:gap-1',
-                    sortKey === 'context' ? 'text-foreground' : 'hover:text-foreground',
-                  )}
-                >
-                  <span className="sm:hidden" aria-hidden="true">
-                    {t.extras.modelsIndex.contextShort}
-                  </span>
-                  <span className="sr-only sm:not-sr-only">{t.home.sortContext}</span>
-                  {renderSortIcon('context')}
-                </button>
-
-                <button
-                  type="button"
-                  data-sort-col="speed"
-                  aria-pressed={sortKey === 'speed'}
-                  onClick={() => handleSortClick('speed')}
-                  className={cn(
-                    'group inline-flex w-12 cursor-pointer items-center justify-end gap-0.5 transition-colors sm:w-16 sm:gap-1',
-                    sortKey === 'speed' ? 'text-foreground' : 'hover:text-foreground',
-                  )}
-                >
-                  <span>{t.home.sortSpeed}</span>
-                  {renderSortIcon('speed')}
-                </button>
-              </div>
-            </div>
-
-            {/* Mirrors right row action slot width (size-6 + gap-1.5/2.5 + w-14 + size-5) */}
-            <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2.5">
-              {sortKey !== null ? (
-                <button
-                  type="button"
-                  data-sort-reset="true"
-                  onClick={() => {
-                    setSortKey(null);
-                    setSortDir('desc');
-                  }}
-                  className="inline-flex h-5 w-[50px] cursor-pointer items-center justify-end text-[11px] font-medium text-verified hover:underline underline-offset-4 sm:w-[120px]"
-                >
-                  {t.common.reset}
-                </button>
-              ) : (
-                <>
-                  <span aria-hidden="true" className="inline-block size-6" />
-                  <span aria-hidden="true" className="hidden w-14 sm:inline-block" />
-                  <span aria-hidden="true" className="inline-block size-5" />
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Sorted Flat Leaderboard OR Brand-Grouped Precision Rows + 3C Inline Ledger */}
-        {visibleModels.length === 0 && inlineMediaMatches.length === 0 ? (
-          isNoSignupZdrZeroMatch ? (
-            <div
-              data-no-signup-zdr-empty="true"
-              className="mx-auto max-w-xl rounded-2xl border border-border bg-surface px-5 py-10 text-center text-xs"
-            >
-              <ShieldCheck className="mx-auto mb-3 size-5 text-verified" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-foreground">
-                {ui.noSignupZdrEmptyTitle}
-              </h2>
-              <p className="mt-2 leading-relaxed text-muted-foreground">
-                {ui.noSignupZdrEmptyBody}
-              </p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  data-relax-no-signup="true"
-                  onClick={() => setAccessFilter(null)}
-                  className="cursor-pointer rounded-full bg-primary px-4 py-1.5 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                >
-                  {ui.relaxNoSignupBtn}
-                </button>
-                <button
-                  type="button"
-                  data-turn-off-zdr="true"
-                  onClick={() => setZdrOnly(false)}
-                  className="cursor-pointer rounded-full border border-border-strong px-4 py-1.5 font-medium text-foreground hover:bg-surface-hover instrument-press"
-                >
-                  {ui.turnOffZdrBtn}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="py-16 text-center text-xs text-muted-foreground">
-              <p>{t.home.noModels}</p>
-              <button
-                type="button"
-                onClick={() => {
-                  setCategory('all');
-                  setReadyNowOnly(false);
-                  setZdrOnly(false);
-                  setAccessFilter(null);
-                  setSearchQuery('');
-                  setSortKey(null);
-                  setShowOffline(false);
-                }}
-                className="mt-3 cursor-pointer font-medium text-foreground underline underline-offset-4"
-              >
-                {t.home.resetFilters}
-              </button>
-            </div>
-          )
-        ) : isSortedFlatView ? (
-          <div key={`sorted-${sortKey}-${sortDir}`} role="list" className="border-t border-border/60">
-            {sortedFlatModels.map((entry) => renderModelRow(entry, true))}
-          </div>
-        ) : isTrendingView ? (
-          <div
-            key="trending-leaderboard"
-            data-trending-leaderboard="true"
-            role="list"
-            className="border-t border-border/60"
-          >
-            {visibleModels.map((entry) => renderModelRow(entry, true))}
-          </div>
-        ) : (
-          <div className="space-y-9">
-            {brandGroups.map((group, groupIdx) => {
-              const collapsed = Boolean(collapsedBrands[group.brandKey]);
-              const waveDelay = getWaveDelay(groupIdx, reduceMotion);
-              const primaryModels = group.models.filter((e) => !SECONDARY_MODEL_IDS.has(e.model.id));
-              const secondaryModels = group.models.filter((e) => SECONDARY_MODEL_IDS.has(e.model.id));
-              const canTuckSecondary =
-                isDefaultUnfilteredView && primaryModels.length >= 2 && secondaryModels.length >= 1;
-              const isMoreExpanded = Boolean(expandedBrandMore[group.brandKey]);
-              const baseModels = canTuckSecondary ? primaryModels : group.models;
-
-              return (
-                <motion.section
-                  key={group.brandKey}
-                  aria-label={group.meta.name}
-                  initial={
-                    reduceMotion
-                      ? false
-                      : { opacity: 0, transform: 'translateY(4px)' }
-                  }
-                  animate={{
-                    opacity: 1,
-                    transform: 'translateY(0px)',
-                    transition: {
-                      duration: reduceMotion ? 0.01 : 0.2,
-                      delay: waveDelay,
-                      ease: EASE_OUT,
-                    },
-                  }}
-                >
-                  <button
-                    type="button"
-                    aria-expanded={!collapsed}
-                    onClick={() => toggleBrand(group.brandKey)}
-                    className="flex w-full cursor-pointer items-center justify-between border-b border-border pb-2.5 text-start"
+                {inlineMediaMatches.length > 0 && (
+                  <section
+                    aria-label={t.home.searchPlaceholder}
+                    data-inline-media-matches="true"
+                    className={visibleModels.length > 0 ? 'mt-9' : ''}
                   >
-                    <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                      <BrandIcon brandKey={group.brandKey} size={14} className="text-foreground" />
-                      <span>{group.meta.name}</span>
-                      <span className="font-mono font-normal text-muted-foreground tabular-nums">
-                        {group.models.length}
+                    <div className="flex items-center justify-between border-b border-border pb-2.5 text-xs font-semibold text-foreground">
+                      <span>
+                        {formatMessage(t.home.decisionAndMultimodalMatches, {
+                          count: inlineMediaMatches.length,
+                        })}
                       </span>
-                    </span>
-                    <ChevronDown
-                      aria-hidden="true"
-                      className={cn(
-                        'size-3.5 text-muted-foreground motion-reduce:transition-none',
-                        !reduceMotion && 'transition-transform duration-200',
-                        collapsed && '-rotate-90 rtl:rotate-90',
-                      )}
-                    />
-                  </button>
-
-                  <AnimatePresence initial={false}>
-                    {!collapsed && (
-                      <motion.div
-                        key={`${group.brandKey}-rows`}
-                        initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                        animate={
-                          reduceMotion
-                            ? { opacity: 1, transition: { duration: 0.01 } }
-                            : {
-                                height: 'auto',
-                                opacity: 1,
-                                transition: { duration: 0.22, ease: EASE_DRAWER },
-                              }
-                        }
-                        exit={
-                          reduceMotion
-                            ? { opacity: 0, transition: { duration: 0.01 } }
-                            : {
-                                height: 0,
-                                opacity: 0,
-                                transition: { duration: 0.16, ease: EASE_OUT },
-                              }
-                        }
-                        className="overflow-hidden"
-                      >
-                        <div role="list">
-                          {baseModels.map((entry) => renderModelRow(entry, false))}
-                          {canTuckSecondary && (
-                            <AnimatePresence initial={false}>
-                              {isMoreExpanded && (
-                                <motion.div
-                                  key={`${group.brandKey}-secondary`}
-                                  initial={
-                                    reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
-                                  }
-                                  animate={
-                                    reduceMotion
-                                      ? { opacity: 1, transition: { duration: 0.01 } }
-                                      : {
-                                          height: 'auto',
-                                          opacity: 1,
-                                          transition: { duration: 0.2, ease: EASE_DRAWER },
-                                        }
-                                  }
-                                  exit={
-                                    reduceMotion
-                                      ? { opacity: 0, transition: { duration: 0.01 } }
-                                      : {
-                                          height: 0,
-                                          opacity: 0,
-                                          transition: { duration: 0.14, ease: EASE_OUT },
-                                        }
-                                  }
-                                  className="overflow-hidden"
-                                >
-                                  {secondaryModels.map((entry) => renderModelRow(entry, false))}
-                                </motion.div>
-                              )}
-                            </AnimatePresence>
-                          )}
-                        </div>
-
-                        {canTuckSecondary && (
-                          <div className="pt-2">
-                            <button
-                              type="button"
-                              data-brand-more={group.brandKey}
-                              aria-expanded={isMoreExpanded}
-                              onClick={() => toggleBrandMore(group.brandKey)}
-                              className="inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
-                            >
-                              <span>
-                                {isMoreExpanded
-                                  ? t.home.showLessBrand
-                                  : formatMessage(t.home.showMoreBrand, {
-                                      count: secondaryModels.length,
-                                    })}
-                              </span>
-                              <ChevronDown
-                                aria-hidden="true"
-                                className={cn(
-                                  'size-3 motion-reduce:transition-none',
-                                  !reduceMotion && 'transition-transform duration-200',
-                                )}
-                                style={{
-                                  transform: isMoreExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
-                                }}
-                              />
-                            </button>
-                          </div>
-                        )}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </motion.section>
-              );
-            })}
-
-            {/* Clean Specialist Models Hairline Toggle (keeps initial list focused while exposing all 46 LLM models) */}
-            {isDefaultUnfilteredView && extraModels.length > 0 && (
-              <div className="flex justify-center pt-2">
-                <button
-                  type="button"
-                  data-show-more-brands="true"
-                  onClick={() => setShowAllModels((prev) => !prev)}
-                  className="inline-flex cursor-pointer items-center gap-2 border-b border-transparent pb-1 text-xs font-medium text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
-                >
-                  <span>
-                    {showAllModels
-                      ? formatMessage(t.home.hideSpecialist, { count: extraModels.length })
-                      : formatMessage(t.home.showSpecialist, { count: extraModels.length })}
-                  </span>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className={cn(
-                      'size-3.5 motion-reduce:transition-none',
-                      !reduceMotion && 'transition-transform duration-200',
-                    )}
-                    style={{ transform: showAllModels ? 'rotate(180deg)' : 'rotate(0deg)' }}
-                  />
-                </button>
-              </div>
+                    </div>
+                    <div role="list">
+                      {inlineMediaMatches.map((media) => renderMediaRow(media, true))}
+                    </div>
+                  </section>
+                )}
+              </>
             )}
-          </div>
-        )}
-            {inlineMediaMatches.length > 0 && (
-              <section
-                aria-label="Decision and multimodal search matches"
-                data-inline-media-matches="true"
-                className={visibleModels.length > 0 ? 'mt-9' : ''}
-              >
-                <div className="flex items-center justify-between border-b border-border pb-2.5 text-xs font-semibold text-foreground">
-                  <span>
-                    {formatMessage(t.home.decisionAndMultimodalMatches, {
-                      count: inlineMediaMatches.length,
-                    })}
-                  </span>
-                </div>
-                <div role="list">
-                  {inlineMediaMatches.map((media) => renderMediaRow(media, true))}
-                </div>
-              </section>
-            )}
-          </>
-        )}
           </motion.div>
         </AnimatePresence>
       </div>
@@ -3867,11 +3895,9 @@ export function BeamSplitModels() {
           <motion.div
             key="compare-dock"
             role="region"
-            aria-label="Compare or chain selected models"
+            aria-label={t.nav.compare}
             data-compare-dock="true"
-            initial={
-              reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(14px)' }
-            }
+            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(14px)' }}
             animate={{
               opacity: 1,
               transform: 'translateY(0px)',
@@ -3886,62 +3912,77 @@ export function BeamSplitModels() {
                     transition: { duration: 0.15, ease: EASE_OUT },
                   }
             }
-            className="fixed bottom-16 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-1 rounded-full border border-border-strong bg-surface-solid/95 px-2 py-2 shadow-2xl backdrop-blur-xl sm:gap-2 sm:px-3 md:bottom-6"
+            className="fixed bottom-[calc(var(--mobile-nav-height)+8px)] inset-x-4 z-30 mx-auto flex w-fit max-w-[calc(100vw-2rem)] flex-wrap items-center justify-center gap-1 rounded-2xl md:start-[calc(var(--sidebar-width)+1rem)] md:max-w-[calc(100vw-var(--sidebar-width)-2rem)] md:rounded-3xl border border-border-strong bg-surface-solid/95 px-2 py-2 shadow-2xl backdrop-blur-xl sm:gap-2 sm:px-3 md:bottom-6"
           >
-            <div className="hidden items-center gap-1.5 sm:flex">
-              {pinnedEntries.slice(0, 3).map((entry) => (
-                <span
-                  key={entry.model.id}
-                  dir="ltr"
-                  className="inline-flex max-w-[132px] items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground"
-                >
-                  <span className="truncate">{splitBrandPrefix(entry.model.name).rest}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${entry.model.name}`}
-                    onClick={() => removePin(entry.model.id)}
-                    className="cursor-pointer text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="size-3" />
-                  </button>
-                </span>
-              ))}
-              {pinnedEntries.length > 3 && (
-                <span className="font-mono text-[11px] text-muted-foreground">
-                  +{pinnedEntries.length - 3}
-                </span>
-              )}
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex h-7 items-center rounded-full border border-border bg-surface px-2.5 font-mono text-[11px] font-medium text-foreground tabular-nums">
+                {formatMessage(t.workspace.selected, { count: pinnedEntries.length })}
+              </span>
+              <div className="hidden items-center gap-1 xl:flex">
+                <AnimatePresence initial={false}>
+                  {pinnedEntries.slice(0, 3).map((entry) => (
+                    <motion.span
+                      layout="position"
+                      {...fadeMotion(reduceMotion, 0.16, 0.11)}
+                      key={entry.model.id}
+                      dir="ltr"
+                      className="inline-flex max-w-[120px] items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                    >
+                      <span className="truncate">{splitBrandPrefix(entry.model.name).rest}</span>
+                      <button
+                        type="button"
+                        aria-label={`${t.common.remove} ${entry.model.name}`}
+                        onClick={() => removePin(entry.model.id)}
+                        className="cursor-pointer text-muted-foreground hover:text-foreground instrument-press"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </motion.span>
+                  ))}
+                </AnimatePresence>
+                {pinnedEntries.length > 3 && (
+                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                    +{pinnedEntries.length - 3}
+                  </span>
+                )}
+              </div>
             </div>
 
             <button
               type="button"
               data-chain-launch="true"
               onClick={() => openChainBuilder(pinnedIds)}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-verified/55 bg-verified/12 px-2 text-xs font-semibold text-verified hover:bg-verified/20 sm:px-3.5 instrument-press"
+              className="inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-verified/55 bg-verified/12 px-2 text-xs font-semibold text-verified hover:bg-verified/20 sm:px-3.5 instrument-press"
             >
               <GitBranch className="size-3.5" aria-hidden="true" />
-              <span>{t.home.autoSwitchChain}</span>
+              <span>
+                {pinnedEntries.length > 1
+                  ? formatMessage(t.workspace.chainAll, { count: pinnedEntries.length })
+                  : t.home.autoSwitchChain}
+              </span>
             </button>
 
             <button
               type="button"
               data-compare-launch="true"
               onClick={() => setCompareOpen(true)}
-              className="cta-glint inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:opacity-90 sm:px-4 instrument-press"
+              className="cta-glint inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-full bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:opacity-90 sm:px-4 instrument-press"
             >
               <Columns2 className="size-3.5 shrink-0" aria-hidden="true" />
               <span>
-                {formatMessage(t.home.compareSelected, {
-                  count: Math.min(pinnedEntries.length, MAX_COMPARE_COLUMNS),
-                })}
+                {pinnedEntries.length > MAX_COMPARE_COLUMNS
+                  ? formatMessage(t.workspace.compareFirst, { count: MAX_COMPARE_COLUMNS })
+                  : formatMessage(t.home.compareSelected, {
+                      count: Math.min(pinnedEntries.length, MAX_COMPARE_COLUMNS),
+                    })}
               </span>
             </button>
 
             <button
               type="button"
-              aria-label="Clear compare selection"
+              aria-label={t.workspace.clearSelection}
               onClick={() => setPinnedIds([])}
-              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground instrument-press"
+              className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground instrument-press"
             >
               <X className="size-3.5" aria-hidden="true" />
             </button>

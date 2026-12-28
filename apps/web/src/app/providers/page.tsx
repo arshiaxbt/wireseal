@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { directoryLayout, pageHeader, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import {
-  ArrowUpRight,
-  ChevronRight,
-  KeyRound,
-  Layers,
-  ShieldCheck,
-} from 'lucide-react';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
+import { ArrowUpRight, ChevronRight, KeyRound, Layers, ShieldCheck } from 'lucide-react';
 import {
   ALL_MODELS,
   MAX_CREDENTIALS_PER_USER,
@@ -193,11 +189,8 @@ export default function ProvidersDirectoryPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-8 px-5 py-6 pb-16 sm:px-8">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: jsonLd }}
-      />
+    <div className={directoryLayout}>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb Bar */}
       <div className="border-b border-border pb-3.5 text-xs">
@@ -208,7 +201,7 @@ export default function ProvidersDirectoryPage() {
           <Link href="/" className="transition-colors duration-150 hover:text-foreground">
             Home
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <span className="font-medium text-foreground" aria-current="page">
             Providers
           </span>
@@ -216,93 +209,74 @@ export default function ProvidersDirectoryPage() {
       </div>
 
       {/* Header */}
-      <header className="space-y-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div className="space-y-1.5">
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-              Free AI API Providers
-            </h1>
-            <p className="text-xs text-muted-foreground">
-              Recurring $0.00 zero-card tiers behind one Wireseal key · 0% BYOK markup.
-            </p>
-            <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
-              {allProviders.length} providers · {oauthCount} OAuth · {zeroSignupCount} keyless ·{' '}
-              <span className="text-verified">{zdrCount} ZDR</span> · {totalModels} models
-            </p>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Link
-              href="/keys"
-              className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
-            >
-              <KeyRound className="size-3.5" aria-hidden="true" />
-              <span>Connect Free Keys</span>
-            </Link>
-            <Link
-              href="/models"
-              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
-            >
-              <Layers className="size-3.5 text-muted-foreground" aria-hidden="true" />
-              <span>Browse Models</span>
-            </Link>
-          </div>
+      <header className={pageHeader}>
+        <div className="min-w-0 space-y-1.5">
+          <h1 className={pageTitle}>Free AI API Providers</h1>
+          <p className={pageSubtitle}>
+            Recurring $0.00 zero-card tiers behind one Wireseal key · 0% BYOK markup.
+          </p>
+          <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
+            {allProviders.length} providers · {oauthCount} OAuth · {zeroSignupCount} keyless ·{' '}
+            <span className="text-verified">{zdrCount} ZDR</span> · {totalModels} models
+          </p>
         </div>
 
-        {/* Clean Underline Tier Navigation */}
-        <nav aria-label="Provider tiers" className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-border pb-2.5 text-xs">
-          {PROVIDER_GROUP_ORDER.map((groupId) => {
-            const meta = PROVIDER_GROUP_META[groupId];
-            const count = providersByGroup.get(groupId)?.length ?? 0;
-            return (
-              <a
-                key={groupId}
-                href={`#${meta.anchor}`}
-                className="inline-flex items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <span>{meta.shortTitle}</span>
-                <span className="font-mono text-[10.5px] text-secondary-foreground tabular-nums">
-                  {count}
-                </span>
-              </a>
-            );
-          })}
-        </nav>
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          <Link
+            href="/keys"
+            className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
+          >
+            <KeyRound className="size-3.5" aria-hidden="true" />
+            <span>Connect Free Keys</span>
+          </Link>
+          <Link
+            href="/models"
+            className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
+          >
+            <Layers className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <span>Browse Models</span>
+          </Link>
+        </div>
       </header>
 
-      {/* Grouped SSR Provider Tables */}
-      <div className="space-y-10">
+      {/* Clean Underline Tier Navigation */}
+      <nav
+        aria-label="Provider tiers"
+        className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs"
+      >
+        {PROVIDER_GROUP_ORDER.map((groupId) => {
+          const meta = PROVIDER_GROUP_META[groupId];
+          const count = providersByGroup.get(groupId)?.length ?? 0;
+          return (
+            <a
+              key={groupId}
+              href={`#${meta.anchor}`}
+              className="inline-flex min-h-9 items-center gap-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <span>{meta.shortTitle}</span>
+              <span className="font-mono text-[10.5px] text-secondary-foreground tabular-nums">
+                {count}
+              </span>
+            </a>
+          );
+        })}
+      </nav>
+
+      <div className="border-t border-border">
         {PROVIDER_GROUP_ORDER.map((groupId) => {
           const groupMeta = PROVIDER_GROUP_META[groupId];
           const groupProviders = providersByGroup.get(groupId) ?? [];
           if (groupProviders.length === 0) return null;
 
           return (
-            <section
+            <MinimalDisclosure
               key={groupId}
-              id={groupMeta.anchor}
-              aria-labelledby={`${groupMeta.anchor}-heading`}
-              className="scroll-mt-20 space-y-3"
+              title={groupMeta.title}
+              meta={groupProviders.length}
+              headingId={`${groupMeta.anchor}-heading`}
+              bodyId={groupMeta.anchor}
             >
-              <div className="flex flex-wrap items-end justify-between gap-2">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2
-                      id={`${groupMeta.anchor}-heading`}
-                      className="text-base font-semibold tracking-tight text-foreground"
-                    >
-                      {groupMeta.title}
-                    </h2>
-                    <span className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-secondary-foreground tabular-nums">
-                      {groupProviders.length}
-                    </span>
-                  </div>
-                  <p className="max-w-[74ch] text-xs leading-relaxed text-muted-foreground">
-                    {groupMeta.description}
-                  </p>
-                </div>
-              </div>
-
+              <p className="max-w-[74ch]">{groupMeta.description}</p>
               <div
                 className="overflow-x-auto border-y border-border"
                 tabIndex={0}
@@ -342,7 +316,7 @@ export default function ProvidersDirectoryPage() {
                                 <BrandIcon brandKey={brandKey} size={14} />
                               </span>
                               <span className="font-semibold text-foreground transition-colors group-hover:text-verified">
-                                {provider.name}
+                                <bdi dir="ltr">{provider.name}</bdi>
                               </span>
                             </Link>
                           </td>
@@ -350,7 +324,7 @@ export default function ProvidersDirectoryPage() {
                             {provider.freeLimits}
                           </td>
                           <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-muted-foreground">
-                            {provider.resetSchedule}
+                            <bdi dir="ltr">{provider.resetSchedule}</bdi>
                           </td>
                           <td className="whitespace-nowrap px-3 py-3">
                             {access.isZdr ? (
@@ -384,7 +358,10 @@ export default function ProvidersDirectoryPage() {
                               className="inline-flex items-center gap-1 rounded-md border border-border bg-transparent px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface"
                             >
                               <span>Connect</span>
-                              <ArrowUpRight className="size-3 text-muted-foreground" aria-hidden="true" />
+                              <ArrowUpRight
+                                className="size-3 text-muted-foreground"
+                                aria-hidden="true"
+                              />
                             </Link>
                           </td>
                         </tr>
@@ -393,14 +370,17 @@ export default function ProvidersDirectoryPage() {
                   </tbody>
                 </table>
               </div>
-            </section>
+            </MinimalDisclosure>
           );
         })}
       </div>
 
       {/* Compact Cross-Links Strip */}
       <section aria-labelledby="explore-more-heading" className="space-y-2.5">
-        <h2 id="explore-more-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        <h2
+          id="explore-more-heading"
+          className="text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+        >
           Related Pages
         </h2>
 
@@ -417,7 +397,10 @@ export default function ProvidersDirectoryPage() {
               className="group flex items-center justify-between gap-2 bg-background px-3.5 py-3 text-xs font-medium text-foreground transition-colors hover:bg-surface hover:text-verified"
             >
               <span className="truncate">{item.label}</span>
-              <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground group-hover:text-verified" aria-hidden="true" />
+              <ArrowUpRight
+                className="size-3.5 shrink-0 text-muted-foreground group-hover:text-verified"
+                aria-hidden="true"
+              />
             </Link>
           ))}
         </div>

@@ -2,6 +2,7 @@
 import {
   SUPPORTED_DIFF_PROVIDERS,
   SUPPORTED_INIT_CLIENTS,
+  SUPPORTED_RUN_CLIENTS,
   SUPPORTED_USAGE_WINDOWS,
 } from 'wireseal-verify';
 
@@ -10,6 +11,7 @@ export const completionUsage = `wireseal completion <${shells.join('|')}>`;
 const argumentsByCommand: Record<string, string[]> = {
   completion: shells,
   cooldowns: ['clear'],
+  run: [...SUPPORTED_RUN_CLIENTS],
 };
 
 const globalFlags = ['-h', '--help', '-v', '--version'];
@@ -29,6 +31,7 @@ const flags: Record<string, string[]> = {
     ...common, '--model', '--never-stop', '--no-never-stop', '--zdr', '--redact', '--online',
     '--compact', '--cache', '--system', '--no-stream', '--no-think', '--stdin',
   ],
+  run: [...authenticated, '--model', '--never-stop', '--no-never-stop', '--zdr', '--no-zdr', '--redact'],
   combos: common,
   cooldowns: [...common, '--provider', '--key-label'],
   doctor: [...endpoint, '--json'],

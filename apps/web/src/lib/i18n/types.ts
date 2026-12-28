@@ -59,6 +59,41 @@ export function getLocaleDirection(locale: Locale): 'ltr' | 'rtl' {
 }
 
 export interface Messages {
+  readonly workspace: {
+    readonly newKey: string;
+    readonly total: string;
+    readonly trustBadges: string;
+    readonly latest: string;
+    readonly selected: string;
+    readonly chainAll: string;
+    readonly compareFirst: string;
+    readonly clearSelection: string;
+    readonly category: string;
+    readonly sort: string;
+    readonly feedError: string;
+    readonly incidents: string;
+    readonly events: string;
+    readonly lookupError: string;
+    readonly copyError: string;
+    readonly processing: string;
+    readonly compatibility: string;
+    readonly redacted: string;
+    readonly all: string;
+    readonly provider: string;
+    readonly access: string;
+    readonly success: string;
+    readonly routes: string;
+    readonly zeroSignup: string;
+    readonly freeByok: string;
+    readonly find: string;
+    readonly more: string;
+    readonly empty: string;
+    readonly sdk: string;
+    readonly advanced: string;
+    readonly reveal: string;
+    readonly hide: string;
+  };
+
   readonly common: {
     readonly verified: string;
     readonly tokensPerSecond: string;
@@ -856,6 +891,10 @@ export interface MessagesExtras {
     readonly webSearchLabel: string;
   };
   readonly poolHud: {
+    readonly readyOne: string;
+    readonly readyMany: string;
+    readonly exhausted: string;
+    readonly nextReset: string;
     readonly connected: string;
     readonly today: string;
     readonly reqUnit: string;

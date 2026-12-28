@@ -1,9 +1,10 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { OverlayPresence, type OverlayProps } from './animated-panels';
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   Activity,
   ArrowRight,
@@ -25,7 +26,8 @@ import { useWireseal } from './app-providers';
 import { LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath, stripLocalePrefix } from '@/lib/i18n/routing';
-import { EASE_OUT } from '@/lib/motion';
+import { EASE_OUT, fadeMotion } from '@/lib/motion';
+import { useClipboardFeedback } from '@/hooks/use-clipboard-feedback';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn, formatModelMaker } from '@/lib/utils';
 import { formatProviderName, formatProviderShort } from '@/lib/catalog-utils';
@@ -41,7 +43,7 @@ interface PaletteAction {
   readonly run: () => void;
 }
 
-export function CommandPalette() {
+export function CommandPalette({ onPresenceChange }: OverlayProps = {}) {
   const router = useRouter();
   const {
     directory,
@@ -56,6 +58,7 @@ export function CommandPalette() {
   } = useWireseal();
   const { locale, setLocale, t } = useI18n();
   const reduceMotion = useReducedMotion();
+  const { copy } = useClipboardFeedback();
 
   const [query, setQuery] = React.useState('');
   const deferredQuery = React.useDeferredValue(query);
@@ -83,7 +86,10 @@ export function CommandPalette() {
   }, [paletteOpen, selectedIndex]);
 
   const liveModels = React.useMemo(
-    () => directory.models.filter((entry) => entry.liveAvailable !== false).filter((entry) => entry.healthState !== 'pruned'),
+    () =>
+      directory.models
+        .filter((entry) => entry.liveAvailable !== false)
+        .filter((entry) => entry.healthState !== 'pruned'),
     [directory.models],
   );
   const offlineProviderSet = React.useMemo(
@@ -196,7 +202,8 @@ export function CommandPalette() {
         group: 'Navigate',
         label: t.extras.commandPalette.guidesLabel,
         hint: '/guides',
-        keywords: 'guides claude code cursor cline opencode aider codex windsurf continue openwebui',
+        keywords:
+          'guides claude code cursor cline opencode aider codex windsurf continue openwebui',
         icon: ArrowRight,
         run: () => router.push('/guides'),
       },
@@ -236,7 +243,7 @@ export function CommandPalette() {
         keywords: 'copy endpoint url base openai',
         icon: Copy,
         run: () => {
-          void navigator.clipboard?.writeText(baseUrl);
+          void copy(baseUrl, 'base', true);
         },
       },
       {
@@ -277,7 +284,7 @@ export function CommandPalette() {
         keywords: 'cli terminal verify receipt offline doctor',
         icon: Terminal,
         run: () => {
-          void navigator.clipboard?.writeText('npx wireseal-verify doctor');
+          void copy('npx wireseal-verify doctor', 'cli', true);
         },
       },
     ];
@@ -285,7 +292,10 @@ export function CommandPalette() {
     for (const entry of liveModels) {
       const maker = formatModelMaker(entry.model);
       const providersText = entry.model.routes
-        .map((r) => `${r.provider} ${formatProviderShort(r.provider)} ${formatProviderName(r.provider)}`)
+        .map(
+          (r) =>
+            `${r.provider} ${formatProviderShort(r.provider)} ${formatProviderName(r.provider)}`,
+        )
         .join(' ');
       const flagshipWord = entry.model.isFlagship ? 'flagship' : '';
 
@@ -305,7 +315,10 @@ export function CommandPalette() {
 
     for (const media of liveMediaModels) {
       const providersText = media.routes
-        .map((r) => `${r.provider} ${formatProviderShort(r.provider)} ${formatProviderName(r.provider)}`)
+        .map(
+          (r) =>
+            `${r.provider} ${formatProviderShort(r.provider)} ${formatProviderName(r.provider)}`,
+        )
         .join(' ');
       const primaryProvider = media.routes[0]?.provider ?? 'openrouter';
 
@@ -340,6 +353,7 @@ export function CommandPalette() {
     return list;
   }, [
     apiBaseUrl,
+    copy,
     liveModels,
     liveMediaModels,
     totalModelsCount,
@@ -359,7 +373,9 @@ export function CommandPalette() {
     if (!q) {
       const navItems = actions.filter((a) => a.group === 'Navigate' && !a.searchOnly);
       const quickItems = actions.filter((a) => a.group === 'Quick Actions' && !a.searchOnly);
-      const featuredModels = actions.filter((a) => a.group === 'Models' && !a.searchOnly).slice(0, 6);
+      const featuredModels = actions
+        .filter((a) => a.group === 'Models' && !a.searchOnly)
+        .slice(0, 6);
       const curated = [...navItems, ...featuredModels, ...quickItems];
       return { filtered: curated, totalMatches: actions.length };
     }
@@ -435,25 +451,17 @@ export function CommandPalette() {
   }
 
   return (
-    <AnimatePresence>
+    <OverlayPresence onPresenceChange={onPresenceChange}>
       {paletteOpen && (
         <div
           key="command-palette-dialog"
-          className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[14vh]"
+          className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[min(14dvh,6rem)]"
           role="dialog"
           aria-modal="true"
           aria-label="Wireseal Command Palette"
         >
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{
-              opacity: 1,
-              transition: { duration: reduceMotion ? 0.08 : 0.14, ease: EASE_OUT },
-            }}
-            exit={{
-              opacity: 0,
-              transition: { duration: reduceMotion ? 0.06 : 0.11, ease: EASE_OUT },
-            }}
+            {...fadeMotion(reduceMotion, 0.16, 0.11)}
             onClick={() => setPaletteOpen(false)}
             className="fixed inset-0 bg-black/55 backdrop-blur-xs"
           />
@@ -471,7 +479,7 @@ export function CommandPalette() {
                 : {
                     opacity: 1,
                     transform: 'translateY(0px) scale(1)',
-                    transition: { duration: 0.18, ease: EASE_OUT },
+                    transition: { duration: 0.2, ease: EASE_OUT },
                   }
             }
             exit={
@@ -480,115 +488,133 @@ export function CommandPalette() {
                 : {
                     opacity: 0,
                     transform: 'translateY(-8px) scale(0.98)',
-                    transition: { duration: 0.12, ease: EASE_OUT },
+                    transition: { duration: 0.14, ease: EASE_OUT },
                   }
             }
             onClick={(e) => e.stopPropagation()}
             className="relative z-10 w-full max-w-lg overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl"
           >
-        <div className="flex items-center gap-2.5 border-b border-border px-4 py-3 focus-within:ring-2 focus-within:ring-inset focus-within:ring-foreground/50">
-          <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <input
-            ref={inputRef}
-            type="text"
-            role="combobox"
-            aria-expanded="true"
-            aria-autocomplete="list"
-            aria-controls={listboxId}
-            aria-activedescendant={activeOptionId}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={handleKeyDown}
-            aria-label={t.nav.search}
-            placeholder={t.extras.commandPalette.searchPlaceholder}
-            className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
-          />
-          <kbd className="rounded-md border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-            ESC
-          </kbd>
-        </div>
-
-        <div
-          id={listboxId}
-          ref={listRef}
-          role="listbox"
-          aria-label={t.nav.search}
-          className="max-h-80 overflow-y-auto py-1.5"
-        >
-          {filtered.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-              {t.extras.commandPalette.noMatches}
+            <div className="flex items-center gap-2.5 border-b border-border px-4 py-3 focus-within:ring-2 focus-within:ring-inset focus-within:ring-foreground/50">
+              <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <input
+                ref={inputRef}
+                type="text"
+                role="combobox"
+                aria-expanded="true"
+                aria-autocomplete="list"
+                aria-controls={listboxId}
+                aria-activedescendant={activeOptionId}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={handleKeyDown}
+                aria-label={t.nav.search}
+                placeholder={t.extras.commandPalette.searchPlaceholder}
+                className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+              />
+              <kbd className="rounded-md border border-border bg-inset px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                ESC
+              </kbd>
             </div>
-          ) : (
-            groupedFiltered.map((section) => {
-              const groupLabel =
-                section.group === 'Navigate'
-                  ? t.extras.commandPalette.groupNavigate
-                  : section.group === 'Models'
-                    ? t.extras.commandPalette.groupModels
-                    : t.extras.commandPalette.groupQuickActions;
-              return (
-              <div key={section.group} role="group" aria-label={groupLabel}>
-                <div
-                  aria-hidden="true"
-                  className="px-4 pb-1 pt-2 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
-                >
-                  {groupLabel}
-                </div>
-                {section.items.map(({ item, flatIdx }) => {
-                  const Icon = item.icon;
-                  const isSelected = flatIdx === safeSelectedIndex;
-                  return (
-                    <button
-                      key={item.id}
-                      id={`cmd-opt-${item.id}`}
-                      type="button"
-                      tabIndex={-1}
-                      role="option"
-                      aria-selected={isSelected}
-                      data-cmd-index={flatIdx}
-                      onMouseEnter={() => setSelectedIndex(flatIdx)}
-                      onClick={() => executeItem(item)}
-                      className={cn(
-                        'flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-start text-xs',
-                        isSelected
-                          ? 'bg-surface-hover text-foreground'
-                          : 'text-secondary-foreground',
-                      )}
-                    >
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="truncate font-medium">{item.label}</span>
-                      </span>
-                      {item.hint && (
-                        <span
-                          dir="ltr"
-                          className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums"
-                        >
-                          {item.hint}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-              );
-            })
-          )}
-        </div>
 
-            <div className="flex items-center justify-between border-t border-border bg-inset px-4 py-2 text-[11px] text-muted-foreground">
-              <span>
-                ↑↓ · ↵ ·{' '}
+            <div
+              id={listboxId}
+              ref={listRef}
+              role="listbox"
+              aria-label={t.nav.search}
+              className="max-h-[min(20rem,55dvh)] overflow-y-auto py-1.5"
+            >
+              {filtered.length === 0 ? (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.12 }}
+                  className="px-4 py-8 text-center text-xs text-muted-foreground"
+                >
+                  {t.extras.commandPalette.noMatches}
+                </motion.div>
+              ) : (
+                groupedFiltered.map((section) => {
+                  const groupLabel =
+                    section.group === 'Navigate'
+                      ? t.extras.commandPalette.groupNavigate
+                      : section.group === 'Models'
+                        ? t.extras.commandPalette.groupModels
+                        : t.extras.commandPalette.groupQuickActions;
+                  return (
+                    <div key={section.group} role="group" aria-label={groupLabel}>
+                      <div
+                        aria-hidden="true"
+                        className="px-4 pb-1 pt-2 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+                      >
+                        {groupLabel}
+                      </div>
+                      {section.items.map(({ item, flatIdx }) => {
+                        const Icon = item.icon;
+                        const isSelected = flatIdx === safeSelectedIndex;
+                        return (
+                          <button
+                            key={item.id}
+                            id={`cmd-opt-${item.id}`}
+                            type="button"
+                            tabIndex={-1}
+                            role="option"
+                            aria-selected={isSelected}
+                            data-cmd-index={flatIdx}
+                            onMouseEnter={() => setSelectedIndex(flatIdx)}
+                            onClick={() => executeItem(item)}
+                            className={cn(
+                              'flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-start text-xs',
+                              isSelected
+                                ? 'bg-surface-hover text-foreground'
+                                : 'text-secondary-foreground',
+                            )}
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                              <span className="truncate font-medium">{item.label}</span>
+                            </span>
+                            {item.hint && (
+                              <span
+                                dir="ltr"
+                                className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums"
+                              >
+                                {item.hint}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-3 border-t border-border bg-inset px-4 py-2 text-[11px] text-muted-foreground">
+              <span className="truncate">
+                {activeItem
+                  ? `↵ ${
+                      activeItem.group === 'Models'
+                        ? activeItem.id.startsWith('media-')
+                          ? 'Open model'
+                          : 'Get API key'
+                        : activeItem.id === 'action-copy-base'
+                          ? 'Copy base URL'
+                          : activeItem.id === 'action-copy-cli'
+                            ? 'Copy CLI command'
+                            : activeItem.label
+                    }`
+                  : `↑↓ · ↵ · ${filtered.length}`}
+              </span>
+              <span className="shrink-0 font-mono text-[10.5px]">
                 {deferredQuery.trim()
                   ? `${filtered.length}${totalMatches > filtered.length ? ` / ${totalMatches}` : ''}`
-                  : `${filtered.length} · ${totalMatches}`}
+                  : t.extras.commandPalette.title}
               </span>
-              <span className="font-mono">{t.extras.commandPalette.title}</span>
             </div>
           </motion.div>
         </div>
       )}
-    </AnimatePresence>
+    </OverlayPresence>
   );
 }

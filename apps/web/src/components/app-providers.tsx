@@ -1,14 +1,13 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { CLIPBOARD_EVENT, COPY_FEEDBACK_MS } from '@/hooks/use-clipboard-feedback';
+import { MotionConfig } from 'motion/react';
 import * as React from 'react';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
-import type {
-  EnrichedModelEntry,
-  WiresealDirectoryPayload,
-} from '@/lib/wireseal-data';
+import type { EnrichedModelEntry, WiresealDirectoryPayload } from '@/lib/wireseal-data';
 import { DEFAULT_LOCALE, type Locale, type Messages } from '@/lib/i18n';
-import { I18nProvider } from '@/lib/i18n/context';
+import { I18nProvider, useI18n } from '@/lib/i18n/context';
 import { stripLocalePrefix } from '@/lib/i18n/routing';
 import { getPublicApiBaseUrl } from '@/lib/public-env';
 import {
@@ -167,6 +166,37 @@ function applyThemeToDocument(pref: ThemePreference, resolved: ThemeMode, persis
   }
 }
 
+function ClipboardNotice() {
+  const { t } = useI18n();
+  const [status, setStatus] = React.useState<keyof typeof COPY_FEEDBACK_MS | null>(null);
+  React.useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    function announce(event: Event) {
+      const next = (event as CustomEvent<keyof typeof COPY_FEEDBACK_MS>).detail;
+      clearTimeout(timer);
+      setStatus(next);
+      timer = setTimeout(() => setStatus(null), COPY_FEEDBACK_MS[next]);
+    }
+    window.addEventListener(CLIPBOARD_EVENT, announce);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(CLIPBOARD_EVENT, announce);
+    };
+  }, []);
+  return (
+    <div
+      role="status"
+      className="pointer-events-none fixed inset-x-4 bottom-[calc(var(--mobile-nav-height)+12px)] z-[120] mx-auto w-fit text-center text-xs md:bottom-6"
+    >
+      {status && (
+        <span className="inline-flex rounded-xl border border-border-strong bg-surface-solid px-3 py-2 text-foreground shadow-xl">
+          {status === 'copied' ? t.common.copied : t.workspace.copyError}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function AppProviders({
   initialLocale = DEFAULT_LOCALE,
   initialMessages,
@@ -211,18 +241,15 @@ export function AppProviders({
     };
   }, []);
 
-  const setZdrOnly = React.useCallback<React.Dispatch<React.SetStateAction<boolean>>>(
-    (action) => {
-      setZdrOnlyState((prev) => {
-        const next = typeof action === 'function' ? action(prev) : action;
-        if (typeof window !== 'undefined') {
-          writeRoutingPrefs({ zdrOnly: next });
-        }
-        return next;
-      });
-    },
-    [],
-  );
+  const setZdrOnly = React.useCallback<React.Dispatch<React.SetStateAction<boolean>>>((action) => {
+    setZdrOnlyState((prev) => {
+      const next = typeof action === 'function' ? action(prev) : action;
+      if (typeof window !== 'undefined') {
+        writeRoutingPrefs({ zdrOnly: next });
+      }
+      return next;
+    });
+  }, []);
   const [activeModelId, setActiveModelId] = React.useState<string>(defaultModelId);
   const [keyModalRequest, setKeyModalRequest] = React.useState<KeyModalRequest | null>(null);
   const [proofTargetRequest, setProofTargetRequest] = React.useState<ProofTargetRequest | null>(
@@ -472,7 +499,12 @@ export function AppProviders({
 
   return (
     <I18nProvider initialLocale={initialLocale} initialMessages={initialMessages}>
-      <WiresealCoreContext.Provider value={coreValue}>{children}</WiresealCoreContext.Provider>
+      <MotionConfig reducedMotion="user">
+        <WiresealCoreContext.Provider value={coreValue}>
+          {children}
+          <ClipboardNotice />
+        </WiresealCoreContext.Provider>
+      </MotionConfig>
     </I18nProvider>
   );
 }

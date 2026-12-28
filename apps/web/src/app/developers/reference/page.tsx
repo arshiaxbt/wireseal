@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { workspaceLayout, pageHeader, pageTitle } from '@/lib/page-layout';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
@@ -54,11 +55,11 @@ export const metadata: Metadata = {
 
 export default function DevelopersReferencePage() {
   return (
-    <div className="mx-auto w-full max-w-[1440px] pb-16">
+    <div className={workspaceLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: REFERENCE_JSON_LD }} />
 
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 sm:px-8">
-        <div className="space-y-0.5">
+      <header className={pageHeader}>
+        <div className="min-w-0 space-y-1.5">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Link href="/developers" className="transition-colors hover:text-foreground">
               ← Developers
@@ -66,9 +67,7 @@ export default function DevelopersReferencePage() {
             <span aria-hidden="true">/</span>
             <span className="text-foreground">Reference</span>
           </div>
-          <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground sm:text-xl">
-            Interactive API Reference
-          </h1>
+          <h1 className={pageTitle}>Interactive API Reference</h1>
         </div>
 
         <nav

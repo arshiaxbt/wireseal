@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { proseLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
@@ -54,22 +55,18 @@ export const metadata: Metadata = {
 
 export default function TermsPage() {
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6 px-5 py-8 pb-16 sm:px-8">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }}
-      />
+    <div className={proseLayout}>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }} />
       <header className="space-y-1.5 border-b border-border pb-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-            Terms of Service
-          </h1>
+          <h1 className={pageTitle}>Terms of Service</h1>
           <span className="font-mono text-[11px] text-muted-foreground">
             Effective Date: December 25, 2026
           </span>
         </div>
-        <p className="text-xs text-muted-foreground">
-          User-owned free gateway access, virtual-key vs public catalog boundaries, upstream compliance, and fair-use rules.
+        <p className={pageSubtitle}>
+          User-owned free gateway access, virtual-key vs public catalog boundaries, upstream
+          compliance, and fair-use rules.
         </p>
       </header>
 

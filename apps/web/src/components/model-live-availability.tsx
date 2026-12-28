@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 
+import { motion } from 'motion/react';
 import * as React from 'react';
 import Link from 'next/link';
 import { AlertTriangle, CheckCircle2, RefreshCw, XCircle } from 'lucide-react';
@@ -100,7 +101,9 @@ export function ModelLiveAvailability({
     } catch {
       setAvailability(null);
       setCheckedAtLabel(formatCheckedUtcTimestamp(Date.now()));
-      setErrorMessage('Live availability feed is unreachable. Static model specs remain available below.');
+      setErrorMessage(
+        'Live availability feed is unreachable. Static model specs remain available below.',
+      );
     } finally {
       clearTimeout(timeout);
       setLoading(false);
@@ -123,7 +126,7 @@ export function ModelLiveAvailability({
     <section
       aria-label="Live route availability"
       className={cn(
-        'flex flex-col gap-2 border-y py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between',
+        'flex min-h-20 flex-col gap-2 border-y py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between',
         errorMessage
           ? 'border-degraded-border'
           : availability && !availability.liveAvailable
@@ -142,10 +145,18 @@ export function ModelLiveAvailability({
               <XCircle className="size-3.5 shrink-0 text-failed" aria-hidden="true" />
             )
           ) : (
-            <RefreshCw className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
+            <RefreshCw
+              className="size-3.5 shrink-0 animate-spin text-muted-foreground"
+              aria-hidden="true"
+            />
           )}
 
-          <span
+          <motion.span
+            role="status"
+            key={statusText}
+            initial={{ opacity: 0.6 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.12 }}
             className={cn(
               'font-semibold',
               errorMessage
@@ -158,10 +169,13 @@ export function ModelLiveAvailability({
             )}
           >
             {statusText}
-          </span>
+          </motion.span>
 
           {availability && !errorMessage && (
-            <span dir="ltr" className="font-mono text-[11px] text-secondary-foreground tabular-nums">
+            <span
+              dir="ltr"
+              className="font-mono text-[11px] text-secondary-foreground tabular-nums"
+            >
               · {availability.healthyRoutes}/{availability.totalRoutes}{' '}
               {availability.totalRoutes === 1 ? 'route' : 'routes'} live
             </span>
@@ -177,7 +191,10 @@ export function ModelLiveAvailability({
         {errorMessage ? (
           <p className="text-[11px] leading-relaxed text-secondary-foreground">
             {errorMessage}{' '}
-            <Link href="/status" className="font-medium text-foreground underline underline-offset-2">
+            <Link
+              href="/status"
+              className="font-medium text-foreground underline underline-offset-2"
+            >
               Open Live Status
             </Link>
           </p>
@@ -185,7 +202,11 @@ export function ModelLiveAvailability({
           <p className="text-[11px] leading-relaxed text-secondary-foreground">
             {availability.prunedReason ??
               'All configured upstream routes for this model are currently offline or pruned.'}{' '}
-            <Link href="/models" prefetch={false} className="font-medium text-foreground underline underline-offset-2">
+            <Link
+              href="/models"
+              prefetch={false}
+              className="font-medium text-foreground underline underline-offset-2"
+            >
               Browse live alternatives
             </Link>
           </p>

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { workspaceLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import Link from 'next/link';
 import { localizePath } from '@/lib/i18n/routing';
 import { getServerPagesCopy } from '@/lib/i18n/pages';
@@ -46,16 +47,16 @@ export function SandboxPageContent({ locale = 'en' }: { readonly locale?: Locale
   ] as const;
 
   return (
-    <div className="mx-auto w-full max-w-[1360px] space-y-9 px-5 py-6 pb-16 sm:px-8 lg:px-10">
+    <div className={workspaceLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbJsonLd }} />
 
       <header className="space-y-1.5 border-b border-border pb-5">
-        <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-          {s.h1}
-        </h1>
-        <p className="max-w-2xl text-xs text-muted-foreground sm:text-sm">
+        <h1 className={pageTitle}>{s.h1}</h1>
+        <p className={pageSubtitle}>
           {s.subtitleBeforeUrl}
-          <code dir="ltr" className="font-mono text-foreground">https://sandbox.wireseal.dev</code>
+          <code dir="ltr" className="font-mono text-foreground">
+            https://sandbox.wireseal.dev
+          </code>
           {s.subtitleAfterUrl}
         </p>
       </header>
@@ -127,7 +128,7 @@ export function SandboxPageContent({ locale = 'en' }: { readonly locale?: Locale
               aria-label={s.curlHeader}
               className="overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-foreground"
             >
-{`curl -i https://sandbox.wireseal.dev/v1/chat/completions \\
+              {`curl -i https://sandbox.wireseal.dev/v1/chat/completions \\
   -H "Authorization: Bearer ${SANDBOX_TEST_TOKEN}" \\
   -H "Content-Type: application/json" \\
   -d '{

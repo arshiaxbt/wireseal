@@ -2,23 +2,26 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
 import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 globalThis.React = React;
 
 const { mockNextHeadersState } = vi.hoisted(() => ({
-  mockNextHeadersState: { current: new Headers({ host: 'wireseal.dev' }) },
+  mockNextHeadersState: { current: new Headers({ host: 'wireseal.dev' }), pathname: '/fa' },
 }));
 
 vi.mock('next/headers', () => ({
   headers: async () => mockNextHeadersState.current,
 }));
 
+// Vitest has no Next.js chunk manifest. Let the server stream resolve the real frame.
+vi.mock('next/dynamic', async () => ({ default: (await import('react')).lazy }));
+
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
-  usePathname: () => '/fa/models',
+  usePathname: () => mockNextHeadersState.pathname,
   notFound: () => {
     throw new Error('NEXT_NOT_FOUND');
   },
@@ -33,6 +36,7 @@ import LocalizedHomePage from '@/app/[locale]/page';
 import LocalizedPricingPage from '@/app/[locale]/pricing/page';
 import LocalizedFreeAiApiPage from '@/app/[locale]/free-ai-api/page';
 import { AppProviders } from '@/components/app-providers';
+import { AppShell } from '@/components/app-shell';
 import { AppShellFrame } from '@/components/app-shell-frame';
 import {
   getLocaleDirection,
@@ -59,6 +63,7 @@ describe('V94: 12-Language Subfolder Localized URLs & Complete Translation Parit
     delete process.env.ENVIRONMENT;
     delete process.env.NEXT_PUBLIC_APP_URL;
     mockNextHeadersState.current = new Headers({ host: 'wireseal.dev' });
+    mockNextHeadersState.pathname = '/fa';
   });
 
   describe('1. Pure routing helpers & RTL detection', () => {
@@ -307,6 +312,7 @@ describe('V94: 12-Language Subfolder Localized URLs & Complete Translation Parit
       expect(html).toContain('lang="fa"');
       expect(html).toContain('dir="rtl"');
       expect(html).toContain(getServerMessages('fa').landing.ch1Line1);
+      expect(html).not.toContain('aria-label="Mobile navigation"');
       expect(html).toContain('href="/fa/models"');
       expect(html).toContain('href="/fa/pricing"');
       expect(html).toContain('href="/fa/free-ai-api"');
@@ -315,16 +321,28 @@ describe('V94: 12-Language Subfolder Localized URLs & Complete Translation Parit
       expect(html).toContain('href="/guides"');
 
       // Verify Arabic RTL pricing page + Japanese free-ai-api page SSR directly
+      mockNextHeadersState.pathname = '/ar/pricing';
       const arPricingEl = await LocalizedPricingPage({ params: Promise.resolve({ locale: 'ar' }) });
       const arLayout = await LocaleLayout({
         params: Promise.resolve({ locale: 'ar' }),
         children: arPricingEl,
       });
-      const arHtml = renderToStaticMarkup(arLayout);
+      // Wait for the dynamic frame and check the first HTML before any browser effects.
+      const stream = await renderToReadableStream(
+        React.createElement(AppProviders, {
+          children: React.createElement(AppShell, { children: arLayout }),
+        }),
+      );
+      await stream.allReady;
+      const arHtml = await new Response(stream).text();
+      expect(arHtml.match(/<main\b/g)).toHaveLength(1);
+      expect(arHtml).toContain('href="/ar/models"');
+      expect(arHtml).toContain(getServerMessages('ar').nav.models);
       expect(arHtml).toContain('lang="ar"');
       expect(arHtml).toContain('dir="rtl"');
       expect(arHtml).toContain(getServerPagesCopy('ar').pricing.h1);
 
+      mockNextHeadersState.pathname = '/ja/free-ai-api';
       const jaPillarEl = await LocalizedFreeAiApiPage({
         params: Promise.resolve({ locale: 'ja' }),
       });

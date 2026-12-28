@@ -21,7 +21,10 @@ import {
   runInit as _runInit,
   runLogin as _runLogin,
   runLogVerification as _runLogVerification,
+  runManagedClient as _runManagedClient,
   runMcpBridge as _runMcpBridge,
+  formatRunSessionReport as _formatRunSessionReport,
+  SUPPORTED_RUN_CLIENTS as _SUPPORTED_RUN_CLIENTS,
   runModels as _runModels,
   runProbe as _runProbe,
   runReceiptVerification as _runReceiptVerification,
@@ -58,6 +61,9 @@ import type {
   ProbeResult,
   ReceiptCommandOptions,
   ReceiptVerificationResult,
+  RunCommandOptions,
+  RunCommandResult,
+  RunSessionReport,
   StreamChatTurnOptions,
   StreamChatTurnResult,
   UsageCommandOptions,
@@ -106,6 +112,14 @@ export type {
   ProbeResult,
   ReceiptCommandOptions,
   ReceiptVerificationResult,
+  RunClientTarget,
+  RunCommandOptions,
+  RunCommandResult,
+  RunPreparedEnvironment,
+  RunSessionReport,
+  RunSpawnFn,
+  RunSpawnOutcome,
+  RunSpawnRequest,
   SingleProbeOutcome,
   StreamChatTurnOptions,
   StreamChatTurnResult,
@@ -201,6 +215,11 @@ export const runCooldownsClear: (
   options?: CooldownsClearOptions,
 ) => Promise<CooldownsClearResult> = _runCooldownsClear;
 export const runMcpBridge: (options?: McpBridgeOptions) => Promise<McpBridgeResult> = _runMcpBridge;
+export const SUPPORTED_RUN_CLIENTS = _SUPPORTED_RUN_CLIENTS;
+export const runManagedClient: (options: RunCommandOptions) => Promise<RunCommandResult> =
+  _runManagedClient;
+export const formatRunSessionReport: (report: RunSessionReport, noColor?: boolean) => string =
+  _formatRunSessionReport;
 export const runReceiptVerification: (
   options: ReceiptCommandOptions,
 ) => Promise<ReceiptVerificationResult> = _runReceiptVerification;

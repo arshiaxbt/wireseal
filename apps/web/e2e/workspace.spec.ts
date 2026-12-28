@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { expect, test, type Page } from '@playwright/test';
+
+async function openKeyConsole(page: Page) {
+  await page.route('**/api/auth/get-session*', (r) =>
+    r.fulfill({
+      json: {
+        session: { id: 'preview', userId: 'example' },
+        user: { id: 'example', email: 'test@example.com', name: 'Tester', emailVerified: true },
+      },
+    }),
+  );
+  await page.route('**/api/account/**', (r) => r.fulfill({ json: {}, status: 403 }));
+  await page.route('**/api/keys/telemetry**', (r) =>
+    r.fulfill({
+      json: {
+        available: true,
+        byProvider: {},
+        upstreamRateLimits: [],
+        activeCooldowns: [
+          { provider: 'groq', keyLabel: 'sample', cooldownUntilMs: Date.now() + 120_000 },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/credentials', (r) => r.fulfill({ json: { credentials: [] } }));
+  let reads = 0;
+  await page.route('**/api/keys', (r) => {
+    if (r.request().method() === 'PATCH')
+      return r.fulfill({ json: { plaintextKey: 'example-rotated' } });
+    reads++;
+    return r.fulfill({
+      json: {
+        keys: [
+          {
+            id: 'sample',
+            name: 'Existing',
+            start: 'sample',
+            enabled: true,
+            requestCount: 0,
+            rateLimitMax: 120,
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      },
+    });
+  });
+  await page.goto('/keys');
+  return () => reads;
+}
+
+test('key drafts and rotation survive refresh, while dismissed secrets are cleared', async ({
+  page,
+}) => {
+  // Exercise the real minute tick without changing the animation clock.
+  await page.addInitScript(() => {
+    const schedule = window.setInterval.bind(window);
+    window.setInterval = ((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+      if (delay === 60_000 && typeof fn === 'function') {
+        window.addEventListener('test-minute', () => fn(...args));
+      }
+      return schedule(fn, delay, ...args);
+    }) as typeof window.setInterval;
+  });
+  const tick = () =>
+    page.evaluate(() => {
+      window.dispatchEvent(new Event('test-minute'));
+    });
+  const getReads = await openKeyConsole(page);
+  const edit = page.getByRole('button', { name: 'Edit', exact: true }).first();
+  await edit.click();
+  const dialog = page.getByRole('dialog', { name: 'Edit API Key' });
+  const name = dialog.getByRole('textbox', { name: 'Key name' });
+  await name.fill('Unsaved edit');
+  await tick();
+  await expect(name).toHaveValue('Unsaved edit');
+  expect(
+    await dialog.evaluate((el) => !el.closest('main') && el.contains(document.activeElement)),
+  ).toBe(true);
+  await dialog.getByRole('button', { name: 'Rotate Secret' }).click();
+  await expect(dialog.getByText('example-rotated')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Rotate Secret' })).toBeVisible();
+  await tick();
+  expect(getReads()).toBeGreaterThan(1);
+  await expect(name).toHaveValue('Unsaved edit');
+  await expect(dialog.getByText('example-rotated')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(edit).toBeFocused();
+  await expect(page.locator('text=example-rotated')).toHaveCount(0);
+
+  await page.getByRole('tab', { name: /Free Sources/ }).click();
+  const launch = page.getByRole('button', { name: 'Import .env', exact: true });
+  const importer = page.getByRole('dialog', { name: 'Import .env keys' });
+  await launch.click();
+  const text = importer.getByRole('textbox').first();
+  await text.fill('EXAMPLE=private');
+  await page.keyboard.press('Escape');
+  await expect(importer).toHaveCount(0);
+  await expect(launch).toBeFocused();
+  await launch.click();
+  await expect(text).toHaveValue('');
+});
+
+test('Verify waits for the incident feed, handles failure and recovers on refresh', async ({
+  page,
+}) => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/models?**', async (route) => {
+    await pending;
+    await route.fulfill({
+      json: { source: 'static-catalog', models: [], incidents: [], incidentsLoaded: false },
+    });
+  });
+  await page.route('**/api/incidents', (route) =>
+    route.fulfill({
+      json: { incidents: [], incidentsLoaded: true },
+    }),
+  );
+  await page.goto('/verify', { waitUntil: 'domcontentloaded' });
+  const health = page.locator('[data-incident-state]:visible');
+  await expect(health).toHaveAttribute('data-incident-state', 'loading');
+  await expect(health.getByText(/0 swaps/)).toHaveCount(0);
+  release();
+  await expect(health).toHaveAttribute('data-incident-state', 'error');
+  await expect(health.getByText(/0 swaps/)).toHaveCount(0);
+  await health.getByRole('button').click();
+  await expect(health).toHaveAttribute('data-incident-state', 'ready');
+  await expect(health.getByText(/0 swaps/)).toBeVisible();
+});
+
+test('workspace hydration keeps the main content and footer stable', async ({ page }) => {
+  // Hold Next's async chunks until the entire server layout has painted. This
+  // isolates hydration from viewport resizing and partially parsed HTML.
+  let scripts: Promise<void>;
+  await page.route('**/_next/static/chunks/*.js*', async (route) => {
+    await scripts;
+    await route.continue();
+  });
+  const geometry = () =>
+    page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll('main, [data-workspace-strip], main > div > footer'),
+      ).map((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return [el.tagName, x, Math.min(y, innerHeight), width, height];
+      }),
+    );
+  await page.route('**/api/models?**', (route) =>
+    route.fulfill({
+      json: { source: 'gateway-live', models: [], incidents: [], incidentsLoaded: true },
+    }),
+  );
+  const scenarios = [
+    ['/models', 320, '[data-workspace-strip] button'],
+    ['/verify', 768, '[data-incident-state="ready"]:visible'],
+    ['/verify', 320, '[data-incident-state="ready"]:visible'],
+    ['/connect', 768, '[data-workspace-strip] button'],
+    ['/keys', 375, 'main a[href^="/api/oauth/openrouter/start"]'],
+    ['/chat', 320, 'main textarea'],
+    ['/status', 320, '[data-incident-state="ready"]'],
+    ['/providers', 320, 'main header h1'],
+    ['/observatory', 1440, 'main th[aria-sort]'],
+  ] as const;
+  for (const [path, width, ready] of scenarios) {
+    await page.setViewportSize({ width, height: 812 });
+    let release!: () => void;
+    scripts = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.goto(path, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      if (!PerformanceObserver.supportedEntryTypes.includes('layout-shift')) return;
+      type Shift = PerformanceEntry & { sources: { node: Node | null }[] };
+      new PerformanceObserver((list) => {
+        for (const shift of list.getEntries() as Shift[]) {
+          if (shift.sources.some(({ node }) => node instanceof Element && node.closest('main'))) {
+            document.documentElement.dataset.workspaceShift = 'true';
+          }
+        }
+      }).observe({ type: 'layout-shift' });
+    });
+    const server = await geometry();
+    release();
+    await page.waitForFunction(() => document.readyState === 'complete');
+    await expect(page.locator(ready).first()).toBeVisible();
+    const layout = await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const main = document.querySelector('main')!;
+      return {
+        shifted: document.documentElement.dataset.workspaceShift === 'true',
+        overflow: main.scrollWidth - main.clientWidth,
+      };
+    });
+    expect(await geometry(), `${path} at ${width}px`).toEqual(server);
+    expect(layout, `${path} at ${width}px`).toEqual({ shifted: false, overflow: 0 });
+  }
+});
+
+test('cooldown controls escape the clipped HUD and stay on screen after resizing', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await openKeyConsole(page);
+  await page.getByRole('tab', { name: /Free Sources/ }).click();
+  const hud = page.getByRole('region', { name: /Free-Pool Reset Clock/ });
+  await hud.getByRole('button').first().click();
+  const trigger = hud.getByRole('button', { name: /Cooldowns/ });
+  await trigger.click();
+  const menu = page.getByRole('dialog', { name: 'Active Cooldowns' });
+  await expect(menu.getByText('Groq')).toBeVisible();
+  for (const width of [375, 320]) {
+    await page.setViewportSize({ width, height: 620 });
+    expect(
+      await menu.evaluate(async (el) => {
+        await new Promise(requestAnimationFrame);
+        const rect = el.getBoundingClientRect();
+        return (
+          el.parentElement === document.body &&
+          rect.left >= 0 &&
+          rect.top >= 0 &&
+          rect.right <= innerWidth &&
+          rect.bottom <= innerHeight
+        );
+      }),
+    ).toBe(true);
+  }
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+test('More apps opens setup in the same sheet and returns to the gallery', async ({ page }) => {
+  await page.goto('/connect');
+  await page.getByRole('button', { name: 'More apps', exact: true }).click();
+  const dialog = page.locator('dialog[open]');
+  const extra = page.locator('dialog[open] [data-connect-app]').first();
+  const app = await extra.textContent();
+  await extra.click();
+  await expect(dialog).toHaveCount(1);
+  await expect(dialog.getByRole('heading', { name: app!.trim(), exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});

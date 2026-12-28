@@ -329,10 +329,14 @@ export function McpOAuthConsent({
               seed={validationError ? 4.2 : 2.9}
               className="absolute inset-0 block h-full w-full"
             />
+            <div
+              aria-hidden="true"
+              className="silk-contrast pointer-events-none absolute inset-0"
+            />
             <div className="relative z-10 flex flex-col items-center gap-2">
               <div
                 dir="ltr"
-                className="inline-flex h-10 items-center gap-2.5 rounded-full border border-border-strong bg-background/75 px-3.5 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                className="inline-flex h-10 items-center gap-2.5 rounded-full border border-border-strong bg-background/75 px-3.5 backdrop-blur-md shadow-[var(--inset-highlight)]"
               >
                 <WiresealLogo size={22} className="text-foreground" />
                 <span className="h-px w-4 bg-gradient-to-r from-verified/35 via-verified to-verified/35" />
@@ -565,7 +569,7 @@ export function McpOAuthConsent({
                       <span>{copy.continueWithOpenRouter}</span>
                     </span>
                     <ArrowRight
-                      className="size-3.5 opacity-70 transition-transform duration-150 group-hover:translate-x-0.5"
+                      className="size-3.5 opacity-70 rtl:-scale-x-100 motion-safe:transition-transform duration-150 motion-safe:group-hover:translate-x-0.5 motion-safe:rtl:group-hover:-translate-x-0.5"
                       aria-hidden="true"
                     />
                   </a>

@@ -1,14 +1,26 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import {
+  animate,
+  AnimatePresence,
+  LayoutGroup,
+  motion,
+  useIsPresent,
+  useReducedMotion,
+} from 'motion/react';
 import {
   AlertTriangle,
   Check,
-  CheckCircle2,
+  ChevronRight,
+  Ellipsis,
+  Eye,
+  EyeOff,
+  Plus,
   ChevronDown,
   GitBranch,
   KeyRound,
@@ -44,15 +56,24 @@ import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { useI18n } from '@/lib/i18n/context';
-import { formatMessage, type Locale } from '@/lib/i18n';
+import { formatMessage } from '@/lib/i18n';
 import { CopyButton } from './copy-button';
 import { HighlightedCode } from './code-highlight';
-import { OpticalSilkCanvas } from './optical-silk-canvas';
+import { WiresealLogo } from './wireseal-logo';
+import { buildOpenCodeConfig } from '@/lib/opencode-config';
+import { localizePath } from '@/lib/i18n/routing';
+import { WorkspaceHeaderStrip, StripActionLabel } from './workspace-header-strip';
+import { workspaceLayout, workspaceAction } from '@/lib/page-layout';
 import { ClientIcon, type ClientIconKey } from './client-icons';
 import { McpConnectShowcase } from './mcp-connect-showcase';
-import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
+import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL, fadeMotion } from '@/lib/motion';
 import { cn, formatContextLength, formatModelMaker, truncateMiddle } from '@/lib/utils';
-import { formatModelUnlockHint, formatProviderShort, getModelDirectOAuthStart, isModelOAuthAccessible } from '@/lib/catalog-utils';
+import {
+  formatModelUnlockHint,
+  formatProviderShort,
+  getModelDirectOAuthStart,
+  isModelOAuthAccessible,
+} from '@/lib/catalog-utils';
 
 type ConnectTarget =
   | 'ts-sdk'
@@ -65,6 +86,7 @@ type ConnectTarget =
   | 'cursor'
   | 'claude'
   | 'codex'
+  | 'opencode'
   | 'windsurf'
   | 'zed'
   | 'continue'
@@ -124,7 +146,7 @@ interface TargetDef {
 const CODE_CLI_TARGETS: readonly TargetDef[] = [
   {
     id: 'py-sdk',
-    label: 'Python SDK',
+    label: 'Python',
     icon: 'python',
     hint: 'wireseal',
     installCmd: 'pip install wireseal',
@@ -132,15 +154,15 @@ const CODE_CLI_TARGETS: readonly TargetDef[] = [
   { id: 'curl', label: 'cURL', icon: 'curl', hint: 'Direct HTTP REST' },
   {
     id: 'ts-sdk',
-    label: '@wireseal/sdk',
-    icon: 'javascript',
+    label: 'TypeScript',
+    icon: 'typescript',
     hint: 'TypeScript SDK',
     installCmd: 'npm i @wireseal/sdk',
   },
   {
     id: 'ai-sdk',
-    label: 'Vercel AI SDK',
-    icon: 'javascript',
+    label: 'Vercel AI',
+    icon: 'vercel',
     hint: '@wireseal/ai-sdk-provider',
     installCmd: 'npm i @wireseal/ai-sdk-provider ai',
   },
@@ -172,8 +194,9 @@ const CODE_CLI_TARGETS: readonly TargetDef[] = [
 
 const IDE_APP_TARGETS: readonly TargetDef[] = [
   { id: 'cursor', label: 'Cursor', icon: 'cursor', hint: 'Settings → Models' },
-  { id: 'claude', label: 'Claude Code', icon: 'claudecode', hint: 'Anthropic /v1/messages' },
-  { id: 'codex', label: 'Codex CLI', icon: 'chatgpt', hint: '~/.codex/config.toml · /v1/responses' },
+  { id: 'claude', label: 'Claude Code', icon: 'claudecode', hint: 'Terminal' },
+  { id: 'codex', label: 'Codex CLI', icon: 'chatgpt', hint: '~/.codex/config.toml' },
+  { id: 'opencode', label: 'OpenCode', icon: 'opencode', hint: 'opencode.json · v1' },
   { id: 'windsurf', label: 'Windsurf', icon: 'windsurf', hint: 'BYOK /v1 + MCP' },
   { id: 'zed', label: 'Zed', icon: 'cli', hint: '~/.config/zed/settings.json' },
   { id: 'continue', label: 'Continue', icon: 'vscode', hint: '~/.continue/config.yaml' },
@@ -184,14 +207,39 @@ const IDE_APP_TARGETS: readonly TargetDef[] = [
   { id: 'openclaw', label: 'OpenClaw', icon: 'cli', hint: 'openclaw config set · /v1' },
   { id: 'qwencode', label: 'Qwen Code', icon: 'cli', hint: '~/.qwen/settings.json' },
   { id: 'nanobot', label: 'Nanobot', icon: 'cli', hint: '~/.nanobot/config.json' },
-  { id: 'factorydroid', label: 'Factory Droid', icon: 'cli', hint: '~/.factory/settings.json · BYOK' },
-  { id: 'raycast', label: 'Raycast AI', icon: 'openwebui', hint: '~/.config/raycast/ai/providers.yaml' },
+  {
+    id: 'factorydroid',
+    label: 'Factory Droid',
+    icon: 'cli',
+    hint: '~/.factory/settings.json · BYOK',
+  },
+  {
+    id: 'raycast',
+    label: 'Raycast AI',
+    icon: 'openwebui',
+    hint: '~/.config/raycast/ai/providers.yaml',
+  },
   { id: 'cherrystudio', label: 'Cherry Studio', icon: 'openwebui', hint: 'Desktop + MCP' },
   { id: 'lobechat', label: 'LobeChat', icon: 'openwebui', hint: 'OPENAI_PROXY_URL · LobeHub' },
-  { id: 'sillytavern', label: 'SillyTavern', icon: 'openwebui', hint: 'Chat Completion · Custom OpenAI' },
-  { id: 'anythingllm', label: 'AnythingLLM', icon: 'openwebui', hint: 'Generic OpenAI · Desktop & Docker' },
-  { id: 'cline', label: 'Cline', icon: 'cline', hint: 'OpenAI Compatible' },
-  { id: 'roocode', label: 'Roo Code', icon: 'cline', hint: 'OpenAI Compatible' },
+  {
+    id: 'sillytavern',
+    label: 'SillyTavern',
+    icon: 'openwebui',
+    hint: 'Chat Completion · Custom OpenAI',
+  },
+  {
+    id: 'anythingllm',
+    label: 'AnythingLLM',
+    icon: 'openwebui',
+    hint: 'Generic OpenAI · Desktop & Docker',
+  },
+  { id: 'cline', label: 'Cline', icon: 'cline', hint: 'API Configuration → OpenAI Compatible' },
+  {
+    id: 'roocode',
+    label: 'Roo Code',
+    icon: 'roo',
+    hint: 'Settings → Providers → OpenAI Compatible',
+  },
   { id: 'kilo', label: 'Kilo Code', icon: 'kilo', hint: 'OpenAI Compatible' },
   { id: 'openwebui', label: 'OpenWebUI', icon: 'openwebui', hint: 'Connections → OpenAI API' },
   { id: 'n8n', label: 'n8n', icon: 'n8n', hint: 'OpenAI Chat Model node' },
@@ -199,22 +247,60 @@ const IDE_APP_TARGETS: readonly TargetDef[] = [
 
 const ALL_TARGETS: readonly TargetDef[] = [...CODE_CLI_TARGETS, ...IDE_APP_TARGETS];
 
-const PRIMARY_TARGET_IDS: readonly ConnectTarget[] = [
-  'py-sdk',
-  'curl',
-  'ts-sdk',
-  'cursor',
+const APP_IDS: readonly ConnectTarget[] = [
   'claude',
+  'cursor',
   'codex',
+  'cline',
+  'opencode',
+  'roocode',
+  'windsurf',
 ];
-
-const PRIMARY_TARGETS: readonly TargetDef[] = PRIMARY_TARGET_IDS.map(
-  (id) => ALL_TARGETS.find((item) => item.id === id)!,
+const SDK_IDS: readonly ConnectTarget[] = ['py-sdk', 'ts-sdk', 'ai-sdk', 'curl'];
+const appsFor = (ids: readonly ConnectTarget[]) =>
+  ids.map((id) => ALL_TARGETS.find((item) => item.id === id)!);
+const STUDIO_APPS = appsFor(APP_IDS);
+const STUDIO_SDKS = appsFor(SDK_IDS);
+const MORE_TARGETS = ALL_TARGETS.filter(
+  (app) => !APP_IDS.includes(app.id) && !SDK_IDS.includes(app.id),
 );
+const TARGET_ALIASES = new Map<string, ConnectTarget>([
+  ['claude-code', 'claude'],
+  ['claudecode', 'claude'],
+  ['codex-cli', 'codex'],
+  ['roo-code', 'roocode'],
+  ['roo', 'roocode'],
+  ['open-code', 'opencode'],
+  ['typescript', 'ts-sdk'],
+  ['vercel-ai', 'ai-sdk'],
+  ['python-sdk', 'py-sdk'],
+]);
 
-const MORE_TARGETS: readonly TargetDef[] = ALL_TARGETS.filter(
-  (item) => !PRIMARY_TARGET_IDS.includes(item.id),
-);
+function resolveConnectTarget(params: URLSearchParams): ConnectTarget | null {
+  for (const key of ['client', 'target']) {
+    const raw = params.get(key)?.trim().toLowerCase();
+    if (!raw) continue;
+    const target = TARGET_ALIASES.get(raw) ?? ALL_TARGETS.find((app) => app.id === raw)?.id;
+    if (target) return target;
+  }
+  return null;
+}
+
+function updateStudioUrl(edit: (params: URLSearchParams) => void, push = false) {
+  const url = new URL(window.location.href);
+  edit(url.searchParams);
+  // Next's native history integration keeps useSearchParams and Back/Forward in sync.
+  if (push) window.history.pushState({ studio: true }, '', url);
+  else window.history.replaceState(null, '', url);
+}
+
+function studioSeed(effectiveModelId: string, target: ConnectTarget | null) {
+  let hash = 0;
+  for (const char of effectiveModelId) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return (
+    3.1 + (hash % 47) / 10 + (target ? ALL_TARGETS.findIndex((a) => a.id === target) * 0.37 : 0)
+  );
+}
 
 interface ConnectLocalCopy {
   readonly protocolPill: string;
@@ -239,7 +325,6 @@ interface ConnectLocalCopy {
   readonly verifiedLabel: string;
   readonly networkError: string;
   readonly sdkInstallLabel: string;
-  readonly moreTargets: (count: number) => string;
   readonly modDescZdr: string;
   readonly modDescFast: string;
   readonly modDescFallback: string;
@@ -282,9 +367,13 @@ function decodeComboQueryParam(raw: string | null): DecodedComboTemplate | null 
       return null;
     }
     const validSteps = parsed.steps
-      .filter(
-        (s): s is { modelId: string; provider?: string } =>
-          Boolean(s && typeof s.modelId === 'string' && s.modelId.trim().length > 0),
+      .filter((s): s is { modelId: string; provider?: string } =>
+        Boolean(
+          s &&
+          typeof s.modelId === 'string' &&
+          s.modelId.trim().length > 0 &&
+          (s.provider === undefined || typeof s.provider === 'string'),
+        ),
       )
       .slice(0, 8);
     if (validSteps.length === 0) return null;
@@ -309,7 +398,8 @@ function buildSdkShowcaseSnippet(options: {
   readonly modifiers: readonly ComposableSlugModifier[];
   readonly advanced: boolean;
 }): string {
-  const { tab, baseModelId, apiBase, apiKey, zdrHeader, requiresByokHeader, modifiers, advanced } = options;
+  const { tab, baseModelId, apiBase, apiKey, zdrHeader, requiresByokHeader, modifiers, advanced } =
+    options;
 
   const hasZdr = zdrHeader || modifiers.includes(':zdr');
   const hasFast = modifiers.includes(':fast');
@@ -341,8 +431,7 @@ function buildSdkShowcaseSnippet(options: {
   if (hasOnline) simplePyMods.push('online=True');
   if (hasCache) simplePyMods.push('cache=True');
   if (hasFallback) simplePyMods.push('fallback=True');
-  const simplePyModsLines =
-    simplePyMods.length > 0 ? `\n    ${simplePyMods.join(',\n    ')},` : '';
+  const simplePyModsLines = simplePyMods.length > 0 ? `\n    ${simplePyMods.join(',\n    ')},` : '';
 
   if (!advanced) {
     switch (tab) {
@@ -387,26 +476,13 @@ print(res.data["choices"][0]["message"]["content"])`;
     }
   }
 
-  const selectedTsMods = [...simpleTsMods];
-  const selectedAiMods = [...simpleTsMods];
-  const selectedPyMods = [...simplePyMods];
-  const advTsDefaultMods = selectedTsMods;
-  const advAiDefaultMods = selectedAiMods;
-  const advPyCallMods = selectedPyMods;
-  const advPyOaiMods = selectedPyMods;
   const tsByokHeadersBlock = requiresByokHeader
     ? '\n  headers: { "X-Provider-Key": process.env.UPSTREAM_FREE_KEY ?? "" },'
     : '';
   const pyByokExtraHeadersArg = requiresByokHeader
-    ? '\n    extra_headers={"X-Provider-Key": process.env.UPSTREAM_FREE_KEY or ""},'
+    ? '\n    extra_headers={"X-Provider-Key": os.environ.get("UPSTREAM_FREE_KEY", "")},'
     : '';
-  const tsModsLineAdv =
-    advTsDefaultMods.length > 0 ? `\n  defaultModifiers: { ${advTsDefaultMods.join(', ')} },` : '';
-  const aiModsLineAdv =
-    advAiDefaultMods.length > 0 ? `\n  defaultModifiers: { ${advAiDefaultMods.join(', ')} },` : '';
-  const pyModsBlockAdv =
-    advPyCallMods.length > 0 ? `\n    ${advPyCallMods.join(',\n    ')},` : '';
-  const pyOaiModsSuffix = advPyOaiMods.length > 0 ? `, ${advPyOaiMods.join(', ')}` : '';
+  const pyOaiModsSuffix = simplePyMods.length > 0 ? `, ${simplePyMods.join(', ')}` : '';
   const pyOaiHeadersArg = requiresByokHeader
     ? ', default_headers={"X-Provider-Key": os.environ.get("UPSTREAM_FREE_KEY", "")}'
     : '';
@@ -421,7 +497,7 @@ print(res.data["choices"][0]["message"]["content"])`;
 
 const client = createWiresealClient({
   apiKey: "${apiKey}",
-  baseUrl: "${apiBase}/v1",${tsModsLineAdv}${tsByokHeadersBlock}
+  baseUrl: "${apiBase}/v1",${simpleTsModsLine}${tsByokHeadersBlock}
   defaultProviderRouting: { order: ["groq", "google-ai-studio"], sort: "latency" },
   sessionId: "agent_session_01",
 });
@@ -441,7 +517,7 @@ import { createWiresealProvider } from "@wireseal/ai-sdk-provider";
 
 const wireseal = createWiresealProvider({
   apiKey: "${apiKey}",
-  baseURL: "${apiBase}/v1",${aiModsLineAdv}${tsByokHeadersBlock}
+  baseURL: "${apiBase}/v1",${simpleTsModsLine}${tsByokHeadersBlock}
   defaultProviderRouting: { order: ["groq", "google-ai-studio"], sort: "latency" },
   sessionId: "nextjs_agent_01",
 });
@@ -461,7 +537,7 @@ console.log(providerMetadata?.wireseal);`;
 client = Wireseal(api_key="${apiKey}", base_url="${apiBase}/v1", session_id="py_agent_01")
 res = client.chat_completions(
     model="${baseModelId}",
-    messages=[{"role": "user", "content": "Check the latest RFC 6962 status."}],${pyModsBlockAdv}${pyByokExtraHeadersArg}
+    messages=[{"role": "user", "content": "Check the latest RFC 6962 status."}],${simplePyModsLines}${pyByokExtraHeadersArg}
     provider_routing={"order": ["groq", "google-ai-studio"], "sort": "latency"},
 )
 print(res.data["choices"][0]["message"]["content"])
@@ -482,16 +558,8 @@ function buildMediaCodeSnippet(options: {
   readonly zdrHeader: boolean;
   readonly apiKey: string;
 }): string {
-  const {
-    target,
-    media,
-    modelId,
-    baseModelId,
-    apiBase,
-    requiresByokHeader,
-    zdrHeader,
-    apiKey,
-  } = options;
+  const { target, media, modelId, baseModelId, apiBase, requiresByokHeader, zdrHeader, apiKey } =
+    options;
   const baseUrl = `${apiBase}/v1`;
   const fullEndpoint = `${apiBase}${media.endpoint}`;
   const tsModLine = zdrHeader ? '\n  defaultModifiers: { zdr: true },' : '';
@@ -1306,37 +1374,27 @@ console.log(response.choices[0]?.message.content);`;
     }
 
     case 'cursor':
-      return `# Cursor Settings → Models → OpenAI API Key
-Override OpenAI Base URL:  ${apiBase}/v1
-OpenAI API Key:            ${apiKey}
-Custom Model Name:         ${modelId}${
-        zdrHeader
-          ? `\n\n# ZDR-Only: Toggle "ZDR-Only" on your key in /keys so Cursor enforces no-training routes automatically.`
-          : `\n\n# Tip: Connect OpenRouter, Kilo, BazaarLink, or OrcaRouter (1-click OAuth) or save\n# your free recurring BYOK key once in Wireseal /keys so Cursor requires zero extra headers.`
-      }`;
+    case 'cline':
+    case 'roocode':
+      return ''; // These clients use individual settings fields.
 
     case 'claude':
-      return `# Claude Code & Anthropic Messages API (/v1/messages)
-export ANTHROPIC_BASE_URL="${apiBase}"
-export ANTHROPIC_AUTH_TOKEN="${apiKey}"${
-        zdrHeader ? `\nexport WIRESEAL_ZDR_ONLY="true"` : ''
-      }
+      return `export ANTHROPIC_BASE_URL="${apiBase}"
+export ANTHROPIC_AUTH_TOKEN="${apiKey}"
 claude --model "${modelId}"`;
 
+    case 'opencode':
+      return buildOpenCodeConfig(apiBase, modelId);
+
     case 'codex':
-      return `# ~/.codex/config.toml (OpenAI Responses API)
-model_provider = "wireseal"
+      return `model_provider = "wireseal"
 model = "${modelId}"
 
 [model_providers.wireseal]
 name = "Wireseal"
 base_url = "${apiBase}/v1"
 env_key = "WIRESEAL_API_KEY"
-wire_api = "responses"
-
-# Terminal:
-export WIRESEAL_API_KEY="${apiKey}"
-codex`;
+wire_api = "responses"`;
 
     case 'windsurf':
       return `# Windsurf → Settings → Models (OpenAI Compatible)
@@ -1649,42 +1707,12 @@ for await (const message of query({
     env: {
       ...process.env,
       ANTHROPIC_BASE_URL: "${apiBase}",
-      ANTHROPIC_AUTH_TOKEN: "${apiKey}",${
-        zdrHeader ? `\n      WIRESEAL_ZDR_ONLY: "true",` : ''
-      }
+      ANTHROPIC_AUTH_TOKEN: "${apiKey}",${zdrHeader ? `\n      WIRESEAL_ZDR_ONLY: "true",` : ''}
     },
   },
 })) {
   console.log(message);
 }`;
-
-    case 'cline': {
-      const clineHeaders =
-        extraHeadersList.length > 0
-          ? `\n# Custom Headers: { ${extraHeadersList
-              .map(([k, v]) => `"${k}": "${k === 'X-Provider-Key' ? '$UPSTREAM_FREE_KEY' : v}"`)
-              .join(', ')} }`
-          : '';
-      return `# Cline (VS Code) → API Configuration
-API Provider:   OpenAI Compatible
-Base URL:       ${apiBase}/v1
-API Key:        ${apiKey}
-Model ID:       ${modelId}${clineHeaders ? `\n${clineHeaders}` : ''}`;
-    }
-
-    case 'roocode': {
-      const rooHeaders =
-        extraHeadersList.length > 0
-          ? `\n# Custom Headers: { ${extraHeadersList
-              .map(([k, v]) => `"${k}": "${k === 'X-Provider-Key' ? '$UPSTREAM_FREE_KEY' : v}"`)
-              .join(', ')} }`
-          : '';
-      return `# Roo Code (VS Code) → Settings → Providers
-API Provider:   OpenAI Compatible
-Base URL:       ${apiBase}/v1
-API Key:        ${apiKey}
-Model ID:       ${modelId}${rooHeaders ? `\n${rooHeaders}` : ''}`;
-    }
 
     case 'kilo':
       return `# Kilo Code → Settings → Providers
@@ -1766,6 +1794,9 @@ interface DirectTestResult {
   };
 }
 
+// The outer provider can restore a local preference while this Suspense boundary is hydrating.
+const subscribeToHydration = () => () => {};
+
 export function ConnectGuide() {
   const searchParams = useSearchParams();
   const {
@@ -1785,7 +1816,6 @@ export function ConnectGuide() {
       ...c,
       searchPlaceholder: (count) => formatMessage(c.searchPlaceholderTemplate, { count }),
       connectInKeys: (provider) => formatMessage(c.connectInKeysTemplate, { provider }),
-      moreTargets: (count) => formatMessage(c.moreTargetsTemplate, { count }),
     };
   }, [t.extras.connect]);
   const reduceMotion = useReducedMotion();
@@ -1816,7 +1846,11 @@ export function ConnectGuide() {
       if (matchedAlias) return matchedAlias.id;
       const matchedMediaAlias = MEDIA_SEMANTIC_ALIASES.find((a) => a.id === normalized);
       if (matchedMediaAlias) return matchedMediaAlias.id;
-      if (normalized.startsWith(COMBO_MODEL_PREFIX)) return normalized;
+      if (
+        normalized.startsWith(COMBO_MODEL_PREFIX) &&
+        COMBO_SLUG_REGEX.test(normalized.slice(COMBO_MODEL_PREFIX.length))
+      )
+        return normalized;
       if (normalized.includes(',')) {
         const segments = normalized
           .split(',')
@@ -1849,121 +1883,111 @@ export function ConnectGuide() {
     return neverStopAlias?.id ?? directory.models[0]?.model.id ?? 'google/gemini-helium';
   }, [directory.aliases, directory.models, initialModelParam, sharedComboTemplate]);
 
-  const [selectedModelId, setSelectedModelId] = React.useState<string>(defaultModelId);
-  const [target, setTarget] = React.useState<ConnectTarget>('py-sdk');
-  const [moreTargetsOpen, setMoreTargetsOpen] = React.useState(false);
-  const moreTargetsRef = React.useRef<HTMLDivElement | null>(null);
-  const [zdrHeaderEnabled, setZdrHeaderEnabled] = React.useState<boolean>(
-    Boolean(sharedComboTemplate?.zdrOnly || urlRequestsZdr || zdrOnly),
-  );
+  const strings = t.workspace;
+  const selectedModelId = defaultModelId;
+  const target = resolveConnectTarget(searchParams) ?? (sharedComboTemplate ? 'py-sdk' : null);
+  const [query, setQuery] = React.useState('');
+  const [moreOpen, setMoreOpen] = React.useState(false);
+  const [flight, setFlight] = React.useState<ConnectTarget | null>(null);
+  const [panel, setPanel] = React.useState<'mcp' | 'tester' | null>(null);
   const [activeModifiers, setActiveModifiers] = React.useState<readonly ComposableSlugModifier[]>(
-    () => (sharedComboTemplate?.zdrOnly || urlRequestsZdr || zdrOnly ? [':zdr'] : []),
+    [],
   );
   const [zdrOnlineConflict, setZdrOnlineConflict] = React.useState(false);
-  const [optionsOpen, setOptionsOpen] = React.useState(false);
+  const [userCombos, setUserCombos] = React.useState<UserRoutingPreset[]>([]);
+  const selectedCombo = userCombos.find(
+    (c) => `${COMBO_MODEL_PREFIX}${c.slug}` === selectedModelId,
+  );
+  const comboZdr = sharedComboTemplate?.zdrOnly || selectedCombo?.zdrOnly;
+  const localZdr = React.useSyncExternalStore(
+    subscribeToHydration,
+    () => zdrOnly,
+    () => false,
+  );
+  const zdrEnforcedInSnippet = Boolean(comboZdr || urlRequestsZdr || localZdr);
 
   React.useEffect(() => {
-    if (urlRequestsZdr) {
-      setZdrOnly(true);
-      setZdrHeaderEnabled(true);
-      setActiveModifiers((prev) =>
-        COMPOSABLE_MODIFIER_ORDER.filter(
-          (item) => item !== ':online' && (item === ':zdr' || prev.includes(item)),
-        ),
-      );
-    }
-  }, [setZdrOnly, urlRequestsZdr]);
-
-  React.useEffect(() => {
-    if (!sharedComboTemplate) {
-      setZdrHeaderEnabled(zdrOnly);
-      setActiveModifiers((prev) =>
-        zdrOnly
-          ? COMPOSABLE_MODIFIER_ORDER.filter(
-              (item) => item !== ':online' && (item === ':zdr' || prev.includes(item)),
-            )
-          : prev.filter((item) => item !== ':zdr'),
-      );
-    }
-  }, [sharedComboTemplate, zdrOnly]);
-
-  const updateZdrState = React.useCallback(
-    (next: boolean) => {
-      setZdrHeaderEnabled(next);
-      setZdrOnly(next);
-      if (next) {
-        setActiveModifiers((prev) => {
-          if (prev.includes(':online')) {
-            setZdrOnlineConflict(true);
-          } else {
-            setZdrOnlineConflict(false);
-          }
-          return COMPOSABLE_MODIFIER_ORDER.filter(
-            (item) => item !== ':online' && (item === ':zdr' || prev.includes(item)),
-          );
-        });
-      } else {
-        setZdrOnlineConflict(false);
-        setActiveModifiers((prev) => prev.filter((item) => item !== ':zdr'));
-      }
-    },
-    [setZdrOnly],
-  );
-
-  const toggleModifier = React.useCallback(
-    (mod: ComposableSlugModifier) => {
-      const zdrActive = zdrHeaderEnabled || activeModifiers.includes(':zdr');
-      if (mod === ':online' && zdrActive && !activeModifiers.includes(':online')) {
-        setZdrOnlineConflict(true);
-        return;
-      }
-      if (mod === ':zdr') {
-        updateZdrState(!zdrActive);
-        return;
-      }
-      setZdrOnlineConflict(false);
-      setActiveModifiers((prev) =>
-        prev.includes(mod)
-          ? prev.filter((item) => item !== mod)
-          : COMPOSABLE_MODIFIER_ORDER.filter((item) => item === mod || prev.includes(item)),
-      );
-    },
-    [activeModifiers, updateZdrState, zdrHeaderEnabled],
-  );
-
-  const handleTargetChange = React.useCallback(
-    (next: ConnectTarget) => {
-      setMoreTargetsOpen(false);
-      if (next === target) return;
-      setTarget(next);
-    },
-    [target],
-  );
-
-  React.useEffect(() => {
-    if (!moreTargetsOpen) return;
-    function onPointerDown(e: MouseEvent) {
-      if (moreTargetsRef.current && !moreTargetsRef.current.contains(e.target as Node)) {
-        setMoreTargetsOpen(false);
-      }
-    }
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        setMoreTargetsOpen(false);
-      }
-    }
-    document.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
+    const restore = () => {
+      setFlight(null);
+      setMoreOpen(false);
     };
-  }, [moreTargetsOpen]);
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
+
+  function setSelectedModelId(id: string) {
+    updateStudioUrl((params) => {
+      params.set('model', id);
+      if (zdrEnforcedInSnippet) params.set('zdr', '1');
+      if (sharedComboTemplate && target) params.set('client', target);
+      params.delete('combo');
+    });
+    setPickerOpen(false);
+    setPickerQuery('');
+  }
+
+  function openApp(id: ConnectTarget) {
+    setFlight(moreOpen || reduceMotion ? null : id);
+    setMoreOpen(false);
+    setPickerOpen(false);
+    setPanel(null);
+    updateStudioUrl((params) => {
+      params.delete('target');
+      params.set('client', id);
+    }, true);
+  }
+
+  function closeSheet() {
+    if (moreOpen) {
+      setMoreOpen(false);
+    } else if (window.history.state?.studio) {
+      window.history.back();
+    } else {
+      updateStudioUrl((params) => {
+        params.delete('client');
+        params.delete('target');
+        if (sharedComboTemplate) {
+          params.delete('combo');
+          params.set('model', selectedModelId);
+          if (zdrEnforcedInSnippet) params.set('zdr', '1');
+        }
+      });
+    }
+    setPickerOpen(false);
+  }
+
+  function updateZdrState(next: boolean) {
+    if (comboZdr && !next) return;
+    setZdrOnly(next);
+    setZdrOnlineConflict(next && activeModifiers.includes(':online'));
+    setActiveModifiers((prev) => prev.filter((item) => item !== ':online' || !next));
+    updateStudioUrl((params) => {
+      if (initialModelParam?.endsWith(':zdr')) params.set('model', selectedModelId);
+      if (next) params.set('zdr', '1');
+      else params.delete('zdr');
+    });
+  }
+
+  function toggleModifier(mod: ComposableSlugModifier) {
+    if (mod === ':online' && zdrEnforcedInSnippet) {
+      setZdrOnlineConflict(true);
+      return;
+    }
+    if (mod === ':zdr') {
+      updateZdrState(!zdrEnforcedInSnippet);
+      return;
+    }
+    setZdrOnlineConflict(false);
+    setActiveModifiers((prev) =>
+      prev.includes(mod)
+        ? prev.filter((item) => item !== mod)
+        : COMPOSABLE_MODIFIER_ORDER.filter((item) => item === mod || prev.includes(item)),
+    );
+  }
 
   // Searchable Curated Model Picker Popover
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [pickerQuery, setPickerQuery] = React.useState('');
-  const [userCombos, setUserCombos] = React.useState<UserRoutingPreset[]>([]);
   const pickerRef = React.useRef<HTMLDivElement | null>(null);
   const pickerInputRef = React.useRef<HTMLInputElement | null>(null);
 
@@ -1993,8 +2017,6 @@ export function ConnectGuide() {
   }, []);
 
   // Collapsible "Test Your Own Key" direct browser gateway caller (100% user quota)
-  const [showAdvancedSdk, setShowAdvancedSdk] = React.useState(false);
-  const [testerOpen, setTesterOpen] = React.useState(false);
   const [headersOpen, setHeadersOpen] = React.useState(false);
   const [userApiKey, setUserApiKey] = React.useState<string>(lastMintedKey ?? '');
   const [statelessProviderKey, setStatelessProviderKey] = React.useState('');
@@ -2015,28 +2037,24 @@ export function ConnectGuide() {
   }, [lastMintedKey]);
 
   React.useEffect(() => {
-    if (sharedComboTemplate) {
-      setSelectedModelId(`${COMBO_MODEL_PREFIX}${sharedComboTemplate.slug}`);
-      setZdrHeaderEnabled(sharedComboTemplate.zdrOnly);
-    } else if (initialModelParam) {
-      setSelectedModelId(defaultModelId);
-    }
-  }, [defaultModelId, initialModelParam, sharedComboTemplate]);
-
-  React.useEffect(() => {
     if (!pickerOpen) return;
-    requestAnimationFrame(() => pickerInputRef.current?.focus());
+    const frame = requestAnimationFrame(() => pickerInputRef.current?.focus());
     function handleClickOutside(e: MouseEvent) {
       if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
         setPickerOpen(false);
       }
     }
     function handleEsc(e: KeyboardEvent) {
-      if (e.key === 'Escape') setPickerOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPickerOpen(false);
+        pickerRef.current?.querySelector('button')?.focus();
+      }
     }
     document.addEventListener('mousedown', handleClickOutside);
     window.addEventListener('keydown', handleEsc);
     return () => {
+      cancelAnimationFrame(frame);
       document.removeEventListener('mousedown', handleClickOutside);
       window.removeEventListener('keydown', handleEsc);
     };
@@ -2141,7 +2159,6 @@ export function ConnectGuide() {
     return null;
   }, [selectedEntry, selectedMediaAlias, selectedModelId]);
   const selectedAlias = directory.aliases.find((a) => a.id === selectedModelId);
-  const selectedCombo = userCombos.find((c) => `${COMBO_MODEL_PREFIX}${c.slug}` === selectedModelId);
 
   const selectedAvailability: LiveModelAvailability | null = React.useMemo(() => {
     if (selectedEntry) {
@@ -2183,15 +2200,19 @@ export function ConnectGuide() {
         .map((e) => ({ id: e.model.id, name: e.model.name }));
     }
     return [];
-  }, [directory.models, offlineProviderSet, selectedAvailability, selectedEntry, selectedMediaModel]);
+  }, [
+    directory.models,
+    offlineProviderSet,
+    selectedAvailability,
+    selectedEntry,
+    selectedMediaModel,
+  ]);
 
-  const activeTargetDef = ALL_TARGETS.find((item) => item.id === target) ?? CODE_CLI_TARGETS[0]!;
-  const activeOverflowTarget = MORE_TARGETS.find((item) => item.id === target) ?? null;
+  const activeTargetDef = ALL_TARGETS.find((item) => item.id === target);
   const totalCatalogCount =
     directory.models.length > 0 ? directory.models.length + MEDIA_MODELS.length : modelCount;
   const apiBase = apiBaseUrl;
   const snippetApiKey = lastMintedKey || 'wsl_live_YOUR_API_KEY';
-  const zdrEnforcedInSnippet = zdrHeaderEnabled || activeModifiers.includes(':zdr');
 
   // Remove redundant X-Provider-Key on OAuth-accessible models (including Kimi K3.1 Pro & GLM-5.3 Flash!)
   const requiresByokHeader = React.useMemo(() => {
@@ -2215,8 +2236,7 @@ export function ConnectGuide() {
     if (!selectedEntry) return null;
     const eligibleRoutes = selectedEntry.model.routes.filter(
       (r) =>
-        !offlineProviderSet.has(r.provider) &&
-        (!zdrEnforcedInSnippet || r.privacyPolicy === 'zdr'),
+        !offlineProviderSet.has(r.provider) && (!zdrEnforcedInSnippet || r.privacyPolicy === 'zdr'),
     );
     if (eligibleRoutes.length === 0) return null;
     const hasEligibleOpenRouter = eligibleRoutes.some((r) => r.provider === 'openrouter');
@@ -2244,7 +2264,14 @@ export function ConnectGuide() {
       if (zdrMediaProvider) return zdrMediaProvider;
     }
     return unlockHint?.primaryProvider ?? selectedMediaModel?.routes[0]?.provider ?? null;
-  }, [directOAuth, offlineProviderSet, selectedEntry, selectedMediaModel, unlockHint, zdrEnforcedInSnippet]);
+  }, [
+    directOAuth,
+    offlineProviderSet,
+    selectedEntry,
+    selectedMediaModel,
+    unlockHint,
+    zdrEnforcedInSnippet,
+  ]);
 
   const effectiveModifiers = React.useMemo(() => {
     const filtered = activeModifiers.filter((mod) => {
@@ -2259,8 +2286,7 @@ export function ConnectGuide() {
     return filtered;
   }, [activeModifiers, selectedModelId, zdrEnforcedInSnippet]);
   const effectiveModelId = `${selectedModelId}${effectiveModifiers.join('')}`;
-  const snippet = buildCodeSnippet({
-    target,
+  const snippetOptions = {
     modelId: effectiveModelId,
     baseModelId: selectedModelId,
     mediaModel: selectedMediaModel,
@@ -2269,19 +2295,19 @@ export function ConnectGuide() {
     zdrHeader: zdrEnforcedInSnippet,
     modifiers: effectiveModifiers,
     apiKey: snippetApiKey,
-    advancedSdk: showAdvancedSdk,
-  });
+  };
+  const snippet = target ? buildCodeSnippet({ ...snippetOptions, target }) : '';
   const isSdkTarget = target === 'ts-sdk' || target === 'ai-sdk' || target === 'py-sdk';
   const usesCoreSdkFallback = target === 'ai-sdk' && snippet.includes('from "@wireseal/sdk"');
   const effectiveInstallCmd = usesCoreSdkFallback
     ? 'npm i @wireseal/sdk'
-    : activeTargetDef.installCmd ?? null;
+    : (activeTargetDef?.installCmd ?? null);
   const effectiveTargetHint =
     target === 'curl' && selectedMediaModel
       ? `POST ${selectedMediaModel.endpoint}`
       : usesCoreSdkFallback
         ? '@wireseal/sdk'
-        : activeTargetDef.hint;
+        : (activeTargetDef?.hint ?? '');
 
   const keysHandoffHref = primaryProviderId
     ? `/keys?provider=${encodeURIComponent(primaryProviderId)}&model=${encodeURIComponent(selectedModelId)}${zdrEnforcedInSnippet ? '&zdr=1' : ''}`
@@ -2358,7 +2384,7 @@ export function ConnectGuide() {
         const errMsg =
           typeof rawJson.error === 'string'
             ? rawJson.error
-            : rawJson.error?.message ?? `Gateway returned HTTP ${res.status}.`;
+            : (rawJson.error?.message ?? `Gateway returned HTTP ${res.status}.`);
         setTestResult({
           ok: false,
           httpStatus: res.status,
@@ -2448,77 +2474,397 @@ export function ConnectGuide() {
     }
   }
 
-  return (
-    <div className="mx-auto w-full max-w-[1360px] space-y-7 px-5 py-6 pb-16 sm:px-8 lg:px-10">
-      {/* Signature OpticalSilkCanvas Precision Strip Hero (matches /models & /keys) */}
-      <header className="relative overflow-hidden rounded-2xl border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-        <OpticalSilkCanvas seed={3.1} className="absolute inset-0 block h-full w-full" />
-        <div className="relative z-10 flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-5">
-          <div className="min-w-0 space-y-1">
-            <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[26px]">
-              {t.connect.title}
-            </h1>
-            <p className="text-xs text-muted-foreground">
-              {t.connect.subtitlePrefix}{' '}
-              <span dir="ltr" className="inline-block font-mono font-medium text-foreground">
-                {selectedEntry?.model.name ??
-                  selectedMediaModel?.name ??
-                  selectedCombo?.name ??
-                  selectedAlias?.id ??
-                  selectedMediaAlias?.id ??
-                  effectiveModelId}
-              </span>
-              {selectedMediaModel && (
-                <span
-                  dir="ltr"
-                  className="ms-2 inline-block rounded border border-border bg-background/55 px-1.5 py-0.5 font-mono text-[10.5px] text-verified backdrop-blur-md"
-                >
-                  POST {selectedMediaModel.endpoint}
-                </span>
-              )}
-            </p>
-          </div>
+  const term = query.trim().toLowerCase();
+  const matches = (app: TargetDef) =>
+    [app.label, app.id, app.hint, app.installCmd].some((value) =>
+      value?.toLowerCase().includes(term),
+    );
+  const apps = term ? [...STUDIO_APPS, ...MORE_TARGETS].filter(matches) : STUDIO_APPS;
+  const sdks = term ? STUDIO_SDKS.filter(matches) : STUDIO_SDKS;
+  const tileClass =
+    'group flex min-h-24 min-w-0 cursor-pointer flex-col items-start justify-center gap-2 rounded-2xl border border-border bg-surface px-4 py-3 text-start text-sm font-medium text-foreground shadow-[var(--inset-highlight)] transition-[background-color,border-color,translate,scale] duration-200 hover:border-border-strong hover:bg-surface-hover motion-safe:hover:-translate-y-0.5 motion-safe:active:translate-y-0 motion-safe:active:scale-[0.98] motion-reduce:transition-none lg:flex-row lg:items-center lg:justify-start lg:gap-3 lg:px-5';
+  const tile = (app: TargetDef) => (
+    <motion.button
+      layout={reduceMotion ? false : 'position'}
+      transition={{ layout: SPRING_CONTROL }}
+      {...fadeMotion(reduceMotion, 0.18, 0.13)}
+      key={app.id}
+      type="button"
+      className={tileClass}
+      aria-haspopup="dialog"
+      data-connect-app={app.id}
+      onClick={() => openApp(app.id)}
+    >
+      <>
+        <AppMark app={app} glide={!reduceMotion && !moreOpen} />
+        <bdi dir="ltr" className="min-w-0 break-words">
+          {app.label}
+        </bdi>
+        <ChevronRight className="ms-auto hidden size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 lg:block rtl:rotate-180" />
+      </>
+    </motion.button>
+  );
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-            <div
-              dir="ltr"
-              className="inline-flex h-9 max-w-full items-center gap-2 rounded-full border border-border-strong bg-background/55 py-0.5 ps-3 pe-1.5 backdrop-blur-md"
-            >
-              <span className="hidden shrink-0 whitespace-nowrap font-mono text-[10.5px] text-muted-foreground sm:inline">
-                {copy.baseUrlLabel}:
-              </span>
-              <code className="truncate font-mono text-[11px] font-medium text-foreground">
-                {apiBase}/v1
-              </code>
-              <CopyButton
-                value={`${apiBase}/v1`}
-                label={t.common.copy}
-                copiedLabel={t.common.copied}
-                ariaLabel="Copy Base URL"
-                className="h-6 rounded-full border-border/80 bg-surface px-2 text-[10.5px]"
+  const pickerButton = (
+    <button
+      type="button"
+      aria-haspopup="listbox"
+      aria-label={`${copy.modelLabel}: ${effectiveModelId}`}
+      onClick={() => setPickerOpen((prev) => !prev)}
+      aria-expanded={pickerOpen}
+      className="instrument-press flex h-10 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-full border border-border-strong bg-background/80 px-3.5 text-xs text-foreground backdrop-blur-md transition-colors hover:bg-surface-solid"
+    >
+      <span className="shrink-0 text-muted-foreground">{copy.modelLabel}</span>
+      <bdi dir="ltr" className="truncate font-mono">
+        {effectiveModelId}
+      </bdi>
+      <ChevronDown
+        className={cn(
+          'size-4 shrink-0 text-muted-foreground transition-transform duration-[180ms] motion-reduce:transition-none',
+          pickerOpen && 'rotate-180',
+        )}
+      />
+    </button>
+  );
+  const picker = (
+    <div ref={pickerRef} className="relative z-30 min-w-0">
+      {pickerButton}
+      {/* Searchable Model Picker Popover (Logical start-0 for RTL) */}
+      <AnimatePresence>
+        {pickerOpen && (
+          <motion.div
+            key="connect-model-picker-dropdown"
+            initial={
+              reduceMotion
+                ? { opacity: 0 }
+                : { opacity: 0, transform: 'scale(0.97) translateY(-4px)' }
+            }
+            animate={{
+              opacity: 1,
+              transform: 'scale(1) translateY(0px)',
+              transition: { duration: reduceMotion ? 0.1 : 0.18, ease: EASE_OUT },
+            }}
+            exit={
+              reduceMotion
+                ? { opacity: 0, transition: { duration: 0.08 } }
+                : {
+                    opacity: 0,
+                    transform: 'scale(0.97) translateY(-4px)',
+                    transition: { duration: 0.13, ease: EASE_OUT },
+                  }
+            }
+            className="absolute start-0 top-[calc(100%+4px)] z-40 w-full max-w-xl origin-top-left overflow-hidden rounded-xl border border-border-strong bg-surface-solid shadow-2xl rtl:origin-top-right"
+          >
+            <div className="flex items-center gap-2 border-b border-border px-3 py-2.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-foreground/50">
+              <Search className="size-3.5 shrink-0 text-muted-foreground" />
+              <input
+                ref={pickerInputRef}
+                type="text"
+                value={pickerQuery}
+                onChange={(e) => setPickerQuery(e.target.value)}
+                aria-label={t.chat.searchModels}
+                placeholder={copy.searchPlaceholder(totalCatalogCount)}
+                className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
+              {pickerQuery && (
+                <button
+                  type="button"
+                  onClick={() => setPickerQuery('')}
+                  aria-label={t.common.reset}
+                  className="cursor-pointer text-muted-foreground hover:text-foreground instrument-press"
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
             </div>
 
-            {!lastMintedKey && (
-              <button
-                type="button"
-                onClick={() =>
-                  openKeyModal(
-                    selectedEntry?.model.id ??
-                      selectedMediaModel?.id ??
-                      selectedAlias?.targetModelId,
-                  )
-                }
-                className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-              >
-                <KeyRound className="size-3.5" aria-hidden="true" />
-                <span>{t.common.getFreeKey}</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
+            <div
+              role="listbox"
+              className="max-h-[min(42dvh,18rem)] overflow-y-auto overscroll-contain py-1.5 text-xs"
+            >
+              {pickerFiltered.total === 0 ? (
+                <div className="px-3 py-6 text-center text-muted-foreground">
+                  {copy.noMatchingModels}
+                </div>
+              ) : (
+                <>
+                  {pickerFiltered.combos.length > 0 && (
+                    <div className="mb-1">
+                      <div
+                        className={cn(
+                          'px-3 py-1 text-verified',
+                          locale === 'en'
+                            ? 'font-mono text-[10px] uppercase tracking-wider'
+                            : 'text-[11px] font-medium',
+                        )}
+                      >
+                        {t.connect.yourCustomCombos} ({pickerFiltered.combos.length})
+                      </div>
+                      {pickerFiltered.combos.map((combo) => {
+                        const comboModelId = `${COMBO_MODEL_PREFIX}${combo.slug}`;
+                        return (
+                          <button
+                            key={combo.id}
+                            type="button"
+                            role="option"
+                            aria-selected={selectedModelId === comboModelId}
+                            onClick={() => {
+                              setSelectedModelId(comboModelId);
+                            }}
+                            className={cn(
+                              'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
+                              selectedModelId === comboModelId &&
+                                'bg-surface-hover text-foreground',
+                            )}
+                          >
+                            <span className="min-w-0 truncate font-medium text-foreground">
+                              {combo.name}
+                            </span>
+                            <span
+                              dir="ltr"
+                              className="shrink-0 font-mono text-[10px] text-verified"
+                            >
+                              {comboModelId}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {pickerFiltered.aliases.length > 0 && (
+                    <div className="mb-1">
+                      <div
+                        className={cn(
+                          'px-3 py-1 text-muted-foreground',
+                          locale === 'en'
+                            ? 'font-mono text-[10px] uppercase tracking-wider'
+                            : 'text-[11px] font-medium',
+                        )}
+                      >
+                        {copy.semanticAliases} ({pickerFiltered.aliases.length})
+                      </div>
+                      {pickerFiltered.aliases.map((alias) => (
+                        <button
+                          key={alias.id}
+                          type="button"
+                          role="option"
+                          aria-selected={selectedModelId === alias.id}
+                          onClick={() => {
+                            setSelectedModelId(alias.id);
+                            if (alias.id === 'wireseal/never-stop') {
+                              setActiveModifiers((prev) =>
+                                prev.filter((item) => item !== ':never-stop'),
+                              );
+                            }
+                            setPickerOpen(false);
+                            setPickerQuery('');
+                          }}
+                          className={cn(
+                            'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
+                            selectedModelId === alias.id && 'bg-surface-hover text-foreground',
+                          )}
+                        >
+                          <span
+                            dir="ltr"
+                            className={cn(
+                              'truncate font-mono text-[11px]',
+                              alias.id === 'wireseal/never-stop' && 'font-semibold text-verified',
+                            )}
+                          >
+                            {alias.id}
+                          </span>
+                          <span
+                            dir="ltr"
+                            className="truncate font-mono text-[10px] text-muted-foreground"
+                          >
+                            → {alias.targetModelId}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <PickerGroup
+                    title={`1-Click OAuth Free (${pickerFiltered.elite.length})`}
+                    entries={pickerFiltered.elite}
+                    selectedId={selectedModelId}
+                    onSelect={(id) => {
+                      setSelectedModelId(id);
+                    }}
+                  />
+                  <PickerGroup
+                    title={`Zero-Card Free Recurring BYOK (${pickerFiltered.byok.length})`}
+                    entries={pickerFiltered.byok}
+                    selectedId={selectedModelId}
+                    onSelect={(id) => {
+                      setSelectedModelId(id);
+                    }}
+                  />
+                  {pickerFiltered.mediaAliases.length > 0 && (
+                    <div className="mb-1">
+                      <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                        Multimodal &amp; Decision Aliases ({pickerFiltered.mediaAliases.length})
+                      </div>
+                      {pickerFiltered.mediaAliases.map((alias) => (
+                        <button
+                          key={alias.id}
+                          type="button"
+                          role="option"
+                          aria-selected={selectedModelId === alias.id}
+                          onClick={() => {
+                            setSelectedModelId(alias.id);
+                          }}
+                          className={cn(
+                            'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
+                            selectedModelId === alias.id && 'bg-surface-hover text-foreground',
+                          )}
+                        >
+                          <span
+                            dir="ltr"
+                            className="truncate font-mono text-[11px] text-foreground"
+                          >
+                            {alias.id}
+                          </span>
+                          <span
+                            dir="ltr"
+                            className="truncate font-mono text-[10px] text-muted-foreground"
+                          >
+                            {alias.endpoint}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {pickerFiltered.media.length > 0 && (
+                    <div className="mb-1">
+                      <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                        Decision &amp; Multimodal ({pickerFiltered.media.length})
+                      </div>
+                      {pickerFiltered.media.map((media) => {
+                        const selected = media.id === selectedModelId;
+                        return (
+                          <button
+                            key={media.id}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            onClick={() => {
+                              setSelectedModelId(media.id);
+                            }}
+                            className={cn(
+                              'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
+                              selected && 'bg-surface-hover text-foreground',
+                            )}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                {selected && <Check className="size-3 shrink-0 text-verified" />}
+                                <span dir="ltr" className="truncate font-medium text-foreground">
+                                  {media.name}
+                                </span>
+                              </div>
+                              <div
+                                dir="ltr"
+                                className="truncate font-mono text-[10px] text-muted-foreground"
+                              >
+                                {media.id}
+                              </div>
+                            </div>
+                            <span
+                              dir="ltr"
+                              className="shrink-0 font-mono text-[10px] text-muted-foreground"
+                            >
+                              {media.endpoint}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
 
+  const routing = (
+    <MinimalDisclosure
+      compact
+      className="group rounded-xl border border-border px-4 text-xs"
+      summaryClassName="flex min-h-11 cursor-pointer list-none items-center gap-2 font-medium"
+      title={
+        <>
+          <SlidersHorizontal className="size-4 text-muted-foreground" />
+          {copy.routingOptions}
+          {effectiveModifiers.length > 0 && (
+            <bdi dir="ltr" className="truncate font-mono text-verified">
+              {effectiveModifiers.join('')}
+            </bdi>
+          )}
+        </>
+      }
+    >
+      <div
+        dir="ltr"
+        role="group"
+        aria-label={t.connect.slugModifiersTitle}
+        className="flex flex-wrap items-center gap-1.5 pb-4 text-[11.5px]"
+      >
+        {(
+          [
+            { mod: ':zdr' as const, desc: copy.modDescZdr },
+            { mod: ':fast' as const, desc: copy.modDescFast },
+            { mod: ':never-stop' as const, desc: copy.modDescNeverStop },
+            { mod: ':redact' as const, desc: copy.modDescRedact },
+            { mod: ':compact' as const, desc: copy.modDescCompact },
+            { mod: ':online' as const, desc: copy.modDescOnline },
+            { mod: ':cache' as const, desc: copy.modDescCache },
+            { mod: ':fallback' as const, desc: copy.modDescFallback },
+          ] as const
+        ).map(({ mod, desc }) => {
+          const active =
+            mod === ':zdr'
+              ? zdrEnforcedInSnippet || activeModifiers.includes(':zdr')
+              : activeModifiers.includes(mod);
+          return (
+            <button
+              key={mod}
+              type="button"
+              aria-pressed={active}
+              title={desc}
+              onClick={() => toggleModifier(mod)}
+              className={cn(
+                'inline-flex h-7 cursor-pointer items-center rounded-md border px-2.5 font-mono font-medium transition-colors instrument-press',
+                active
+                  ? 'border-verified-border bg-verified-bg text-verified'
+                  : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
+              )}
+            >
+              {mod}
+            </button>
+          );
+        })}
+
+        {(activeModifiers.length > 0 || zdrEnforcedInSnippet) && (
+          <button
+            type="button"
+            onClick={() => {
+              updateZdrState(false);
+              setActiveModifiers([]);
+            }}
+            className="inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground instrument-press"
+          >
+            {t.connect.defaultModifier}
+          </button>
+        )}
+      </div>
+    </MinimalDisclosure>
+  );
+
+  const modelState = (
+    <>
       {/* Read-Only Shared Combo Template Banner (?combo=...) */}
       {sharedComboTemplate && (
         <section className="space-y-2 border-s-2 border-verified ps-4">
@@ -2535,7 +2881,10 @@ export function ConnectGuide() {
               )}
             </div>
             <Link
-              href={comboParam ? `/keys?combo=${encodeURIComponent(comboParam)}` : '/keys'}
+              href={localizePath(
+                comboParam ? `/keys?combo=${encodeURIComponent(comboParam)}` : '/keys',
+                locale,
+              )}
               className="text-xs font-semibold text-foreground hover:underline underline-offset-4"
             >
               {t.connect.comboTemplateSave}
@@ -2569,7 +2918,8 @@ export function ConnectGuide() {
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-failed" aria-hidden="true" />
             <div className="min-w-0 space-y-1">
               <h2 className="text-sm font-semibold text-failed">
-                {selectedEntry?.model.name ?? selectedMediaModel?.name ?? selectedModelId} is currently offline / pruned
+                {selectedEntry?.model.name ?? selectedMediaModel?.name ?? selectedModelId} is
+                currently offline / pruned
               </h2>
               <p className="leading-relaxed text-secondary-foreground">
                 {selectedAvailability.prunedReason ??
@@ -2598,719 +2948,161 @@ export function ConnectGuide() {
           )}
         </section>
       )}
-
-      {/* Section 1: Direct API, SDKs & Coding IDEs (Leads before MCP Showcase) */}
-      <section aria-label={copy.directSectionTitle} className="space-y-4">
-        {/* Clean Single-Row Model & Modifiers Control Bar */}
+      {zdrOnlineConflict && (
         <div
-          ref={pickerRef}
-          className={cn(
-            'relative z-30 space-y-2.5',
-            pickerOpen && 'z-40',
-          )}
+          role="alert"
+          data-connect-zdr-online-conflict="true"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-degraded-border bg-degraded-bg/50 px-3.5 py-2.5 text-xs text-degraded"
         >
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            {/* Searchable Model Dropdown Trigger */}
-            <div className="flex min-w-0 flex-1 items-center gap-3 sm:max-w-md">
-              <span className="shrink-0 text-xs font-medium text-muted-foreground">
-                {copy.modelLabel}
-              </span>
-              <button
-                type="button"
-                onClick={() => setPickerOpen((prev) => !prev)}
-                aria-expanded={pickerOpen}
-                aria-haspopup="listbox"
-                className="flex h-9 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-inset px-3 text-start text-xs text-foreground transition-colors hover:border-border-strong focus:border-foreground focus:outline-none"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <span
-                    className={cn(
-                      'size-1.5 shrink-0 rounded-full',
-                      selectedAvailability && !selectedAvailability.liveAvailable
-                        ? 'bg-failed'
-                        : 'bg-verified',
-                    )}
-                    aria-hidden="true"
-                  />
-                  <span dir="ltr" className="truncate font-mono text-xs font-medium">
-                    {effectiveModelId}
-                  </span>
-                  <span
-                    dir="ltr"
-                    className="hidden shrink-0 font-mono text-[10.5px] text-muted-foreground sm:inline"
-                  >
-                    {selectedEntry
-                      ? formatContextLength(selectedEntry.model.contextLength)
-                      : selectedMediaModel
-                        ? `${selectedMediaModel.modality} · ${selectedMediaModel.endpoint}`
-                        : selectedCombo
-                          ? 'Combo'
-                          : 'Alias'}
-                  </span>
-                </span>
-                <ChevronDown
-                  aria-hidden="true"
-                  className="size-3.5 shrink-0 text-muted-foreground motion-reduce:transition-none"
-                  style={{
-                    transform: pickerOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                    transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
-                  }}
-                />
-              </button>
-            </div>
-
-            {/* Clean Modifiers Toggle */}
-            <div className="flex items-center">
-              <button
-                type="button"
-                aria-expanded={optionsOpen}
-                onClick={() => setOptionsOpen((prev) => !prev)}
-                className={cn(
-                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors instrument-press',
-                  optionsOpen || activeModifiers.length > 0 || zdrEnforcedInSnippet
-                    ? 'border-verified-border bg-verified-bg text-verified'
-                    : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
-                )}
-              >
-                <SlidersHorizontal className="size-3.5" aria-hidden="true" />
-                <span>
-                  {effectiveModifiers.length > 0
-                    ? `${copy.routingOptions} (${effectiveModifiers.length})`
-                    : copy.routingOptions}
-                </span>
-                <ChevronDown
-                  aria-hidden="true"
-                  className={cn(
-                    'size-3 shrink-0 transition-transform duration-150',
-                    optionsOpen && 'rotate-180',
-                  )}
-                />
-              </button>
-            </div>
-          </div>
-
-          {/* Clean Toggle Chips Strip (Zero Prose Essays, Zero Nested JSON Drawer) */}
-          <AnimatePresence initial={false}>
-            {optionsOpen && (
-              <motion.div
-                key="connect-routing-modifiers"
-                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                animate={{
-                  height: 'auto',
-                  opacity: 1,
-                  transition: { duration: reduceMotion ? 0.08 : 0.16, ease: EASE_OUT },
-                }}
-                exit={
-                  reduceMotion
-                    ? { opacity: 0, transition: { duration: 0.06 } }
-                    : { height: 0, opacity: 0, transition: { duration: 0.12, ease: EASE_OUT } }
-                }
-                className="overflow-hidden"
-              >
-                <div
-                  dir="ltr"
-                  role="group"
-                  aria-label={t.connect.slugModifiersTitle}
-                  className="flex flex-wrap items-center gap-1.5 pt-1 text-[11.5px]"
-                >
-                  {(
-                    [
-                      { mod: ':zdr' as const, desc: copy.modDescZdr },
-                      { mod: ':fast' as const, desc: copy.modDescFast },
-                      { mod: ':never-stop' as const, desc: copy.modDescNeverStop },
-                      { mod: ':redact' as const, desc: copy.modDescRedact },
-                      { mod: ':compact' as const, desc: copy.modDescCompact },
-                      { mod: ':online' as const, desc: copy.modDescOnline },
-                      { mod: ':cache' as const, desc: copy.modDescCache },
-                      { mod: ':fallback' as const, desc: copy.modDescFallback },
-                    ] as const
-                  ).map(({ mod, desc }) => {
-                    const active =
-                      mod === ':zdr'
-                        ? zdrEnforcedInSnippet || activeModifiers.includes(':zdr')
-                        : activeModifiers.includes(mod);
-                    return (
-                      <button
-                        key={mod}
-                        type="button"
-                        aria-pressed={active}
-                        title={desc}
-                        onClick={() => toggleModifier(mod)}
-                        className={cn(
-                          'inline-flex h-7 cursor-pointer items-center rounded-md border px-2.5 font-mono font-medium transition-colors instrument-press',
-                          active
-                            ? 'border-verified-border bg-verified-bg text-verified'
-                            : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
-                        )}
-                      >
-                        {mod}
-                      </button>
-                    );
-                  })}
-
-                  {(activeModifiers.length > 0 || zdrEnforcedInSnippet) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        updateZdrState(false);
-                        setActiveModifiers([]);
-                      }}
-                      className="inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                    >
-                      {t.connect.defaultModifier}
-                    </button>
-                  )}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Searchable Model Picker Popover (Logical start-0 for RTL) */}
-          <AnimatePresence>
-            {pickerOpen && (
-              <motion.div
-                key="connect-model-picker-dropdown"
-                initial={
-                  reduceMotion
-                    ? { opacity: 0 }
-                    : { opacity: 0, transform: 'scale(0.97) translateY(-4px)' }
-                }
-                animate={{
-                  opacity: 1,
-                  transform: 'scale(1) translateY(0px)',
-                  transition: { duration: reduceMotion ? 0.1 : 0.18, ease: EASE_OUT },
-                }}
-                exit={
-                  reduceMotion
-                    ? { opacity: 0, transition: { duration: 0.08 } }
-                    : {
-                        opacity: 0,
-                        transform: 'scale(0.97) translateY(-4px)',
-                        transition: { duration: 0.13, ease: EASE_OUT },
-                      }
-                }
-                className="absolute start-0 top-[calc(100%+4px)] z-40 w-full max-w-xl origin-top-left overflow-hidden rounded-2xl border border-border-strong bg-surface-solid shadow-2xl rtl:origin-top-right"
-              >
-                <div className="flex items-center gap-2 border-b border-border px-3 py-2.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-foreground/50">
-                  <Search className="size-3.5 shrink-0 text-muted-foreground" />
-                  <input
-                    ref={pickerInputRef}
-                    type="text"
-                    value={pickerQuery}
-                    onChange={(e) => setPickerQuery(e.target.value)}
-                    aria-label="Filter models or providers"
-                    placeholder={copy.searchPlaceholder(totalCatalogCount)}
-                    className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-                  />
-                  {pickerQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setPickerQuery('')}
-                      aria-label="Clear model search"
-                      className="cursor-pointer text-muted-foreground hover:text-foreground"
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                <div role="listbox" className="max-h-72 overflow-y-auto py-1.5 text-xs">
-                  {pickerFiltered.total === 0 ? (
-                    <div className="px-3 py-6 text-center text-muted-foreground">
-                      {copy.noMatchingModels}
-                    </div>
-                  ) : (
-                    <>
-                      {pickerFiltered.combos.length > 0 && (
-                        <div className="mb-1">
-                          <div
-                            className={cn(
-                              'px-3 py-1 text-verified',
-                              locale === 'en'
-                                ? 'font-mono text-[10px] uppercase tracking-wider'
-                                : 'text-[11px] font-medium',
-                            )}
-                          >
-                            {t.connect.yourCustomCombos} ({pickerFiltered.combos.length})
-                          </div>
-                          {pickerFiltered.combos.map((combo) => {
-                            const comboModelId = `${COMBO_MODEL_PREFIX}${combo.slug}`;
-                            return (
-                              <button
-                                key={combo.id}
-                                type="button"
-                                role="option"
-                                aria-selected={selectedModelId === comboModelId}
-                                onClick={() => {
-                                  setSelectedModelId(comboModelId);
-                                  setZdrHeaderEnabled(combo.zdrOnly);
-                                  setPickerOpen(false);
-                                  setPickerQuery('');
-                                }}
-                                className={cn(
-                                  'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
-                                  selectedModelId === comboModelId &&
-                                    'bg-surface-hover text-foreground',
-                                )}
-                              >
-                                <span className="min-w-0 truncate font-medium text-foreground">
-                                  {combo.name}
-                                </span>
-                                <span
-                                  dir="ltr"
-                                  className="shrink-0 font-mono text-[10px] text-verified"
-                                >
-                                  {comboModelId}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                      {pickerFiltered.aliases.length > 0 && (
-                        <div className="mb-1">
-                          <div
-                            className={cn(
-                              'px-3 py-1 text-muted-foreground',
-                              locale === 'en'
-                                ? 'font-mono text-[10px] uppercase tracking-wider'
-                                : 'text-[11px] font-medium',
-                            )}
-                          >
-                            {copy.semanticAliases} ({pickerFiltered.aliases.length})
-                          </div>
-                          {pickerFiltered.aliases.map((alias) => (
-                            <button
-                              key={alias.id}
-                              type="button"
-                              role="option"
-                              aria-selected={selectedModelId === alias.id}
-                              onClick={() => {
-                                setSelectedModelId(alias.id);
-                                if (alias.id === 'wireseal/never-stop') {
-                                  setActiveModifiers((prev) =>
-                                    prev.filter((item) => item !== ':never-stop'),
-                                  );
-                                }
-                                setPickerOpen(false);
-                                setPickerQuery('');
-                              }}
-                              className={cn(
-                                'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
-                                selectedModelId === alias.id && 'bg-surface-hover text-foreground',
-                              )}
-                            >
-                              <span
-                                dir="ltr"
-                                className={cn(
-                                  'truncate font-mono text-[11px]',
-                                  alias.id === 'wireseal/never-stop' &&
-                                    'font-semibold text-verified',
-                                )}
-                              >
-                                {alias.id}
-                              </span>
-                              <span
-                                dir="ltr"
-                                className="truncate font-mono text-[10px] text-muted-foreground"
-                              >
-                                → {alias.targetModelId}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      <PickerGroup
-                        title={`1-Click OAuth Free (${pickerFiltered.elite.length})`}
-                        entries={pickerFiltered.elite}
-                        selectedId={selectedModelId}
-                        onSelect={(id) => {
-                          setSelectedModelId(id);
-                          setPickerOpen(false);
-                          setPickerQuery('');
-                        }}
-                      />
-                      <PickerGroup
-                        title={`Zero-Card Free Recurring BYOK (${pickerFiltered.byok.length})`}
-                        entries={pickerFiltered.byok}
-                        selectedId={selectedModelId}
-                        onSelect={(id) => {
-                          setSelectedModelId(id);
-                          setPickerOpen(false);
-                          setPickerQuery('');
-                        }}
-                      />
-                      {pickerFiltered.mediaAliases.length > 0 && (
-                        <div className="mb-1">
-                          <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                            Multimodal &amp; Decision Aliases ({pickerFiltered.mediaAliases.length})
-                          </div>
-                          {pickerFiltered.mediaAliases.map((alias) => (
-                            <button
-                              key={alias.id}
-                              type="button"
-                              role="option"
-                              aria-selected={selectedModelId === alias.id}
-                              onClick={() => {
-                                setSelectedModelId(alias.id);
-                                setPickerOpen(false);
-                                setPickerQuery('');
-                              }}
-                              className={cn(
-                                'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
-                                selectedModelId === alias.id && 'bg-surface-hover text-foreground',
-                              )}
-                            >
-                              <span dir="ltr" className="truncate font-mono text-[11px] text-foreground">
-                                {alias.id}
-                              </span>
-                              <span dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
-                                {alias.endpoint}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      {pickerFiltered.media.length > 0 && (
-                        <div className="mb-1">
-                          <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                            Decision &amp; Multimodal ({pickerFiltered.media.length})
-                          </div>
-                          {pickerFiltered.media.map((media) => {
-                            const selected = media.id === selectedModelId;
-                            return (
-                              <button
-                                key={media.id}
-                                type="button"
-                                role="option"
-                                aria-selected={selected}
-                                onClick={() => {
-                                  setSelectedModelId(media.id);
-                                  setPickerOpen(false);
-                                  setPickerQuery('');
-                                }}
-                                className={cn(
-                                  'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
-                                  selected && 'bg-surface-hover text-foreground',
-                                )}
-                              >
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5">
-                                    {selected && <Check className="size-3 shrink-0 text-verified" />}
-                                    <span dir="ltr" className="truncate font-medium text-foreground">
-                                      {media.name}
-                                    </span>
-                                  </div>
-                                  <div dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
-                                    {media.id}
-                                  </div>
-                                </div>
-                                <span
-                                  dir="ltr"
-                                  className="shrink-0 font-mono text-[10px] text-muted-foreground"
-                                >
-                                  {media.endpoint}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* Single-Row Top 6 Targets + More (13) Dropdown */}
-        <LayoutGroup id="connect-target-tabs">
-          <div ref={moreTargetsRef} className="relative flex flex-wrap items-center gap-1.5">
-            <div
-              role="tablist"
-              aria-label="Client language or IDE"
-              className="flex flex-wrap items-center gap-1.5"
-            >
-              {PRIMARY_TARGETS.map((tab) => {
-                const active = target === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => handleTargetChange(tab.id)}
-                    className={cn(
-                      'relative inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors duration-150 instrument-press',
-                      active
-                        ? 'border-transparent text-foreground'
-                        : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
-                    )}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="connect-target-pill"
-                        aria-hidden="true"
-                        transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                        className="pointer-events-none absolute -inset-px z-0 rounded-lg border border-verified/60 bg-verified/10"
-                      />
-                    )}
-                    <ClientIcon
-                      client={tab.icon}
-                      size={14}
-                      className={cn('relative z-10', active ? 'text-verified' : 'text-current')}
-                    />
-                    <span dir="ltr" className="relative z-10">
-                      {tab.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              aria-expanded={moreTargetsOpen}
-              aria-haspopup="menu"
-              onClick={() => setMoreTargetsOpen((prev) => !prev)}
-              className={cn(
-                'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors instrument-press',
-                activeOverflowTarget
-                  ? 'border-verified/60 bg-verified/10 text-foreground'
-                  : moreTargetsOpen
-                    ? 'border-border-strong bg-surface text-foreground'
-                    : 'border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground',
-              )}
-            >
-              {activeOverflowTarget && (
-                <ClientIcon
-                  client={activeOverflowTarget.icon}
-                  size={14}
-                  className="text-verified"
-                />
-              )}
-              <span dir="auto">
-                {activeOverflowTarget
-                  ? `${activeOverflowTarget.label} · ${copy.moreTargets(MORE_TARGETS.length)}`
-                  : copy.moreTargets(MORE_TARGETS.length)}
-              </span>
-              <ChevronDown
-                aria-hidden="true"
-                className={cn(
-                  'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
-                  moreTargetsOpen && 'rotate-180',
-                )}
-              />
-            </button>
-
-            {moreTargetsOpen && (
-              <div
-                role="menu"
-                aria-label={copy.moreTargets(MORE_TARGETS.length)}
-                className="panel-enter absolute start-0 top-[calc(100%+6px)] z-40 grid max-h-80 w-72 max-w-[calc(100vw-2.5rem)] grid-cols-1 gap-0.5 overflow-y-auto rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl sm:w-96 sm:grid-cols-2"
-              >
-                {MORE_TARGETS.map((item) => {
-                  const active = target === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={active}
-                      onClick={() => handleTargetChange(item.id)}
-                      className={cn(
-                        'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs font-medium transition-colors',
-                        active
-                          ? 'bg-verified-bg/70 text-verified'
-                          : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
-                      )}
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <ClientIcon client={item.icon} size={14} className="shrink-0" />
-                        <span dir="ltr" className="truncate">
-                          {item.label}
-                        </span>
-                      </span>
-                      {active && <Check className="size-3.5 shrink-0 text-verified" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </LayoutGroup>
-
-        {/* Clean Syntax-Highlighted Code Surface */}
-        <div className="overflow-hidden rounded-xl border border-border bg-inset">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-surface-solid/60 px-4 py-2.5 text-xs">
-            <div className="flex items-center gap-2">
-              <ClientIcon client={activeTargetDef.icon} size={14} className="text-foreground" />
-              <span dir="ltr" className="font-semibold text-foreground">
-                {activeTargetDef.label}
-              </span>
-              <span dir="ltr" className="hidden font-mono text-[11px] text-muted-foreground sm:inline">
-                · {effectiveTargetHint}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {isSdkTarget && !selectedMediaModel && (
-                <button
-                  type="button"
-                  aria-pressed={showAdvancedSdk}
-                  onClick={() => setShowAdvancedSdk((prev) => !prev)}
-                  className={cn(
-                    'inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-[11px] font-medium transition-colors instrument-press',
-                    showAdvancedSdk
-                      ? 'border-border-strong bg-surface text-foreground'
-                      : 'border-border text-muted-foreground hover:border-border-strong hover:text-foreground',
-                  )}
-                >
-                  {showAdvancedSdk ? 'Simple' : 'Advanced'}
-                </button>
-              )}
-
-              <CopyButton
-                value={snippet}
-                label={t.connect.copyCode}
-                copiedLabel={t.common.copied}
-                onCopied={() =>
-                  void trackFunnelEvent('wireseal_connect_copied', {
-                    target,
-                    kind: 'snippet',
-                    zdrOnly: zdrEnforcedInSnippet,
-                  })
-                }
-                className="h-7 rounded-full border-transparent bg-primary px-3 text-primary-foreground hover:border-transparent hover:bg-primary hover:text-primary-foreground hover:opacity-90"
-              />
-            </div>
-          </div>
-
-          {effectiveInstallCmd && (
-            <div
-              dir="ltr"
-              className="flex items-center justify-between gap-2 border-b border-border/70 bg-background/40 px-4 py-1.5 font-mono text-[11px]"
-            >
-              <code className="truncate text-foreground">$ {effectiveInstallCmd}</code>
-              <CopyButton
-                value={effectiveInstallCmd}
-                label={t.common.copy}
-                copiedLabel={t.common.copied}
-                onCopied={() =>
-                  void trackFunnelEvent('wireseal_connect_copied', {
-                    target,
-                    kind: 'install',
-                  })
-                }
-                className="h-6 shrink-0 rounded-full border-border bg-surface px-2.5 text-[10.5px]"
-              />
-            </div>
-          )}
-
-          <div className="relative overflow-hidden">
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.pre
-                key={`${target}:${effectiveModelId}:${zdrEnforcedInSnippet ? 'zdr' : 'any'}`}
-                initial={
-                  reduceMotion
-                    ? { opacity: 0 }
-                    : { opacity: 0, transform: 'translateY(5px)' }
-                }
-                animate={{
-                  opacity: 1,
-                  transform: 'translateY(0px)',
-                  transition: { duration: reduceMotion ? 0.01 : 0.18, ease: EASE_OUT },
-                }}
-                exit={
-                  reduceMotion
-                    ? { opacity: 0, transition: { duration: 0.01 } }
-                    : {
-                        opacity: 0,
-                        transform: 'translateY(4px)',
-                        transition: { duration: 0.11, ease: EASE_OUT },
-                      }
-                }
-                dir="ltr"
-                tabIndex={0}
-                role="region"
-                aria-label={`${target} integration code snippet`}
-                className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-secondary-foreground"
-              >
-                <HighlightedCode code={snippet} />
-              </motion.pre>
-            </AnimatePresence>
-          </div>
-        </div>
-
-        {zdrOnlineConflict && (
-          <div
-            role="alert"
-            data-connect-zdr-online-conflict="true"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-degraded-border bg-degraded-bg/50 px-3.5 py-2.5 text-xs text-degraded"
-          >
-            <span className="flex items-center gap-2">
-              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>
-                <strong className="font-mono font-semibold">HTTP 422 (zdr_online_conflict)</strong>:{' '}
-                {t.chat.zdrOnlineConflict}
-              </span>
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              <strong className="font-mono font-semibold">HTTP 422 (zdr_online_conflict)</strong>:{' '}
+              {t.chat.zdrOnlineConflict}
             </span>
-            <button
-              type="button"
-              onClick={() => setZdrOnlineConflict(false)}
-              className="cursor-pointer text-[11px] font-medium text-foreground underline underline-offset-4"
+          </span>
+          <button
+            type="button"
+            onClick={() => setZdrOnlineConflict(false)}
+            className="cursor-pointer text-[11px] font-medium text-foreground underline underline-offset-4 instrument-press"
+          >
+            {t.common.close}
+          </button>
+        </div>
+      )}
+    </>
+  );
+
+  const codeProps = { secret: lastMintedKey, zdrOnly: zdrEnforcedInSnippet };
+  const editorFields = target === 'cursor' || target === 'cline' || target === 'roocode';
+  const glide = target !== null && flight === target && !reduceMotion;
+  const setup = target && activeTargetDef && (
+    <>
+      {picker}
+      {modelState}
+      {editorFields && !selectedMediaModel ? (
+        <div className="space-y-4">
+          <div className="text-sm font-medium">
+            <bdi dir="ltr">{activeTargetDef.hint}</bdi>
+          </div>
+          <SetupField label={copy.baseUrlLabel} value={`${apiBase}/v1`} />
+          <SetupField
+            label={t.connect.yourWiresealKey}
+            value={userApiKey}
+            secret
+            onChange={setUserApiKey}
+          />
+          <SetupField label={copy.modelLabel} value={effectiveModelId} />
+        </div>
+      ) : (
+        <div className="min-w-0 space-y-3">
+          {effectiveInstallCmd && (
+            <SetupCode
+              {...codeProps}
+              target={target}
+              title={copy.sdkInstallLabel}
+              code={effectiveInstallCmd}
+              install
+            />
+          )}
+          <SetupCode
+            {...codeProps}
+            target={target}
+            title={selectedMediaModel ? `POST ${selectedMediaModel.endpoint}` : effectiveTargetHint}
+            code={snippet}
+          />
+          {!selectedMediaModel && (target === 'codex' || target === 'opencode') && (
+            <SetupCode
+              {...codeProps}
+              target={target}
+              title="Terminal"
+              code={`export WIRESEAL_API_KEY="${snippetApiKey}"\n${target === 'codex' ? 'codex' : `opencode --model "wireseal/${effectiveModelId}"`}`}
+            />
+          )}
+          {target === 'opencode' && !selectedMediaModel && (
+            <Link
+              prefetch={false}
+              href="/guides/free-opencode-api"
+              className="inline-flex text-xs text-secondary-foreground underline underline-offset-4"
             >
-              {t.common.close}
-            </button>
-          </div>
-        )}
-
-        {(directOAuth || primaryProviderId) && (
-          <div className="flex flex-wrap items-center gap-2.5 text-xs">
-            {directOAuth && (
-              <a
-                href={`${directOAuth.startPath}${zdrEnforcedInSnippet ? '&zdr=1' : ''}`}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-              >
-                <span>
-                  {copy.connectFreeOneClick} ({directOAuth.providerName})
-                </span>
-              </a>
-            )}
-            {primaryProviderId && (
-              <Link
-                href={keysHandoffHref}
-                data-connect-keys-handoff="true"
-                className={cn(
-                  'inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors instrument-press',
-                  directOAuth
-                    ? 'border-border-strong bg-surface text-foreground hover:border-verified/60 hover:text-verified'
-                    : 'border-verified-border bg-verified-bg text-verified hover:opacity-90',
-                )}
-              >
-                <KeyRound className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>{copy.connectInKeys(formatProviderShort(primaryProviderId))}</span>
-                <span aria-hidden="true">→</span>
-              </Link>
-            )}
-          </div>
-        )}
-      </section>
-
+              OpenCode v2 · opencode.json
+            </Link>
+          )}
+          {isSdkTarget && (
+            <MinimalDisclosure
+              compact
+              className="group text-xs"
+              summaryClassName="flex min-h-10 cursor-pointer list-none items-center gap-1 font-medium"
+              title={<>{strings.advanced}</>}
+            >
+              <SetupCode
+                {...codeProps}
+                target={selectedMediaModel ? 'curl' : target}
+                title={selectedMediaModel ? 'cURL' : strings.advanced}
+                code={buildCodeSnippet({
+                  ...snippetOptions,
+                  target: selectedMediaModel ? 'curl' : target,
+                  advancedSdk: true,
+                })}
+              />
+            </MinimalDisclosure>
+          )}
+        </div>
+      )}
+      {routing}
+      {editorFields && !userApiKey && !primaryProviderId && (
+        <Link
+          href={localizePath(keysHandoffHref, locale)}
+          className="inline-flex min-h-9 items-center gap-2 text-xs font-medium text-verified hover:underline"
+        >
+          <KeyRound className="size-3.5" />
+          <StripActionLabel short={t.common.getKey}>{t.home.getApiKey}</StripActionLabel>
+        </Link>
+      )}
+      {(directOAuth || primaryProviderId) && (
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          {directOAuth && (
+            <a
+              href={`${directOAuth.startPath}${zdrEnforcedInSnippet ? '&zdr=1' : ''}`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+            >
+              <span>
+                {copy.connectFreeOneClick} ({directOAuth.providerName})
+              </span>
+            </a>
+          )}
+          {primaryProviderId && (
+            <Link
+              href={localizePath(keysHandoffHref, locale)}
+              data-connect-keys-handoff="true"
+              className={cn(
+                'inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors instrument-press',
+                directOAuth
+                  ? 'border-border-strong bg-surface text-foreground hover:border-verified/60 hover:text-verified'
+                  : 'border-verified-border bg-verified-bg text-verified hover:opacity-90',
+              )}
+            >
+              <KeyRound className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{copy.connectInKeys(formatProviderShort(primaryProviderId))}</span>
+              <span aria-hidden="true">→</span>
+            </Link>
+          )}
+        </div>
+      )}
+      <div className="text-xs leading-relaxed text-muted-foreground">{copy.modelsReadyNote}</div>
       {/* Unobtrusive 1-Line Collapsible Failover Reference */}
-      <details
+      <MinimalDisclosure
+        compact
         data-failover-clarity="true"
         className="group text-xs"
+        summaryClassName="inline-flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+        title={
+          <>
+            <span>{t.extras.connect.failoverModes}</span>
+          </>
+        }
       >
-        <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
-          <span>{t.extras.connect.failoverModes}</span>
-          <ChevronDown
-            aria-hidden="true"
-            className="size-3.5 shrink-0 transition-transform group-open:rotate-180"
-          />
-        </summary>
-        <div className="mt-2.5 grid gap-2.5 md:grid-cols-3">
+        <div className="mt-2.5 grid gap-2.5">
           <div className="rounded-xl border border-border bg-surface p-3 text-xs">
             <div dir="ltr" className="font-mono text-[11px] font-semibold text-verified">
               wireseal/never-stop
@@ -3333,396 +3125,841 @@ export function ConnectGuide() {
             </div>
             <p className="mt-1 leading-relaxed text-muted-foreground">
               Custom ordered chain of up to 8 models configured in{' '}
-              <Link href="/keys" className="text-foreground underline underline-offset-4">
+              <Link
+                href={localizePath('/keys', locale)}
+                className="text-foreground underline underline-offset-4"
+              >
                 /keys
               </Link>
               .
             </p>
           </div>
         </div>
-      </details>
+      </MinimalDisclosure>
+    </>
+  );
 
-      {/* Section 2: Wireseal MCP Server Showcase (follows Direct API & SDKs) */}
-      <McpConnectShowcase
-        apiBase={apiBase}
-        apiKey={snippetApiKey}
-        hasMintedKey={Boolean(lastMintedKey)}
-        zdrOnly={zdrEnforcedInSnippet}
-        onOpenKeyModal={() =>
-          openKeyModal(
-            selectedEntry?.model.id ?? selectedMediaModel?.id ?? selectedAlias?.targetModelId,
-          )
-        }
-      />
-
-      {/* Section 3: Quiet Collapsible "Chat Key Smoke Test" Drawer */}
-      <section className="border-t border-border pt-5">
-        <button
-          type="button"
-          onClick={() => setTesterOpen((prev) => !prev)}
-          aria-expanded={testerOpen}
-          className="flex w-full cursor-pointer items-center justify-between gap-3 py-1 text-start transition-colors"
-        >
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-semibold text-foreground">{t.connect.testOwnKey}</span>
-              <code
-                dir="ltr"
-                className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
-              >
-                POST /v1/chat/completions
-              </code>
-            </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {t.connect.testOwnKeyDesc}
-              {selectedMediaModel
-                ? ` (Smoke-tests your wsl_live_ key via POST /v1/chat/completions; ${selectedMediaModel.id} itself uses POST ${selectedMediaModel.endpoint}.)`
-                : ''}
-            </p>
-          </div>
-          <ChevronDown
-            aria-hidden="true"
-            className="size-4 shrink-0 text-muted-foreground motion-reduce:transition-none"
-            style={{
-              transform: testerOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-              transition: reduceMotion ? 'none' : 'transform 200ms var(--ease-out)',
-            }}
-          />
-        </button>
-
-        <AnimatePresence initial={false}>
-          {testerOpen && (
-            <motion.div
-              key="connect-tester-accordion"
-              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-              animate={
-                reduceMotion
-                  ? { opacity: 1, transition: { duration: 0.01 } }
-                  : { height: 'auto', opacity: 1, transition: { duration: 0.24, ease: EASE_DRAWER } }
-              }
-              exit={
-                reduceMotion
-                  ? { opacity: 0, transition: { duration: 0.01 } }
-                  : { height: 0, opacity: 0, transition: { duration: 0.17, ease: EASE_OUT } }
-              }
-              className="overflow-hidden"
+  return (
+    <LayoutGroup id="connect-app-studio">
+      <div className={workspaceLayout}>
+        <WorkspaceHeaderStrip title={t.connect.title} seed={studioSeed(effectiveModelId, target)}>
+          <button
+            type="button"
+            onClick={() =>
+              openKeyModal(
+                selectedEntry?.model.id ?? selectedMediaModel?.id ?? selectedAlias?.targetModelId,
+              )
+            }
+            aria-label={t.home.getApiKey}
+            className={workspaceAction}
+          >
+            <KeyRound className="hidden size-3.5 shrink-0 sm:block" />
+            <StripActionLabel short={t.common.getKey}>{t.home.getApiKey}</StripActionLabel>
+          </button>
+        </WorkspaceHeaderStrip>
+        <div className="flex w-full min-w-0 flex-col gap-2.5 md:flex-row">
+          <div className="inline-flex h-10 min-w-0 items-center gap-2 rounded-full border border-border-strong bg-background/80 ps-3.5 pe-1.5 backdrop-blur-md">
+            <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+              {copy.baseUrlLabel}
+            </span>
+            <bdi
+              dir="ltr"
+              className="min-w-0 truncate font-mono text-xs font-medium text-foreground"
             >
-              <form onSubmit={handleRunDirectGatewayTest} className="space-y-4 pt-5">
-                {selectedMediaModel && (
-                  <div
-                    data-connect-nonchat-smoke-note="true"
-                    className="rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-secondary-foreground"
-                  >
-                    <strong className="font-semibold text-foreground">
-                      {t.extras.connect.smokeTestLabel}
-                    </strong>{' '}
-                    Selected model{' '}
-                    <code dir="ltr" className="font-mono text-foreground">
-                      {selectedMediaModel.id}
-                    </code>{' '}
-                    uses{' '}
-                    <code dir="ltr" className="font-mono text-verified">
-                      POST {selectedMediaModel.endpoint}
-                    </code>
-                    . Running this test validates your <code dir="ltr" className="font-mono">wsl_live_</code>{' '}
-                    key against <code dir="ltr" className="font-mono">/v1/chat/completions</code> via{' '}
-                    <code dir="ltr" className="font-mono">
-                      {zdrEnforcedInSnippet ? 'wireseal/never-stop:zdr' : 'wireseal/never-stop'}
-                    </code>
-                    .
-                  </div>
-                )}
-                <div className="grid gap-5 sm:grid-cols-2">
-                  <label className="flex flex-col gap-1">
-                    <span className="text-xs text-muted-foreground">
-                      {t.connect.yourWiresealKey}
-                    </span>
-                    <input
-                      type="password"
-                      dir="ltr"
-                      required
-                      value={userApiKey}
-                      onChange={(e) => setUserApiKey(e.target.value)}
-                      placeholder="wsl_live_..."
-                      className="h-9 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
-                    />
-                  </label>
+              {apiBase}/v1
+            </bdi>
+            <CopyButton
+              iconOnly
+              value={`${apiBase}/v1`}
+              copiedLabel={t.common.copied}
+              ariaLabel={`${t.common.copy} ${copy.baseUrlLabel}`}
+              className="ms-auto size-8 rounded-full border-transparent text-foreground"
+            />
+          </div>
+          <div className="min-w-0 md:w-[20rem]">{target ? pickerButton : picker}</div>
+        </div>
 
-                  <label className="flex flex-col gap-1">
-                    <span className="text-xs text-muted-foreground">
-                      {t.connect.optionalProviderKey}
-                    </span>
-                    <input
-                      type="password"
-                      dir="ltr"
-                      value={statelessProviderKey}
-                      onChange={(e) => setStatelessProviderKey(e.target.value)}
-                      placeholder={copy.optionalPlaceholder}
-                      className="h-9 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
-                    />
-                  </label>
-                </div>
+        <div className="flex h-11 items-center gap-3 rounded-xl border border-border bg-inset px-4 text-muted-foreground focus-within:border-border-strong">
+          <Search className="size-4 shrink-0" />
+          <input
+            type="search"
+            autoComplete="off"
+            placeholder={strings.find}
+            aria-label={strings.find}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground sm:text-sm"
+          />
+        </div>
 
-                <div className="flex flex-wrap items-center gap-3">
-                  <input
-                    type="text"
-                    value={testPrompt}
-                    onChange={(e) => setTestPrompt(e.target.value)}
-                    aria-label="Test prompt"
-                    placeholder={copy.promptPlaceholder}
-                    className="h-9 min-w-52 flex-1 border-b border-border bg-transparent px-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={testingCall || !userApiKey.trim()}
-                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
-                  >
-                    {testingCall ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <Play className="size-3.5" />
-                    )}
-                    {testingCall
-                      ? t.connect.callingGateway
-                      : selectedMediaModel
-                        ? 'Chat Key Smoke Test (/v1/chat/completions)'
-                        : t.connect.runDirectCall}
-                  </button>
-                </div>
+        <section aria-label={copy.directSectionTitle} className="space-y-6">
+          {apps.length > 0 && (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <AnimatePresence initial={false} mode="popLayout">
+                {apps.map(tile)}
+              </AnimatePresence>
+              {!term && (
+                <button
+                  type="button"
+                  className={tileClass}
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    setMoreOpen(true);
+                    setPanel(null);
+                  }}
+                >
+                  <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-dashed border-border-strong text-muted-foreground">
+                    <Ellipsis className="size-5" />
+                  </span>
+                  <span>{strings.more}</span>
+                </button>
+              )}
+            </div>
+          )}
+          {sdks.length > 0 && (
+            <div className="space-y-3">
+              <h2 className="text-sm font-semibold text-secondary-foreground">{strings.sdk}</h2>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <AnimatePresence initial={false} mode="popLayout">
+                  {sdks.map(tile)}
+                </AnimatePresence>
+              </div>
+            </div>
+          )}
+          <AnimatePresence initial={false}>
+            {!apps.length && !sdks.length && (
+              <motion.div
+                {...fadeMotion(reduceMotion)}
+                role="status"
+                className="flex items-center justify-center gap-3 py-10 text-sm text-muted-foreground"
+              >
+                {strings.empty}
+                <button
+                  type="button"
+                  className="cursor-pointer text-foreground underline instrument-press"
+                  onClick={() => setQuery('')}
+                >
+                  {t.common.reset}
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </section>
 
+        <AnimatePresence>
+          {(activeTargetDef || moreOpen) && (
+            <SetupSheet
+              key="studio-setup"
+              title={activeTargetDef?.label ?? strings.more}
+              glide={glide}
+              icon={
+                activeTargetDef ? <AppMark app={activeTargetDef} glide={glide} /> : <Ellipsis />
+              }
+              onClose={closeSheet}
+              pickerOpen={pickerOpen}
+              onDismissPicker={() => setPickerOpen(false)}
+            >
+              {moreOpen ? (
+                <div className="grid grid-cols-2 gap-3">{MORE_TARGETS.map(tile)}</div>
+              ) : (
+                setup
+              )}
+            </SetupSheet>
+          )}
+        </AnimatePresence>
+
+        <div className="divide-y divide-border border-y border-border">
+          {(['mcp', 'tester'] as const).map((id) => (
+            <section key={id}>
+              <button
+                type="button"
+                aria-expanded={panel === id}
+                aria-controls={`connect-${id}`}
+                onClick={() => setPanel(panel === id ? null : id)}
+                className="flex min-h-14 w-full cursor-pointer items-center gap-3 px-1 text-start text-sm font-medium text-foreground"
+              >
+                {id === 'mcp' ? <ClientIcon client="mcp" /> : <Play className="size-5" />}
+                {id === 'mcp' ? t.connect.mcpTab : t.connect.testOwnKey}
+                <Plus
+                  className={cn(
+                    'ms-auto size-5 text-muted-foreground transition-transform motion-reduce:transition-none',
+                    panel === id && 'rotate-45',
+                  )}
+                />
+              </button>
+              <div id={`connect-${id}`}>
                 <AnimatePresence initial={false}>
-                  {testResult && (
+                  {panel === id && (
                     <motion.div
-                      key="connect-test-result"
-                      initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                      animate={
-                        reduceMotion
-                          ? { opacity: 1, transition: { duration: 0.1 } }
-                          : {
-                              height: 'auto',
-                              opacity: 1,
-                              transition: { duration: 0.22, ease: EASE_OUT },
-                            }
-                      }
-                      exit={
-                        reduceMotion
-                          ? { opacity: 0, transition: { duration: 0.08 } }
-                          : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
-                      }
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: reduceMotion ? 0 : 0.2, ease: EASE_DRAWER }}
                       className="overflow-hidden"
                     >
-                      <div className="space-y-3 border-t border-dashed border-border pt-4 text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            <span
-                              dir="ltr"
-                              className={cn(
-                                'font-mono font-semibold',
-                                testResult.ok ? 'text-verified' : 'text-failed',
-                              )}
-                            >
-                              {testResult.httpStatus
-                                ? `HTTP ${testResult.httpStatus}`
-                                : copy.networkError}
-                            </span>
-                            <span
-                              dir="ltr"
-                              className="font-mono text-[11px] text-muted-foreground tabular-nums"
-                            >
-                              {testResult.durationMs}ms
-                            </span>
-                          </div>
-
-                          {testResult.verifiedReceipt && (
-                            <span
-                              dir="ltr"
-                              className={cn(
-                                'inline-flex items-center gap-1 font-mono text-[11px]',
-                                testResult.verifiedReceipt.webCryptoOk
-                                  ? 'text-verified'
-                                  : 'text-failed',
-                              )}
-                            >
-                              {testResult.verifiedReceipt.webCryptoOk ? (
-                                <>
-                                  <CheckCircle2 className="size-3.5" />
-                                  {copy.verifiedLabel} ({testResult.verifiedReceipt.webCryptoMs}ms)
-                                </>
-                              ) : (
-                                <>
-                                  <AlertTriangle className="size-3.5" />
-                                  {testResult.verifiedReceipt.reason}
-                                </>
-                              )}
-                            </span>
-                          )}
-                        </div>
-
-                        {testResult.replyText && (
-                          <div className="rounded-lg border border-border bg-inset p-3.5 font-mono text-xs text-foreground">
-                            {testResult.replyText}
-                          </div>
-                        )}
-
-                        {testResult.errorText && (
-                          <div className="border-s-2 border-failed ps-3 text-xs text-failed">
-                            {testResult.errorText}
-                          </div>
-                        )}
-
-                        <div className="text-xs">
-                          <button
-                            type="button"
-                            aria-expanded={headersOpen}
-                            onClick={() => setHeadersOpen((prev) => !prev)}
-                            className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"
-                          >
-                            <span>{copy.responseHeaders}</span>
-                            <ChevronDown
-                              aria-hidden="true"
-                              className={cn(
-                                'size-3 shrink-0 motion-reduce:transition-none',
-                                !reduceMotion && 'transition-transform duration-200',
-                              )}
-                              style={{
-                                transform: headersOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                              }}
-                            />
-                          </button>
-
-                          <AnimatePresence initial={false}>
-                            {headersOpen && (
-                              <motion.div
-                                key="connect-response-headers"
-                                initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                                animate={
-                                  reduceMotion
-                                    ? { opacity: 1, transition: { duration: 0.01 } }
-                                    : {
-                                        height: 'auto',
-                                        opacity: 1,
-                                        transition: { duration: 0.2, ease: EASE_DRAWER },
-                                      }
-                                }
-                                exit={
-                                  reduceMotion
-                                    ? { opacity: 0, transition: { duration: 0.01 } }
-                                    : {
-                                        height: 0,
-                                        opacity: 0,
-                                        transition: { duration: 0.14, ease: EASE_OUT },
-                                      }
-                                }
-                                className="overflow-hidden"
+                      {id === 'mcp' ? (
+                        <McpConnectShowcase
+                          apiBase={apiBase}
+                          apiKey={snippetApiKey}
+                          hasMintedKey={Boolean(lastMintedKey)}
+                          zdrOnly={zdrEnforcedInSnippet}
+                          onOpenKeyModal={() =>
+                            openKeyModal(
+                              selectedEntry?.model.id ??
+                                selectedMediaModel?.id ??
+                                selectedAlias?.targetModelId,
+                            )
+                          }
+                        />
+                      ) : (
+                        <div className="space-y-3 pb-6">
+                          <p className="text-xs text-muted-foreground">
+                            {t.connect.testOwnKeyDesc}
+                          </p>
+                          {modelState}
+                          {routing}
+                          <form onSubmit={handleRunDirectGatewayTest} className="space-y-4 pt-5">
+                            {selectedMediaModel && (
+                              <div
+                                data-connect-nonchat-smoke-note="true"
+                                className="rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-secondary-foreground"
                               >
-                                <div className="mt-2 divide-y divide-border/70 border-y border-border/70 font-mono text-[11px]">
-                                  <HeaderLine
-                                    name="X-Wireseal-Receipt-Id"
-                                    value={testResult.headers.receiptId ?? '—'}
-                                  />
-                                  <HeaderLine
-                                    name="X-Wireseal-Model-Served"
-                                    value={testResult.headers.modelServed ?? '—'}
-                                  />
-                                  <HeaderLine
-                                    name="X-Wireseal-Upstream-Provider"
-                                    value={testResult.headers.upstreamProvider ?? '—'}
-                                  />
-                                  <HeaderLine
-                                    name={WIRESEAL_HEADERS.QUOTA_SOURCE}
-                                    value={testResult.headers.quotaSource ?? '—'}
-                                  />
-                                  <HeaderLine
-                                    name={WIRESEAL_HEADERS.ZDR_ENFORCED}
-                                    value={testResult.headers.zdrEnforced ?? '—'}
-                                  />
-                                  <HeaderLine
-                                    name={WIRESEAL_HEADERS.TOOL_SAFETY}
-                                    value={testResult.headers.toolSafety ?? '—'}
-                                  />
-                                  <HeaderLine
-                                    name={WIRESEAL_HEADERS.FAILOVER_COUNT}
-                                    value={testResult.headers.failoverCount ?? '0'}
-                                  />
-                                  <HeaderLine
-                                    name={WIRESEAL_HEADERS.NEVER_STOP_ACTIVE}
-                                    value={testResult.headers.neverStopActive ?? '—'}
-                                  />
-                                  {testResult.headers.cacheStatus && (
-                                    <HeaderLine
-                                      name={WIRESEAL_HEADERS.CACHE}
-                                      value={testResult.headers.cacheStatus}
-                                    />
-                                  )}
-                                  {testResult.headers.cacheReadTokens && (
-                                    <HeaderLine
-                                      name={WIRESEAL_HEADERS.CACHE_READ_TOKENS}
-                                      value={testResult.headers.cacheReadTokens}
-                                    />
-                                  )}
-                                  {testResult.headers.redactedCount && (
-                                    <HeaderLine
-                                      name={WIRESEAL_HEADERS.REDACTED_COUNT}
-                                      value={testResult.headers.redactedCount}
-                                    />
-                                  )}
-                                  {testResult.headers.compactedChars && (
-                                    <HeaderLine
-                                      name={WIRESEAL_HEADERS.COMPACTED_CHARS}
-                                      value={testResult.headers.compactedChars}
-                                    />
-                                  )}
-                                  {testResult.headers.webSearch && (
-                                    <HeaderLine
-                                      name={WIRESEAL_HEADERS.WEB_SEARCH}
-                                      value={testResult.headers.webSearch}
-                                    />
-                                  )}
-                                  {testResult.headers.structuredOutput && (
-                                    <HeaderLine
-                                      name={WIRESEAL_HEADERS.STRUCTURED_OUTPUT}
-                                      value={testResult.headers.structuredOutput}
-                                    />
-                                  )}
-                                  <HeaderLine
-                                    name={WIRESEAL_HEADERS.SIGNATURE}
-                                    value={
-                                      testResult.headers.signature
-                                        ? truncateMiddle(testResult.headers.signature, 16, 10)
-                                        : '—'
-                                    }
-                                  />
-                                </div>
-                              </motion.div>
+                                <strong className="font-semibold text-foreground">
+                                  {t.extras.connect.smokeTestLabel}
+                                </strong>{' '}
+                                Selected model{' '}
+                                <code dir="ltr" className="font-mono text-foreground">
+                                  {selectedMediaModel.id}
+                                </code>{' '}
+                                uses{' '}
+                                <code dir="ltr" className="font-mono text-verified">
+                                  POST {selectedMediaModel.endpoint}
+                                </code>
+                                . Running this test validates your{' '}
+                                <code dir="ltr" className="font-mono">
+                                  wsl_live_
+                                </code>{' '}
+                                key against{' '}
+                                <code dir="ltr" className="font-mono">
+                                  /v1/chat/completions
+                                </code>{' '}
+                                via{' '}
+                                <code dir="ltr" className="font-mono">
+                                  {zdrEnforcedInSnippet
+                                    ? 'wireseal/never-stop:zdr'
+                                    : 'wireseal/never-stop'}
+                                </code>
+                                .
+                              </div>
                             )}
-                          </AnimatePresence>
-                        </div>
+                            <div className="grid gap-5 sm:grid-cols-2">
+                              <label className="flex flex-col gap-1">
+                                <span className="text-xs text-muted-foreground">
+                                  {t.connect.yourWiresealKey}
+                                </span>
+                                <input
+                                  type="password"
+                                  dir="ltr"
+                                  required
+                                  value={userApiKey}
+                                  onChange={(e) => setUserApiKey(e.target.value)}
+                                  placeholder="wsl_live_..."
+                                  className="h-9 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
+                                />
+                              </label>
 
-                        {testResult.verifiedReceipt?.receipt && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openProofForModel(
-                                testResult.verifiedReceipt!.receipt.modelServed,
-                                testResult.verifiedReceipt!.receipt,
-                              )
-                            }
-                            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-verified hover:underline underline-offset-4"
-                          >
-                            <ShieldCheck className="size-3.5" />
-                            {t.connect.inspectReceiptDrawer}
-                          </button>
-                        )}
-                      </div>
+                              <label className="flex flex-col gap-1">
+                                <span className="text-xs text-muted-foreground">
+                                  {t.connect.optionalProviderKey}
+                                </span>
+                                <input
+                                  type="password"
+                                  dir="ltr"
+                                  value={statelessProviderKey}
+                                  onChange={(e) => setStatelessProviderKey(e.target.value)}
+                                  placeholder={copy.optionalPlaceholder}
+                                  className="h-9 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
+                                />
+                              </label>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-3">
+                              <input
+                                type="text"
+                                value={testPrompt}
+                                onChange={(e) => setTestPrompt(e.target.value)}
+                                aria-label={copy.promptPlaceholder}
+                                placeholder={copy.promptPlaceholder}
+                                className="h-9 min-w-52 flex-1 border-b border-border bg-transparent px-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
+                              />
+                              <button
+                                type="submit"
+                                disabled={testingCall || !userApiKey.trim()}
+                                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
+                              >
+                                {testingCall ? (
+                                  <Loader2 className="size-3.5 animate-spin" />
+                                ) : (
+                                  <Play className="size-3.5" />
+                                )}
+                                {testingCall
+                                  ? t.connect.callingGateway
+                                  : selectedMediaModel
+                                    ? 'Chat Key Smoke Test (/v1/chat/completions)'
+                                    : t.connect.runDirectCall}
+                              </button>
+                            </div>
+
+                            <AnimatePresence initial={false}>
+                              {testResult && (
+                                <motion.div
+                                  key="connect-test-result"
+                                  initial={
+                                    reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
+                                  }
+                                  animate={
+                                    reduceMotion
+                                      ? { opacity: 1, transition: { duration: 0.1 } }
+                                      : {
+                                          height: 'auto',
+                                          opacity: 1,
+                                          transition: { duration: 0.22, ease: EASE_OUT },
+                                        }
+                                  }
+                                  exit={
+                                    reduceMotion
+                                      ? { opacity: 0, transition: { duration: 0.08 } }
+                                      : {
+                                          height: 0,
+                                          opacity: 0,
+                                          transition: { duration: 0.16, ease: EASE_OUT },
+                                        }
+                                  }
+                                  className="overflow-hidden"
+                                >
+                                  <div className="space-y-3 border-t border-dashed border-border pt-4 text-xs">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex items-center gap-2.5">
+                                        <span
+                                          dir="ltr"
+                                          className={cn(
+                                            'font-mono font-semibold',
+                                            testResult.ok ? 'text-verified' : 'text-failed',
+                                          )}
+                                        >
+                                          {testResult.httpStatus
+                                            ? `HTTP ${testResult.httpStatus}`
+                                            : copy.networkError}
+                                        </span>
+                                        <span
+                                          dir="ltr"
+                                          className="font-mono text-[11px] text-muted-foreground tabular-nums"
+                                        >
+                                          {testResult.durationMs}ms
+                                        </span>
+                                      </div>
+
+                                      {testResult.verifiedReceipt && (
+                                        <span
+                                          dir="ltr"
+                                          className={cn(
+                                            'inline-flex items-center gap-1 font-mono text-[11px]',
+                                            testResult.verifiedReceipt.webCryptoOk
+                                              ? 'text-verified'
+                                              : 'text-failed',
+                                          )}
+                                        >
+                                          {testResult.verifiedReceipt.webCryptoOk ? (
+                                            <>
+                                              <WiresealLogo size={24} verifiedPulse />
+                                              {copy.verifiedLabel} (
+                                              {testResult.verifiedReceipt.webCryptoMs}ms)
+                                            </>
+                                          ) : (
+                                            <>
+                                              <AlertTriangle className="size-3.5" />
+                                              {testResult.verifiedReceipt.reason}
+                                            </>
+                                          )}
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    {testResult.replyText && (
+                                      <div className="rounded-lg border border-border bg-inset p-3.5 font-mono text-xs text-foreground">
+                                        {testResult.replyText}
+                                      </div>
+                                    )}
+
+                                    {testResult.errorText && (
+                                      <div className="border-s-2 border-failed ps-3 text-xs text-failed">
+                                        {testResult.errorText}
+                                      </div>
+                                    )}
+
+                                    <div className="text-xs">
+                                      <button
+                                        type="button"
+                                        aria-expanded={headersOpen}
+                                        onClick={() => setHeadersOpen((prev) => !prev)}
+                                        className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground instrument-press"
+                                      >
+                                        <span>{copy.responseHeaders}</span>
+                                        <ChevronDown
+                                          aria-hidden="true"
+                                          className={cn(
+                                            'size-3 shrink-0 motion-reduce:transition-none',
+                                            !reduceMotion && 'transition-transform duration-200',
+                                          )}
+                                          style={{
+                                            transform: headersOpen
+                                              ? 'rotate(180deg)'
+                                              : 'rotate(0deg)',
+                                          }}
+                                        />
+                                      </button>
+
+                                      <AnimatePresence initial={false}>
+                                        {headersOpen && (
+                                          <motion.div
+                                            key="connect-response-headers"
+                                            initial={
+                                              reduceMotion
+                                                ? { opacity: 0 }
+                                                : { height: 0, opacity: 0 }
+                                            }
+                                            animate={
+                                              reduceMotion
+                                                ? { opacity: 1, transition: { duration: 0.01 } }
+                                                : {
+                                                    height: 'auto',
+                                                    opacity: 1,
+                                                    transition: {
+                                                      duration: 0.2,
+                                                      ease: EASE_DRAWER,
+                                                    },
+                                                  }
+                                            }
+                                            exit={
+                                              reduceMotion
+                                                ? { opacity: 0, transition: { duration: 0.01 } }
+                                                : {
+                                                    height: 0,
+                                                    opacity: 0,
+                                                    transition: { duration: 0.14, ease: EASE_OUT },
+                                                  }
+                                            }
+                                            className="overflow-hidden"
+                                          >
+                                            <div className="mt-2 divide-y divide-border/70 border-y border-border/70 font-mono text-[11px]">
+                                              <HeaderLine
+                                                name="X-Wireseal-Receipt-Id"
+                                                value={testResult.headers.receiptId ?? '—'}
+                                              />
+                                              <HeaderLine
+                                                name="X-Wireseal-Model-Served"
+                                                value={testResult.headers.modelServed ?? '—'}
+                                              />
+                                              <HeaderLine
+                                                name="X-Wireseal-Upstream-Provider"
+                                                value={testResult.headers.upstreamProvider ?? '—'}
+                                              />
+                                              <HeaderLine
+                                                name={WIRESEAL_HEADERS.QUOTA_SOURCE}
+                                                value={testResult.headers.quotaSource ?? '—'}
+                                              />
+                                              <HeaderLine
+                                                name={WIRESEAL_HEADERS.ZDR_ENFORCED}
+                                                value={testResult.headers.zdrEnforced ?? '—'}
+                                              />
+                                              <HeaderLine
+                                                name={WIRESEAL_HEADERS.TOOL_SAFETY}
+                                                value={testResult.headers.toolSafety ?? '—'}
+                                              />
+                                              <HeaderLine
+                                                name={WIRESEAL_HEADERS.FAILOVER_COUNT}
+                                                value={testResult.headers.failoverCount ?? '0'}
+                                              />
+                                              <HeaderLine
+                                                name={WIRESEAL_HEADERS.NEVER_STOP_ACTIVE}
+                                                value={testResult.headers.neverStopActive ?? '—'}
+                                              />
+                                              {testResult.headers.cacheStatus && (
+                                                <HeaderLine
+                                                  name={WIRESEAL_HEADERS.CACHE}
+                                                  value={testResult.headers.cacheStatus}
+                                                />
+                                              )}
+                                              {testResult.headers.cacheReadTokens && (
+                                                <HeaderLine
+                                                  name={WIRESEAL_HEADERS.CACHE_READ_TOKENS}
+                                                  value={testResult.headers.cacheReadTokens}
+                                                />
+                                              )}
+                                              {testResult.headers.redactedCount && (
+                                                <HeaderLine
+                                                  name={WIRESEAL_HEADERS.REDACTED_COUNT}
+                                                  value={testResult.headers.redactedCount}
+                                                />
+                                              )}
+                                              {testResult.headers.compactedChars && (
+                                                <HeaderLine
+                                                  name={WIRESEAL_HEADERS.COMPACTED_CHARS}
+                                                  value={testResult.headers.compactedChars}
+                                                />
+                                              )}
+                                              {testResult.headers.webSearch && (
+                                                <HeaderLine
+                                                  name={WIRESEAL_HEADERS.WEB_SEARCH}
+                                                  value={testResult.headers.webSearch}
+                                                />
+                                              )}
+                                              {testResult.headers.structuredOutput && (
+                                                <HeaderLine
+                                                  name={WIRESEAL_HEADERS.STRUCTURED_OUTPUT}
+                                                  value={testResult.headers.structuredOutput}
+                                                />
+                                              )}
+                                              <HeaderLine
+                                                name={WIRESEAL_HEADERS.SIGNATURE}
+                                                value={
+                                                  testResult.headers.signature
+                                                    ? truncateMiddle(
+                                                        testResult.headers.signature,
+                                                        16,
+                                                        10,
+                                                      )
+                                                    : '—'
+                                                }
+                                              />
+                                            </div>
+                                          </motion.div>
+                                        )}
+                                      </AnimatePresence>
+                                    </div>
+
+                                    {testResult.verifiedReceipt?.receipt && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          openProofForModel(
+                                            testResult.verifiedReceipt!.receipt.modelServed,
+                                            testResult.verifiedReceipt!.receipt,
+                                          )
+                                        }
+                                        className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-verified hover:underline underline-offset-4 instrument-press"
+                                      >
+                                        <ShieldCheck className="size-3.5" />
+                                        {t.connect.inspectReceiptDrawer}
+                                      </button>
+                                    )}
+                                  </div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </form>
+                        </div>
+                      )}
                     </motion.div>
                   )}
                 </AnimatePresence>
-              </form>
+              </div>
+            </section>
+          ))}
+        </div>
+      </div>
+    </LayoutGroup>
+  );
+}
+
+function AppMark({ app, glide }: { app: TargetDef; glide: boolean }) {
+  const { id } = app;
+  const present = useIsPresent();
+  return (
+    <motion.span
+      layoutId={glide && present ? `app-${id}` : undefined}
+      transition={SPRING_CONTROL}
+      className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-background text-foreground shadow-[0_1px_3px_#0001]"
+    >
+      <ClientIcon client={app.icon} size={24} />
+    </motion.span>
+  );
+}
+
+function SetupSheet({
+  title,
+  glide,
+  icon,
+  children,
+  onClose,
+  pickerOpen,
+  onDismissPicker,
+}: {
+  title: string;
+  glide: boolean;
+  icon: React.ReactNode;
+  children: React.ReactNode;
+  onClose: () => void;
+  pickerOpen: boolean;
+  onDismissPicker: () => void;
+}) {
+  const dialog = React.useRef<HTMLDialogElement>(null);
+  const sheet = React.useRef<HTMLDivElement>(null);
+  const mark = React.useRef<HTMLSpanElement>(null);
+  const scroll = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = 0;
+  }, [title]);
+  const initialGlide = React.useRef(glide);
+  const { t } = useI18n();
+  const reduced = useReducedMotion();
+  const slideOut = () => {
+    const style = getComputedStyle(sheet.current!);
+    return {
+      transform: [
+        'translate(0%, 0%)',
+        `translate(${style.getPropertyValue('--sheet-x')}, ${style.getPropertyValue('--sheet-y')})`,
+      ],
+    };
+  };
+
+  React.useLayoutEffect(() => {
+    const node = dialog.current!;
+    const previousOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    node.showModal();
+    // A native dialog becomes measurable only in the top layer. Share the same
+    // spring for both transforms so the moving sheet never displaces the icon.
+    const frame = sheet.current!;
+    const icon = mark.current!;
+    const rect = frame.getBoundingClientRect();
+    const style = getComputedStyle(frame);
+    const dx = (rect.width * parseFloat(style.getPropertyValue('--sheet-x'))) / 100;
+    const dy = (rect.height * parseFloat(style.getPropertyValue('--sheet-y'))) / 100;
+    const slide = (element: HTMLElement, x: number, y: number) =>
+      animate(
+        element,
+        {
+          transform: [`translate(${x}px, ${y}px)`, 'translate(0px, 0px)'],
+        },
+        SPRING_CONTROL,
+      );
+    const enter = reduced ? null : slide(frame, dx, dy);
+    // Cancel only the panel's offset. The shared layoutId controls the icon's entire flight.
+    const counterSlide = initialGlide.current && !reduced ? slide(icon, -dx, -dy) : null;
+    return () => {
+      enter?.cancel();
+      counterSlide?.cancel();
+      node.close();
+      document.documentElement.style.overflow = previousOverflow;
+    };
+  }, []);
+
+  return (
+    <motion.dialog
+      ref={dialog}
+      layoutRoot
+      aria-labelledby="setup-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (pickerOpen) onDismissPicker();
+        else onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: reduced ? 0 : 0.16, ease: EASE_OUT }}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden bg-black/45 p-0 text-foreground backdrop:bg-transparent"
+    >
+      <motion.div
+        ref={sheet}
+        initial={false}
+        variants={{ slideOut }}
+        exit={reduced ? { opacity: 0 } : 'slideOut'}
+        transition={{ duration: reduced ? 0 : 0.18, ease: EASE_DRAWER }}
+        className="absolute end-0 bottom-0 flex max-h-[92dvh] w-full flex-col [--sheet-x:0%] [--sheet-y:100%] sm:[--sheet-x:100%] sm:[--sheet-y:0%] sm:rtl:[--sheet-x:-100%] rounded-t-3xl border border-border-strong bg-surface-solid shadow-2xl sm:h-full sm:max-h-none sm:max-w-[34rem] sm:rounded-none sm:border-y-0 sm:border-e-0"
+      >
+        <div className="flex items-center gap-3 border-b border-border px-5 py-4 sm:px-7 sm:py-6">
+          <span ref={mark} className="inline-flex shrink-0">
+            {icon}
+          </span>
+          <h2 id="setup-title" className="flex-1 text-lg font-semibold tracking-tight">
+            <AnimatePresence initial={false} mode="wait">
+              <motion.bdi key={title} {...fadeMotion(reduced)}>
+                {title}
+              </motion.bdi>
+            </AnimatePresence>
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t.common.close}
+            className="instrument-press flex size-10 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+          >
+            <X className="size-5" />
+          </button>
+        </div>
+        <motion.div
+          ref={scroll}
+          layoutScroll
+          className="min-h-0 overflow-y-auto overscroll-contain px-5 py-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-7 sm:py-6"
+        >
+          <AnimatePresence initial={false} mode="wait">
+            <motion.div key={title} {...fadeMotion(reduced, 0.18, 0.1)} className="space-y-5">
+              {children}
             </motion.div>
-          )}
-        </AnimatePresence>
-      </section>
+          </AnimatePresence>
+        </motion.div>
+      </motion.div>
+    </motion.dialog>
+  );
+}
+
+function SetupField({
+  label,
+  value,
+  secret = false,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  secret?: boolean;
+  onChange?: (key: string) => void;
+}) {
+  const { t } = useI18n();
+  const strings = t.workspace;
+  const [visible, setVisible] = React.useState(false);
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <div className="text-xs font-medium text-secondary-foreground">{label}</div>
+      <div className="flex min-h-12 items-center gap-2 rounded-xl border border-border bg-inset ps-3 pe-1.5 focus-within:border-border-strong">
+        {secret ? (
+          <>
+            <input
+              type={visible ? 'text' : 'password'}
+              dir="ltr"
+              aria-label={label}
+              className="min-w-0 flex-1 bg-transparent font-mono text-sm outline-none"
+              placeholder="••••"
+              autoComplete="off"
+              spellCheck={false}
+              value={value}
+              onChange={(event) => onChange?.(event.target.value.trim())}
+            />
+            <button
+              type="button"
+              aria-label={visible ? strings.hide : strings.reveal}
+              aria-pressed={visible}
+              onClick={() => setVisible((v) => !v)}
+              className="flex size-9 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground instrument-press"
+            >
+              {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+            </button>
+          </>
+        ) : (
+          <bdi dir="ltr" className="min-w-0 flex-1 py-2 font-mono text-xs break-all">
+            {value}
+          </bdi>
+        )}
+        {value && (
+          <CopyButton
+            iconOnly
+            className="size-8"
+            value={value}
+            ariaLabel={`${t.common.copy} ${label}`}
+            copiedLabel={t.common.copied}
+          />
+        )}
+      </div>
     </div>
+  );
+}
+
+function SetupCode({
+  title,
+  code,
+  target,
+  secret,
+  zdrOnly,
+  install = false,
+}: {
+  title: string;
+  code: string;
+  target: ConnectTarget;
+  secret?: string | null;
+  zdrOnly: boolean;
+  install?: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="overflow-hidden rounded-xl border border-border bg-inset">
+      <div className="flex items-center justify-between gap-2 border-b border-border bg-surface px-4 py-2">
+        <bdi dir="ltr" className="truncate font-mono text-xs text-secondary-foreground">
+          {title}
+        </bdi>
+        <CopyButton
+          value={code}
+          label={install ? t.common.copy : t.connect.copyCode}
+          copiedLabel={t.common.copied}
+          onCopied={() =>
+            void trackFunnelEvent('wireseal_connect_copied', {
+              target,
+              kind: install ? 'install' : 'snippet',
+              zdrOnly,
+            })
+          }
+          className="h-8 rounded-full px-3"
+        />
+      </div>
+      <pre
+        dir="ltr"
+        tabIndex={0}
+        role="region"
+        aria-label={title}
+        className="overflow-x-auto p-4 font-mono text-[12px] leading-5 text-foreground"
+      >
+        <bdi dir="ltr">
+          <HighlightedCode code={secret ? code.replaceAll(secret, '••••') : code} />
+        </bdi>
+      </pre>
+    </div>
+  );
+}
+
+export function ConnectSkeleton({ title }: { title: string }) {
+  const tileGrid = (count: number) => (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {Array.from({ length: count }, (_, n) => (
+        <div
+          key={n}
+          className="h-24 rounded-2xl border border-border bg-surface motion-safe:animate-pulse"
+        />
+      ))}
+    </div>
+  );
+  return (
+    <section aria-busy="true" className={workspaceLayout}>
+      <WorkspaceHeaderStrip title={title} seed={studioSeed('', null)} />
+      <div className="flex min-w-0 flex-col gap-2.5 md:flex-row">
+        <div className="h-10 rounded-full bg-surface-hover md:w-72" />
+        <div className="h-10 rounded-full bg-surface-hover md:w-[20rem]" />
+      </div>
+      <div className="h-11 rounded-xl border border-border bg-inset" />
+      <div className="space-y-6">
+        {tileGrid(STUDIO_APPS.length + 1)}
+        <div className="space-y-3">
+          <div className="h-5 w-28 rounded bg-surface-hover" />
+          {tileGrid(STUDIO_SDKS.length)}
+        </div>
+      </div>
+      <div className="divide-y divide-border border-y border-border">
+        <div className="py-7" />
+        <div className="py-7" />
+      </div>
+    </section>
   );
 }
 

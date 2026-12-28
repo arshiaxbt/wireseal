@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 
+import { Accordion } from '../animated-panels';
 import * as React from 'react';
 import { Bell, Check, ChevronDown, Loader2, Plus, Radio, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -17,7 +18,11 @@ interface ObsConfigItem {
 
 const TARGET_OPTIONS = [
   { id: 'otlp', label: 'OTLP / HTTP', placeholder: 'https://otlp.example.com/v1/traces' },
-  { id: 'langfuse', label: 'Langfuse', placeholder: 'https://cloud.langfuse.com/api/public/ingestion' },
+  {
+    id: 'langfuse',
+    label: 'Langfuse',
+    placeholder: 'https://cloud.langfuse.com/api/public/ingestion',
+  },
   { id: 'posthog', label: 'PostHog', placeholder: 'https://us.i.posthog.com/capture/' },
   { id: 'helicone', label: 'Helicone', placeholder: 'https://api.helicone.ai/v1/log' },
   { id: 'sentry', label: 'Sentry', placeholder: 'https://ingest.sentry.io/api/...' },
@@ -131,7 +136,7 @@ export function ObservabilityPanel({
       setMsg(
         data.ok
           ? `Ping OK (HTTP ${data.status ?? 200})`
-          : data.error ?? `HTTP ${data.status ?? 'ERR'}`,
+          : (data.error ?? `HTTP ${data.status ?? 'ERR'}`),
       );
     } finally {
       setTesting(false);
@@ -201,6 +206,7 @@ export function ObservabilityPanel({
     <section className="border-t border-border pt-4">
       <button
         type="button"
+        aria-controls="trace-open"
         aria-expanded={open}
         onClick={() => {
           userToggledRef.current = true;
@@ -235,7 +241,7 @@ export function ObservabilityPanel({
         />
       </button>
 
-      {open && (
+      <Accordion id="trace-open" open={open}>
         <div className="mt-3 rounded-xl border border-border bg-surface/50 p-4">
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-[10.5px] text-muted-foreground">
@@ -243,6 +249,7 @@ export function ObservabilityPanel({
             </span>
             <button
               type="button"
+              aria-controls="trace-openAdd"
               aria-expanded={openAdd}
               onClick={() => setOpenAdd((v) => !v)}
               className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover"
@@ -252,7 +259,7 @@ export function ObservabilityPanel({
             </button>
           </div>
 
-          {openAdd && (
+          <Accordion id="trace-openAdd" open={openAdd}>
             <div className="mt-3 space-y-2.5 border-t border-border pt-3">
               <div className="grid gap-2 sm:grid-cols-2">
                 <select
@@ -340,7 +347,7 @@ export function ObservabilityPanel({
                 </div>
               </div>
             </div>
-          )}
+          </Accordion>
 
           {loading ? (
             <div className="mt-2.5 text-xs text-muted-foreground">Loading...</div>
@@ -391,7 +398,7 @@ export function ObservabilityPanel({
             </div>
           ) : null}
         </div>
-      )}
+      </Accordion>
     </section>
   );
 }

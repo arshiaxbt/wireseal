@@ -158,7 +158,7 @@ describe('v99 public receipt permalinks & embeddable SVG trust badges', () => {
         'https://wireseal.dev/fa/verify/rcpt_01JWG8K4Q9abcdef',
       );
       expect(buildReceiptBadgeMarkdown('rcpt_01JWG8K4Q9abcdef', 'https://wireseal.dev')).toBe(
-        '[![Wireseal Verified](https://wireseal.dev/api/badge/verified.svg)](https://wireseal.dev/verify/rcpt_01JWG8K4Q9abcdef)',
+        '[Inspect Wireseal receipt](https://wireseal.dev/verify/rcpt_01JWG8K4Q9abcdef)',
       );
       expect(buildTrustBadgeMarkdown('zdr.svg', 'https://wireseal.dev')).toBe(
         '[![Wireseal :zdr fail-closed Ed25519](https://wireseal.dev/api/badge/zdr.svg)](https://wireseal.dev/verify)',

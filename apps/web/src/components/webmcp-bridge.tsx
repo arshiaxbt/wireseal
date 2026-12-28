@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 
+import { buildOpenCodeConfig } from '@/lib/opencode-config';
 import { writeRoutingPrefs } from '@/lib/routing-prefs';
 
 interface ModelContextToolAnnotations {
@@ -438,26 +439,7 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
             'claude',
           ].join('\n');
         } else if (client === 'opencode') {
-          snippet = JSON.stringify(
-            {
-              $schema: 'https://opencode.ai/config.json',
-              provider: {
-                wireseal: {
-                  npm: '@ai-sdk/openai-compatible',
-                  name: 'Wireseal ($0 Free AI)',
-                  options: {
-                    baseURL: `${baseApi}/v1`,
-                    apiKey: '{env:WIRESEAL_API_KEY}',
-                  },
-                  models: {
-                    [composedModel]: { name: composedModel },
-                  },
-                },
-              },
-            },
-            null,
-            2,
-          );
+          snippet = buildOpenCodeConfig(baseApi, composedModel);
         } else if (client === 'cline') {
           snippet = [
             'API Provider: OpenAI Compatible',

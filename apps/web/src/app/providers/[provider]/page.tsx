@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { directoryLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -159,7 +161,6 @@ function buildProviderJsonLd(
         description,
         url: pageUrl,
         image: `${appUrl}${OG_IMAGE_URL}`,
-        datePublished: '2026-01-01',
         dateModified: SEO_LAST_UPDATED_ISO,
         inLanguage: 'en',
         author: {
@@ -326,11 +327,8 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
   const encodedProviderId = encodeURIComponent(provider.id);
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-9 px-5 py-6 pb-16 sm:px-8">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: jsonLd }}
-      />
+    <div className={directoryLayout}>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
 
       {/* Breadcrumb Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4 text-xs">
@@ -341,11 +339,15 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
           <Link prefetch={false} href="/" className="transition-colors duration-150 hover:text-foreground">
             Home
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
-          <Link prefetch={false} href="/providers" className="transition-colors duration-150 hover:text-foreground">
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
+          <Link
+            prefetch={false}
+            href="/providers"
+            className="transition-colors duration-150 hover:text-foreground"
+          >
             Providers
           </Link>
-          <ChevronRight className="size-3.5 opacity-50" aria-hidden="true" />
+          <ChevronRight className="size-3.5 opacity-50 rtl:rotate-180" aria-hidden="true" />
           <span className="font-medium text-foreground" aria-current="page">
             {provider.name}
           </span>
@@ -361,7 +363,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
       </div>
 
       {/* Hero Header */}
-      <header className="space-y-5">
+      <header className="space-y-1.5 border-b border-border pb-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -384,10 +386,8 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
               )}
             </div>
 
-            <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
-              {formatProviderBaseName(provider.name)} Free API
-            </h1>
-            <p className="text-xs text-muted-foreground">
+            <h1 className={pageTitle}>{formatProviderBaseName(provider.name)} Free API</h1>
+            <p className={pageSubtitle}>
               {liveStatus.hasAnyLiveRoute
                 ? `${liveTotalCount}/${models.total} live ${models.total === 1 ? 'model' : 'models'}`
                 : `0/${models.total} live models (Offline)`}{' '}
@@ -469,7 +469,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
             className="flex items-start gap-2 rounded-xl border border-failed-border bg-failed-bg/40 px-4 py-3 text-xs text-foreground"
           >
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-failed" aria-hidden="true" />
-            <div className="space-y-1">
+            <div className="min-w-0 space-y-1.5">
               <p className="font-semibold text-failed">
                 All routes on {provider.name} are currently offline or pruned.
               </p>
@@ -791,18 +791,21 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
         </h2>
         <div className="divide-y divide-border border-y border-border">
           {faqs.map((faq) => (
-            <details key={faq.question} className="group py-3.5">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground">
-                <span>{faq.question}</span>
-                <ChevronRight
-                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
-                  aria-hidden="true"
-                />
-              </summary>
+            <MinimalDisclosure
+              compact
+              key={faq.question}
+              className="group py-3.5"
+              summaryClassName="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-foreground"
+              title={
+                <>
+                  <span>{faq.question}</span>
+                </>
+              }
+            >
               <p className="mt-2 max-w-[74ch] text-xs leading-relaxed text-secondary-foreground">
                 {faq.answer}
               </p>
-            </details>
+            </MinimalDisclosure>
           ))}
         </div>
       </section>

@@ -14,22 +14,25 @@ import { PostHogTracker } from '@/components/posthog-tracker';
 import { LazyOverlays } from '@/components/lazy-overlays';
 import { WebMcpBridge } from '@/components/webmcp-loader';
 
+// Keep the first painted metrics when a web font misses the initial render.
 const geistSans = Geist({
   variable: '--font-geist',
   subsets: ['latin'],
-  display: 'swap',
+  display: 'optional',
 });
 
 const geistMono = Geist_Mono({
   variable: '--font-geist-mono',
   subsets: ['latin'],
-  display: 'swap',
+  display: 'optional',
+  // Use the system monospace stack for code if Geist Mono is late.
+  adjustFontFallback: false,
 });
 
 const vazirmatn = Vazirmatn({
   variable: '--font-vazirmatn',
   subsets: ['arabic'],
-  display: 'swap',
+  display: 'optional',
   preload: false,
 });
 
@@ -293,7 +296,7 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
   return serialized;
 }
 
-const THEME_INIT_SCRIPT = `(function(){try{var p=localStorage.getItem('wireseal-theme');var pref=(p==='dark'||p==='light'||p==='system')?p:'system';var resolved=pref==='system'?(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):pref;document.documentElement.dataset.themePref=pref;document.documentElement.dataset.theme=resolved;}catch(e){document.documentElement.dataset.themePref='system';document.documentElement.dataset.theme='dark';}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{if(localStorage.getItem('wireseal-sidebar-expanded')==='1')document.documentElement.dataset.sidebar='expanded';var p=localStorage.getItem('wireseal-theme');var pref=(p==='dark'||p==='light'||p==='system')?p:'system';var resolved=pref==='system'?(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):pref;document.documentElement.dataset.themePref=pref;document.documentElement.dataset.theme=resolved;}catch(e){document.documentElement.dataset.themePref='system';document.documentElement.dataset.theme='dark';}})();`;
 
 const LOCALE_INIT_SCRIPT = `(function(){try{var p=window.location.pathname||'/';var pm=p.match(/^\\/(fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(?:\\/|$)/);var l=null;if(pm&&pm[1]){l=pm[1];}else if(p==='/'||/^\\/(models|chat|keys|verify|connect|status|observatory|pricing|free-ai-api|sandbox|about|contact|security)\\/?$/.test(p)){l='en';}else{var m=document.cookie.match(/(?:^|;\\s*)wireseal-lang=(en|fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(?:;|$)/);if(m&&m[1]){l=m[1];}else{var s=localStorage.getItem('wireseal-lang');if(/^(en|fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)$/.test(s||'')){l=s;}}}if(l){document.documentElement.lang=l;document.documentElement.dir=(l==='fa'||l==='ar'?'rtl':'ltr');}}catch(e){}})();`;
 

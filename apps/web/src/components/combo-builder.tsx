@@ -30,7 +30,8 @@ import {
   type UserRoutingPresetStep,
 } from '@wireseal/shared/models';
 import { useI18n } from '@/lib/i18n/context';
-import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
+import { useClipboardFeedback } from '@/hooks/use-clipboard-feedback';
+import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL, fadeMotion } from '@/lib/motion';
 import { CopyButton } from './copy-button';
 import { cn } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
@@ -174,7 +175,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
   const [starterError, setStarterError] = React.useState<string | null>(null);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [copiedTemplateId, setCopiedTemplateId] = React.useState<string | null>(null);
+  const { copiedKey: copiedTemplateId, copy } = useClipboardFeedback();
   const slugManuallyEditedRef = React.useRef(false);
   const hydratedComboParamRef = React.useRef<string | null>(null);
 
@@ -388,13 +389,7 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
     if (typeof window === 'undefined') return;
     const encoded = encodeComboTemplate(combo);
     const shareUrl = `${window.location.origin}/connect?combo=${encodeURIComponent(encoded)}`;
-    try {
-      await navigator.clipboard?.writeText(shareUrl);
-      setCopiedTemplateId(combo.id);
-      setTimeout(() => setCopiedTemplateId(null), 1800);
-    } catch {
-      // Ignore clipboard errors
-    }
+    await copy(shareUrl, combo.id);
   }
 
   const combosBySlug = React.useMemo(
@@ -469,90 +464,92 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
                 </div>
 
                 <div className="pt-1">
-                  <AnimatePresence mode="wait" initial={false}>
-                    {existing ? (
-                      <motion.div
-                        key="starter-saved"
-                        initial={
-                          reduceMotion
-                            ? { opacity: 0 }
-                            : { opacity: 0, transform: 'translateY(4px)' }
-                        }
-                        animate={{
-                          opacity: 1,
-                          transform: 'translateY(0px)',
-                          transition: { duration: reduceMotion ? 0.01 : 0.16, ease: EASE_OUT },
-                        }}
-                        exit={
-                          reduceMotion
-                            ? { opacity: 0, transition: { duration: 0.01 } }
-                            : {
-                                opacity: 0,
-                                transform: 'translateY(3px)',
-                                transition: { duration: 0.1, ease: EASE_OUT },
-                              }
-                        }
-                        className="flex flex-wrap items-center justify-between gap-2"
-                      >
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-verified">
-                          <Check className="size-3.5 shrink-0" />
-                          <span>{t.keys.savedCheck.replace(/\s*✓$/, '')}</span>
-                        </span>
-                        <div className="flex items-center gap-3 text-xs">
-                          <CopyButton
-                            value={fullSlug}
-                            label={t.common.copy}
-                            copiedLabel={t.common.copied}
-                          />
+                  <div className="min-h-8">
+                    <AnimatePresence mode="wait" initial={false}>
+                      {existing ? (
+                        <motion.div
+                          key="starter-saved"
+                          initial={
+                            reduceMotion
+                              ? { opacity: 0 }
+                              : { opacity: 0, transform: 'translateY(4px)' }
+                          }
+                          animate={{
+                            opacity: 1,
+                            transform: 'translateY(0px)',
+                            transition: { duration: reduceMotion ? 0.01 : 0.16, ease: EASE_OUT },
+                          }}
+                          exit={
+                            reduceMotion
+                              ? { opacity: 0, transition: { duration: 0.01 } }
+                              : {
+                                  opacity: 0,
+                                  transform: 'translateY(3px)',
+                                  transition: { duration: 0.1, ease: EASE_OUT },
+                                }
+                          }
+                          className="flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-verified">
+                            <Check className="size-3.5 shrink-0" />
+                            <span>{t.keys.savedCheck.replace(/\s*✓$/, '')}</span>
+                          </span>
+                          <div className="flex items-center gap-3 text-xs">
+                            <CopyButton
+                              value={fullSlug}
+                              label={t.common.copy}
+                              copiedLabel={t.common.copied}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => openEditEditor(existing)}
+                              className="cursor-pointer font-medium text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
+                            >
+                              {t.keys.edit}
+                            </button>
+                          </div>
+                        </motion.div>
+                      ) : (
+                        <motion.div
+                          key="starter-add"
+                          initial={
+                            reduceMotion
+                              ? { opacity: 0 }
+                              : { opacity: 0, transform: 'translateY(4px)' }
+                          }
+                          animate={{
+                            opacity: 1,
+                            transform: 'translateY(0px)',
+                            transition: { duration: reduceMotion ? 0.01 : 0.16, ease: EASE_OUT },
+                          }}
+                          exit={
+                            reduceMotion
+                              ? { opacity: 0, transition: { duration: 0.01 } }
+                              : {
+                                  opacity: 0,
+                                  transform: 'translateY(3px)',
+                                  transition: { duration: 0.1, ease: EASE_OUT },
+                                }
+                          }
+                          className="flex flex-wrap items-center justify-between gap-2"
+                        >
                           <button
                             type="button"
-                            onClick={() => openEditEditor(existing)}
-                            className="cursor-pointer font-medium text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
+                            disabled={adding || atLimit}
+                            onClick={() => void handleAddStarterCombo(template)}
+                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
                           >
-                            {t.keys.edit}
+                            {adding ? (
+                              <Loader2 className="size-3 animate-spin" />
+                            ) : (
+                              <Plus className="size-3.5" />
+                            )}
+                            <span>{t.keys.addCombo}</span>
                           </button>
-                        </div>
-                      </motion.div>
-                    ) : (
-                      <motion.div
-                        key="starter-add"
-                        initial={
-                          reduceMotion
-                            ? { opacity: 0 }
-                            : { opacity: 0, transform: 'translateY(4px)' }
-                        }
-                        animate={{
-                          opacity: 1,
-                          transform: 'translateY(0px)',
-                          transition: { duration: reduceMotion ? 0.01 : 0.16, ease: EASE_OUT },
-                        }}
-                        exit={
-                          reduceMotion
-                            ? { opacity: 0, transition: { duration: 0.01 } }
-                            : {
-                                opacity: 0,
-                                transform: 'translateY(3px)',
-                                transition: { duration: 0.1, ease: EASE_OUT },
-                              }
-                        }
-                        className="flex flex-wrap items-center justify-between gap-2"
-                      >
-                        <button
-                          type="button"
-                          disabled={adding || atLimit}
-                          onClick={() => void handleAddStarterCombo(template)}
-                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
-                        >
-                          {adding ? (
-                            <Loader2 className="size-3 animate-spin" />
-                          ) : (
-                            <Plus className="size-3.5" />
-                          )}
-                          <span>{t.keys.addCombo}</span>
-                        </button>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
                 </div>
               </div>
             );
@@ -874,117 +871,123 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
         </AnimatePresence>
 
         {/* Existing Combos List — Clean Hairline Rows */}
-        {loading && combos.length === 0 ? (
-          <div className="py-6 text-center text-xs text-muted-foreground">{t.common.loading}</div>
-        ) : combos.length === 0 ? (
-          <div className="border-t border-border py-8 text-center text-xs text-muted-foreground">
-            {t.keys.comboNoCombos}
-          </div>
-        ) : (
-          <div className="divide-y divide-border border-t border-border">
-            <AnimatePresence initial={false}>
-              {combos.map((combo) => {
-                const comboModelSlug = `${COMBO_MODEL_PREFIX}${combo.slug}`;
-                const copied = copiedTemplateId === combo.id;
-                return (
-                  <motion.div
-                    key={combo.id}
-                    initial={
-                      reduceMotion
-                        ? { opacity: 0 }
-                        : { height: 0, opacity: 0, transform: 'translateY(5px)' }
-                    }
-                    animate={
-                      reduceMotion
-                        ? { opacity: 1, transition: { duration: 0.01 } }
-                        : {
-                            height: 'auto',
-                            opacity: 1,
-                            transform: 'translateY(0px)',
-                            transition: { duration: 0.2, ease: EASE_OUT },
-                          }
-                    }
-                    exit={
-                      reduceMotion
-                        ? { opacity: 0, transition: { duration: 0.01 } }
-                        : {
-                            height: 0,
-                            opacity: 0,
-                            transform: 'translateY(-4px)',
-                            transition: { duration: 0.14, ease: EASE_OUT },
-                          }
-                    }
-                    className="overflow-hidden"
-                  >
-                    <div className="flex flex-col gap-2 py-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <span className="text-sm font-semibold text-foreground">{combo.name}</span>
-                          <code dir="ltr" className="font-mono text-xs text-verified">
-                            {comboModelSlug}
-                          </code>
-                          {combo.zdrOnly && (
-                            <span className="font-mono text-[10.5px] text-verified">
-                              {t.common.zdrOnly}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-3 text-xs">
-                          <CopyButton
-                            value={comboModelSlug}
-                            label={t.keys.comboCopySlug}
-                            copiedLabel={t.common.copied}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyTemplateUrl(combo)}
-                            className={cn(
-                              'inline-flex cursor-pointer items-center gap-1 font-medium instrument-press',
-                              copied ? 'text-verified' : 'text-muted-foreground hover:text-foreground',
-                            )}
-                          >
-                            {copied ? <Check className="size-3" /> : <Link2 className="size-3" />}
-                            <span>{copied ? t.common.copied : t.keys.comboShareUrl}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditEditor(combo)}
-                            aria-label={`Edit ${combo.name}`}
-                            className="cursor-pointer text-muted-foreground hover:text-foreground"
-                          >
-                            <Pencil className="size-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={deletingId === combo.id}
-                            onClick={() => void handleDelete(combo)}
-                            aria-label={`Delete ${combo.name}`}
-                            className="cursor-pointer text-muted-foreground hover:text-failed disabled:opacity-45"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
-                        </div>
+        <div className="divide-y divide-border border-t border-border">
+          <AnimatePresence initial={false}>
+            {combos.length === 0 && (
+              <motion.div
+                key="empty"
+                {...fadeMotion(reduceMotion)}
+                className="py-8 text-center text-xs text-muted-foreground"
+              >
+                {loading ? t.common.loading : t.keys.comboNoCombos}
+              </motion.div>
+            )}
+            {combos.map((combo) => {
+              const comboModelSlug = `${COMBO_MODEL_PREFIX}${combo.slug}`;
+              const copied = copiedTemplateId === combo.id;
+              return (
+                <motion.div
+                  key={combo.id}
+                  initial={
+                    reduceMotion
+                      ? { opacity: 0 }
+                      : { height: 0, opacity: 0, transform: 'translateY(5px)' }
+                  }
+                  animate={
+                    reduceMotion
+                      ? { opacity: 1, transition: { duration: 0.01 } }
+                      : {
+                          height: 'auto',
+                          opacity: 1,
+                          transform: 'translateY(0px)',
+                          transition: { duration: 0.2, ease: EASE_OUT },
+                        }
+                  }
+                  exit={
+                    reduceMotion
+                      ? { opacity: 0, transition: { duration: 0.01 } }
+                      : {
+                          height: 0,
+                          opacity: 0,
+                          transform: 'translateY(-4px)',
+                          transition: { duration: 0.14, ease: EASE_OUT },
+                        }
+                  }
+                  className="overflow-hidden"
+                >
+                  <div className="flex flex-col gap-2 py-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="text-sm font-semibold text-foreground">{combo.name}</span>
+                        <code dir="ltr" className="font-mono text-xs text-verified">
+                          {comboModelSlug}
+                        </code>
+                        {combo.zdrOnly && (
+                          <span className="font-mono text-[10.5px] text-verified">
+                            {t.common.zdrOnly}
+                          </span>
+                        )}
                       </div>
 
-                      <div dir="ltr" className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-                        {combo.steps.map((step, i) => (
-                          <React.Fragment key={`${combo.id}-${i}-${step.modelId}`}>
-                            {i > 0 && <span>→</span>}
-                            <span className="text-secondary-foreground">
-                              {step.modelId}
-                              {step.provider ? ` (${formatProviderShort(step.provider)})` : ''}
-                            </span>
-                          </React.Fragment>
-                        ))}
+                      <div className="flex flex-wrap items-center gap-3 text-xs">
+                        <CopyButton
+                          value={comboModelSlug}
+                          label={t.keys.comboCopySlug}
+                          copiedLabel={t.common.copied}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyTemplateUrl(combo)}
+                          className={cn(
+                            'inline-flex cursor-pointer items-center gap-1 font-medium instrument-press',
+                            copied
+                              ? 'text-verified'
+                              : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          {copied ? <Check className="size-3" /> : <Link2 className="size-3" />}
+                          <span>{copied ? t.common.copied : t.keys.comboShareUrl}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditEditor(combo)}
+                          aria-label={`Edit ${combo.name}`}
+                          className="cursor-pointer text-muted-foreground hover:text-foreground"
+                        >
+                          <Pencil className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingId === combo.id}
+                          onClick={() => void handleDelete(combo)}
+                          aria-label={`Delete ${combo.name}`}
+                          className="cursor-pointer text-muted-foreground hover:text-failed disabled:opacity-45"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
                       </div>
                     </div>
-                  </motion.div>
-                );
-              })}
-            </AnimatePresence>
-          </div>
-        )}
+
+                    <div
+                      dir="ltr"
+                      className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground"
+                    >
+                      {combo.steps.map((step, i) => (
+                        <React.Fragment key={`${combo.id}-${i}-${step.modelId}`}>
+                          {i > 0 && <span>→</span>}
+                          <span className="text-secondary-foreground">
+                            {step.modelId}
+                            {step.provider ? ` (${formatProviderShort(step.provider)})` : ''}
+                          </span>
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  </div>
+                </motion.div>
+              );
+            })}
+          </AnimatePresence>
+        </div>
       </section>
     </div>
   );

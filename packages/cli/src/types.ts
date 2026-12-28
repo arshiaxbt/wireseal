@@ -641,3 +641,86 @@ export interface DiffResult {
   readonly comparisons: readonly DiffPromptComparison[];
   readonly errors: readonly string[];
 }
+
+export type RunClientTarget = 'claude' | 'codex' | 'opencode';
+
+export interface RunSpawnRequest {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly env: NodeJS.ProcessEnv;
+  readonly cwd: string;
+  readonly stdio: 'inherit';
+}
+
+export interface RunSpawnOutcome {
+  readonly exitCode: number;
+  readonly signal: NodeJS.Signals | null;
+}
+
+export type RunSpawnFn = (request: RunSpawnRequest) => Promise<RunSpawnOutcome>;
+
+export interface RunPricingSummary {
+  readonly estimatedUsd: number;
+  readonly hasKnownPricing: boolean;
+  readonly totalTokens: number;
+  readonly pricedTokens: number;
+  readonly unpricedTokens: number;
+  readonly coveragePct: number | null;
+  readonly unpricedModels: readonly string[];
+  readonly methodology: 'list-price-equivalent';
+}
+
+export interface RunSessionReport {
+  readonly client: RunClientTarget;
+  readonly sessionId: string;
+  readonly model: string;
+  readonly zdrOnly: boolean;
+  readonly neverStop: boolean;
+  readonly durationMs: number;
+  readonly exitCode: number;
+  readonly signal: NodeJS.Signals | null;
+  readonly telemetryAvailable: boolean;
+  readonly requestsDelta: number | null;
+  readonly failoversDelta: number | null;
+  readonly promptTokensDelta: number | null;
+  readonly completionTokensDelta: number | null;
+  readonly pricing: RunPricingSummary | null;
+}
+
+export interface RunCommandOptions {
+  readonly client: RunClientTarget;
+  readonly clientArgs?: readonly string[];
+  readonly apiKey?: string;
+  readonly apiBaseUrl?: string;
+  readonly model?: string;
+  readonly zdr?: boolean;
+  readonly neverStop?: boolean;
+  readonly redact?: boolean;
+  readonly cwd?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly fetchFn?: FetchLike;
+  readonly spawnFn?: RunSpawnFn;
+  readonly sessionId?: string;
+  readonly now?: () => number;
+  readonly reportStream?: (text: string) => void;
+  readonly noColor?: boolean;
+}
+
+export interface RunPreparedEnvironment {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly env: NodeJS.ProcessEnv;
+  readonly tempDir: string | null;
+  readonly configPath: string | null;
+  readonly sessionId: string;
+  readonly model: string;
+  readonly zdrOnly: boolean;
+  readonly neverStop: boolean;
+}
+
+export interface RunCommandResult {
+  readonly ok: boolean;
+  readonly exitCode: number;
+  readonly report: RunSessionReport | null;
+  readonly error: string | null;
+}

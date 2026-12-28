@@ -498,8 +498,9 @@ describe('wireseal CLI v4 subcommands & expanded init targets', () => {
       },
       true,
     );
-    expect(formatted).toContain('Failovers Dodged');
+    expect(formatted).toContain('Completed After Failover');
     expect(formatted).toContain('17');
     expect(formatted).toContain('42');
+    expect(formatted).toContain('List-Price Equiv.');
   });
 });

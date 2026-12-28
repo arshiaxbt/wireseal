@@ -388,6 +388,8 @@ export interface RoutedExecutionResult {
   readonly comboSlug?: string;
   readonly neverStop?: boolean;
   readonly queuedMs: number;
+  /** Start timestamp (ms) of the winning upstream attempt, excluding prior failed hops. */
+  readonly attemptStartedAtMs?: number;
 }
 
 export interface NormalizedModelStatusEntry {
@@ -854,6 +856,47 @@ const NEVER_STOP_TRIVIAL_OFFLOAD_MODELS: readonly string[] = [
 export const FAILOVER_FAST_HOP_TTFB_TIMEOUT_MS = 8_000;
 /** Fast-failover TTFB cap for non-final standard / reasoning / frontier hops when another candidate is ready. */
 export const FAILOVER_STANDARD_HOP_TTFB_TIMEOUT_MS = 12_000;
+/** Shared end-to-end first-useful-output deadline for interactive non-reasoning `:never-stop` / alias requests. */
+export const INTERACTIVE_FAILOVER_DEADLINE_MS = 12_000;
+/** Minimum remaining deadline budget required to initiate another failover hop or retry wait. */
+export const MIN_INTERACTIVE_HOP_TIMEOUT_MS = 1_000;
+
+/**
+ * Round-robin interleaves candidates by independent quota pool (`provider:keyLabel`) so
+ * `:never-stop` / alias failover explores distinct healthy accounts before revisiting a second
+ * model on the same slow or exhausted account. Preserves candidate[0] and per-pool score order.
+ */
+function prioritizeIndependentQuotaPools(candidates: readonly RouteCandidate[]): RouteCandidate[] {
+  if (candidates.length <= 2) return [...candidates];
+  const buckets = new Map<string, RouteCandidate[]>();
+  const poolOrder: string[] = [];
+  for (const candidate of candidates) {
+    const poolKey = `${candidate.route.provider}:${candidate.keyLabel}`;
+    let bucket = buckets.get(poolKey);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(poolKey, bucket);
+      poolOrder.push(poolKey);
+    }
+    bucket.push(candidate);
+  }
+  if (poolOrder.length <= 1) return [...candidates];
+  const interleaved: RouteCandidate[] = [];
+  let depth = 0;
+  while (interleaved.length < candidates.length) {
+    let added = false;
+    for (const poolKey of poolOrder) {
+      const item = buckets.get(poolKey)?.[depth];
+      if (item) {
+        interleaved.push(item);
+        added = true;
+      }
+    }
+    if (!added) break;
+    depth++;
+  }
+  return interleaved;
+}
 
 function deprioritizeProviders(
   candidates: readonly RouteCandidate[],
@@ -2430,6 +2473,8 @@ export async function planRouteExecution(options: {
       // Multi-pool fast offload on `trivial` turns for `wireseal/never-stop`, `wireseal/auto-code`,
       // and `wireseal/auto`: prefer connected high-headroom fast routes FIRST so flagship daily
       // quotas are reserved for `standard` and `frontier` turns.
+      const isInlineChain = isInlineModelChain(resolved.requestedId);
+      const resultCandidates = isInlineChain ? list : prioritizeIndependentQuotaPools(list);
       if (isPromptAwareAlias && complexity?.tier === 'trivial' && list.length > 1) {
         const offloadBuckets: RouteCandidate[][] = NEVER_STOP_TRIVIAL_OFFLOAD_MODELS.map(() => []);
         const otherCandidates: RouteCandidate[] = [];
@@ -2460,11 +2505,13 @@ export async function planRouteExecution(options: {
           );
         }
         if (prioritizedOffload.length > 0) {
-          return [...prioritizedOffload, ...otherCandidates];
+          return isInlineChain
+            ? [...prioritizedOffload, ...otherCandidates]
+            : prioritizeIndependentQuotaPools([...prioritizedOffload, ...otherCandidates]);
         }
       }
 
-      return list;
+      return resultCandidates;
     };
 
     let allCandidates = expandAliasCandidates();
@@ -2951,17 +2998,36 @@ export async function executeRoutedInference(options: {
     throw new ClientAbortedError();
   }
 
-  let candidates = plan.candidates;
+  let candidates = [...plan.candidates];
+  const executionStartedAtMs = getCurrentNowMs();
+  const isExplicitReasoningRequest =
+    Boolean(request.reasoning_effort) ||
+    plan.targetModel.category === 'reasoning' ||
+    plan.routeTier === 'frontier';
+  const useInteractiveDeadline =
+    ttfbTimeoutMs === undefined &&
+    !isExplicitReasoningRequest &&
+    (Boolean(plan.neverStop) || (plan.isSemanticAlias && candidates.length > 1));
+  const deadlineAtMs = useInteractiveDeadline
+    ? executionStartedAtMs + INTERACTIVE_FAILOVER_DEADLINE_MS
+    : undefined;
+
   // Only queued dispatches need another read. Other requests may have extended
   // an individual provider/key cooldown since the planner took its snapshot.
   if (typeof plan.preQueueWaitMs === 'number' && plan.preQueueWaitMs > 0) {
-    const waitMs = Math.min(MAX_MICRO_QUEUE_MS, Math.max(100, Math.round(plan.preQueueWaitMs)));
-    await sleep(waitMs);
-    if (signal?.aborted) {
-      throw new ClientAbortedError();
+    const rawWaitMs = Math.min(MAX_MICRO_QUEUE_MS, Math.max(100, Math.round(plan.preQueueWaitMs)));
+    const waitMs =
+      deadlineAtMs !== undefined
+        ? Math.min(rawWaitMs, Math.max(0, deadlineAtMs - getCurrentNowMs() - MIN_INTERACTIVE_HOP_TIMEOUT_MS))
+        : rawWaitMs;
+    if (waitMs > 0) {
+      await sleep(waitMs);
+      if (signal?.aborted) {
+        throw new ClientAbortedError();
+      }
+      queuedMs += waitMs;
+      hasQueued = true;
     }
-    queuedMs += waitMs;
-    hasQueued = true;
     const retryAtMs = now?.() ?? nowMs + queuedMs;
     const active = userId
       ? await getActiveProviderCooldowns(env, { userId, nowMs: retryAtMs })
@@ -2987,14 +3053,40 @@ export async function executeRoutedInference(options: {
 
   const MAX_FAILOVER_ATTEMPTS = 8;
   const failedProviderKeys = new Set<string>();
+  const slowOrThrottledPoolKeys = new Set<string>();
   let upstreamAttempts = 0;
 
   for (let i = 0; i < candidates.length; i++) {
     if (signal?.aborted) {
       throw new ClientAbortedError();
     }
-    const candidate = candidates[i]!;
-    const providerKeyId = `${candidate.route.provider}:${candidate.keyLabel}`;
+    let candidate = candidates[i]!;
+    let providerKeyId = `${candidate.route.provider}:${candidate.keyLabel}`;
+
+    // Prefer independent healthy quota pools before revisiting another model on a slow/429'd account,
+    // except on explicit inline ordered chains (model1,model2,model3) which honor user sequence.
+    if (
+      !isInlineModelChain(plan.requestedModelId) &&
+      slowOrThrottledPoolKeys.has(providerKeyId) &&
+      !failedProviderKeys.has(providerKeyId)
+    ) {
+      const healthyIdx = candidates.findIndex(
+        (other, idx) =>
+          idx > i &&
+          !failedProviderKeys.has(`${other.route.provider}:${other.keyLabel}`) &&
+          !slowOrThrottledPoolKeys.has(`${other.route.provider}:${other.keyLabel}`) &&
+          (plan.isSemanticAlias ||
+            (!other.isFallbackModel && other.model.id === plan.targetModel.id) ||
+            plan.allowFallback),
+      );
+      if (healthyIdx !== -1) {
+        const promoted = candidates[healthyIdx]!;
+        candidates.splice(healthyIdx, 1);
+        candidates.splice(i, 0, promoted);
+        candidate = promoted;
+        providerKeyId = `${candidate.route.provider}:${candidate.keyLabel}`;
+      }
+    }
 
     // Skip candidates sharing a (provider, keyLabel) already proven exhausted/cooldown-failed in this request
     if (failedProviderKeys.has(providerKeyId)) {
@@ -3011,6 +3103,15 @@ export async function executeRoutedInference(options: {
     }
 
     if (upstreamAttempts >= MAX_FAILOVER_ATTEMPTS) {
+      break;
+    }
+    const remainingDeadlineMs =
+      deadlineAtMs !== undefined ? deadlineAtMs - getCurrentNowMs() : undefined;
+    if (
+      remainingDeadlineMs !== undefined &&
+      attemptedErrors.length > 0 &&
+      remainingDeadlineMs <= MIN_INTERACTIVE_HOP_TIMEOUT_MS
+    ) {
       break;
     }
     upstreamAttempts++;
@@ -3047,7 +3148,7 @@ export async function executeRoutedInference(options: {
         candidate.model.category === 'reasoning' ||
         Boolean(request.reasoning_effort) ||
         candidate.model.id === 'google/gemini-4-hydrogen';
-      const candidateTtfbTimeoutMs =
+      const baseCandidateTtfbTimeoutMs =
         ttfbTimeoutMs ??
         (hasNextEligibleCandidate
           ? plan.routeTier === 'trivial' ||
@@ -3063,6 +3164,11 @@ export async function executeRoutedInference(options: {
               : candidate.model.category === 'reasoning' || Boolean(request.reasoning_effort)
                 ? REASONING_UPSTREAM_TTFB_TIMEOUT_MS
                 : DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS);
+      const candidateTtfbTimeoutMs =
+        remainingDeadlineMs !== undefined
+          ? Math.max(MIN_INTERACTIVE_HOP_TIMEOUT_MS, Math.min(baseCandidateTtfbTimeoutMs, remainingDeadlineMs))
+          : baseCandidateTtfbTimeoutMs;
+      const hopStartedAtMs = getCurrentNowMs();
       const upstream = await dispatchToUpstream({
         route: candidate.route,
         servedModelId: candidate.model.id,
@@ -3077,8 +3183,9 @@ export async function executeRoutedInference(options: {
         ...(userId ? { userId } : {}),
         ...(signal ? { signal } : {}),
         ttfbTimeoutMs: candidateTtfbTimeoutMs,
+        ...(deadlineAtMs !== undefined ? { deadlineAtMs } : {}),
         fetchImpl,
-        nowMs: getCurrentNowMs(),
+        nowMs: hopStartedAtMs,
         now: getCurrentNowMs,
       });
 
@@ -3145,6 +3252,7 @@ export async function executeRoutedInference(options: {
         ...(plan.comboSlug ? { comboSlug: plan.comboSlug } : {}),
         ...(plan.neverStop ? { neverStop: true } : {}),
         queuedMs,
+        attemptStartedAtMs: upstream.attemptStartedAtMs ?? hopStartedAtMs,
       };
     } catch (err) {
       if (!(err instanceof UpstreamHttpError)) {
@@ -3238,29 +3346,42 @@ export async function executeRoutedInference(options: {
       const canFailoverToNext = hasEligibleNext;
 
       // V3.2 Smart Micro-Queue (<=4s): when pinned/last-resort hits 429 with retryAfter <= 4s and no
-      // other uncooled candidate exists, perform at most 1 bounded wait and retry cleanly!
+      // other uncooled candidate exists, perform at most 1 bounded wait within remaining deadline &
+      // attempt budget (never refunding upstreamAttempts so retries cannot stack past MAX_FAILOVER_ATTEMPTS).
       if (
         err.status === 429 &&
         // A reactive schema downgrade already retried this candidate. Do not restart negotiation.
         !err.schemaRetrySpent &&
         !canFailoverToNext &&
         !hasQueued &&
+        upstreamAttempts < MAX_FAILOVER_ATTEMPTS &&
         err.retryAfterSeconds !== null &&
         Number.isFinite(err.retryAfterSeconds) &&
         err.retryAfterSeconds >= 0 &&
         err.retryAfterSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
       ) {
         const waitMs = computeMicroQueueWaitMs(err.retryAfterSeconds);
-        await sleep(waitMs);
-        hasQueued = true;
-        queuedMs += waitMs;
-        upstreamAttempts = Math.max(0, upstreamAttempts - 1);
-        i--; // Retry same candidate in place without incrementing failoverCount
-        continue;
+        const remainingBeforeQueueMs =
+          deadlineAtMs !== undefined ? deadlineAtMs - getCurrentNowMs() : Infinity;
+        if (remainingBeforeQueueMs > waitMs + MIN_INTERACTIVE_HOP_TIMEOUT_MS) {
+          await sleep(waitMs);
+          hasQueued = true;
+          queuedMs += waitMs;
+          i--; // Retry same candidate in place without incrementing failoverCount or refunding upstreamAttempts
+          continue;
+        }
       }
 
       if (willExhaustProviderKey) {
         failedProviderKeys.add(providerKeyId);
+      } else if (
+        err.status === 429 ||
+        err.status === 504 ||
+        err.status >= 500 ||
+        err.code === 'upstream_ttfb_timeout' ||
+        err.code === 'upstream_body_timeout'
+      ) {
+        slowOrThrottledPoolKeys.add(providerKeyId);
       }
 
       const errorObservedAtMs =

@@ -354,7 +354,7 @@ function mergeDotEnvContent(
   return `${mergedLines.join('\n')}\n`;
 }
 
-function resolveInitModel(options: InitCommandOptions, inGitRepo: boolean) {
+export function resolveInitModel(options: InitCommandOptions, inGitRepo: boolean) {
   const pinned = options.model?.trim();
   const pins = pinned ? pinned.split(',').map(parseModelSlugModifiers) : [];
   const requiresZdr = pins.some((pin) => pin.modifiers.zdr);
@@ -399,7 +399,7 @@ function resolveInitModel(options: InitCommandOptions, inGitRepo: boolean) {
   return { model: [base, ...suffixes].join(':'), neverStop, zdrOnly, errors };
 }
 
-function buildClaudeCodeConfig(
+export function buildClaudeCodeConfig(
   existing: Record<string, unknown>,
   apiBase: string,
   apiKey: string,
@@ -426,7 +426,7 @@ function buildClaudeCodeConfig(
   };
 }
 
-function buildOpenCodeConfig(
+export function buildOpenCodeConfig(
   existing: Record<string, unknown>,
   apiBase: string,
   zdrOnly: boolean,
@@ -585,7 +585,7 @@ function buildClineInstruction(
   };
 }
 
-function buildCodexConfigToml(
+export function buildCodexConfigToml(
   existingRaw: string | null,
   apiBase: string,
   model: string,

@@ -867,6 +867,7 @@ export interface InvokeOpenAiCompatOptions {
   readonly maxOutputTokens?: number;
   readonly baseUrlOverride?: string;
   readonly ttfbTimeoutMs?: number;
+  readonly deadlineAtMs?: number;
   readonly signal?: AbortSignal;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
@@ -1354,12 +1355,26 @@ async function invokeCandidate(
     if (options.signal?.aborted) {
       throw new ClientAbortedError();
     }
+    const clockNowMs = options.now ? options.now() : Date.now();
+    const effectiveTimeoutMs =
+      options.deadlineAtMs !== undefined
+        ? Math.min(ttfbTimeoutMs, options.deadlineAtMs - clockNowMs)
+        : ttfbTimeoutMs;
+    if (effectiveTimeoutMs <= 0) {
+      throw new UpstreamHttpError({
+        status: 504,
+        message: `Upstream interactive deadline exceeded (${options.provider})`,
+        provider: options.provider,
+        retryAfterSeconds: 15,
+        code: 'upstream_ttfb_timeout',
+      });
+    }
     const abortController = new AbortController();
     let timedOut = false;
     const timeoutHandle = setTimeout(() => {
       timedOut = true;
-      abortController.abort(new Error(`Upstream TTFB timeout after ${ttfbTimeoutMs}ms`));
-    }, ttfbTimeoutMs);
+      abortController.abort(new Error(`Upstream TTFB timeout after ${effectiveTimeoutMs}ms`));
+    }, effectiveTimeoutMs);
     const combinedSignal = options.signal
       ? AbortSignal.any([abortController.signal, options.signal])
       : abortController.signal;
@@ -1502,7 +1517,7 @@ async function invokeCandidate(
   };
 
   const post = async (body: ChatPayload) => {
-    const requestStartedAtMs = Date.now();
+    const requestStartedAtMs = options.now ? options.now() : Date.now();
     const response = await executeUpstreamPost(body);
     const rateLimitObservedAtMs = options.now ? options.now() : options.nowMs;
     const rateLimitHints = parseRateLimitHeaders(response.headers, rateLimitObservedAtMs);
@@ -1511,7 +1526,7 @@ async function invokeCandidate(
   };
 
   // Only a real HTTP rejection can trigger bounded retries, never a 200 error envelope
-  // or an SSE event. Keep retries local to this candidate.
+  // or an SSE event. Keep retries local to this candidate and within any shared deadline.
   let currentPayload = payload;
   let usedJsonSchemaFallback = false;
   let unsupportedParamRetries = 0;
@@ -1523,6 +1538,10 @@ async function invokeCandidate(
     (attempt.response.status === 400 || attempt.response.status === 422) &&
     !isBalanceExhaustedErrorText(attempt.error.errorDetail)
   ) {
+    if (options.deadlineAtMs !== undefined) {
+      const remainingMs = options.deadlineAtMs - (options.now ? options.now() : Date.now());
+      if (remainingMs <= 0) break;
+    }
     if (!usedJsonSchemaFallback) {
       const schemaFallback = buildJsonSchemaFallback(
         currentPayload,
@@ -1668,6 +1687,7 @@ async function invokeCandidate(
       upstreamModelRequested: options.upstreamModelId,
       rateLimitHints,
       rateLimitObservedAtMs,
+      attemptStartedAtMs: requestStartedAtMs,
     };
   }
 
@@ -1748,5 +1768,6 @@ async function invokeCandidate(
     silentSwapDetected,
     rateLimitHints,
     rateLimitObservedAtMs,
+    attemptStartedAtMs: requestStartedAtMs,
   };
 }

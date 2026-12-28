@@ -207,6 +207,8 @@ export function stripWiresealReceiptTrailer(sseText: string): string {
 export function createReceiptHashingStream(options: {
   readonly source: ReadableStream<Uint8Array>;
   readonly startedAtMs: number;
+  /** Start timestamp of the winning upstream attempt so TTFT excludes prior failed hops. */
+  readonly attemptStartedAtMs?: number;
   readonly now: () => number;
   readonly streamProtocol?: 'openai' | 'anthropic' | 'openai-responses';
   readonly willPersistReceipt?: boolean;
@@ -219,6 +221,7 @@ export function createReceiptHashingStream(options: {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   const protocol = options.streamProtocol ?? 'openai';
+  const ttftOriginMs = options.attemptStartedAtMs ?? options.startedAtMs;
 
   const frameSplitter = new IncrementalSseFrameSplitter();
   let ttftMs: number | null = null;
@@ -248,6 +251,85 @@ export function createReceiptHashingStream(options: {
       if (typeof n === 'number' && n > 0) completionTokens = n;
     }
     cachedTokens = Math.max(cachedTokens, extractCachedReadTokens(u));
+  }
+
+  function hasUsefulStreamDelta(frameText: string): boolean {
+    const { event, dataLines } = sseFields(frameText);
+    const data = dataLines.join('\n').trim();
+    if (!data || data === '[DONE]') return false;
+    let parsed: Record<string, unknown>;
+    try {
+      const decoded = JSON.parse(data) as unknown;
+      if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) return false;
+      parsed = decoded as Record<string, unknown>;
+    } catch {
+      return false;
+    }
+
+    if (protocol === 'anthropic') {
+      if (event === 'content_block_delta') {
+        const delta = parsed.delta as Record<string, unknown> | undefined;
+        if (!delta) return false;
+        return (
+          (typeof delta.text === 'string' && delta.text.length > 0) ||
+          (typeof delta.thinking === 'string' && delta.thinking.length > 0) ||
+          (typeof delta.partial_json === 'string' && delta.partial_json.length > 0)
+        );
+      }
+      if (event === 'content_block_start') {
+        const block = parsed.content_block as Record<string, unknown> | undefined;
+        return block?.type === 'tool_use';
+      }
+      return false;
+    }
+
+    if (protocol === 'openai-responses') {
+      const type = parsed.type;
+      if (
+        type === 'response.output_text.delta' ||
+        type === 'response.function_call_arguments.delta' ||
+        type === 'response.reasoning_summary_text.delta' ||
+        type === 'response.reasoning_text.delta'
+      ) {
+        return typeof parsed.delta === 'string' && parsed.delta.length > 0;
+      }
+      if (type === 'response.output_item.added') {
+        const item = parsed.item as Record<string, unknown> | undefined;
+        return item?.type === 'function_call';
+      }
+      return false;
+    }
+
+    if (!Array.isArray(parsed.choices)) return false;
+    for (const rawChoice of parsed.choices) {
+      if (!rawChoice || typeof rawChoice !== 'object') continue;
+      const choice = rawChoice as Record<string, unknown>;
+      const delta = choice.delta as Record<string, unknown> | undefined;
+      if (!delta) continue;
+      if (typeof delta.content === 'string' && delta.content.length > 0) return true;
+      if (typeof delta.reasoning_content === 'string' && delta.reasoning_content.length > 0) return true;
+      if (typeof delta.reasoning === 'string' && delta.reasoning.length > 0) return true;
+      if (typeof delta.refusal === 'string' && delta.refusal.length > 0) return true;
+      if (Array.isArray(delta.tool_calls)) {
+        for (const rawTc of delta.tool_calls) {
+          const tc = rawTc as { function?: { name?: unknown; arguments?: unknown } } | null;
+          if (
+            (typeof tc?.function?.name === 'string' && tc.function.name.length > 0) ||
+            (typeof tc?.function?.arguments === 'string' && tc.function.arguments.length > 0)
+          ) {
+            return true;
+          }
+        }
+      }
+      const fc = delta.function_call as { name?: unknown; arguments?: unknown } | undefined;
+      if (
+        (typeof fc?.name === 'string' && fc.name.length > 0) ||
+        (typeof fc?.arguments === 'string' && fc.arguments.length > 0)
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function inspectSseFrame(frame: string): boolean {
@@ -360,8 +442,8 @@ export function createReceiptHashingStream(options: {
     if (cancelled) return;
     const fullFrame = `${frameText}${delimiter}`;
     const bytes = encoder.encode(fullFrame);
-    if (ttftMs === null && bytes.byteLength > 0) {
-      ttftMs = Math.max(0, options.now() - options.startedAtMs);
+    if (ttftMs === null && hasUsefulStreamDelta(frameText)) {
+      ttftMs = Math.max(0, options.now() - ttftOriginMs);
     }
     const terminal = inspectSseFrame(frameText);
     bytesStreamed += bytes.byteLength;
@@ -421,9 +503,6 @@ export function createReceiptHashingStream(options: {
           }
 
           if (value && value.byteLength > 0) {
-            if (ttftMs === null) {
-              ttftMs = Math.max(0, options.now() - options.startedAtMs);
-            }
             const frames = frameSplitter.push(decoder.decode(value, { stream: true }));
             let emittedAny = false;
             for (const { frame, delimiter } of frames) {

@@ -74,6 +74,22 @@ export {
   type InitResult,
 } from './commands/init.js';
 export {
+  runManagedClient,
+  prepareManagedRunEnvironment,
+  formatRunSessionReport,
+  generateRunSessionId,
+  isSupportedRunClient,
+  SUPPORTED_RUN_CLIENTS,
+  type RunClientTarget,
+  type RunCommandOptions,
+  type RunCommandResult,
+  type RunPreparedEnvironment,
+  type RunSessionReport,
+  type RunSpawnFn,
+  type RunSpawnOutcome,
+  type RunSpawnRequest,
+} from './commands/run.js';
+export {
   runMcpBridge,
   resolveMcpApiKey,
   readApiKeyFromDotEnv,

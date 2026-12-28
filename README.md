@@ -15,6 +15,7 @@
 
 <p>
   <a href="https://github.com/arshiaxbt/wireseal/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/arshiaxbt/wireseal/ci.yml?branch=main&style=flat-square&label=CI"></a>
+  <a href="https://www.bestpractices.dev/projects/18713"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/18713/badge"></a>
   <a href="https://www.npmjs.com/package/@wireseal/sdk"><img alt="npm @wireseal/sdk" src="https://img.shields.io/npm/v/@wireseal/sdk?style=flat-square&label=%40wireseal%2Fsdk&color=10B981"></a>
   <a href="https://pypi.org/project/wireseal/"><img alt="PyPI wireseal" src="https://img.shields.io/pypi/v/wireseal?style=flat-square&label=pypi%20wireseal&color=059669"></a>
   <a href="https://glama.ai/mcp/servers/arshiaxbt/wireseal"><img alt="Glama MCP" src="https://img.shields.io/badge/MCP-Glama%20Verified-18181B?style=flat-square"></a>
@@ -223,6 +224,12 @@ Connect directly over Streamable HTTP (`https://api.wireseal.dev/mcp` · OAuth 2
 <a href="https://glama.ai/mcp/servers/arshiaxbt/wireseal">
   <img width="380" height="200" src="https://glama.ai/mcp/servers/arshiaxbt/wireseal/badge" alt="Wireseal MCP server" />
 </a>
+
+<p>
+  <a href="https://m8ven.ai/mcp/arshiaxbt-wireseal-hdaz6v?s=readme&mp=tqp500._m_97LcEXvbfijf5s5MGpy"><img alt="M8ven Score" src="https://m8ven.ai/badge/mcp/arshiaxbt-wireseal-hdaz6v?v=a276d26d4b574d726ec652242d6b5278"></a>
+  <a href="https://mcprush.com/to/wireseal-verified-free-ai-gateway-mcp?ref=badge"><img alt="Wireseal on mcprush" src="https://mcprush.com/badge/wireseal-verified-free-ai-gateway-mcp/score.svg"></a>
+  <a href="https://mcpservers.org/servers/arshiaxbt/wireseal"><img alt="Listed on mcpservers.org" src="https://mcpservers.org/badge.svg"></a>
+</p>
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/terminal-verify-dark-static.png">

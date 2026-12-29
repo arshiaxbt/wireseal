@@ -42,7 +42,7 @@ import {
 } from './runtime-env';
 import { getPublicApiBaseUrl } from './utils';
 import { publicSigningKeys } from './public-jwks';
-import { fetchVerifierJson } from './verifier-json';
+import { fetchVerifierSigningKeys } from './verifier-json';
 
 export const KV_MODELS_STATUS_KEY = 'models:status:latest';
 export const KV_MODELS_HEALTH_KEY = 'models:health:v1';
@@ -229,13 +229,7 @@ async function fetchPublicJwksUncached(
   const cfEnv = cfEnvInput !== undefined ? cfEnvInput : await getCloudflareEnv();
 
   if (cfEnv?.VERIFIER?.fetch) {
-    const primary = publicSigningKeys(await fetchVerifierJson(
-      cfEnv.VERIFIER,
-      new Request('https://verifier.internal/.well-known/wireseal-jwks.json', {
-        headers: { Accept: 'application/json' },
-        redirect: 'manual',
-      }),
-    ));
+    const primary = await fetchVerifierSigningKeys(cfEnv.VERIFIER);
     if (primary.keys.length) return primary;
   }
 

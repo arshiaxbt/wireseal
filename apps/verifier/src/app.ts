@@ -2,6 +2,7 @@
 import { createReceiptStore } from '@wireseal/db';
 import {
   bytesToBase64Url,
+  canonicalizeAgentCardPayload,
   GATEWAY_VERSION,
   utf8ToBytes,
   type IncidentRecord,
@@ -92,8 +93,8 @@ const AgentCardSignBodySchema = z
   .object({
     card: z
       .object({
-        name: z.string().trim().min(1).max(200),
-        version: z.string().trim().min(1).max(64),
+        name: z.string().max(200).regex(/\S/),
+        version: z.string().max(64).regex(/\S/),
         provider: z
           .object({
             organization: z.literal('Wireseal'),
@@ -105,25 +106,6 @@ const AgentCardSignBodySchema = z
       .passthrough(),
   })
   .strict();
-
-function canonicalizeJsonValue(value: unknown): unknown {
-  if (value === null || typeof value !== 'object') {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    return value.map(canonicalizeJsonValue);
-  }
-  const sorted: Record<string, unknown> = {};
-  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-    a < b ? -1 : a > b ? 1 : 0,
-  );
-  for (const [k, v] of entries) {
-    if (v !== undefined) {
-      sorted[k] = canonicalizeJsonValue(v);
-    }
-  }
-  return sorted;
-}
 
 export function createVerifierApp(deps: VerifierAppDependencies = {}) {
   const app = new Hono<VerifierAppEnv>();
@@ -316,8 +298,7 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
       return c.json({ error: 'Invalid agent card payload', issues: parsed.error.issues }, 400);
     }
 
-    const { signatures: _ignored, ...unsignedCard } = parsed.data.card as Record<string, unknown>;
-    const canonicalPayload = JSON.stringify(canonicalizeJsonValue(unsignedCard));
+    const canonicalPayload = canonicalizeAgentCardPayload(parsed.data.card);
     if (canonicalPayload.length > 65_536) {
       return c.json({ error: 'Agent card payload too large' }, 413);
     }

@@ -2,7 +2,11 @@
 import {
   ACCOUNT_HELP, CATALOG_SUMMARY, EXHAUSTION_HELP, GATEWAY_VERSION, ROUTING_HELP,
 } from '@wireseal/shared/discovery';
-import { signAgentCardJws, type AgentCardJwsSignature } from '@/lib/agent-card-jws';
+import { importPublicKeyFromJwk } from '@wireseal/shared/crypto/receipt';
+import {
+  agentCardSigningKeyId, signAgentCardJws, verifyAgentCardJws, type AgentCardJwsSignature,
+} from '@/lib/agent-card-jws';
+import { fetchVerifierJson, fetchVerifierSigningKeys } from '@/lib/verifier-json';
 import { mcpAuthorizationCode, resolvePublicPortalUrls } from '@/lib/ard-catalog';
 import { getCloudflareEnv, readRuntimeEnvVar } from '@/lib/runtime-env';
 
@@ -118,7 +122,8 @@ export async function GET() {
     const cfEnv = await getCloudflareEnv();
     const internalSecret = await readRuntimeEnvVar('INTERNAL_VERIFIER_SECRET');
     if (cfEnv?.VERIFIER && typeof cfEnv.VERIFIER.fetch === 'function' && internalSecret) {
-      const signRes = await cfEnv.VERIFIER.fetch(
+      const body = await fetchVerifierJson(
+        cfEnv.VERIFIER,
         new Request('https://verifier.internal/internal/sign-agent-card', {
           method: 'POST',
           redirect: 'manual',
@@ -128,14 +133,16 @@ export async function GET() {
           },
           body: JSON.stringify({ card }),
         }),
-      );
-      if (signRes.ok) {
-        const body = (await signRes.json()) as Partial<AgentCardJwsSignature>;
-        if (typeof body.protected === 'string' && typeof body.signature === 'string') {
-          return Response.json(
-            { ...card, signatures: [{ protected: body.protected, signature: body.signature }] },
-            { headers },
-          );
+      ) as Partial<AgentCardJwsSignature> | null;
+      if (typeof body?.protected === 'string' && typeof body.signature === 'string') {
+        const sig = { protected: body.protected, signature: body.signature };
+        const kid = agentCardSigningKeyId(sig);
+        if (kid) {
+          const { keys } = await fetchVerifierSigningKeys(cfEnv.VERIFIER);
+          const jwk = keys.find(key => key.kid === kid);
+          if (jwk && await verifyAgentCardJws(card, sig, await importPublicKeyFromJwk(jwk))) {
+            return Response.json({ ...card, signatures: [sig] }, { headers });
+          }
         }
       }
     }
@@ -143,5 +150,5 @@ export async function GET() {
     // Fall back cleanly to unsigned card if verifier service binding is unavailable
   }
 
-  return Response.json(card, { headers });
+  return Response.json(card, { headers: { ...headers, 'Cache-Control': 'no-store' } });
 }

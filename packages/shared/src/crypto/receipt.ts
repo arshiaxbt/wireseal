@@ -162,6 +162,12 @@ function canonicalizeValue(value: unknown): unknown {
   return sorted;
 }
 
+/** Both Agent Card signers and the detached JWS verifier must use the same unsigned payload. */
+export function canonicalizeAgentCardPayload(card: Record<string, unknown>): string {
+  const { signatures: _signatures, ...unsigned } = card;
+  return JSON.stringify(canonicalizeValue(unsigned));
+}
+
 function serializeCanonicalReceiptCore(validatedCore: WiresealReceiptPayload): string {
   return JSON.stringify(canonicalizeValue(validatedCore));
 }

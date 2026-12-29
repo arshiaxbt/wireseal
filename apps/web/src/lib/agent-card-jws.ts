@@ -3,9 +3,12 @@ import {
   base64UrlToBytes,
   bytesToBase64Url,
   bytesToUtf8,
+  canonicalizeAgentCardPayload,
   importPrivateKeyFromPkcs8Base64,
   utf8ToBytes,
 } from '@wireseal/shared';
+
+export { canonicalizeAgentCardPayload };
 
 export interface AgentCardJwsSignature {
   readonly protected: string;
@@ -20,34 +23,6 @@ export function normalizeEd25519Pkcs8(raw: string): string {
     .replace(/-----END [A-Z0-9 ]+-----/g, '')
     .replace(/\s+/g, '')
     .trim();
-}
-
-function canonicalizeJsonValue(value: unknown): unknown {
-  if (value === null || typeof value !== 'object') {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    return value.map(canonicalizeJsonValue);
-  }
-  const sorted: Record<string, unknown> = {};
-  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-    a < b ? -1 : a > b ? 1 : 0,
-  );
-  for (const [k, v] of entries) {
-    if (v !== undefined) {
-      sorted[k] = canonicalizeJsonValue(v);
-    }
-  }
-  return sorted;
-}
-
-/**
- * Produces canonical JSON over an A2A Agent Card payload with `signatures` stripped
- * and all object keys sorted lexicographically for deterministic JWS signing/verification.
- */
-export function canonicalizeAgentCardPayload(card: Record<string, unknown>): string {
-  const { signatures: _signatures, ...unsignedCard } = card;
-  return JSON.stringify(canonicalizeJsonValue(unsignedCard));
 }
 
 /**
@@ -83,9 +58,17 @@ export async function signAgentCardJws(
   };
 }
 
-/**
- * Verifies an RFC 7515 detached Ed25519 JWS signature over a canonical A2A Agent Card payload.
- */
+export function agentCardSigningKeyId(sig: AgentCardJwsSignature): string | null {
+  try {
+    const header = JSON.parse(bytesToUtf8(base64UrlToBytes(sig.protected))) as Record<string, unknown>;
+    if (header.alg !== 'EdDSA' || typeof header.kid !== 'string' || !header.kid.trim()) return null;
+    return header.kid;
+  } catch {
+    return null;
+  }
+}
+
+/** Verify a detached Ed25519 JWS signature over the canonical A2A Agent Card. */
 export async function verifyAgentCardJws(
   card: Record<string, unknown>,
   sig: AgentCardJwsSignature,
@@ -95,11 +78,7 @@ export async function verifyAgentCardJws(
     if (!sig || typeof sig.protected !== 'string' || typeof sig.signature !== 'string') {
       return false;
     }
-    const headerJson = bytesToUtf8(base64UrlToBytes(sig.protected));
-    const header = JSON.parse(headerJson) as Record<string, unknown>;
-    if (header.alg !== 'EdDSA' || typeof header.kid !== 'string' || !header.kid.trim()) {
-      return false;
-    }
+    if (!agentCardSigningKeyId(sig)) return false;
 
     const sigBytes = base64UrlToBytes(sig.signature);
     if (sigBytes.byteLength !== 64) {

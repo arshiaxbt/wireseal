@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { VerifierServiceBinding } from './runtime-env';
+import { publicSigningKeys } from './public-jwks';
 
 // A binding may outlive its request signal. Bound both dispatch and body reads
 // so a stalled verifier cannot hold up key discovery or an unsigned fallback.
@@ -23,4 +24,15 @@ export async function fetchVerifierJson(binding: VerifierServiceBinding, request
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function fetchVerifierSigningKeys(binding: VerifierServiceBinding) {
+  const raw = await fetchVerifierJson(
+    binding,
+    new Request('https://verifier.internal/.well-known/wireseal-jwks.json', {
+      headers: { Accept: 'application/json' },
+      redirect: 'manual',
+    }),
+  );
+  return publicSigningKeys(raw);
 }

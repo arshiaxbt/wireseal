@@ -233,7 +233,12 @@ function parseWebSourcesCount(val: string | null): number {
   if (val.startsWith('[')) {
     try {
       const parsed: unknown = JSON.parse(val);
-      if (Array.isArray(parsed)) return parsed.length;
+      if (Array.isArray(parsed)) {
+        return parsed.filter(item => {
+          const url = typeof item === 'string' ? item : item?.url;
+          return typeof url === 'string' && isSafeHttpUrl(url.trim());
+        }).length;
+      }
     } catch {
       // fall through
     }
@@ -241,7 +246,7 @@ function parseWebSourcesCount(val: string | null): number {
   return val
     .split(',')
     .map((s) => s.trim())
-    .filter(Boolean).length;
+    .filter(isSafeHttpUrl).length;
 }
 
 function isSafeHttpUrl(raw: string): boolean {

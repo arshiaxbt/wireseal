@@ -424,6 +424,17 @@ type CompletionContext = Pick<
   WiresealProviderErrorOptions, 'url' | 'requestBodyValues' | 'responseHeaders'
 >;
 
+// Malformed JSON should use the same typed provider error as a missing
+// envelope. Propagate transport and abort errors unchanged.
+export async function readProviderJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -448,7 +459,7 @@ function isChatCompletion(json: Record<string, unknown>): json is ChatCompletion
       if (tool.id !== undefined && typeof tool.id !== 'string') return false;
     }
   }
-  return text.some((part) => typeof part === 'string') ||
+  return text.some((part) => typeof part === 'string' && part.length > 0) ||
     (Array.isArray(tool_calls) && tool_calls.length > 0) || choice.finish_reason === 'content_filter';
 }
 
@@ -785,13 +796,14 @@ export class WiresealLanguageModel implements LanguageModelV3 {
     const reader = response.body?.getReader();
     let released = false;
     let cancelled = false;
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
 
     const releaseReader = (reason?: unknown) => {
+      if (drainTimer !== undefined) clearTimeout(drainTimer);
       if (!reader || released) return;
       released = true;
-      const cancellation = reader.cancel(reason).catch(() => {});
+      void reader.cancel(reason).catch(() => {});
       reader.releaseLock();
-      return cancellation;
     };
 
     async function* readParts(): AsyncGenerator<LanguageModelV3StreamPart> {
@@ -802,6 +814,9 @@ export class WiresealLanguageModel implements LanguageModelV3 {
       let metadataSent = false;
       let streamErrored = false;
       let sawChoice = false;
+      let drainBytes = 65_536;
+      let drainLines = 64;
+      let drainDeadline = 0;
       let activeTextId: string | null = null;
       let activeReasoningId: string | null = null;
       let textCounter = 0;
@@ -831,13 +846,13 @@ export class WiresealLanguageModel implements LanguageModelV3 {
         }
       };
 
-      const finalizeToolCalls = () => {
+      const finalizeToolCalls = (emit = true) => {
         for (const tc of toolCalls.values()) {
           if (tc.started && !tc.ended) {
             pending.push({ type: 'tool-input-end', id: tc.id });
             tc.ended = true;
           }
-          if (tc.toolName) {
+          if (emit && tc.toolName) {
             pending.push({
               type: 'tool-call',
               toolCallId: tc.id,
@@ -873,8 +888,12 @@ export class WiresealLanguageModel implements LanguageModelV3 {
         if (error) {
           closeActiveReasoning();
           closeActiveText();
-          toolCalls.clear();
+          finalizeToolCalls(false);
           streamErrored = true;
+          // A receipt can follow an application error. Keep one bounded drain
+          // even if the transport never closes or keeps sending comments.
+          drainDeadline = Date.now() + 250;
+          drainTimer = setTimeout(releaseReader, 250);
           finishReason = { unified: 'error', raw: undefined };
           pending.push({ type: 'error', error });
           return false;
@@ -901,11 +920,11 @@ export class WiresealLanguageModel implements LanguageModelV3 {
 
         if (typeof choice.finish_reason === 'string' && choice.finish_reason.length > 0) {
           finishReason = mapFinishReason(choice.finish_reason);
+          if (choice.finish_reason === 'content_filter') sawChoice = true;
         }
 
         const delta = complete ? choice.message : choice.delta;
         if (!isRecord(delta)) return false;
-        sawChoice = true;
 
         const reasoningDelta =
           typeof delta.reasoning_content === 'string' && delta.reasoning_content.length > 0
@@ -915,6 +934,7 @@ export class WiresealLanguageModel implements LanguageModelV3 {
               : null;
 
         if (reasoningDelta !== null) {
+          sawChoice = true;
           closeActiveText();
           if (activeReasoningId === null) {
             activeReasoningId = `reasoning-${reasoningCounter++}`;
@@ -928,6 +948,7 @@ export class WiresealLanguageModel implements LanguageModelV3 {
         }
 
         if (typeof delta.content === 'string' && delta.content.length > 0) {
+          sawChoice = true;
           closeActiveReasoning();
           if (activeTextId === null) {
             activeTextId = `text-${textCounter++}`;
@@ -970,7 +991,8 @@ export class WiresealLanguageModel implements LanguageModelV3 {
               }
             }
 
-            if (!entry.started && entry.toolName) {
+            if (!entry.started && entry.toolName.trim()) {
+              sawChoice = true;
               entry.started = true;
               pending.push({
                 type: 'tool-input-start',
@@ -1017,6 +1039,14 @@ export class WiresealLanguageModel implements LanguageModelV3 {
       };
 
       const handleLine = (line: string): boolean => {
+        if (streamErrored) {
+          if (--drainLines < 0 || line.length > 65_536 || Date.now() >= drainDeadline) return true;
+          if (line.startsWith(RECEIPT_TRAILER_PREFIX)) {
+            currentMeta = applyStreamReceiptTrailer(currentMeta, line.slice(RECEIPT_TRAILER_PREFIX.length).trim());
+            return true;
+          }
+          return line.startsWith('data:') && line.slice(5).trim() === '[DONE]';
+        }
         if (jsonFallback || (!sawData && line.trimStart().startsWith('{'))) {
           jsonFallback = true;
           jsonLines.push(line);
@@ -1046,9 +1076,12 @@ export class WiresealLanguageModel implements LanguageModelV3 {
       try {
         if (reader) {
           read: for (;;) {
+            if (streamErrored && (released || drainBytes <= 0 || Date.now() >= drainDeadline)) break;
             const { value, done } = await reader.read();
             if (cancelled) return;
-            for (const line of decoder.decode(value)) {
+            const bytes = streamErrored ? value?.subarray(0, drainBytes) : value;
+            if (streamErrored && bytes) drainBytes -= bytes.length;
+            for (const line of decoder.decode(bytes)) {
               if (handleLine(line)) break read;
               if (pending.length) {
                 yield* pending;
@@ -1075,6 +1108,9 @@ export class WiresealLanguageModel implements LanguageModelV3 {
         finalizeToolCalls();
       } catch (error) {
         if (cancelled) return;
+        closeActiveReasoning();
+        closeActiveText();
+        finalizeToolCalls(false);
         if (!streamErrored) pending.push({ type: 'error', error });
         finishReason = { unified: 'error', raw: undefined };
       } finally {
@@ -1101,10 +1137,9 @@ export class WiresealLanguageModel implements LanguageModelV3 {
       cancel(reason) {
         cancelled = true;
         // Interrupt read() directly. Iterator.return() alone waits for it.
-        const cancellation = releaseReader(reason);
+        releaseReader(reason);
         abort.abort(reason);
         void parts.return(undefined);
-        return cancellation;
       },
     }, { highWaterMark: 0 });
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  readProviderJson,
   throwResponseError,
   WiresealProviderError,
   type WiresealLanguageModelConfig,
@@ -133,6 +134,15 @@ function base64ToUint8Array(b64: string): Uint8Array {
 
 const MAX_SAFE_IMAGE_REDIRECTS = 3;
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
+
+function validInlineImage(raw: string): boolean {
+  const encoded = stripDataUrlPrefix(raw);
+  if (!encoded || encoded.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4) return false;
+  const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
+  const length = encoded.length - padding;
+  return length % 4 !== 1 && (!padding || encoded.length % 4 === 0) &&
+    Math.floor(length * 3 / 4) <= MAX_IMAGE_BYTES && /^[a-zA-Z0-9+/]+={0,2}$/.test(encoded);
+}
 
 function matchesImageSignature(type: string, bytes: Uint8Array): boolean {
   const matches = (offset: number, signature: string) => {
@@ -680,7 +690,7 @@ export class WiresealImageModel implements ImageModelV3 {
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
 
     if (contentType.startsWith('image/')) {
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      const bytes = await readDownloadedImage(response, url, body);
       return {
         images: [bytes],
         warnings,
@@ -698,20 +708,24 @@ export class WiresealImageModel implements ImageModelV3 {
       };
     }
 
-    const json = (await response.json()) as {
+    const json = (await readProviderJson(response)) as {
       readonly created?: unknown;
       readonly model?: unknown;
       readonly data?: unknown;
     };
 
-    if (!Array.isArray(json.data)) {
+    if (!Array.isArray(json?.data) || json.data.length === 0 || json.data.some(item =>
+      typeof item?.b64_json === 'string' && item.b64_json.trim()
+        ? !validInlineImage(item.b64_json)
+        : typeof item?.url !== 'string' || !item.url.trim()
+    )) {
       throw new WiresealProviderError({
-        message: 'Wireseal image generation response is missing a valid "data" array.',
+        message: 'Wireseal image generation requires a nonempty "data" array of valid image sources.',
         url,
         requestBodyValues: body,
         statusCode: 502,
         responseHeaders,
-        responseBody: JSON.stringify(json),
+        responseBody: '',
       });
     }
 

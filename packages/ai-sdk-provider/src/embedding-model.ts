@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { throwResponseError, WiresealProviderError, type WiresealLanguageModelConfig } from './language-model.js';
+import { readProviderJson, throwResponseError, WiresealProviderError, type WiresealLanguageModelConfig } from './language-model.js';
 import {
   buildWiresealModelId,
   buildWiresealRequestHeaders,
@@ -371,13 +371,24 @@ export class WiresealEmbeddingModel implements EmbeddingModelV3 {
         batchReceiptIds.push(lastMeta.receiptId);
       }
       lastHeaders = headersToRecord(response.headers);
-      lastBody = await response.json();
+      lastBody = await readProviderJson(response);
 
       const parsed = parseBatchEmbeddings(lastBody, batch.length, {
         url,
         requestBodyValues: body,
         responseHeaders: lastHeaders,
       });
+      const width = allEmbeddings[0]?.length ?? parsed.embeddings[0]?.length;
+      if (!width || parsed.embeddings.some(vector => vector.length !== width)) {
+        throw new WiresealProviderError({
+          message: 'Wireseal embeddings must be nonempty vectors of consistent dimensions across batches.',
+          url,
+          requestBodyValues: body,
+          responseHeaders: lastHeaders,
+          statusCode: 502,
+          responseBody: '',
+        });
+      }
       allEmbeddings.push(...parsed.embeddings);
       if (parsed.tokens !== undefined) {
         totalTokens += parsed.tokens;

@@ -51,6 +51,7 @@ describe('Audit 6B completion validation', () => {
   it.each([
     'null', '[]', '{}', '{"error":"failed"}', '{"choices":[]}', '{"choices":[{}]}',
     '{"choices":[{"message":{}}]}', '{"choices":[{"message":{"content":42}}]}',
+    '{"choices":[{"message":{"content":""},"finish_reason":"stop"}]}',
     '{"choices":[{"message":{"tool_calls":[{}]}}]}', 'invalid JSON',
     '{"choices":[{"message":{"content":"ok"},"finish_reason":42}]}',
   ])('rejects invalid HTTP 200 completion %s in both modes', async (body) => {
@@ -82,6 +83,63 @@ describe('Audit 6B completion validation', () => {
 });
 
 describe('Audit 6B provider streaming', () => {
+  it.each([true, false])('finishes after an error on an open stream (late receipt = %s)', async late => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn(() => new Promise<void>(() => {}));
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('data: {"error":{"message":"busy"}}\n\n'));
+          if (late) controller.enqueue(encoder.encode(': wireseal-receipt {"id":"late"}\n\n'));
+        },
+        cancel,
+      });
+      const done = vi.fn();
+      const pending = streamResponse(new Response(body)).then(done);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(done).toHaveBeenCalledOnce();
+      await pending;
+      const parts = done.mock.calls[0]![0] as LanguageModelV3StreamPart[];
+      expect(parts.map(part => part.type)).toEqual(['stream-start', 'error', 'finish']);
+      expect(parts.at(-1)).toMatchObject({
+        finishReason: { unified: 'error' }, providerMetadata: { wireseal: { receiptId: late ? 'late' : null } },
+      });
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(body.locked).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not await an unresponsive transport on consumer cancellation', async () => {
+    const body = new ReadableStream<Uint8Array>({ cancel: () => new Promise<void>(() => {}) });
+    const model = createWiresealProvider({ fetch: async () => new Response(body) })('m');
+    const { stream } = await model.doStream({ prompt: [] });
+    const closed = vi.fn();
+    void stream.cancel().then(closed);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(closed).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+  });
+
+  it('rejects role-only streams and closes partial text on a transport error', async () => {
+    const roleOnly = await streamResponse(new Response('data: {"choices":[{"delta":{"role":"assistant"}}]}\n\ndata: [DONE]\n\n'));
+    expect.soft(roleOnly.at(-1)).toMatchObject({ finishReason: { unified: 'error' } });
+    let first = true;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (first) controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'));
+        else controller.error(new Error('connection lost'));
+        first = false;
+      },
+    });
+    const parts = await streamResponse(new Response(body));
+    expect(parts.map(part => part.type)).toEqual([
+      'stream-start', 'text-start', 'text-delta', 'text-end', 'error', 'finish',
+    ]);
+  });
+
   it.each(['\r', '\r\n', '\n'])('splits %j across reads without damaging text or trailers', async (eol) => {
     const data = [
       '\uFEFFdata: {"choices":[', 'data: {"delta":{"content":"hi😀\u2028"}}]}', '',
@@ -173,6 +231,29 @@ describe('Audit 6B provider streaming', () => {
 });
 
 describe('Audit 6B embedding order', () => {
+  it('normalizes malformed JSON and source counts in embedding metadata', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response('invalid'))
+      .mockResolvedValueOnce(Response.json({ data: [{ embedding: [1] }] }, {
+        headers: { 'x-wireseal-web-sources': '["https://one.test",null,{"url":"file:///local"}]' },
+      }));
+    const model = createWiresealProvider({ fetch }).textEmbeddingModel('m');
+    await expect.soft(model.doEmbed({ values: ['a'] })).rejects.toMatchObject({ statusCode: 502 });
+    expect(await model.doEmbed({ values: ['a'] })).toMatchObject({
+      providerMetadata: { wireseal: { webSources: 1 } },
+    });
+  });
+
+  it.each([1, 2])('rejects empty or inconsistent vector lengths at batch size %i', async maxEmbeddingsPerCall => {
+    for (const vectors of [[[], [1]], [[1, 2], [3]], ['AACAPw==', [2, 3]]]) {
+      const provider = createWiresealProvider({ fetch: async () => Response.json({
+        data: vectors.splice(0, maxEmbeddingsPerCall).map(embedding => ({ embedding })),
+      }) });
+      await expect(provider.textEmbeddingModel('m', { maxEmbeddingsPerCall }).doEmbed({ values: ['a', 'b'] }))
+        .rejects.toMatchObject({ statusCode: 502 });
+    }
+  });
+
   const embed = (indices: unknown[]) => {
     const data = indices.map((index, i) => ({ index, embedding: [i] }));
     const provider = createWiresealProvider({ fetch: async () => Response.json({ data }) });
@@ -196,6 +277,22 @@ describe('Audit 6B embedding order', () => {
 
 describe('Audit 6B downloaded images', () => {
   const png = [137, 80, 78, 71, 13, 10, 26, 10];
+
+  it('bounds direct image responses and rejects unusable successful envelopes', async () => {
+    const generate = (response: Response) => createWiresealProvider({ fetch: async () => response })
+      .imageModel('m').doGenerate({
+        prompt: 'sky', n: 1, size: undefined, aspectRatio: undefined, seed: undefined, providerOptions: {},
+      });
+    const image = (bytes: number[], length = bytes.length) => new Response(new Uint8Array(bytes), {
+      headers: { 'content-type': 'image/png', 'content-length': String(length) },
+    });
+    for (const response of [
+      image([]), image([1, 2]), image(png, 16 * 1024 * 1024 + 1), Response.json(null), new Response('invalid'),
+      Response.json({ data: [] }), Response.json({ data: [null] }), Response.json({ data: [{ url: ' ' }] }),
+      Response.json({ data: [{ b64_json: 'data:image/png;base64,' }] }), Response.json({ data: [{ b64_json: '@' }] }),
+    ]) await expect.soft(generate(response)).rejects.toMatchObject({ statusCode: 502 });
+    expect((await generate(image(png))).images).toEqual([new Uint8Array(png)]);
+  });
 
   function download(response: Response) {
     const provider = createWiresealProvider({

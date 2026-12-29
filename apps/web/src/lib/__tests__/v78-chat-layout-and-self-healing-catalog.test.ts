@@ -54,6 +54,7 @@ import {
 import { KV_PROVIDER_MANUAL_PAUSES_KEY } from '../admin-controls';
 import { readCachedLiveKvSnapshot, resetLiveKvSnapshotCacheForTests } from '../live-kv-snapshot';
 import { GET as getModels } from '@/app/api/models/route';
+import { readLiveModelFeed } from '../live-model-feed';
 import ModelDetailPage from '@/app/models/[...slug]/page';
 import ProviderDetailPage from '@/app/providers/[provider]/page';
 import { AppProviders } from '@/components/app-providers';
@@ -434,6 +435,51 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
   });
 
   describe('2. GET /api/models Auto-Hides Offline Models by Default & Supports ?include_offline=true', () => {
+    it('caches full, dynamic and availability-only responses independently', async () => {
+      const kv = createMemoryKv();
+      kv.store.set(KV_QUARANTINE_INCIDENTS_KEY, '[]');
+      kv.store.set(KV_MODELS_STATUS_KEY, JSON.stringify(buildBaselineStatusSnapshot()));
+      mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
+      const snapshots = new Map<string, Response>();
+      vi.stubGlobal('caches', { default: {
+        match: async (req: Request) => snapshots.get(req.url)?.clone(),
+        put: async (req: Request, response: Response) => { snapshots.set(req.url, response); },
+      } });
+      const get = async (suffix: string) => {
+        const response = await getModels(new Request('https://wireseal.dev/api/models?include_offline=true' + suffix));
+        expect(response.status).toBe(200);
+        return (await response.json()) as Record<string, unknown> & { models: Array<Record<string, unknown>> };
+      };
+
+      const full = await get('');
+      const dynamic = await get('&view=live');
+      const availability = await get('&view=availability');
+      expect([...snapshots.keys()].filter(k => k.includes('/api/models?'))).toHaveLength(3);
+      expect(readLiveModelFeed(dynamic)?.models.length).toBe(full.models.length);
+      expect(readLiveModelFeed(availability)?.models.length).toBe(full.models.length);
+      const slim = toSlimDirectoryPayload(await getWiresealDirectoryData());
+      expect(dynamic.models).toEqual(JSON.parse(JSON.stringify(slim.modelStates)));
+      expect(dynamic.recentReceipts).toEqual(full.recentReceipts);
+      expect(dynamic.incidents).toEqual(full.incidents);
+      expect(dynamic).not.toHaveProperty('providers');
+      expect(dynamic).not.toHaveProperty('aliases');
+      expect(availability).not.toHaveProperty('recentReceipts');
+      expect(availability).not.toHaveProperty('jwks');
+      expect(availability.models.length).toBeGreaterThan(0);
+      for (const [i, state] of availability.models.entries()) {
+        for (const field of ['id', 'activeProvider', 'liveAvailable', 'verificationState', 'healthState',
+          'healthyRoutes', 'prunedReason', 'offlineRouteKeys']) {
+          expect(state[field]).toEqual(dynamic.models[i]?.[field]);
+        }
+        expect(state).not.toHaveProperty('model');
+        expect(state).not.toHaveProperty('latestReceipt');
+      }
+      expect((await get('&view=unknown')).models[0]).toHaveProperty('model');
+      expect((await get('&view=live')).models[0]).not.toHaveProperty('model');
+      expect((await get('&view=availability&flagship=true&limit=1')).models).toHaveLength(1);
+      expect((await get('&view=availability&q=no-match-here')).models).toEqual([]);
+    });
+
     it('requires a live route on the requested provider for multi-provider models', async () => {
       const kv = createMemoryKv();
       kv.store.set(KV_QUARANTINE_INCIDENTS_KEY, '[]');

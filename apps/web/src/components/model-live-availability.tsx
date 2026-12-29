@@ -72,7 +72,7 @@ export function ModelLiveAvailability({
     controller.signal.addEventListener('abort', clearTimer, { once: true });
 
     try {
-      const res = await fetch(`/api/models?include_offline=true&q=${encodeURIComponent(modelId)}`, {
+      const res = await fetch(`/api/models?include_offline=true&view=availability&q=${encodeURIComponent(modelId)}`, {
         headers: { Accept: 'application/json' },
         cache: 'no-store',
         redirect: 'manual',

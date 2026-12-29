@@ -497,7 +497,7 @@ export function DirectoryProvider({
       setIsLiveLoading(false);
     }, 10_000);
 
-    fetch('/api/models?include_offline=true', {
+    fetch('/api/models?include_offline=true&view=live', {
       redirect: 'manual',
       method: 'GET',
       headers: { Accept: 'application/json' },

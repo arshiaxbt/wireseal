@@ -9,7 +9,10 @@ function isStringList(raw: unknown): raw is string[] {
   return Array.isArray(raw) && raw.every(s => typeof s === 'string');
 }
 
-function hasHealthData(entry: EnrichedModelEntry): boolean {
+type FeedModel = Partial<EnrichedModelEntry> &
+  Pick<EnrichedModelEntry, 'liveAvailable' | 'verificationState'>;
+
+function hasHealthData(entry: FeedModel): boolean {
   if (!entry || typeof entry !== 'object') return false;
   const id = feedModelId(entry);
   return (
@@ -23,14 +26,14 @@ function hasHealthData(entry: EnrichedModelEntry): boolean {
   );
 }
 
-type LiveFeed = Pick<WiresealDirectoryPayload, 'source' | 'generatedAt' | 'models' | 'offlineProviders'> &
-  Partial<WiresealDirectoryPayload>;
+type LiveFeed = Pick<WiresealDirectoryPayload, 'source' | 'generatedAt' | 'offlineProviders'> &
+  Partial<Omit<WiresealDirectoryPayload, 'models'>> & { readonly models: readonly FeedModel[] };
 
 // Both the full directory and filtered detail requests use these fields for live verdicts.
 // A media detail request can legitimately match no LLMs.
 export function readLiveModelFeed(raw: unknown): LiveFeed | null {
   if (!raw || typeof raw !== 'object') return null;
-  const data = raw as Partial<WiresealDirectoryPayload>;
+  const data = raw as Partial<LiveFeed>;
   if (
     !['kv-snapshot', 'catalog-live', 'gateway-live'].includes(data.source ?? '') ||
     typeof data.generatedAt !== 'string' || !Number.isFinite(Date.parse(data.generatedAt)) ||

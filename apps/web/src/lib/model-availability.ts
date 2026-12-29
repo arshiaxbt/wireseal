@@ -19,7 +19,8 @@ export interface EvaluableRoute {
 }
 
 export type DirectoryRouteHealth = Partial<Pick<EnrichedModelEntry,
-  'offlineRouteKeys' | 'liveAvailable' | 'verificationState' | 'healthState' | 'healthyRoutes'>>;
+  'offlineRouteKeys' | 'liveAvailable' | 'verificationState' | 'healthState' | 'healthyRoutes' |
+  'activeProvider' | 'prunedReason'>>;
 
 export interface LiveRouteEvaluation {
   readonly provider: UpstreamProviderId;
@@ -181,7 +182,7 @@ export function formatModelPrivacyTag(model: AvailabilityModel, format: 'text' |
 export function evaluateLlmModelAvailability(
   model: AvailabilityModel,
   options?: {
-    readonly entry?: EnrichedModelEntry | null;
+    readonly entry?: DirectoryRouteHealth | null;
     readonly offlineProviders?: Iterable<UpstreamProviderId> | ReadonlySet<UpstreamProviderId> | null;
     readonly modelHealth?: ModelHealthEntry | null;
     readonly prunedRouteKeys?: ReadonlySet<string> | null;

@@ -8,6 +8,8 @@ import {
 } from '@/lib/edge-cache';
 import {
   getWiresealDirectoryData,
+  toModelAvailability,
+  toSlimModelState,
   type EnrichedModelEntry,
 } from '@/lib/wireseal-data';
 
@@ -59,7 +61,12 @@ export async function GET(request: Request) {
       ? Math.min(500, parsedLimitNum)
       : null;
 
+  // Portal clients already have the static catalog. Keep these projections
+  // opt-in and separate in the edge cache, even when the filters coincide.
+  const requestedView = url.searchParams.get('view');
+  const view = requestedView === 'live' || requestedView === 'availability' ? requestedView : null;
   const canonicalUrl = new URL('/api/models', url.origin);
+  if (view) canonicalUrl.searchParams.set('view', view);
   if (category) canonicalUrl.searchParams.set('category', category);
   if (accessMode) canonicalUrl.searchParams.set('accessMode', accessMode);
   if (provider) canonicalUrl.searchParams.set('provider', provider);
@@ -108,59 +115,69 @@ export async function GET(request: Request) {
   const hiddenOfflineCount = matchingModels.length - allVisibleModels.length;
   const models = limit !== null ? allVisibleModels.slice(0, limit) : allVisibleModels;
 
-  const filteredIds =
-    isUnfiltered && includeOffline && limit === null
-      ? null
-      : new Set(models.map((m) => m.model.id));
-  const eliteSource = filteredIds
-    ? data.eliteModels.filter((m) => filteredIds.has(m.model.id))
-    : data.eliteModels;
-  const optionalByokSource = filteredIds
-    ? data.optionalByokModels.filter((m) => filteredIds.has(m.model.id))
-    : data.optionalByokModels;
-
-  // Deduplicate `recentReceipts` against receipts already embedded in `models[].latestReceipt`
-  // so signed receipts are never serialized twice in the same `/api/models` payload.
-  const embeddedReceiptIds = new Set<string>();
-  for (const entry of models) {
-    if (entry.latestReceipt?.receiptId) {
-      embeddedReceiptIds.add(entry.latestReceipt.receiptId);
-    }
-  }
-  const deduplicatedRecentReceipts = isUnfiltered
-    ? data.recentReceipts.filter((receipt) => !embeddedReceiptIds.has(receipt.receiptId))
-    : [];
-
-  const payload = {
-    source: data.source,
-    incidentsLoaded: data.incidentsLoaded ?? false,
-    generatedAt: data.generatedAt,
-    keyId: data.keyId,
-    jwks: data.jwks,
-    checkpoint: data.checkpoint,
-    models,
-    totalModels: allVisibleModels.length,
-    eliteModels: eliteSource.map(toCompactTierEntry),
-    optionalByokModels: optionalByokSource.map(toCompactTierEntry),
-    eliteModelIds: eliteSource.map((m) => m.id),
-    optionalByokModelIds: optionalByokSource.map((m) => m.id),
-    providers: data.providers,
-    offlineProviders: data.offlineProviders,
-    hiddenOfflineCount,
-    aliases: data.aliases,
-    incidents: data.incidents,
-    recentReceipts: deduplicatedRecentReceipts,
-  };
-
-  const response = NextResponse.json(payload, {
-    headers: {
-      'Cache-Control': MODELS_CACHE_CONTROL,
-    },
-  });
-
+  const response = responseForModels();
   if (edgeCache) {
     await putEdgeCacheAsync(edgeCache, cacheKey, response.clone());
   }
-
   return response;
+
+  function responseForModels() {
+    const shared = {
+      source: data.source,
+      generatedAt: data.generatedAt,
+      offlineProviders: data.offlineProviders,
+      totalModels: allVisibleModels.length,
+      hiddenOfflineCount,
+    };
+    const headers = { 'Cache-Control': MODELS_CACHE_CONTROL };
+    if (view === 'availability') {
+      return NextResponse.json({ ...shared, models: models.map(toModelAvailability) }, { headers });
+    }
+
+    // Deduplicate `recentReceipts` against receipts already embedded in `models[].latestReceipt`
+    // so signed receipts are never serialized twice in the same `/api/models` payload.
+    const embeddedReceiptIds = new Set<string>();
+    for (const entry of models) {
+      if (entry.latestReceipt?.receiptId) {
+        embeddedReceiptIds.add(entry.latestReceipt.receiptId);
+      }
+    }
+    const deduplicatedRecentReceipts = isUnfiltered
+      ? data.recentReceipts.filter((receipt) => !embeddedReceiptIds.has(receipt.receiptId))
+      : [];
+
+    const evidence = {
+      ...shared,
+      incidentsLoaded: data.incidentsLoaded ?? false,
+      keyId: data.keyId,
+      jwks: data.jwks,
+      checkpoint: data.checkpoint,
+      incidents: data.incidents,
+      recentReceipts: deduplicatedRecentReceipts,
+    };
+    if (view === 'live') {
+      return NextResponse.json({ ...evidence, models: models.map(toSlimModelState) }, { headers });
+    }
+
+    const filteredIds =
+      isUnfiltered && includeOffline && limit === null
+        ? null
+        : new Set(models.map((m) => m.model.id));
+    const eliteSource = filteredIds
+      ? data.eliteModels.filter((m) => filteredIds.has(m.model.id))
+      : data.eliteModels;
+    const optionalByokSource = filteredIds
+      ? data.optionalByokModels.filter((m) => filteredIds.has(m.model.id))
+      : data.optionalByokModels;
+    return NextResponse.json({
+      ...evidence,
+      models,
+      eliteModels: eliteSource.map(toCompactTierEntry),
+      optionalByokModels: optionalByokSource.map(toCompactTierEntry),
+      eliteModelIds: eliteSource.map((m) => m.id),
+      optionalByokModelIds: optionalByokSource.map((m) => m.id),
+      providers: data.providers,
+      aliases: data.aliases,
+    }, { headers });
+  }
 }

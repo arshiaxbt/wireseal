@@ -8,7 +8,8 @@ import { useRouter } from 'next/navigation';
 import { Monitor, Moon, Star, Sun } from 'lucide-react';
 import type { LandingFlagship } from '@/lib/landing-flagships';
 import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
-import type { EnrichedModelEntry } from '@/lib/wireseal-data';
+import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
+import { feedModelId, readLiveModelFeed } from '@/lib/live-model-feed';
 import { WiresealLogo } from './wireseal-logo';
 import { useWireseal } from './app-providers';
 import { formatMessage, LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
@@ -74,7 +75,7 @@ interface LandingProps {
   readonly flagshipCandidates: readonly LandingFlagship[];
 }
 
-function FlagshipLinks({ flagshipCandidates }: LandingProps) {
+export function FlagshipLinks({ flagshipCandidates }: LandingProps) {
   const { locale, t } = useI18n();
   const list = React.useRef<HTMLUListElement>(null);
   const [liveIds, setLiveIds] = React.useState<ReadonlySet<string> | null>(null);
@@ -83,16 +84,20 @@ function FlagshipLinks({ flagshipCandidates }: LandingProps) {
     const controller = new AbortController();
     const refresh = async () => {
       try {
-        const response = await fetch('/api/models?flagship=true', { signal: controller.signal });
-        if (!response.ok) return;
-        const { models } = (await response.json()) as { models: EnrichedModelEntry[] };
-        const live = models.filter(
-          (entry) =>
-            entry.liveAvailable !== false &&
-            entry.healthState !== 'pruned' &&
-            entry.healthyRoutes !== 0,
+        const { response, rawResponseBody } = await fetchBoundedText(
+          fetch, '/api/models?flagship=true&view=availability',
+          { signal: controller.signal }, { timeoutMs: 6_000, maxBytes: 256 * 1024 },
         );
-        setLiveIds(new Set(live.map((entry) => entry.model.id)));
+        if (!response.ok || controller.signal.aborted) return;
+        const feed = readLiveModelFeed(JSON.parse(rawResponseBody));
+        if (!feed) return;
+        const ids = new Set<string>();
+        for (const entry of feed.models) {
+          const id = feedModelId(entry);
+          if (id && entry.liveAvailable && entry.verificationState !== 'offline' &&
+              entry.healthState !== 'pruned' && entry.healthyRoutes !== 0) ids.add(id);
+        }
+        setLiveIds(ids);
       } catch {
         // Retain the catalog snapshot when live telemetry is unavailable.
       }

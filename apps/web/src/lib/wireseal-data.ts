@@ -132,6 +132,35 @@ export interface SlimWiresealDirectoryPayload {
   readonly offlineProviders: readonly UpstreamProviderId[];
 }
 
+// The landing page and model details need route health, without receipts or history.
+export function toModelAvailability(entry: EnrichedModelEntry) {
+  return {
+    id: entry.model.id,
+    activeProvider: entry.activeProvider,
+    liveAvailable: entry.liveAvailable,
+    verificationState: entry.verificationState,
+    ...(entry.healthState !== undefined ? { healthState: entry.healthState } : {}),
+    ...(entry.prunedReason !== undefined ? { prunedReason: entry.prunedReason } : {}),
+    ...(entry.healthyRoutes !== undefined ? { healthyRoutes: entry.healthyRoutes } : {}),
+    ...(entry.offlineRouteKeys && entry.offlineRouteKeys.length > 0
+      ? { offlineRouteKeys: entry.offlineRouteKeys }
+      : {}),
+  };
+}
+
+export function toSlimModelState(entry: EnrichedModelEntry): SlimModelDynamicState {
+  return {
+    ...toModelAvailability(entry),
+    trustScore: entry.trustScore,
+    passive: entry.passive,
+    hourly24h: entry.hourly24h,
+    quantization: entry.quantization,
+    latestReceiptId: entry.latestReceiptId,
+    latestReceiptAt: entry.latestReceiptAt,
+    latestReceipt: entry.latestReceipt,
+  };
+}
+
 const SLIM_PAYLOAD_CACHE = new WeakMap<WiresealDirectoryPayload, SlimWiresealDirectoryPayload>();
 
 /**
@@ -150,25 +179,7 @@ export function toSlimDirectoryPayload(
     keyId: full.keyId,
     jwks: full.jwks,
     checkpoint: full.checkpoint,
-    modelStates: full.models.map((entry) => ({
-      id: entry.model.id,
-      activeProvider: entry.activeProvider,
-      liveAvailable: entry.liveAvailable,
-      verificationState: entry.verificationState,
-      ...(entry.healthState !== undefined ? { healthState: entry.healthState } : {}),
-      ...(entry.prunedReason !== undefined ? { prunedReason: entry.prunedReason } : {}),
-      ...(entry.healthyRoutes !== undefined ? { healthyRoutes: entry.healthyRoutes } : {}),
-      ...(entry.offlineRouteKeys && entry.offlineRouteKeys.length > 0
-        ? { offlineRouteKeys: entry.offlineRouteKeys }
-        : {}),
-      trustScore: entry.trustScore,
-      passive: entry.passive,
-      hourly24h: entry.hourly24h,
-      quantization: entry.quantization,
-      latestReceiptId: entry.latestReceiptId,
-      latestReceiptAt: entry.latestReceiptAt,
-      latestReceipt: entry.latestReceipt,
-    })),
+    modelStates: full.models.map(toSlimModelState),
     incidentsLoaded: full.incidentsLoaded ?? false,
     incidents: full.incidents,
     offlineProviders: full.offlineProviders,

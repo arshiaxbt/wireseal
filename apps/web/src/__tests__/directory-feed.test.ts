@@ -74,6 +74,8 @@ it('bounds a stalled feed, retries without cache, and ignores a late result', as
   expect(feed.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
   await act(async () => { directory().retryLiveFeed(); });
   await act(async () => { prior.resolve(Response.json({ ...payload, generatedAt: '2026-03-08T11:19:00Z' })); });
+  expect(feed.mock.calls[0]?.[0]).toContain('view=live');
+  expect(feed.mock.calls[1]?.[0]).toContain('view=live');
   expect(feed.mock.calls[1]?.[1]).toMatchObject({ cache: 'no-store', redirect: 'manual' });
   expect(directory().liveFetchedAt).toBe(payload.generatedAt);
   expect(directory().liveError).toBeNull();

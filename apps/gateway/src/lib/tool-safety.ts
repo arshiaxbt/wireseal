@@ -142,6 +142,24 @@ function validateParsedToolArguments(
   return true;
 }
 
+function isCompletionFunction(value: unknown): boolean {
+  return isPlainJsonObject(value) &&
+    (value.name === undefined || typeof value.name === 'string') &&
+    (value.arguments === undefined || typeof value.arguments === 'string');
+}
+
+/** Check the provider's JSON structure before normalization, unmasking or policy inspection. */
+export function hasCompletionChoices(choices: unknown): boolean {
+  return Array.isArray(choices) && choices.length > 0 && choices.every((choice: unknown) => {
+    if (!isPlainJsonObject(choice) || !isPlainJsonObject(choice.message)) return false;
+    const { content, tool_calls: calls, function_call: legacy } = choice.message;
+    return (content == null || typeof content === 'string' || Array.isArray(content)) &&
+      (legacy == null || isCompletionFunction(legacy)) &&
+      (calls == null || (Array.isArray(calls) && calls.every((call: unknown) =>
+        isPlainJsonObject(call) && isCompletionFunction(call.function))));
+  });
+}
+
 function completedArguments(raw: string): string {
   return raw.trim() ? normalizeToolArguments(raw) : '{}';
 }

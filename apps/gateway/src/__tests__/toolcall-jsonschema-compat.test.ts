@@ -766,3 +766,62 @@ describe('gateway compatibility headers, privacy and signed receipts', () => {
     },
   );
 });
+
+describe('completion envelope integrity', () => {
+  beforeEach(() => {
+    resetAuthCachesForTests();
+    resetEdgeResponseCacheForTests();
+    resetFallbackQuotaLimiterForTests();
+    resetModelStatusCacheForTests();
+  });
+
+  it.each([
+    { tool_calls: { function: { name: 'read_file' } } },
+    { tool_calls: [null] },
+    { tool_calls: [{ function: null }] },
+    { tool_calls: [{ function: 'read_file' }] },
+    { tool_calls: [{ function: { name: 13 } }] },
+    { tool_calls: [{ function: { name: 'read_file', arguments: 1 } }] },
+    { function_call: 'read_file' },
+    { function_call: [] },
+    { function_call: { name: 'read_file', arguments: false } },
+    { content: { text: 'incompatible' } },
+  ] as const)('rejects invalid reply fields before tool inspection %j', async (message) => {
+    await expect(invoke(async () => completion({ ...message }), { tools }))
+      .rejects.toMatchObject({ status: 502, code: 'upstream_invalid_choices' });
+  });
+
+  it('allows provider nulls, length truncation and empty argument strings', async () => {
+    const result = await invoke(async () => Response.json({
+      choices: [
+        { index: 0, message: { content: null, tool_calls: null, function_call: null }, finish_reason: 'length' },
+        { index: 1, message: { content: null, function_call: { name: 'ping' } }, finish_reason: 'function_call' },
+      ],
+    }));
+    if (result.stream) throw new Error('Expected completion');
+    expect(result.completion.choices[1]?.message.function_call?.arguments).toBe('{}');
+  });
+
+  it.each([false, true])('does not count an HTTP 200 error plus choices as success (stream %s)', async stream => {
+    const body = {
+      error: { code: 429, message: 'busy' },
+      choices: [{ index: 0, [stream ? 'delta' : 'message']: { role: 'assistant', content: 'partial' } }],
+    };
+    await expect(invoke(async () => stream
+      ? new Response('data: ' + JSON.stringify(body) + '\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+      : Response.json(body), { stream })).rejects.toMatchObject({ status: 429 });
+  });
+
+  it('fails over a malformed tool array before unmasking and signs only the replacement', async () => {
+    let calls = 0;
+    const result = await runGateway(async () => ++calls === 1
+      ? completion({ content: null, tool_calls: [null] })
+      : completion({ content: 'done' }), {
+        model: model + ':redact', messages: [{ role: 'user', content: 'reader@example.test' }], tools,
+        provider: { order: ['openrouter', 'runcrate'] },
+      }, 'chat/completions', { [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'openrouter,runcrate' });
+    expect(result.status).toBe(200);
+    expect(calls).toBe(2);
+    expect(result.receipt).toMatchObject({ upstreamProvider: 'runcrate', failoverCount: 1, toolCallSafety: 'no-tools' });
+  });
+});

@@ -11,6 +11,7 @@ import { IncrementalSseFrameSplitter } from '../sse-frame-splitter.js';
 import { parseRateLimitHeaders, type RateLimitHints } from '../rate-limit-headers.js';
 import {
   detectSilentModelSwap,
+  hasCompletionChoices,
   normalizeBufferedToolArguments,
   normalizeCompletionToolArguments,
   type ToolChatRequest,
@@ -439,17 +440,16 @@ export function extractHttp200ErrorEnvelope(
   }
   const obj = parsed as {
     error?: unknown;
-    choices?: unknown;
   };
   if (!obj.error) {
     return null;
   }
-  if (Array.isArray(obj.choices) && obj.choices.length > 0) {
-    return null;
-  }
+  // Some providers attach a partial choice to a terminal error (including HTTP 200).
+  // Only scrub diagnostic fields on the error path. Successful content may itself be large JSON.
+  const diagnostic = redactUpstreamAccountFieldsInJson(parsed);
 
   const detail = scrubSecrets(
-    extractUpstreamErrorDetail(parsed, `Upstream ${provider} returned an error envelope in HTTP 200 response`),
+    extractUpstreamErrorDetail(diagnostic, `Upstream ${provider} returned an error envelope in HTTP 200 response`),
   );
 
   let rawCode: number | null = null;
@@ -460,7 +460,8 @@ export function extractHttp200ErrorEnvelope(
       metadata?: { status?: unknown; code?: unknown };
     };
     for (const candidate of [errObj.code, errObj.status, errObj.metadata?.status, errObj.metadata?.code]) {
-      const num = typeof candidate === 'number' ? candidate : Number(candidate);
+      if (typeof candidate !== 'number' && typeof candidate !== 'string') continue;
+      const num = Number(candidate);
       if (Number.isInteger(num) && num >= 400 && num <= 599) {
         rawCode = num;
         break;
@@ -1677,7 +1678,7 @@ async function invokeCandidate(
       let parsed: unknown = null;
       try {
         // Parse raw JSON FIRST so structural identifier redaction never corrupts JSON syntax.
-        parsed = redactUpstreamAccountFieldsInJson(JSON.parse(text));
+        parsed = JSON.parse(text);
       } catch {
         // non-JSON body
       }
@@ -1760,7 +1761,7 @@ async function invokeCandidate(
   }
 
   const http200Err = extractHttp200ErrorEnvelope(
-    redactUpstreamAccountFieldsInJson(rawJson),
+    rawJson,
     options.provider,
     scrubSecrets,
     {
@@ -1772,14 +1773,12 @@ async function invokeCandidate(
     throw http200Err;
   }
 
-  if (!Array.isArray(rawJson?.choices) || rawJson.choices.length === 0 ||
-      rawJson.choices.some((choice) => !choice?.message || typeof choice.message !== 'object' ||
-        Array.isArray(choice.message))) {
+  if (!hasCompletionChoices(rawJson?.choices)) {
     throw new UpstreamHttpError({
       provider: options.provider,
       status: 502,
       code: 'upstream_invalid_choices',
-      message: 'Upstream returned no completion choices',
+      message: 'Upstream returned missing or invalid completion choices',
       retryAfterSeconds: 15,
     });
   }

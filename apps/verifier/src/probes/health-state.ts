@@ -137,6 +137,7 @@ export function isImmediatePruneErrorCode(errorCode: string | undefined): boolea
 export function transitionRouteHealth(
   previous: RouteHealthEntry | undefined,
   outcome: RouteProbeOutcome,
+  passiveFailures?: number,
 ): RouteHealthEntry {
   const checkedAt = outcome.checkedAt;
   const latency =
@@ -145,7 +146,7 @@ export function transitionRouteHealth(
       : undefined;
 
   if (outcome.passed) {
-    const consecutivePasses = (previous?.consecutivePasses ?? 0) + 1;
+    const consecutivePasses = Math.min(Number.MAX_SAFE_INTEGER, (previous?.consecutivePasses ?? 0) + 1);
     const nextState: ModelHealthState =
       previous?.state === 'pruned'
         ? consecutivePasses >= ROUTE_RECOVERY_PASS_THRESHOLD
@@ -171,13 +172,17 @@ export function transitionRouteHealth(
     return RouteHealthEntrySchema.parse(entry);
   }
 
-  const consecutiveFailures = (previous?.consecutiveFailures ?? 0) + 1;
+  const consecutiveFailures = passiveFailures ??
+    Math.min(Number.MAX_SAFE_INTEGER, (previous?.consecutiveFailures ?? 0) + 1);
+  const threshold = outcome.checkSource === 'passive-gateway'
+    ? PASSIVE_FAILURE_PRUNE_THRESHOLD
+    : ROUTE_PRUNE_FAILURE_THRESHOLD;
   const immediate =
     outcome.immediatePrune === true || isImmediatePruneErrorCode(outcome.errorCode);
   const nextState: ModelHealthState =
     previous?.state === 'pruned'
       ? 'pruned'
-      : immediate || consecutiveFailures >= ROUTE_PRUNE_FAILURE_THRESHOLD
+      : immediate || consecutiveFailures >= threshold
         ? 'pruned'
         : 'degraded';
 
@@ -211,8 +216,7 @@ export function parseModelsHealthSnapshot(rawJson: string | null): ModelHealthSn
 }
 
 function asNonNegativeInt(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return 0;
-  return Math.floor(value);
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
 /**
@@ -263,13 +267,12 @@ export function parsePassiveTelemetryObservations(
     if (!rawBucket || typeof rawBucket !== 'object' || Array.isArray(rawBucket)) continue;
     const b = rawBucket as Record<string, unknown>;
 
-    const lastObservedAt =
-      typeof b.lastObservedAt === 'string' && Number.isFinite(Date.parse(b.lastObservedAt))
-        ? b.lastObservedAt
-        : typeof root.updatedAt === 'string' && Number.isFinite(Date.parse(root.updatedAt))
-          ? root.updatedAt
-          : null;
-    if (!lastObservedAt) continue;
+    const observed = RouteHealthEntrySchema.shape.lastCheckedAt.safeParse(b.lastObservedAt ?? root.updatedAt);
+    if (!observed.success) continue;
+    const lastObservedAt = observed.data;
+    if ([b.calls24h, b.successes24h, b.rateLimit429Count24h, b.balance402Count24h,
+      b.error5xxCount24h, b.silentSwapCount24h, b.consecutiveFailures, b.consecutive404Failures]
+      .some(value => value != null && asNonNegativeInt(value) !== value)) continue;
 
     const calls24h = asNonNegativeInt(b.calls24h);
     const successes24h = asNonNegativeInt(b.successes24h);
@@ -281,18 +284,9 @@ export function parsePassiveTelemetryObservations(
       rateLimit429Count24h + balance402Count24h + error5xxCount24h + silentSwapCount24h,
       Math.max(0, calls24h - successes24h),
     );
-    const explicitConsecutive =
-      typeof b.consecutiveFailures === 'number' &&
-      Number.isFinite(b.consecutiveFailures) &&
-      b.consecutiveFailures >= 0
-        ? Math.floor(b.consecutiveFailures)
-        : null;
-    const explicitConsecutive404 =
-      typeof b.consecutive404Failures === 'number' &&
-      Number.isFinite(b.consecutive404Failures) &&
-      b.consecutive404Failures >= 0
-        ? Math.floor(b.consecutive404Failures)
-        : undefined;
+    if (!Number.isSafeInteger(derivedFailures)) continue;
+    const explicitConsecutive = typeof b.consecutiveFailures === 'number' ? b.consecutiveFailures : null;
+    const explicitConsecutive404 = typeof b.consecutive404Failures === 'number' ? b.consecutive404Failures : undefined;
     const hasExplicitConsecutive = explicitConsecutive !== null;
     const consecutiveFailures =
       explicitConsecutive !== null
@@ -463,6 +457,7 @@ export function reconcileModelHealthSnapshot(
       routesByModel.set(outcome.modelId, rMap);
     }
     const prevRoute = rMap.get(outcome.routeKey);
+    if (prevRoute && Date.parse(outcome.checkedAt) <= Date.parse(prevRoute.lastCheckedAt)) continue;
     const nextRoute = transitionRouteHealth(prevRoute, outcome);
     if (prevRoute?.state !== 'pruned' && nextRoute.state === 'pruned') {
       newlyPrunedRoutes++;
@@ -529,18 +524,11 @@ export function reconcileModelHealthSnapshot(
             errorCode: effectiveErrorCode ?? 'passive_failure',
             errorMessage: obs.lastErrorMessage,
             immediatePrune: true,
-          });
-          const adjustedRoute: RouteHealthEntry =
-            nextRoute.consecutiveFailures < obs.consecutiveFailures
-              ? RouteHealthEntrySchema.parse({
-                  ...nextRoute,
-                  consecutiveFailures: obs.consecutiveFailures,
-                })
-              : nextRoute;
-          if (prevRoute?.state !== 'pruned' && adjustedRoute.state === 'pruned') {
+          }, obs.consecutiveFailures);
+          if (prevRoute?.state !== 'pruned' && nextRoute.state === 'pruned') {
             newlyPrunedRoutes++;
           }
-          rMap.set(obs.routeKey, { ...adjustedRoute, credentialClass });
+          rMap.set(obs.routeKey, { ...nextRoute, credentialClass });
           changed = true;
         } else {
           // Account-scoped / transient BYOK failure -> cap at `degraded`, never `pruned`!
@@ -567,47 +555,21 @@ export function reconcileModelHealthSnapshot(
       }
 
       // Shared zero-signup cloud pool: keep full passive pruning (actively re-probed every 15m).
-      const isImmediatePassiveError = isImmediatePruneErrorCode(obs.lastErrorCode);
-
-      if (obs.consecutiveFailures >= PASSIVE_FAILURE_PRUNE_THRESHOLD || isImmediatePassiveError) {
-        const nextRoute = transitionRouteHealth(prevRoute, {
-          modelId: obs.modelId,
-          routeKey: obs.routeKey,
-          passed: false,
-          checkedAt: obs.lastObservedAt,
-          checkSource: 'passive-gateway',
-          errorCode: obs.lastErrorCode ?? 'passive_failure',
-          errorMessage: obs.lastErrorMessage,
-          immediatePrune: true,
-        });
-        const adjustedRoute: RouteHealthEntry =
-          nextRoute.consecutiveFailures < obs.consecutiveFailures
-            ? RouteHealthEntrySchema.parse({
-                ...nextRoute,
-                consecutiveFailures: obs.consecutiveFailures,
-              })
-            : nextRoute;
-        if (prevRoute?.state !== 'pruned' && adjustedRoute.state === 'pruned') {
-          newlyPrunedRoutes++;
-        }
-        rMap.set(obs.routeKey, { ...adjustedRoute, credentialClass });
-        changed = true;
-      } else {
-        const nextRoute = transitionRouteHealth(prevRoute, {
-          modelId: obs.modelId,
-          routeKey: obs.routeKey,
-          passed: false,
-          checkedAt: obs.lastObservedAt,
-          checkSource: 'passive-gateway',
-          errorCode: obs.lastErrorCode ?? 'passive_failure',
-          errorMessage: obs.lastErrorMessage,
-        });
-        if (prevRoute?.state !== 'pruned' && nextRoute.state === 'pruned') {
-          newlyPrunedRoutes++;
-        }
-        rMap.set(obs.routeKey, { ...nextRoute, credentialClass });
-        changed = true;
+      // The gateway's count already includes every failure since the last success.
+      const nextRoute = transitionRouteHealth(prevRoute, {
+        modelId: obs.modelId,
+        routeKey: obs.routeKey,
+        passed: false,
+        checkedAt: obs.lastObservedAt,
+        checkSource: 'passive-gateway',
+        errorCode: obs.lastErrorCode ?? 'passive_failure',
+        errorMessage: obs.lastErrorMessage,
+      }, obs.consecutiveFailures);
+      if (prevRoute?.state !== 'pruned' && nextRoute.state === 'pruned') {
+        newlyPrunedRoutes++;
       }
+      rMap.set(obs.routeKey, { ...nextRoute, credentialClass });
+      changed = true;
     } else if (
       obs.successes24h > 0 &&
       obs.consecutiveFailures === 0 &&

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import {
+  applyChallengeScoreStaleness,
   computeTrustScore,
   createEmptyPassiveModelMetrics,
   HourlyMetricBucketSchema,
@@ -74,6 +75,21 @@ describe('Deterministic Wireseal Trust Score formula', () => {
     expect(score.cappedByCircuitBreaker).toBe(true);
     expect(score.capReason).toBe('latest-probe-failed');
     expect(score.status).toBe('degraded');
+  });
+
+  it('ages freshness on low capped scores without erasing the original reason', () => {
+    const input = {
+      proofTier: 'T1-Audited' as const, passRate7d: 0, toolCallF1: 0, needleRecallScore: 0,
+      zeroSilentFallbackClean: false, stalenessMinutes: 5, merkleLogConsistent: true, latestProbeFailed: true,
+    };
+    for (const quarantined of [false, true]) {
+      const fresh = computeTrustScore({ ...input, quarantined });
+      const aged = applyChallengeScoreStaleness(fresh, 90, { previousEvaluatedAgeMinutes: 5 });
+      expect(aged).toEqual(computeTrustScore({ ...input, quarantined, stalenessMinutes: 90 }));
+      expect(applyChallengeScoreStaleness(aged, 120, { previousEvaluatedAgeMinutes: 90 })).toEqual(aged);
+    }
+    const stale = computeTrustScore({ ...input, latestProbeFailed: false, stalenessMinutes: 90 });
+    expect(applyChallengeScoreStaleness(stale, 120)).toEqual(stale);
   });
 
   it('hard-caps score <= 49 when stalenessMinutes > 60', () => {

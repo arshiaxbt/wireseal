@@ -34,11 +34,7 @@ export function normalizePrivateKeyPemOrBase64(raw: string): string {
 
 const configuredKeyCache = new Map<string, Promise<VerifierSigningKeyMaterial>>();
 
-let cachedEphemeralPair: {
-  readonly keyId: string;
-  readonly keyPair: CryptoKeyPair;
-  readonly publicJwk: Ed25519PublicJwk;
-} | null = null;
+const ephemeralKeys = new Map<string, Promise<VerifierSigningKeyMaterial>>();
 
 /**
  * Derives the public CryptoKey + JWK from a PKCS#8 Ed25519 private key by
@@ -120,19 +116,17 @@ export async function resolveSigningKeyMaterial(
     );
   }
 
-  if (!cachedEphemeralPair || cachedEphemeralPair.keyId !== keyId) {
-    const keyPair = await generateEd25519KeyPair(true);
-    const publicJwk = await exportPublicJwk(keyPair.publicKey, keyId);
-    cachedEphemeralPair = { keyId, keyPair, publicJwk };
+  let pending = ephemeralKeys.get(keyId);
+  if (!pending) {
+    pending = generateEd25519KeyPair(true).then(async pair => ({
+      ...pair, keyId, publicJwk: await exportPublicJwk(pair.publicKey, keyId), ephemeral: true,
+    })).catch(error => {
+      ephemeralKeys.delete(keyId);
+      throw error;
+    });
+    ephemeralKeys.set(keyId, pending);
   }
-
-  return {
-    keyId: cachedEphemeralPair.keyId,
-    privateKey: cachedEphemeralPair.keyPair.privateKey,
-    publicKey: cachedEphemeralPair.keyPair.publicKey,
-    publicJwk: cachedEphemeralPair.publicJwk,
-    ephemeral: true,
-  };
+  return pending;
 }
 
 /**

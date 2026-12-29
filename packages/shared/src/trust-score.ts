@@ -263,16 +263,12 @@ export function applyChallengeScoreStaleness(
     readonly merkleLogConsistent?: boolean;
   },
 ): TrustScoreBreakdown {
-  if (existingScore.cappedByCircuitBreaker) {
-    return existingScore;
-  }
-
   const validStaleness =
     Number.isFinite(stalenessMinutes) && stalenessMinutes >= 0
       ? stalenessMinutes
       : Number.POSITIVE_INFINITY;
 
-  if (validStaleness <= FRESHNESS_FULL_POINTS_MINUTES) {
+  if (validStaleness <= FRESHNESS_FULL_POINTS_MINUTES || existingScore.capReason === 'stale-over-60m') {
     return existingScore;
   }
 
@@ -303,6 +299,10 @@ export function applyChallengeScoreStaleness(
       transparencyScore,
   );
 
+  if (existingScore.cappedByCircuitBreaker) {
+    // Keep the original cap reason while removing any expired freshness points.
+    return { ...existingScore, transparencyScore, total: Math.min(existingScore.total, rawTotal) };
+  }
   if (validStaleness > STALENESS_CIRCUIT_BREAKER_MINUTES) {
     return {
       ...existingScore,

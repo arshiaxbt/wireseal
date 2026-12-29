@@ -34,6 +34,39 @@ import {
 } from './test-helpers.js';
 
 describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine', () => {
+  it('uses the gateway streak for shared passive failures and ignores duplicate active checks', () => {
+    const { model, routeKey } = buildZeroSignupProbeTargets().find(t => t.route.provider === 'kilo-gateway')!;
+    const iso = (step: number) => new Date(Date.UTC(2026, 0, 1, 0, step)).toISOString();
+    const base = { models: [model], probeOutcomes: [], probesExecuted: 0, offlineProviders: new Set<never>() };
+    const observe = (lastObservedAt: string, consecutiveFailures: number) =>
+      parsePassiveTelemetryObservations(JSON.stringify({
+        modelProviders: { [model.id + '::kilo-gateway']: {
+          lastObservedAt, calls24h: 50, successes24h: 34, consecutiveFailures, lastErrorCode: 'upstream_5xx',
+        } },
+      }));
+    let previous = null;
+    for (const [step, failures] of [1, 1, 2, 3].entries()) {
+      const { snapshot } = reconcileModelHealthSnapshot({
+        ...base, previous, nowIso: iso(step), passiveObservations: observe(iso(step), failures),
+      });
+      expect(snapshot.models[model.id]?.routes[routeKey]).toMatchObject({
+        consecutiveFailures: failures, state: failures < 3 ? 'degraded' : 'pruned',
+      });
+      previous = snapshot;
+    }
+    const recovered = reconcileModelHealthSnapshot({
+      ...base, previous, nowIso: iso(5), passiveObservations: [],
+      probeOutcomes: [5, 5, 4].map(step => ({
+        modelId: model.id, routeKey, checkedAt: iso(step), passed: true, checkSource: 'synthetic-zero-signup' as const,
+      })),
+    });
+    expect(recovered.snapshot.models[model.id]?.routes[routeKey]).toMatchObject({
+      state: 'pruned', consecutivePasses: 1, lastCheckedAt: iso(5),
+    });
+    expect(observe('2026-01-01', 1)).toEqual([]);
+    expect(observe(iso(5), Number.MAX_VALUE)).toEqual([]);
+  });
+
   it('ignores a personal quota cooldown on a provider that also supports keyless traffic', async () => {
     const kv = createInstrumentedKV();
     const target = buildZeroSignupProbeTargets().find(t => t.route.provider === 'kilo-gateway')!;
@@ -91,6 +124,8 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
       if (key === KV_MODELS_HEALTH_KEY) throw new Error('KV unavailable');
       return kv.store.get(key) ?? null;
     };
+    expect(await sweep()).toMatchObject({ inputsUnavailable: true, kvWrites: 0, probesExecuted: 1 });
+    kv.get = () => { throw new Error('KV binding unavailable'); };
     expect(await sweep()).toMatchObject({ inputsUnavailable: true, kvWrites: 0, probesExecuted: 1 });
     expect(kv.store.get(KV_MODELS_HEALTH_KEY)).toEqual(previous);
   });

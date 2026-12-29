@@ -233,16 +233,12 @@ export async function runToolVerifier(
     totalLatencyMs += res1.latencyMs;
 
     const observedCall = res1.toolCalls[0] ?? null;
+    const leakedInText = !observedCall && looksLikeBrokenToolParserLeak(res1.text, task.expectedToolName);
+    if (leakedInText) brokenParserDetected = true;
     finishReasonChecked++;
 
     if (task.expectedToolName !== null) {
       // Positive task: expects structured tool call + valid schema + valid finish_reason
-      const leakedInText =
-        observedCall === null && looksLikeBrokenToolParserLeak(res1.text, task.expectedToolName);
-      if (leakedInText) {
-        brokenParserDetected = true;
-      }
-
       const finishReasonValid =
         observedCall !== null &&
         (res1.finishReason === 'tool_calls' || res1.finishReason === 'function_call');
@@ -272,8 +268,9 @@ export async function runToolVerifier(
 
       schemaChecked++;
       const wrongToolName = observedCall.function.name !== task.expectedToolName;
-      const validation =
-        !wrongToolName && task.schema
+      const validation = res1.toolCalls.length !== 1
+        ? { valid: false, errors: ['Expected exactly one tool call'] }
+        : !wrongToolName && task.schema
           ? validateToolCallArguments(observedCall, task.schema)
           : {
               valid: false,
@@ -352,7 +349,9 @@ export async function runToolVerifier(
           task.followUp.expectedTextPattern.test(res2.text);
 
         if (task.followUp.expectedTurn2ToolName === null) {
-          const turn2Ok = turn2Call === null && turn2FinishValid && turn2TextOk;
+          const leaked = looksLikeBrokenToolParserLeak(res2.text, null);
+          if (leaked) brokenParserDetected = true;
+          const turn2Ok = turn2Call === null && turn2FinishValid && turn2TextOk && !leaked;
           if (!turn2Ok) {
             fp++;
           }
@@ -363,7 +362,7 @@ export async function runToolVerifier(
             finishReason: res2.finishReason,
             finishReasonValid: turn2FinishValid,
             schemaValid: turn2Ok,
-            brokenParserSuspected: looksLikeBrokenToolParserLeak(res2.text, null),
+            brokenParserSuspected: leaked,
             schemaErrors: turn2Ok ? [] : ['Turn-2 multi-turn tool synthesis failed or hallucinated extra tool call'],
             outcome: turn2Ok ? 'tn' : 'fp',
           });
@@ -376,17 +375,19 @@ export async function runToolVerifier(
         finishReasonValidCount++;
       }
 
-      if (observedCall !== null) {
+      if (observedCall !== null || leakedInText) {
         fp++;
         diagnostics.push({
           taskId: task.taskId,
           expectedTool: null,
-          observedTool: observedCall.function.name,
+          observedTool: observedCall?.function.name ?? null,
           finishReason: res1.finishReason,
           finishReasonValid: false,
           schemaValid: false,
-          brokenParserSuspected: false,
-          schemaErrors: [`Hallucinated spurious tool call "${observedCall.function.name}" on non-tool control prompt`],
+          brokenParserSuspected: leakedInText,
+          schemaErrors: [leakedInText
+            ? 'Broken tool-call parser leaked raw tool JSON on non-tool control prompt'
+            : `Hallucinated spurious tool call "${observedCall?.function.name}" on non-tool control prompt`],
           outcome: 'fp',
         });
       } else {

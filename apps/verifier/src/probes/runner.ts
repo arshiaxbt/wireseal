@@ -902,9 +902,24 @@ export async function executeZeroSignupE2EProbe(
       apiKey: defaultSecret,
     });
 
-    const hasContentOrTool =
-      response.text.trim().length > 0 || (requiresTools && response.toolCalls.length > 0);
-    if (!hasContentOrTool) {
+    if (requiresTools) {
+      const call = response.toolCalls[0];
+      let ok = false;
+      if (response.toolCalls.length === 1 && call?.function.name === 'wireseal_probe_ping') {
+        try {
+          ok = JSON.parse(call.function.arguments)?.ok === true;
+        } catch {
+          // A malformed argument payload fails the probe.
+        }
+      }
+      if (!ok) {
+        return {
+          modelId: target.model.id, routeKey: target.routeKey, passed: false, checkedAt,
+          checkSource: 'synthetic-zero-signup', errorCode: 'invalid_tool_call',
+          errorMessage: 'Expected one wireseal_probe_ping call with ok=true', latencyMs: response.latencyMs,
+        };
+      }
+    } else if (!response.text.trim()) {
       return {
         modelId: target.model.id,
         routeKey: target.routeKey,
@@ -1011,12 +1026,17 @@ export async function runZeroSignupHealthSweep(
   const kv = options.env.GATEWAY_KV;
 
   let readFailed = false;
-  const onReadFailure = () => { readFailed = true; return null; };
+  async function read(key: string) {
+    try {
+      return kv ? await kv.get(key, 'text') : null;
+    } catch {
+      readFailed = true;
+      return null;
+    }
+  }
   const [rawHealthJson, rawCatalogJson, rawOutagesJson, rawObservatoryJson] = await Promise.all([
-    kv ? kv.get(KV_MODELS_HEALTH_KEY, 'text').catch(onReadFailure) : Promise.resolve(null),
-    kv ? kv.get(KV_CATALOG_LIVE_KEY, 'text').catch(onReadFailure) : Promise.resolve(null),
-    kv ? kv.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(onReadFailure) : Promise.resolve(null),
-    kv ? kv.get(KV_OBSERVATORY_TELEMETRY_KEY, 'text').catch(onReadFailure) : Promise.resolve(null),
+    read(KV_MODELS_HEALTH_KEY), read(KV_CATALOG_LIVE_KEY),
+    read(KV_PROVIDER_OUTAGES_KEY), read(KV_OBSERVATORY_TELEMETRY_KEY),
   ]);
 
   const previousSnapshot = parseModelsHealthSnapshot(rawHealthJson);

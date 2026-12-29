@@ -5,8 +5,8 @@ import type { UpstreamInvoker } from '../types.js';
 import { makeMockResponse } from './test-helpers.js';
 
 describe('Universal K2VV / Auto Exacto Tool-Calling Verifier (@cfworker/json-schema)', () => {
-  it('passes authentic multi-turn tool-calling models with F1 = 1.0 (>= 0.73) and strict JSON Schema validation', async () => {
-    const invoker: UpstreamInvoker = {
+  function passingInvoker(): UpstreamInvoker {
+    return {
       async invoke(req) {
         const lastMsg = req.messages[req.messages.length - 1]!;
         if (lastMsg.role === 'tool') {
@@ -64,11 +64,13 @@ describe('Universal K2VV / Auto Exacto Tool-Calling Verifier (@cfworker/json-sch
         });
       },
     };
+  }
 
+  it('passes authentic multi-turn tool-calling models with F1 = 1.0 (>= 0.73) and strict JSON Schema validation', async () => {
     const outcome = await runToolVerifier({
       provider: 'openrouter',
       upstreamModelId: 'prime-intellect/intellect-4:free',
-      invoker,
+      invoker: passingInvoker(),
     });
 
     expect(outcome.passed).toBe(true);
@@ -80,6 +82,28 @@ describe('Universal K2VV / Auto Exacto Tool-Calling Verifier (@cfworker/json-sch
     expect(outcome.finishReasonValidRate).toBe(1);
     expect(outcome.brokenParserDetected).toBe(false);
     expect(outcome.failureReason).toBeNull();
+  });
+
+  it.each(['extra-call', 'leaked-follow-up', 'leaked-control'] as const)('rejects %s alongside otherwise correct responses', async fault => {
+    const base = passingInvoker();
+    const outcome = await runToolVerifier({
+      provider: 'openrouter', upstreamModelId: 'fixture',
+      invoker: { async invoke(req) {
+        const answer = await base.invoke(req);
+        const isFollowUp = req.messages.at(-1)?.role === 'tool';
+        if (fault === 'extra-call' && answer.toolCalls.length) {
+          return { ...answer, toolCalls: [...answer.toolCalls, { ...answer.toolCalls[0]!, id: 'extra' }] };
+        }
+        if ((fault === 'leaked-follow-up' && isFollowUp) ||
+            (fault === 'leaked-control' && !isFollowUp && !answer.toolCalls.length)) {
+          return { ...answer, text: answer.text + ' <tool_call>{"name":"unexpected"}</tool_call>' };
+        }
+        return answer;
+      } },
+    });
+    expect(outcome.passed).toBe(false);
+    if (fault !== 'extra-call') expect(outcome.brokenParserDetected).toBe(true);
+    expect(outcome.taskDiagnostics.some(d => d.outcome === 'fp' || d.outcome === 'fn')).toBe(true);
   });
 
   it('detects broken upstream tool-call parser leaking raw JSON into text content with finish_reason="stop"', async () => {

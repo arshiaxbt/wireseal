@@ -634,6 +634,25 @@ describe('Codex Audit #2 hardening regressions (verifier)', () => {
     });
     expect(capturedToolsCount).toBe(1);
     expect(toolOutcome.passed).toBe(true);
+    const ping = { id: 'ping_1', type: 'function' as const,
+      function: { name: 'wireseal_probe_ping', arguments: '{"ok":true}' } };
+    for (const toolCalls of [
+      [], [ping, ping], [{ ...ping, function: { ...ping.function, name: 'unexpected' } }],
+      ...['{}', '{"ok":false}', 'not-json'].map(args => [{ ...ping, function: { ...ping.function, arguments: args } }]),
+    ]) {
+      const outcome = await executeZeroSignupE2EProbe({
+        env: { ENVIRONMENT: 'test' }, target: { model: m1, route: r1, routeKey: rk1 }, nowMs,
+        invoker: { invoke: async () => makeMockResponse({ text: 'ok', modelServed: r1.upstreamModelId, toolCalls }) },
+      });
+      expect(outcome).toMatchObject({ passed: false, errorCode: 'invalid_tool_call' });
+    }
+  });
+
+  it('shares one ephemeral signing identity across simultaneous cold dev requests', async () => {
+    const env = { ENVIRONMENT: 'test', WIRESEAL_ED25519_KEY_ID: 'cold-concurrency-test' } as const;
+    const identities = await Promise.all(Array.from({ length: 8 }, () => resolveSigningKeyMaterial(env)));
+    expect(new Set(identities.map(identity => identity.publicKey)).size).toBe(1);
+    await expect(resolveSigningKeyMaterial({ ...env, ENVIRONMENT: 'production' })).rejects.toThrow(/required/);
   });
 
   it('#18: preserves absent upstream model identity as null, fails probes with missing_model_identity, and omits upstreamModelReturned from receipts', async () => {

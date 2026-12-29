@@ -83,6 +83,17 @@ function resolveParam(doc: OpenApiDocument, raw: unknown): JsonRecord | undefine
 }
 
 describe('V8.1 OpenAPI 3.1 Redocly Compliance & Ora.ai 100% API Readiness', () => {
+  it('distinguishes Zero Data Retention from a training opt-out', async () => {
+    const { components } = (await (await getOpenApi()).json()) as OpenApiDocument;
+    const parameter = components.parameters.ZdrHeader?.description;
+    const header = components.headers[WIRESEAL_HEADERS.ZDR_ENFORCED]?.description;
+    for (const description of [parameter, header]) {
+      expect(description).toContain('Zero Data Retention');
+      expect(description).not.toContain('no-training');
+    }
+    expect(parameter).toContain('HTTP 422');
+  });
+
   it('defines explicit security on 100% of operations (0 Redocly security-defined errors)', async () => {
     const res = await getOpenApi();
     expect(res.status).toBe(200);

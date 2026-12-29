@@ -156,7 +156,7 @@ export const tr: Messages = {
     zeroCardPools: 'Kartsız havuzlar',
     decisionAndMultimodalMatches: 'Karar ve Çok Modlu ({count})',
     neverStop: 'Never-Stop',
-    neverStopHint: '402/429 limitlerinde 3 eşdeğer modele otomatik geçiş',
+    neverStopHint: '402/429 limitlerinde uygun eşdeğer modellere otomatik geçiş',
     filterReadyNow: 'Şimdi hazır',
   },
   getKeyModal: {
@@ -565,7 +565,7 @@ export const tr: Messages = {
     inspectReceiptDrawer: 'İmzalı Makbuzu Kanıt Çekmecesinde İncele',
     slugModifiersTitle: 'Satır İçi Slug Değiştiricileri',
     slugModifiersDesc:
-      'Herhangi bir model veya kombo slug’ının sonuna :never-stop (402/429’da eşdeğer modellere otomatik geçiş), :zdr (yalnızca eğitimsiz rotalar), :fast (en düşük gecikmeli sağlayıcı) veya :fallback (isteğe bağlı çoklu model yedekleme) ekleyin.',
+      'Herhangi bir model veya kombo slug’ının sonuna :never-stop (402/429’da eşdeğer modellere otomatik geçiş), :zdr (sıfır veri saklama), :fast (en düşük gecikmeli sağlayıcı) veya :fallback (isteğe bağlı çoklu model yedekleme) ekleyin.',
     defaultModifier: 'varsayılan',
     comboTemplateTitle: 'Paylaşılan Yedek Geçiş Kombo Şablonu',
     comboTemplateSave: 'Komboyu /keys içine kaydet →',
@@ -668,7 +668,7 @@ export const tr: Messages = {
     next: 'Devam Et',
     back: 'Geri',
     finish: 'Tamamla',
-    enforceZdrLabel: 'Yalnızca ZDR zorunlu kıl (yalnızca eğitimsiz rotalar)',
+    enforceZdrLabel: 'Sıfır veri saklama (ZDR) zorunlu olsun',
     oneClickOpenRouter: 'OpenRouter Ücretsiz PKCE ile Tek Tıkla Bağlan',
     addByokInKeys:
       'Veya /keys içinde Tek Tık OAuth (Kilo · BazaarLink · OrcaRouter) ya da Ücretsiz Yenilenen BYOK Anahtarları ekleyin',
@@ -796,7 +796,7 @@ export const tr: Messages = {
       failoverModes: 'Yedek geçiş modları',
       neverStopDesc: 'HTTP 402/429 durumunda seçili amiral gemisi modeller arasında otomatik yönlendirme.',
       peerFailoverDesc:
-        'Önce seçtiğiniz modeli dener; 402/429 durumunda 3 eşdeğer modele otomatik geçer.',
+        'Önce seçtiğiniz modeli dener, 402/429 durumunda uygun eşdeğer modellere otomatik geçer.',
       smokeTestLabel: 'Sohbet Anahtarı Duman Testi (POST /v1/chat/completions):',
       protocolPill: 'OpenAI · Anthropic · MCP · SDK’lar',
       baseUrlLabel: 'Base URL',
@@ -871,7 +871,7 @@ export const tr: Messages = {
       interruptedMessage: 'Bağlantı kesildi.',
       imageAttachError: 'Desteklenmeyen veya okunamayan görüntü. PNG, JPEG, WebP veya GIF kullanın.',
       optionsButtonLabel: 'Yönlendirme ve gizlilik seçenekleri',
-      modZdr: 'Gizli (Eğitim yok)',
+      modZdr: 'Sıfır veri saklama (ZDR)',
       modRedact: 'Sırları gizle',
       modCache: 'Hızlı önbellek',
       webSearchLabel: 'Web araması (:online)',

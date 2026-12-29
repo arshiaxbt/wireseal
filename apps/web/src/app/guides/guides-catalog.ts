@@ -828,7 +828,7 @@ codex --model "deepseek/deepseek-v4.1-flash-1214:zdr:never-stop:redact"`,
       },
       {
         modifier: ':zdr',
-        title: 'Enforce strict no-training routing on private code',
+        title: 'Require zero-retention routes for private code',
         detail:
           'Fail-closed HTTP 422 prevents accidental spillover into non-ZDR free tiers.',
       },
@@ -3659,8 +3659,8 @@ OPENAI_MODEL_LIST=+wireseal/never-stop:redact,+wireseal/never-stop:zdr,+wireseal
       },
       {
         label: 'Prompt Privacy',
-        value: 'Zero prompt logs',
-        detail: 'Append :zdr for strict no-training routes',
+        value: 'Opt-in ZDR',
+        detail: 'Append :zdr to require a zero-retention route or receive HTTP 422',
       },
     ],
     steps: [

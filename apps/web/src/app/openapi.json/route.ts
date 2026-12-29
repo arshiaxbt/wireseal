@@ -310,7 +310,7 @@ export async function GET() {
           in: 'header',
           required: false,
           description:
-            'Enforce fail-closed Zero Data Retention (no-training) routing (`true` or `1`, equivalent to `:zdr` modifier). Returns HTTP 422 `zdr_route_unavailable` if no ZDR route is eligible.',
+            'Enforce fail-closed Zero Data Retention (ZDR) routing (`true` or `1`, equivalent to `:zdr` modifier). Returns HTTP 422 `zdr_route_unavailable` if no ZDR route is eligible.',
           schema: { type: 'string', enum: ['true', '1'] },
         },
         NeverStopHeader: {
@@ -453,7 +453,7 @@ export async function GET() {
           schema: { type: 'string' },
         },
         [WIRESEAL_HEADERS.ZDR_ENFORCED]: {
-          description: 'Whether Zero Data Retention (no-training) route enforcement was active.',
+          description: 'Whether Zero Data Retention (ZDR) route enforcement was active.',
           schema: { type: 'string', enum: ['true', 'false'] },
         },
         [WIRESEAL_HEADERS.TOOL_SAFETY]: {

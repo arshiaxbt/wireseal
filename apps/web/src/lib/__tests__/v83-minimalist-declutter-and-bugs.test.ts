@@ -2,6 +2,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { ALL_GUIDE_PAGES } from '@/app/guides/guides-catalog';
+import { SUPPORTED_LOCALES } from '@/lib/i18n';
+import { getServerMessages } from '@/lib/i18n/server';
 
 const WEB_ROOT = resolve(import.meta.dirname, '../../..');
 
@@ -10,6 +13,23 @@ function readWeb(relPath: string): string {
 }
 
 describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
+  it.each(SUPPORTED_LOCALES)('names the strict ZDR control consistently in %s', (locale) => {
+    const t = getServerMessages(locale);
+    expect(t.extras.chat.modZdr).toContain('ZDR');
+    const policy = t.extras.chat.modZdr.replace(' (ZDR)', '').toLowerCase();
+    expect(t.wizard.enforceZdrLabel.toLowerCase()).toContain(policy);
+    expect(t.connect.slugModifiersDesc).toContain(':zdr');
+    expect(t.connect.slugModifiersDesc.toLowerCase()).toContain(policy);
+    expect(JSON.stringify(t)).not.toMatch(/بدون آموزش \(ZDR\)|ZDR 零训练/);
+    // Peer availability depends on the model, eligible routes and account.
+    expect(t.home.neverStopHint).not.toMatch(/[3۳٣]/);
+    expect(t.extras.connect.peerFailoverDesc).not.toMatch(/[3۳٣]/);
+  });
+
+  it('reserves the retention claim for opt-in ZDR routes in guides', () => {
+    expect(JSON.stringify(ALL_GUIDE_PAGES)).not.toMatch(/strict no-training rout|Zero prompt logs/i);
+  });
+
   it('shares strip geometry while keeping one live canvas per workspace', () => {
     const strip = readWeb('src/components/workspace-header-strip.tsx');
     expect(strip).toContain('<OpticalSilkCanvas');
@@ -171,7 +191,7 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
 
     // Chat options popover shows localized human labels alongside modifier tags, and placeholder fits 1 line on mobile
     expect(composerSrc).toContain('t.extras.chat.modZdr');
-    expect(enLocale).toContain("modZdr: 'Private (No training)'");
+    expect(enLocale).toContain("modZdr: 'Zero data retention (ZDR)'");
     expect(enLocale).toContain("composerPlaceholder: 'Message Wireseal...'");
 
     // Dark-mode Usable | All toggle in Model Picker uses high-contrast active pill

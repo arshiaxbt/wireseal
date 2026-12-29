@@ -156,7 +156,7 @@ export const ar: Messages = {
     zeroCardPools: 'مجموعات بدون بطاقة',
     decisionAndMultimodalMatches: 'القرار والوسائط المتعددة ({count})',
     neverStop: 'Never-Stop',
-    neverStopHint: 'تبديل تلقائي إلى 3 نماذج مكافئة عند حدود 402/429',
+    neverStopHint: 'تبديل تلقائي إلى نماذج مكافئة مؤهلة عند حدود 402/429',
     filterReadyNow: 'جاهز الآن',
   },
   getKeyModal: {
@@ -564,7 +564,7 @@ export const ar: Messages = {
     inspectReceiptDrawer: 'فحص الإيصال الموقَّع في لوحة الإثبات',
     slugModifiersTitle: 'المعدّلات المدمجة في المعرّف',
     slugModifiersDesc:
-      'أضف :never-stop (تبديل تلقائي إلى نماذج مكافئة عند 402/429)، أو :zdr (مسارات دون تدريب فقط)، أو :fast (تفضيل أقل زمن استجابة)، أو :fallback (تبديل اختياري متعدد النماذج) إلى أي معرّف نموذج أو تركيبة.',
+      'أضف :never-stop (تبديل تلقائي إلى نماذج مكافئة عند 402/429)، أو :zdr (عدم الاحتفاظ بالبيانات)، أو :fast (تفضيل أقل زمن استجابة)، أو :fallback (تبديل اختياري متعدد النماذج) إلى أي معرّف نموذج أو تركيبة.',
     defaultModifier: 'افتراضي',
     comboTemplateTitle: 'قالب تركيبة تبديل تلقائي مشترك',
     comboTemplateSave: 'حفظ التركيبة في /keys ←',
@@ -667,7 +667,7 @@ export const ar: Messages = {
     next: 'متابعة',
     back: 'رجوع',
     finish: 'إنهاء',
-    enforceZdrLabel: 'فرض ZDR فقط (مسارات دون تدريب فقط)',
+    enforceZdrLabel: 'فرض عدم الاحتفاظ بالبيانات (ZDR)',
     oneClickOpenRouter: 'ربط OpenRouter المجاني PKCE بنقرة واحدة',
     addByokInKeys:
       'أو أضف OAuth بنقرة واحدة (Kilo · BazaarLink · OrcaRouter) أو مفاتيح BYOK مجانية متجددة في /keys',
@@ -795,7 +795,7 @@ export const ar: Messages = {
       failoverModes: 'أوضاع التبديل التلقائي',
       neverStopDesc: 'توجيه تلقائي عبر النماذج الرائدة المختارة عند HTTP 402/429.',
       peerFailoverDesc:
-        'يجرّب نموذجك المختار أولاً، ثم يبدّل تلقائياً عبر 3 نماذج مكافئة عند 402/429.',
+        'يجرّب نموذجك المختار أولاً، ثم يبدّل تلقائياً عبر نماذج مكافئة مؤهلة عند 402/429.',
       smokeTestLabel: 'اختبار سريع لمفتاح المحادثة (POST /v1/chat/completions):',
       protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
       baseUrlLabel: 'Base URL',
@@ -870,7 +870,7 @@ export const ar: Messages = {
       interruptedMessage: 'انقطع الاتصال.',
       imageAttachError: 'صورة غير مدعومة أو تعذّرت قراءتها. استخدم PNG أو JPEG أو WebP أو GIF.',
       optionsButtonLabel: 'خيارات التوجيه والخصوصية',
-      modZdr: 'خاص (دون تدريب)',
+      modZdr: 'عدم الاحتفاظ بالبيانات (ZDR)',
       modRedact: 'إخفاء الأسرار',
       modCache: 'تخزين مؤقت سريع',
       webSearchLabel: 'بحث الويب (:online)',

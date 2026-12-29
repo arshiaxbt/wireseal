@@ -817,6 +817,19 @@ export async function loadModelStatusMap(
   return out;
 }
 
+// The configured display chain is a preference. Semantic routing can rank any
+// compatible model, so discovery and MCP preflight need the same pool as dispatch.
+function aliasPool(models: readonly WiresealModel[]) {
+  return { models, routes: models.flatMap((model) => model.routes) };
+}
+
+const allAliasModels = aliasPool(ALL_MODELS);
+const visionAliasModels = aliasPool(ALL_MODELS.filter((model) => model.supportsVision));
+
+export function semanticAliasPool(id: string) {
+  return id === 'wireseal/vision' ? visionAliasModels : allAliasModels;
+}
+
 export function isRouteQuarantined(
   status: NormalizedModelStatusEntry | undefined,
   provider: UpstreamProviderId,
@@ -2406,12 +2419,9 @@ export async function planRouteExecution(options: {
         ? classifyPromptComplexity(options.complexityInput)
         : undefined;
 
-    const scopeFilteredModels = ALL_MODELS.filter((model) => {
-      if (alias.id === 'wireseal/vision' && !model.supportsVision) {
-        return false;
-      }
-      return isWiresealModelAllowedByPrincipal(options.principal, model);
-    });
+    const scopeFilteredModels = semanticAliasPool(alias.id).models.filter(
+      (model) => isWiresealModelAllowedByPrincipal(options.principal, model),
+    );
 
     if (scopeFilteredModels.length === 0) {
       throw new RouteResolutionError({

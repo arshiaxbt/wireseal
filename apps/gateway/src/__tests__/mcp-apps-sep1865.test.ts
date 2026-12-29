@@ -488,6 +488,35 @@ describe('SEP-1865 MCP Apps (io.modelcontextprotocol/ui) & wireseal_can_run Pref
     expect(await check()).toMatchObject({ eligible: true, resolvedModel: allowed.id, recommendedSlug: allowed.id + ':zdr' });
   });
 
+  it.each([
+    ['/mcp', 'wireseal_list_live_models'],
+    ['/docs/mcp', 'list_free_models'],
+  ] as const)('uses the full compatible pool for ZDR alias discovery and preflight on %s', async (path, name) => {
+    const app = createGatewayApp({ fetchImpl: async () => Response.json({ data: [] }) });
+    const env = createEnv({ GATEWAY_KV: new MockKVNamespace() });
+    const list = await rpcCall(app, env, path, 'tools/call', { name, arguments: { zdr_only: true } });
+    const preflight = await rpcCall(app, env, path, 'tools/call', {
+      name: 'wireseal_can_run', arguments: { model: 'wireseal/flagship:zdr:fast' },
+    });
+    expect(list.result?.structuredContent).toMatchObject({
+      aliases: expect.arrayContaining([expect.objectContaining({ id: 'wireseal/flagship' })]),
+    });
+    expect(preflight.result?.structuredContent).toMatchObject({
+      eligible: true, statusCodeOnDispatch: 200, recommendedSlug: expect.stringMatching(/:zdr:fast$/),
+    });
+  });
+
+  it('retains the fast modifier when recommending a specific route', async () => {
+    const app = createGatewayApp({ fetchImpl: async () => Response.json({ data: [] }) });
+    const model = ALL_MODELS.find((m) => m.routes.some((r) => r.privacyPolicy === 'zdr'))!;
+    const result = await rpcCall(app, createEnv(), '/mcp', 'tools/call', {
+      name: 'wireseal_can_run', arguments: { model: model.id + ':fast:ZDR' },
+    });
+    expect(result.result?.structuredContent).toMatchObject({
+      eligible: true, recommendedSlug: model.id + ':zdr:fast',
+    });
+  });
+
   it('evaluates wireseal_can_run preflight accurately for normal, :never-stop, :zdr eligible, and fail-closed :zdr 422 conflicts on both /mcp and /docs/mcp', async () => {
     const kv = new MockKVNamespace();
     const env = createEnv({ GATEWAY_KV: kv });

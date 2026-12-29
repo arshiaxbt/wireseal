@@ -96,6 +96,7 @@ import {
   executeRoutedInference,
   isNeverStopHeaderEnabled,
   isWiresealModelAllowedByPrincipal,
+  semanticAliasPool,
   parseProviderRoutingPreferences,
   planRouteExecution,
   RouteResolutionError,
@@ -1604,25 +1605,10 @@ async function handleListLiveModelsTool(
     if (args.category && alias.category && alias.category !== args.category) return false;
     const target = getModelById(alias.targetModelId);
     if (!target) return false;
-    const chainModels: WiresealModel[] = [
-      target,
-      ...alias.fallbackModelIds
-        .map((mid) => getModelById(mid))
-        .filter((m): m is WiresealModel => Boolean(m)),
-    ];
-    if (effectiveZdrOnly && !chainModels.some((m) => m.routes.some((r) => r.privacyPolicy === 'zdr'))) {
-      return false;
-    }
-    const isCompatibleForAlias = (m: WiresealModel): boolean =>
-      alias.id !== 'wireseal/vision' || m.supportsVision;
-    if (filterToConnected) {
-      return ALL_MODELS.some(
-        (m) => isCompatibleForAlias(m) && isModelUsableForCaller(m, effectiveZdrOnly),
-      );
-    }
-    return (
-      chainModels.some((m) => isModelHealthyAndLive(m, effectiveZdrOnly)) ||
-      ALL_MODELS.some((m) => isCompatibleForAlias(m) && isModelHealthyAndLive(m, effectiveZdrOnly))
+    return semanticAliasPool(alias.id).models.some((model) =>
+      filterToConnected
+        ? isModelUsableForCaller(model, effectiveZdrOnly)
+        : isModelHealthyAndLive(model, effectiveZdrOnly),
     );
   }).map((alias) => ({
     id: alias.id,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
-  ALL_MODELS, MEDIA_MODELS, PROVIDER_LIST, SEMANTIC_ALIASES, type WiresealMediaModel,
+  ALL_MODELS, MEDIA_MODELS, MEDIA_SEMANTIC_ALIASES, PROVIDER_LIST, SEMANTIC_ALIASES,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET, type UserRoutingPreset, type WiresealMediaModel,
 } from '@wireseal/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGatewayApp } from '../index.js';
@@ -33,7 +34,7 @@ function assertZdrPlan(plan: RoutePlan) {
   }
 }
 
-async function gateway(connected = true) {
+async function gateway(connected = true, combos: UserRoutingPreset[] = []) {
   const kv = new MockKVNamespace();
   const key = 'wsl_live_' + 't'.repeat(20);
   await seedApiKeyInKv(kv, key);
@@ -41,10 +42,114 @@ async function gateway(connected = true) {
   const fetchImpl = vi.fn(async () => new Response('fixture', { status: 400 }));
   const app = createGatewayApp({
     now: () => nowMs, fetchImpl, resolveUserCredentials: async () => connected ? credentials : [],
+    resolveUserCombos: async () => combos,
   });
   const env = createBaseTestEnv({ GATEWAY_KV: kv, USER_BYOK_RPM: '10000' });
   return { app, env, fetchImpl, authorization: `Bearer ${key}` };
 }
+
+interface ModelListing {
+  readonly id: string;
+  readonly x_zdr: boolean;
+  readonly x_zdr_capable: boolean;
+  readonly x_zdr_requires_modifier: boolean;
+  readonly x_privacy: { readonly policy: string };
+  readonly routes?: readonly { provider: string; requires_user_credential: boolean; credential_mode: string }[];
+}
+
+async function listing(combos: UserRoutingPreset[], query = '') {
+  const { app, env, authorization } = await gateway(true, combos);
+  const response = await app.request(
+    '/v1/models?include_offline=true&include_media=true&connected_only=false' + query,
+    { headers: { authorization } }, env,
+  );
+  expect(response.status).toBe(200);
+  const { data } = await response.json() as { data: ModelListing[] };
+  return new Map(data.map((m) => [m.id, m]));
+}
+
+describe('model listing matches routing policy', () => {
+  const blocked = ALL_MODELS.find((m) => m.routes.every((r) => r.privacyPolicy !== 'zdr'))!;
+  const mixed = ALL_MODELS.find((m) => m.routes.some((r) => r.privacyPolicy === 'zdr') &&
+    m.routes.some((r) => r.privacyPolicy !== 'zdr'))!;
+  const allowedProvider = mixed.routes.find((r) => r.privacyPolicy === 'zdr')!.provider;
+  const blockedProvider = mixed.routes.find((r) => r.privacyPolicy !== 'zdr')!.provider;
+  const timestamp = new Date(nowMs).toISOString();
+  const combo = (slug: string, steps: UserRoutingPreset['steps'], zdrOnly = false) => ({
+    slug, id: slug, name: slug, steps, zdrOnly, createdAt: timestamp, updatedAt: timestamp,
+  });
+  const steps = [{ modelId: blocked.id }, { modelId: mixed.id, provider: allowedProvider }];
+
+  it('distinguishes ZDR-capable presets from inherently strict presets', async () => {
+    const models = await listing([
+      combo('mixed', steps), combo('strict', steps, true),
+      combo('pinned', [{ modelId: mixed.id, provider: allowedProvider }]),
+      combo('ordinary', [{ modelId: mixed.id, provider: blockedProvider }]),
+      combo('unavailable', [{ modelId: blocked.id }], true),
+    ]);
+    expect(models.get('wireseal/combo/mixed')).toMatchObject({
+      x_zdr: false, x_zdr_capable: true, x_zdr_requires_modifier: true,
+      x_privacy: { policy: 'zdr-capable', zdr: false, all_routes_zdr: false },
+    });
+    for (const id of ['strict', 'pinned']) {
+      expect(models.get('wireseal/combo/' + id)).toMatchObject({
+        x_zdr: true, x_zdr_capable: true, x_zdr_requires_modifier: false,
+        x_privacy: { policy: 'zdr', zdr: true, all_routes_zdr: true },
+        target_model_id: mixed.id,
+      });
+    }
+    const ordinary = models.get('wireseal/combo/ordinary');
+    expect(ordinary).toMatchObject({ x_zdr: false, x_zdr_capable: false, x_zdr_requires_modifier: false });
+    expect(ordinary?.x_privacy.policy).not.toBe('zdr');
+    expect(models.has('wireseal/combo/unavailable')).toBe(false);
+  });
+
+  it('intersects pinned provider and ZDR constraints even with offline routes included', async () => {
+    const combos = [combo('mixed', [
+      { modelId: mixed.id, provider: blockedProvider }, { modelId: mixed.id, provider: allowedProvider },
+    ])];
+    const visible = await listing(combos, '&zdr=true&provider=' + allowedProvider);
+    expect(visible.get('wireseal/combo/mixed')).toMatchObject({
+      x_zdr: false, x_zdr_capable: true, x_zdr_requires_modifier: true,
+    });
+    const filtered = await listing(combos, '&zdr=true&provider=' + blockedProvider);
+    expect(filtered.has('wireseal/combo/mixed')).toBe(false);
+  });
+
+  it('uses the entire compatible routing pool for semantic alias privacy', async () => {
+    const models = await listing([]);
+    for (const alias of SEMANTIC_ALIASES) {
+      const routes = ALL_MODELS.filter((m) => alias.id !== 'wireseal/vision' || m.supportsVision)
+        .flatMap((m) => m.routes);
+      expect(models.get(alias.id), alias.id).toMatchObject({
+        x_zdr: routes.every((r) => r.privacyPolicy === 'zdr'),
+        x_zdr_capable: routes.some((r) => r.privacyPolicy === 'zdr'),
+      });
+    }
+  });
+
+  it('reports the same privacy and credential semantics for media as for chat', async () => {
+    const models = await listing([]);
+    for (const media of [...MEDIA_MODELS, ...MEDIA_SEMANTIC_ALIASES]) {
+      const row = models.get(media.id);
+      const routes = 'routes' in media ? media.routes : MEDIA_MODELS.filter((model) =>
+        [media.targetModelId, ...media.fallbackModelIds].includes(model.id)).flatMap((m) => m.routes);
+      const strict = routes.every((r) => r.privacyPolicy === 'zdr');
+      const capable = routes.some((r) => r.privacyPolicy === 'zdr');
+      expect(row, media.id).toMatchObject({
+        x_zdr: strict, x_zdr_capable: capable, x_zdr_requires_modifier: capable && !strict,
+      });
+      if ('routes' in media) {
+        for (const route of routes) {
+          const advertised = row?.routes?.find((r) => r.provider === route.provider);
+          const keyless = ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(route.provider);
+          expect(advertised?.requires_user_credential).toBe(!keyless);
+          expect(advertised?.credential_mode === 'zero-signup').toBe(keyless);
+        }
+      }
+    }
+  });
+});
 
 function mediaBody(model: WiresealMediaModel) {
   const slug = model.id + ':zdr';

@@ -5,6 +5,7 @@ import {
   ELITE_MODELS,
   getMediaModelById,
   getModelById,
+  resolveModelOrAlias,
   MEDIA_MODELS,
   MEDIA_SEMANTIC_ALIASES,
   PROVIDER_METADATA,
@@ -49,6 +50,7 @@ import { getRequestFlags } from '../lib/feature-flags.js';
 import { maybeTriggerPiggybackCompaction } from '../lib/piggyback-compactor.js';
 import {
   isWiresealModelAllowedByPrincipal,
+  semanticAliasPool,
   loadUnifiedModelStatusSnapshot,
   type NormalizedModelStatusEntry,
 } from '../lib/router.js';
@@ -129,17 +131,34 @@ function buildVerificationBlock(
   };
 }
 
-function buildPrivacyBlock(model: WiresealModel) {
-  const hasZdrRoute = model.routes.some((r) => r.privacyPolicy === 'zdr');
-  const allRoutesZdr =
-    model.routes.length > 0 && model.routes.every((r) => r.privacyPolicy === 'zdr');
+function privacyFields(
+  model: WiresealModel | WiresealMediaModel,
+  routes: readonly MediaUpstreamRoute[] = model.routes,
+) {
+  const capable = routes.some((r) => r.privacyPolicy === 'zdr');
+  const strict = capable && routes.every((r) => r.privacyPolicy === 'zdr');
+  const policy = routes === model.routes ? model.privacyPolicy : routes[0]?.privacyPolicy ?? model.privacyPolicy;
   return {
-    policy: allRoutesZdr ? 'zdr' : hasZdrRoute ? 'zdr-capable' : model.privacyPolicy,
-    zdr: allRoutesZdr,
-    zdr_capable: hasZdrRoute,
-    all_routes_zdr: allRoutesZdr,
-    requires_zdr_modifier: hasZdrRoute && !allRoutesZdr,
-    compliance_gate: model.complianceGate ?? null,
+    x_zdr: strict,
+    x_zdr_capable: capable,
+    x_zdr_requires_modifier: capable && !strict,
+    x_privacy: {
+      policy: strict ? 'zdr' : capable ? 'zdr-capable' : policy,
+      zdr: strict,
+      zdr_capable: capable,
+      all_routes_zdr: strict,
+      requires_zdr_modifier: capable && !strict,
+      compliance_gate: model.complianceGate ?? null,
+    },
+  };
+}
+
+function credentialFields(provider: UpstreamProviderId) {
+  const keyless = ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(provider);
+  return {
+    requires_user_credential: !keyless,
+    credential_mode: keyless ? 'zero-signup' as const :
+      PROVIDER_METADATA[provider].oauthSupported ? 'oauth-or-byok' as const : 'byok' as const,
   };
 }
 
@@ -505,19 +524,16 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         : ALL_MODELS;
 
   const liveOpts = { zdrOnly, restrictProvider: providerFilter };
-  const matchesProvider = (model: WiresealModel) =>
-    model.routes.some(
-      (route) => route.provider === providerFilter && (!zdrOnly || route.privacyPolicy === 'zdr'),
-    );
+  const matchesRoute = (route: MediaUpstreamRoute) =>
+    (!providerFilter || route.provider === providerFilter) && (!zdrOnly || route.privacyPolicy === 'zdr');
 
   const allMappedModelEntries = sourceModels
     .filter((model) => {
-      if (zdrOnly && !model.routes.some((r) => r.privacyPolicy === 'zdr')) return false;
+      if (!model.routes.some(matchesRoute)) return false;
       if (category && model.category !== category) return false;
       if (flagshipOnly && !model.isFlagship) return false;
       if (featuredOnly && !model.isFeaturedTop) return false;
       if (subagentOnly && !model.isSubagent) return false;
-      if (providerFilter && !matchesProvider(model)) return false;
       return true;
     })
     .map((model) => {
@@ -569,17 +585,11 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           supports_vision: model.supportsVision,
         },
         routes: model.routes.map((r) => {
-          const isZeroSignup = ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider);
           const routeLiveAvailable = isLlmRouteLive(r, healthEntry, liveRouteCtx);
           return {
             provider: r.provider,
             zero_kyc: r.zeroKyc,
-            requires_user_credential: isZeroSignup ? false : r.requiresUserCredential,
-            credential_mode: isZeroSignup
-              ? ('zero-signup' as const)
-              : PROVIDER_METADATA[r.provider].oauthSupported
-                ? ('oauth-or-byok' as const)
-                : ('byok' as const),
+            ...credentialFields(r.provider),
             privacy_policy: r.privacyPolicy,
             compliance_gate: r.complianceGate ?? null,
             priority: r.priority,
@@ -596,18 +606,13 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
               : {}),
         },
         x_accessible: accessible,
-        x_zdr: model.routes.length > 0 && model.routes.every((r) => r.privacyPolicy === 'zdr'),
-        x_zdr_capable: model.routes.some((r) => r.privacyPolicy === 'zdr'),
-        x_zdr_requires_modifier:
-          model.routes.some((r) => r.privacyPolicy === 'zdr') &&
-          !model.routes.every((r) => r.privacyPolicy === 'zdr'),
+        ...privacyFields(model),
         x_free_limits: freeLimits,
         x_reset_schedule: model.resetSchedule,
         x_live_available: liveAvailable,
         x_live_ttft_ms: liveTtftMs,
         x_quantization: quantization,
         x_verification: buildVerificationBlock(model, statusEntry),
-        x_privacy: buildPrivacyBlock(model),
       };
     });
 
@@ -619,64 +624,24 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const aliasEntries = SEMANTIC_ALIASES.map((alias) => {
     const target = getModelById(alias.targetModelId);
     if (!target) return null;
-    const chainModels: WiresealModel[] = [
-      target,
-      ...alias.fallbackModelIds
-        .map((id) => getModelById(id))
-        .filter((m): m is WiresealModel => Boolean(m)),
-    ];
-    const chainHasZdr = chainModels.some((m) => m.routes.some((r) => r.privacyPolicy === 'zdr'));
-    const chainAllZdr =
-      chainModels.length > 0 &&
-      chainModels.every(
-        (m) => m.routes.length > 0 && m.routes.every((r) => r.privacyPolicy === 'zdr'),
-      );
-    const aliasPrivacy = {
-      policy: chainAllZdr ? 'zdr' : chainHasZdr ? 'zdr-capable' : target.privacyPolicy,
-      zdr: chainAllZdr,
-      zdr_capable: chainHasZdr,
-      all_routes_zdr: chainAllZdr,
-      requires_zdr_modifier: chainHasZdr && !chainAllZdr,
-      compliance_gate: target.complianceGate ?? null,
-    };
-
+    const { models: compatible, routes } = semanticAliasPool(alias.id);
     const aliasCategory = resolveAliasCategory(alias.id, target.category);
-    if (zdrOnly && !chainHasZdr) return null;
+    if (!routes.some(matchesRoute)) return null;
     if (category && aliasCategory !== category) return null;
     if (accessMode && target.accessMode !== accessMode) return null;
     if (flagshipOnly && !target.isFlagship) return null;
     if (featuredOnly && !target.isFeaturedTop) return null;
     if (subagentOnly && alias.id !== 'wireseal/subagent' && !target.isSubagent) return null;
-    if (providerFilter && !chainModels.some(matchesProvider)) return null;
-
-    const isCompatibleForAlias = (m: WiresealModel): boolean =>
-      alias.id !== 'wireseal/vision' || m.supportsVision;
-
-    // Under V3.0 OmniRoute, a semantic alias routes across all compatible live models in ALL_MODELS
     const aliasAccessible = principal
-      ? ALL_MODELS.some(
-          (m) =>
-            isCompatibleForAlias(m) &&
-            isModelAccessibleForUser(
-              m,
-              principal,
-              connectedProviders,
-              zdrOnly,
-              liveRouteCtx,
-              providerFilter,
-            ),
+      ? compatible.some((m) =>
+          isModelAccessibleForUser(m, principal, connectedProviders, zdrOnly, liveRouteCtx, providerFilter),
         )
       : false;
 
     if (filterToConnected && !aliasAccessible) return null;
 
     const statusEntry = statusMap.get(target.id);
-    const chainLiveAvailable = chainModels.some((m) =>
-      isLlmModelLive(m, liveRouteCtx, liveOpts),
-    );
-    const liveAvailable =
-      chainLiveAvailable ||
-      ALL_MODELS.some((m) => isCompatibleForAlias(m) && isLlmModelLive(m, liveRouteCtx, liveOpts));
+    const liveAvailable = compatible.some((m) => isLlmModelLive(m, liveRouteCtx, liveOpts));
     if (!includeOffline && !liveAvailable) return null;
     const primaryProvider = target.routes[0]!.provider;
 
@@ -711,49 +676,33 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         supports_vision: target.supportsVision,
       },
       x_accessible: aliasAccessible,
-      x_zdr: aliasPrivacy.zdr,
-      x_zdr_capable: aliasPrivacy.zdr_capable,
-      x_zdr_requires_modifier: aliasPrivacy.requires_zdr_modifier,
+      ...privacyFields(target, routes),
       x_free_limits: PROVIDER_METADATA[primaryProvider].freeLimits,
       x_reset_schedule: target.resetSchedule,
       x_live_available: liveAvailable,
       x_live_ttft_ms: resolveLiveTtftMs(statusEntry),
       x_quantization: resolveQuantization(target.id, statusEntry, catalogSync.quantization),
       x_verification: buildVerificationBlock(target, statusEntry),
-      x_privacy: aliasPrivacy,
     };
   }).filter((item): item is NonNullable<typeof item> => item !== null);
 
   const comboEntries = userCombos
     .map((preset) => {
       const effectiveComboZdr = zdrOnly || preset.zdrOnly;
-      const resolvedSteps = preset.steps
-        .map((step) => ({ step, model: getModelById(step.modelId) }))
-        .filter((item): item is { step: (typeof preset.steps)[number]; model: WiresealModel } =>
-          Boolean(item.model),
-        );
-      if (resolvedSteps.length === 0) return null;
+      // Only provider pins and a stored policy constrain the preset by default. A query
+      // filter on /models must never imply that the bare combo enforces that policy.
+      const configured = preset.steps.flatMap((step) => {
+        const model = getModelById(step.modelId) ?? resolveModelOrAlias(step.modelId)?.model;
+        if (!model) return [];
+        const routes = model.routes.filter((r) =>
+          (!step.provider || r.provider === step.provider) && (!preset.zdrOnly || r.privacyPolicy === 'zdr'));
+        return routes.length ? [{ step, model, routes }] : [];
+      });
+      const resolvedSteps = configured.filter(({ routes }) => routes.some(matchesRoute));
+      const first = resolvedSteps[0];
+      if (!first) return null;
 
-      const primaryStepModel = resolvedSteps[0]!.model;
-      const hasZdrStep = resolvedSteps.some(({ step, model }) =>
-        model.routes.some(
-          (r) =>
-            r.privacyPolicy === 'zdr' && (!step.provider || r.provider === step.provider),
-        ),
-      );
-      if (zdrOnly && !hasZdrStep) return null;
-
-      if (
-        providerFilter &&
-        !resolvedSteps.some(
-          ({ step, model }) =>
-            (!step.provider || step.provider === providerFilter) &&
-            matchesProvider(model),
-        )
-      ) {
-        return null;
-      }
-
+      const primaryStepModel = first.model;
       const comboAccessible = principal
         ? resolvedSteps.some(({ step, model }) => {
             if (providerFilter && step.provider && step.provider !== providerFilter) return false;
@@ -778,7 +727,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       });
       if (!includeOffline && !comboLiveAvailable) return null;
 
-      const primaryProvider = preset.steps[0]?.provider ?? primaryStepModel.routes[0]!.provider;
+      const primaryProvider = first.routes.find(matchesRoute)!.provider;
       const statusEntry = statusMap.get(primaryStepModel.id);
 
       return {
@@ -815,7 +764,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           supports_vision: resolvedSteps.some((s) => s.model.supportsVision),
         },
         x_accessible: comboAccessible,
-        x_zdr: preset.zdrOnly || hasZdrStep,
+        ...privacyFields(primaryStepModel, configured.flatMap((item) => item.routes)),
         x_free_limits: PROVIDER_METADATA[primaryProvider].freeLimits,
         x_reset_schedule: primaryStepModel.resetSchedule,
         x_live_available: comboLiveAvailable,
@@ -826,11 +775,6 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           catalogSync.quantization,
         ),
         x_verification: buildVerificationBlock(primaryStepModel, statusEntry),
-        x_privacy: {
-          policy: preset.zdrOnly || hasZdrStep ? ('zdr' as const) : primaryStepModel.privacyPolicy,
-          zdr: preset.zdrOnly || hasZdrStep,
-          compliance_gate: null,
-        },
       };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
@@ -840,9 +784,8 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       ? MEDIA_MODELS.filter((m) => {
           if (modalityFilter && m.modality !== modalityFilter) return false;
           if (tabGroupFilter && m.tabGroup !== tabGroupFilter) return false;
-          if (zdrOnly && !m.routes.some((r) => r.privacyPolicy === 'zdr')) return false;
+          if (!m.routes.some(matchesRoute)) return false;
           if (flagshipOnly && !m.isFlagship) return false;
-          if (providerFilter && !m.routes.some((r) => r.provider === providerFilter)) return false;
           return true;
         }).map((m) => {
           const healthEntry = healthSnapshot?.models[m.id];
@@ -882,10 +825,11 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
             x_live_available: liveAvailable,
             x_accessible: accessible,
             description: m.description,
+            ...privacyFields(m),
             routes: m.routes.map((r) => ({
               provider: r.provider,
               zero_kyc: r.zeroKyc,
-              requires_user_credential: r.requiresUserCredential,
+              ...credentialFields(r.provider),
               privacy_policy: r.privacyPolicy,
               compliance_gate: r.complianceGate ?? null,
               priority: r.priority,
@@ -914,15 +858,8 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
             .map((id) => getMediaModelById(id))
             .filter((m): m is WiresealMediaModel => Boolean(m));
 
-          if (zdrOnly && !chainModels.some((m) => m.routes.some((r) => r.privacyPolicy === 'zdr'))) {
-            return null;
-          }
-          if (
-            providerFilter &&
-            !chainModels.some((m) => m.routes.some((r) => r.provider === providerFilter))
-          ) {
-            return null;
-          }
+          const routes = chainModels.flatMap((model) => model.routes);
+          if (!target || !routes.some(matchesRoute)) return null;
 
           const aliasAccessible = principal
             ? chainModels.some((m) =>
@@ -960,6 +897,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
             x_live_available: aliasLiveAvailable,
             x_accessible: aliasAccessible,
             description: a.description,
+            ...privacyFields(target, routes),
           };
         }).filter((item): item is NonNullable<typeof item> => item !== null)
       : [];
@@ -973,22 +911,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       : [...modelEntries, ...aliasEntries, ...comboEntries, ...mediaEntries, ...mediaAliasEntries];
 
   const enrichedProviders = Object.fromEntries(
-    UPSTREAM_PROVIDER_IDS.map((pid) => {
-      const meta = PROVIDER_METADATA[pid];
-      const isZeroSignup = ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(pid);
-      return [
-        pid,
-        {
-          ...meta,
-          requires_user_credential: !isZeroSignup,
-          credential_mode: isZeroSignup
-            ? ('zero-signup' as const)
-            : meta.oauthSupported
-              ? ('oauth-or-byok' as const)
-              : ('byok' as const),
-        },
-      ];
-    }),
+    UPSTREAM_PROVIDER_IDS.map((pid) => [pid, { ...PROVIDER_METADATA[pid], ...credentialFields(pid) }]),
   );
 
   const response = new Response(

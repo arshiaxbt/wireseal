@@ -41,7 +41,7 @@ import {
 import { getRequestFlags } from './feature-flags.js';
 import { buildObservatorySnapshot } from './live-telemetry.js';
 import type { AuthenticatedPrincipal } from './auth.js';
-import { isRouteQuarantined, isWiresealModelAllowedByPrincipal, loadUnifiedModelStatusMap } from './router.js';
+import { isRouteQuarantined, isWiresealModelAllowedByPrincipal, loadUnifiedModelStatusMap, semanticAliasPool } from './router.js';
 import { getGatewayJwks } from './signing.js';
 
 const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
@@ -532,21 +532,7 @@ export async function executeListPublicFreeModels(
     if (args.category && alias.category && alias.category !== args.category) return false;
     const target = getModelById(alias.targetModelId);
     if (!target) return false;
-    const chainModels: WiresealModel[] = [
-      target,
-      ...alias.fallbackModelIds
-        .map((mid) => getModelById(mid))
-        .filter((m): m is WiresealModel => Boolean(m)),
-    ];
-    if (args.zdr_only && !chainModels.some((m) => m.routes.some((r) => r.privacyPolicy === 'zdr'))) {
-      return false;
-    }
-    const isCompatible = (m: WiresealModel): boolean =>
-      alias.id !== 'wireseal/vision' || m.supportsVision;
-    return (
-      chainModels.some((m) => isModelHealthyAndLive(m, args.zdr_only)) ||
-      ALL_MODELS.some((m) => isCompatible(m) && isModelHealthyAndLive(m, args.zdr_only))
-    );
+    return semanticAliasPool(alias.id).models.some((m) => isModelHealthyAndLive(m, args.zdr_only));
   }).map((alias) => ({
     id: alias.id,
     targetModelId: alias.targetModelId,
@@ -848,6 +834,7 @@ function formatRecommendedSlug(
   modifiers: {
     readonly zdr: boolean;
     readonly neverStop: boolean;
+    readonly fast: boolean;
     readonly redact: boolean;
     readonly compact: boolean;
     readonly cache: boolean;
@@ -860,6 +847,9 @@ function formatRecommendedSlug(
   }
   if (modifiers.zdr && !slug.includes(':zdr')) {
     slug += ':zdr';
+  }
+  if (modifiers.fast && !slug.includes(':fast')) {
+    slug += ':fast';
   }
   if (modifiers.redact && !slug.includes(':redact')) {
     slug += ':redact';
@@ -928,6 +918,7 @@ export async function executeWiresealCanRun(
   const slugMods = {
     zdr: effectiveZdr,
     neverStop: effectiveNeverStop,
+    fast: Boolean(parsedSlug?.modifiers.fast || parsedInline?.modifiers.fast),
     redact: effectiveRedact,
     compact: effectiveCompact,
     cache: effectiveCache,
@@ -1100,16 +1091,13 @@ export async function executeWiresealCanRun(
   } else if (parsedSlug) {
     const alias = getAliasById(parsedSlug.baseModelId);
     if (alias) {
-      pushModel(getModelById(alias.targetModelId));
-      for (const fb of alias.fallbackModelIds) {
-        pushModel(getModelById(fb));
+      const pool = semanticAliasPool(alias.id).models;
+      for (const id of [alias.targetModelId, ...alias.fallbackModelIds]) {
+        const model = getModelById(id);
+        if (model && pool.includes(model)) pushModel(model);
       }
-      if (principal && !candidateModels.length) {
-        for (const model of sortedCatalog) {
-          if (alias.id !== 'wireseal/vision' || model.supportsVision) pushModel(model);
-        }
-        if (!candidateModels.length) return scopeDenied();
-      }
+      for (const model of pool) pushModel(model);
+      if (!candidateModels.length) return scopeDenied();
     } else {
       const direct = resolveModelOrAlias(parsedSlug.baseModelId);
       if (direct) {
@@ -1146,8 +1134,17 @@ export async function executeWiresealCanRun(
     effectiveNeverStop ||
     Boolean(parsedSlug && getAliasById(parsedSlug.baseModelId));
 
-  const evaluations = (allowChainWalk ? candidateModels : [candidateModels[0]!]).map(evaluateModel);
-  const winner = evaluations.find((ev) => ev.conflicts.length === 0 && ev.eligibleRoutes.length > 0);
+  const primaryEval = evaluateModel(candidateModels[0]!);
+  let winner: ModelEval | undefined = primaryEval.eligibleRoutes.length ? primaryEval : undefined;
+  if (allowChainWalk && !winner) {
+    for (let i = 1; i < candidateModels.length; i++) {
+      const next = evaluateModel(candidateModels[i]!);
+      if (next.eligibleRoutes.length) {
+        winner = next;
+        break;
+      }
+    }
+  }
 
   if (winner) {
     return {
@@ -1162,7 +1159,6 @@ export async function executeWiresealCanRun(
     };
   }
 
-  const primaryEval = evaluations[0]!;
   const statusCodeOnDispatch =
     primaryEval.hasZdrViolation || primaryEval.hasCapabilityViolation || effectiveZdr
       ? 422

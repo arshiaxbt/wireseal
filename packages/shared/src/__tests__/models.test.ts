@@ -7,6 +7,8 @@ import {
   ALL_MODELS,
   BANNED_PROVIDER_IDS,
   BANNED_PROVIDER_SET,
+  catalogAgeWithin,
+  parseCatalogProviderState,
   CLOUDFLARE_ACCOUNT_ID_REGEX,
   COMBO_MODEL_PREFIX,
   COMBO_SLUG_REGEX,
@@ -20,6 +22,7 @@ import {
   extractLiveKiloGatewayFreeIds,
   extractLiveOpenAiCompatFreeIds,
   extractLiveOpenRouterFreeIds,
+  extractLiveRequestyFreeIds,
   extractLiveRuncrateFreeIds,
   FEATURED_TOP_MODELS,
   formatNeverStopChain,
@@ -2051,6 +2054,56 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(HEADER_WIRESEAL_PROVIDER_IGNORE).toBe('X-Wireseal-Provider-Ignore');
     expect(HEADER_WIRESEAL_PROVIDER_ONLY).toBe('X-Wireseal-Provider-Only');
     expect(HEADER_WIRESEAL_SORT).toBe('X-Wireseal-Sort');
+  });
+
+  it('distinguishes authoritative empty inventories from fallbacks, stale snapshots and malformed entries', () => {
+    const now = Date.parse('2026-03-08T10:00:00Z');
+    expect(catalogAgeWithin(now + 60_000, now)).toBe(true);
+    expect(catalogAgeWithin(now + 60_001, now)).toBe(false);
+    expect(catalogAgeWithin(now - 86_399_999, now)).toBe(true);
+    expect(catalogAgeWithin(now - 86_400_000, now)).toBe(false);
+    expect(parseCatalogProviderState(['id', 'id'], now)).toEqual({ ids: new Set(['id']), liveChecked: true });
+    expect(parseCatalogProviderState([], now)?.liveChecked).toBe(false);
+    expect(parseCatalogProviderState({ ids: [], source: 'live-api' }, now)?.liveChecked).toBe(true);
+    expect(parseCatalogProviderState({ ids: ['id'], source: 'fallback-catalog' }, now)?.liveChecked).toBe(false);
+    expect(parseCatalogProviderState({ source: 'provider-offline', ids: ['old'] }, now)?.ids.size).toBe(0);
+    expect(parseCatalogProviderState({ liveIds: [], syncedAt: new Date(now).toISOString() }, now)?.liveChecked).toBe(true);
+    for (const invalid of [
+      null, ['id', 1], { ids: [' '] }, { ids: 'bad' }, { ids: [], source: 'unknown' },
+      { source: 'provider-offline', syncedAt: 'bad' },
+      { ids: ['id'], syncedAt: new Date(now - 86_400_000).toISOString() },
+    ]) expect(parseCatalogProviderState(invalid, now)).toBeNull();
+  });
+
+  it('requires zero pricing for Requesty even with legacy or contradictory pricing fields', () => {
+    const data = [
+      { id: 'zero', pricing: { input: 0, output: 0 } },
+      { id: 'legacy-zero', pricing: [], input_price: '0.00', output_price: 0 },
+      { id: 'rates', pricing: [{ price: '0' }, { rate: '0' }] },
+      { id: 'metered', pricing: { input: 0, output: 0, rate: 1 } },
+      { id: 'flat', pricing: { prompt: 0, completion: 0 }, price_per_million_t: 0.1 },
+      { id: 'tier', pricing: { price: 0 }, billing_mode: ' PAID ' },
+      { id: 'incomplete', pricing: { prompt: 0 } },
+      { id: 'empty', pricing: [] },
+      { id: 'unknown' },
+    ];
+    expect(extractLiveRequestyFreeIds({ data })).toEqual(['zero', 'legacy-zero', 'rates']);
+  });
+
+  it('rejects alternate charge fields that disagree with a free label', () => {
+    const data = [
+      { id: 'media', per_image: '0.20' },
+      { id: 'audio', per_track: { amount: 0.02 } },
+      { id: 'seconds', per_second: 0.5 },
+      { id: 'inconsistent', pricing: { price: 0, cost: 0.1 } },
+      { id: 'free', pricing: { rate: '0' } },
+    ];
+    expect(extractLiveOpenAiCompatFreeIds(data)).toEqual(['free']);
+    expect(extractLiveBlockRunFreeIds({ data: data.map(row => ({ ...row, billing_mode: 'free' })) }))
+      .toEqual(['free']);
+    expect(extractLiveRuncrateFreeIds([
+      { id: 'included', pricing: { prompt: 2 } }, { id: 'premium', billing_mode: ' Paid ' },
+    ])).toEqual(['included']);
   });
 
   it('rejects explicit paid tiers and alternate price fields even with stale free labels', () => {

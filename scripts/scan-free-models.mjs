@@ -28,7 +28,8 @@ import {
   BANNED_PROVIDER_SET,
   extractLiveBlockRunFreeIds,
   extractLiveRuncrateFreeIds,
-  hasPositiveNonZeroPrice,
+  extractLiveRequestyFreeIds,
+  hasPaidPricing,
   hasCatalogModelRows,
   isBlockRunFreeRow,
   isKiloFreeRow,
@@ -419,6 +420,16 @@ function sortCandidateModels(models) {
 function extractRowPricingFields(row) {
   if (!row || typeof row !== 'object') return null;
 
+  const parsed = extractPrimaryPrices(row);
+  // A free label or a zero first price can coexist with an explicit charge in
+  // a different field. Never suggest the row or hide that change on a tracked route.
+  if (parsed?.isFree !== false && hasPaidPricing(row)) {
+    return { isFree: false, promptPrice: null, completionPrice: null };
+  }
+  return parsed;
+}
+
+function extractPrimaryPrices(row) {
   // Explicit tier tagging (e.g. Plugsky: tier: "free" | "paid")
   if (typeof row.tier === 'string') {
     const tier = row.tier.trim().toLowerCase();
@@ -439,6 +450,7 @@ function extractRowPricingFields(row) {
   if (Array.isArray(row.pricing) && row.pricing.length > 0) {
     const first = row.pricing[0];
     const allZero = row.pricing.every((tier) => {
+      if (typeof tier === 'number' || typeof tier === 'string') return isZeroPrice(tier);
       if (!tier || typeof tier !== 'object') return false;
       const inp = tier.input_price ?? tier.prompt ?? tier.input ?? 0;
       const out = tier.output_price ?? tier.completion ?? tier.output ?? 0;
@@ -791,7 +803,7 @@ async function scanOpenRouter(providerMeta, existingRoutes, syntheticPaidFlip) {
     const isMediaRoute = route.kind !== 'llm';
     const routeIsFree = isMediaRoute
       ? Boolean(
-          pricing &&
+          pricing && !hasPaidPricing(row) &&
             isZeroPrice(pricing.prompt) &&
             isZeroPrice(pricing.completion ?? 0) &&
             (pricing.request === undefined || pricing.request === null || isZeroPrice(pricing.request)),
@@ -1117,9 +1129,9 @@ function diffGenericRows(providerId, mode, rows, existingRoutes, filterSuggestio
   const paidFlips = detectPaidFlipsFromRows(existingRoutes, byId);
   const freeRows = rows.filter((r) => {
     const id = extractModelId(r).trim();
-    if (!id) return false;
-    if (filterFree) return filterFree(r, id);
-    return isFreeCandidateRow(r);
+    if (!id || !isFreeCandidateRow(r)) return false;
+    if (providerId === 'requesty' && !extractLiveRequestyFreeIds({ data: [r] }).length) return false;
+    return !filterFree || filterFree(r, id);
   });
   const newModels = sortCandidateModels(
     freeRows

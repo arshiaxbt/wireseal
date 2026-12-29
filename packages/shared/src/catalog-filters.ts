@@ -133,16 +133,17 @@ export function hasPositiveNonZeroPrice(value: unknown): boolean {
 
 function hasPaidLabel(row: Record<string, unknown>): boolean {
   const tier = typeof row.tier === 'string' ? row.tier.trim().toLowerCase() : '';
-  return row.isFree === false || row.is_free === false || row.billing_mode === 'paid' ||
+  return row.isFree === false || row.is_free === false || (typeof row.billing_mode === 'string' && row.billing_mode.trim().toLowerCase() === 'paid') ||
     tier === 'paid' || tier === 'premium' || tier === 'pro';
 }
 
 const PRICE_FIELDS = [
+  'price_per_million_t', 'per_image', 'per_track', 'per_second',
   'input_price', 'output_price', 'input_cost', 'output_cost', 'prompt_price', 'completion_price',
   'prompt_per_million', 'completion_per_million', 'input_token_price', 'output_token_price',
 ];
 const NESTED_PRICE_FIELDS = [
-  ...PRICE_FIELDS, 'prompt', 'completion', 'input', 'output', 'request', 'per_image', 'per_track', 'per_second',
+  ...PRICE_FIELDS, 'prompt', 'completion', 'input', 'output', 'request', 'rate', 'price', 'cost', 'amount',
 ];
 
 function isPaidPriceEntry(price: unknown): boolean {
@@ -154,7 +155,7 @@ function isPaidPriceEntry(price: unknown): boolean {
 
 // Keep the runtime and discovery scanner in agreement when a provider adds a
 // paid tier, changes price units, or leaves an old free flag in place.
-function hasPaidPricing(row: Record<string, unknown>): boolean {
+export function hasPaidPricing(row: Record<string, unknown>): boolean {
   if (hasPaidLabel(row) || PRICE_FIELDS.some(key => hasPositiveNonZeroPrice(row[key]))) return true;
   if (Array.isArray(row.pricing) ? row.pricing.some(isPaidPriceEntry) : isPaidPriceEntry(row.pricing)) return true;
   const tiers = row.pricings as { prompt?: unknown; completion?: unknown } | undefined;

@@ -20,7 +20,11 @@ interface ScannerModule {
     mode: string,
     rows: readonly Record<string, unknown>[],
     existingRoutes: readonly { readonly upstreamModelId: string; readonly kind?: string }[],
+    filterSuggestion?: (id: string) => boolean,
+    filterFree?: (row: unknown, id: string) => boolean,
   ): {
+    readonly liveFreeCount: number;
+    readonly paidFlips: readonly { readonly upstreamModelId: string }[];
     readonly newModels: readonly {
       readonly id: string;
       readonly contextLength: number;
@@ -155,6 +159,38 @@ describe('Free-model catalog scanner discovery & tier filtering', () => {
       id: 'meta/muse-glimmer-30b',
       contextLength: 131_072,
     });
+  });
+
+  it('lets explicit charges veto stale free tiers and provider suffix rules', async () => {
+    const { diffGenericRows, extractRowPricingFields } = await loadScanner();
+    const rows = [
+      { id: 'sample/previous-free', tier: 'free', pricing: { prompt: 1, completion: 0 } },
+      { id: 'sample/removed-free', is_free: false },
+      { id: 'sample/metered-free', tier: 'free', pricing: { rate: 1 } },
+      { id: 'sample/hidden-free', pricing: [{ prompt: 0, completion: 0 }, { per_image: 0.1 }] },
+      { id: 'sample/current-free', tier: 'free', pricing: { prompt: 0, completion: 0 } },
+      { id: 'sample/private', pricing: { prompt: 0, completion: 0 } },
+    ];
+    for (const row of rows.slice(0, 4)) expect(extractRowPricingFields(row)?.isFree).toBe(false);
+    const tracked = rows.slice(0, 2).map(row => ({ upstreamModelId: row.id }));
+    const result = diffGenericRows('malibu', 'public-catalog', rows, tracked, undefined,
+      (_row, id) => id.endsWith('-free'));
+    expect(result.liveFreeCount).toBe(1);
+    expect(result.newModels.map(row => row.id)).toEqual(['sample/current-free']);
+    expect(result.paidFlips.map(row => row.upstreamModelId)).toEqual(tracked.map(row => row.upstreamModelId));
+  });
+
+  it('uses the runtime Requesty eligibility rule for new models without reporting unknown prices as paid', async () => {
+    const { diffGenericRows } = await loadScanner();
+    const rows = [
+      { id: 'sample/existing' },
+      { id: 'sample/incomplete', pricing: { prompt: 0 } },
+      { id: 'sample/current', pricing: { prompt: 0, completion: 0 } },
+      { id: 'sample/legacy', pricing: [0, '0'] },
+    ];
+    const result = diffGenericRows('requesty', 'public-catalog', rows, [{ upstreamModelId: 'sample/existing' }]);
+    expect(result.newModels.map(row => row.id)).toEqual(['sample/current', 'sample/legacy']);
+    expect(result.paidFlips).toEqual([]);
   });
 
   it('recognizes explicit paid tiers, per-million pricing, and ZenMux pricings', async () => {

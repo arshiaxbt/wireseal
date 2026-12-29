@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { act } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { VerifyLedger } from '@/components/verify-ledger';
+import { getDefaultMessages } from '@/lib/i18n';
+import { componentProbe } from './component-probe';
+
+const state = vi.hoisted(() => ({
+  params: new URLSearchParams(),
+  verify: vi.fn(),
+  event: vi.fn(),
+  directory: {
+    models: [], offlineProviders: [], eliteModels: [], optionalByokModels: [], incidents: [],
+    recentReceipts: [] as unknown[], jwks: { keys: [] },
+  },
+}));
+vi.mock('next/navigation', () => ({ useSearchParams: () => state.params }));
+vi.mock('@/components/directory-provider', () => ({ useDirectory: () => ({ incidentsLoaded: true }) }));
+vi.mock('@/components/app-providers', () => ({
+  useWireseal: () => ({ directory: state.directory, apiBaseUrl: 'https://gateway.test' }),
+}));
+vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: state.event }));
+vi.mock('@/lib/verify-client', () => ({ verifyReceiptProofInBrowser: state.verify }));
+
+const original = { receiptId: 'rcpt_first_123456789012345', modelServed: 'test/model', upstreamProvider: 'test' };
+const second = { ...original, receiptId: 'rcpt_second_123456789012345' };
+const proof = { signature: { ok: true, signatureValid: true, modelMatched: true }, merkle: { status: 'uncompacted' } };
+const lookup = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
+let probe: ReturnType<typeof componentProbe>;
+const input = () => probe.find('placeholder', 'rcpt_...')!;
+const edit = (value: string) => act(async () => { input().props.onChange!({ target: { value } }); });
+const submit = () => act(async () => { probe.all().find(el => el.type === 'form')!.props.onSubmit!({ preventDefault() {} }); });
+const seal = () => probe.find('proof', proof);
+const sample = () => probe.find('data-receipt-sample', 'true');
+
+beforeEach(() => {
+  state.directory.recentReceipts = [];
+  state.params = new URLSearchParams();
+  state.verify.mockResolvedValue(proof);
+  lookup.mockImplementation(async () => Response.json(original));
+  vi.stubGlobal('fetch', lookup);
+  probe = componentProbe(VerifyLedger);
+  Object.assign(window, { matchMedia: () => Object.assign(new EventTarget(), { matches: false }) });
+});
+
+afterEach(async () => {
+  await probe.unmount();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+  vi.useRealTimers();
+});
+
+it('upgrades the illustrative sample once when real directory data arrives', async () => {
+  state.params.set('sample', '1');
+  await probe.render();
+  expect(sample()).toBeDefined();
+  expect(seal()).toBeUndefined();
+  state.directory.recentReceipts = [original];
+  await probe.render();
+  expect(input().props.value).toBe(original.receiptId);
+  expect(seal()).toBeDefined();
+  expect(sample()).toBeUndefined();
+  expect(lookup).not.toHaveBeenCalled();
+  state.directory.recentReceipts = [second];
+  await probe.render();
+  expect(input().props.value).toBe(original.receiptId);
+  expect(state.verify).toHaveBeenCalledOnce();
+});
+
+it('leaves a manual draft alone when the sample feed arrives', async () => {
+  state.params.set('sample', '1');
+  await probe.render();
+  await edit(second.receiptId);
+  state.directory.recentReceipts = [original];
+  await probe.render();
+  expect(input().props.value).toBe(second.receiptId);
+  expect(seal()).toBeUndefined();
+  expect(sample()).toBeUndefined();
+  expect(state.verify).not.toHaveBeenCalled();
+});
+
+it('verifies an available latest receipt locally even if the lookup store has expired', async () => {
+  state.directory.recentReceipts = [original];
+  lookup.mockImplementationOnce(async () => new Response(null, { status: 404 }));
+  await probe.render();
+  const latest = probe.all().find(el => el.type === 'button' && Array.isArray(el.props.children) &&
+    el.props.children.includes(getDefaultMessages().verify.tryLatest));
+  await act(async () => { latest!.props.onClick!(); });
+  expect(input().props.value).toBe(original.receiptId);
+  expect(seal()).toBeDefined();
+  expect(lookup).not.toHaveBeenCalled();
+});
+
+it('removes a verdict as soon as the receipt ID changes', async () => {
+  await probe.render();
+  await edit(original.receiptId);
+  await submit();
+  expect(seal()).toBeDefined();
+  await edit(second.receiptId);
+  expect(seal()).toBeUndefined();
+});
+
+it('aborts in-flight lookup when edited and ignores a late reply even if the transport ignores abort', async () => {
+  const delayed = Promise.withResolvers<Response>();
+  lookup.mockReturnValueOnce(delayed.promise);
+  state.params.set('receipt', original.receiptId);
+  await probe.render();
+  await edit(second.receiptId);
+  await act(async () => { delayed.resolve(Response.json(original)); });
+  expect(lookup.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(state.verify).not.toHaveBeenCalled();
+  expect(state.event).not.toHaveBeenCalled();
+  expect(seal()).toBeUndefined();
+  expect(input().props.value).toBe(second.receiptId);
+});
+
+it('does not publish a late local proof after navigating away from an auto-lookup', async () => {
+  const delayed = Promise.withResolvers<typeof proof>();
+  state.verify.mockReturnValueOnce(delayed.promise);
+  state.params.set('receipt', original.receiptId);
+  await probe.render();
+  state.params.delete('receipt');
+  await probe.render();
+  await act(async () => { delayed.resolve(proof); });
+  expect(state.event).not.toHaveBeenCalled();
+  expect(input().props.value).toBe('');
+  expect(seal()).toBeUndefined();
+});
+
+it('catches a failed local sample proof and leaves the form usable', async () => {
+  state.directory.recentReceipts = [original];
+  state.params.set('sample', '1');
+  state.verify.mockRejectedValueOnce(new Error('Browser proof failed'));
+  await probe.render();
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
+  expect(probe.find('children', getDefaultMessages().workspace.lookupError)).toBeDefined();
+  expect(seal()).toBeUndefined();
+  expect(sample()).toBeUndefined();
+});
+
+it.each([second, { ...original, modelServed: {} }, null])('rejects unusable or mismatched receipt data before verification (%#)', async (result) => {
+  lookup.mockImplementationOnce(async () => Response.json(result));
+  state.params.set('receipt', original.receiptId);
+  await probe.render();
+  expect(state.verify).not.toHaveBeenCalled();
+  expect(seal()).toBeUndefined();
+  expect(probe.find('children', getDefaultMessages().workspace.lookupError)).toBeDefined();
+});
+
+it('never sends invalid identifiers to the lookup service', async () => {
+  await probe.render();
+  await edit('wrong format');
+  await submit();
+  expect(lookup).not.toHaveBeenCalled();
+  expect(seal()).toBeUndefined();
+});
+
+it('recovers the form after an unresponsive receipt lookup', async () => {
+  vi.useFakeTimers();
+  lookup.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) =>
+    init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason))));
+  state.params.set('receipt', original.receiptId);
+  await probe.render();
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
+  expect(probe.find('children', getDefaultMessages().workspace.lookupError)).toBeDefined();
+});

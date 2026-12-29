@@ -36,6 +36,7 @@ import {
   buildReceiptBadgeMarkdown,
   buildReceiptPermalinkUrl,
   buildTrustBadgeMarkdown,
+  isValidReceiptPermalinkId,
   STATIC_TRUST_BADGES,
 } from '@/lib/trust-badges';
 import { ReceiptSeal, sealState } from './receipt-seal';
@@ -315,7 +316,7 @@ export function VerifyLedger({
   const [lookupId, setLookupId] = React.useState('');
   const [lookupState, setLookupState] = React.useState<ReceiptLookupState>({ status: 'idle' });
   const lastHandledReceiptRef = React.useRef<string | null>(null);
-  const lastHandledSampleRef = React.useRef<boolean>(false);
+  const sampleState = React.useRef<'preview' | 'settled' | null>(null);
 
   // Live Cryptographic Drift, Quantization & Tool-Hijack Radar
   const { incidentsLoaded, incidentFeedFailed } = useDirectory();
@@ -453,7 +454,6 @@ export function VerifyLedger({
       .sort((a, b) => Number(isLive(b)) - Number(isLive(a)));
   }, [directory.models, accessFilter, deferredSearchQuery]);
 
-  const lookupSeqRef = React.useRef(0);
   const lookupAbortRef = React.useRef<AbortController | null>(null);
 
   React.useEffect(() => {
@@ -461,7 +461,7 @@ export function VerifyLedger({
       lookupAbortRef.current?.abort();
       // A remount must restart any URL lookup whose fetch was just aborted.
       lastHandledReceiptRef.current = null;
-      lastHandledSampleRef.current = false;
+      sampleState.current = null;
     };
   }, []);
 
@@ -476,128 +476,113 @@ export function VerifyLedger({
     directory.models.find((m) => m.latestReceiptId)?.latestReceiptId ??
     null;
 
-  const verifyReceiptLocally = React.useCallback(
-    async (receipt: WiresealReceipt, seq: number, signal?: AbortSignal) => {
-      const proof = await verifyReceiptProofInBrowser(receipt, directory.jwks, apiBaseUrl);
-      if (signal?.aborted || lookupSeqRef.current !== seq) return;
-      setLookupState({
-        status: proof.signature.ok ? 'verified' : 'invalid',
-        receipt,
-        proof,
-      });
-      if (!proof.signature.ok) return;
-      void trackFunnelEvent('wireseal_receipt_verified', {
-        source: 'verify-ledger',
-        signatureValid: true,
-        merkleStatus: proof.merkle.status,
-        merkleVerified: proof.merkle.status === 'verified',
-        zdrEnforced: Boolean(receipt.zdrEnforced),
-      });
-    },
-    [directory.jwks, apiBaseUrl],
-  );
+  const showSample = React.useCallback(() => {
+    lookupAbortRef.current?.abort();
+    setLookupId(ILLUSTRATIVE_SAMPLE_RECEIPT.receiptId);
+    setLookupState({ status: 'sample', receipt: ILLUSTRATIVE_SAMPLE_RECEIPT });
+  }, []);
 
   const runReceiptLookup = React.useCallback(
-    async (targetIdRaw: string, options?: { readonly fallbackToSample?: boolean }) => {
-      const targetId = targetIdRaw.trim();
+    async (rawId: string, options?: { fallbackToSample?: boolean; local?: WiresealReceipt }) => {
+      const targetId = typeof rawId === 'string' ? rawId.trim() : '';
       if (!targetId) return;
-
+      if (sampleState.current) sampleState.current = 'settled';
+      setLookupId(targetId);
       lookupAbortRef.current?.abort();
       const controller = new AbortController();
       lookupAbortRef.current = controller;
-      const seq = ++lookupSeqRef.current;
+      const { signal } = controller;
 
+      const fail = () => {
+        if (options?.fallbackToSample) showSample();
+        else setLookupState({ status: 'error', message: t.workspace.lookupError });
+      };
+      if (!isValidReceiptPermalinkId(targetId)) {
+        fail();
+        return;
+      }
       setLookupState({ status: 'loading' });
+      const timer = setTimeout(() => {
+        controller.abort();
+        fail();
+      }, 20_000);
+      const clearTimer = () => clearTimeout(timer);
+      signal.addEventListener('abort', clearTimer, { once: true });
       try {
-        const res = await fetch(`/api/receipts/${encodeURIComponent(targetId)}`, {
-          signal: controller.signal,
-          redirect: 'manual',
-        });
-        if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
-        if (!res.ok) {
-          if (options?.fallbackToSample) {
-            setLookupId(ILLUSTRATIVE_SAMPLE_RECEIPT.receiptId);
+        let receipt = options?.local;
+        if (!receipt) {
+          const res = await fetch(`/api/receipts/${encodeURIComponent(targetId)}`, { signal, redirect: 'manual' });
+          if (signal.aborted) return;
+          if (!res.ok) {
+            if (options?.fallbackToSample) return showSample();
             setLookupState({
-              status: 'sample',
-              receipt: ILLUSTRATIVE_SAMPLE_RECEIPT,
+              status: 'error',
+              unavailable: res.status === 404,
+              message: `${t.workspace.lookupError} (HTTP ${res.status})`,
             });
             return;
           }
-          const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-          if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
-          setLookupState({
-            status: 'error',
-            unavailable: res.status === 404,
-            message: errJson.error ?? `${t.workspace.lookupError} (HTTP ${res.status})`,
-          });
+          receipt = await res.json() as WiresealReceipt;
+        }
+        if (signal.aborted) return;
+        // A valid signature on a different receipt cannot answer this lookup.
+        if (receipt?.receiptId !== targetId || typeof receipt.modelServed !== 'string' ||
+            typeof receipt.upstreamProvider !== 'string') {
+          fail();
           return;
         }
-
-        const receipt = (await res.json()) as WiresealReceipt;
-        if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
-        await verifyReceiptLocally(receipt, seq, controller.signal);
+        const proof = await verifyReceiptProofInBrowser(receipt, directory.jwks, apiBaseUrl, signal);
+        if (signal.aborted) return;
+        setLookupState({ status: proof.signature.ok ? 'verified' : 'invalid', receipt, proof });
+        if (proof.signature.ok) {
+          void trackFunnelEvent('wireseal_receipt_verified', {
+            source: 'verify-ledger',
+            signatureValid: true,
+            merkleStatus: proof.merkle.status,
+            merkleVerified: proof.merkle.status === 'verified',
+            zdrEnforced: Boolean(receipt.zdrEnforced),
+          });
+        }
       } catch {
-        if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
-        if (options?.fallbackToSample) {
-          setLookupId(ILLUSTRATIVE_SAMPLE_RECEIPT.receiptId);
-          setLookupState({
-            status: 'sample',
-            receipt: ILLUSTRATIVE_SAMPLE_RECEIPT,
-          });
-          return;
-        }
-        setLookupState({
-          status: 'error',
-          message: t.workspace.lookupError,
-        });
+        if (!signal.aborted) fail();
+      } finally {
+        clearTimer();
+        signal.removeEventListener('abort', clearTimer);
+        if (lookupAbortRef.current === controller) lookupAbortRef.current = null;
       }
     },
-    [verifyReceiptLocally, t.workspace.lookupError],
+    [apiBaseUrl, directory.jwks, showSample, t.workspace.lookupError],
   );
 
-  // Auto-lookup `?receipt=rcpt_...` or `?sample=1` query param (supports client-side param changes cleanly)
   const receiptParam = searchParams.get('receipt')?.trim() ?? null;
   const sampleParam = searchParams.get('sample')?.trim() ?? null;
   React.useEffect(() => {
     if (receiptParam) {
       if (lastHandledReceiptRef.current === receiptParam) return;
       lastHandledReceiptRef.current = receiptParam;
-      lastHandledSampleRef.current = false;
-      setLookupId(receiptParam);
+      sampleState.current = null;
       void runReceiptLookup(receiptParam);
-      return;
-    }
-
-    lastHandledReceiptRef.current = null;
-    if (sampleParam === '1') {
-      if (lastHandledSampleRef.current) return;
-      lastHandledSampleRef.current = true;
-      if (latestRealReceipt) {
-        const seq = ++lookupSeqRef.current;
-        setLookupId(latestRealReceipt.receiptId);
-        setLookupState({ status: 'loading' });
-        void verifyReceiptLocally(latestRealReceipt, seq);
-      } else if (latestRealReceiptId) {
-        setLookupId(latestRealReceiptId);
-        void runReceiptLookup(latestRealReceiptId, { fallbackToSample: true });
-      } else {
-        setLookupId(ILLUSTRATIVE_SAMPLE_RECEIPT.receiptId);
-        setLookupState({
-          status: 'sample',
-          receipt: ILLUSTRATIVE_SAMPLE_RECEIPT,
-        });
+    } else if (sampleParam === '1') {
+      lastHandledReceiptRef.current = null;
+      if (sampleState.current === 'settled') return;
+      // The static directory has no receipts. Replace the illustrative example
+      // once when live data arrives, unless the visitor has started editing.
+      if (latestRealReceiptId) {
+        sampleState.current = 'settled';
+        void runReceiptLookup(latestRealReceiptId, latestRealReceipt
+          ? { local: latestRealReceipt } : { fallbackToSample: true });
+      } else if (!sampleState.current) {
+        sampleState.current = 'preview';
+        showSample();
       }
-    } else {
-      lastHandledSampleRef.current = false;
+    } else if (lastHandledReceiptRef.current || sampleState.current) {
+      lastHandledReceiptRef.current = null;
+      sampleState.current = null;
+      lookupAbortRef.current?.abort();
+      setLookupId('');
+      setLookupState({ status: 'idle' });
     }
-  }, [
-    receiptParam,
-    sampleParam,
-    latestRealReceipt,
-    latestRealReceiptId,
-    runReceiptLookup,
-    verifyReceiptLocally,
-  ]);
+  }, [receiptParam, sampleParam, latestRealReceipt, latestRealReceiptId, runReceiptLookup, showSample]);
 
   async function handleRefreshRadar() {
     setRefreshingRadar(true);
@@ -804,10 +789,7 @@ export function VerifyLedger({
                     {item.receiptId ? (
                       <button
                         type="button"
-                        onClick={() => {
-                          setLookupId(item.receiptId!);
-                          void runReceiptLookup(item.receiptId!);
-                        }}
+                        onClick={() => void runReceiptLookup(item.receiptId!)}
                         className="cursor-pointer text-muted-foreground underline hover:text-foreground instrument-press"
                       >
                         {truncateMiddle(item.receiptId, 8, 4)}
@@ -830,10 +812,7 @@ export function VerifyLedger({
           {latestRealReceiptId && (
             <button
               type="button"
-              onClick={() => {
-                setLookupId(latestRealReceiptId);
-                void runReceiptLookup(latestRealReceiptId);
-              }}
+              onClick={() => void runReceiptLookup(latestRealReceiptId, { local: latestRealReceipt ?? undefined })}
               className="cursor-pointer font-mono text-xs text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
             >
               {t.verify.tryLatest} (
@@ -851,7 +830,12 @@ export function VerifyLedger({
             <input
               type="text"
               value={lookupId}
-              onChange={(e) => setLookupId(e.target.value)}
+              onChange={(e) => {
+                if (sampleState.current) sampleState.current = 'settled';
+                lookupAbortRef.current?.abort();
+                setLookupState({ status: 'idle' });
+                setLookupId(e.target.value);
+              }}
               dir="ltr"
               placeholder="rcpt_..."
               aria-label={t.proofDrawer.receiptId}
@@ -860,7 +844,7 @@ export function VerifyLedger({
           </div>
           <button
             type="submit"
-            disabled={lookupState.status === 'loading' || !lookupId.trim()}
+            disabled={lookupState.status === 'loading' || lookupState.status === 'sample' || !lookupId.trim()}
             className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
           >
             {lookupState.status === 'loading' ? (
@@ -979,8 +963,7 @@ export function VerifyLedger({
                     {lookupState.status === 'sample' && (
                       <span className="inline-flex items-center gap-1.5 font-medium text-degraded">
                         <ShieldCheck className="size-3.5" />
-                        {t.extras.verify.sampleNotice}· Demo payload · Failover{' '}
-                        {lookupState.receipt.failoverCount ?? 1}x
+                        {t.extras.verify.sampleNotice}
                       </span>
                     )}
                     <div className="flex items-center gap-3">
@@ -1154,7 +1137,6 @@ export function VerifyLedger({
                           <button
                             type="button"
                             onClick={() => {
-                              setLookupId(inc.receiptId!);
                               void runReceiptLookup(inc.receiptId!);
                             }}
                             className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-xs text-verified hover:underline underline-offset-4 instrument-press"
@@ -1188,7 +1170,6 @@ export function VerifyLedger({
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        setLookupId(item.receiptId!);
                                         void runReceiptLookup(item.receiptId!);
                                       }}
                                       className="cursor-pointer text-verified hover:underline underline-offset-4 instrument-press"

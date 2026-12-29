@@ -23,6 +23,7 @@ import {
   ALLOWED_RECEIPT_CORE_KEYS,
   resetClientJwksCacheForTests,
   verifyReceiptInBrowser,
+  verifyReceiptProofInBrowser,
   verifyReceiptMerkleInclusionInBrowser,
 } from '../verify-client';
 
@@ -70,6 +71,19 @@ const PROD_RECEIPT_ASTRA: WiresealReceipt = {
 };
 
 describe('Browser Ed25519 receipt & C2SP Merkle verification (verify-client)', () => {
+  it('cancels the transparency lookup with the caller while leaving the shared JWKS fetch alone', async () => {
+    const stop = new AbortController();
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      if (url === '/api/jwks') return Response.json(PROD_JWKS);
+      stop.abort();
+      return new Response(null, { status: 503 });
+    }));
+    await verifyReceiptProofInBrowser(PROD_RECEIPT_ASTRA, PROD_JWKS, 'https://gateway.test', stop.signal);
+    expect(signals.map(signal => signal.aborted)).toEqual([false, true]);
+  });
+
   beforeEach(() => {
     resetClientJwksCacheForTests();
     vi.stubGlobal(

@@ -853,10 +853,11 @@ export async function verifyReceiptProofInBrowser(
   receipt: WiresealReceipt,
   jwks: WiresealJwks,
   apiBaseUrl: string,
+  signal?: AbortSignal,
 ) {
   const [signature, merkle] = await Promise.all([
     verifyReceiptInBrowser(receipt, jwks),
-    verifyReceiptMerkleInclusionInBrowser(receipt, jwks, undefined, apiBaseUrl),
+    verifyReceiptMerkleInclusionInBrowser(receipt, jwks, undefined, apiBaseUrl, undefined, signal),
   ]);
   return { signature, merkle };
 }
@@ -872,6 +873,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
     readonly merkleProof?: LiveVerifyApiResponse['merkleProof'];
     readonly merkleCheckpoint?: StoredCheckpoint;
   },
+  signal?: AbortSignal,
 ): Promise<BrowserMerkleVerifyResult> {
   const started = performance.now();
   const { signature: _sig, merkleIndex, merkleRoot: _root, ...core } = receiptToVerify;
@@ -967,9 +969,15 @@ export async function verifyReceiptMerkleInclusionInBrowser(
     }
 
     const apiBase = (apiBaseUrlOverride || getPublicApiBaseUrl()).replace(/\/+$/, '');
+    // Bound the entire checkpoint + tile read, independent of the shared JWKS request.
+    const deadline = AbortSignal.timeout(8_000);
+    const proofSignal = signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([signal, deadline]) : signal ?? deadline;
+    proofSignal.throwIfAborted();
     const checkpointRes = await fetch(`${apiBase}/v1/transparency/checkpoint`, {
       method: 'GET',
       redirect: 'manual',
+      signal: proofSignal,
       headers: { Accept: 'text/plain' },
     });
     if (!checkpointRes.ok) {
@@ -1039,6 +1047,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
       const tileRes = await fetch(`${apiBase}/v1/transparency/${tilePath}`, {
         method: 'GET',
         redirect: 'manual',
+        signal: proofSignal,
       });
       if (tileRes.status === 404) return null;
       if (!tileRes.ok) {

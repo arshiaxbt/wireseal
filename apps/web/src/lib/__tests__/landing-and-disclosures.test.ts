@@ -7,7 +7,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ALL_MODELS, PROVIDER_LIST } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
-import { getFailoverState, LandingLusionFlow } from '@/components/landing-lusion-flow';
+import { getFailoverState } from '@/components/landing-lusion-flow';
+import HomePage from '@/app/page';
+import LocalizedHomePage from '@/app/[locale]/page';
 import { WiresealLogo } from '@/components/wireseal-logo';
 import { AppProviders } from '@/components/app-providers';
 import { getModelPageHref } from '@/lib/model-slugs';
@@ -49,10 +51,31 @@ describe('Landing motion and live links', () => {
     expect(verified.match(/<path[^>]+>/g)).toEqual(idle.match(/<path[^>]+>/g));
   });
 
+  it('keeps the catalog out of the landing client and passes only ranked link data', async () => {
+    const expected = ALL_MODELS
+      .filter(model => model.isFlagship && model.routes.some(route => route.complianceGate !== 'data-sale-optin'))
+      .sort((a, b) => a.popularityRank - b.popularityRank)
+      .map(({ id, name }) => ({ id, name, href: getModelPageHref(id) }));
+    const localized = await LocalizedHomePage({ params: Promise.resolve({ locale: 'fa' }) });
+    for (const page of [HomePage(), localized]) {
+      expect(page.props.flagshipCandidates).toEqual(expected);
+    }
+    const client = readFileSync(join(process.cwd(), 'src/components/landing-lusion-flow.tsx'), 'utf8');
+    expect(client).not.toContain("from '@wireseal/shared/models'");
+    expect(client).not.toContain("from '@/lib/model-slugs'");
+  });
+
+  it('uses the server-selected key translations in the console and dialogs', () => {
+    for (const file of ['keys-console', 'keys-console/key-edit-modal', 'keys-console/env-import-modal']) {
+      const component = readFileSync(join(process.cwd(), 'src/components', file + '.tsx'), 'utf8');
+      expect(component, file).not.toContain('keys-console-locales/en');
+    }
+  });
+
   it('server-renders canonical links only to eligible shared flagship models', () => {
     const html = renderToStaticMarkup(
       React.createElement(AppProviders, {
-        children: React.createElement(LandingLusionFlow),
+        children: React.createElement(HomePage),
       }),
     );
     const eligible = ALL_MODELS.filter(

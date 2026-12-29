@@ -53,7 +53,7 @@ describe('local environment import', () => {
   beforeEach(async () => {
     vi.stubGlobal('fetch', fetcher.mockReset());
     probe = componentProbe(() => {
-      const element = EnvImportModal({ existingSlots, onClose: close, onImported: imported })!;
+      const element = EnvImportModal({ ui, existingSlots, onClose: close, onImported: imported })!;
       return element.type(element.props);
     });
     await probe.render();

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import HomePage from '@/app/page';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as React from 'react';
@@ -52,7 +53,6 @@ import { GET as getWellKnownJwks } from '@/app/.well-known/wireseal-jwks.json/ro
 import ModelDetailPage from '@/app/models/[...slug]/page';
 import PricingPage, { metadata as pricingMetadata } from '@/app/pricing/page';
 import { proxy } from '@/proxy';
-import { LandingLusionFlow } from '@/components/landing-lusion-flow';
 import { AppShellFrame } from '@/components/app-shell-frame';
 import { renderRouteMarkdown } from '@/lib/markdown-pages';
 import { getLocaleDirection, isRtlLocale, LOCALE_META } from '@/lib/i18n';
@@ -473,7 +473,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
         expect(text).toContain(linkedin);
       }
       const shell = React.createElement(AppShellFrame, { pathname: '/models', children: null });
-      for (const children of [shell, React.createElement(LandingLusionFlow)]) {
+      for (const children of [shell, React.createElement(HomePage)]) {
         const html = renderToStaticMarkup(React.createElement(AppProviders, { children }));
         const footer = html.match(/<footer\b.*?<\/footer>/s)?.[0];
         expect(footer).toContain('data-footer-x="true"');
@@ -589,7 +589,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
         React.createElement(AppProviders, {
           modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
           providerCount: PROVIDER_LIST.length,
-          children: React.createElement(LandingLusionFlow),
+          children: React.createElement(HomePage),
         }),
       );
 

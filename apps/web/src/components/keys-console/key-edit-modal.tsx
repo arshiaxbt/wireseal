@@ -6,7 +6,6 @@ import * as React from 'react';
 import { Check, Loader2, Pause, Play, RefreshCw, X } from 'lucide-react';
 import { CopyButton } from '../copy-button';
 import type { MaskedApiKeyRecord } from '@/lib/credentials-store';
-import { EN_KEYS_UI } from '../keys-console-locales/en';
 import type { KeysUiStrings } from '../keys-console-locales/types';
 
 export function KeyEditModal({
@@ -14,13 +13,13 @@ export function KeyEditModal({
   onClose,
   onUpdated,
   authHeaders,
-  ui = EN_KEYS_UI,
+  ui,
 }: {
   readonly apiKeyRecord: MaskedApiKeyRecord;
   readonly onClose: () => void;
   readonly onUpdated: (newPlaintextKey?: string) => Promise<void> | void;
   readonly authHeaders?: () => HeadersInit;
-  readonly ui?: KeysUiStrings;
+  readonly ui: KeysUiStrings;
 }) {
   // The key ID is the component key. Only opening a new editor initializes its draft.
   const [name, setName] = React.useState(apiKeyRecord.name);

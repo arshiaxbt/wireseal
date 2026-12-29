@@ -14,7 +14,6 @@ import {
 } from '@wireseal/shared/models';
 import { formatMessage } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { EN_KEYS_UI } from '../keys-console-locales/en';
 import type { KeysUiStrings } from '../keys-console-locales/types';
 import { PrivacyPolicyPill } from './provider-badges';
 
@@ -154,13 +153,13 @@ function ImportForm({
   onImported,
   existingSlots,
   authHeaders,
-  ui = EN_KEYS_UI,
+  ui,
 }: {
   readonly onClose: () => void;
   readonly existingSlots?: readonly ExistingSlot[];
   readonly onImported: () => Promise<void> | void;
   readonly authHeaders?: () => HeadersInit;
-  readonly ui?: KeysUiStrings;
+  readonly ui: KeysUiStrings;
 }) {
   const [rawText, setRawText] = React.useState('');
   const [entries, setEntries] = React.useState<DetectedEnvEntry[]>([]);

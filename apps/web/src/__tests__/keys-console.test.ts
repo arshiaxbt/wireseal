@@ -82,7 +82,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetcher.mockReset().mockImplementation(respond));
   inspectCommit = undefined;
   probe = componentProbe(() => KeysConsole({
-    isDatabaseConfigured: true, isGithubOAuthConfigured: true, isMagicLinkEmailConfigured: true,
+    ui, isDatabaseConfigured: true, isGithubOAuthConfigured: true, isMagicLinkEmailConfigured: true,
   }), () => inspectCommit?.());
 });
 afterEach(async () => {

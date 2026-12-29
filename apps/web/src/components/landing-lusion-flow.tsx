@@ -6,8 +6,7 @@ import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Monitor, Moon, Star, Sun } from 'lucide-react';
-import { ALL_MODELS } from '@wireseal/shared/models';
-import { getModelPageHref } from '@/lib/model-slugs';
+import type { LandingFlagship } from '@/lib/landing-flagships';
 import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { WiresealLogo } from './wireseal-logo';
@@ -71,13 +70,11 @@ const HOME_GUIDE_LINKS: readonly {
   { href: '/pricing', key: 'pricingLabel' },
 ];
 
-// Keep canonical links in SSR. Refresh against the filtered directory as the footer approaches.
-const flagshipCandidates = ALL_MODELS.filter(
-  (model) =>
-    model.isFlagship && model.routes.some((route) => route.complianceGate !== 'data-sale-optin'),
-).sort((a, b) => a.popularityRank - b.popularityRank);
+interface LandingProps {
+  readonly flagshipCandidates: readonly LandingFlagship[];
+}
 
-function FlagshipLinks() {
+function FlagshipLinks({ flagshipCandidates }: LandingProps) {
   const { locale, t } = useI18n();
   const list = React.useRef<HTMLUListElement>(null);
   const [liveIds, setLiveIds] = React.useState<ReadonlySet<string> | null>(null);
@@ -138,7 +135,7 @@ function FlagshipLinks() {
       {models.map((model) => (
         <li key={model.id}>
           <Link
-            href={getModelPageHref(model.id)}
+            href={model.href}
             prefetch={false}
             className="inline-flex min-h-6 items-center hover:text-foreground"
           >
@@ -426,7 +423,7 @@ function setControlHidden(element: HTMLElement | null, hidden: boolean) {
   element.inert = hidden;
 }
 
-export function LandingLusionFlow() {
+export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
   const router = useRouter();
   const { theme, themePreference, cycleTheme, openKeyModal, githubRepoUrl } = useWireseal();
   const { locale, isRtl, setLocale, t } = useI18n();
@@ -2249,7 +2246,7 @@ export function LandingLusionFlow() {
                 >
                   {footerCopy.colFlagship}
                 </h3>
-                <FlagshipLinks />
+                <FlagshipLinks flagshipCandidates={flagshipCandidates} />
               </div>
 
               <div className="space-y-2.5">

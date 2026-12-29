@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import HomePage from '@/app/page';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +19,6 @@ import {
   createPinpointSprite,
   getSafeCanvas2DContext,
   hasFullCanvas2D,
-  LandingLusionFlow,
 } from '@/components/landing-lusion-flow';
 
 function createFullMockContext(): Record<string, unknown> {
@@ -124,7 +124,7 @@ describe('WIRESEAL-F: LandingLusionFlow Canvas 2D capability guards', () => {
       React.createElement(AppProviders, {
         modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
         providerCount: UPSTREAM_PROVIDER_IDS.length,
-        children: React.createElement(LandingLusionFlow),
+        children: React.createElement(HomePage),
       }),
     );
 

@@ -87,7 +87,6 @@ import {
   PrivacyPolicyPill,
   ProviderMark,
 } from './keys-console/provider-badges';
-import { EN_KEYS_UI } from './keys-console-locales/en';
 
 const EnvImportModal = dynamic(
   () => import('./keys-console/env-import-modal').then((m) => m.EnvImportModal),
@@ -247,7 +246,7 @@ interface GatewayPingState {
 }
 
 export interface KeysConsoleProps {
-  readonly ui?: KeysUiStrings;
+  readonly ui: KeysUiStrings;
   readonly isDatabaseConfigured: boolean;
   readonly isGithubOAuthConfigured: boolean;
   readonly isGoogleOAuthConfigured?: boolean;
@@ -663,7 +662,7 @@ function setupQuery(model: string | null, zdrOnly: boolean): string {
 const subscribeToHydration = () => () => {};
 
 export function KeysConsole({
-  ui = EN_KEYS_UI,
+  ui,
   isDatabaseConfigured,
   isGithubOAuthConfigured,
   isGoogleOAuthConfigured = false,

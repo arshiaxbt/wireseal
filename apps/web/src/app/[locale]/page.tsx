@@ -2,6 +2,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { LandingLusionFlow } from '@/components/landing-lusion-flow';
+import { LANDING_FLAGSHIPS } from '@/lib/landing-flagships';
 import { buildLocalizedRouteMetadata } from '@/lib/i18n/route-metadata';
 import { isNonDefaultLocale } from '@/lib/i18n/routing';
 
@@ -26,5 +27,5 @@ export default async function LocalizedHomePage({
   if (!isNonDefaultLocale(locale)) {
     notFound();
   }
-  return <LandingLusionFlow />;
+  return <LandingLusionFlow flagshipCandidates={LANDING_FLAGSHIPS} />;
 }

@@ -398,30 +398,53 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
         required: ['client'],
       },
       execute: async (input) => {
-        const client = typeof input.client === 'string' ? input.client : 'curl';
-        const rawModel =
-          typeof input.model_id === 'string' && input.model_id.trim()
-            ? input.model_id.trim()
-            : 'wireseal/never-stop';
-        const segments = rawModel.split(':').filter(Boolean);
-        const baseModel = segments[0] ?? 'wireseal/never-stop';
-        const modifiers = new Set(segments.slice(1));
-        if (input.never_stop === true && baseModel !== 'wireseal/never-stop') {
-          modifiers.add('never-stop');
+        const client = input.client;
+        if (typeof client !== 'string' || !['curl', 'python', 'claude-code', 'opencode', 'cline'].includes(client)) {
+          return { ok: false, error: 'Select a supported client.' };
         }
-        if (input.zdr === true) {
-          modifiers.add('zdr');
+        if (['zdr', 'redact', 'never_stop'].some((key) => input[key] !== undefined && typeof input[key] !== 'boolean')) {
+          return { ok: false, error: 'Routing flags must be booleans.' };
         }
-        if (input.redact === true) {
-          modifiers.add('redact');
+        const [{ parseModelSlugModifiers, MAX_COMBO_STEPS }, { resolveMediaModelOrAlias }] = await Promise.all([
+          import('@wireseal/shared/models'),
+          import('@wireseal/shared/media-models'),
+        ]);
+        const rawModel = input.model_id ?? 'wireseal/never-stop';
+        if (typeof rawModel !== 'string') return { ok: false, error: 'Expected a model ID.' };
+        const steps = rawModel.split(',').map((part) => parseModelSlugModifiers(part.trim()));
+        if (steps.length > MAX_COMBO_STEPS || steps.some(({ baseModelId }) => !/^[a-z0-9._@/-]+(?::free)?$/i.test(baseModelId))) {
+          return { ok: false, error: 'Invalid model ID or inline chain.' };
         }
-        const composedModel = [baseModel, ...modifiers].join(':');
+        const baseModel = steps.map((step) => step.baseModelId).join(',');
+        const has = (flag: keyof (typeof steps)[number]['modifiers']) => steps.some((s) => s.modifiers[flag]);
+        const strict = input.zdr === true || has('zdr');
+        if (strict && has('online')) {
+          return { ok: false, status: 422, error: ':online is unavailable with :zdr.' };
+        }
+        const composedModel = [
+          baseModel,
+          strict && 'zdr',
+          has('fast') && 'fast',
+          baseModel !== 'wireseal/never-stop' && (input.never_stop === true || has('neverStop')) && 'never-stop',
+          (input.redact === true || has('redact')) && 'redact',
+          has('compact') && 'compact',
+          has('online') && 'online',
+          has('cache') && 'cache',
+          has('fallback') && 'fallback',
+        ].filter(Boolean).join(':');
+        if (steps.some((step) => resolveMediaModelOrAlias(step.baseModelId.toLowerCase()))) {
+          return {
+            ok: false,
+            error: 'This client snippet uses chat completions. Open the media setup guide for the correct endpoint.',
+            ...(steps.length === 1 ? { setupUrl: connectUrl(composedModel) } : {}),
+          };
+        }
 
         let snippet = '';
         if (client === 'claude-code') {
           snippet = [
             `export ANTHROPIC_BASE_URL="${baseApi}"`,
-            'export ANTHROPIC_AUTH_TOKEN="wsl_live_YOUR_TOKEN"',
+            'export ANTHROPIC_AUTH_TOKEN="$WIRESEAL_API_KEY"',
             `export ANTHROPIC_MODEL="${composedModel}"`,
             'claude',
           ].join('\n');
@@ -431,14 +454,15 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
           snippet = [
             'API Provider: OpenAI Compatible',
             `Base URL: ${baseApi}/v1`,
-            'API Key: wsl_live_YOUR_TOKEN',
+            'API Key: Paste the value of WIRESEAL_API_KEY locally.',
             `Model ID: ${composedModel}`,
           ].join('\n');
         } else if (client === 'python') {
           snippet = [
+            'import os',
             'from openai import OpenAI',
             '',
-            `client = OpenAI(base_url="${baseApi}/v1", api_key="wsl_live_YOUR_TOKEN")`,
+            `client = OpenAI(base_url="${baseApi}/v1", api_key=os.environ["WIRESEAL_API_KEY"])`,
             'resp = client.chat.completions.create(',
             `    model="${composedModel}",`,
             '    messages=[{"role": "user", "content": "Hello from Wireseal!"}],',
@@ -448,7 +472,7 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
         } else {
           snippet = [
             `curl ${baseApi}/v1/chat/completions \\`,
-            '  -H "Authorization: Bearer wsl_live_YOUR_TOKEN" \\',
+            '  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\',
             '  -H "Content-Type: application/json" \\',
             `  -d '{"model":"${composedModel}","messages":[{"role":"user","content":"Hello"}]}'`,
           ].join('\n');
@@ -459,7 +483,7 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
           model: composedModel,
           baseUrl: client === 'claude-code' ? baseApi : `${baseApi}/v1`,
           snippet,
-          keysUrl: 'https://wireseal.dev/keys',
+          keysUrl: `https://wireseal.dev/keys?model=${encodeURIComponent(composedModel)}${strict ? '&zdr=1' : ''}`,
         };
       },
     },

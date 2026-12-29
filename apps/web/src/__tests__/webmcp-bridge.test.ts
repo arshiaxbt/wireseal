@@ -35,6 +35,58 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('Browser integration handoff', () => {
+  const available = ALL_MODELS.find((m) =>
+    m.id.endsWith(':free') && m.routes.some((r) => r.privacyPolicy === 'zdr'))!;
+
+  it.each(['curl', 'claude-code', 'python', 'cline', 'opencode'])(
+    'carries the same strict selection into %s and key setup without duplicate modifiers', async (client) => {
+      const { call } = mount();
+      const model = available.id + ':zdr:redact';
+      const result = await call('get_integration_snippet', {
+        client, model_id: available.id + ':ZDR:redact', zdr: true, redact: true,
+      }) as { model: string; snippet: string; keysUrl: string };
+      expect(result.model).toBe(model);
+      expect(result.snippet.includes(model)).toBe(true);
+      expect(result.snippet.includes('WIRESEAL_API_KEY')).toBe(true);
+      const handoff = new URL(result.keysUrl);
+      expect(handoff.searchParams.get('model')).toBe(model);
+      expect(handoff.searchParams.get('zdr')).toBe('1');
+    },
+  );
+
+  it('keeps strict selection from the first inline step when adding flags to a chain', async () => {
+    const { call } = mount();
+    const result = await call('get_integration_snippet', {
+      client: 'python', model_id: available.id + ':ZDR,wireseal/auto', redact: true,
+    }) as { model: string; keysUrl: string };
+    expect(result.model).toBe(available.id + ',wireseal/auto:zdr:redact');
+    expect(new URL(result.keysUrl).searchParams.get('zdr')).toBe('1');
+  });
+
+  it.each(['wireseal/image', 'wireseal/embed', 'fish-audio/s3-pro-free'])(
+    'directs %s to the media setup guide instead of suggesting a chat call', async (model) => {
+      const { call } = mount();
+      const result = await call('get_integration_snippet', {
+        client: 'curl', model_id: model, redact: true,
+      }) as { ok: boolean; setupUrl: string };
+      expect(result.ok).toBe(false);
+      expect(result).not.toHaveProperty('snippet');
+      expect(new URL(result.setupUrl).searchParams.get('model')).toBe(model + ':redact');
+    },
+  );
+
+  it.each([{ zdr: 'true' }, { model_id: ':zdr' }, { client: 'unknown' },
+    { model_id: 'wireseal/auto:zdr:online' }, { model_id: 'invalid model' }])(
+    'rejects inconsistent setup choices %# before emitting a command', async (options) => {
+      const { call } = mount();
+      const result = await call('get_integration_snippet', { client: 'curl', ...options });
+      expect(result).toMatchObject({ ok: false });
+      expect(result).not.toHaveProperty('snippet');
+    },
+  );
+});
+
 describe('WebMCP catalog and setup', () => {
   const catalog = [...ALL_MODELS, ...MEDIA_MODELS];
   const mixed = catalog.filter((m) =>

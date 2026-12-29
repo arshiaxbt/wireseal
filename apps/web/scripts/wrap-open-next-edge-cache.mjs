@@ -721,8 +721,10 @@ function parseAcceptMetrics(acceptHeader) {
   let mdIdx = -1;
   let htmlQ = -1;
   let htmlIdx = -1;
+  let textQ = -1;
+  let anyQ = -1;
   if (!acceptHeader) {
-    return { jsonQ, jsonIdx, mdQ, mdIdx, htmlQ, htmlIdx };
+    return { jsonQ, jsonIdx, mdQ, mdIdx, htmlQ, htmlIdx, textQ, anyQ };
   }
   const parts = acceptHeader.toLowerCase().split(",");
   for (let i = 0; i < parts.length; i++) {
@@ -733,8 +735,8 @@ function parseAcceptMetrics(acceptHeader) {
     let q = 1;
     for (const p of pieces.slice(1)) {
       if (p.startsWith("q=")) {
-        const parsed = Number.parseFloat(p.slice(2));
-        if (Number.isFinite(parsed)) q = parsed;
+        const parsed = Number(p.slice(2));
+        q = parsed >= 0 && parsed <= 1 ? parsed : 0;
       }
     }
     if (type === "application/json" && q > jsonQ) {
@@ -746,9 +748,13 @@ function parseAcceptMetrics(acceptHeader) {
     } else if ((type === "text/html" || type === "application/xhtml+xml") && q > htmlQ) {
       htmlQ = q;
       htmlIdx = i;
+    } else if (type === "text/*") {
+      textQ = Math.max(textQ, q);
+    } else if (type === "*/*") {
+      anyQ = Math.max(anyQ, q);
     }
   }
-  return { jsonQ, jsonIdx, mdQ, mdIdx, htmlQ, htmlIdx };
+  return { jsonQ, jsonIdx, mdQ, mdIdx, htmlQ, htmlIdx, textQ, anyQ };
 }
 
 function prefersJson(acceptHeader) {
@@ -765,19 +771,17 @@ function originForbidsCaching(cacheControl) {
   return lower.includes("no-store") || lower.includes("private");
 }
 
-function prefersMarkdown(acceptHeader) {
-  const { mdQ, mdIdx, htmlQ, htmlIdx } = parseAcceptMetrics(acceptHeader);
-  if (mdQ <= 0) return false;
-  if (htmlQ < 0) return true;
-  if (mdQ > htmlQ) return true;
-  return mdQ === htmlQ && mdIdx < htmlIdx;
+function prefersMarkdown(acceptHeader, bot = false) {
+  if (!acceptHeader?.trim()) return bot;
+  if (!bot && !acceptHeader.toLowerCase().includes("text/markdown")) return false;
+  const { mdQ, mdIdx, htmlQ, htmlIdx, textQ, anyQ } = parseAcceptMetrics(acceptHeader);
+  if (mdQ < 0) return bot && htmlQ <= 0 && (textQ >= 0 ? textQ : anyQ) > 0;
+  return mdQ > 0 && (mdQ > htmlQ || (mdQ === htmlQ && mdIdx < htmlIdx));
 }
 
-function wantsBotMarkdown(request, pathname) {
+function isPublicBotRequest(request, pathname) {
   const ua = request.headers.get("user-agent") || "";
   if (!AGENT_BOT_UA_RE.test(ua)) return false;
-  const { htmlQ } = parseAcceptMetrics(request.headers.get("accept"));
-  if (htmlQ > 0) return false;
   return (
     CACHEABLE_EXACT_HTML.has(pathname) ||
     pathname.startsWith("/models/") ||
@@ -982,7 +986,9 @@ function maybeFastHeadResponse(request, url, env) {
       privateHeadHeaders.set("Cross-Origin-Opener-Policy", "same-origin");
       privateHeadHeaders.set("Cross-Origin-Resource-Policy", "same-site");
       privateHeadHeaders.set("Content-Security-Policy", buildStrictHtmlCsp(generateCspNonce(), env));
-      const contentLang = resolveLocalizedRouteLanguage(pathname);
+      const wantsMd = prefersMarkdown(request.headers.get("accept"));
+      if (wantsMd) privateHeadHeaders.set("Content-Type", "text/markdown; charset=utf-8");
+      const contentLang = wantsMd ? "en" : resolveLocalizedRouteLanguage(pathname);
       if (contentLang) {
         privateHeadHeaders.set("Content-Language", contentLang);
       }
@@ -1011,6 +1017,7 @@ function maybeFastHeadResponse(request, url, env) {
       "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
       "X-Wireseal-Edge-Cache": "HEAD-FAST",
     };
+    if (pathname === "/pricing.md" || pathname === "/index.md") specialHeaders["Content-Language"] = "en";
     if (pathname === "/.well-known/search") {
       specialHeaders["Vary"] = "Accept";
       specialHeaders["Accept-Query"] = "q";
@@ -1030,6 +1037,7 @@ function maybeFastHeadResponse(request, url, env) {
       status: 200,
       headers: {
         "Content-Type": "text/markdown; charset=utf-8",
+        "Content-Language": "en",
         "Cache-Control": "public, s-maxage=300, max-age=60",
         "Access-Control-Allow-Origin": "*",
         "Cross-Origin-Opener-Policy": "same-origin",
@@ -1042,7 +1050,7 @@ function maybeFastHeadResponse(request, url, env) {
   }
 
   if (VALID_HTML_PATHS.has(pathname)) {
-    const wantsMd = prefersMarkdown(request.headers.get("accept"));
+    const wantsMd = prefersMarkdown(request.headers.get("accept"), isPublicBotRequest(request, pathname));
     const headHeaders = {
       "Content-Type": wantsMd ? "text/markdown; charset=utf-8" : "text/html; charset=utf-8",
       "Cache-Control": "public, max-age=0, s-maxage=0, must-revalidate",
@@ -1060,7 +1068,7 @@ function maybeFastHeadResponse(request, url, env) {
     if (!wantsMd) {
       headHeaders["Link"] = buildAgentDiscoveryLinkHeader(pathname);
     }
-    const contentLang = resolveLocalizedRouteLanguage(pathname);
+    const contentLang = wantsMd ? "en" : resolveLocalizedRouteLanguage(pathname);
     if (contentLang) {
       headHeaders["Content-Language"] = contentLang;
     }
@@ -1171,7 +1179,7 @@ export default {
           : "md"
         : isSpecialRoute
           ? "raw"
-          : isMdTwinPath || prefersMarkdown(acceptHeader) || wantsBotMarkdown(safeRequest, url.pathname)
+          : isMdTwinPath || prefersMarkdown(acceptHeader, isPublicBotRequest(safeRequest, url.pathname))
             ? "md"
             : "html";
     // 2.5 Zero-SSR static asset HTML fast path for pre-rendered canonical public pages (~0.15ms CPU!)

@@ -52,7 +52,7 @@ import {
   resolveModelsByIds,
   type SeoFaqItem,
 } from '@/lib/seo-guides-data';
-import { localizePath, parseLocalizedPathname } from '@/lib/i18n/routing';
+import { LOCALIZED_RECEIPT_PERMALINK_RE, localizePath, parseLocalizedPathname } from '@/lib/i18n/routing';
 import type { Locale } from '@/lib/i18n/types';
 
 const APP_URL = 'https://wireseal.dev';
@@ -84,6 +84,7 @@ export function buildMarkdownHttpResponse(
     status,
     headers: {
       'Content-Type': 'text/markdown; charset=utf-8',
+      'Content-Language': 'en',
       'Content-Signal': MARKDOWN_CONTENT_SIGNAL,
       'x-markdown-tokens': String(Math.ceil(content.length / 4)),
       Vary: 'Accept, User-Agent',
@@ -335,6 +336,19 @@ export function renderRouteMarkdown(rawPath: string): {
 
   if (normalized === '/') {
     return { status: 200, markdown: renderHomeMarkdown() };
+  }
+  if (LOCALIZED_RECEIPT_PERMALINK_RE.test(normalized)) {
+    const id = normalized.slice('/verify/'.length);
+    return {
+      status: 200,
+      markdown: `# Look up a Wireseal receipt
+
+[Open the verification page](${APP_URL}${normalized}) or [request the published record](${API_URL}/v1/receipts/${id}).
+
+${formatCodeSample('npx wireseal-verify receipt ' + id + ' --json')}
+
+This page provides instructions only. Check the signature against the public keys. Inclusion evidence may arrive after the next checkpoint. A missing record can mean the receipt was never persisted.`,
+    };
   }
   if (normalized === '/kyoto') {
     return {

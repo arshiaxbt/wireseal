@@ -10,6 +10,7 @@ export const dynamic = 'force-dynamic';
 
 const INDEX_MD_EXTRA_HEADERS = {
   'Access-Control-Allow-Origin': '*',
+  'Content-Language': 'en',
   'Cross-Origin-Resource-Policy': 'cross-origin',
   'X-Robots-Tag': 'noindex, follow',
 } as const;

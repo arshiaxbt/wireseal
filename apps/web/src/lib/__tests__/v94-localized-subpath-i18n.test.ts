@@ -263,7 +263,7 @@ describe('V94: 12-Language Subfolder Localized URLs & Complete Translation Parit
       expect(guideJa.headers.get('set-cookie')).toContain('wireseal-lang=ja');
     });
 
-    it('sets Content-Language on localized HTML & markdown routes across all 12 locales and never auto-redirects by Accept-Language', () => {
+    it('labels localized HTML and English Markdown by representation without redirecting by Accept-Language', () => {
       for (const locale of NON_DEFAULT_LOCALES) {
         const res = proxy(new NextRequest(`https://wireseal.dev/${locale}/pricing`));
         expect(res.status, `/${locale}/pricing`).toBe(200);
@@ -287,7 +287,7 @@ describe('V94: 12-Language Subfolder Localized URLs & Complete Translation Parit
       expect(arMarkdown.headers.get('x-middleware-rewrite')).toContain(
         '/api/markdown/ar/free-ai-api',
       );
-      expect(arMarkdown.headers.get('content-language')).toBe('ar');
+      expect(arMarkdown.headers.get('content-language')).toBe('en');
     });
   });
 

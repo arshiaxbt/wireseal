@@ -38,6 +38,7 @@ const PUBLIC_CONTENT_EXACT_PATHS = new Set([
   '/about',
   '/connect',
   '/developers',
+  '/developers/reference',
   '/sandbox',
   '/security',
   '/kyoto',
@@ -77,69 +78,48 @@ export function isPublicContentPath(pathname: string): boolean {
   );
 }
 
-export function acceptExplicitlyIncludesHtml(acceptHeader: string | null): boolean {
-  if (!acceptHeader) return false;
-  const parts = acceptHeader.toLowerCase().split(',');
-  for (const rawPart of parts) {
-    const trimmed = rawPart.trim();
-    if (!trimmed) continue;
-    const [mediaTypeRaw, ...params] = trimmed.split(';').map((s) => s.trim());
-    const mediaType = mediaTypeRaw ?? '';
-    if (mediaType !== 'text/html' && mediaType !== 'application/xhtml+xml') continue;
+// Match the edge worker's cache format and fast HEAD handling. A more
+// specific range (including q=0) takes precedence over a bot's wildcard.
+function parseAcceptMetrics(acceptHeader: string | null) {
+  let mdQ = -1;
+  let mdIdx = -1;
+  let htmlQ = -1;
+  let htmlIdx = -1;
+  let textQ = -1;
+  let anyQ = -1;
+  for (const [i, part] of (acceptHeader ?? '').toLowerCase().split(',').entries()) {
+    const [type, ...params] = part.split(';').map(s => s.trim());
     let q = 1;
-    for (const p of params) {
-      if (p.startsWith('q=')) {
-        const parsed = Number.parseFloat(p.slice(2));
-        if (Number.isFinite(parsed)) q = parsed;
-      }
+    for (const param of params) {
+      if (!param.startsWith('q=')) continue;
+      const parsed = Number(param.slice(2));
+      q = parsed >= 0 && parsed <= 1 ? parsed : 0;
     }
-    if (q > 0) return true;
+    if (type === 'text/markdown' && q > mdQ) {
+      mdQ = q;
+      mdIdx = i;
+    } else if ((type === 'text/html' || type === 'application/xhtml+xml') && q > htmlQ) {
+      htmlQ = q;
+      htmlIdx = i;
+    } else if (type === 'text/*') {
+      textQ = Math.max(textQ, q);
+    } else if (type === '*/*') {
+      anyQ = Math.max(anyQ, q);
+    }
   }
-  return false;
+  return { mdQ, mdIdx, htmlQ, htmlIdx, textQ, anyQ };
 }
 
-export function prefersMarkdownResponse(acceptHeader: string | null): boolean {
-  if (!acceptHeader) return false;
-  const lower = acceptHeader.toLowerCase();
-  if (!lower.includes('text/markdown')) return false;
+export function acceptExplicitlyIncludesHtml(acceptHeader: string | null): boolean {
+  return parseAcceptMetrics(acceptHeader).htmlQ > 0;
+}
 
-  let mdQuality = -1;
-  let mdIndex = -1;
-  let htmlQuality = -1;
-  let htmlIndex = -1;
-
-  const parts = lower.split(',');
-  for (let i = 0; i < parts.length; i++) {
-    const rawPart = parts[i]?.trim();
-    if (!rawPart) continue;
-    const [mediaTypeRaw, ...params] = rawPart.split(';').map((s) => s.trim());
-    const mediaType = mediaTypeRaw ?? '';
-    let q = 1;
-    for (const p of params) {
-      if (p.startsWith('q=')) {
-        const parsed = Number.parseFloat(p.slice(2));
-        if (Number.isFinite(parsed)) {
-          q = parsed;
-        }
-      }
-    }
-    if (mediaType === 'text/markdown' && q > mdQuality) {
-      mdQuality = q;
-      mdIndex = i;
-    } else if (
-      (mediaType === 'text/html' || mediaType === 'application/xhtml+xml') &&
-      q > htmlQuality
-    ) {
-      htmlQuality = q;
-      htmlIndex = i;
-    }
-  }
-
-  if (mdQuality <= 0) return false;
-  if (htmlQuality < 0) return true;
-  if (mdQuality > htmlQuality) return true;
-  if (mdQuality === htmlQuality && mdIndex < htmlIndex) return true;
-  return false;
+export function prefersMarkdownResponse(acceptHeader: string | null, bot = false): boolean {
+  if (!acceptHeader?.trim()) return bot;
+  if (!bot && !acceptHeader.toLowerCase().includes('text/markdown')) return false;
+  const { mdQ, mdIdx, htmlQ, htmlIdx, textQ, anyQ } = parseAcceptMetrics(acceptHeader);
+  if (mdQ < 0) return bot && htmlQ <= 0 && (textQ >= 0 ? textQ : anyQ) > 0;
+  return mdQ > 0 && (mdQ > htmlQ || (mdQ === htmlQ && mdIdx < htmlIdx));
 }
 
 function appendVaryTokens(headers: Headers, requiredTokens: readonly string[]): void {
@@ -257,7 +237,6 @@ export function proxy(request: NextRequest) {
   // 1. Markdown URL Twins (e.g. /models.md -> /api/markdown/models, /fa/models.md -> /api/markdown/fa/models)
   if (isGetOrHead && pathname.endsWith('.md') && pathname.length > 3) {
     const targetSlug = pathname.slice(0, -3);
-    const parsedMd = parseLocalizedPathname(targetSlug);
     const rewriteUrl = request.nextUrl.clone();
     rewriteUrl.pathname =
       targetSlug === '' || targetSlug === '/index' ? '/api/markdown' : `/api/markdown${targetSlug}`;
@@ -268,23 +247,17 @@ export function proxy(request: NextRequest) {
       isStaging ? 'noindex, nofollow, noarchive' : 'noindex, follow',
     );
     response.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
-    if (parsedMd.isLocalizedRoute) {
-      response.headers.set('Content-Language', parsedMd.locale);
-    }
+    response.headers.set('Content-Language', 'en');
     appendVaryTokens(response.headers, ['Accept', 'User-Agent']);
     return response;
   }
 
   const acceptHeader = request.headers.get('accept');
   const userAgent = request.headers.get('user-agent');
-  const shouldServeBotMarkdown =
-    request.method === 'GET' &&
-    isAgentBotUserAgent(userAgent) &&
-    isPublicContentPath(pathname) &&
-    !acceptExplicitlyIncludesHtml(acceptHeader);
+  const bot = isAgentBotUserAgent(userAgent) && isPublicContentPath(pathname);
 
-  // 2. Accept: text/markdown negotiation OR Bot-UA Markdown serving
-  if (isGetOrHead && (prefersMarkdownResponse(acceptHeader) || shouldServeBotMarkdown)) {
+  // 2. Negotiate the representation before applying the bot default.
+  if (isGetOrHead && prefersMarkdownResponse(acceptHeader, bot)) {
     const cleanPath =
       pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
     const rewriteUrl = request.nextUrl.clone();
@@ -296,9 +269,7 @@ export function proxy(request: NextRequest) {
           : `/api/markdown${cleanPath}`;
     rewriteUrl.search = '';
     const response = NextResponse.rewrite(rewriteUrl);
-    if (parsedCurrent.isLocalizedRoute) {
-      response.headers.set('Content-Language', parsedCurrent.locale);
-    }
+    response.headers.set('Content-Language', 'en');
     appendVaryTokens(response.headers, ['Accept', 'User-Agent']);
     return withStagingRobotsTag(response, isStaging);
   }

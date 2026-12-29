@@ -72,6 +72,7 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v${GATEWAY_VERSION})
 
 const PRICING_MD_HEADERS = {
   'Access-Control-Allow-Origin': '*',
+  'Content-Language': 'en',
   'Content-Type': 'text/markdown; charset=utf-8',
   'Content-Signal': 'ai-train=yes, search=yes, ai-input=yes',
   'x-markdown-tokens': String(Math.ceil(PRICING_MARKDOWN.length / 4)),

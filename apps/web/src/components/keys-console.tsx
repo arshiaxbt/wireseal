@@ -42,6 +42,7 @@ import {
   detectProviderFromKeyPrefix,
   MAX_CREDENTIALS_PER_USER,
   MEDIA_ONLY_PROVIDER_IDS,
+  parseModelSlugModifiers,
   PROVIDER_LIST,
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
@@ -628,6 +629,15 @@ function isByokProviderId(id: string | null): id is UpstreamProviderId {
   return Boolean(id && ALL_BYOK_ID_SET.has(id));
 }
 
+function setupQuery(model: string | null, zdrOnly: boolean): string {
+  const params = new URLSearchParams();
+  if (model && /^[a-zA-Z0-9._:/,-]{1,512}$/.test(model)) params.set('model', model);
+  if (zdrOnly) params.set('zdr', '1');
+  return params.size ? `?${params}` : '';
+}
+
+const subscribeToHydration = () => () => {};
+
 export function KeysConsole({
   ui = EN_KEYS_UI,
   isDatabaseConfigured,
@@ -642,7 +652,7 @@ export function KeysConsole({
   const searchParams = useSearchParams();
   const { directory, apiBaseUrl, openProofForModel, lastMintedKey, setLastMintedKey, zdrOnly } =
     useWireseal();
-  const { t, locale } = useI18n();
+  const { t, locale, isRtl } = useI18n();
   const { data: session, isPending: sessionPending } = useSession();
   const reduceMotion = useReducedMotion();
 
@@ -657,9 +667,14 @@ export function KeysConsole({
   const focusedProviderParam = searchParams.get('provider')?.trim() ?? null;
   const autoKeyParam = searchParams.get('auto_key')?.trim() ?? null;
   const zdrParamRaw = searchParams.get('zdr')?.trim().toLowerCase() ?? null;
-  const requestedZdrOnly = zdrParamRaw === '1' || zdrParamRaw === 'true';
-  const authCallbackUrl = requestedZdrOnly ? '/keys?zdr=1' : '/keys';
   const modelParam = searchParams.get('model')?.trim() ?? null;
+  const localZdr = React.useSyncExternalStore(subscribeToHydration, () => zdrOnly, () => false);
+  const requestedZdrOnly = Boolean(
+    localZdr || zdrParamRaw === '1' || zdrParamRaw === 'true' ||
+    modelParam?.split(',').some((id) => parseModelSlugModifiers(id).modifiers.zdr),
+  );
+  const modelQuerySuffix = setupQuery(modelParam, requestedZdrOnly);
+  const authCallbackUrl = localizePath(`/keys${modelQuerySuffix}`, locale);
   const [noticeDismissed, setNoticeDismissed] = React.useState(false);
   const [linkBannerDismissed, setLinkBannerDismissed] = React.useState(false);
   const [focusedProviderDismissed, setFocusedProviderDismissed] = React.useState(false);
@@ -699,11 +714,13 @@ export function KeysConsole({
   const [createBarOpen, setCreateBarOpen] = React.useState(false);
   const [moreSignInOpen, setMoreSignInOpen] = React.useState(false);
   const [newKeyName, setNewKeyName] = React.useState('Default Key');
-  const [newKeyZdrOnly, setNewKeyZdrOnly] = React.useState(false);
   const [keyRulesOpen, setKeyRulesOpen] = React.useState(false);
   const [newKeyExpiryDays, setNewKeyExpiryDays] = React.useState<KeyExpiryDays>(null);
   const [newKeyRateLimit, setNewKeyRateLimit] = React.useState<KeyRateLimitRpm>(120);
-  const [newKeyScopePreset, setNewKeyScopePreset] = React.useState<KeyScopePreset>('all');
+  const [scopeOverride, setScopeOverride] = React.useState<KeyScopePreset | null>(null);
+  const newKeyScopePreset = requestedZdrOnly && (!scopeOverride || scopeOverride === 'all')
+    ? 'zdr'
+    : scopeOverride ?? 'all';
   const [newKeyAllowedModels, setNewKeyAllowedModels] = React.useState<string[]>([]);
   const [customModelSearch, setCustomModelSearch] = React.useState('');
   const [newKeyRedactSecrets, setNewKeyRedactSecrets] = React.useState(false);
@@ -711,6 +728,7 @@ export function KeysConsole({
   const [newKeyCacheEnabled, setNewKeyCacheEnabled] = React.useState(false);
   const [usageRefreshSignal, setUsageRefreshSignal] = React.useState(0);
   const [minting, setMinting] = React.useState(false);
+  const pendingMint = React.useRef<symbol | null>(null);
   const [mintError, setMintError] = React.useState<string | null>(null);
   const [revealedKey, setRevealedKey] = React.useState<string | null>(null);
   const [autoMintedBanner, setAutoMintedBanner] = React.useState(false);
@@ -797,11 +815,12 @@ export function KeysConsole({
     Object.prototype.hasOwnProperty.call(PROVIDER_METADATA, focusedProviderParam)
       ? PROVIDER_METADATA[focusedProviderParam as UpstreamProviderId]
       : null;
-  const modelQuerySuffix = modelParam ? `?model=${encodeURIComponent(modelParam)}` : '';
-  const connectGuideHref =
-    autoMintedModel || modelParam
-      ? `/connect?model=${encodeURIComponent(autoMintedModel || modelParam || '')}`
-      : '/connect';
+  const currentKey = revealedKey ?? lastMintedKey;
+  const currentKeyPolicy = currentKey
+    ? keys.find((key) => key.start && currentKey.startsWith(key.start))
+    : keys.find((key) => key.enabled !== false && (!key.expiresAt || Date.parse(key.expiresAt) > nowMs));
+  const strictTest = requestedZdrOnly || Boolean(currentKeyPolicy?.zdrOnly) || currentKeyPolicy?.scopePreset === 'zdr';
+  const connectGuideHref = localizePath(`/connect${setupQuery(autoMintedModel || modelParam, strictTest)}`, locale);
 
   // Refresh clock once a minute for reset/expiry countdowns (authenticated console only)
   React.useEffect(() => {
@@ -920,7 +939,7 @@ export function KeysConsole({
 
   const authHeaders = React.useCallback((): HeadersInit => {
     return demoSignedIn && !session?.user ? { 'x-wireseal-demo-session': '1' } : {};
-  }, [demoSignedIn, session?.user]);
+  }, [demoSignedIn, session?.user?.id]);
 
   const effectiveQuotaUserId = session?.user?.id ?? (demoSignedIn ? '__wireseal_demo__' : null);
   React.useEffect(() => {
@@ -930,104 +949,164 @@ export function KeysConsole({
     });
   }, [demoSignedIn, effectiveQuotaUserId, session?.user, sessionPending]);
 
-  const loadConsoleData = React.useCallback(async () => {
-    if (!isAuthenticated) return;
-    setLoadingKeys(true);
-    try {
-      const [keysRes, credsRes, prefsRes, telemetryRes, identitiesRes] = await Promise.all([
-        fetch('/api/keys', { headers: authHeaders() }),
-        fetch('/api/credentials', { headers: authHeaders() }),
-        fetch('/api/account/pool-preferences', { headers: authHeaders() }).catch(() => null),
-        fetch('/api/keys/telemetry?days=7', { headers: authHeaders() }).catch(() => null),
-        fetch('/api/account/identities', { headers: authHeaders() }).catch(() => null),
-      ]);
-      if (keysRes.ok) {
-        const data = (await keysRes.json()) as {
-          keys: ApiKeyItem[];
-          mode?: string;
-        };
-        if (
-          data.keys.length === 0 &&
-          data.mode === 'neon' &&
-          !autoMintAttemptedRef.current &&
-          autoKeyParam !== '1'
-        ) {
-          autoMintAttemptedRef.current = true;
-          try {
-            const effectiveAutoMintZdr = requestedZdrOnly || zdrOnly || readRoutingPrefs().zdrOnly;
-            const mintRes = await fetch('/api/keys', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...authHeaders(),
-              },
-              body: JSON.stringify({
-                action: 'auto_mint_first',
-                ...(effectiveAutoMintZdr ? { zdrOnly: true, scopePreset: 'zdr' } : {}),
-              }),
-            });
-            if (mintRes.ok) {
-              const mintData = (await mintRes.json()) as {
-                keys?: ApiKeyItem[];
-                autoMintedPlaintextKey?: string;
-              };
-              setKeys(Array.isArray(mintData.keys) ? mintData.keys : data.keys);
-              if (mintData.autoMintedPlaintextKey) {
-                setRevealedKey(mintData.autoMintedPlaintextKey);
-                setLastMintedKey(mintData.autoMintedPlaintextKey);
-                setAutoMintedBanner(true);
-              }
-            } else {
-              setKeys(data.keys);
-            }
-          } catch {
-            setKeys(data.keys);
-          }
-        } else {
-          setKeys(data.keys);
-        }
-      }
-      if (credsRes.ok) {
-        const data = (await credsRes.json()) as {
-          credentials: StoredCredentialItem[];
-          oauthAvailability?: Partial<OAuthAvailability>;
-        };
-        setCredentials(data.credentials);
-        if (data.oauthAvailability) {
-          setOauthAvailability({
-            openrouter: data.oauthAvailability.openrouter ?? true,
-            bazaarlink: data.oauthAvailability.bazaarlink ?? true,
-            orcarouter: data.oauthAvailability.orcarouter ?? true,
-            kilo: data.oauthAvailability.kilo ?? true,
-            cloudflare: Boolean(data.oauthAvailability.cloudflare),
-            kado: Boolean(data.oauthAvailability.kado),
-          });
-        }
-      }
-      if (prefsRes?.ok) {
-        const prefsData = (await prefsRes.json()) as {
-          disabledZeroSignupPools?: readonly UpstreamProviderId[];
-        };
-        if (Array.isArray(prefsData.disabledZeroSignupPools)) {
-          setDisabledZeroSignupPools([...prefsData.disabledZeroSignupPools]);
-        }
-      }
-      setPoolReady(credsRes.ok && Boolean(prefsRes?.ok));
-      if (telemetryRes?.ok) {
-        const data = (await telemetryRes.json()) as AccountTelemetryPayload;
-        setTelemetry(data);
-      }
-      if (identitiesRes?.ok) {
-        const data = (await identitiesRes.json()) as AccountIdentities;
-        if (data && typeof data.userId === 'string') {
-          setIdentities(data);
-        }
-      }
-    } finally {
-      setLoadingKeys(false);
-      setHasLoadedKeys(true);
+  const refreshRef = React.useRef<AbortController | null>(null);
+  const keyRevision = React.useRef(0);
+  const pingRef = React.useRef<AbortController | null>(null);
+  const activeAccount = React.useRef<string | null>(null);
+  const previousAccount = React.useRef(effectiveQuotaUserId);
+  const resetPing = React.useCallback(() => {
+    pingRef.current?.abort();
+    pingRef.current = null;
+    setPinging(false);
+    setPingState({ connected: false });
+  }, []);
+
+  const clearAccountViews = React.useCallback(() => {
+    keyRevision.current++;
+    pendingMint.current = null;
+    setMinting(false);
+    setKeys([]);
+    setHasLoadedKeys(false);
+    setCredentials([]);
+    setDisabledZeroSignupPools([]);
+    setPoolReady(false);
+    setTelemetry(null);
+    setIdentities(null);
+    setBalances({});
+    setEditingKey(null);
+    setEnvImportOpen(false);
+    setCreateBarOpen(false);
+    setProviderInputs({});
+    setQuickKey('');
+    setLinkInlineFeedback(null);
+    setRevealedKey(null);
+    setLastMintedKey(null);
+    clearChatTabSessionKey();
+    setAutoMintedBanner(false);
+    setAutoMintedModel(null);
+    resetPing();
+  }, [resetPing, setLastMintedKey]);
+
+  React.useEffect(() => {
+    activeAccount.current = effectiveQuotaUserId;
+    if (previousAccount.current !== effectiveQuotaUserId) {
+      autoMintAttemptedRef.current = false;
+      revealRequestedRef.current = false;
+      if (previousAccount.current) clearAccountViews();
+      previousAccount.current = effectiveQuotaUserId;
     }
-  }, [authHeaders, isAuthenticated]);
+    return () => {
+      activeAccount.current = null;
+      refreshRef.current?.abort();
+      pingRef.current?.abort();
+    };
+  }, [clearAccountViews, effectiveQuotaUserId]);
+
+  const revealFirstKey = React.useCallback((key: string, model?: string | null) => {
+    if (!effectiveQuotaUserId || activeAccount.current !== effectiveQuotaUserId) return;
+    resetPing();
+    setRevealedKey(key);
+    setLastMintedKey(key);
+    setAutoMintedBanner(true);
+    setAutoMintedModel(model ?? null);
+    setConsoleTab('keys');
+  }, [effectiveQuotaUserId, resetPing, setLastMintedKey]);
+
+  const loadConsoleData = React.useCallback(async () => {
+    if (!effectiveQuotaUserId || activeAccount.current !== effectiveQuotaUserId) return;
+    refreshRef.current?.abort();
+    const controller = new AbortController();
+    refreshRef.current = controller;
+    const { signal } = controller;
+    const revision = keyRevision.current;
+
+    async function read<T>(path: string): Promise<T | null> {
+      try {
+        const res = await fetch(path, { headers: authHeaders(), signal });
+        return res.ok ? (await res.json()) as T : null;
+      } catch {
+        return null;
+      }
+    }
+
+    // Only the key list gates first-key creation. Each auxiliary panel can fail independently.
+    setLoadingKeys(true);
+    const listing = read<{ keys: ApiKeyItem[]; mode?: string }>('/api/keys');
+    void Promise.all([
+      read<{ credentials: StoredCredentialItem[]; oauthAvailability?: Partial<OAuthAvailability> }>('/api/credentials'),
+      read<{ disabledZeroSignupPools?: readonly UpstreamProviderId[] }>('/api/account/pool-preferences'),
+    ]).then(([data, prefs]) => {
+      if (signal.aborted) return;
+      if (Array.isArray(data?.credentials)) setCredentials(data.credentials);
+      if (data?.oauthAvailability) {
+        setOauthAvailability({
+          openrouter: data.oauthAvailability.openrouter ?? true,
+          bazaarlink: data.oauthAvailability.bazaarlink ?? true,
+          orcarouter: data.oauthAvailability.orcarouter ?? true,
+          kilo: data.oauthAvailability.kilo ?? true,
+          cloudflare: Boolean(data.oauthAvailability.cloudflare),
+          kado: Boolean(data.oauthAvailability.kado),
+        });
+      }
+      if (Array.isArray(prefs?.disabledZeroSignupPools)) {
+        setDisabledZeroSignupPools([...prefs.disabledZeroSignupPools]);
+      }
+      setPoolReady(Array.isArray(data?.credentials) && Array.isArray(prefs?.disabledZeroSignupPools));
+    });
+    void read<AccountTelemetryPayload>('/api/keys/telemetry?days=7').then((data) => {
+      if (!signal.aborted && data) setTelemetry(data);
+    });
+    void read<AccountIdentities>('/api/account/identities').then((data) => {
+      if (!signal.aborted && typeof data?.userId === 'string') setIdentities(data);
+    });
+
+    let autoMint: symbol | undefined;
+    try {
+      const data = await listing;
+      if (signal.aborted || revision !== keyRevision.current || !Array.isArray(data?.keys)) return;
+      setKeys(data.keys);
+      if (
+        data.keys.length ||
+        data.mode !== 'neon' ||
+        autoMintAttemptedRef.current ||
+        pendingMint.current ||
+        autoKeyParam === '1'
+      ) return;
+      autoMintAttemptedRef.current = true;
+      autoMint = Symbol();
+      pendingMint.current = autoMint;
+      setMinting(true);
+      const strict = requestedZdrOnly || readRoutingPrefs().zdrOnly;
+      // A routine refresh must not cancel an in-flight one-time reveal.
+      const res = await fetch('/api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({
+          action: 'auto_mint_first',
+          ...(strict ? { zdrOnly: true, scopePreset: 'zdr' } : {}),
+        }),
+      });
+      if (!res.ok) return;
+      const minted = (await res.json()) as { keys?: ApiKeyItem[]; autoMintedPlaintextKey?: string };
+      if (activeAccount.current !== effectiveQuotaUserId || revision !== keyRevision.current) return;
+      if ((!signal.aborted || minted.autoMintedPlaintextKey) && Array.isArray(minted.keys)) setKeys(minted.keys);
+      if (minted.autoMintedPlaintextKey) {
+        keyRevision.current++;
+        revealFirstKey(minted.autoMintedPlaintextKey);
+      }
+    } catch {
+      // The manual create action remains available if automatic provisioning fails.
+    } finally {
+      if (autoMint && pendingMint.current === autoMint) {
+        pendingMint.current = null;
+        setMinting(false);
+      }
+      if (!signal.aborted) {
+        setLoadingKeys(false);
+        setHasLoadedKeys(true);
+      }
+    }
+  }, [authHeaders, autoKeyParam, effectiveQuotaUserId, requestedZdrOnly, revealFirstKey]);
 
   React.useEffect(() => {
     void loadConsoleData();
@@ -1117,6 +1196,7 @@ export function KeysConsole({
   React.useEffect(() => {
     if (!isAuthenticated || autoKeyParam !== '1' || revealRequestedRef.current) return;
     revealRequestedRef.current = true;
+    const revision = keyRevision.current;
 
     void fetch('/api/keys/consume-reveal', {
       method: 'POST',
@@ -1129,20 +1209,12 @@ export function KeysConsole({
           key?: string | null;
           model?: string | null;
         };
-        if (data.key) {
-          setRevealedKey(data.key);
-          setLastMintedKey(data.key);
-          setAutoMintedBanner(true);
-          if (data.model) {
-            setAutoMintedModel(data.model);
-          }
-          void loadConsoleData();
-        }
+        if (data.key && revision === keyRevision.current) revealFirstKey(data.key, data.model);
       })
       .catch(() => {
         // Ignore silent reveal errors
       });
-  }, [authHeaders, autoKeyParam, isAuthenticated, loadConsoleData, setLastMintedKey]);
+  }, [authHeaders, autoKeyParam, isAuthenticated, revealFirstKey]);
 
   function handleHeroNewKeyClick() {
     const opening = consoleTab !== 'keys' || !createBarOpen;
@@ -1272,10 +1344,9 @@ export function KeysConsole({
   ]);
 
   function resetKeyRules() {
-    setNewKeyZdrOnly(false);
     setNewKeyExpiryDays(null);
     setNewKeyRateLimit(120);
-    setNewKeyScopePreset('all');
+    setScopeOverride(null);
     setNewKeyAllowedModels([]);
     setCustomModelSearch('');
     setNewKeyRedactSecrets(false);
@@ -1286,16 +1357,7 @@ export function KeysConsole({
 
   function handleSelectScopePreset(preset: KeyScopePreset) {
     setMintError(null);
-    setNewKeyScopePreset((prev) => {
-      if (preset === 'zdr') {
-        setNewKeyZdrOnly(true);
-      } else if (preset === 'all') {
-        setNewKeyZdrOnly(false);
-      } else if (prev === 'zdr') {
-        setNewKeyZdrOnly(false);
-      }
-      return preset;
-    });
+    setScopeOverride(preset);
   }
 
   function handleToggleAllowedModel(modelId: string) {
@@ -1311,14 +1373,17 @@ export function KeysConsole({
 
   async function handleMintKey(event?: React.FormEvent) {
     event?.preventDefault();
+    if (pendingMint.current) return;
     if (newKeyScopePreset === 'custom' && newKeyAllowedModels.length === 0) {
       setKeyRulesOpen(true);
       setMintError(ui.ruleCustomEmptyHint);
       return;
     }
+    const operation = Symbol();
+    pendingMint.current = operation;
     setMinting(true);
     setMintError(null);
-    const effectiveZdrOnly = newKeyZdrOnly || newKeyScopePreset === 'zdr';
+    const effectiveZdrOnly = requestedZdrOnly || newKeyScopePreset === 'zdr';
     const effectiveAllowedModels = newKeyScopePreset === 'custom' ? newKeyAllowedModels : [];
     try {
       const res = await fetch('/api/keys', {
@@ -1360,6 +1425,10 @@ export function KeysConsole({
           newKeyExpiryDays !== null
             ? new Date(Date.now() + newKeyExpiryDays * 86_400_000).toISOString()
             : null;
+        if (activeAccount.current !== effectiveQuotaUserId || operation !== pendingMint.current) return;
+        keyRevision.current++;
+        autoMintAttemptedRef.current = true;
+        resetPing();
         setAutoMintedBanner(false);
         setRevealedKey(created.plaintextKey);
         setLastMintedKey(created.plaintextKey);
@@ -1399,8 +1468,11 @@ export function KeysConsole({
     } catch {
       setMintError(ui.errMintNetwork);
     } finally {
-      setMinting(false);
-      setMintTurnstileNonce((n) => n + 1);
+      if (pendingMint.current === operation) {
+        pendingMint.current = null;
+        setMinting(false);
+        setMintTurnstileNonce((n) => n + 1);
+      }
     }
   }
 
@@ -1415,6 +1487,9 @@ export function KeysConsole({
         body: JSON.stringify({ id }),
       });
       if (res.ok) {
+        if (activeAccount.current !== effectiveQuotaUserId) return;
+        keyRevision.current++;
+        resetPing();
         setKeys((prev) => prev.filter((k) => k.id !== id));
         if (revokedTarget?.start) {
           if (revealedKey?.startsWith(revokedTarget.start)) {
@@ -1439,21 +1514,25 @@ export function KeysConsole({
   }
 
   async function handleTestPing() {
+    if (pingRef.current || !effectiveQuotaUserId) return;
+    const controller = new AbortController();
+    pingRef.current = controller;
     setPinging(true);
-    setPingState((prev) => ({ ...prev, error: undefined }));
+    setPingState({ connected: false });
     try {
-      const inMemoryKey = revealedKey ?? lastMintedKey ?? undefined;
       const res = await fetch('/api/keys', {
         method: 'POST',
+        signal: controller.signal,
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           action: 'ping',
-          keyId: keys[0]?.id,
-          ...(inMemoryKey ? { apiKey: inMemoryKey } : {}),
+          ...(currentKey ? { apiKey: currentKey } : { keyId: currentKeyPolicy?.id }),
+          ...(strictTest ? { zdrOnly: true } : {}),
         }),
       });
       const data = (await res.json()) as GatewayPingState;
-      if (!res.ok || !data.connected) {
+      if (controller.signal.aborted) return;
+      if (!res.ok || data.connected !== true) {
         setPingState({
           connected: false,
           error: data.error ?? formatMessage(ui.errPingFailed, { status: res.status }),
@@ -1471,16 +1550,20 @@ export function KeysConsole({
         verifyUrl: data.verifyUrl,
         receipt: data.receipt,
       });
-      await loadConsoleData();
-      invalidateAccountQuotas();
+      void loadConsoleData();
+      void invalidateAccountQuotas();
       setUsageRefreshSignal((n) => n + 1);
     } catch {
+      if (controller.signal.aborted) return;
       setPingState({
         connected: false,
         error: ui.errPingNetwork,
       });
     } finally {
-      setPinging(false);
+      if (pingRef.current === controller) {
+        pingRef.current = null;
+        setPinging(false);
+      }
     }
   }
 
@@ -1919,24 +2002,11 @@ export function KeysConsole({
         body: JSON.stringify({ action: 'demo_signout' }),
       }).catch(() => {});
     }
+    activeAccount.current = null;
+    refreshRef.current?.abort();
     setDemoSignedIn(false);
-    setEditingKey(null);
-    setEnvImportOpen(false);
-    clearChatTabSessionKey();
+    clearAccountViews();
     resetAccountQuotas();
-    setKeys([]);
-    setHasLoadedKeys(false);
-    setPoolReady(false);
-    setCreateBarOpen(false);
-    setCredentials([]);
-    setTelemetry(null);
-    setIdentities(null);
-    setLinkInlineFeedback(null);
-    setBalances({});
-    setPingState({ connected: false });
-    setRevealedKey(null);
-    setLastMintedKey(null);
-    setAutoMintedBanner(false);
   }
 
   const showCreateBar = createBarOpen;
@@ -2734,12 +2804,23 @@ export function KeysConsole({
       {/* Authenticated Console — 3 Focused Top-Level Tabs */}
       {isAuthenticated && (
         <div className="space-y-7">
-          {/* Flush Underline 3-Tab Switcher (Matches /models) */}
           <div className="border-b border-border">
             <LayoutGroup id="keys-console-tabs">
               <div
                 role="tablist"
                 aria-label={t.keys.title}
+                onKeyDown={(event) => {
+                  if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+                  const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+                  const index = tabs.findIndex((tab) => tab === event.target);
+                  if (index < 0) return;
+                  event.preventDefault();
+                  const step = (event.key === 'ArrowRight') !== isRtl ? 1 : -1;
+                  const next = event.key === 'Home' ? 0 : event.key === 'End'
+                    ? tabs.length - 1 : (index + step + tabs.length) % tabs.length;
+                  tabs[next]?.focus();
+                  tabs[next]?.click();
+                }}
                 className="no-scrollbar flex items-center gap-6 overflow-x-auto overflow-y-hidden text-xs"
               >
                 {[
@@ -2779,6 +2860,9 @@ export function KeysConsole({
                       key={tab.id}
                       type="button"
                       role="tab"
+                      id={`keys-tab-${tab.id}`}
+                      tabIndex={active ? 0 : -1}
+                      aria-controls={active ? `keys-panel-${tab.id}` : undefined}
                       aria-selected={active}
                       onClick={() => setConsoleTab(tab.id)}
                       className={cn(
@@ -2822,6 +2906,9 @@ export function KeysConsole({
             <motion.div
               key={consoleTab}
               role="tabpanel"
+              id={`keys-panel-${consoleTab}`}
+              aria-labelledby={`keys-tab-${consoleTab}`}
+              tabIndex={0}
               initial={reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(6px)' }}
               animate={{
                 opacity: 1,
@@ -2928,13 +3015,13 @@ export function KeysConsole({
                                 ) : (
                                   <Zap className="size-3 text-verified" aria-hidden="true" />
                                 )}
-                                <span>{pinging ? 'Testing…' : 'Test key'}</span>
+                                <span>{pinging ? ui.testingBtn : ui.testBtn}</span>
                               </button>
                             </div>
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                            <div className="flex flex-wrap items-center gap-2 font-mono">
+                            <div role="status" className="flex flex-wrap items-center gap-2 font-mono">
                               {pingState.error ? (
                                 <span className="text-failed">{pingState.error}</span>
                               ) : pingState.connected ? (
@@ -2951,7 +3038,7 @@ export function KeysConsole({
                                     <Link
                                       href={
                                         pingState.verifyUrl ??
-                                        `/verify/${encodeURIComponent(pingState.receiptId)}`
+                                        `/verify?receipt=${encodeURIComponent(pingState.receiptId)}`
                                       }
                                       prefetch={false}
                                       className="text-foreground underline underline-offset-4 hover:text-verified"
@@ -3002,6 +3089,9 @@ export function KeysConsole({
                           className="space-y-3 rounded-xl border border-border bg-surface px-5 py-4"
                         >
                           <div className="flex flex-wrap items-center gap-3">
+                            {requestedZdrOnly && (
+                              <span className="text-xs font-medium text-verified">{ui.zdrToggleShort}</span>
+                            )}
                             <input
                               autoFocus
                               type="text"
@@ -3193,6 +3283,7 @@ export function KeysConsole({
                                       className="flex flex-wrap items-center gap-1.5"
                                     >
                                       {KEY_SCOPE_OPTIONS.map((opt) => {
+                                        if (requestedZdrOnly && opt.value === 'all') return null;
                                         const active = newKeyScopePreset === opt.value;
                                         return (
                                           <button
@@ -3822,7 +3913,10 @@ export function KeysConsole({
                     aria-label={t.keys.liveGatewayTest}
                     className="flex flex-wrap items-center justify-between gap-2 pt-1 sm:gap-4"
                   >
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                    <div
+                      role={revealedKey ? undefined : 'status'}
+                      className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs"
+                    >
                       <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                         <Radio
                           className={cn(
@@ -3853,7 +3947,7 @@ export function KeysConsole({
                               className="size-1.5 rounded-full bg-verified"
                               aria-hidden="true"
                             />
-                            <span>{ui.verifiedBadge}</span>
+                            <span>{ui.filterConnected}</span>
                             {pingState.latencyMs !== undefined && (
                               <span dir="ltr" className="font-mono text-[11px] tabular-nums">
                                 {pingState.latencyMs}ms
@@ -3918,7 +4012,7 @@ export function KeysConsole({
                       ) : (
                         <CheckCircle2 className="size-3.5 text-verified" />
                       )}
-                      <span>{pinging ? t.keys.callingGateway : t.keys.sendTestPing}</span>
+                      <span>{pinging ? t.keys.callingGateway : ui.usageEmptyRunPingBtn}</span>
                     </button>
                   </section>
 
@@ -4864,7 +4958,7 @@ export function KeysConsole({
                             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                               <div className="flex flex-wrap items-center gap-3">
                                 <a
-                                  href={card.startPath}
+                                  href={`${card.startPath}${modelQuerySuffix}`}
                                   data-provider-connect={providerId}
                                   className={cn(
                                     'inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold instrument-press',
@@ -5685,6 +5779,9 @@ export function KeysConsole({
             authHeaders={authHeaders}
             ui={ui}
             onUpdated={async (newPlaintextKey) => {
+              if (activeAccount.current !== effectiveQuotaUserId) return;
+              keyRevision.current++;
+              resetPing();
               if (newPlaintextKey) {
                 // The rotated secret is revealed in the editor only.
                 setRevealedKey((current) =>

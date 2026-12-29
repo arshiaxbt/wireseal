@@ -119,14 +119,14 @@ export interface D1DatabaseLike {
   ): Promise<D1ResultLike<T>[]>;
 }
 
-interface ReceiptRow {
+export interface D1ReceiptRow {
+  readonly receipt_id: string;
   readonly receipt_json: string;
   readonly merkle_index?: number | null;
   readonly merkle_root?: string | null;
 }
 
-interface FullReceiptRow extends ReceiptRow {
-  readonly receipt_id: string;
+interface FullReceiptRow extends D1ReceiptRow {
   readonly issued_at: string;
   readonly created_at: string;
   readonly expires_at: string;
@@ -213,18 +213,21 @@ function parseLogEntryRow(row: LogEntryRow): StoredLogEntry {
   };
 }
 
-function parseReceiptRow(row: ReceiptRow): WiresealReceipt {
-  const parsed = WiresealReceiptSchema.parse(JSON.parse(row.receipt_json) as unknown);
-  if (row.merkle_index !== undefined && row.merkle_index !== null) {
-    return {
-      ...parsed,
-      merkleIndex: Number(row.merkle_index),
-      ...(row.merkle_root !== undefined && row.merkle_root !== null
-        ? { merkleRoot: row.merkle_root }
-        : {}),
-    };
+/** An unreadable row must never masquerade as a different receipt or abort a whole page. */
+export function parseD1ReceiptRow(row: D1ReceiptRow): WiresealReceipt | null {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(row.receipt_json);
+  } catch {
+    return null;
   }
-  return parsed;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const parsed = WiresealReceiptSchema.safeParse({
+    ...payload,
+    ...(row.merkle_index != null ? { merkleIndex: row.merkle_index } : {}),
+    ...(row.merkle_root != null ? { merkleRoot: row.merkle_root } : {}),
+  });
+  return parsed.success && parsed.data.receiptId === row.receipt_id ? parsed.data : null;
 }
 
 /**
@@ -359,16 +362,16 @@ export class D1ReceiptStore implements ReceiptStore {
     const nowIso = new Date().toISOString();
     const row = await this.db
       .prepare(
-        `SELECT receipt_json, merkle_index, merkle_root
+        `SELECT receipt_id, receipt_json, merkle_index, merkle_root
          FROM receipts
          WHERE receipt_id = ? AND expires_at > ?
          LIMIT 1`,
       )
       .bind(receiptId, nowIso)
-      .first<ReceiptRow>();
+      .first<D1ReceiptRow>();
 
     if (!row) return null;
-    return parseReceiptRow(row);
+    return row.receipt_id === receiptId ? parseD1ReceiptRow(row) : null;
   }
 
   async getReceiptsByIds(receiptIds: readonly string[]): Promise<Map<string, WiresealReceipt>> {
@@ -382,17 +385,17 @@ export class D1ReceiptStore implements ReceiptStore {
       const placeholders = chunk.map(() => '?').join(', ');
       const res = await this.db
         .prepare(
-          `SELECT receipt_json, merkle_index, merkle_root
+          `SELECT receipt_id, receipt_json, merkle_index, merkle_root
            FROM receipts
            WHERE receipt_id IN (${placeholders}) AND expires_at > ?`,
         )
         .bind(...chunk, nowIso)
-        .all<ReceiptRow>();
+        .all<D1ReceiptRow>();
 
       if (!res.success) throw new Error('D1 receipt batch read failed');
       for (const row of res.results ?? []) {
-        const parsed = parseReceiptRow(row);
-        result.set(parsed.receiptId, parsed);
+        const parsed = parseD1ReceiptRow(row);
+        if (parsed) result.set(parsed.receiptId, parsed);
       }
     }
 
@@ -430,8 +433,8 @@ export class D1ReceiptStore implements ReceiptStore {
            )`,
       )
       .run()
-      .catch((err) => {
-        console.warn('[d1-receipt-store] Reconcile unmerklized receipts query failed:', err);
+      .catch(() => {
+        console.warn('[d1-receipt-store] Pending receipt reconciliation failed.');
       });
 
     const nowIso = new Date().toISOString();
@@ -439,6 +442,7 @@ export class D1ReceiptStore implements ReceiptStore {
     const pageSize = Math.min(safeLimit, 500);
     let cursor: { issuedAt: string; createdAt: string; receiptId: string } | null = null;
 
+    let skipped = 0;
     while (records.length < safeLimit) {
       const res: { results?: readonly FullReceiptRow[] } = cursor
         ? await this.db
@@ -486,30 +490,25 @@ export class D1ReceiptStore implements ReceiptStore {
           createdAt: row.created_at,
           receiptId: row.receipt_id,
         };
-        try {
-          records.push({
-            receiptId: row.receipt_id,
-            receipt: parseReceiptRow(row),
-            merkleIndex:
-              row.merkle_index !== undefined && row.merkle_index !== null
-                ? Number(row.merkle_index)
-                : null,
-            merkleRoot: row.merkle_root ?? null,
-            issuedAt: row.issued_at,
-            createdAt: row.created_at,
-            expiresAt: row.expires_at,
-          });
-          if (records.length >= safeLimit) break;
-        } catch (err) {
-          console.warn(
-            `[d1-receipt-store] Skipping unparseable unmerklized receipt "${row.receipt_id}" during compaction:`,
-            err instanceof Error ? err.message : String(err),
-          );
+        const receipt = parseD1ReceiptRow(row);
+        if (!receipt) {
+          skipped++;
+          continue;
         }
+        records.push({
+          receiptId: row.receipt_id,
+          receipt,
+          merkleIndex: row.merkle_index ?? null,
+          merkleRoot: row.merkle_root ?? null,
+          issuedAt: row.issued_at,
+          createdAt: row.created_at,
+          expiresAt: row.expires_at,
+        });
+        if (records.length >= safeLimit) break;
       }
-
       if (rows.length < pageSize) break;
     }
+    if (skipped) console.warn('[d1-receipt-store] Invalid pending rows skipped', skipped);
     return records;
   }
 
@@ -681,7 +680,7 @@ export class D1ReceiptStore implements ReceiptStore {
     if (!Number.isFinite(until) || (since !== null && (!Number.isFinite(since) || since > until))) return [];
     const res = await this.db
       .prepare(
-        `SELECT receipt_json, merkle_index, merkle_root
+        `SELECT receipt_id, receipt_json, merkle_index, merkle_root
          FROM receipts
          WHERE expires_at > ? AND issued_at >= ? AND issued_at <= ?
            AND upstream_provider <> 'wireseal-sandbox'
@@ -691,18 +690,12 @@ export class D1ReceiptStore implements ReceiptStore {
          LIMIT ?`,
       )
       .bind(nowIso, since === null ? '' : new Date(since).toISOString(), new Date(until).toISOString(), safeLimit)
-      .all<ReceiptRow>();
+      .all<D1ReceiptRow>();
 
     const receipts: WiresealReceipt[] = [];
     for (const row of res.results ?? []) {
-      try {
-        receipts.push(parseReceiptRow(row));
-      } catch (err) {
-        console.warn(
-          '[d1-receipt-store] Skipping unparseable incident receipt row:',
-          err instanceof Error ? err.message : String(err),
-        );
-      }
+      const receipt = parseD1ReceiptRow(row);
+      if (receipt) receipts.push(receipt);
     }
     return extractIncidentsFromReceipts(receipts, safeLimit, filter?.silentSwapsOnly);
   }

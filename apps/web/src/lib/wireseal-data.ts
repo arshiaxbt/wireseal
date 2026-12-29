@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createNeonHttpDb, createReceiptStore } from '@wireseal/db';
+import { createNeonHttpDb, createReceiptStore, parseD1ReceiptRow, type D1ReceiptRow } from '@wireseal/db';
 import {
   ALL_MODELS,
   catalogAgeWithin,
@@ -693,12 +693,16 @@ export async function getObservatoryIntegrityRoutes(): Promise<readonly Integrit
                          MAX(receipt_id)) AS receiptId
          FROM receipts
          WHERE issued_at BETWEEN ?1 AND ?2 AND expires_at > ?2
-           AND json_extract(receipt_json, '$.quotaSource') <> 'sandbox'
-           AND (silent_swap_detected = 1 OR (
-             json_type(receipt_json, '$.silentSwapDetected') = 'false'
-             AND length(trim(json_extract(receipt_json, '$.upstreamModelRequested'))) > 0
-             AND length(trim(json_extract(receipt_json, '$.upstreamModelReturned'))) > 0
-           ))
+           AND upstream_provider <> 'wireseal-sandbox'
+           AND CASE WHEN json_valid(receipt_json) THEN
+             json_extract(receipt_json, '$.quotaSource') <> 'sandbox'
+             AND coalesce(json_extract(receipt_json, '$.receiptId'), receipt_id) = receipt_id
+             AND (silent_swap_detected = 1 OR (
+               json_type(receipt_json, '$.silentSwapDetected') = 'false'
+               AND length(trim(json_extract(receipt_json, '$.upstreamModelRequested'))) > 0
+               AND length(trim(json_extract(receipt_json, '$.upstreamModelReturned'))) > 0
+             ))
+           ELSE 0 END
          GROUP BY upstream_provider, model_served`,
       )
       .bind(new Date(since).toISOString(), new Date(now).toISOString())
@@ -913,12 +917,6 @@ function mergeIncidents(
     .slice(0, limit);
 }
 
-interface RawRecentReceiptRow {
-  readonly receipt_json: string;
-  readonly merkle_index: number | null;
-  readonly merkle_root: string | null;
-}
-
 interface DirectoryReceipt {
   readonly latestReceiptId: string;
   readonly latestReceiptAt: string | null;
@@ -973,16 +971,16 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
     d1Store ? d1Store.listIncidents(50).catch(() => null) : Promise.resolve(null),
     cfEnv?.RECEIPTS_D1
       ? cfEnv.RECEIPTS_D1.prepare(
-            `SELECT receipt_json, merkle_index, merkle_root
+            `SELECT receipt_id, receipt_json, merkle_index, merkle_root
              FROM receipts
              WHERE expires_at > ? AND issued_at <= ? AND upstream_provider <> 'wireseal-sandbox'
              ORDER BY issued_at DESC
              LIMIT 60`,
           )
           .bind(nowIso, nowIso)
-          .all<RawRecentReceiptRow>()
-          .catch(() => ({ results: [] as RawRecentReceiptRow[] }))
-      : Promise.resolve({ results: [] as RawRecentReceiptRow[] }),
+          .all<D1ReceiptRow>()
+          .catch(() => ({ results: [] as D1ReceiptRow[] }))
+      : Promise.resolve({ results: [] as D1ReceiptRow[] }),
     loadQuarantineIncidents(cfEnv).catch((): IncidentRecord[] => []),
   ]);
 
@@ -1036,29 +1034,15 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
   if (d1Store) {
     const newestD1 = new Map<string, WiresealReceipt>();
     for (const row of d1RecentRows.results ?? []) {
-      try {
-        const parsedRaw: unknown = JSON.parse(row.receipt_json);
-        const merged =
-          parsedRaw && typeof parsedRaw === 'object'
-            ? {
-                ...(parsedRaw as Record<string, unknown>),
-                ...(row.merkle_index !== null ? { merkleIndex: row.merkle_index } : {}),
-                ...(row.merkle_root !== null ? { merkleRoot: row.merkle_root } : {}),
-              }
-            : parsedRaw;
-        const validated = WiresealReceiptSchema.safeParse(merged);
-        if (!validated.success || !isDirectoryReceipt(validated.data)) continue;
-        const receipt = validated.data;
-        recentReceipts.push(receipt);
-        if (latestReceiptByModel.get(receipt.modelServed)?.latestReceiptId === receipt.receiptId) {
-          latestReceiptByModel.set(receipt.modelServed, persistedReceipt(receipt));
-        }
-        const current = newestD1.get(receipt.modelServed);
-        if (!current || Date.parse(receipt.issuedAt) > Date.parse(current.issuedAt)) {
-          newestD1.set(receipt.modelServed, receipt);
-        }
-      } catch {
-        // Skip malformed stored row safely
+      const receipt = parseD1ReceiptRow(row);
+      if (!receipt || !isDirectoryReceipt(receipt)) continue;
+      recentReceipts.push(receipt);
+      if (latestReceiptByModel.get(receipt.modelServed)?.latestReceiptId === receipt.receiptId) {
+        latestReceiptByModel.set(receipt.modelServed, persistedReceipt(receipt));
+      }
+      const current = newestD1.get(receipt.modelServed);
+      if (!current || Date.parse(receipt.issuedAt) > Date.parse(current.issuedAt)) {
+        newestD1.set(receipt.modelServed, receipt);
       }
     }
 

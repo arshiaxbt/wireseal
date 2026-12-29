@@ -70,6 +70,8 @@ describe('getObservatoryIntegrityRoutes', () => {
       0,
     );
 
+    insert.run('malformed', 'one', '{broken', at(-1), at(24), 1);
+
     const routes = await getObservatoryIntegrityRoutes();
     db.close();
     expect(routes).toHaveLength(2);

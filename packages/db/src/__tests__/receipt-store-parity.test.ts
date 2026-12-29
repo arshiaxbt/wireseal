@@ -1548,3 +1548,89 @@ it('publishes parallel R2 single and batch appends atomically across independent
   expect(duplicate.filter((res) => res.status === 'fulfilled')).toHaveLength(1);
   expect(await a.getTreeSize()).toBe(5);
 });
+
+describe.each(['d1', 'r2'] as const)('isolates damaged %s receipt rows', driver => {
+  async function fixture(kind: 'mismatched' | 'malformed') {
+    const db = createSqliteBackedD1();
+    const bucket = createInMemoryR2();
+    const store = driver === 'd1' ? new D1ReceiptStore(db) : new R2ReceiptStore(bucket);
+    const { receipt: bad } = await makeSignedReceipt({ issuedAt: new Date(Date.now() - 10_000).toISOString() });
+    const { receipt: good } = await makeSignedReceipt({ issuedAt: new Date().toISOString() });
+    const { receipt: other } = await makeSignedReceipt();
+    await store.putReceipt(bad);
+    await store.putReceipt(good);
+    if (driver === 'd1') {
+      const row = kind === 'malformed' ? '{broken' : JSON.stringify(other);
+      await db.prepare('UPDATE receipts SET receipt_json = ? WHERE receipt_id = ?').bind(row, bad.receiptId).run();
+    } else {
+      const path = 'receipts/' + bad.receiptId + '.json';
+      const original = JSON.parse(await (await bucket.get(path))!.text());
+      await bucket.put(path, kind === 'malformed' ? '{broken' : JSON.stringify({ ...original, receipt: other }));
+    }
+    return { store, bad, good };
+  }
+
+  it.each(['mismatched', 'malformed'] as const)('omits a %s row without losing valid lookups', async kind => {
+    const { store, bad, good } = await fixture(kind);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const batch = await store.getReceiptsByIds([bad.receiptId, good.receiptId]);
+      expect([...batch.keys()]).toEqual([good.receiptId]);
+      expect((await store.getReceipt(bad.receiptId))?.receiptId ?? null).toBeNull();
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(bad.receiptId);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each(['mismatched', 'malformed'] as const)('skips a %s pending row without starving a later valid receipt', async kind => {
+    const { store, bad, good } = await fixture(kind);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const pending = await store.listUnmerklizedReceipts(1);
+      expect(pending.map(r => [r.receiptId, r.receipt.receiptId])).toEqual([[good.receiptId, good.receiptId]]);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(bad.receiptId);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('broken');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+it('R2 index backfill tolerates an unreadable legacy object without deleting it', async () => {
+  const bucket = createInMemoryR2();
+  const { receipt } = await makeSignedReceipt();
+  const legacy = 'receipts/legacy.json';
+  await bucket.put(legacy, '{broken');
+  const store = new R2ReceiptStore(bucket);
+  await store.putReceipt(receipt);
+  const pending = await store.listUnmerklizedReceipts(1);
+  expect(pending.map(row => row.receiptId)).toEqual([receipt.receiptId]);
+  expect(await bucket.get(legacy)).not.toBeNull();
+});
+
+it('does not attach another receipt to a damaged R2 envelope while marking a checkpoint', async () => {
+  const bucket = createInMemoryR2();
+  const store = new R2ReceiptStore(bucket);
+  const { receipt } = await makeSignedReceipt();
+  const { receipt: other } = await makeSignedReceipt();
+  await store.putReceipt(receipt);
+  const path = 'receipts/' + receipt.receiptId + '.json';
+  const original = JSON.parse(await (await bucket.get(path))!.text());
+  const damaged = JSON.stringify({ ...original, receipt: other });
+  await bucket.put(path, damaged);
+  await store.markReceiptsMerklized([{ receiptId: receipt.receiptId, merkleIndex: 7, merkleRoot: 'root' }]);
+  expect((await (await bucket.get(path))!.text()) === damaged).toBe(true);
+});
+
+it('R2 uses the absolute expiry instant and treats an unreadable expiry as unavailable', async () => {
+  const bucket = createInMemoryR2();
+  const store = new R2ReceiptStore(bucket);
+  const { receipt } = await makeSignedReceipt();
+  const path = 'receipts/' + receipt.receiptId + '.json';
+  const expired = new Date(Date.now() + 3600_000).toISOString().replace('Z', '+02:00');
+  for (const expiresAt of [expired, undefined, 'unknown']) {
+    await bucket.put(path, JSON.stringify({ receipt, expiresAt }));
+    expect((await store.getReceipt(receipt.receiptId))?.receiptId ?? null).toBeNull();
+  }
+});

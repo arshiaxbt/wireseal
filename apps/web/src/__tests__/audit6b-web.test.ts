@@ -225,7 +225,7 @@ const newer = { ...older, receiptId: 'rcpt_bbbbbbbbbbbbbbbb', issuedAt: '2025-01
 
 function d1(recent: WiresealReceipt, referenced?: WiresealReceipt) {
   const row = (receipt: WiresealReceipt) => ({
-    receipt_json: JSON.stringify(receipt), merkle_index: null, merkle_root: null,
+    receipt_id: receipt.receiptId, receipt_json: JSON.stringify(receipt), merkle_index: null, merkle_root: null,
   });
   return {
     prepare: (sql: string) => ({

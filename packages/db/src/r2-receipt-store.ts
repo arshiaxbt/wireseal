@@ -222,6 +222,34 @@ function receiptKey(receiptId: string): string {
   return `receipts/${receiptId}.json`;
 }
 
+function readEnvelopeData(text: string): Partial<StoredReceiptEnvelope> | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Validate the object key separately from the contents before following any index. */
+function parseEnvelope(
+  value: Partial<StoredReceiptEnvelope> | null,
+  key: string,
+): StoredReceiptEnvelope | null {
+  if (!value || typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt))) return null;
+  if (value.createdAt != null &&
+      (typeof value.createdAt !== 'string' || !Number.isFinite(Date.parse(value.createdAt)))) return null;
+  const parsed = WiresealReceiptSchema.safeParse(value.receipt);
+  if (!parsed.success || !SAFE_RECEIPT_ID_REGEX.test(parsed.data.receiptId) ||
+      key !== receiptKey(parsed.data.receiptId)) return null;
+  return { receipt: parsed.data, expiresAt: value.expiresAt, ...(value.createdAt ? { createdAt: value.createdAt } : {}) };
+}
+
+async function readEnvelope(obj: R2ObjectBodyLike, id: string): Promise<StoredReceiptEnvelope | null> {
+  // Propagate transport failures. Isolate only damaged stored data.
+  return parseEnvelope(readEnvelopeData(await obj.text()), receiptKey(id));
+}
+
 function logEntryKey(merkleIndex: number): string {
   return `entries/${String(merkleIndex).padStart(12, '0')}.json`;
 }
@@ -323,7 +351,11 @@ export class R2ReceiptStore implements ReceiptStore {
       const id = key.slice(INDEX_META.length);
       if (!SAFE_RECEIPT_ID_REGEX.test(id)) continue;
       const obj = await this.bucket.get(receiptKey(id));
-      if (obj) await this.indexEnvelope(JSON.parse(await obj.text()) as StoredReceiptEnvelope);
+      if (obj) {
+        const envelope = await readEnvelope(obj, id);
+        if (!envelope) continue;
+        await this.indexEnvelope(envelope);
+      }
       await this.bucket.delete(key);
     }
     if (initialized) {
@@ -337,11 +369,12 @@ export class R2ReceiptStore implements ReceiptStore {
     for await (const key of this.listKeys('receipts/')) {
       const obj = await this.bucket.get(key);
       if (!obj) continue;
-      const envelope = JSON.parse(await obj.text()) as StoredReceiptEnvelope;
-      const parsed = WiresealReceiptSchema.safeParse(envelope.receipt);
-      if (!parsed.success || key !== receiptKey(parsed.data.receiptId)) {
+      const data = readEnvelopeData(await obj.text());
+      const envelope = parseEnvelope(data, key);
+      if (!envelope) {
         // Old opaque objects can still be cleaned up once their explicit TTL elapses.
-        if (expireBefore && envelope.expiresAt <= expireBefore) {
+        if (expireBefore && typeof data?.expiresAt === 'string' &&
+            Date.parse(data.expiresAt) <= Date.parse(expireBefore)) {
           expired.push(key);
           if (expired.length === R2_DELETE_BATCH_SIZE) {
             deleted += await this.deleteReceiptKeys(expired.splice(0));
@@ -425,9 +458,7 @@ export class R2ReceiptStore implements ReceiptStore {
     const existingObj = await this.bucket.get(key);
     let mergedReceipt = validated;
     let createdAt = nowIso;
-    const existing = existingObj
-      ? (JSON.parse(await existingObj.text()) as StoredReceiptEnvelope)
-      : null;
+    const existing = existingObj ? await readEnvelope(existingObj, validated.receiptId) : null;
     if (existing) {
       createdAt = existing.createdAt ?? nowIso;
       if (
@@ -481,11 +512,8 @@ export class R2ReceiptStore implements ReceiptStore {
     const obj = await this.bucket.get(receiptKey(receiptId));
     if (!obj) return null;
 
-    const envelope = JSON.parse(await obj.text()) as StoredReceiptEnvelope;
-    if (envelope.expiresAt <= new Date().toISOString()) {
-      return null;
-    }
-    return WiresealReceiptSchema.parse(envelope.receipt);
+    const envelope = await readEnvelope(obj, receiptId);
+    return envelope && Date.parse(envelope.expiresAt) > Date.now() ? envelope.receipt : null;
   }
 
   async getReceiptsByIds(receiptIds: readonly string[]): Promise<Map<string, WiresealReceipt>> {
@@ -516,7 +544,8 @@ export class R2ReceiptStore implements ReceiptStore {
       if (prefix === 'expiry/' ? timestamp > cutoff : timestamp >= cutoff) break;
 
       const obj = await this.bucket.get(receiptKey(id));
-      const envelope = obj ? (JSON.parse(await obj.text()) as StoredReceiptEnvelope) : null;
+      const envelope = obj ? await readEnvelope(obj, id) : null;
+      if (obj && !envelope) continue;
       // A TTL extension or replacement can leave an obsolete index after a crash.
       if (!envelope || key !== (prefix === 'expiry/' ? expiryKey(envelope) : statusKey(envelope))) {
         await this.bucket.delete(key);
@@ -543,7 +572,7 @@ export class R2ReceiptStore implements ReceiptStore {
     const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 0;
     if (safeLimit === 0) return [];
 
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
     await this.ensureIndexes();
     const pending: StoredReceiptRecord[] = [];
     let checkpoint: StoredCheckpoint | null | undefined;
@@ -552,9 +581,10 @@ export class R2ReceiptStore implements ReceiptStore {
       const id = key.split('/').at(-1)!;
       if (!SAFE_RECEIPT_ID_REGEX.test(id)) continue;
       const obj = await this.bucket.get(receiptKey(id));
-      const envelope = obj ? (JSON.parse(await obj.text()) as StoredReceiptEnvelope) : null;
+      const envelope = obj ? await readEnvelope(obj, id) : null;
+      if (obj && !envelope) continue;
       // Discard legacy sandbox pending indexes, keeping the envelope and TTL.
-      if (!envelope || statusKey(envelope) !== key || envelope.expiresAt <= nowIso ||
+      if (!envelope || statusKey(envelope) !== key || Date.parse(envelope.expiresAt) <= nowMs ||
           envelope.receipt.upstreamProvider === 'wireseal-sandbox') {
         await this.bucket.delete(key);
         continue;
@@ -578,7 +608,7 @@ export class R2ReceiptStore implements ReceiptStore {
         continue;
       }
 
-      const receipt = WiresealReceiptSchema.parse(envelope.receipt);
+      const { receipt } = envelope;
       pending.push({
         receiptId: id,
         receipt,
@@ -607,8 +637,8 @@ export class R2ReceiptStore implements ReceiptStore {
     for (const update of updates) {
       if (!SAFE_RECEIPT_ID_REGEX.test(update.receiptId)) continue;
       const obj = await this.bucket.get(receiptKey(update.receiptId));
-      if (obj)
-        await this.markEnvelope(JSON.parse(await obj.text()) as StoredReceiptEnvelope, update);
+      const envelope = obj ? await readEnvelope(obj, update.receiptId) : null;
+      if (envelope) await this.markEnvelope(envelope, update);
     }
   }
 

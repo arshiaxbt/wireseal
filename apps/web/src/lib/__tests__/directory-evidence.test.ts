@@ -70,6 +70,14 @@ describe('directory evidence', () => {
     expect(result.models.find(entry => entry.id === model.id)?.latestReceiptId).toBe(real.receiptId);
   });
 
+  it('never promotes a receipt stored under another row identifier', async () => {
+    const { add, local } = mockDb();
+    const wrong = { ...liveProofReceipt(model.id, provider), issuedAt: at(-3) };
+    add(wrong);
+    local.prepare('UPDATE receipts SET receipt_id = ? WHERE receipt_id = ?').run('different', wrong.receiptId);
+    expect((await getWiresealDirectoryData()).recentReceipts.map(row => row.receiptId)).toEqual([]);
+  });
+
   it('uses the active provider after failover instead of assigning the original route’s quota', async () => {
     const target = ALL_MODELS.find(item => item.accessMode === 'openrouter-free' &&
       item.routes.some(route => route.provider === 'blockrun'))!;

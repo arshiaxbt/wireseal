@@ -2624,11 +2624,16 @@ export async function GET() {
                       type: ['array', 'null'],
                       description: 'Tool definitions used with messages to estimate prompt complexity.',
                       items: {
-                        type: 'object',
-                        required: ['type'],
-                        properties: { type: { type: 'string', minLength: 1 } },
-                        if: { properties: { type: { const: 'function' } } },
-                        then: { $ref: '#/components/schemas/ToolDefinition', required: ['function'] },
+                        anyOf: [
+                          { $ref: '#/components/schemas/ToolDefinition' },
+                          {
+                            type: 'object',
+                            required: ['type'],
+                            properties: {
+                              type: { type: 'string', minLength: 1, not: { const: 'function' } },
+                            },
+                          },
+                        ],
                       },
                     },
                     reasoning_effort: {

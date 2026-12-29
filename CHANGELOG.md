@@ -2,6 +2,22 @@
 
 All notable changes to Wireseal are documented in this file.
 
+## [v5.4.0] - 2026-12-29
+
+### Added
+- **Pre-First-Byte Hedging (`:fast` / `:never-stop:fast`):** Automatically hedges slow free-tier primary routes before the first SSE/response byte arrives using adaptive live `p95TtftMs` delays (`1200–4500ms`), aborts and drains losing streams cleanly, preserves fail-closed `:zdr` isolation, attributes Observatory TTFT accurately to the winning hop across HTTP and MCP, and exposes `X-Wireseal-Hedged` and `X-Wireseal-Hedge-Delay-Ms` headers.
+- **Dry-Run Route Explainer (`GET`/`POST /v1/route/explain`):** Authenticated `<10ms` zero-inference route explainer returning ordered eligible candidates, parsed modifiers, Featureflip flag state, and machine-readable skip reasons (`zdr_excluded`, `killed_by_flag`, `cooldown`, `health_pruned`, `missing_byok_key`, `opt_in_required`, `available_false`) without calling upstream LLMs.
+- **Featureflip Pro Edge Runtime Controls (`@featureflip/edge`):** Lazy Cloudflare Workers singleton with zero network calls when `FEATUREFLIP_SERVER_KEY` is unset, powering live provider kill-switches (`gateway-provider-kill-switches`, enforced across dispatch, `/v1/models`, and MCP `wireseal_can_run`), `:fast` hedging rollouts, and `/v1/route/explain` toggles without redeploying Workers.
+- **OpenRouter & LiteLLM Audit + 30-Second Migration CLI (`wireseal-verify@4.6.0` · `@wireseal/cli@4.6.0`):**
+  - `npx wireseal-verify audit --url <endpoint>` probes any OpenAI-compatible gateway for TLS, SSRF-safe routing, JWKS/C2SP checkpoints, Ed25519 receipt authenticity (bound to request SHA-256 and receipt ID), IETF `RateLimit-*` headers, streaming TTFT, and silent model swaps without leaking ambient env keys.
+  - `npx @wireseal/cli migrate --from openrouter|litellm` scans `.env*`, `litellm_config.yaml`, `docker-compose.yml`, and JSON configs in `--dry-run` by default (redacting all secrets) and writes symlink-safe `0600` backups under `~/.wireseal/backups/` on `--apply`.
+  - Added `wireseal keys` shortcut command and updated shell completions.
+- **Standalone GitHub Action (`arshiaxbt/wireseal-action@v1`):** Zero-dependency Node 24 Apache-2.0 PR code reviewer powered by Wireseal BYOK (`:redact` on by default, fork-PR safe, sticky comment updates, and verifiable `Signed by Wireseal · Verify receipt` footer).
+
+### Fixed & Improved
+- **Microsoft Clarity UX Polish & Unified Navigation:** Resolved top dead-click and rage-click friction hotspots on `/connect` (`?model=` slug matching, click-to-copy fields, `<dialog>` guard), `/models/[...slug]` (click-to-copy inline chips), `/models?tab=my-access` empty state, `/free/*` above-the-fold CTAs, `/` clickable scroll cue, and `/keys` Mobile Chrome `CSS.escape` guards; unified `Status ↔ Observatory` and `Verify ↔ Kyoto Lab` via clean two-tab switchers while keeping the 5-item sidebar minimal and footer unchanged.
+- **GitHub Security Hardening:** Resolved all 10 open CodeQL High alerts (`js/polynomial-redos` linear loops in admin controls & i18n routing, `actions/cache-poisoning` in `release.yml`, and 5 test assertions) and fixed `CLA Assistant` `pull_request_target` startup failures.
+
 ## [v5.3.1] - 2026-12-29
 
 ### Fixed & Hardened (3-Model Full-System Audit Remediation)

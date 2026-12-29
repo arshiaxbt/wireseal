@@ -18,10 +18,8 @@
   <a href="https://www.bestpractices.dev/projects/18713"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/18713/badge"></a>
   <a href="https://www.npmjs.com/package/@wireseal/sdk"><img alt="npm @wireseal/sdk" src="https://img.shields.io/npm/v/@wireseal/sdk?style=flat-square&label=%40wireseal%2Fsdk&color=10B981"></a>
   <a href="https://pypi.org/project/wireseal/"><img alt="PyPI wireseal" src="https://img.shields.io/pypi/v/wireseal?style=flat-square&label=pypi%20wireseal&color=059669"></a>
-  <a href="https://glama.ai/mcp/servers/arshiaxbt/wireseal"><img alt="Listed on Glama" src="https://img.shields.io/badge/MCP-Listed%20on%20Glama-18181B?style=flat-square"></a>
   <a href="LICENSE"><img alt="Server License: AGPL-3.0-only" src="https://img.shields.io/badge/Server-AGPL--3.0--only-18181B?style=flat-square"></a>
   <a href="LICENSE-APACHE-2.0"><img alt="SDK & CLI License: Apache-2.0" src="https://img.shields.io/badge/SDK%20%26%20CLI-Apache--2.0-10B981?style=flat-square"></a>
-  <a href="https://www.tensorblock.co/mcp/servers/github-arshiaxbt-wireseal-8ccce542"><img src="https://mcp-index.tensorblock.co/v1/servers/github-arshiaxbt-wireseal-8ccce542/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
 </p>
 
 <p>
@@ -189,7 +187,7 @@ print(res.meta.receipt_id, res.meta.served_provider)
 Run automated Pull Request reviews with `:redact` secret scrubbing, optional fail-closed `:zdr`, and local Ed25519 signature checks using the [Wireseal action](https://github.com/arshiaxbt/wireseal-action).
 
 ```yaml
-- uses: arshiaxbt/wireseal-action@1484af1d4df35a051b895769f24eb2f17088c81a # v1
+- uses: arshiaxbt/wireseal-action@6a5927e93e45fc460e10fb6081e39a9f3bcd4ab8 # v1.1.0
   with:
     wireseal-api-key: ${{ secrets.WIRESEAL_API_KEY }}
 ```
@@ -234,6 +232,8 @@ Connect directly over Streamable HTTP (`https://api.wireseal.dev/mcp` · OAuth 2
   <a href="https://m8ven.ai/mcp/arshiaxbt-wireseal-hdaz6v?s=readme&mp=tqp500._m_97LcEXvbfijf5s5MGpy"><img alt="M8ven Score" src="https://m8ven.ai/badge/mcp/arshiaxbt-wireseal-hdaz6v?v=a276d26d4b574d726ec652242d6b5278"></a>
   <a href="https://mcprush.com/to/wireseal-verified-free-ai-gateway-mcp?ref=badge"><img alt="Wireseal on mcprush" src="https://mcprush.com/badge/wireseal-verified-free-ai-gateway-mcp/score.svg"></a>
   <a href="https://mcpservers.org/servers/arshiaxbt/wireseal"><img alt="Listed on mcpservers.org" src="https://mcpservers.org/badge.svg"></a>
+  <a href="https://glama.ai/mcp/servers/arshiaxbt/wireseal"><img alt="Listed on Glama" src="https://img.shields.io/badge/MCP-Listed%20on%20Glama-18181B?style=flat-square"></a>
+  <a href="https://www.tensorblock.co/mcp/servers/github-arshiaxbt-wireseal-8ccce542"><img src="https://mcp-index.tensorblock.co/v1/servers/github-arshiaxbt-wireseal-8ccce542/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
 </p>
 
 <picture>
@@ -280,12 +280,12 @@ Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, provid
 
 | Workspace / Package | Distribution / Release | License | Role |
 | :--- | :---: | :---: | :--- |
-| [`@wireseal/shared`](packages/shared) | npm `3.9.1` | [Apache-2.0](packages/shared/LICENSE) | Model catalogs, modifiers, Ed25519 receipts, RFC 6962 Merkle, AES-256-GCM |
+| [`@wireseal/shared`](packages/shared) | npm `3.10.0` | [Apache-2.0](packages/shared/LICENSE) | Model catalogs, modifiers, Ed25519 receipts, RFC 6962 Merkle, AES-256-GCM |
 | [`@wireseal/sdk`](packages/sdk) | npm `2.4.1` | [Apache-2.0](packages/sdk/LICENSE) | Zero-dependency TypeScript/JS SDK with local Ed25519 verification |
 | [`@wireseal/ai-sdk-provider`](packages/ai-sdk-provider) | npm `2.0.1` | [Apache-2.0](packages/ai-sdk-provider/LICENSE) | Native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `EmbeddingModelV3` / `ImageModelV3`) |
 | [`wireseal`](packages/python-sdk) *(PyPI)* | PyPI `2.4.1` | [Apache-2.0](packages/python-sdk/LICENSE) | Sync + `AsyncWireseal` Python 3.10+ SDK (`py.typed`, all 17 endpoints) |
-| [`@wireseal/cli`](packages/cli) | npm `4.5.1` | [Apache-2.0](packages/cli/LICENSE) | Official developer CLI (`init`, `login`, `run`, `doctor`, `completion`, `models`, `usage`, `chat`, `mcp`) |
-| [`wireseal-verify`](packages/verify-cli) | npm `4.5.1` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep Ed25519 & C2SP Merkle verifier + local stdio MCP bridge |
+| [`@wireseal/cli`](packages/cli) | npm `4.6.0` | [Apache-2.0](packages/cli/LICENSE) | Official developer CLI (`init`, `login`, `run`, `audit`, `migrate`, `keys`, `doctor`, `completion`, `models`, `usage`, `chat`, `mcp`) |
+| [`wireseal-verify`](packages/verify-cli) | npm `4.6.0` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep Ed25519 & C2SP Merkle verifier, gateway auditor + local stdio MCP bridge |
 | [`@wireseal/db`](packages/db) | Private (`0.1.0` manifest · `v5.4.x` release) | [AGPL-3.0-only](packages/db/LICENSE) | Drizzle schemas for Neon Postgres, D1 receipt store & R2 NDJSON shards |
 | [`@wireseal/gateway`](apps/gateway) | Private (`0.1.0` manifest · `v5.4.x` release) | [AGPL-3.0-only](apps/gateway/LICENSE) | Cloudflare Worker OpenAI/Anthropic/MCP/Decision/Multimodal gateway |
 | [`@wireseal/verifier`](apps/verifier) | Private (`0.1.0` manifest · `v5.4.x` release) | [AGPL-3.0-only](apps/verifier/LICENSE) | C2SP Merkle compactor & opt-in BYOK TrustScore probe verifier |

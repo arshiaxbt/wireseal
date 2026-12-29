@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 import { resolveSavedApiKey } from '../lib/config.js';
-import type { FetchLike } from '../lib/http.js';
+import { readModelRows, type FetchLike } from '../lib/http.js';
 
 export interface ModelsCommandOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -46,6 +46,7 @@ export async function runModels(options: ModelsCommandOptions = {}): Promise<Mod
   const modalityFilter = rawModality === 'embedding' ? 'embeddings' : rawModality;
 
   const qs = new URLSearchParams({ include_media: 'true' });
+  if (zdrOnly) qs.set('zdr', 'true');
   if (modalityFilter && modalityFilter !== 'chat') {
     qs.set('modality', modalityFilter);
   }
@@ -57,7 +58,7 @@ export async function runModels(options: ModelsCommandOptions = {}): Promise<Mod
 
   let res: Response;
   try {
-    res = await fetchFn(`${apiBaseUrl}/v1/models?${qs.toString()}`, { method: 'GET', headers });
+    res = await fetchFn(`${apiBaseUrl}/v1/models?${qs.toString()}`, { method: 'GET', headers, redirect: 'manual' });
   } catch (err) {
     return {
       ok: false,
@@ -70,6 +71,7 @@ export async function runModels(options: ModelsCommandOptions = {}): Promise<Mod
   }
 
   if (!res.ok) {
+    void res.body?.cancel().catch(() => {});
     return {
       ok: false,
       apiBaseUrl,
@@ -80,12 +82,17 @@ export async function runModels(options: ModelsCommandOptions = {}): Promise<Mod
     };
   }
 
-  const json = (await res.json()) as { data?: Array<Record<string, unknown>> };
-  const rawRows = Array.isArray(json.data) ? json.data : [];
+  const rawRows = await readModelRows(res);
+  if (!rawRows) {
+    return {
+      ok: false, apiBaseUrl, filters: { zdrOnly, modality: modalityFilter }, count: 0,
+      models: [], error: 'Gateway returned an invalid model list from /v1/models.',
+    };
+  }
 
   const mapped: CliModelEntry[] = rawRows
     .map((row): CliModelEntry => {
-      const id = String(row['id'] ?? '');
+      const id = row.id;
       const privacy =
         row['x_privacy'] && typeof row['x_privacy'] === 'object'
           ? (row['x_privacy'] as Record<string, unknown>)
@@ -157,7 +164,6 @@ export async function runModels(options: ModelsCommandOptions = {}): Promise<Mod
         p50TtftMs,
       };
     })
-    .filter((m) => m.id.length > 0)
     .filter((m) => (!zdrOnly ? true : m.zdr || m.zdrCapable))
     .filter((m) => (!modalityFilter ? true : m.modality === modalityFilter));
 

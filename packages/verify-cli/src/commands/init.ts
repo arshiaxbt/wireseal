@@ -13,10 +13,10 @@ import {
   HEADER_WIRESEAL_UPSTREAM_PROVIDER,
   HEADER_WIRESEAL_ZDR_ONLY,
   parseModelSlugModifiers,
+  sha256Hex,
 } from '@wireseal/shared';
-import {
-  type FetchLike,
-} from '../lib/http.js';
+import { deriveWebBaseUrl, type FetchLike } from '../lib/http.js';
+import { parseCompletion } from '../lib/completion.js';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 import { createConfigBackup } from '../lib/backup.js';
 import { updateCodexToml } from '../lib/init-toml.js';
@@ -258,26 +258,7 @@ export async function detectInstalledClients(
   return detected;
 }
 
-export function deriveWebBaseUrl(apiBaseUrl: string): string {
-  try {
-    const parsed = new URL(apiBaseUrl);
-    if (parsed.hostname.startsWith('wireseal-gateway-staging.')) {
-      parsed.hostname = `wireseal-web-staging.${parsed.hostname.slice('wireseal-gateway-staging.'.length)}`;
-      return parsed.origin;
-    }
-    if (parsed.hostname.startsWith('wireseal-gateway.')) {
-      parsed.hostname = `wireseal-web.${parsed.hostname.slice('wireseal-gateway.'.length)}`;
-      return parsed.origin;
-    }
-    if (parsed.hostname.startsWith('api.')) {
-      parsed.hostname = parsed.hostname.slice('api.'.length);
-      return parsed.origin;
-    }
-    return parsed.origin;
-  } catch {
-    return 'https://wireseal.dev';
-  }
-}
+export { deriveWebBaseUrl };
 
 async function promptApiKeyFromTty(): Promise<string> {
   const { createInterface } = await import('node:readline/promises');
@@ -1429,6 +1410,7 @@ async function runLiveSmokeTest(options: {
   try {
     res = await options.fetchFn(url, {
       method: 'POST',
+      redirect: 'manual',
       headers,
       body,
     });
@@ -1481,11 +1463,16 @@ async function runLiveSmokeTest(options: {
     };
   }
 
-  // Drain response body cleanly
+  let responseText: string;
   try {
-    await res.text();
+    responseText = await res.text();
+    parseCompletion(JSON.parse(responseText));
   } catch {
-    // ignore body read failures after status 200
+    return {
+      ran: true, skippedReason: null, ok: false, status: res.status, latencyMs,
+      receiptId, signatureValid: null, modelServed, upstreamProvider, verifyUrl,
+      error: 'Smoke test did not return a usable chat completion.',
+    };
   }
 
   let signatureValid: boolean | null = null;
@@ -1499,9 +1486,15 @@ async function runLiveSmokeTest(options: {
         fetchFn: options.fetchFn,
         retryDelaysMs: [400, 800, 1200],
       });
-      signatureValid = check.ok && check.signatureValid;
-      if (!signatureValid && check.errors.length > 0) {
-        verifyError = `Receipt signature verification failed: ${check.errors.join('; ')}`;
+      signatureValid = check.signatureValid;
+      if (!check.ok || !signatureValid || !check.receipt) {
+        verifyError = `Receipt verification failed: ${check.errors.join('; ') || 'missing valid receipt'}`;
+      } else if (check.receipt.requestSha256 !== await sha256Hex(body) ||
+          check.receipt.responseSha256 !== await sha256Hex(responseText)) {
+        verifyError = 'Receipt does not match the smoke test request and response.';
+      } else if (options.zdrOnly &&
+          (check.receipt.zdrEnforced !== true || check.receipt.privacyPolicy !== 'zdr')) {
+        verifyError = 'Receipt does not confirm the requested ZDR policy.';
       }
     } catch (err) {
       signatureValid = false;
@@ -1512,7 +1505,7 @@ async function runLiveSmokeTest(options: {
   return {
     ran: true,
     skippedReason: null,
-    ok: signatureValid !== false,
+    ok: verifyError === null,
     status: res.status,
     latencyMs,
     receiptId,

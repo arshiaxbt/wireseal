@@ -6,7 +6,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { setImmediate as yieldToIO } from 'node:timers/promises';
 import {
   ALL_MODELS, buildTileBytes, computeMerkleRoot, getModelById, hashLeaf,
-  parseModelSlugModifiers, signCheckpoint, signReceipt, tilePathFor, verifyConsistencyProof,
+  parseModelSlugModifiers, sha256Hex, signCheckpoint, signReceipt, tilePathFor, verifyConsistencyProof,
 } from '@wireseal/shared';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
@@ -212,12 +212,91 @@ describe('credential origins (#6)', () => {
   const key = 'wsl_live_custom_gateway_example';
   const base = 'https://private.example.test/tenant';
 
+  it.each(['not JSON', '{}', '{"error":"failed","data":[]}', '{"data":[null]}', '{"data":[{"id":" "}]}'])(
+    'rejects malformed catalog replies for login and models without overwriting config (%s)', async (body) => {
+      const { options, files } = await sandbox();
+      const path = await files('.wireseal/config.json', '{}');
+      const fetchFn = async () => new Response(body);
+      const login = await invoke(['login', '--key', key, '--no-open'], { ...options, fetchFn });
+      expect(login.code).toBe(1);
+      expect(login.json.configPath).toBeNull();
+      expect(await readFile(path, 'utf8')).toBe('{}');
+      expect(await runModels({ ...options, fetchFn })).toMatchObject({ ok: false, models: [] });
+    },
+  );
+
+  it('uses the full live catalog for login totals and the saved portal for keys', async () => {
+    const { options } = await sandbox();
+    const fetchFn: FetchLike = async url => {
+      const data = [{ id: 'one', x_accessible: true }];
+      if (new URL(String(url)).searchParams.get('connected_only') === 'false') {
+        data.push({ id: 'two', x_accessible: false });
+      }
+      return Response.json({ data });
+    };
+    const result = await invoke(['login', '--api-base', base, '--key', key], { ...options, fetchFn });
+    const keysUrl = new URL('/keys', base).href;
+    expect(result.json).toMatchObject({ connectedModelsCount: 1, totalModelsCount: 2, keysUrl });
+    expect((await invoke(['keys', '--no-open'], options)).json.keysUrl).toBe(keysUrl);
+  });
+
+  it('asks the gateway to evaluate model availability under the requested ZDR filter', async () => {
+    const { options } = await sandbox();
+    const models = await runModels({
+      ...options, zdrOnly: true, fetchFn: async url => Response.json({
+        data: new URL(String(url)).searchParams.get('zdr') === 'true'
+          ? [{ id: 'ready', x_zdr: true }] : [{ id: 'wrong-route', x_zdr_capable: true }],
+      }),
+    });
+    expect(models.models.map(m => m.id)).toEqual(['ready']);
+  });
+
+  it.each(['bad JSON', '{"ok":true}', '{"error":"failed"}', '{"choices":[]}'])(
+    'does not declare setup ready after an invalid smoke completion (%s)', async body => {
+      const { options } = await sandbox();
+      const init = await runInit({
+        ...options, client: 'cursor', apiKey: key, fetchFn: async () => new Response(body),
+      });
+      expect(init).toMatchObject({ ok: false, smokeTest: { ran: true, ok: false, status: 200 } });
+      expect(init.errors.join(' ')).toMatch(/smoke/i);
+    },
+  );
+
+  it.each(['request', 'response', 'privacy'])('checks the smoke receipt against the actual %s', async mismatch => {
+    const { options } = await sandbox();
+    const { key: signingKey, jwk } = await signer();
+    const receiptId = 'rcpt_' + '2'.repeat(24);
+    let receipt: unknown;
+    const init = await runInit({
+      ...options, client: 'cursor', apiKey: key, zdr: true, fetchFn: async (url, request) => {
+        if (String(url).endsWith('jwks.json')) return Response.json({ keys: [jwk] });
+        if (String(url).endsWith(receiptId)) return Response.json(receipt);
+        const text = JSON.stringify({ choices: [{ message: { content: 'OK' } }] });
+        receipt = await signReceipt({
+          version: '1', receiptId, issuedAt: new Date().toISOString(), keyId: jwk.kid,
+          modelRequested: 'wireseal/fast:zdr', modelServed: ALL_MODELS[0]!.id,
+          upstreamProvider: 'groq', upstreamRequestId: null, proofTier: 'T1-Audited',
+          quotaSource: 'byok', stream: false, promptTokens: 2, completionTokens: 1,
+          ttftMs: 20, latencyMs: 30, zdrEnforced: mismatch !== 'privacy', privacyPolicy: 'zdr',
+          requestSha256: await sha256Hex(mismatch === 'request' ? 'other' : String(request?.body)),
+          responseSha256: await sha256Hex(mismatch === 'response' ? 'other' : text),
+        }, signingKey);
+        return new Response(text, { headers: { 'X-Wireseal-Receipt-Id': receiptId } });
+      },
+    });
+    expect(init).toMatchObject({ ok: false, smokeTest: { ran: true, ok: false, signatureValid: true } });
+    expect(init.errors.join(' ')).toMatch(/match|ZDR/i);
+  });
+
   it('uses the base saved by login for authenticated commands and generated configs', async () => {
     const { root, options } = await sandbox();
     const seen: string[] = [];
     const fetchFn: FetchLike = async (input, init) => {
       seen.push(String(input));
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer ' + key);
+      if (String(input).endsWith('/chat/completions')) {
+        return Response.json({ choices: [{ message: { content: 'OK' } }] });
+      }
       return Response.json({ data: [] });
     };
     const io = { ...options, fetchFn };
@@ -276,7 +355,7 @@ describe('credential origins (#6)', () => {
 
 describe('init model and config editing (#3, #7, #8, #10)', () => {
   const key = 'wsl_live_new_wireseal_secret';
-  const fetchFn: FetchLike = async () => Response.json({ ok: true });
+  const fetchFn: FetchLike = async () => Response.json({ choices: [{ message: { content: 'OK' } }] });
   const capable = ALL_MODELS.find((m) => m.routes.some((r) => r.privacyPolicy === 'zdr'))!.id;
   const incompatible = ALL_MODELS.find((m) => m.routes.every((r) => r.privacyPolicy !== 'zdr'))!.id;
 

@@ -51,7 +51,7 @@ describe('wireseal CLI v4 subcommands & expanded init targets', () => {
     const mockFetch: FetchLike = async (input, init) => {
       const url = String(input);
       const auth = new Headers(init?.headers).get('Authorization');
-      if (url.endsWith('/v1/models') && auth === 'Bearer wsl_live_login_secret_12345') {
+      if (url.endsWith('/v1/models?connected_only=false') && auth === 'Bearer wsl_live_login_secret_12345') {
         return new Response(
           JSON.stringify({
             object: 'list',

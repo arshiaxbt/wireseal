@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 import { writeWiresealConfig } from '../lib/config.js';
-import { DEFAULT_API_BASE_URL, normalizeApiBaseUrl, type FetchLike } from '../lib/http.js';
+import { DEFAULT_API_BASE_URL, deriveWebBaseUrl, normalizeApiBaseUrl, readModelRows, type FetchLike } from '../lib/http.js';
 
 export const DEFAULT_KEYS_DASHBOARD_URL = 'https://wireseal.dev/keys';
 
@@ -73,7 +73,7 @@ function maskKeyPrefix(key: string): string {
 export async function runLogin(options: LoginCommandOptions = {}): Promise<LoginResult> {
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   const apiBaseUrl = normalizeApiBaseUrl(options.apiBaseUrl ?? DEFAULT_API_BASE_URL);
-  const keysUrl = options.keysUrl?.trim() || DEFAULT_KEYS_DASHBOARD_URL;
+  const keysUrl = options.keysUrl?.trim() || `${deriveWebBaseUrl(apiBaseUrl)}/keys`;
   const isTty = options.stdinIsTTY ?? Boolean(process.stdin.isTTY);
 
   let rawKey = options.apiKey?.trim() ?? '';
@@ -127,7 +127,7 @@ export async function runLogin(options: LoginCommandOptions = {}): Promise<Login
 
   let res: Response;
   try {
-    res = await fetchFn(`${apiBaseUrl}/v1/models`, {
+    res = await fetchFn(`${apiBaseUrl}/v1/models?connected_only=false`, {
       method: 'GET',
       redirect: 'manual',
       headers: {
@@ -170,24 +170,19 @@ export async function runLogin(options: LoginCommandOptions = {}): Promise<Login
     };
   }
 
-  let totalModelsCount = 0;
-  let connectedModelsCount = 0;
-  try {
-    const json = (await res.json()) as {
-      data?: Array<{
-        is_alias?: boolean;
-        x_accessible?: boolean;
-        wireseal?: { user_has_access?: boolean };
-      }>;
+  const catalog = await readModelRows(res);
+  if (!catalog) {
+    return {
+      ok: false, apiBaseUrl, keysUrl, browserOpened, configPath: null,
+      keyPrefix: maskKeyPrefix(rawKey), connectedModelsCount: null, totalModelsCount: null,
+      error: 'API key validation failed. Expected a model list from /v1/models.',
     };
-    const rows = Array.isArray(json.data) ? json.data.filter((m) => m.is_alias !== true) : [];
-    totalModelsCount = rows.length;
-    connectedModelsCount = rows.filter(
-      (m) => m.x_accessible === true || m.wireseal?.user_has_access === true,
-    ).length;
-  } catch {
-    // Non-fatal: HTTP 200 already validated auth
   }
+  const rows = catalog.filter((m) => m.is_alias !== true);
+  const totalModelsCount = rows.length;
+  const connectedModelsCount = rows.filter(
+    (m) => m.x_accessible === true || m.wireseal?.user_has_access === true,
+  ).length;
 
   const configPath = await writeWiresealConfig(
     {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
+import { extractMidStreamError } from './completion.js';
 import { importPublicKeyFromJwk } from '@wireseal/shared';
 import type { WiresealEd25519PublicJwk, WiresealPublicJwks } from './public-types.js';
 
@@ -48,6 +49,40 @@ export function normalizeApiBaseUrl(rawUrl: string): string {
     throw new Error(`Invalid API base URL: "${rawUrl}" (must start with http:// or https://)`);
   }
   return trimmed.endsWith('/v1') ? trimmed.slice(0, -3) : trimmed;
+}
+
+export function deriveWebBaseUrl(apiBaseUrl: string): string {
+  try {
+    const parsed = new URL(apiBaseUrl);
+    if (parsed.hostname.startsWith('wireseal-gateway-staging.')) {
+      parsed.hostname = `wireseal-web-staging.${parsed.hostname.slice('wireseal-gateway-staging.'.length)}`;
+      return parsed.origin;
+    }
+    if (parsed.hostname.startsWith('wireseal-gateway.')) {
+      parsed.hostname = `wireseal-web.${parsed.hostname.slice('wireseal-gateway.'.length)}`;
+      return parsed.origin;
+    }
+    if (parsed.hostname.startsWith('api.')) {
+      parsed.hostname = parsed.hostname.slice('api.'.length);
+      return parsed.origin;
+    }
+    return parsed.origin;
+  } catch {
+    return 'https://wireseal.dev';
+  }
+}
+
+const ModelListSchema = z.object({
+  data: z.array(z.object({
+    id: z.string().trim().min(1),
+    wireseal: z.object({ user_has_access: z.boolean().optional() }).passthrough().nullish(),
+  }).passthrough()),
+}).passthrough();
+
+export async function readModelRows(response: Response) {
+  const result = ModelListSchema.safeParse(await response.json().catch(() => null));
+  if (!result.success || extractMidStreamError(result.data)) return null;
+  return result.data.data;
 }
 
 export async function fetchJwks(

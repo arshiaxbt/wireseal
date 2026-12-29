@@ -541,7 +541,7 @@ describe('wireseal init', () => {
     const { cwd, homeDir } = await makeTempSandbox({ withGit: false });
 
     const mockFetch: FetchLike = async () =>
-      new Response(JSON.stringify({ ok: true }), { status: 200 });
+      new Response(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }), { status: 200 });
 
     let prompted = false;
     const result = await runInit({
@@ -676,7 +676,7 @@ describe('wireseal init', () => {
 
     const secretKey = 'wsl_live_super_secret_do_not_leak_98765';
     const mockFetch: FetchLike = async () =>
-      new Response(JSON.stringify({ ok: true }), { status: 200 });
+      new Response(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }), { status: 200 });
 
     const cap = captureCli();
     const code = await runCli(
@@ -716,7 +716,7 @@ describe('wireseal init', () => {
   it('formatInitResult prints a quiet GitHub star hint only on successful non-dry-run init', async () => {
     const { cwd, homeDir } = await makeTempSandbox({ withGit: false });
     const mockFetch: FetchLike = async () =>
-      new Response(JSON.stringify({ ok: true }), { status: 200 });
+      new Response(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }), { status: 200 });
 
     const okResult = await runInit({
       client: 'env',
@@ -805,7 +805,7 @@ describe('wireseal init', () => {
     ]);
 
     const secretKey = 'wsl_live_2026_agents_merge_key_77777';
-    const mockFetch: FetchLike = async () => Response.json({ ok: true });
+    const mockFetch: FetchLike = async () => Response.json({ choices: [{ message: { content: 'OK' } }] });
 
     const first = await runInit({
       apiKey: secretKey,
@@ -878,7 +878,7 @@ describe('wireseal init', () => {
     const claudePath = path.join(homeDir, '.claude', 'settings.json');
     const envPath = path.join(cwd, '.env');
     const backupsDir = path.join(homeDir, '.wireseal', 'backups');
-    const mockFetch: FetchLike = async () => Response.json({ ok: true });
+    const mockFetch: FetchLike = async () => Response.json({ choices: [{ message: { content: 'OK' } }] });
     const key1 = 'wsl_live_' + 'backup_test_key_1111';
     const key2 = 'wsl_live_' + 'backup_test_key_2222';
 

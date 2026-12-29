@@ -16,7 +16,7 @@ async function init(args: string[], env: Record<string, string> = { NO_COLOR: '1
     cwd,
     homeDir: cwd,
     env,
-    fetchFn: async () => Response.json({ ok: true }),
+    fetchFn: async () => Response.json({ choices: [{ message: { content: 'OK' } }] }),
     stdout: (text) => out.push(text),
     stderr: (text) => err.push(text),
   });

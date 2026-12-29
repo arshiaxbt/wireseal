@@ -2,7 +2,7 @@
 import { fstatSync } from 'node:fs';
 import type { Readable } from 'node:stream';
 import { getBooleanFlag, getStringFlag, hasFlag, parseArgs } from './lib/args.js';
-import { resolveSavedApiKey } from './lib/config.js';
+import { readWiresealConfig, resolveSavedApiKey } from './lib/config.js';
 import { DEFAULT_API_BASE_URL, type FetchLike } from './lib/http.js';
 import { createStyler, isColorDisabled } from './lib/format.js';
 import {
@@ -297,8 +297,9 @@ export async function runCli(
       }
 
       case 'keys': {
-        const keysUrl = apiBaseUrl
-          ? `${deriveWebBaseUrl(apiBaseUrl)}/keys`
+        const base = apiBaseUrl ?? (await readWiresealConfig(credentials.homeDir))?.apiBaseUrl;
+        const keysUrl = base
+          ? `${deriveWebBaseUrl(base)}/keys`
           : DEFAULT_KEYS_DASHBOARD_URL;
         const noOpen = getBooleanFlag(parsed.flags, 'no-open');
         const shouldOpen = !noOpen && (Boolean(io.openBrowserFn) || Boolean(io.stdinIsTTY));

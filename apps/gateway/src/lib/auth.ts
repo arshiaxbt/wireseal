@@ -23,6 +23,7 @@ import {
   decryptSecret,
   detectProviderFromKeyPrefix,
   diagnosticErrorType,
+  fetchBoundedText,
   encryptSecret,
   PROVIDER_METADATA,
   sha256Hex,
@@ -46,6 +47,7 @@ import {
   type ProviderCredentialResolver,
   type UserCredentialsListResolver,
 } from '../env.js';
+import { ClientAbortedError } from './upstreams/types.js';
 
 export type StatelessProviderAuth =
   | 'byok'
@@ -800,6 +802,7 @@ export async function incrementApiKeyUsageAsync(options: {
 }
 
 async function verifyTurnstileToken(options: {
+  readonly signal: AbortSignal;
   readonly token: string;
   readonly remoteIp: string | null;
   readonly env: GatewayBindings;
@@ -828,15 +831,15 @@ async function verifyTurnstileToken(options: {
   }
 
   try {
-    const res = await options.fetchImpl(TURNSTILE_VERIFY_URL, {
+    const { response, rawResponseBody } = await fetchBoundedText(options.fetchImpl, TURNSTILE_VERIFY_URL, {
       method: 'POST',
-      redirect: 'manual',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
-    });
-    if (!res.ok) return false;
-    const data = (await res.json()) as { success?: boolean };
-    return data.success === true;
+      signal: options.signal,
+    }, { timeoutMs: 5_000, maxBytes: 64 * 1024 });
+    if (!response.ok) return false;
+    const data = JSON.parse(rawResponseBody) as { success?: unknown } | null;
+    return data?.success === true;
   } catch {
     return false;
   }
@@ -1082,12 +1085,14 @@ export async function authenticateRequest(c: Context<AppEnv>): Promise<AuthResul
       null;
 
     const validTurnstile = await verifyTurnstileToken({
+      signal: c.req.raw.signal,
       token: playgroundToken,
       remoteIp,
       env,
       fetchImpl: runtime.fetchImpl,
     });
 
+    if (c.req.raw.signal?.aborted) throw new ClientAbortedError();
     if (!validTurnstile) {
       return {
         ok: false,
@@ -1314,35 +1319,26 @@ async function performOAuthTokenRefresh(
     }
   }
 
-  let res: Response;
+  let json: RawOAuthRefreshResponse;
   try {
-    res = await fetchImpl(tokenUrl, {
+    const { response, rawResponseBody } = await fetchBoundedText(fetchImpl, tokenUrl, {
       method: 'POST',
-      redirect: 'manual',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         Accept: 'application/json',
       },
       body: form.toString(),
-      signal: AbortSignal.timeout(OAUTH_REFRESH_TIMEOUT_MS),
-    });
+    }, { timeoutMs: OAUTH_REFRESH_TIMEOUT_MS, maxBytes: 256 * 1024 });
+    if (!response.ok) return null;
+    const decoded: unknown = JSON.parse(rawResponseBody);
+    if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) return null;
+    json = decoded as RawOAuthRefreshResponse;
   } catch {
     return null;
   }
 
-  if (!res.ok) {
-    return null;
-  }
-
-  let json: RawOAuthRefreshResponse;
-  try {
-    json = (await res.json()) as RawOAuthRefreshResponse;
-  } catch {
-    return null;
-  }
-
-  let newAccessToken = '';
-  let expiresInSec = 3600;
+  let newAccessToken = typeof json.access_token === 'string' ? json.access_token.trim() : '';
+  let expiry = json.expires_in;
 
   if (envelope.provider === 'kilo-gateway') {
     const preferredScope = envelope.scope?.trim() || KILO_OAUTH_DEFAULT_SCOPE;
@@ -1366,36 +1362,14 @@ async function performOAuthTokenRefresh(
       : undefined;
     if (typeof issued?.access_token === 'string' && issued.access_token.trim().length > 0) {
       newAccessToken = issued.access_token.trim();
-    } else if (typeof json.access_token === 'string' && json.access_token.trim().length > 0) {
-      newAccessToken = json.access_token.trim();
     }
-    if (
-      typeof issued?.expires_in === 'number' &&
-      Number.isFinite(issued.expires_in) &&
-      issued.expires_in > 0
-    ) {
-      expiresInSec = issued.expires_in;
-    } else if (
-      typeof json.expires_in === 'number' &&
-      Number.isFinite(json.expires_in) &&
-      json.expires_in > 0
-    ) {
-      expiresInSec = json.expires_in;
-    }
-  } else {
-    if (typeof json.access_token === 'string' && json.access_token.trim().length > 0) {
-      newAccessToken = json.access_token.trim();
-    }
-    if (
-      typeof json.expires_in === 'number' &&
-      Number.isFinite(json.expires_in) &&
-      json.expires_in > 0
-    ) {
-      expiresInSec = json.expires_in;
-    }
+    expiry = issued?.expires_in ?? expiry;
   }
 
-  if (!newAccessToken) {
+  const expiresInSec = expiry === undefined || expiry === null ? 3600
+    : typeof expiry === 'number' || typeof expiry === 'string' ? Number(expiry) : NaN;
+  const expiresAtMs = nowMs + Math.round(expiresInSec * 1000);
+  if (!newAccessToken || expiresAtMs <= nowMs || !Number.isFinite(new Date(expiresAtMs).getTime())) {
     return null;
   }
 
@@ -1410,7 +1384,7 @@ async function performOAuthTokenRefresh(
     provider: envelope.provider,
     accessToken: newAccessToken,
     refreshToken: rotatedRefreshToken,
-    expiresAtMs: nowMs + Math.round(expiresInSec * 1000),
+    expiresAtMs,
     ...(envelope.clientId ? { clientId: envelope.clientId } : {}),
     ...(envelope.resource ? { resource: envelope.resource } : {}),
     ...(typeof json.scope === 'string' && json.scope.trim()

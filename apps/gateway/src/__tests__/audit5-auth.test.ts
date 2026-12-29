@@ -96,6 +96,48 @@ async function authenticate(tasks: Promise<unknown>[] = []) {
   } as never);
 }
 
+describe('Playground verification deadlines', () => {
+  function verify(fetchImpl: typeof fetch, signal?: AbortSignal) {
+    const raw = new Request('https://unit.invalid/', {
+      signal, headers: { 'cf-turnstile-response': 'fixture' },
+    });
+    return authenticateRequest({
+      env: { ...env, TURNSTILE_SECRET_KEY: 'test' }, req: { raw, path: '/v1/models' },
+      get: () => ({ now: Date.now, fetchImpl }), set: () => {},
+    } as never);
+  }
+
+  it.each(['headers', 'body', 'client'])('stops stalled verification at %s', async mode => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const client = new AbortController();
+    const fetchImpl = vi.fn<typeof fetch>(async () => mode === 'headers'
+      ? new Promise<Response>(() => {})
+      : new Response(new ReadableStream({ cancel })));
+    const pending = verify(fetchImpl, client.signal).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(1);
+    if (mode === 'client') client.abort();
+    await vi.advanceTimersByTimeAsync(mode === 'client' ? 1 : 4999);
+    const outcome = await Promise.race([pending, Promise.resolve('waiting')]);
+    expect(outcome).toMatchObject(mode === 'client' ? { name: 'ClientAbortedError' } : { ok: false, status: 401 });
+    expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(mode === 'headers' ? 0 : 1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([302, 503])('releases non-success replies (%d)', async status => {
+    const cancel = vi.fn();
+    const result = await verify(async () => new Response(new ReadableStream({ cancel }), { status }));
+    expect(result).toMatchObject({ ok: false, status: 401 });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('accepts only a bounded success reply', async () => {
+    expect((await verify(async () => Response.json({ success: true }))).ok).toBe(true);
+    expect((await verify(async () => Response.json({ success: true, extra: ' '.repeat(65_536) }))).ok).toBe(false);
+  });
+});
+
 describe('API key validation', () => {
   it('#2 fences a delayed positive write during and after revocation, including on fresh isolates', async () => {
     const cacheKey = `apikey:sha256:${hash}`;
@@ -196,6 +238,40 @@ async function resolve(fetchImpl: typeof fetch, onBackgroundWrite?: (p: Promise<
 }
 
 describe('Gateway vault', () => {
+  it.each(['headers', 'body'])('releases the vault lease after stalled OAuth %s', async phase => {
+    await saveSlot('old', Date.now() - 1000);
+    const started = gate();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      started.open();
+      return phase === 'headers'
+        ? new Promise<Response>(() => {})
+        : new Response(new ReadableStream({ cancel }));
+    });
+    const pending = resolve(fetchImpl);
+    await started.wait;
+    await vi.advanceTimersByTimeAsync(10_000);
+    const stopped = fetchImpl.mock.calls[0]?.[1]?.signal?.aborted;
+    vi.useRealTimers();
+    expect(stopped).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(phase === 'body' ? 1 : 0);
+    expect(await pending).toHaveLength(0);
+    const leases = await pg.query("SELECT id FROM verification WHERE id LIKE 'oauth-refresh-lease:%'");
+    expect(leases.rows).toHaveLength(0);
+  });
+
+  it.each([['oversize', 3600], ['invalid expiry', Number.MAX_VALUE], ['expired', 0], ['negative expiry', -1]] as const)(
+    'does not rotate an OAuth slot on %s', async (mode, expires) => {
+      await saveSlot('old', Date.now() - 1000);
+      const result = await resolve(async () => Response.json({
+        access_token: 'fixture', expires_in: expires,
+        extra: mode === 'oversize' ? ' '.repeat(262_144) : '',
+      }));
+      expect(result.length).toBe(0);
+    },
+  );
+
   it.each(['replace', 'delete', 'change-type'])('#3 never returns a stale rotation after a concurrent %s', async (action) => {
     await saveSlot('old', Date.now() + 30_000);
     const started = gate();

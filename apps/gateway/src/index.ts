@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { GATEWAY_VERSION, WIRESEAL_HEADERS, type ReceiptStore } from '@wireseal/shared';
-import { captureSentryException } from '@wireseal/shared/telemetry/sentry';
+import { captureSentryException, diagnosticErrorType } from '@wireseal/shared/telemetry/sentry';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { routePath } from 'hono/route';
 import {
   safeWaitUntil,
   type ApiKeyUsedHook,
@@ -516,7 +517,8 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         { 'Cache-Control': 'no-store', 'Retry-After': '1', ...GATEWAY_SECURITY_HEADERS },
       );
     }
-    console.error('[wireseal-gateway] unhandled error:', err);
+    const route = routePath(c, -1) || 'unknown';
+    console.error('[wireseal-gateway] unhandled error:', diagnosticErrorType(err), route);
     const dsn = c.env?.SENTRY_DSN?.trim();
     if (dsn) {
       let fetchImpl: typeof globalThis.fetch | undefined;
@@ -534,10 +536,11 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
             service: 'wireseal-gateway',
             environment: c.env?.ENVIRONMENT ?? 'dev',
             release: GATEWAY_VERSION,
-            route: c.req.path,
+            omitExceptionDetails: true,
+            route,
             tags: {
-              path: c.req.path,
-              method: c.req.method,
+              path: route,
+              method: /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(c.req.method) ? c.req.method : 'other',
             },
           },
           fetchImpl ?? runtimeDeps.fetchImpl,

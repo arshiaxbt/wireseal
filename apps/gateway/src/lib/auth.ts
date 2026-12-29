@@ -22,6 +22,7 @@ import {
   constantTimeEqual,
   decryptSecret,
   detectProviderFromKeyPrefix,
+  diagnosticErrorType,
   encryptSecret,
   PROVIDER_METADATA,
   sha256Hex,
@@ -583,7 +584,7 @@ function publishApiKey(c: Context<AppEnv>, hash: string, record: CachedApiKeyRec
     failedApiKeyKvWriteCount++;
     setBoundedMapEntry(apiKeyKvWriteScheduledAt, hash,
       now - (API_KEY_KV_WRITE_LOCK_TTL_MS - API_KEY_KV_WRITE_FAILURE_BACKOFF_MS), API_KEY_ISOLATE_MAX_ENTRIES);
-    console.error('[wireseal-gateway] apikey KV cache write failed:', err instanceof Error ? err.message : String(err));
+    console.error('[wireseal-gateway] apikey KV cache write failed:', diagnosticErrorType(err));
   }));
 }
 
@@ -670,36 +671,17 @@ function logApiKeyUsageFlushError(
   entry: PendingApiKeyUsageEntry,
   err: unknown,
 ): void {
-  const errObj =
-    err && typeof err === 'object'
-      ? (err as { name?: unknown; code?: unknown; message?: unknown })
-      : null;
-  const rawMsg =
-    err instanceof Error
-      ? err.message
-      : typeof errObj?.message === 'string'
-        ? errObj.message
-        : String(err);
-  const safeMsg = rawMsg
-    .replace(/postgres(?:ql)?:\/\/\S+/gi, 'postgres://[REDACTED]')
-    .replace(/\bwsl_(?:live|play)_[A-Za-z0-9_-]+/g, 'wsl_[REDACTED]')
-    .slice(0, 240);
   console.error(
     '[wireseal-gateway] api key usage flush failed:',
     JSON.stringify({
       event: 'apikey_usage_flush_failed',
-      apiKeyId: entry.apiKeyId,
       delta: entry.delta,
       driver: env.NEON_HD?.connectionString
         ? 'hyperdrive'
         : env.DATABASE_URL
           ? 'neon-http'
           : 'none',
-      errorName: typeof errObj?.name === 'string' ? errObj.name : 'Error',
-      ...(typeof errObj?.code === 'string' || typeof errObj?.code === 'number'
-        ? { errorCode: String(errObj.code) }
-        : {}),
-      errorMessage: safeMsg,
+      errorName: diagnosticErrorType(err),
     }),
   );
 }

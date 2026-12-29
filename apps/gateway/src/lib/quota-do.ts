@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { DurableObject } from 'cloudflare:workers';
 import {
+  diagnosticErrorType,
   estimateListPriceSavingsUsd,
   PROVIDER_RATE_WINDOW_DEFAULTS,
   type ProviderRateLimitSnapshot,
@@ -4900,8 +4901,7 @@ async function runWithQuotaDoRetry<T>(
         JSON.stringify({
           event: 'quota_do_transient_fallback',
           operation,
-          errorName: retryErr instanceof Error ? retryErr.name : typeof retryErr,
-          errorMessage: retryErr instanceof Error ? retryErr.message : String(retryErr),
+          errorName: diagnosticErrorType(retryErr),
           retryable: true,
         }),
       );

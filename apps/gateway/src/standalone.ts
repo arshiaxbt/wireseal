@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import http from 'node:http';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
+import { diagnosticErrorType } from '@wireseal/shared/telemetry/sentry';
 import type { GatewayBindings } from './env.js';
 import { createGatewayApp } from './index.js';
 import { getSigningKeyMaterial } from './lib/signing.js';
@@ -92,7 +93,7 @@ function createStandaloneExecutionContext() {
   return {
     waitUntil(promise: Promise<unknown>) {
       const tracked = Promise.resolve(promise).catch((err) => {
-        console.error('[wireseal-standalone] background task error:', err);
+        console.error('[wireseal-standalone] background task error:', diagnosticErrorType(err));
       });
       pending.add(tracked);
       void tracked.finally(() => pending.delete(tracked));

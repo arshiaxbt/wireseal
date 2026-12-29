@@ -216,7 +216,9 @@ describe('Wireseal V3.5 — Infrastructure Cost Hardening (All 4 Cost Cliffs)', 
         expect(errorSpy).toHaveBeenCalledTimes(1);
         const loggedPayload = String(errorSpy.mock.calls[0]?.[1] ?? '');
         expect(loggedPayload).toContain('"event":"apikey_usage_flush_failed"');
-        expect(loggedPayload).toContain('"apiKeyId":"key_err_1"');
+        expect(JSON.parse(loggedPayload)).toEqual({
+          event: 'apikey_usage_flush_failed', delta: 1, driver: 'neon-http', errorName: 'Error',
+        });
         expect(loggedPayload).toContain('"driver":"neon-http"');
         expect(loggedPayload).not.toContain('postgres://user:pass@');
 

@@ -7,11 +7,12 @@ import {
   signCheckpoint,
   verifyCheckpoint,
 } from '@wireseal/shared';
-import { beforeEach, describe, expect, it } from 'vitest';
-import type { ServiceBindingLike } from '../env.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { safeWaitUntil, type ServiceBindingLike } from '../env.js';
 import { createGatewayApp } from '../index.js';
 import { resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
 import {
+  maybeTriggerPiggybackCompaction,
   MIN_TRIGGER_INTERVAL_MS,
   PIGGYBACK_COMPACT_URL,
   resetPiggybackCompactorForTests,
@@ -52,7 +53,98 @@ describe('V3.3 Wave 2 Backend Hardening: Sentry Error Reporting & Piggyback Comp
     resetCatalogSyncCacheForTests();
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('uses the registered route and error type for unhandled failures without recording request values', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let body = '';
+    const app = createGatewayApp({
+      fetchImpl: async (_, init) => {
+        body = String(init?.body);
+        return new Response(null);
+      },
+    });
+    app.get('/__test/detail/:id', () => { throw new TypeError('synthetic-failure-field'); });
+    const ctx = createMockExecutionContext();
+    const res = await app.fetch(
+      new Request('https://api.wireseal.dev/__test/detail/synthetic-path-field'),
+      createBaseTestEnv({ SENTRY_DSN: TEST_SENTRY_DSN }),
+      ctx.executionCtx,
+    );
+    expect(res.status).toBe(500);
+    await ctx.flushWaitUntil();
+    expect(body.includes('synthetic-')).toBe(false);
+    expect(body).toContain('/__test/detail/:id');
+    expect(body).toContain('TypeError');
+    expect(log).toHaveBeenCalledWith(
+      '[wireseal-gateway] unhandled error:', 'TypeError', '/__test/detail/:id',
+    );
+  });
+
+  it('handles rejected background promises before registering them with waitUntil', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const app = createGatewayApp();
+    app.get('/__test/background', (c) => {
+      safeWaitUntil(c, Promise.reject(new Error('synthetic-background-data')));
+      return c.json({ ok: true });
+    });
+    const ctx = createMockExecutionContext();
+    await app.fetch(new Request('https://api.wireseal.dev/__test/background'), createBaseTestEnv(), ctx.executionCtx);
+    await expect(ctx.flushWaitUntil()).resolves.toBeUndefined();
+    expect(log).toHaveBeenCalledWith('[wireseal-gateway] background task failed:', 'Error');
+  });
+
+  it.each(['stalled fetch', 'stalled discard', 'redirect'] as const)(
+    'releases the piggyback lock after a %s without following redirects', async (scenario) => {
+      vi.useFakeTimers();
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      let options: RequestInit | undefined;
+      let finish!: (response: Response) => void;
+      const cancel = vi.fn(() => new Promise<void>(() => {}));
+      const response = new Response(new ReadableStream({ cancel }), {
+        status: scenario === 'redirect' ? 302 : 200,
+      });
+      const env = createBaseTestEnv({
+        INTERNAL_VERIFIER_SECRET: 'test-binding',
+        VERIFIER: {
+          fetch: async (_input, init) => {
+            options = init;
+            if (scenario === 'stalled fetch') return new Promise<Response>((resolve) => { finish = resolve; });
+            return response;
+          },
+        },
+      });
+      const app = createGatewayApp();
+      app.get('/__test/compact', (c) => c.json(maybeTriggerPiggybackCompaction(c, null)));
+      const ctx = createMockExecutionContext();
+      const run = () => app.fetch(new Request('https://api.wireseal.dev/__test/compact'), env, ctx.executionCtx);
+      expect(await (await run()).json()).toBe(true);
+      let settled = false;
+      void ctx.flushWaitUntil().then(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(settled).toBe(true);
+      expect(options?.redirect).toBe('manual');
+      if (scenario === 'stalled fetch') {
+        expect(options?.signal?.aborted).toBe(true);
+        finish(response);
+        await vi.advanceTimersByTimeAsync(0);
+      } else if (scenario === 'redirect') {
+        expect(log).toHaveBeenCalledTimes(1);
+      }
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(await (await run()).json()).toBe(false);
+      await vi.advanceTimersByTimeAsync(MIN_TRIGGER_INTERVAL_MS);
+      env.VERIFIER = { fetch: async () => new Response(null) };
+      expect(await (await run()).json()).toBe(true);
+      await ctx.flushWaitUntil();
+    },
+  );
+
   it('app.onError sends non-blocking Sentry envelope via waitUntil when SENTRY_DSN is set and no-ops when unset', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const sentryRequests: Array<{ url: string; method: string; body: string }> = [];
     const fetchImpl: typeof globalThis.fetch = async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;

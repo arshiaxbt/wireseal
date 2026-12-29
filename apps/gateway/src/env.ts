@@ -5,6 +5,7 @@ import {
   type R2BucketLike,
 } from '@wireseal/db';
 import {
+  diagnosticErrorType,
   InMemoryReceiptStore,
   type QuotaSource,
   type ReceiptStore,
@@ -272,12 +273,13 @@ export function cloneMutableResponse(cached: Response): Response {
  * Falls back cleanly in unit tests invoked without an ExecutionContext.
  */
 export function safeWaitUntil(c: Context<AppEnv>, promise: Promise<unknown>): void {
+  const handled = promise.catch((err) => {
+    console.error('[wireseal-gateway] background task failed:', diagnosticErrorType(err));
+  });
   try {
-    c.executionCtx.waitUntil(promise);
+    c.executionCtx.waitUntil(handled);
   } catch {
-    void promise.catch((err) => {
-      console.error('[wireseal-gateway] background task failed:', err);
-    });
+    // No context in local tests. The rejection handler is already attached.
   }
 }
 

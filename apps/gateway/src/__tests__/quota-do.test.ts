@@ -452,6 +452,7 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
       expect(fallbackRes.activeCooldowns).toEqual([]);
       expect(warnSpy).toHaveBeenCalledTimes(1);
       expect(String(warnSpy.mock.calls[0]?.[0])).toContain('quota_do_transient_fallback');
+      expect(String(warnSpy.mock.calls[0]?.[0])).not.toContain('Network connection lost');
 
       // Sibling getActiveProviderCooldowns also retries once and degrades gracefully
       let cdCalls = 0;

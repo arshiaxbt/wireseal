@@ -4,6 +4,7 @@ import {
   ALL_MODELS,
   bytesToBase64,
   COMBO_MODEL_PREFIX,
+  diagnosticErrorType,
   generateReceiptId,
   getAliasById,
   getModelById,
@@ -2420,7 +2421,7 @@ async function handleDelegateSubtaskTool(
       receipt: signedReceipt,
     });
   } catch (err) {
-    console.warn('[wireseal-mcp] non-fatal receipt persistence error:', err);
+    console.warn('[wireseal-mcp] non-fatal receipt persistence error:', diagnosticErrorType(err));
   }
 
   if (cacheDecision.active && edgeCacheUrl && !isIncident) {

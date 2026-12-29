@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { diagnosticErrorType } from '@wireseal/shared/telemetry/sentry';
 import type { Context } from 'hono';
 import { safeWaitUntil, type AppEnv } from '../env.js';
 import type { UnifiedModelStatusSnapshot } from './router.js';
@@ -69,21 +70,37 @@ export function maybeTriggerPiggybackCompaction(
   state.lastTriggeredAtMs = nowMs;
 
   const task = (async () => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const response = await verifier.fetch(PIGGYBACK_COMPACT_URL, {
+      const delivery = verifier.fetch(PIGGYBACK_COMPACT_URL, {
+        redirect: 'manual',
+        signal: controller.signal,
         method: 'POST',
         headers: {
           'X-Wireseal-Internal-Secret': secret,
           'Content-Type': 'application/json',
         },
         body: '{}',
+      }).then((response) => {
+        // Discard late replies, including those from bindings that ignored abort.
+        void response.body?.cancel().catch(() => undefined);
+        return response.status;
       });
-      if (response && response.body && typeof response.body.cancel === 'function') {
-        await response.body.cancel().catch(() => undefined);
+      const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(null);
+          controller.abort();
+        }, 15_000);
+      });
+      const status = await Promise.race([delivery, timeout]);
+      if (status === null || status < 200 || status >= 300) {
+        console.error('[wireseal-gateway] piggyback compaction failed:', status ?? 'timeout');
       }
     } catch (err) {
-      console.error('[wireseal-gateway] piggyback compaction failed:', err);
+      console.error('[wireseal-gateway] piggyback compaction failed:', diagnosticErrorType(err));
     } finally {
+      clearTimeout(timer);
       state.inFlight = false;
     }
   })();

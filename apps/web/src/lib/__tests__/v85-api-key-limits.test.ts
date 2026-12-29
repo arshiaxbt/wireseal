@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WIRESEAL_HEADERS } from '@wireseal/shared';
 import type { NeonHttpDb } from '@wireseal/db';
 import type { GatewayServiceBinding, WiresealCloudflareEnv } from '../runtime-env';
 
@@ -18,6 +19,9 @@ const {
   ),
   mockNextHeadersState: { current: new Headers() },
 }));
+
+const mockReceiptRead = vi.hoisted(() => vi.fn(async () => null));
+vi.mock('../wireseal-data', () => ({ findReceiptById: mockReceiptRead }));
 
 vi.mock('next/headers', () => ({
   headers: async () => mockNextHeadersState.current,
@@ -336,6 +340,106 @@ describe('Virtual API Key Anti-Abuse Limits', () => {
       })),
     } as unknown as NeonHttpDb;
     expect(await checkActiveKeyCapInNeon(singleCapDb, 'usr_1', now)).toEqual({ ok: true });
+  });
+
+  describe('live key test budgets', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const ping = (signal?: AbortSignal) => postKey(new Request('http://localhost:3000/api/keys', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+      body: JSON.stringify({ action: 'ping', apiKey: crypto.randomUUID() }),
+    }));
+    async function start(send: () => Promise<Response>, opts: { signal?: AbortSignal; binding?: boolean } = {}) {
+      const dispatched = Promise.withResolvers<void>();
+      const transport = () => {
+        dispatched.resolve();
+        return send();
+      };
+      if (opts.binding) mockGetGatewayServiceBinding.mockResolvedValue({ fetch: transport });
+      else vi.stubGlobal('fetch', transport);
+      const result = ping(opts.signal);
+      await Promise.race([dispatched.promise, result]);
+      return { result };
+    }
+    const retry = () => Response.json({ error: { code: 'missing_provider_credential' } }, { status: 400 });
+    const complete = (headers?: HeadersInit) => Response.json(
+      { choices: [{ message: { content: 'OK' } }] }, { headers },
+    );
+    const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+    const settled = async (result: Promise<Response>) => {
+      await vi.advanceTimersByTimeAsync(1);
+      return Promise.race([result, Promise.resolve(null)]);
+    };
+
+    it('counts earlier attempts when reporting gateway latency', async () => {
+      const send = vi.fn().mockImplementationOnce(async () => { await wait(400); return retry(); })
+        .mockImplementationOnce(async () => { await wait(125); return complete(); });
+      const { result } = await start(send);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(await (await result).json()).toMatchObject({ connected: true, latencyMs: 525 });
+    });
+
+    it('shares one 50 second budget across attempts and cancels a late service reply', async () => {
+      const cancel = vi.fn();
+      const send = vi.fn().mockImplementationOnce(async () => { await wait(35_000); return retry(); })
+        .mockImplementationOnce(async () => { await wait(16_000); return new Response(new ReadableStream({ cancel })); });
+      const { result } = await start(send, { binding: true });
+      await vi.advanceTimersByTimeAsync(50_000);
+      expect(send).toHaveBeenCalledTimes(2);
+      const response = await settled(result);
+      expect(response?.status).toBe(504);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(cancel).toHaveBeenCalledOnce();
+    });
+
+    it('returns promptly and frees the body on caller cancellation', async () => {
+      const cancel = vi.fn(() => new Promise<void>(() => {}));
+      const controller = new AbortController();
+      const reply = new Response(new ReadableStream({ cancel }));
+      const send = vi.fn(async () => reply);
+      const { result } = await start(send, { signal: controller.signal });
+      await vi.advanceTimersByTimeAsync(5);
+      controller.abort();
+      const response = await settled(result);
+      expect(response?.status).toBe(499);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(reply.body?.locked).toBe(false);
+      expect(send).toHaveBeenCalledOnce();
+    });
+
+    it('releases oversized chunked replies without waiting for EOF', async () => {
+      const cancel = vi.fn();
+      const { result } = await start(async () => new Response(new ReadableStream({
+        start(c) { c.enqueue(new Uint8Array(512 * 1024 + 1)); },
+        cancel,
+      })));
+      const response = await settled(result);
+      expect(response?.status).toBe(502);
+      expect(cancel).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the successful response and verification link if receipt storage stalls', async () => {
+      mockReceiptRead.mockReturnValueOnce(new Promise<never>(() => {}));
+      const receiptId = crypto.randomUUID();
+      const { result } = await start(async () => complete({ [WIRESEAL_HEADERS.RECEIPT_ID]: receiptId }));
+      await vi.advanceTimersByTimeAsync(1_000);
+      const response = await settled(result);
+      expect(response?.status).toBe(200);
+      expect(await response?.json()).toMatchObject({ connected: true, verifyUrl: `/verify?receipt=${receiptId}` });
+    });
+
+    it('does not send an abandoned request', async () => {
+      const send = vi.fn(async () => complete());
+      vi.stubGlobal('fetch', send);
+      const response = await ping(AbortSignal.abort());
+      expect(response.status).toBe(499);
+      expect(send).not.toHaveBeenCalled();
+    });
   });
 
   it('classifies key ping deadline expiry as HTTP 504 (not 502 unreachable) and uses 50s timeout', async () => {

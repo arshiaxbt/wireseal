@@ -48,6 +48,7 @@ import { getPublicApiBaseUrl } from './utils';
 import { deriveQuotaInfo } from './directory-quota';
 import { getPublicTransparencyOrigin } from './public-env';
 import { publicSigningKeys } from './public-jwks';
+import { resolveWithTimeout } from './resolve-with-timeout';
 import { fetchVerifierSigningKeys } from './verifier-json';
 
 export const KV_MODELS_STATUS_KEY = 'models:status:latest';
@@ -1351,15 +1352,17 @@ export async function getWiresealDirectoryData(): Promise<WiresealDirectoryPaylo
  * Looks up a real persisted Wireseal receipt from Cloudflare D1 (`RECEIPTS_D1`)
  * or Gateway `GET /v1/receipts/:id`. Returns `null` if absent or expired — never synthesizes.
  */
-export async function findReceiptById(receiptId: string): Promise<WiresealReceipt | null> {
+export async function findReceiptById(receiptId: string, signal?: AbortSignal): Promise<WiresealReceipt | null> {
   const cleanId = receiptId.trim();
-  if (!cleanId) return null;
+  if (!cleanId || signal?.aborted) return null;
 
   const cfEnv = await getCloudflareEnv();
+  if (signal?.aborted) return null;
   if (cfEnv?.RECEIPTS_D1) {
     try {
       const store = createReceiptStore({ driver: 'd1', d1: cfEnv.RECEIPTS_D1 });
-      const found = await store.getReceipt(cleanId);
+      const found = await resolveWithTimeout(store.getReceipt(cleanId), 1_500, null, signal);
+      if (signal?.aborted) return null;
       if (found?.receiptId === cleanId) return found;
     } catch {
       // Fall through cleanly to Gateway HTTP lookup
@@ -1373,7 +1376,7 @@ export async function findReceiptById(receiptId: string): Promise<WiresealReceip
 
   const configuredBase = await readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL');
   const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
-  return fetchGatewayReceipt(apiBase, cleanId, 2500);
+  return fetchGatewayReceipt(apiBase, cleanId, 2500, { signal });
 }
 
 async function fetchGatewayReceipt(apiBase: string, receiptId: string, timeoutMs: number, cache: RequestInit = {}) {

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import {
   ALL_MODELS,
   bytesToBase64Url,
+  fetchBoundedText,
   sha256Hex,
   WIRESEAL_HEADERS,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
@@ -40,6 +41,7 @@ import { verifyTurnstileToken } from '@/lib/turnstile';
 import { getPublicApiBaseUrl, isRetiredProvider } from '@/lib/utils';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 import { findReceiptById } from '@/lib/wireseal-data';
+import { resolveWithTimeout } from '@/lib/resolve-with-timeout';
 import { parseGatewayTestReply } from '@/lib/gateway-test';
 import {
   API_KEY_SCOPE_PRESETS,
@@ -234,6 +236,11 @@ function selectCompatiblePingModel(
 }
 
 const PING_GATEWAY_TIMEOUT_MS = 50_000;
+const PING_RECEIPT_TIMEOUT_MS = 750;
+
+function pingCancelled() {
+  return NextResponse.json({ connected: false, code: 'request_cancelled' }, { status: 499 });
+}
 
 function isTimeoutError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
@@ -251,8 +258,12 @@ async function executeGatewayPingCall(options: {
   readonly zdrOnly: boolean;
   readonly maxTokens?: number;
   readonly gatewayService?: GatewayServiceBinding | null;
+  readonly startedAt: number;
+  readonly signal: AbortSignal;
 }) {
-  const startedAt = Date.now();
+  const { startedAt, gatewayService, signal } = options;
+  const timeoutMs = PING_GATEWAY_TIMEOUT_MS - Math.max(0, Date.now() - startedAt);
+  if (timeoutMs <= 0) throw new DOMException('Gateway test timed out.', 'TimeoutError');
   const reqHeaders: Record<string, string> = {
     Authorization: `Bearer ${options.bearerKey}`,
     'Content-Type': 'application/json',
@@ -264,7 +275,8 @@ async function executeGatewayPingCall(options: {
   }
 
   const targetUrl = `${options.apiBase}/v1/chat/completions`;
-  const init: RequestInit = {
+  const send = gatewayService ? gatewayService.fetch.bind(gatewayService) : fetch;
+  const { response: res, rawResponseBody } = await fetchBoundedText(send, targetUrl, {
     method: 'POST',
     headers: reqHeaders,
     body: JSON.stringify({
@@ -273,14 +285,9 @@ async function executeGatewayPingCall(options: {
       max_tokens: options.maxTokens ?? DEFAULT_PING_MAX_TOKENS,
       stream: false,
     }),
-    signal: AbortSignal.timeout(PING_GATEWAY_TIMEOUT_MS),
-    redirect: 'manual',
-  };
-  const res = options.gatewayService
-    ? await options.gatewayService.fetch(targetUrl, init)
-    : await fetch(targetUrl, init);
+    signal,
+  }, { timeoutMs, maxBytes: 512 * 1024, readErrorBody: true });
   if (res.status >= 300 && res.status < 400) {
-    void res.body?.cancel().catch(() => {});
     return {
       res: new Response(
         JSON.stringify({
@@ -295,10 +302,13 @@ async function executeGatewayPingCall(options: {
       },
     };
   }
-  const rawJson = parseGatewayTestReply(await res.json().catch((err: unknown) => {
-    if (isTimeoutError(err)) throw err;
-    return null;
-  }));
+  let payload: unknown;
+  try {
+    payload = JSON.parse(rawResponseBody);
+  } catch {
+    // A non-JSON success is rejected by the same completion check as an empty reply.
+  }
+  const rawJson = parseGatewayTestReply(payload);
   return { res, latencyMs: Math.max(1, Date.now() - startedAt), rawJson };
 }
 
@@ -544,6 +554,7 @@ async function handlePost(request: Request) {
 
   // Real Gateway Verification Ping (ZERO hardcoded latency or fake receipts!)
   if (parsed.data.action === 'ping') {
+    if (request.signal.aborted) return pingCancelled();
     const [connectedCreds, cfEnv, gatewayService] = await Promise.all([
       listUserCredentials(actor),
       getCloudflareEnv(),
@@ -635,6 +646,7 @@ async function handlePost(request: Request) {
     let ephemeralNeonKeyId: string | null = null;
 
     try {
+      if (request.signal.aborted) return pingCancelled();
       // If caller did not supply a plaintext key from memory, mint a short-lived 60s vault-backed
       // test token scoped strictly to `actor.userId` and immediately revoke/delete it in `finally`.
       if (!bearerKey) {
@@ -718,14 +730,14 @@ async function handlePost(request: Request) {
       }
 
       // First try canonical `wireseal/auto` with safe token headroom (512)
-      let attempt = await executeGatewayPingCall({
-        apiBase,
-        bearerKey,
-        model: 'wireseal/auto',
-        zdrOnly,
-        maxTokens: DEFAULT_PING_MAX_TOKENS,
-        gatewayService,
-      });
+      const selectedKey = bearerKey;
+      const startedAt = Date.now();
+      const runAttempt = (model: string, maxTokens = DEFAULT_PING_MAX_TOKENS) =>
+        executeGatewayPingCall({
+          apiBase, bearerKey: selectedKey, model, zdrOnly, maxTokens, gatewayService,
+          startedAt, signal: request.signal,
+        });
+      let attempt = await runAttempt('wireseal/auto');
 
       // If caller's connected providers don't include wireseal/auto's routes (e.g. Groq-only,
       // Google-only, or Vaaya-only), or upstream rejected the output token limit, transparently retry
@@ -747,14 +759,7 @@ async function handlePost(request: Request) {
               tokenLimitErr || compatibleModel.category === 'reasoning'
                 ? RETRY_PING_MAX_TOKENS
                 : DEFAULT_PING_MAX_TOKENS;
-            attempt = await executeGatewayPingCall({
-              apiBase,
-              bearerKey,
-              model: compatibleModel.id,
-              zdrOnly,
-              maxTokens: fallbackMaxTokens,
-              gatewayService,
-            });
+            attempt = await runAttempt(compatibleModel.id, fallbackMaxTokens);
 
             // If a reasoning/strict upstream still reports an output-token-limit error, retry once with 1024
             if (
@@ -769,25 +774,11 @@ async function handlePost(request: Request) {
               const retryModelId =
                 altModel && altModel.category !== 'reasoning' ? altModel.id : compatibleModel.id;
               if (retryModelId !== compatibleModel.id || fallbackMaxTokens < RETRY_PING_MAX_TOKENS) {
-                attempt = await executeGatewayPingCall({
-                  apiBase,
-                  bearerKey,
-                  model: retryModelId,
-                  zdrOnly,
-                  maxTokens: RETRY_PING_MAX_TOKENS,
-                  gatewayService,
-                });
+                attempt = await runAttempt(retryModelId, RETRY_PING_MAX_TOKENS);
               }
             }
           } else if (tokenLimitErr) {
-            attempt = await executeGatewayPingCall({
-              apiBase,
-              bearerKey,
-              model: 'wireseal/auto',
-              zdrOnly,
-              maxTokens: RETRY_PING_MAX_TOKENS,
-              gatewayService,
-            });
+            attempt = await runAttempt('wireseal/auto', RETRY_PING_MAX_TOKENS);
           }
         }
       }
@@ -825,9 +816,21 @@ async function handlePost(request: Request) {
       const toolCallSafety = attempt.res.headers.get(WIRESEAL_HEADERS.TOOL_SAFETY) ?? 'no-tools';
 
       let persistedReceipt: WiresealReceipt | null = null;
-      if (receiptId) {
-        persistedReceipt = await findReceiptById(receiptId).catch(() => null);
+      // Optional proof enrichment must not hold up an otherwise successful first call.
+      if (receiptId && !request.signal.aborted) {
+        const lookup = new AbortController();
+        const remaining = Math.min(PING_RECEIPT_TIMEOUT_MS, PING_GATEWAY_TIMEOUT_MS - attempt.latencyMs);
+        if (remaining > 0) {
+          try {
+            persistedReceipt = await resolveWithTimeout(
+              findReceiptById(receiptId, lookup.signal), remaining, null, request.signal,
+            );
+          } finally {
+            lookup.abort();
+          }
+        }
       }
+      if (request.signal.aborted) return pingCancelled();
 
       return NextResponse.json(
         {
@@ -844,6 +847,7 @@ async function handlePost(request: Request) {
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
     } catch (err) {
+      if (request.signal.aborted) return pingCancelled();
       if (isTimeoutError(err)) {
         return NextResponse.json(
           {

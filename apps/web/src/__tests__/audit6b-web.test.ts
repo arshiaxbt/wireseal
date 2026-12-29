@@ -241,6 +241,28 @@ function d1(recent: WiresealReceipt, referenced?: WiresealReceipt) {
 }
 
 describe('#1 and #32 – receipt identity', () => {
+  it.each([true, false])('bounds stalled D1 reads and skips the gateway on cancellation (%s)', async (cancelled) => {
+    vi.useFakeTimers();
+    try {
+      const first = vi.fn(() => new Promise<never>(() => {}));
+      getEnv.mockResolvedValue({ RECEIPTS_D1: {
+        prepare: () => ({ bind() { return this; }, first }),
+      } });
+      const gateway = vi.fn(async () => Response.json(older));
+      vi.stubGlobal('fetch', gateway);
+      const controller = new AbortController();
+      const pending = findReceiptById(older.receiptId, controller.signal);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(first).toHaveBeenCalledOnce();
+      if (cancelled) controller.abort();
+      await vi.advanceTimersByTimeAsync(cancelled ? 1 : 1_500);
+      expect(await Promise.race([pending, Promise.resolve('stalled')])).toEqual(cancelled ? null : older);
+      expect(gateway).toHaveBeenCalledTimes(cancelled ? 0 : 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('#1 rejects a different ID from both sources and accepts a matching fallback after trimming', async () => {
     getEnv.mockResolvedValue({ RECEIPTS_D1: d1(newer) });
     const gateway = vi.fn()

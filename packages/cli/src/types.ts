@@ -726,3 +726,113 @@ export interface RunCommandResult {
   readonly report: RunSessionReport | null;
   readonly error: string | null;
 }
+
+export type AuditCheckStatus = 'pass' | 'warn' | 'fail' | 'skipped';
+
+export interface AuditCheckItem {
+  readonly id: string;
+  readonly name: string;
+  readonly status: AuditCheckStatus;
+  readonly detail: string;
+  readonly latencyMs: number | null;
+}
+
+export interface AuditCommandOptions {
+  readonly url: string;
+  readonly model?: string;
+  readonly apiKey?: string;
+  readonly timeoutMs?: number;
+  readonly allowLocal?: boolean;
+  readonly json?: boolean;
+  readonly noColor?: boolean;
+  readonly fetchFn?: FetchLike;
+}
+
+export interface AuditSummaryCounts {
+  readonly pass: number;
+  readonly warn: number;
+  readonly fail: number;
+  readonly skipped: number;
+}
+
+export interface AuditReceiptSummary {
+  readonly observed: boolean;
+  readonly headersFound: readonly string[];
+  readonly receiptId: string | null;
+  readonly signatureValid: boolean | null;
+  readonly modelServed: string | null;
+  readonly upstreamProvider: string | null;
+}
+
+export interface AuditResult {
+  readonly ok: boolean;
+  readonly grade: 'A' | 'B' | 'C' | 'F';
+  readonly targetUrl: string;
+  readonly normalizedBaseUrl: string | null;
+  readonly isHttps: boolean;
+  readonly allowLocal: boolean;
+  readonly apiKeyProvided: boolean;
+  readonly modelsCount: number | null;
+  readonly modelProbed: string | null;
+  readonly modelReturned: string | null;
+  readonly silentSwapDetected: boolean | null;
+  readonly completionLatencyMs: number | null;
+  readonly streamTtftMs: number | null;
+  readonly streamTotalLatencyMs: number | null;
+  readonly rateLimitHeaders: Readonly<Record<string, string>>;
+  readonly receipt: AuditReceiptSummary;
+  readonly checkpointTreeSize: number | null;
+  readonly summary: AuditSummaryCounts;
+  readonly checks: readonly AuditCheckItem[];
+  readonly nextStep: string;
+}
+
+export type MigrateSource = 'openrouter' | 'litellm';
+
+export interface MigrateCommandOptions {
+  readonly from: MigrateSource;
+  readonly path?: string;
+  readonly cwd?: string;
+  readonly homeDir?: string;
+  readonly dryRun?: boolean;
+  readonly apply?: boolean;
+  readonly zdr?: boolean;
+  readonly redact?: boolean;
+  readonly json?: boolean;
+  readonly noColor?: boolean;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+export interface MigrateChangeEntry {
+  readonly line: number;
+  readonly kind: 'base-url' | 'model' | 'secret-preserved';
+  readonly before: string;
+  readonly after: string;
+}
+
+export interface MigrateFileResult {
+  readonly filePath: string;
+  readonly relativePath: string;
+  readonly action: 'dry-run-update' | 'updated' | 'unchanged' | 'skipped-symlink' | 'skipped-large';
+  readonly written: boolean;
+  readonly backupPath?: string;
+  readonly changes: readonly MigrateChangeEntry[];
+}
+
+export interface MigrateResult {
+  readonly ok: boolean;
+  readonly from: MigrateSource;
+  readonly rootDir: string;
+  readonly dryRun: boolean;
+  readonly apply: boolean;
+  readonly targetBaseUrl: string;
+  readonly targetModel: string;
+  readonly zdr: boolean;
+  readonly redact: boolean;
+  readonly scannedFiles: number;
+  readonly matchedFiles: number;
+  readonly modifiedFiles: number;
+  readonly files: readonly MigrateFileResult[];
+  readonly errors: readonly string[];
+  readonly nextSteps: readonly string[];
+}

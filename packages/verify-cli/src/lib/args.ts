@@ -27,6 +27,8 @@ const BOOLEAN_FLAGS = new Set([
   'stdin',
   'fast',
   'fallback',
+  'apply',
+  'allow-local',
 ]);
 
 /**

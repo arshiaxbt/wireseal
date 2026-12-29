@@ -45,6 +45,13 @@ import {
   runLogVerification,
 } from './commands/log-verify.js';
 import { formatDoctorResult, runDoctor } from './commands/doctor.js';
+import { formatAuditResult, runAudit } from './commands/audit.js';
+import {
+  formatMigrateResult,
+  isSupportedMigrateSource,
+  runMigrate,
+  SUPPORTED_MIGRATE_SOURCES,
+} from './commands/migrate.js';
 import { formatProbeResult, runProbe } from './commands/probe.js';
 import {
   formatDiffResult,
@@ -81,6 +88,8 @@ Usage:
   wireseal combos [--api URL] [--api-key KEY] [--json]
   wireseal cooldowns clear [--provider <p>] [--key-label LABEL] [--api URL] [--api-key KEY] [--json]
   wireseal doctor [--api URL] [--api-key KEY] [--json]
+  wireseal audit --url <base-url> [--model ID] [--api-key KEY] [--timeout-ms N] [--allow-local] [--json]
+  wireseal migrate --from <${SUPPORTED_MIGRATE_SOURCES.join('|')}> [--path DIR] [--dry-run] [--apply] [--zdr] [--redact] [--json]
   wireseal mcp [--gateway URL] [--api-key KEY]
   wireseal receipt <receipt-id> [--api URL] [--json]
   wireseal log-verify [--api URL] [--state-file PATH] [--json]
@@ -113,7 +122,13 @@ Options:
   --provider NAME        Upstream provider ID (cooldowns clear / diff)
   --no-open              Do not launch browser during login
   --non-interactive      Run init without interactive prompts
-  --dry-run              Preview init config changes without writing files or running live smoke test
+  --dry-run              Preview init/migrate config changes without writing files
+  --apply                Apply migrate changes in place (creates 0600 backups in ~/.wireseal/backups/)
+  --from SOURCE          Migration source for migrate (${SUPPORTED_MIGRATE_SOURCES.join(' | ')})
+  --path DIR             Directory to scan for migrate (default: current working directory)
+  --url URL              Target OpenAI-compatible base URL for audit
+  --timeout-ms N         Request timeout in milliseconds for audit (default: 10000, range: 100-120000)
+  --allow-local          Allow audit to target localhost / private / loopback addresses
   --state-file PATH      Local checkpoint state file for log-verify (default: ${DEFAULT_STATE_FILE})
   --byok KEY             Official upstream API key for blind diff (sent only to the selected upstream)
   --prompts N            Number of randomized prompts for diff (default: 3, range: 1-10)
@@ -699,6 +714,77 @@ export async function runCli(
           fetchFn: io.fetchFn,
         });
         io.stdout(jsonMode ? JSON.stringify(result, null, 2) : formatDoctorResult(result, noColor));
+        return result.ok ? 0 : 1;
+      }
+
+      case 'audit': {
+        const targetUrl =
+          getStringFlag(parsed.flags, 'url') ??
+          getStringFlag(parsed.flags, 'base-url') ??
+          getStringFlag(parsed.flags, 'api-base') ??
+          getStringFlag(parsed.flags, 'gateway') ??
+          getStringFlag(parsed.flags, 'api') ??
+          parsed.positionals[0];
+        if (!targetUrl) {
+          io.stderr(
+            'Error: missing --url <base-url>. Usage: wireseal-verify audit --url <base-url> [--model ID] [--api-key KEY] [--timeout-ms N] [--allow-local] [--json]',
+          );
+          return 1;
+        }
+        const timeoutRaw = getStringFlag(parsed.flags, 'timeout-ms');
+        let timeoutMs: number | undefined;
+        if (timeoutRaw !== undefined) {
+          const parsedTimeout = Number.parseInt(timeoutRaw, 10);
+          if (!Number.isInteger(parsedTimeout) || parsedTimeout < 100 || parsedTimeout > 120_000) {
+            io.stderr('Error: --timeout-ms must be an integer between 100 and 120000.');
+            return 1;
+          }
+          timeoutMs = parsedTimeout;
+        }
+        const auditApiKey =
+          explicitKey ?? env['WIRESEAL_API_KEY'] ?? env['OPENAI_API_KEY'];
+        const result = await runAudit({
+          url: targetUrl,
+          model: getStringFlag(parsed.flags, 'model'),
+          apiKey: auditApiKey,
+          timeoutMs,
+          allowLocal: getBooleanFlag(parsed.flags, 'allow-local'),
+          json: jsonMode,
+          noColor,
+          fetchFn: io.fetchFn,
+        });
+        io.stdout(jsonMode ? JSON.stringify(result, null, 2) : formatAuditResult(result, noColor));
+        return result.ok ? 0 : 1;
+      }
+
+      case 'migrate': {
+        const fromRaw = getStringFlag(parsed.flags, 'from');
+        if (!fromRaw || !isSupportedMigrateSource(fromRaw)) {
+          io.stderr(
+            `Error: invalid or missing --from. Supported: ${SUPPORTED_MIGRATE_SOURCES.join(', ')}`,
+          );
+          return 1;
+        }
+        const dryRunFlag = getBooleanFlag(parsed.flags, 'dry-run');
+        const applyFlag = getBooleanFlag(parsed.flags, 'apply');
+        if (dryRunFlag && applyFlag) {
+          io.stderr('Error: cannot combine --dry-run with --apply.');
+          return 1;
+        }
+        const result = await runMigrate({
+          from: fromRaw,
+          path: getStringFlag(parsed.flags, 'path'),
+          cwd: io.cwd,
+          homeDir: credentials.homeDir,
+          dryRun: dryRunFlag,
+          apply: applyFlag,
+          zdr: getBooleanFlag(parsed.flags, 'zdr'),
+          redact: getBooleanFlag(parsed.flags, 'redact'),
+          json: jsonMode,
+          noColor,
+          env,
+        });
+        io.stdout(jsonMode ? JSON.stringify(result, null, 2) : formatMigrateResult(result, noColor));
         return result.ok ? 0 : 1;
       }
 

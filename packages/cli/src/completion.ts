@@ -2,6 +2,7 @@
 import {
   SUPPORTED_DIFF_PROVIDERS,
   SUPPORTED_INIT_CLIENTS,
+  SUPPORTED_MIGRATE_SOURCES,
   SUPPORTED_RUN_CLIENTS,
   SUPPORTED_USAGE_WINDOWS,
 } from 'wireseal-verify';
@@ -35,6 +36,8 @@ const flags: Record<string, string[]> = {
   combos: common,
   cooldowns: [...common, '--provider', '--key-label'],
   doctor: common,
+  audit: ['--url', '--model', '--api-key', '--key', '--timeout-ms', '--allow-local', '--json'],
+  migrate: ['--from', '--path', '--dry-run', '--apply', '--zdr', '--redact', '--json'],
   mcp: authenticated,
   receipt: [...endpoint, '--json'],
   'log-verify': [...endpoint, '--json', '--state-file'],
@@ -47,7 +50,8 @@ const flags: Record<string, string[]> = {
 const values: Record<string, readonly string[]> = {
   '--api': [], '--api-base': [], '--gateway': [], '--base-url': [], '--api-key': [], '--key': [],
   '--web-url': [], '--model': [], '--system': [], '--key-label': [], '--byok': [],
-  '--state-file': [],
+  '--state-file': [], '--url': [], '--timeout-ms': [], '--path': [],
+  '--from': SUPPORTED_MIGRATE_SOURCES,
   '--client': SUPPORTED_INIT_CLIENTS,
   '--window': SUPPORTED_USAGE_WINDOWS,
   '--modality': ['chat', 'image', 'audio-tts', 'audio-stt', 'embeddings', 'rerank', 'ocr', '3d', 'video', 'decision'],
@@ -130,6 +134,7 @@ _wireseal() {
     case "$cmd:$option" in
 ${valueCases}
       log-verify:--state-file) ${zsh ? '_files' : 'compopt -o default'}; return ;;
+      migrate:--path) ${zsh ? '_files -/' : 'compopt -o dirnames'}; return ;;
       *) return 0 ;;
     esac
   else
@@ -161,7 +166,7 @@ function generateFish(): string {
       let line = `${complete} -n '${condition}' -l ${flag.slice(2)}`;
       const choices = flagValues(command, flag);
       if (choices) {
-        line += flag === '--state-file' ? ' -r -F' : ' -x';
+        line += flag === '--state-file' || flag === '--path' ? ' -r -F' : ' -x';
         if (choices.length) line += ` -a '${choices.join(' ')}'`;
       }
       lines.push(line);

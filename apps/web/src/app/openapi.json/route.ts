@@ -1615,9 +1615,20 @@ export async function GET() {
           required: ['ok', 'isFreeTier', 'label'],
           properties: {
             ok: { type: 'boolean', description: 'Whether the live provider balance check succeeded.' },
-            isFreeTier: { type: 'boolean', description: 'Whether the credential is verified as a $0.00 free tier.' },
-            limitRemaining: { type: ['number', 'null'], description: 'Remaining provider quota units if exposed.' },
-            usageDaily: { type: ['number', 'null'], description: 'Daily usage consumed if exposed.' },
+            isFreeTier: { type: 'boolean', description: 'Provider tier indicator. OpenRouter reports payment history separately from its free-model allowance.' },
+            limitRemaining: { type: ['number', 'null'], description: 'Remaining provider units. For OpenRouter this is the per-key USD spending cap remaining.' },
+            usageDaily: { type: ['number', 'null'], description: 'Daily usage in provider units. OpenRouter reports USD.' },
+            freeModelDailyRequests: {
+              type: 'object',
+              description: 'OpenRouter UTC :free allowance reported for the selected credential. Other keys on the same account share it.',
+              required: ['limit', 'used', 'remaining', 'observedAtMs'],
+              properties: {
+                limit: { type: 'integer', minimum: 1 },
+                used: { type: 'integer', minimum: 0 },
+                remaining: { type: 'integer', minimum: 0 },
+                observedAtMs: { type: 'integer', description: 'Unix time in milliseconds.' },
+              },
+            },
             label: { type: 'string', description: 'Human-readable quota status label.' },
           },
         },

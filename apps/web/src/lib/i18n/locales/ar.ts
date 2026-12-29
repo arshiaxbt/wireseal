@@ -397,8 +397,7 @@ export const ar: Messages = {
     quickAddDetected: 'تم الاكتشاف',
     quickAddSelectProvider: 'اختر المزود',
     quickAddSave: 'حفظ المفتاح',
-    openrouterTip:
-      'يعمل بميزانية $0 (50 RPD). رصيد $10 غير مستهلك يفتح 1,000 RPD على نماذج :free دون إنفاقه.',
+    openrouterTip: 'تشترك مفاتيح حساب OpenRouter في حصة :free اليومية، وتتجدد عند 00:00 بتوقيت UTC.',
     regionalOptInTitle: 'مجموعات إقليمية وبحثية اختيارية',
     refreshBalances: 'تحديث الحصة الحية',
     zeroDollarPledgeBadge: 'مجاني متجدد $0.00 بالكامل',

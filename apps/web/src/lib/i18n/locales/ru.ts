@@ -400,7 +400,7 @@ export const ru: Messages = {
     quickAddDetected: 'Определён',
     quickAddSelectProvider: 'Выберите провайдера',
     quickAddSave: 'Сохранить ключ',
-    openrouterTip: 'Работает при балансе $0 (50 RPD). Единоразовый баланс $10 открывает 1 000 RPD на :free без его расходования.',
+    openrouterTip: 'Все ключи аккаунта OpenRouter используют общий суточный лимит :free. Он обновляется в 00:00 UTC.',
     regionalOptInTitle: 'Региональные и исследовательские пулы (Opt-In)',
     refreshBalances: 'Обновить живую квоту',
     zeroDollarPledgeBadge: '100% постоянные тарифы $0.00',

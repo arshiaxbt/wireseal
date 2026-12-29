@@ -2,6 +2,29 @@
 import type { ProviderBalanceSummary } from '@/app/api/credentials/balances/route';
 import type { AccountQuotaSnapshot } from './model-quota';
 
+export interface DailyRequestCounter {
+  readonly limit: number;
+  readonly remaining: number;
+  readonly used: number;
+  readonly observedAtMs: number;
+}
+
+// OpenRouter's USD spending cap and payment history do not describe the :free
+// request tier. Only use its UTC daily counter, including usage outside Wireseal.
+export function readDailyRequestCounter(value: unknown, observedAtMs: number): DailyRequestCounter | null {
+  if (!value || typeof value !== 'object' || !Number.isSafeInteger(observedAtMs)) return null;
+  const { limit, used, remaining } = value as DailyRequestCounter;
+  if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(used) || used < 0 ||
+      !Number.isSafeInteger(remaining) || remaining !== Math.max(0, limit - used)) return null;
+  return { limit, used, remaining, observedAtMs };
+}
+
+export function currentDailyCounter(balance: ProviderBalanceSummary | undefined, nowMs: number) {
+  const counter = balance?.ok && balance.freeModelDailyRequests;
+  if (!counter || Math.floor(counter.observedAtMs / 86_400_000) !== Math.floor(nowMs / 86_400_000)) return null;
+  return readDailyRequestCounter(counter, counter.observedAtMs);
+}
+
 export const BALANCE_PROVIDERS = [
   'openrouter',
   'kilo-gateway',
@@ -34,6 +57,7 @@ export function parseBalances(raw: unknown, snapshot: AccountQuotaSnapshot) {
         typeof value.isFreeTier !== 'boolean' ||
         (value.limitRemaining !== null && !Number.isFinite(value.limitRemaining)) ||
         (value.usageDaily !== null && !Number.isFinite(value.usageDaily))) return null;
+    if (value.freeModelDailyRequests && !currentDailyCounter(value, Date.now())) continue;
     balances[provider] = value;
   }
   return balances;

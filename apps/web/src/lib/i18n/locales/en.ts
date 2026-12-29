@@ -400,7 +400,7 @@ export const en: Messages = {
     quickAddDetected: 'Detected',
     quickAddSelectProvider: 'Select provider',
     quickAddSave: 'Save Key',
-    openrouterTip: 'Works at $0 budget (50 RPD). A $10 lifetime balance unlocks 1,000 RPD on :free without spending it.',
+    openrouterTip: 'Each OpenRouter account shares a daily :free allowance across its keys. It resets at 00:00 UTC.',
     regionalOptInTitle: 'Opt-In Regional & Research Pools',
     refreshBalances: 'Refresh live quota',
     zeroDollarPledgeBadge: '100% Truly $0.00 Recurring',

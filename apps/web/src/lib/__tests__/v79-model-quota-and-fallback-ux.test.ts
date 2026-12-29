@@ -295,7 +295,7 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
       expect(expiredStatus.routes[0]?.source).toBe('tracked-daily');
     });
 
-    it('applies live /api/credentials/balances overrides for OpenRouter 1,000 RPD Unlocked and ElevenLabs chars left', () => {
+    it('applies the OpenRouter free request counter and ElevenLabs characters left', () => {
       const orStatus = computeProviderQuotaStatus(
         'openrouter',
         {
@@ -308,9 +308,10 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
             openrouter: {
               ok: true,
               isFreeTier: false,
+              freeModelDailyRequests: { limit: 1_000, used: 25, remaining: 975, observedAtMs: nowMs },
               limitRemaining: 12.5,
               usageDaily: 0,
-              label: '1,000 RPD Unlocked · $12.50',
+              label: '975/1000 :free',
             },
           },
         },
@@ -320,7 +321,7 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
       expect(orStatus.limit).toBe(1_000);
       expect(orStatus.remaining).toBe(975);
       expect(orStatus.isEstimate).toBe(false);
-      expect(orStatus.balanceLabel).toBe('1,000 RPD Unlocked · $12.50');
+      expect(orStatus.balanceLabel).toBe('975/1000 :free');
 
       const elevenLabsMedia: Pick<WiresealMediaModel, 'id' | 'resetSchedule' | 'routes'> =
         MEDIA_MODELS.find((m) => m.routes.some((r) => r.provider === 'elevenlabs')) ?? {
@@ -1126,9 +1127,10 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
             openrouter: {
               ok: true,
               isFreeTier: false,
+              freeModelDailyRequests: { limit: 1_000, used: 50, remaining: 950, observedAtMs: nowMs },
               limitRemaining: 10,
               usageDaily: 50,
-              label: '1,000 RPD Unlocked · $10.00',
+              label: '950/1000 :free',
             },
           },
           upstreamRateLimits: [

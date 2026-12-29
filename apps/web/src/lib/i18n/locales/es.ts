@@ -404,7 +404,7 @@ export const es: Messages = {
     quickAddDetected: 'Detectado',
     quickAddSelectProvider: 'Elegir proveedor',
     quickAddSave: 'Guardar Clave',
-    openrouterTip: 'Funciona con $0 de presupuesto (50 RPD). Un saldo histórico de $10 desbloquea 1,000 RPD en :free sin gastarlo.',
+    openrouterTip: 'Las claves de una cuenta de OpenRouter comparten la cuota diaria de :free. Se restablece a las 00:00 UTC.',
     regionalOptInTitle: 'Pools Regionales y de Investigación (Opcionales)',
     refreshBalances: 'Actualizar cuota en vivo',
     zeroDollarPledgeBadge: '100% $0.00 Recurrente',

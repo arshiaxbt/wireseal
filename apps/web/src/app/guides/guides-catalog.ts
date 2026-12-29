@@ -1884,7 +1884,7 @@ console.log(res.choices[0]?.message.content);`,
       'stack free AI API providers',
     ],
     tldr:
-      'OpenRouter caps $0-balance accounts at 20 RPM and 50 RPD (raising to 1,000 RPD only after a ≥$10 lifetime top-up). Instead of paying or violating terms with alt accounts, link OpenRouter Free via 1-Click OAuth inside Wireseal /keys and stack high-allowance zero-card pools (Kado 1,000 RPD, Cloudflare Workers AI 10K Neurons/day ZDR, Google AI Studio, Groq, Munito 1M TPD ZDR) under :never-stop failover at 0% markup.',
+      'OpenRouter’s base :free allowance is 20 requests per minute and 50 per UTC day across keys on the same account. Check data.free_model_daily_requests on GET /api/v1/key for your actual allowance. To keep working after you reach it, connect a second eligible provider in /keys and enable :never-stop.',
     matrixEndpoint: `${SEO_API_URL}/v1`,
     matrixSlug: 'wireseal/never-stop:cache:compact',
     matrixAdvantage: 'Stacks OpenRouter + Kado + Cloudflare + Groq + Munito automatically',
@@ -1892,7 +1892,7 @@ console.log(res.choices[0]?.message.content);`,
       {
         label: 'OpenRouter $0 Cap',
         value: '20 RPM / 50 RPD',
-        detail: 'Resets 00:00 UTC · 1,000 RPD requires ≥$10',
+        detail: 'Resets at 00:00 UTC · Tier depends on lifetime credits purchased',
         mono: true,
       },
       {

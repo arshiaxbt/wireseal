@@ -400,7 +400,7 @@ export const ja: Messages = {
     quickAddDetected: '自動検出',
     quickAddSelectProvider: 'プロバイダーを選択',
     quickAddSave: 'キーを保存',
-    openrouterTip: '$0のまま利用可能（50 RPD）。残高$10を保持すると消費せずに :free が1,000 RPDに拡張されます。',
+    openrouterTip: 'OpenRouter の :free の日次上限は、同じアカウントの全キーで共有され、毎日 00:00 UTC にリセットされます。',
     regionalOptInTitle: '地域限定・研究向けオプトインプール',
     refreshBalances: 'ライブクォータを更新',
     zeroDollarPledgeBadge: '100% 継続$0.00保証',

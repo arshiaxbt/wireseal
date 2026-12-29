@@ -400,7 +400,7 @@ export const fr: Messages = {
     quickAddDetected: 'Détecté',
     quickAddSelectProvider: 'Choisir le fournisseur',
     quickAddSave: 'Enregistrer la clé',
-    openrouterTip: 'Fonctionne avec $0 de budget (50 RPD). Un solde à vie de $10 débloque 1 000 RPD sur :free sans être dépensé.',
+    openrouterTip: 'Tous les jetons d’un même compte OpenRouter partagent le quota journalier :free. Il est réinitialisé à 00:00 UTC.',
     regionalOptInTitle: 'Pools régionaux & recherche (opt-in)',
     refreshBalances: 'Actualiser les quotas',
     zeroDollarPledgeBadge: '100 % $0.00 récurrent',

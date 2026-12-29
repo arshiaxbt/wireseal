@@ -66,7 +66,7 @@ import {
 import { readAccountJson } from '@/lib/account-json';
 import { clearChatTabSessionKey, readRoutingPrefs } from '@/lib/routing-prefs';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
-import { BALANCE_PROVIDERS } from '@/lib/credential-balances';
+import { BALANCE_PROVIDERS, currentDailyCounter } from '@/lib/credential-balances';
 import { useWireseal } from './app-providers';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { CopyButton } from './copy-button';
@@ -407,7 +407,7 @@ const ALL_BYOK_PROVIDERS: readonly ProviderMetadata[] = [
 const ALL_BYOK_ID_SET: ReadonlySet<string> = new Set(ALL_BYOK_PROVIDERS.map((p) => p.id));
 
 const SHORT_FREE_LIMITS: Readonly<Record<UpstreamProviderId, string>> = {
-  openrouter: '50 RPD ($0) · 1,000 RPD (≥$10 balance) · 00:00 UTC',
+  openrouter: PROVIDER_METADATA.openrouter.freeLimits,
   'google-ai-studio': '~250–1,500 RPD + 10K Decisions · Midnight PT',
   groq: '100 RPD/model · 8K TPM + 2h/d Whisper & Orpheus',
   'cloudflare-workers-ai': '10,000 Neurons/day (~750K tok) · 00:00 UTC',
@@ -4629,7 +4629,9 @@ export function KeysConsole({
                         const labelVal = providerLabels[providerId] ?? '';
                         const suggestedLabel = suggestNextKeyLabel(storedList);
                         const modelCount = modelCountsByProvider.get(providerId) ?? 0;
-                        const liveBalance = balances?.[providerId] ?? null;
+                        const observed = balances?.[providerId];
+                        const liveBalance = observed?.freeModelDailyRequests &&
+                          !currentDailyCounter(observed, nowMs) ? null : observed;
                         const compliance = getComplianceForProvider(providerId, ui);
                         const attested = Boolean(providerAttested[providerId]);
 

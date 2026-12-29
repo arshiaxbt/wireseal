@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { BALANCE_PROVIDERS } from '@/lib/credential-balances';
+import { BALANCE_PROVIDERS, readDailyRequestCounter, type DailyRequestCounter } from '@/lib/credential-balances';
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { parseCloudflareByokCredential } from '@wireseal/shared';
@@ -18,6 +18,7 @@ export interface ProviderBalanceSummary {
   readonly isFreeTier: boolean;
   readonly limitRemaining: number | null;
   readonly usageDaily: number | null;
+  readonly freeModelDailyRequests?: DailyRequestCounter;
   readonly label: string;
 }
 
@@ -97,10 +98,17 @@ async function fetchOpenRouterBalance(apiKey: string): Promise<ProviderBalanceSu
       };
     }
     const json = (await res.json()) as {
-      data?: { is_free_tier?: unknown; limit_remaining?: unknown; usage_daily?: unknown };
+      data?: {
+        is_free_tier?: unknown; limit_remaining?: unknown; usage_daily?: unknown;
+        free_model_daily_requests?: unknown;
+      };
     };
-    const data = json.data;
-    const isFreeTier = Boolean(data?.is_free_tier);
+    const data = json?.data;
+    if (typeof data?.is_free_tier !== 'boolean') {
+      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Unavailable' };
+    }
+    const isFreeTier = data.is_free_tier;
+    const daily = readDailyRequestCounter(data.free_model_daily_requests, Date.now());
     const limitRemaining =
       typeof data?.limit_remaining === 'number' && Number.isFinite(data.limit_remaining)
         ? data.limit_remaining
@@ -110,13 +118,11 @@ async function fetchOpenRouterBalance(apiKey: string): Promise<ProviderBalanceSu
         ? data.usage_daily
         : null;
 
-    const label = isFreeTier
-      ? '50 RPD Free'
-      : limitRemaining !== null
-        ? `1,000 RPD Unlocked · $${limitRemaining.toFixed(2)}`
-        : '1,000 RPD Unlocked';
-
-    return { ok: true, isFreeTier, limitRemaining, usageDaily, label };
+    return {
+      ok: true, isFreeTier, limitRemaining, usageDaily,
+      label: daily ? `${daily.remaining}/${daily.limit} :free · UTC` : 'OpenRouter',
+      ...(daily ? { freeModelDailyRequests: daily } : {}),
+    };
   } catch {
     return {
       ok: false,

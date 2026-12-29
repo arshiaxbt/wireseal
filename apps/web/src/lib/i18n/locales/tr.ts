@@ -397,8 +397,7 @@ export const tr: Messages = {
     quickAddDetected: 'Algılandı',
     quickAddSelectProvider: 'Sağlayıcı seçin',
     quickAddSave: 'Anahtarı Kaydet',
-    openrouterTip:
-      '$0 bütçe ile çalışır (50 RPD). Harcanmayan $10 bakiye, :free uçlarında 1.000 RPD kilidini açar.',
+    openrouterTip: 'Aynı OpenRouter hesabındaki tüm anahtarlar günlük :free kotasını paylaşır. Kota her gün 00:00 UTC’de yenilenir.',
     regionalOptInTitle: 'İsteğe Bağlı Bölgesel ve Araştırma Havuzları',
     refreshBalances: 'Canlı kotayı yenile',
     zeroDollarPledgeBadge: '%100 Gerçekten $0.00 Yenilenen',

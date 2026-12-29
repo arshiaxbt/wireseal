@@ -394,7 +394,7 @@ export const zh: Messages = {
     quickAddDetected: '已识别',
     quickAddSelectProvider: '选择供应商',
     quickAddSave: '保存密钥',
-    openrouterTip: '$0 预算即可用（50 次/日）；累计充值 $10 且不消耗即可解锁 :free 模型 1,000 次/日。',
+    openrouterTip: '同一 OpenRouter 账户的所有密钥共享 :free 每日配额，每天 00:00 UTC 重置。',
     regionalOptInTitle: '区域与科研可选供应商',
     refreshBalances: '刷新实时额度',
     zeroDollarPledgeBadge: '100% 真正 $0.00 循环免费',

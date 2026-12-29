@@ -210,7 +210,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://openrouter.ai/keys',
     oauthUrl: 'https://openrouter.ai/auth',
     keyPrefixHint: 'sk-or-v1-...',
-    freeLimits: '20 RPM / 50 RPD ($0 spend) or 1,000 RPD (≥$10 lifetime top-up); resets 00:00 UTC',
+    freeLimits: '20 RPM · 50 RPD base per account · 00:00 UTC',
     resetSchedule: '00:00 UTC',
     estimatedDailyRequests: 50,
     estimatedDailyTokens: 150_000,

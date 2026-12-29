@@ -16,6 +16,7 @@ import {
   PROVIDER_RATE_WINDOW_DEFAULTS,
   type ProviderRateLimitSnapshot,
 } from '@wireseal/shared/provider-quotas';
+import { currentDailyCounter } from './credential-balances';
 import type { ProviderBalanceSummary } from '@/app/api/credentials/balances/route';
 import { formatProviderShort } from './catalog-utils';
 
@@ -153,7 +154,8 @@ function getBaseLimitAndUnit(
   provider: UpstreamProviderId,
   effectiveKeyCount: number,
 ): { readonly baseLimit: number; readonly baseUnit: QuotaUnit } {
-  const mult = Math.max(1, effectiveKeyCount);
+  // OpenRouter applies one account-level limit across API keys.
+  const mult = provider === 'openrouter' ? 1 : Math.max(1, effectiveKeyCount);
   if (Object.prototype.hasOwnProperty.call(MEDIA_PROVIDER_FREE_DEFAULTS, provider)) {
     const mediaDef = MEDIA_PROVIDER_FREE_DEFAULTS[provider as MediaOnlyProviderId];
     return {
@@ -174,19 +176,6 @@ function computeLowOrReadyState(remaining: number, limit: number | null, unit: Q
   const ratioLow = limit !== null && limit > 0 && remaining / limit <= 0.2;
   const absLow = unit === 'req' && remaining <= 5;
   return ratioLow || absLow ? 'low' : 'ready';
-}
-
-function isOpenRouterBalanceUnlocked(balance: ProviderBalanceSummary | undefined): boolean {
-  if (!balance?.ok) return false;
-  const ext = balance as ProviderBalanceSummary & {
-    readonly tier?: unknown;
-    readonly isUnlocked?: unknown;
-  };
-  return (
-    balance.isFreeTier === false ||
-    ext.tier === 'unlocked' ||
-    ext.isUnlocked === true
-  );
 }
 
 function formatMediaMonthlyAllowanceLabel(limit: number, unit: QuotaUnit): string {
@@ -337,11 +326,10 @@ export function computeProviderQuotaStatus(
     };
   }
 
-  const balance = snapshot.balances[provider];
-  const effectiveDailyLimit =
-    provider === 'openrouter' && isOpenRouterBalanceUnlocked(balance)
-      ? 1_000 * keyCount
-      : baseLimit;
+  const reported = snapshot.balances[provider];
+  const daily = provider === 'openrouter' ? currentDailyCounter(reported, nowMs) : null;
+  const balance = reported?.freeModelDailyRequests && !daily ? undefined : reported;
+  const effectiveDailyLimit = daily?.limit ?? baseLimit;
 
   // 2. Live upstream rate-limit header snapshot (freshest non-expired observation)
   let freshestHeader: ProviderRateLimitSnapshot | null = null;
@@ -418,19 +406,18 @@ export function computeProviderQuotaStatus(
 
   // 3. Live provider balance summary (/api/credentials/balances)
   if (balance?.ok) {
-    if (provider === 'openrouter') {
-      const effectiveLimit = effectiveDailyLimit;
-      const remaining = Math.max(0, effectiveLimit - usedToday);
+    if (daily) {
+      const { limit, remaining, used } = daily;
       return {
         provider,
         accessMethod,
-        state: computeLowOrReadyState(remaining, effectiveLimit, 'req'),
+        state: computeLowOrReadyState(remaining, limit, 'req'),
         isOffline,
         keyCount,
         healthyKeyCount,
         remaining,
-        limit: effectiveLimit,
-        usedToday,
+        limit,
+        usedToday: used,
         unit: 'req',
         isEstimate: false,
         source: 'live-balance',

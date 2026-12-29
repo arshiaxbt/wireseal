@@ -400,7 +400,7 @@ export const ko: Messages = {
     quickAddDetected: '감지됨',
     quickAddSelectProvider: '프로바이더 선택',
     quickAddSave: '키 저장',
-    openrouterTip: '$0 예산에서도 사용 가능합니다(50 RPD). 잔액 $10를 유지하면 소진 없이 :free 한도가 1,000 RPD로 확대됩니다.',
+    openrouterTip: '같은 OpenRouter 계정의 모든 키가 :free 일일 한도를 공유합니다. 매일 00:00 UTC에 초기화됩니다.',
     regionalOptInTitle: '지역 및 연구용 옵트인 풀',
     refreshBalances: '실시간 할당량 새로고침',
     zeroDollarPledgeBadge: '100% 지속 $0.00 원칙',

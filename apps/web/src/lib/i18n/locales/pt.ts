@@ -400,7 +400,7 @@ export const pt: Messages = {
     quickAddDetected: 'Detectado',
     quickAddSelectProvider: 'Selecionar provedor',
     quickAddSave: 'Salvar chave',
-    openrouterTip: 'Funciona com saldo $0 (50 RPD). Um saldo vitalício de $10 libera 1.000 RPD em :free sem gastar esse valor.',
+    openrouterTip: 'As chaves de uma conta OpenRouter compartilham a cota diária de :free. A cota é renovada às 00:00 UTC.',
     regionalOptInTitle: 'Pools regionais e de pesquisa (Opt-In)',
     refreshBalances: 'Atualizar cota ao vivo',
     zeroDollarPledgeBadge: '100% Recorrente a $0.00',

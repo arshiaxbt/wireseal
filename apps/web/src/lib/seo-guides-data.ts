@@ -360,7 +360,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
       'OpenRouter 50 RPD free limit',
       'free OpenRouter alternative',
     ],
-    verdictSummary: `Wireseal is an open-source, $0.00 recurring AI gateway ($0.00 with 0% BYOK markup; advance notice provided before any fee policy change) stacking ${LIVE_STATS.providerCount} truly free zero-card providers (${LIVE_STATS.totalModels} verified models), including OpenRouter Free via 1-Click OAuth PKCE. OpenRouter caps $0-balance free usage at 50 RPD and charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) (plus $4 per 1,000 search results for :online), whereas Wireseal adds cross-provider :never-stop failover, Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose OpenRouter if you want prepaid credit billing for hundreds of paid proprietary models under one invoice; choose Wireseal to stack $0.00 recurring pools at 0% markup with cryptographic authenticity.`,
+    verdictSummary: `Wireseal is an open-source, $0.00 recurring AI gateway ($0.00 with 0% BYOK markup; advance notice provided before any fee policy change) stacking ${LIVE_STATS.providerCount} truly free zero-card providers (${LIVE_STATS.totalModels} verified models), including OpenRouter Free via 1-Click OAuth PKCE. OpenRouter’s base free tier allows 50 requests per UTC day and charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) (plus $4 per 1,000 search results for :online), whereas Wireseal adds cross-provider :never-stop failover, Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose OpenRouter if you want prepaid credit billing for hundreds of paid proprietary models under one invoice; choose Wireseal to stack $0.00 recurring pools at 0% markup with cryptographic authenticity.`,
     tldrStats: [
       {
         label: 'BYOK Markup Fee',
@@ -370,7 +370,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
       {
         label: '$0.00 Free Daily Pool',
         wiresealValue: `${LIVE_STATS.providerCount} stacked zero-card pools`,
-        competitorValue: '50 RPD ($0 spend) · 1,000 RPD (≥$10)',
+        competitorValue: '50 RPD base · higher tier by lifetime purchases',
       },
       {
         label: 'Cryptographic Verification',
@@ -386,7 +386,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     masterSummary: {
       pricingModel: 'Prepaid credits + 50 RPD free tier',
       byokFee: '5% BYOK fee above $25,000/mo inference',
-      freeTierCeiling: '50 RPD ($0) / 1,000 RPD (≥$10)',
+      freeTierCeiling: '50 RPD base / 1,000 RPD depending on lifetime credits purchased',
       cryptoReceipts: 'No',
       privacyModifiers: 'ZDR toggle & :online ($4 / 1,000 search results)',
       bestFor: 'Prepaid paid-model marketplace across 300+ commercial models',
@@ -446,7 +446,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     ],
     whenChooseCompetitor: [
       'You want a single prepaid credit balance to call paid commercial models (such as paid Claude, GPT, or Gemini tiers) without creating accounts at each lab.',
-      'You already top up ≥$10 on OpenRouter and prefer OpenRouter’s built-in hosted billing, credit sharing, and commercial marketplace.',
+      'You already buy credits on OpenRouter and prefer OpenRouter’s built-in hosted billing, credit sharing, and commercial marketplace.',
       'You rely on OpenRouter-specific commercial model slugs that have no $0.00 recurring free-tier equivalent.',
       'Note: You do not have to pick only one — Wireseal integrates OpenRouter Free via 1-Click OAuth PKCE so OpenRouter becomes one pool inside your Never-Stop failover chain.',
     ],
@@ -486,7 +486,7 @@ const res = await client.chat.completions.create({
       {
         question: 'Can I keep using my OpenRouter Free account inside Wireseal?',
         answer:
-          'Yes. Wireseal supports 1-Click OpenRouter OAuth 2.1 PKCE with zero registration. Connecting OpenRouter alongside Groq, Google AI Studio, Cloudflare Workers AI, and other zero-card pools lets :never-stop automatically fail over when OpenRouter hits its 50 RPD free ceiling.',
+          'Yes. Wireseal supports 1-Click OpenRouter OAuth 2.1 PKCE with zero registration. Connecting OpenRouter alongside Groq, Google AI Studio, Cloudflare Workers AI, and other zero-card pools lets :never-stop automatically fail over when your account reaches its daily free limit.',
       },
       {
         question: 'When is OpenRouter still a better choice than Wireseal?',

@@ -400,7 +400,7 @@ export const de: Messages = {
     quickAddDetected: 'Erkannt',
     quickAddSelectProvider: 'Anbieter wählen',
     quickAddSave: 'Key speichern',
-    openrouterTip: 'Funktioniert mit $0-Budget (50 RPD). Ein Guthaben von $10 schaltet 1.000 RPD auf :free frei, ohne verbraucht zu werden.',
+    openrouterTip: 'Alle Schlüssel eines OpenRouter-Kontos teilen sich das tägliche :free-Kontingent. Es wird um 00:00 UTC zurückgesetzt.',
     regionalOptInTitle: 'Optionale regionale & Forschungs-Pools',
     refreshBalances: 'Live-Kontingent aktualisieren',
     zeroDollarPledgeBadge: '100 % echt wiederkehrend $0.00',

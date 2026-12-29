@@ -404,7 +404,7 @@ export const fa: Messages = {
     quickAddDetected: 'تشخیص داده‌شد',
     quickAddSelectProvider: 'انتخاب سرویس‌دهنده',
     quickAddSave: 'ذخیره کلید',
-    openrouterTip: 'با بودجه ۰ دلار کار می‌کند (۵۰ درخواست روزانه). موجودی ۱۰ دلار بدون مصرف، سقف :free را به ۱٬۰۰۰ درخواست می‌رساند.',
+    openrouterTip: 'سهمیهٔ روزانهٔ :free بین کلیدهای هر حساب OpenRouter مشترک است و هر روز ساعت ۰۰:۰۰ به‌وقت UTC بازنشانی می‌شود.',
     regionalOptInTitle: 'استخرهای منطقه‌ای و پژوهشی اختیاری',
     refreshBalances: 'به‌روزرسانی وضعیت سهمیه',
     zeroDollarPledgeBadge: '۱۰۰٪ واقعاً ۰.۰۰ دلار دوره‌ای',

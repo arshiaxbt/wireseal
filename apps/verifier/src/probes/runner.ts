@@ -22,6 +22,7 @@ import {
   type WiresealModel,
 } from '@wireseal/shared';
 import {
+  isCatalogLiveV2Fresh,
   KV_CATALOG_LIVE_KEY,
   KV_PROVIDER_OUTAGES_KEY,
   parseActiveProviderOutagesV1,
@@ -1047,7 +1048,8 @@ export async function runZeroSignupHealthSweep(
   ]);
 
   const previousSnapshot = parseModelsHealthSnapshot(rawHealthJson);
-  const parsedCatalog = parseCatalogLiveV2(rawCatalogJson);
+  const catalog = parseCatalogLiveV2(rawCatalogJson, nowMs);
+  const parsedCatalog = isCatalogLiveV2Fresh(catalog, nowMs) ? catalog : parseCatalogLiveV2(null);
   const rawOutageProviders = new Set<UpstreamProviderId>(
     parseActiveProviderOutagesV1(rawOutagesJson, nowMs),
   );

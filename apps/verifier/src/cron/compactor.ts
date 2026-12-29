@@ -190,7 +190,7 @@ function addQuantizationsFromRecord(
 
 function extractStringArray(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
-  return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+  return value.every(item => typeof item === 'string' && item.trim().length > 0) ? value : null;
 }
 
 /**
@@ -199,7 +199,7 @@ function extractStringArray(value: unknown): string[] | null {
  * per-model `liveAvailable` overrides (`models[id].liveAvailable`), and OpenRouter
  * `/endpoints` quantization summaries (`quantization` / `quantizations` / `endpoints`).
  */
-export function parseCatalogLiveV2(rawJson: string | null): ParsedCatalogLiveV2 {
+export function parseCatalogLiveV2(rawJson: string | null, nowMs?: number): ParsedCatalogLiveV2 {
   const providers = new Map<UpstreamProviderId, ParsedProviderCatalogEntry>();
   const modelLiveOverrides = new Map<string, boolean>();
   const quantizations = new Map<string, QuantizationSummary>();
@@ -225,6 +225,10 @@ export function parseCatalogLiveV2(rawJson: string | null): ParsedCatalogLiveV2 
       ? root.fetchedAtMs
       : null;
   const syncedAt = typeof root.syncedAt === 'string' && root.syncedAt.trim() ? root.syncedAt : null;
+  if ((root.fetchedAtMs != null && fetchedAtMs === null) ||
+      (root.syncedAt != null && (syncedAt === null || !Number.isFinite(Date.parse(syncedAt))))) {
+    return { providers, modelLiveOverrides, quantizations, fetchedAtMs: null, syncedAt: null };
+  }
 
   // 1. Provider-keyed live ID lists (`providers` or `liveIdsByProvider` or `liveIds`)
   const providerMaps = [root.providers, root.liveIdsByProvider, root.liveIds];
@@ -245,7 +249,11 @@ export function parseCatalogLiveV2(rawJson: string | null): ParsedCatalogLiveV2 
 
       if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
         const obj = entry as Record<string, unknown>;
-        const ids = extractStringArray(obj.ids) ?? extractStringArray(obj.liveIds) ?? [];
+        if (obj.syncedAt != null) {
+          const observedAt = typeof obj.syncedAt === 'string' ? Date.parse(obj.syncedAt) : NaN;
+          if (!Number.isFinite(observedAt) ||
+              (nowMs !== undefined && !catalogAgeWithin(observedAt, nowMs, DAY_MS))) continue;
+        }
         const source = typeof obj.source === 'string' ? obj.source : undefined;
         if (source === 'provider-offline') {
           providers.set(typedProvider, {
@@ -254,6 +262,9 @@ export function parseCatalogLiveV2(rawJson: string | null): ParsedCatalogLiveV2 
           });
           continue;
         }
+        const ids = extractStringArray(obj.ids) ?? extractStringArray(obj.liveIds);
+        if (!ids || (source !== undefined &&
+            !['live-fetch', 'live-api', 'kv-cache', 'memory-cache', 'fallback-catalog'].includes(source))) continue;
         const liveChecked =
           source !== undefined
             ? source !== 'fallback-catalog'
@@ -293,6 +304,11 @@ export function parseCatalogLiveV2(rawJson: string | null): ParsedCatalogLiveV2 
   return { providers, modelLiveOverrides, quantizations, fetchedAtMs, syncedAt };
 }
 
+function catalogAgeWithin(timestamp: number, nowMs: number, maxAgeMs: number): boolean {
+  const age = nowMs - timestamp;
+  return age >= -60_000 && age < maxAgeMs;
+}
+
 export function isCatalogLiveV2Fresh(
   catalog: ParsedCatalogLiveV2,
   nowMs: number,
@@ -302,14 +318,12 @@ export function isCatalogLiveV2Fresh(
     return false;
   }
   if (typeof catalog.fetchedAtMs === 'number' && Number.isFinite(catalog.fetchedAtMs)) {
-    return nowMs - catalog.fetchedAtMs <= maxAgeMs;
+    return catalogAgeWithin(catalog.fetchedAtMs, nowMs, maxAgeMs);
   }
   if (typeof catalog.syncedAt === 'string') {
-    const syncedMs = Date.parse(catalog.syncedAt);
-    if (Number.isFinite(syncedMs)) {
-      return nowMs - syncedMs <= maxAgeMs;
-    }
+    return catalogAgeWithin(Date.parse(catalog.syncedAt), nowMs, maxAgeMs);
   }
+  // Old snapshots without clocks were already bounded by their KV expiration.
   return true;
 }
 
@@ -618,7 +632,7 @@ function resolveModelCatalogState(
   };
 
   // Determine first live & non-pruned route for activeProvider
-  let activeProvider: UpstreamProviderId = fallbackProvider;
+  let activeProvider: UpstreamProviderId | undefined;
   for (const route of sortedRoutes) {
     if (isRoutePruned(route.provider, route.upstreamModelId)) {
       continue;
@@ -634,15 +648,15 @@ function resolveModelCatalogState(
     }
   }
 
-  if (healthEntry?.state === 'pruned') {
+  if (healthEntry?.state === 'pruned' || !activeProvider) {
     return {
       liveAvailable: false,
-      activeProvider,
+      activeProvider: activeProvider ?? fallbackProvider,
       quantization,
     };
   }
 
-  // Direct per-model liveAvailable override wins when present
+  // A legacy override can only apply if there is still an eligible route.
   const directOverride = catalog.modelLiveOverrides.get(model.id);
   if (directOverride !== undefined) {
     return {
@@ -1243,7 +1257,7 @@ export async function runBatchCompaction(
   // 5. Build honest Record<string, ModelStatusRecord> across all curated models.
   //    Read `catalog:live:v2` when fresh before re-fetching external `/models` endpoints so we
   //    respect Cloudflare Workers Free's 50-subrequest limit and preserve filtered counts.
-  let catalog = options.preloadedCatalog ?? parseCatalogLiveV2(rawCatalogJson ?? null);
+  let catalog = options.preloadedCatalog ?? parseCatalogLiveV2(rawCatalogJson ?? null, nowMs);
   const catalogIsFresh = isCatalogLiveV2Fresh(catalog, nowMs);
   if (!catalogIsFresh) {
     const fallbackFetch: FetchLike | undefined =
@@ -1251,10 +1265,9 @@ export async function runBatchCompaction(
       ((options.env.ENVIRONMENT ?? '').trim().toLowerCase() !== 'test'
         ? (input, init) => globalThis.fetch(input, init)
         : undefined);
-    if (fallbackFetch) {
-      const refreshed = await fetchLightweightLiveCatalogFallback(options.env, fallbackFetch);
-      catalog = { ...refreshed, providers: new Map([...catalog.providers, ...refreshed.providers]) };
-    }
+    catalog = fallbackFetch
+      ? await fetchLightweightLiveCatalogFallback(options.env, fallbackFetch)
+      : parseCatalogLiveV2(null);
   }
 
   const healthSnapshot: ModelHealthSnapshotV1 | null =

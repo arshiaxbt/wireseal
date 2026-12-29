@@ -107,6 +107,7 @@ import { getSigningKeyMaterial, SigningKeyUnavailableError } from '../lib/signin
 import { inspectOpenAiCompletionToolCalls } from '../lib/tool-safety.js';
 import {
   ClientAbortedError,
+  fetchUpstreamHeaders,
   SecurityPolicyError,
   UpstreamHttpError,
   type NormalizedChatRequest,
@@ -2702,7 +2703,7 @@ async function handleTranscribeAudioTool(
     try {
       // Workers runtime invariant: use manual redirect mode and reject 3xx explicitly
       parent.throwIfAborted();
-      fetched = await runtime.fetchImpl(audioUrl, {
+      fetched = await fetchUpstreamHeaders(runtime.fetchImpl, audioUrl, {
         method: 'GET',
         redirect: 'manual',
         signal: controller.signal,
@@ -2734,7 +2735,7 @@ async function handleTranscribeAudioTool(
       }
       let buf: Uint8Array;
       if (fetched.body) {
-        const readResult = await readBoundedBytesFromStream(fetched.body, MAX_MCP_AUDIO_BYTES);
+        const readResult = await readBoundedBytesFromStream(fetched.body, MAX_MCP_AUDIO_BYTES, controller.signal);
         if (!readResult.ok) {
           if (readResult.reason === 'too_large') {
             return mcpToolErrorResult(id, 'Remote audio file exceeds 15 MiB limit.', {
@@ -2765,13 +2766,13 @@ async function handleTranscribeAudioTool(
         );
       }
       audioBytes = buf;
-    } catch (err) {
+    } catch {
       if (parent.aborted) {
         return mcpToolErrorResult(id, 'Audio download cancelled.', { code: 'client_aborted', status: 499 });
       }
       return mcpToolErrorResult(
         id,
-        `Audio download failed: ${err instanceof Error ? err.message : String(err)}`,
+        controller.signal.aborted ? 'Audio download timed out.' : 'Audio download failed.',
         { code: 'audio_download_failed', status: 502 },
       );
     } finally {

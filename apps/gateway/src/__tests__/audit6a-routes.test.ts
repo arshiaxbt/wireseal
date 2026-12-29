@@ -11,6 +11,8 @@ import {
 } from '@wireseal/shared';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createGatewayApp, type CreateGatewayAppOptions } from '../index.js';
+import type { Context } from 'hono';
+import { readBoundedRequestBytes, readBoundedRequestText } from '../lib/body-limit.js';
 import { resetAuthCachesForTests } from '../lib/auth.js';
 import * as observability from '../lib/observability-broadcast.js';
 import { KV_MODELS_HEALTH_KEY, recordProviderMaintenanceOutage, resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
@@ -134,6 +136,10 @@ async function setup(
       signal,
     }, env, ctx.executionCtx);
   }
+  function upload(path: string, type: string, signal: AbortSignal, body: ReadableStream<Uint8Array>) {
+    const init = { method: 'POST', headers: { authorization, 'Content-Type': type }, signal, body, duplex: 'half' };
+    return app.request(path, init, env, ctx.executionCtx);
+  }
   function get(path: string, headers: Record<string, string> = {}) {
     return app.request(path, { headers: { authorization, ...headers } }, env, ctx.executionCtx);
   }
@@ -156,8 +162,102 @@ async function setup(
     env.QUOTA_DO = { idFromName: (name) => name, get: () => stub };
     return stub;
   }
-  return { kv, env, post, get, call, fetchImpl, used, store, trackLeases, flush: ctx.flushWaitUntil };
+  return { kv, env, post, get, upload, call, fetchImpl, used, store, trackLeases, flush: ctx.flushWaitUntil };
 }
+
+describe('Bounded inbound reads and remote audio', () => {
+  it.each([
+    ['/v1/chat/completions', 'application/json'],
+    ['/v1/messages', 'application/json'],
+    ['/v1/responses', 'application/json'],
+    ['/v1/audio/transcriptions', 'multipart/form-data; boundary=a'],
+    ['/v1/sandbox/chat/completions', 'application/json'],
+    ['/mcp', 'application/json'],
+    ['/docs/mcp', 'application/json'],
+  ])('stops reading %s on client disconnect', async (path, type) => {
+    const { upload, fetchImpl } = await setup();
+    const client = new AbortController();
+    const started = gate();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream<Uint8Array>({ pull: () => started.open(), cancel }, { highWaterMark: 0 });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = upload(path!, type!, client.signal, body);
+    await started.wait;
+    client.abort();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await Promise.race([pending, Promise.resolve('waiting')])).toMatchObject({ status: 499 });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['declared', 'bytes'], ['declared', 'text'],
+    ['streaming', 'bytes'], ['streaming', 'text'],
+  ])('rejects %s overflow in %s without waiting for cleanup', async (mode, type) => {
+    const read = type === 'bytes' ? readBoundedRequestBytes : readBoundedRequestText;
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream<Uint8Array>({
+      start: c => c.enqueue(new Uint8Array(4)),
+      cancel,
+    });
+    const req = { raw: { body, signal: new AbortController().signal }, header: () => mode === 'declared' ? '4' : null };
+    const pending = read({ req } as unknown as Context, 3);
+    await setImmediate();
+    expect(await Promise.race([pending, Promise.resolve('waiting')])).toEqual({ ok: false, reason: 'too_large' });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+  });
+
+  it('counts wire bytes, decodes split UTF-8 once and detaches the listener', async () => {
+    const signal = new AbortController().signal;
+    const remove = vi.spyOn(signal, 'removeEventListener');
+    const body = new ReadableStream<Uint8Array>({ start(c) {
+      for (const byte of new TextEncoder().encode('☂')) c.enqueue(Uint8Array.of(byte));
+      c.close();
+    } });
+    const req = { raw: { body, signal }, header: () => null };
+    expect(await readBoundedRequestText({ req } as unknown as Context, 3)).toEqual({ ok: true, text: '☂' });
+    expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
+    expect(body.locked).toBe(false);
+  });
+
+  it.each([
+    ['headers', 'disconnect'], ['headers', 'deadline'],
+    ['body', 'disconnect'], ['body', 'deadline'],
+  ])('ends the remote audio %s wait on %s', async (phase, cause) => {
+    const client = new AbortController();
+    const started = gate();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const { post, fetchImpl } = await setup({ fetchImpl: async () => {
+      if (phase === 'headers') {
+        started.open();
+        return new Promise<Response>(() => {});
+      }
+      return new Response(new ReadableStream({ pull: () => started.open(), cancel }, { highWaterMark: 0 }));
+    } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = post('/mcp', tool('wireseal_transcribe_audio', {
+      audio_url: 'https://example.com/audio.mp3',
+    }), {}, client.signal);
+    await started.wait;
+    if (cause === 'disconnect') client.abort();
+    await vi.advanceTimersByTimeAsync(cause === 'deadline' ? 15_000 : 1);
+    expect(await Promise.race([pending, Promise.resolve('waiting')])).toBeInstanceOf(Response);
+    expect(await (await pending).json()).toMatchObject({
+      result: { isError: true, structuredContent: { status: cause === 'deadline' ? 502 : 499 } },
+    });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledTimes(phase === 'body' ? 1 : 0);
+  });
+
+  it('keeps transport text out of audio tool errors', async () => {
+    const { call } = await setup({ fetchImpl: async () => { throw new Error('untrusted detail'); } });
+    const reply = await call('wireseal_transcribe_audio', { audio_url: 'https://example.com/audio.mp3' });
+    expect(reply).toMatchObject({ isError: true, structuredContent: { status: 502 } });
+    expect(JSON.stringify(reply)).not.toContain('untrusted detail');
+  });
+});
 
 describe('Audit 6A media execution and receipt ownership', () => {
   it.each(['http', 'mcp'])('#1 returns a storage failure once after successful %s inference', async (transport) => {

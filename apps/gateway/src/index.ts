@@ -15,6 +15,7 @@ import {
   type UserCredentialsListResolver,
 } from './env.js';
 import { AuthBackendUnavailableError, hasAuthHeader, verifySelfHostApiKey } from './lib/auth.js';
+import { ClientAbortedError } from './lib/upstreams/types.js';
 import { MAX_INFERENCE_BODY_BYTES, readBoundedRequestBytes } from './lib/body-limit.js';
 import { DEFAULT_WEB_ORIGIN, getRequestOrigin, resolveWebOriginForOAuth } from './lib/origin.js';
 import { QuotaCoordinatorDO } from './lib/quota-do.js';
@@ -510,6 +511,9 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
   });
 
   app.onError((err, c) => {
+    if (err instanceof ClientAbortedError) {
+      return new Response(null, { status: 499, headers: { 'Cache-Control': 'no-store', ...GATEWAY_SECURITY_HEADERS } });
+    }
     if (err instanceof AuthBackendUnavailableError) {
       return c.json(
         { error: { type: 'authentication_error', code: err.code, message: err.message } },

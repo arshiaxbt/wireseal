@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Context } from 'hono';
+import { ClientAbortedError } from './upstreams/types.js';
 
 /** Hard cap (8 MB) on incoming JSON inference payloads to prevent isolate OOM on 128 MB Workers. */
 export const MAX_INFERENCE_BODY_BYTES = 8 * 1024 * 1024;
@@ -12,143 +13,102 @@ export type BoundedBytesReadResult =
   | { readonly ok: true; readonly bytes: Uint8Array<ArrayBuffer> }
   | { readonly ok: false; readonly reason: 'too_large' | 'read_error' };
 
-/**
- * Incrementally reads a `ReadableStream<Uint8Array>` with a strict byte ceiling,
- * cancelling the stream immediately on overflow to prevent Worker isolate OOM.
- */
-export async function readBoundedBytesFromStream(
+type ReadFailure = Extract<BoundedBodyReadResult, { ok: false }>;
+
+async function readChunks(
   body: ReadableStream<Uint8Array>,
   maxBytes: number,
-): Promise<BoundedBytesReadResult> {
+  consume: (chunk: Uint8Array) => void,
+  signal?: AbortSignal,
+): Promise<{ ok: true; size: number } | ReadFailure> {
+  if (body.locked) return { ok: false, reason: 'read_error' };
   const reader = body.getReader();
-  let totalBytes = 0;
-  const chunks: Uint8Array[] = [];
-
+  // Cancelling settles any pending read. The underlying source's cleanup
+  // promise can outlive the request, so never block the caller on it.
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal?.addEventListener('abort', cancel, { once: true });
+  let size = 0;
   try {
-    for (;;) {
+    if (signal?.aborted) cancel();
+    while (!signal?.aborted) {
       const { done, value } = await reader.read();
-      if (done) break;
-      if (value && value.byteLength > 0) {
-        totalBytes += value.byteLength;
-        if (totalBytes > maxBytes) {
-          await reader.cancel().catch(() => {});
-          return { ok: false, reason: 'too_large' };
-        }
-        chunks.push(value);
+      if (signal?.aborted) break;
+      if (done) return { ok: true, size };
+      if (!value.byteLength) continue;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        cancel();
+        return { ok: false, reason: 'too_large' };
       }
+      consume(value);
     }
-    const merged = new Uint8Array(new ArrayBuffer(totalBytes));
-    let offset = 0;
-    for (const chunk of chunks) {
-      merged.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return { ok: true, bytes: merged };
+    return { ok: false, reason: 'read_error' };
   } catch {
-    await reader.cancel().catch(() => {});
+    cancel();
     return { ok: false, reason: 'read_error' };
   } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      // ignore
-    }
+    signal?.removeEventListener('abort', cancel);
+    reader.releaseLock();
   }
 }
 
-/**
- * Reads an incoming HTTP request body into a bounded `Uint8Array`, enforcing
- * `maxBytes` both via `Content-Length` pre-check and streaming reader cap.
- */
+export async function readBoundedBytesFromStream(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<BoundedBytesReadResult> {
+  const chunks: Uint8Array[] = [];
+  const result = await readChunks(body, maxBytes, chunk => chunks.push(chunk), signal);
+  if (!result.ok) return result;
+  const bytes = new Uint8Array(result.size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, bytes };
+}
+
+function checkRequest(c: Context, maxBytes: number): ReadFailure | null {
+  const { body, signal } = c.req.raw;
+  const declared = Number(c.req.header('content-length'));
+  if (signal.aborted || (Number.isFinite(declared) && declared > maxBytes)) {
+    void body?.cancel().catch(() => {});
+    if (signal.aborted) throw new ClientAbortedError();
+    return { ok: false, reason: 'too_large' };
+  }
+  return null;
+}
+
 export async function readBoundedRequestBytes(
   c: Context,
   maxBytes: number = MAX_INFERENCE_BODY_BYTES,
 ): Promise<BoundedBytesReadResult> {
-  const rawContentLength = c.req.header('content-length');
-  if (rawContentLength) {
-    const declared = Number(rawContentLength);
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      return { ok: false, reason: 'too_large' };
-    }
-  }
-
-  const body = c.req.raw.body;
-  if (!body) {
-    try {
-      const ab = await c.req.raw.arrayBuffer();
-      if (ab.byteLength > maxBytes) {
-        return { ok: false, reason: 'too_large' };
-      }
-      const copy = new Uint8Array(new ArrayBuffer(ab.byteLength));
-      copy.set(new Uint8Array(ab));
-      return { ok: true, bytes: copy };
-    } catch {
-      return { ok: false, reason: 'read_error' };
-    }
-  }
-
-  return readBoundedBytesFromStream(body, maxBytes);
+  const failure = checkRequest(c, maxBytes);
+  if (failure) return failure;
+  const { body, signal } = c.req.raw;
+  if (!body) return { ok: true, bytes: new Uint8Array(0) };
+  const result = await readBoundedBytesFromStream(body, maxBytes, signal);
+  if (signal.aborted) throw new ClientAbortedError();
+  return result;
 }
 
-/**
- * Reads an HTTP request body with a strict byte ceiling, rejecting oversized payloads
- * early via `Content-Length` or while streaming chunks (prevents OOM crashes).
- */
+/** Enforce the wire byte limit while decoding split UTF-8 without a second full binary copy. */
 export async function readBoundedRequestText(
   c: Context,
   maxBytes: number = MAX_INFERENCE_BODY_BYTES,
 ): Promise<BoundedBodyReadResult> {
-  const rawContentLength = c.req.header('content-length');
-  if (rawContentLength) {
-    const declared = Number(rawContentLength);
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      return { ok: false, reason: 'too_large' };
-    }
-  }
-
-  const body = c.req.raw.body;
-  if (!body) {
-    try {
-      const text = await c.req.text();
-      if (new TextEncoder().encode(text).byteLength > maxBytes) {
-        return { ok: false, reason: 'too_large' };
-      }
-      return { ok: true, text };
-    } catch {
-      return { ok: false, reason: 'read_error' };
-    }
-  }
-
-  const reader = body.getReader();
+  const failure = checkRequest(c, maxBytes);
+  if (failure) return failure;
+  const { body, signal } = c.req.raw;
+  if (!body) return { ok: true, text: '' };
   const decoder = new TextDecoder();
-  let totalBytes = 0;
   const parts: string[] = [];
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        const tail = decoder.decode();
-        if (tail) parts.push(tail);
-        break;
-      }
-      if (value) {
-        totalBytes += value.byteLength;
-        if (totalBytes > maxBytes) {
-          await reader.cancel().catch(() => {});
-          return { ok: false, reason: 'too_large' };
-        }
-        parts.push(decoder.decode(value, { stream: true }));
-      }
-    }
-    return { ok: true, text: parts.join('') };
-  } catch {
-    return { ok: false, reason: 'read_error' };
-  } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      // ignore
-    }
-  }
+  const result = await readChunks(body, maxBytes, chunk => {
+    parts.push(decoder.decode(chunk, { stream: true }));
+  }, signal);
+  if (signal.aborted) throw new ClientAbortedError();
+  if (!result.ok) return result;
+  parts.push(decoder.decode());
+  return { ok: true, text: parts.join('') };
 }

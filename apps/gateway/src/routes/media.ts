@@ -35,7 +35,7 @@ import {
   type AuthenticatedPrincipal,
   type ResolvedProviderCredential,
 } from '../lib/auth.js';
-import { readBoundedRequestText } from '../lib/body-limit.js';
+import { readBoundedRequestBytes, readBoundedRequestText } from '../lib/body-limit.js';
 import {
   isProviderOfflineInCatalogOrOutages,
   readActiveProviderOutages,
@@ -126,60 +126,21 @@ async function readBoundedMultipartFormData(
   | { readonly ok: true; readonly formData: FormData }
   | { readonly ok: false; readonly reason: 'too_large' | 'invalid_multipart' }
 > {
-  const contentLength = Number(c.req.header('content-length') ?? '0');
-  if (Number.isFinite(contentLength) && contentLength > maxTotalBytes) {
-    return { ok: false, reason: 'too_large' };
-  }
-
   const contentType = c.req.header('content-type') ?? '';
   if (!contentType.toLowerCase().includes('multipart/form-data')) {
     return { ok: false, reason: 'invalid_multipart' };
   }
 
-  const bodyStream = c.req.raw.body;
-  if (!bodyStream) {
-    return { ok: false, reason: 'invalid_multipart' };
-  }
-
-  const reader = bodyStream.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value && value.byteLength > 0) {
-        totalBytes += value.byteLength;
-        if (totalBytes > maxTotalBytes) {
-          await reader.cancel().catch(() => {});
-          return { ok: false, reason: 'too_large' };
-        }
-        chunks.push(value);
-      }
-    }
-  } catch {
-    return { ok: false, reason: 'invalid_multipart' };
-  } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      // ignore
-    }
-  }
-
-  const combined = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
+  const result = await readBoundedRequestBytes(c, maxTotalBytes);
+  if (!result.ok) {
+    return { ok: false, reason: result.reason === 'too_large' ? 'too_large' : 'invalid_multipart' };
   }
 
   try {
     const boundedReq = new Request(c.req.url, {
       method: 'POST',
       headers: { 'Content-Type': contentType },
-      body: combined,
+      body: result.bytes,
     });
     const formData = await boundedReq.formData();
     return { ok: true, formData };

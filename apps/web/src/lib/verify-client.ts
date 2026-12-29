@@ -14,6 +14,7 @@ import type { Ed25519PublicJwk, WiresealJwks } from '@wireseal/shared/crypto/rec
 import type { StoredCheckpoint } from '@wireseal/shared/storage/receipt-store';
 import type { WiresealReceipt, WiresealReceiptPayload } from '@wireseal/shared/headers';
 import { getPublicApiBaseUrl } from './utils';
+import { publicSigningKeys } from './public-jwks';
 
 const ED25519_ALGORITHM = { name: 'Ed25519' } as const;
 const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
@@ -510,17 +511,20 @@ async function fetchClientJwksMemoized(forceRefresh = false): Promise<readonly E
   if (!forceRefresh && cachedClientJwks && now - cachedClientJwks.fetchedAt < CLIENT_JWKS_CACHE_TTL_MS) {
     return cachedClientJwks.keys;
   }
-  if (!forceRefresh && inFlightClientJwks) {
+  if (inFlightClientJwks) {
     return inFlightClientJwks;
   }
   if (forceRefresh) {
     cachedClientJwks = null;
   }
-  const promise = fetch('/api/jwks', { redirect: 'manual', signal: AbortSignal.timeout(4_000) })
+  const promise = fetch('/api/jwks', {
+    redirect: 'manual',
+    signal: AbortSignal.timeout(4_000),
+    ...(forceRefresh ? { cache: 'no-store', headers: { 'cache-control': 'no-cache' } } : {}),
+  })
     .then(async (res) => {
       if (!res.ok) return [] as readonly Ed25519PublicJwk[];
-      const fetched = (await res.json()) as WiresealJwks;
-      const keys = Array.isArray(fetched?.keys) ? fetched.keys : [];
+      const { keys } = publicSigningKeys(await res.json());
       if (keys.length > 0) {
         cachedClientJwks = { keys, fetchedAt: Date.now() };
       }
@@ -544,15 +548,17 @@ function dedupeAndOrderJwks(
   const matchingKid: Ed25519PublicJwk[] = [];
   const otherKid: Ed25519PublicJwk[] = [];
   for (const candidate of rawCandidates) {
-    if (!candidate?.x || seenX.has(candidate.x)) continue;
-    seenX.add(candidate.x);
     if (preferredKid && candidate.kid === preferredKid) {
       matchingKid.push(candidate);
     } else {
       otherKid.push(candidate);
     }
   }
-  return [...matchingKid, ...otherKid];
+  return [...matchingKid, ...otherKid].filter(({ x }) => {
+    if (seenX.has(x)) return false;
+    seenX.add(x);
+    return true;
+  });
 }
 
 async function resolveCandidatePublicJwks(
@@ -560,22 +566,22 @@ async function resolveCandidatePublicJwks(
   preferredKid?: string,
   preferredJwk?: Ed25519PublicJwk,
 ): Promise<Ed25519PublicJwk[]> {
-  const hadStaleCache = cachedClientJwks !== null;
+  const hydrated = publicSigningKeys(hydratedJwks).keys;
+  const preferred = publicSigningKeys({ keys: [preferredJwk] }).keys;
   let fetchedKeys = await fetchClientJwksMemoized(false);
 
   let ordered = dedupeAndOrderJwks(
-    [...(preferredJwk ? [preferredJwk] : []), ...fetchedKeys, ...hydratedJwks.keys],
+    [...preferred, ...fetchedKeys, ...hydrated],
     preferredKid,
   );
 
-  // If the 5-minute client JWKS cache missed `preferredKid` (e.g. key rotation) or initial
-  // `/api/jwks` fetch returned empty, bust the cache and re-fetch once before giving up.
+  // A cold browser can still receive a stale edge response during rotation.
   const missingPreferredKid =
     Boolean(preferredKid) && !ordered.some((candidate) => candidate.kid === preferredKid);
-  if (missingPreferredKid && (hadStaleCache || fetchedKeys.length === 0)) {
+  if (missingPreferredKid) {
     fetchedKeys = await fetchClientJwksMemoized(true);
     ordered = dedupeAndOrderJwks(
-      [...(preferredJwk ? [preferredJwk] : []), ...fetchedKeys, ...hydratedJwks.keys],
+      [...preferred, ...fetchedKeys, ...hydrated],
       preferredKid,
     );
   }

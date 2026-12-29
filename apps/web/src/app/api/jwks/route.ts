@@ -10,15 +10,16 @@ import { fetchPublicJwks } from '@/lib/wireseal-data';
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const edgeCache = getEdgeCache();
+  const refresh = /(?:^|,)\s*no-cache\s*(?:,|$)/i.test(request.headers.get('cache-control') ?? '');
   const cacheKey = new Request(new URL('/api/jwks', url.origin).toString(), { method: 'GET' });
-  if (edgeCache) {
+  if (edgeCache && !refresh) {
     const cached = await edgeCache.match(cacheKey).catch(() => undefined);
     if (cached) {
       return cloneMutableCachedResponse(cached);
     }
   }
 
-  const jwks = await fetchPublicJwks();
+  const jwks = await fetchPublicJwks(undefined, refresh);
   const hasKeys = jwks.keys.length > 0;
   const response = NextResponse.json(jwks, {
     headers: {

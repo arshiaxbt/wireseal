@@ -14,7 +14,6 @@ import {
   WiresealReceiptSchema,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   createEmptyPassiveModelMetrics,
-  type Ed25519PublicJwk,
   type HourlyMetricBucket,
   type IncidentRecord,
   type ModelHealthEntry,
@@ -42,6 +41,8 @@ import {
   type WiresealCloudflareEnv,
 } from './runtime-env';
 import { getPublicApiBaseUrl } from './utils';
+import { publicSigningKeys } from './public-jwks';
+import { fetchVerifierJson } from './verifier-json';
 
 export const KV_MODELS_STATUS_KEY = 'models:status:latest';
 export const KV_MODELS_HEALTH_KEY = 'models:health:v1';
@@ -222,48 +223,20 @@ function deriveQuotaInfo(
   return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
 }
 
-function isValidJwks(raw: unknown): raw is WiresealJwks {
-  if (!raw || typeof raw !== 'object') return false;
-  const keys = (raw as { keys?: unknown }).keys;
-  if (!Array.isArray(keys)) return false;
-  return keys.every((item): item is Ed25519PublicJwk => {
-    if (!item || typeof item !== 'object') return false;
-    const jwk = item as Partial<Ed25519PublicJwk>;
-    return (
-      jwk.kty === 'OKP' &&
-      jwk.crv === 'Ed25519' &&
-      typeof jwk.x === 'string' &&
-      jwk.x.length > 0 &&
-      typeof jwk.kid === 'string' &&
-      jwk.kid.length > 0
-    );
-  });
-}
-
 async function fetchPublicJwksUncached(
   cfEnvInput?: WiresealCloudflareEnv | null,
 ): Promise<WiresealJwks> {
   const cfEnv = cfEnvInput !== undefined ? cfEnvInput : await getCloudflareEnv();
 
-  // 1. Prefer zero-hop Cloudflare VERIFIER service binding
-  if (cfEnv?.VERIFIER && typeof cfEnv.VERIFIER.fetch === 'function') {
-    try {
-      const res = await cfEnv.VERIFIER.fetch(
-        new Request('https://verifier.internal/.well-known/wireseal-jwks.json', {
-          method: 'GET',
-          redirect: 'manual',
-          headers: { Accept: 'application/json' },
-        }),
-      );
-      if (res.ok) {
-        const json: unknown = await res.json();
-        if (isValidJwks(json)) {
-          return json;
-        }
-      }
-    } catch {
-      // Fall through cleanly to public Gateway JWKS
-    }
+  if (cfEnv?.VERIFIER?.fetch) {
+    const primary = publicSigningKeys(await fetchVerifierJson(
+      cfEnv.VERIFIER,
+      new Request('https://verifier.internal/.well-known/wireseal-jwks.json', {
+        headers: { Accept: 'application/json' },
+        redirect: 'manual',
+      }),
+    ));
+    if (primary.keys.length) return primary;
   }
 
   // 2. Fallback to public Gateway JWKS endpoints (`/.well-known/wireseal-jwks.json` then `/v1/jwks`)
@@ -286,13 +259,11 @@ async function fetchPublicJwksUncached(
         redirect: 'manual',
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(1800),
-        next: { revalidate: 300 },
+        cache: 'no-store',
       });
       if (!res.ok) continue;
-      const json: unknown = await res.json();
-      if (isValidJwks(json)) {
-        return json;
-      }
+      const jwks = publicSigningKeys(await res.json());
+      if (jwks.keys.length) return jwks;
     } catch {
       // Try next candidate
     }
@@ -308,10 +279,12 @@ async function fetchPublicJwksUncached(
  */
 export async function fetchPublicJwks(
   cfEnvInput?: WiresealCloudflareEnv | null,
+  refresh = false,
 ): Promise<WiresealJwks> {
   const now = Date.now();
   const cached = globalThis.__wiresealJwksCache;
-  if (cached && now - cached.fetchedAt < cached.ttlMs) {
+  // Bound rotation refreshes to the same short interval used for a failed discovery.
+  if (cached && now - cached.fetchedAt < (refresh ? JWKS_EMPTY_CACHE_TTL_MS : cached.ttlMs)) {
     return cached.jwks;
   }
 

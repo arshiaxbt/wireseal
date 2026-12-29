@@ -381,6 +381,39 @@ describe('Browser Ed25519 receipt & C2SP Merkle verification (verify-client)', (
     }
   });
 
+  it('coalesces cold-cache key rotation retries for a combined signature and inclusion check', async () => {
+    const reads: (string | null)[] = [];
+    const old = await exportPublicJwk((await generateEd25519KeyPair()).publicKey, 'older');
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url !== '/api/jwks') return new Response(null, { status: 404 });
+      reads.push(new Headers(init?.headers).get('cache-control'));
+      return Response.json({ keys: reads.length === 1 ? [old] : [PROD_JWK, old] });
+    }));
+    const result = await verifyReceiptProofInBrowser(PROD_RECEIPT_ASTRA, { keys: [] }, 'https://gateway.test');
+    expect(result.signature.ok).toBe(true);
+    expect(reads).toEqual([null, 'no-cache']);
+  });
+
+  it('does not let malformed candidates mask a valid hydrated public key', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      keys: [null, { ...PROD_JWK, kty: 'EC' }],
+    })));
+    expect((await verifyReceiptInBrowser(PROD_RECEIPT_ASTRA, PROD_JWKS)).ok).toBe(true);
+  });
+
+  it('prefers the requested key ID before deduplicating public material shared by two key IDs', async () => {
+    const calls = vi.fn(async () => Response.json({ keys: [{ ...PROD_JWK, kid: 'prior-id' }, PROD_JWK] }));
+    vi.stubGlobal('fetch', calls);
+    const result = await verifyReceiptInBrowser(PROD_RECEIPT_ASTRA, { keys: [] });
+    expect(result.kid).toBe(PROD_JWK.kid);
+    expect(calls).toHaveBeenCalledOnce();
+  });
+
+  it('discards a malformed directory key list when direct discovery succeeds', async () => {
+    const malformed = { keys: {} } as unknown as WiresealJwks;
+    expect((await verifyReceiptInBrowser(PROD_RECEIPT_ASTRA, malformed)).ok).toBe(true);
+  });
+
   it('verifies C2SP Merkle checkpoint & tile inclusion in browser even when WebCrypto Ed25519 throws NotSupportedError', async () => {
     const kp = await generateEd25519KeyPair(true);
     const jwk = await exportPublicJwk(kp.publicKey, 'wireseal-merkle-browser-v1');

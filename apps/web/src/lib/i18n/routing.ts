@@ -90,11 +90,14 @@ export function isNonDefaultLocale(raw: unknown): raw is NonDefaultLocale {
 export function normalizeRoutePath(pathname: string | null | undefined): string {
   if (!pathname || pathname === '/') return '/';
   const withLeadingSlash = pathname.startsWith('/') ? pathname : `/${pathname}`;
-  const trimmed =
-    withLeadingSlash.length > 1 && withLeadingSlash.endsWith('/')
-      ? withLeadingSlash.replace(/\/+$/, '') || '/'
-      : withLeadingSlash;
-  return trimmed;
+  if (withLeadingSlash.length <= 1 || !withLeadingSlash.endsWith('/')) {
+    return withLeadingSlash;
+  }
+  let end = withLeadingSlash.length;
+  while (end > 1 && withLeadingSlash.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return withLeadingSlash.slice(0, end);
 }
 
 export function isLocalizedBaseRoute(pathname: string): pathname is LocalizedRoute {

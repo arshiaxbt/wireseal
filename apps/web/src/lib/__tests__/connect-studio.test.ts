@@ -113,7 +113,15 @@ describe('Connect app studio', () => {
     expect(html).toContain('pip install wireseal');
     expect(html).toContain('Advanced');
     expect(html).not.toMatch(/<details[^>]* open/);
-    expect(html.replace(/<[^>]*>/g, '')).toContain('zdr=True');
+    const textOnly = html
+      .split('<')
+      .map((part, idx) => {
+        if (idx === 0) return part;
+        const end = part.indexOf('>');
+        return end >= 0 ? part.slice(end + 1) : '';
+      })
+      .join('');
+    expect(textOnly).toContain('zdr=True');
     expect(html).toContain(`/keys?combo=${combo}`);
   });
 

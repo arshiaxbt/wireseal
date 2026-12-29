@@ -116,7 +116,7 @@ describe('v92: admin-gateway security enforcement (H4, H5, H1)', () => {
       nowMs: nowMs + 2000,
       fetchImpl: async (input) => {
         const url = String(input);
-        if (url.includes('integrate.api.nvidia.com')) {
+        if (new URL(url).hostname.toLowerCase() === 'integrate.api.nvidia.com') {
           return new Response(
             JSON.stringify({ data: [{ id: 'moonshotai/kimi-k3.1-pro' }] }),
             { status: 200, headers: { 'Content-Type': 'application/json' } },

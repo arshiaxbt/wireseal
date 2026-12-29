@@ -1262,9 +1262,12 @@ describe('Media evidence and quota reconciliation', () => {
 
   it('recovers from pinned embedding quota exhaustion only with Never-Stop', async () => {
     const { post, fetchImpl } = await setup({
-      fetchImpl: async (url) => String(url).includes('cohere.com')
-        ? new Response('limited', { status: 429 })
-        : Response.json({ data: [{ embedding: [1] }] }),
+      fetchImpl: async (url) => {
+        const host = new URL(String(url)).hostname.toLowerCase();
+        return host === 'cohere.com' || host.endsWith('.cohere.com')
+          ? new Response('limited', { status: 429 })
+          : Response.json({ data: [{ embedding: [1] }] });
+      },
     }, ['cohere', 'openrouter']);
     const request = { input: 'foo', model: 'cohere/embed-v5.0-pro' };
     expect((await post('/v1/embeddings', request)).status).toBe(429);

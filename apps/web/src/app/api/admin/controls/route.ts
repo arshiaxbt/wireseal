@@ -142,7 +142,12 @@ export async function POST(request: Request) {
       auditAction = 'controls.add_domain';
       auditTargetId = checked.domain;
     } else {
-      const normalized = data.domain.trim().toLowerCase().replace(/\.+$/, '');
+      const trimmed = data.domain.trim().toLowerCase();
+      let end = trimmed.length;
+      while (end > 0 && trimmed.charCodeAt(end - 1) === 46) {
+        end -= 1;
+      }
+      const normalized = end === trimmed.length ? trimmed : trimmed.slice(0, end);
       nextDomains = current.extraBlockedEmailDomains.filter((d) => d !== normalized);
       auditAction = 'controls.remove_domain';
       auditTargetId = normalized;

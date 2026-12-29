@@ -19,7 +19,7 @@ import {
   verifyInclusionProof,
   verifyReceipt,
 } from '@wireseal/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { KV_QUARANTINE_INCIDENTS_KEY } from '../cron/compactor.js';
 import { resolveSigningKeyMaterial } from '../lib/crypto-keys.js';
 import type { FetchLike } from '../lib/upstream-client.js';
@@ -29,6 +29,7 @@ import {
   DEFAULT_TLOG_ORIGIN,
   KV_MODELS_STATUS_KEY,
   KV_VERIFIER_STATE_KEY,
+  loadVerifierState,
   MerkleAuditPublisher,
   mirrorCheckpointToGitHub,
 } from '../merkle-publisher.js';
@@ -132,6 +133,33 @@ function createTrackAInvoker(mode: 'pass' | 'fail-drift'): UpstreamInvoker {
 }
 
 describe('C2SP Merkle Transparency Publisher & Real D1ReceiptStore', () => {
+  it('counts acknowledged probe writes and refuses to seed empty state on a KV timeout', async () => {
+    const { store } = createTestD1ReceiptStore();
+    const kv = createInstrumentedKV();
+    const env: VerifierEnv = { ENVIRONMENT: 'test', GATEWAY_KV: kv };
+    const signingKeys = { ...(await createTestEd25519Fixture()), ephemeral: false };
+    const publisher = await MerkleAuditPublisher.create({ env, store, signingKeys });
+    await publisher.publishProbeExecution(await runModelProbe({
+      modelId: 'prime-intellect/intellect-4:free', env, signingKeys,
+      invoker: createTrackAInvoker('pass'), maxLogprobProbes: 4,
+    }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      vi.spyOn(kv, 'put').mockImplementationOnce(() => new Promise(() => {}));
+      const writing = publisher.flush();
+      await vi.advanceTimersByTimeAsync(1_501);
+      expect(await Promise.race([writing, Promise.resolve(null)])).toBe(1);
+      expect(kv.store.has(KV_VERIFIER_STATE_KEY)).toBe(true);
+      kv.get = () => new Promise(() => {});
+      const reading = expect(loadVerifierState(kv)).rejects.toThrow('KV deadline exceeded');
+      await vi.advanceTimersByTimeAsync(1_501);
+      await reading;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('appends BOTH passing and failing probes (zero cherry-picking), builds tiles/checkpoints, and verifies Ed25519 + inclusion + consistency proofs', async () => {
     const { d1, store } = createTestD1ReceiptStore();
     const kv = createInstrumentedKV();

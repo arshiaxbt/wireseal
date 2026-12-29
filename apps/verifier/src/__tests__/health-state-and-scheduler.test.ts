@@ -187,6 +187,27 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     expect(recovered.models[model.id]?.routes[routeKey]?.state).toBe('healthy');
   });
 
+  it('reports the probe result without waiting indefinitely for a health write', async () => {
+    const kv = createInstrumentedKV();
+    const target = buildZeroSignupProbeTargets(ALL_MODELS).find(t => t.route.provider === 'kilo-gateway')!;
+    const put = vi.spyOn(kv, 'put').mockImplementation(() => new Promise(() => {}));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const job = runZeroSignupHealthSweep({
+        env: { ENVIRONMENT: 'test', GATEWAY_KV: kv }, targetsOverride: [target],
+        fetchFn: async () => new Response(null, { status: 503 }),
+      });
+      await vi.advanceTimersByTimeAsync(1_501);
+      expect(put).toHaveBeenCalledTimes(1);
+      expect(await Promise.race([job, Promise.resolve(null)])).toMatchObject({
+        probesExecuted: 1, kvWrites: 0,
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('preserves stored health on a failed KV read even when the probe batch completes', async () => {
     const kv = createInstrumentedKV();
     const target = buildZeroSignupProbeTargets(ALL_MODELS).find(t => t.route.provider === 'kilo-gateway')!;

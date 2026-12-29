@@ -31,6 +31,7 @@ import {
   parseCatalogLiveV2,
   tryParseProviderOutagesV1,
 } from '../cron/compactor.js';
+import { readKvText, withinKvDeadline } from '../lib/kv-deadline.js';
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from '../lib/crypto-keys.js';
 import {
   createUpstreamInvoker,
@@ -72,20 +73,8 @@ export async function readManualProviderPauses(
   env: VerifierEnv,
   nowMs = Date.now(),
 ): Promise<ReadonlySet<UpstreamProviderId> | null> {
-  const kv = env.GATEWAY_KV;
-  if (!kv) return new Set();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const raw = await Promise.race([
-      kv.get(KV_PROVIDER_MANUAL_PAUSES_KEY, 'text'),
-      new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 1_500); }),
-    ]);
-    return raw === undefined ? null : tryParseProviderOutagesV1(raw, nowMs);
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+  const raw = await readKvText(env.GATEWAY_KV, KV_PROVIDER_MANUAL_PAUSES_KEY);
+  return raw === undefined ? null : tryParseProviderOutagesV1(raw, nowMs);
 }
 
 export interface SelectRouteOptions {
@@ -1061,26 +1050,20 @@ export async function runZeroSignupHealthSweep(
   const models = options.models ?? ALL_MODELS;
   const kv = options.env.GATEWAY_KV;
 
-  let readFailed = false;
-  async function read(key: string) {
-    try {
-      return kv ? await kv.get(key, 'text') : null;
-    } catch {
-      readFailed = true;
-      return null;
-    }
-  }
   const [rawHealthJson, rawCatalogJson, rawOutagesJson, rawObservatoryJson, pauses] = await Promise.all([
-    read(KV_MODELS_HEALTH_KEY), read(KV_CATALOG_LIVE_KEY),
-    read(KV_PROVIDER_OUTAGES_KEY), read(KV_OBSERVATORY_TELEMETRY_KEY),
+    readKvText(kv, KV_MODELS_HEALTH_KEY),
+    readKvText(kv, KV_CATALOG_LIVE_KEY),
+    readKvText(kv, KV_PROVIDER_OUTAGES_KEY),
+    readKvText(kv, KV_OBSERVATORY_TELEMETRY_KEY),
     readManualProviderPauses(options.env, nowMs),
   ]);
+  const readFailed = [rawHealthJson, rawCatalogJson, rawOutagesJson, rawObservatoryJson].includes(undefined);
 
-  const previousSnapshot = parseModelsHealthSnapshot(rawHealthJson);
-  const catalog = parseCatalogLiveV2(rawCatalogJson, nowMs);
+  const previousSnapshot = parseModelsHealthSnapshot(rawHealthJson ?? null);
+  const catalog = parseCatalogLiveV2(rawCatalogJson ?? null, nowMs);
   const parsedCatalog = isCatalogLiveV2Fresh(catalog, nowMs) ? catalog : parseCatalogLiveV2(null);
   const rawOutageProviders = new Set<UpstreamProviderId>(
-    parseActiveProviderOutagesV1(rawOutagesJson, nowMs),
+    parseActiveProviderOutagesV1(rawOutagesJson ?? null, nowMs),
   );
   const offlineProviders = new Set<UpstreamProviderId>(rawOutageProviders);
   for (const [provider, entry] of parsedCatalog.providers.entries()) {
@@ -1135,7 +1118,7 @@ export async function runZeroSignupHealthSweep(
     }
   }
 
-  const passiveObservations = parsePassiveTelemetryObservations(rawObservatoryJson, models);
+  const passiveObservations = parsePassiveTelemetryObservations(rawObservatoryJson ?? null, models);
   const probesExecuted = probeOutcomes.length;
   const probesPassed = probeOutcomes.filter((o) => o.passed).length;
   const probesFailed = probesExecuted - probesPassed;
@@ -1150,14 +1133,14 @@ export async function runZeroSignupHealthSweep(
     models,
   });
 
-  const inputsUnavailable = pauses === null || readFailed || Boolean(rawHealthJson && !previousSnapshot);
+  const inputsUnavailable = pauses === null || readFailed || (rawHealthJson !== null && !previousSnapshot);
   let kvWrites = 0;
   if (kv && !inputsUnavailable && (probesExecuted > 0 || reconciled.changed)) {
     try {
-      await kv.put(KV_MODELS_HEALTH_KEY, JSON.stringify(reconciled.snapshot), {
+      await withinKvDeadline(() => kv.put(KV_MODELS_HEALTH_KEY, JSON.stringify(reconciled.snapshot), {
         expirationTtl: KV_MODELS_HEALTH_TTL_SECONDS,
         metadata: { updatedAt: nowIso },
-      });
+      }));
       kvWrites = 1;
     } catch {
       // Non-fatal so scheduled D1 compaction never stalls on optional KV write failures

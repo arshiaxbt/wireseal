@@ -10,9 +10,11 @@ import {
 } from '@wireseal/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { runBatchCompaction } from '../cron/compactor.js';
+import { CRON_COMPACT_BATCH, runScheduledTask } from '../scheduler.js';
+import { KV_MODELS_HEALTH_KEY } from '../probes/health-state.js';
 import { executeLiveProof } from '../lib/live-proof.js';
 import { LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT } from '../probes/baselines.js';
-import { DEFAULT_TLOG_ORIGIN, KV_MODELS_STATUS_KEY } from '../merkle-publisher.js';
+import { DEFAULT_TLOG_ORIGIN, KV_MODELS_STATUS_KEY, KV_VERIFIER_STATE_KEY } from '../merkle-publisher.js';
 import {
   createInstrumentedKV,
   createTestD1ReceiptStore,
@@ -149,6 +151,101 @@ function published({ env }: Fixture) {
   return ModelStatusRecordSchema.parse(JSON.parse(raw!)[modelId]);
 }
 
+describe('scheduled work with degraded KV', () => {
+  it('finishes a scheduled checkpoint even when every KV read stalls', async () => {
+    const options = await fixture();
+    const kv = options.env.GATEWAY_KV;
+    await options.store.appendLogEntriesBatch([{
+      receiptId: 'rcpt_pending_000000000001', leafHashHex: 'a'.repeat(64), payloadJson: '{}',
+    }]);
+    let reachedCompaction!: () => void;
+    const secondBatch = new Promise<void>(resolve => { reachedCompaction = resolve; });
+    kv.get = key => {
+      if (key === KV_MODELS_STATUS_KEY) reachedCompaction();
+      return new Promise(() => {});
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const job = runScheduledTask({ ...options, cron: CRON_COMPACT_BATCH });
+      // Allow WebCrypto to sign the durable checkpoint between the two independent KV batches.
+      await vi.advanceTimersByTimeAsync(1_501);
+      await secondBatch;
+      await vi.advanceTimersByTimeAsync(1_501);
+      expect(await Promise.race([job, Promise.resolve(null)])).toMatchObject({
+        treeSize: 1, receiptsCompacted: 1, probesExecuted: 0, modelsPublished: 0, kvWrites: 0,
+      });
+      expect(await options.store.getCheckpoint()).toMatchObject({ treeSize: 1 });
+      expect(kv.putCounts.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['', '{'])('keeps the previous status if saved health is corrupt (%j)', async raw => {
+    const options = await fixture();
+    const kv = options.env.GATEWAY_KV;
+    await prove(options, NOW);
+    const previous = kv.store.get(KV_MODELS_STATUS_KEY);
+    kv.store.set(KV_MODELS_HEALTH_KEY, raw);
+    expect(await runScheduledTask({ ...options, cron: CRON_COMPACT_BATCH }))
+      .toMatchObject({ modelsPublished: 0 });
+    expect(kv.store.get(KV_MODELS_STATUS_KEY)).toBe(previous);
+    expect(kv.store.get(KV_MODELS_HEALTH_KEY)).toBe(raw);
+  });
+
+  it('counts only acknowledged KV writes and returns if status and incident puts stall', async () => {
+    const options = await fixture();
+    await prove(options, NOW);
+    let reachedWrite!: () => void;
+    const writing = new Promise<void>(resolve => { reachedWrite = resolve; });
+    const put = vi.spyOn(options.env.GATEWAY_KV, 'put').mockImplementation(() => {
+      reachedWrite();
+      return new Promise(() => {});
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const job = runBatchCompaction(options);
+      await writing;
+      expect(put).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1_501);
+      expect(await Promise.race([job, Promise.resolve(null)])).toMatchObject({
+        treeSize: 1, modelsPublished: 0, kvWrites: 0,
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('records a live proof durably when the optional history read stalls', async () => {
+    const options = await fixture();
+    const kv = options.env.GATEWAY_KV;
+    let reachedHistory!: () => void;
+    const reading = new Promise<void>(resolve => { reachedHistory = resolve; });
+    kv.get = key => {
+      if (key !== KV_VERIFIER_STATE_KEY) return Promise.resolve(null);
+      reachedHistory();
+      return new Promise(() => {});
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const job = prove(options, NOW);
+      await reading;
+      await vi.advanceTimersByTimeAsync(1_501);
+      const proof = await Promise.race([job, Promise.resolve(null)]);
+      expect(proof).not.toBeNull();
+      expect(await options.store.getModelChallengeStates(iso(NOW - 1))).toMatchObject([
+        { receiptId: proof!.receipt.receiptId },
+      ]);
+      expect(kv.putCounts.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('Audit #5 public challenge state', () => {
   it('updates the challenge without replacing a newer passive receipt', async () => {
     const options = await fixture();
@@ -216,7 +313,7 @@ describe('Audit #5 public challenge state', () => {
     expect(result.kvWrites).toBe(0);
     expect(result.modelsPublished).toBe(0);
     expect(result.stateCounts['challenge-verified']).toBe(1);
-    expect(write.mock.calls.map(([key]) => key)).toEqual([KV_MODELS_STATUS_KEY]);
+    expect(write).not.toHaveBeenCalled();
     expect(kv.store.get(KV_MODELS_STATUS_KEY)).toBe(original);
   });
 

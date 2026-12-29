@@ -39,6 +39,7 @@ import {
   type WiresealModel,
   type WiresealReceipt,
 } from '@wireseal/shared';
+import { readKvText, withinKvDeadline } from '../lib/kv-deadline.js';
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from '../lib/crypto-keys.js';
 import type { FetchLike } from '../lib/upstream-client.js';
 import {
@@ -671,19 +672,6 @@ function resolveModelCatalogState(
   };
 }
 
-/** null is a cache miss. An unavailable binding read is a distinct result. */
-async function readKvText(
-  kv: KVNamespaceLike | undefined,
-  key: string,
-): Promise<string | null | undefined> {
-  if (!kv) return null;
-  try {
-    return await kv.get(key, 'text');
-  } catch {
-    return undefined;
-  }
-}
-
 interface StatusSnapshot {
   readonly records: Record<string, ModelStatusRecord>;
   readonly updatedAtMs?: number;
@@ -899,7 +887,7 @@ async function loadCompactionChallenges(
   await merge([...persisted, ...flagged, ...snapshotChallenges(snapshot)]);
 
   // Catalog queries, receipt validation and quarantine refresh can all overlap a live proof.
-  const latest = await loadModelStatusSnapshotWithMeta(kv);
+  const latest = kv ? await loadModelStatusSnapshotWithMeta(kv) : snapshot;
   await merge(snapshotChallenges(latest));
   const previous = new Map(persisted.map((state) => [state.modelId, state]));
   for (const state of challenges.values()) {
@@ -932,10 +920,10 @@ export async function publishModelStatus(
   try {
     const sinceIso = new Date(nowMs - DAY_MS).toISOString();
     for (;;) {
-      await kv.put(KV_MODELS_STATUS_KEY, JSON.stringify({ updatedAt, ...records }), {
+      await withinKvDeadline(() => kv.put(KV_MODELS_STATUS_KEY, JSON.stringify({ updatedAt, ...records }), {
         expirationTtl: KV_MODELS_STATUS_TTL_SECONDS,
         metadata: { updatedAt },
-      });
+      }));
       if (++writes >= 3) break;
 
       const newer = (await store.getModelChallengeStates(sinceIso)).filter((state) => {
@@ -1228,7 +1216,7 @@ export async function runBatchCompaction(
   //    respect Cloudflare Workers Free's 50-subrequest limit and preserve filtered counts.
   let catalog = options.preloadedCatalog ?? parseCatalogLiveV2(rawCatalogJson ?? null, nowMs);
   const catalogIsFresh = isCatalogLiveV2Fresh(catalog, nowMs);
-  if (!catalogIsFresh) {
+  if (!catalogIsFresh && rawCatalogJson !== undefined) {
     const fallbackFetch: FetchLike | undefined =
       options.fetchFn ??
       ((options.env.ENVIRONMENT ?? '').trim().toLowerCase() !== 'test'
@@ -1271,9 +1259,15 @@ export async function runBatchCompaction(
   };
 
   const flaggedIds = [...compactedIds].filter((id) => options.challengeReceiptIds?.has(id));
+  const availabilityUnknown =
+    rawCatalogJson === undefined ||
+    rawProviderOutagesJson === undefined ||
+    rawHealthSnapshotJson === undefined ||
+    (rawHealthSnapshotJson !== null && !healthSnapshot);
   const challenges = await loadCompactionChallenges(
     store,
-    options.env.GATEWAY_KV,
+    // No overwrite is possible while degraded, so a second KV read is unnecessary.
+    availabilityUnknown ? undefined : options.env.GATEWAY_KV,
     existingStatusMeta,
     flaggedIds,
     since24hIso,
@@ -1362,11 +1356,12 @@ export async function runBatchCompaction(
   //    cause a degraded snapshot to replace the last known status.
   let kvWrites = 0;
   let modelsPublished = 0;
-  if (options.env.GATEWAY_KV) {
+  const kv = options.env.GATEWAY_KV;
+  if (kv) {
     const statusWrites =
-      challenges === null
+      challenges === null || availabilityUnknown
         ? Promise.resolve(0)
-        : publishModelStatus(options.env.GATEWAY_KV, store, records, challenges, startedAt, nowMs);
+        : publishModelStatus(kv, store, records, challenges, startedAt, nowMs);
 
     const nextQuarantineJson =
       quarantineResult.ok && !quarantineResult.skipped
@@ -1375,10 +1370,10 @@ export async function runBatchCompaction(
 
     if (nextQuarantineJson !== null && existingQuarantineJson !== nextQuarantineJson) {
       try {
-        await options.env.GATEWAY_KV.put(KV_QUARANTINE_INCIDENTS_KEY, nextQuarantineJson, {
+        await withinKvDeadline(() => kv.put(KV_QUARANTINE_INCIDENTS_KEY, nextQuarantineJson, {
           expirationTtl: KV_QUARANTINE_INCIDENTS_TTL_SECONDS,
           metadata: { updatedAt: startedAt },
-        });
+        }));
         kvWrites++;
       } catch {
         // A failed cache refresh must not stall Merkle compaction.

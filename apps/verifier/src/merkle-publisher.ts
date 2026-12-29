@@ -33,6 +33,7 @@ import {
   type StoredLogEntry,
   type WiresealReceipt,
 } from '@wireseal/shared';
+import { withinKvDeadline } from './lib/kv-deadline.js';
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from './lib/crypto-keys.js';
 import type { FetchLike } from './lib/upstream-client.js';
 import { computeProbeTrustScore } from './probes/runner.js';
@@ -1004,8 +1005,8 @@ export async function loadVerifierState(
   }
 
   const [rawStatuses, rawState] = await Promise.all([
-    kv.get(KV_MODELS_STATUS_KEY, 'text'),
-    kv.get(KV_VERIFIER_STATE_KEY, 'text'),
+    withinKvDeadline(() => kv.get(KV_MODELS_STATUS_KEY, 'text')),
+    withinKvDeadline(() => kv.get(KV_VERIFIER_STATE_KEY, 'text')),
   ]);
 
   let statuses: Record<string, ModelStatusSnapshot> = {};
@@ -1107,7 +1108,7 @@ export function createNeonTelemetryWriter(env: VerifierEnv): TelemetryDbWriter |
       // Invalidate the 6h quarantine KV cache so the next compaction/read reflects the event immediately
       const kv = env.GATEWAY_KV as { delete?: (key: string) => Promise<void> } | undefined;
       if (typeof kv?.delete === 'function') {
-        await kv.delete('quarantine:incidents:v1').catch(() => {});
+        await withinKvDeadline(() => kv.delete!('quarantine:incidents:v1')).catch(() => {});
       }
     },
   };
@@ -1406,14 +1407,15 @@ export class MerkleAuditPublisher {
    * in a single batched write per key for the entire cron cycle.
    */
   async flush(): Promise<number> {
-    if (!this.dirty || !this.env.GATEWAY_KV) {
+    const kv = this.env.GATEWAY_KV;
+    if (!this.dirty || !kv) {
       return 0;
     }
     const results = await Promise.all([
-      this.env.GATEWAY_KV.put(KV_MODELS_STATUS_KEY, JSON.stringify(this.statuses))
+      withinKvDeadline(() => kv.put(KV_MODELS_STATUS_KEY, JSON.stringify(this.statuses)))
         .then(() => true)
         .catch(() => false),
-      this.env.GATEWAY_KV.put(KV_VERIFIER_STATE_KEY, JSON.stringify(this.state))
+      withinKvDeadline(() => kv.put(KV_VERIFIER_STATE_KEY, JSON.stringify(this.state)))
         .then(() => true)
         .catch(() => false),
     ]);

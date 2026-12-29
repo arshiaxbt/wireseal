@@ -19,6 +19,7 @@ import {
   type UpstreamProviderId,
 } from '@wireseal/shared';
 import { loadModelStatusSnapshotWithMeta, publishModelStatus } from '../cron/compactor.js';
+import { readKvText } from './kv-deadline.js';
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from './crypto-keys.js';
 import {
   createUpstreamInvoker,
@@ -457,7 +458,8 @@ export async function executeLiveProof(
   let history: ProbeHistoryEntry[] = [];
   let historyReadFailed = false;
   try {
-    const raw = await options.env.GATEWAY_KV?.get(KV_VERIFIER_STATE_KEY, 'text');
+    const raw = await readKvText(options.env.GATEWAY_KV, KV_VERIFIER_STATE_KEY);
+    historyReadFailed = raw === undefined;
     const state = raw ? JSON.parse(raw) as VerifierStateSnapshot : null;
     const samples = state?.historyByModel?.[model.id];
     if (state?.version === 1 && Array.isArray(samples)) history = samples;

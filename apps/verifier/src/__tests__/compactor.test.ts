@@ -979,7 +979,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       environment: string;
       tags: Record<string, string>;
     };
-    expect(scheduledEvent.release).toBe('5.0.0');
+    expect(scheduledEvent.release).toBe('5.3.0');
     expect(scheduledEvent.environment).toBe('staging');
     expect(scheduledEvent.tags.service).toBe('wireseal-verifier');
     expect(scheduledEvent.tags.trigger).toBe('scheduled');
@@ -999,7 +999,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       release: string;
       tags: Record<string, string>;
     };
-    expect(httpEvent.release).toBe('5.0.0');
+    expect(httpEvent.release).toBe('5.3.0');
     expect(httpEvent.tags.service).toBe('wireseal-verifier');
     expect(httpEvent.tags.path).toBe('/internal/compact');
     expect(httpEvent.tags.method).toBe('POST');

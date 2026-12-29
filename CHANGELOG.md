@@ -2,6 +2,19 @@
 
 All notable changes to Wireseal are documented in this file.
 
+## [v5.3.0] - 2026-12-29
+
+### Added
+- **Interactive MCP Apps (`SEP-1865`) on `/mcp` & Zero-Auth `/docs/mcp`:** Ships three self-contained interactive `text/html;profile=mcp-app` UI widgets (`ui://wireseal/model-picker`, `ui://wireseal/receipt-verifier`, `ui://wireseal/live-observatory`) with deny-by-default CSP and JSON-RPC 2.0 `window.postMessage` bridges, plus the `wireseal_can_run` preflight tool across both MCP servers and `/.well-known/mcp/server-card.json` discovery.
+- **The Kyoto Test (`/kyoto`):** Interactive zero-signup split-screen streaming lab demonstrating live `:redact` in-RAM secret scrubbing, fail-closed `:zdr`, and cryptographic receipt verification in real time.
+- **The Seal Closes Twice + Clickable Merkle Path Explorer + Dynamic Receipt OG Cards (`/api/og/receipt/[id]`):** Two-stage cryptographic receipt seal animation on `/verify`, interactive RFC 6962 Merkle sibling-hash tree explorer, and dynamic `1200×630` PNG share cards per verified receipt.
+- **Chat Ergonomics (`Fold the Chain` & `Hold to See What Leaves`):** Press `Space` to fold/unfold the routing chain drawer and hold to X-ray exactly what redacted payload leaves the browser before sending.
+- **Synthetic Uptime MCP Apps & Merkle Probes + Release Parity (`v5.3.0`):** Upgraded `.github/workflows/synthetic-uptime.yml` to verify MCP Apps resources and Merkle proof integrity; aligned Gateway, Verifier, Web, `server.json`, `plugin.json`, and skills to `5.3.0` with `@wireseal/shared@3.9.0`, `@wireseal/cli@4.5.0`, and `wireseal-verify@4.5.0`.
+
+### Fixed & Hardened
+- **OWASP API Security Top 10 Remediation (`H-1`–`H-4`, `M-1`–`M-5`, `L-1`–`L-3`):** Unified web SSRF guards onto canonical `@wireseal/shared` validators, enforced `redirect: 'manual'` + explicit 3xx rejection on upstream/telemetry/balance/Turnstile/observatory fetches, added CSRF enforcement and `disableCookieCache: true` session revocation across sensitive web API routes, added stream-capped body limits across web & gateway routes (including unauthenticated `/mcp` batch caps and `wireseal_transcribe_audio`), excluded ephemeral `/v1/sandbox/*` receipts from the C2SP Merkle transparency log, blocked `:online` unconditionally on `zdrOnly` keys, closed all six `:redact` edge-case gaps, and validated Cloudflare `accountId` format before interpolation.
+- **Social Preview Cache-Buster (`/og-image.png?v=53`):** Bumped `OG_IMAGE_URL` to `?v=53` so social link crawlers immediately refresh to the evergreen Wireseal visual card.
+
 ## [v5.2.1] - 2026-12-28
 
 ### Added

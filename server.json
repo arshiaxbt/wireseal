@@ -3,7 +3,7 @@
   "name": "dev.wireseal/gateway",
   "title": "Wireseal Verified Free AI Gateway",
   "description": "Access verified zero-card free AI models via OpenAI, Anthropic & MCP with Ed25519 receipts.",
-  "version": "5.2.1",
+  "version": "5.3.0",
   "websiteUrl": "https://wireseal.dev",
   "icons": [
     {
@@ -31,7 +31,7 @@
     {
       "registryType": "npm",
       "identifier": "wireseal-verify",
-      "version": "4.4.1",
+      "version": "4.5.0",
       "transport": {
         "type": "stdio"
       },

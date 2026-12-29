@@ -430,7 +430,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       }
     });
 
-    it('keeps repo root server.json synced with apps/web/public/server.json at v5.2.1', () => {
+    it('keeps repo root server.json synced with apps/web/public/server.json at v5.3.0', () => {
       const rootServerJson = readFileSync(
         resolve(import.meta.dirname, '../../../../../server.json'),
         'utf8',
@@ -442,7 +442,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
 
       expect(rootServerJson.trim()).toBe(webPublicServerJson.trim());
       const parsed = JSON.parse(rootServerJson) as { version: string; description: string };
-      expect(parsed.version).toBe('5.2.1');
+      expect(parsed.version).toBe('5.3.0');
       expect(parsed.description).toContain('Ed25519');
       expect(parsed.description).toContain('zero-card');
     });

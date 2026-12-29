@@ -92,7 +92,7 @@ export function renderHomeMarkdown(): string {
   const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
   const flagship = ALL_MODELS.filter((m) => m.isFlagship).slice(0, 10);
 
-  return `# Wireseal — Verified Free AI API Gateway (v5.2.1)
+  return `# Wireseal — Verified Free AI API Gateway (v5.3.0)
 
 > Open-source OpenAI, Anthropic (\`/v1/messages\`), Responses, and MCP gateway unifying recurring \`$0.00\` zero-card AI providers with Ed25519 cryptographic receipts, RFC 6962 C2SP Merkle transparency logs, and 0% BYOK markup.
 
@@ -144,7 +144,7 @@ ${ALL_GUIDE_PAGES.map((g) => `- [${g.title}](${APP_URL}/guides/${g.slug}): ${g.m
 }
 
 function renderDevelopersMarkdown(): string {
-  return `# Wireseal API & Developer Portal (v5.2.1)
+  return `# Wireseal API & Developer Portal (v5.3.0)
 
 > Unified OpenAI, Anthropic, Responses, Decision, Multimodal, and Streamable HTTP MCP gateway serving recurring zero-card free models with 0% BYOK markup.
 

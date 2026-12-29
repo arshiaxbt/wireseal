@@ -125,13 +125,13 @@ describe('Audit #5 interrupted checkpoints', () => {
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-function prove(options: Fixture, ms: number, skipGlobalStatusMutation = false) {
+function prove(options: Fixture, ms: number, skipGlobalStatusMutation = false, target = modelId) {
   const ref = LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT.referenceTopLogprobs;
   return executeLiveProof({
     ...options,
     checkedAt: iso(ms),
     request: {
-      modelId,
+      modelId: target,
       nonce: 'audit5-proof-nonce',
       providerApiKey: 'fixture',
       skipGlobalStatusMutation,
@@ -289,6 +289,44 @@ describe('scheduled work with degraded KV', () => {
 });
 
 describe('Audit #5 public challenge state', () => {
+  it.each(['before', 'during'])('retains a second model whose proof arrived %s a cold KV write', async when => {
+    const options = await fixture();
+    const kv = options.env.GATEWAY_KV;
+    const second = 'google/gemma-4-31b-it:free';
+    let otherId: string;
+    if (when === 'before') {
+      otherId = (await prove(options, NOW - 60_000, false, second)).receipt.receiptId;
+      kv.store.delete(KV_MODELS_STATUS_KEY);
+      kv.putCounts.clear();
+    } else {
+      const put = kv.put.bind(kv);
+      vi.spyOn(kv, 'put').mockImplementationOnce(async (key, value, meta) => {
+        otherId = (await prove(options, NOW + 1, false, second)).receipt.receiptId;
+        await put(key, value, meta);
+      });
+    }
+    const mine = await prove(options, NOW);
+    expect(published(options).challengeReceiptId).toBe(mine.receipt.receiptId);
+    const raw = JSON.parse(kv.store.get(KV_MODELS_STATUS_KEY)!);
+    expect(ModelStatusRecordSchema.parse(raw[second])).toMatchObject({
+      modelId: second, latestReceiptId: otherId!, challengeReceiptId: otherId!,
+      passive: { observedCalls24h: 0 }, hourly24h: [],
+    });
+    if (when === 'before') expect(kv.putCounts.get(KV_MODELS_STATUS_KEY)).toBe(1);
+  });
+
+  it('does not reintroduce a dangling challenge or a private proof on cold KV', async () => {
+    const options = await fixture();
+    const kv = options.env.GATEWAY_KV;
+    const second = 'google/gemma-4-31b-it:free';
+    await prove(options, NOW - 60_000, false, second);
+    await options.store.deleteExpiredReceipts('2999-01-01T00:00:00.000Z');
+    await prove(options, NOW - 1, true, second);
+    kv.store.delete(KV_MODELS_STATUS_KEY);
+    await prove(options, NOW);
+    expect(JSON.parse(kv.store.get(KV_MODELS_STATUS_KEY)!)[second]).toBeUndefined();
+  });
+
   it('updates the challenge without replacing a newer passive receipt', async () => {
     const options = await fixture();
     const traffic = await prove(options, NOW + 60_000, true);

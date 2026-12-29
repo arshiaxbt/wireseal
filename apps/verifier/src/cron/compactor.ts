@@ -920,10 +920,80 @@ export async function publishModelStatus(
   challenges: Map<string, ModelChallengeState>,
   updatedAt: string,
   nowMs: number,
+  live?: {
+    readonly current: readonly ModelChallengeState[];
+    readonly pauses: ReadonlySet<UpstreamProviderId>;
+  },
 ): Promise<number> {
+  async function merge(candidates: readonly ModelChallengeState[]): Promise<boolean> {
+    const newer = candidates.filter((state) => {
+      const record = records[state.modelId];
+      if (!record) return live !== undefined;
+      if (record.challengeReceiptId === state.receiptId) return false;
+      if (
+        record.challengeReceiptAt &&
+        Date.parse(record.challengeReceiptAt) > Date.parse(state.issuedAt)
+      )
+        return false;
+      return isNewerChallenge(state, challenges.get(state.modelId));
+    });
+    if (!newer.length) return false;
+    const receipts = await store.getReceiptsByIds(newer.map((state) => state.receiptId));
+    let changed = false;
+    for (const state of newer) {
+      const receipt = receipts.get(state.receiptId);
+      if (!receipt || !matchesChallenge(state, receipt)) continue;
+      let record = records[state.modelId];
+      if (!record) {
+        // A live proof can race another model on cold KV. Recreate only
+        // evidence tied to a current route, without inventing traffic.
+        const model = ALL_MODELS.find(m => m.id === state.modelId);
+        const route = model?.routes.find(r => r.provider === receipt.upstreamProvider);
+        if (!live || !route) continue;
+        record = {
+          modelId: state.modelId,
+          activeProvider: route.provider,
+          liveAvailable: !live.pauses.has(route.provider),
+          verificationState: 'traffic-observed',
+          passive: createEmptyPassiveModelMetrics(),
+          hourly24h: [],
+          quantization: null,
+          latestReceiptId: null,
+          latestReceiptAt: null,
+          trustScore: null,
+        };
+      }
+      const latest =
+        !record.latestReceiptAt ||
+        Date.parse(state.issuedAt) >= Date.parse(record.latestReceiptAt);
+      records[state.modelId] = {
+        ...record,
+        verificationState: record.liveAvailable ? challengeVerificationState(state.trustScore, state.issuedAt, nowMs) : 'offline',
+        trustScore:
+          record.liveAvailable && state.trustScore
+            ? applyHonestStalenessToChallengeScore(
+                state.trustScore,
+                state.issuedAt,
+                nowMs,
+                state.evaluatedAtMs,
+              )
+            : null,
+        challengeReceiptId: state.receiptId,
+        challengeReceiptAt: state.issuedAt,
+        ...(latest ? { latestReceiptId: state.receiptId, latestReceiptAt: state.issuedAt } : {}),
+      };
+      challenges.set(state.modelId, state);
+      changed = true;
+    }
+    return changed;
+  }
+
   let writes = 0;
   try {
     const sinceIso = new Date(nowMs - DAY_MS).toISOString();
+    // A cold reader should publish all known proofs in its first put. KV
+    // can throttle a second write to the same key within one second.
+    if (live) await merge(live.current);
     for (;;) {
       await withinKvDeadline(() => kv.put(KV_MODELS_STATUS_KEY, JSON.stringify({ updatedAt, ...records }), {
         expirationTtl: KV_MODELS_STATUS_TTL_SECONDS,
@@ -931,46 +1001,7 @@ export async function publishModelStatus(
       }));
       if (++writes >= 3) break;
 
-      const newer = (await store.getModelChallengeStates(sinceIso)).filter((state) => {
-        const record = records[state.modelId];
-        if (!record || record.challengeReceiptId === state.receiptId) return false;
-        if (
-          record.challengeReceiptAt &&
-          Date.parse(record.challengeReceiptAt) > Date.parse(state.issuedAt)
-        )
-          return false;
-        return isNewerChallenge(state, challenges.get(state.modelId));
-      });
-      if (!newer.length) break;
-      const receipts = await store.getReceiptsByIds(newer.map((state) => state.receiptId));
-      let changed = false;
-      for (const state of newer) {
-        const receipt = receipts.get(state.receiptId);
-        if (!matchesChallenge(state, receipt)) continue;
-        const record = records[state.modelId]!;
-        const latest =
-          !record.latestReceiptAt ||
-          Date.parse(state.issuedAt) >= Date.parse(record.latestReceiptAt);
-        records[state.modelId] = {
-          ...record,
-          verificationState: record.liveAvailable ? challengeVerificationState(state.trustScore, state.issuedAt, nowMs) : 'offline',
-          trustScore:
-            record.liveAvailable && state.trustScore
-              ? applyHonestStalenessToChallengeScore(
-                  state.trustScore,
-                  state.issuedAt,
-                  nowMs,
-                  state.evaluatedAtMs,
-                )
-              : null,
-          challengeReceiptId: state.receiptId,
-          challengeReceiptAt: state.issuedAt,
-          ...(latest ? { latestReceiptId: state.receiptId, latestReceiptAt: state.issuedAt } : {}),
-        };
-        challenges.set(state.modelId, state);
-        changed = true;
-      }
-      if (!changed) break;
+      if (!await merge(await store.getModelChallengeStates(sinceIso))) break;
     }
   } catch {
     // The durable checkpoint and challenge state do not depend on the KV mirror.

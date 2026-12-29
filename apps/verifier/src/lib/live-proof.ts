@@ -534,7 +534,9 @@ export async function executeLiveProof(
 
         try {
           // A second proof may have won while the KV snapshot was in flight.
-          const current = await store.getModelChallengeStates(checkedAt);
+          const current = await store.getModelChallengeStates(
+            new Date(Date.parse(checkedAt) - 86_400_000).toISOString(),
+          );
           if (
             current.some((state) => state.modelId === model.id && state.receiptId === receiptId)
           ) {
@@ -549,6 +551,7 @@ export async function executeLiveProof(
               new Map([[model.id, challenge]]),
               updatedAt,
               Date.parse(checkedAt),
+              { current, pauses },
             );
           }
         } catch {

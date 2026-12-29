@@ -91,6 +91,16 @@ it('clears only a revoked prefilled key and preserves independent edits', async 
   expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
 });
 
+it('keeps recognized provider keys out of the Wireseal authorization field', async () => {
+  await act(async () => {
+    probe.find('required', true)!.props.onChange!({ target: { value: 'gsk_' + crypto.randomUUID() } });
+  });
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(true);
+  expect(probe.find('children', getDefaultMessages().chat.providerKeyWarning)).toBeDefined();
+  await submit();
+  expect(gateway.mock.calls.length).toBe(0);
+});
+
 it('translates setup failures and the media test explanation across the supported locales', async () => {
   const english = getDefaultMessages().extras.connect;
   for (const locale of SUPPORTED_LOCALES) {

@@ -37,6 +37,7 @@ import {
   COMBO_MODEL_PREFIX,
   COMBO_SLUG_REGEX,
   MAX_COMBO_STEPS,
+  detectProviderFromKeyPrefix,
   parseModelSlugModifiers,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type UpstreamProviderId,
@@ -2095,6 +2096,7 @@ export function ConnectGuide() {
   // Collapsible "Test Your Own Key" direct browser gateway caller (100% user quota)
   const [headersOpen, setHeadersOpen] = React.useState(false);
   const [userApiKey, setUserApiKey] = React.useState<string>(lastMintedKey ?? '');
+  const providerKeyMistake = Boolean(detectProviderFromKeyPrefix(userApiKey));
   const [statelessProviderKey, setStatelessProviderKey] = React.useState('');
   const [testPrompt, setTestPrompt] = React.useState('Reply with "OK" and your model name.');
   const [testingCall, setTestingCall] = React.useState(false);
@@ -2397,7 +2399,7 @@ export function ConnectGuide() {
   async function handleRunDirectGatewayTest(event: React.FormEvent) {
     event.preventDefault();
     const trimmedKey = userApiKey.trim();
-    if (!trimmedKey || testController.current) return;
+    if (!trimmedKey || providerKeyMistake || testController.current) return;
 
     const controller = new AbortController();
     testController.current = controller;
@@ -3396,6 +3398,7 @@ export function ConnectGuide() {
                                   required
                                   value={userApiKey}
                                   onChange={(e) => setUserApiKey(e.target.value)}
+                                  aria-invalid={providerKeyMistake}
                                   placeholder="wsl_live_..."
                                   className="h-9 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
                                 />
@@ -3416,6 +3419,9 @@ export function ConnectGuide() {
                               </label>
                             </div>
 
+                            {providerKeyMistake && (
+                              <p role="alert" className="text-xs text-degraded">{t.chat.providerKeyWarning}</p>
+                            )}
                             <div className="flex flex-wrap items-center gap-3">
                               <input
                                 type="text"
@@ -3427,7 +3433,7 @@ export function ConnectGuide() {
                               />
                               <button
                                 type="submit"
-                                disabled={testingCall || !userApiKey.trim()}
+                                disabled={testingCall || providerKeyMistake || !userApiKey.trim()}
                                 className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
                               >
                                 {testingCall ? (

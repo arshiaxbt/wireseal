@@ -142,6 +142,7 @@ export interface ChatComposerProps {
   readonly history?: readonly { readonly content: string }[];
   readonly onChange: (next: string) => void;
   readonly modifiers: ChatModifierFlags;
+  readonly lockedModifiers?: Partial<Record<keyof ChatModifierFlags, boolean>>;
   readonly onToggleModifier: (key: keyof ChatModifierFlags) => void;
   readonly isVirtualRouter?: boolean;
   readonly zdrOnlineNotice: boolean;
@@ -170,6 +171,7 @@ export function ChatComposer({
   history = [],
   onChange,
   modifiers,
+  lockedModifiers,
   onToggleModifier,
   isVirtualRouter = false,
   zdrOnlineNotice,
@@ -374,8 +376,10 @@ export function ChatComposer({
                               )}
                               <button
                                 type="button"
+                                disabled={lockedModifiers?.[item.key]}
                                 onClick={() => onToggleModifier(item.key)}
-                                aria-label={`${t.common.remove} ${activePillNames[item.key]}`}
+                                aria-label={lockedModifiers?.[item.key] ? activePillNames[item.key] :
+                                  `${t.common.remove} ${activePillNames[item.key]}`}
                                 className="instrument-press cursor-pointer hover:underline underline-offset-2"
                               >
                                 <bdi>{activePillNames[item.key]}</bdi>
@@ -616,6 +620,7 @@ export function ChatComposer({
                         key={item.key}
                         type="button"
                         data-chat-modifier={item.key}
+                        disabled={lockedModifiers?.[item.key]}
                         aria-pressed={active}
                         title={isFallback ? t.chat.fallbackTooltip : undefined}
                         onClick={() => onToggleModifier(item.key)}

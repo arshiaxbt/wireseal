@@ -26,6 +26,7 @@ import { SPRING_CONTROL } from '@/lib/motion';
 import {
   COMBO_MODEL_PREFIX,
   detectProviderFromKeyPrefix,
+  parseModelSlugModifiers,
   type UpstreamProviderId,
   type UserRoutingPreset,
   type UserRoutingPresetStep,
@@ -458,6 +459,9 @@ export function ChatWorkspace() {
   const [selectedModelId, setSelectedModelId] = React.useState<string>(
     initialModelParam || DEFAULT_CHAT_MODEL,
   );
+  React.useEffect(() => {
+    if (initialModelParam) setSelectedModelId(initialModelParam);
+  }, [initialModelParam]);
   const [modelPickerOpen, setModelPickerOpen] = React.useState(false);
   const [pickerScope, setPickerScope] = React.useState<'usable' | 'all'>('usable');
   const [modelSearch, setModelSearch] = React.useState('');
@@ -470,7 +474,7 @@ export function ChatWorkspace() {
   const modelListRef = React.useRef<HTMLDivElement | null>(null);
 
   // API key pill state (RAM-only by default, optional tab-only sessionStorage)
-  const [localApiKey, setLocalApiKey] = React.useState<string>('');
+  const [localApiKey, setLocalApiKey] = React.useState(lastMintedKey ?? '');
   const [rememberInTab, setRememberInTab] = React.useState(false);
   const [keyPopoverOpen, setKeyPopoverOpen] = React.useState(false);
   const [keyError, setKeyError] = React.useState<string | null>(null);
@@ -481,10 +485,23 @@ export function ChatWorkspace() {
 
   // Composer & stream state
   const [input, setInput] = React.useState('');
-  const [modifiers, setModifiers] = React.useState<ChatModifierFlags>(() => ({
+  const [preferences, setModifiers] = React.useState<ChatModifierFlags>(() => ({
     ...DEFAULT_CHAT_MODIFIERS,
     zdr: zdrOnly,
   }));
+  const selection = React.useMemo(
+    () => selectedModelId.split(',').map(parseModelSlugModifiers), [selectedModelId],
+  );
+  const lockedZdr = selection.some(({ modifiers, comboSlug }) =>
+    modifiers.zdr || (comboSlug && userCombos.some((combo) => combo.slug === comboSlug && combo.zdrOnly)),
+  );
+  const lockedRedact = selection.some(({ modifiers }) => modifiers.redact);
+  const modifiers: ChatModifierFlags = {
+    ...preferences,
+    zdr: lockedZdr || preferences.zdr,
+    online: !lockedZdr && preferences.online,
+    redact: lockedRedact || preferences.redact,
+  };
   const [zdrOnlineNotice, setZdrOnlineNotice] = React.useState<'online' | 'zdr' | null>(null);
   const [attachment, setPendingAttachment] = React.useState<PendingImageAttachment | null>(null);
   const [streamingMessageId, setStreamingMessageId] = React.useState<string | null>(null);
@@ -512,8 +529,8 @@ export function ChatWorkspace() {
     extraActiveCooldowns: providerCooldowns,
   });
 
-  const effectiveApiKey = (localApiKey || lastMintedKey || '').trim();
-  const isProviderKeyMistake = isLikelyUpstreamProviderKey(effectiveApiKey);
+  const isProviderKeyMistake = isLikelyUpstreamProviderKey(localApiKey);
+  const effectiveApiKey = isProviderKeyMistake ? '' : localApiKey.trim();
   const isSignedIn = Boolean(session?.user?.id);
   const isStreaming = streamingMessageId !== null;
 
@@ -578,20 +595,17 @@ export function ChatWorkspace() {
 
   // Auto-adopt freshly minted key from GetKeyModal or /keys even when keyPopoverOpen is closed
   React.useEffect(() => {
-    if (!lastMintedKey) {
-      prevLastMintedKeyRef.current = null;
-      return;
-    }
-    if (prevLastMintedKeyRef.current !== lastMintedKey) {
-      prevLastMintedKeyRef.current = lastMintedKey;
+    const previous = prevLastMintedKeyRef.current;
+    if (previous === lastMintedKey) return;
+    prevLastMintedKeyRef.current = lastMintedKey;
+    if (lastMintedKey) {
       setLocalApiKey(lastMintedKey);
       setKeyError(null);
       setKeyPopoverOpen(false);
-    } else if (!localApiKey) {
-      setLocalApiKey(lastMintedKey);
-      setKeyError(null);
+    } else {
+      setLocalApiKey((key) => key === previous ? '' : key);
     }
-  }, [lastMintedKey, localApiKey]);
+  }, [lastMintedKey]);
 
   // Persist tab-only key when opt-in toggle is enabled
   React.useEffect(() => {
@@ -606,65 +620,75 @@ export function ChatWorkspace() {
     }
   }, [rememberInTab, effectiveApiKey]);
 
-  // Poll Gateway account telemetry (cooldowns/exhaustion) with active wsl_live_ key
-  const refreshChatTelemetry = React.useCallback(async () => {
-    if (!effectiveApiKey || !effectiveApiKey.startsWith('wsl_live_')) return;
-    try {
-      const base = apiBaseUrl.replace(/\/+$/, '');
-      const res = await fetch(`${base}/v1/account/telemetry`, {
-        method: 'GET',
-        redirect: 'manual',
-        headers: {
-          Authorization: `Bearer ${effectiveApiKey}`,
-          Accept: 'application/json',
-        },
-        cache: 'no-store',
-        signal: AbortSignal.timeout(4000),
-      });
-      if (!res.ok) return;
-      const json = (await res.json()) as {
-        activeCooldowns?: ReadonlyArray<{
-          readonly provider?: string;
-          readonly keyLabel?: string;
-          readonly reason?: string;
-          readonly cooldownUntilMs?: number;
-        }>;
-      };
-      if (!Array.isArray(json.activeCooldowns)) return;
-      const nowMs = Date.now();
-      const bySlot = new Map<string, LocalCooldownOverlay>();
-      for (const cd of json.activeCooldowns) {
-        if (
-          cd &&
-          typeof cd.provider === 'string' &&
-          typeof cd.cooldownUntilMs === 'number' &&
-          cd.cooldownUntilMs > nowMs
-        ) {
-          const label =
-            typeof cd.keyLabel === 'string' && cd.keyLabel.trim().length > 0
-              ? cd.keyLabel.trim()
-              : 'primary';
-          const slotKey = `${cd.provider}::${label.toLowerCase()}`;
-          const existing = bySlot.get(slotKey);
-          if (!existing || cd.cooldownUntilMs > existing.cooldownUntilMs) {
-            bySlot.set(slotKey, {
-              provider: cd.provider,
-              keyLabel: label,
-              reason: typeof cd.reason === 'string' ? cd.reason : 'cooldown',
-              cooldownUntilMs: cd.cooldownUntilMs,
-            });
-          }
-        }
-      }
-      setProviderCooldowns(Array.from(bySlot.values()));
-    } catch {
-      // Non-fatal optional telemetry
-    }
-  }, [apiBaseUrl, effectiveApiKey]);
+  const [telemetryRevision, refreshTelemetry] = React.useReducer((value: number) => value + 1, 0);
+  React.useEffect(() => {
+    setProviderCooldowns([]);
+  }, [effectiveApiKey]);
 
   React.useEffect(() => {
-    void refreshChatTelemetry();
-  }, [refreshChatTelemetry, selectedModelId]);
+    if (!effectiveApiKey || !effectiveApiKey.startsWith('wsl_live_')) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      const deadline = setTimeout(() => controller.abort(), 4_000);
+      try {
+        const base = apiBaseUrl.replace(/\/+$/, '');
+        const res = await fetch(`${base}/v1/account/telemetry`, {
+          method: 'GET',
+          redirect: 'manual',
+          headers: {
+            Authorization: `Bearer ${effectiveApiKey}`,
+            Accept: 'application/json',
+          },
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          activeCooldowns?: ReadonlyArray<{
+            readonly provider?: string;
+            readonly keyLabel?: string;
+            readonly reason?: string;
+            readonly cooldownUntilMs?: number;
+          }>;
+        };
+        if (!Array.isArray(json.activeCooldowns)) return;
+        const nowMs = Date.now();
+        const bySlot = new Map<string, LocalCooldownOverlay>();
+        for (const cd of json.activeCooldowns) {
+          if (
+            cd &&
+            typeof cd.provider === 'string' &&
+            typeof cd.cooldownUntilMs === 'number' &&
+            cd.cooldownUntilMs > nowMs
+          ) {
+            const label =
+              typeof cd.keyLabel === 'string' && cd.keyLabel.trim().length > 0
+                ? cd.keyLabel.trim()
+                : 'primary';
+            const slotKey = `${cd.provider}::${label.toLowerCase()}`;
+            const existing = bySlot.get(slotKey);
+            if (!existing || cd.cooldownUntilMs > existing.cooldownUntilMs) {
+              bySlot.set(slotKey, {
+                provider: cd.provider,
+                keyLabel: label,
+                reason: typeof cd.reason === 'string' ? cd.reason : 'cooldown',
+                cooldownUntilMs: cd.cooldownUntilMs,
+              });
+            }
+          }
+        }
+        if (!controller.signal.aborted) setProviderCooldowns(Array.from(bySlot.values()));
+      } catch {
+        // Optional telemetry never blocks a turn.
+      } finally {
+        clearTimeout(deadline);
+      }
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [apiBaseUrl, effectiveApiKey, telemetryRevision]);
 
   const recordExhaustedErrorCooldowns = React.useCallback((errCtx?: WiresealErrorContext) => {
     const exhausted = errCtx?.exhaustedProviders;
@@ -703,10 +727,8 @@ export function ChatWorkspace() {
 
   // Quietly load user's custom combos when signed in
   React.useEffect(() => {
-    if (!isSignedIn) {
-      setUserCombos([]);
-      return;
-    }
+    setUserCombos([]);
+    if (!session?.user?.id) return;
     let cancelled = false;
     void fetch('/api/combos', { credentials: 'same-origin', redirect: 'manual' })
       .then(async (res) => {
@@ -722,7 +744,7 @@ export function ChatWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [isSignedIn]);
+  }, [session?.user?.id]);
 
   // The saved preference hydrates after mount and reacts to WebMCP preference updates.
   React.useEffect(() => {
@@ -748,7 +770,7 @@ export function ChatWorkspace() {
         neverStop: detail.neverStop,
         ...(detail.zdrOnly ? { online: false } : {}),
       }));
-      if (detail.defaultModel) {
+      if (!initialModelParam && detail.defaultModel) {
         setSelectedModelId(detail.defaultModel);
       }
     }
@@ -765,6 +787,7 @@ export function ChatWorkspace() {
   // Clear opt-in tab-scoped API key whenever signed-in user signs out or changes identity
   const prevChatUserIdRef = React.useRef<string | null | undefined>(undefined);
   React.useEffect(() => {
+    if (sessionPending) return;
     const currentUserId = session?.user?.id ?? null;
     if (prevChatUserIdRef.current === undefined) {
       prevChatUserIdRef.current = currentUserId;
@@ -772,11 +795,15 @@ export function ChatWorkspace() {
     }
     if (prevChatUserIdRef.current !== currentUserId) {
       prevChatUserIdRef.current = currentUserId;
+      resetThread(null);
       clearChatTabSessionKey();
+      setLastMintedKey(null);
       setLocalApiKey('');
       setRememberInTab(false);
+      setKeyError(null);
+      setKeyPopoverOpen(false);
     }
-  }, [session?.user?.id]);
+  }, [session?.user?.id, sessionPending, setLastMintedKey]);
 
   // Close popovers on outside click or Escape
   React.useEffect(() => {
@@ -1078,12 +1105,9 @@ export function ChatWorkspace() {
       : `429 · ${mStatus.shortestCooldownSeconds}s`;
   }, [directory.models, effectiveQuotaSnapshot, modifiers.zdr, quotaNowMs, selectedModelId]);
 
-  const comboRequiresZdr = userCombos.some(
-    (combo) => combo.zdrOnly && selectedModelId === COMBO_MODEL_PREFIX + combo.slug,
-  );
-
   function handleToggleModifier(key: keyof ChatModifierFlags) {
-    if (key === 'online' && !modifiers.online && (modifiers.zdr || comboRequiresZdr)) {
+    if ((key === 'zdr' && lockedZdr) || (key === 'redact' && lockedRedact)) return;
+    if (key === 'online' && !modifiers.online && modifiers.zdr) {
       setZdrOnlineNotice('online');
       return;
     }
@@ -1564,7 +1588,7 @@ export function ChatWorkspace() {
         setThinkingActiveId(null);
       }
       invalidateAccountQuotas();
-      void refreshChatTelemetry();
+      if (current) refreshTelemetry();
       if (current || (await getThread(threadId))) {
         if (emptyStop) await deleteMessage(assistantMsgId);
         else await putMessage(assistant);
@@ -1679,7 +1703,7 @@ export function ChatWorkspace() {
 
   function handleStarterPrompt(prompt: string, enableOnline = false) {
     if (abortRef.current || retryingRef.current || !ownsHistory()) return;
-    if (enableOnline && (modifiers.zdr || comboRequiresZdr)) {
+    if (enableOnline && modifiers.zdr) {
       setInput(prompt);
       setZdrOnlineNotice('online');
       return;
@@ -2382,7 +2406,7 @@ export function ChatWorkspace() {
                   <span>{t.chat.rememberTab}</span>
                 </label>
 
-                {effectiveApiKey && (
+                {localApiKey && (
                   <button
                     type="button"
                     onClick={() => {
@@ -2610,7 +2634,7 @@ export function ChatWorkspace() {
             className="mx-auto flex w-full max-w-[760px] flex-wrap items-center gap-2 px-4 py-2 text-[11px] text-degraded sm:px-6"
           >
             <span>{t.chat.zdrOnlineConflict}</span>
-            {modifiers.zdr && !comboRequiresZdr && (
+            {modifiers.zdr && !lockedZdr && (
               <button
                 type="button"
                 className="cursor-pointer font-medium underline instrument-press"
@@ -2631,6 +2655,7 @@ export function ChatWorkspace() {
           history={messages.slice(1 - CHAT_CONTEXT_LIMIT)}
           onChange={setInput}
           modifiers={modifiers}
+          lockedModifiers={{ zdr: lockedZdr, redact: lockedRedact }}
           onToggleModifier={handleToggleModifier}
           isVirtualRouter={isVirtualRouter}
           zdrOnlineNotice={zdrOnlineNotice === 'zdr'}

@@ -970,9 +970,10 @@ export function KeysConsole({
     }
   }, [byokFilter, credsByProvider]);
 
+  const useDemoHeaders = demoSignedIn && !session?.user;
   const authHeaders = React.useCallback((): HeadersInit => {
-    return demoSignedIn && !session?.user ? { 'x-wireseal-demo-session': '1' } : {};
-  }, [demoSignedIn, session?.user?.id]);
+    return useDemoHeaders ? { 'x-wireseal-demo-session': '1' } : {};
+  }, [useDemoHeaders]);
 
   const effectiveQuotaUserId = session?.user?.id ?? (demoSignedIn ? '__wireseal_demo__' : null);
   React.useEffect(() => {
@@ -987,7 +988,7 @@ export function KeysConsole({
   const pingRef = React.useRef<AbortController | null>(null);
   const activeAccount = React.useRef<string | null>(null);
   const vaultActions = React.useRef(new Map<string, VaultAction>());
-  const previousAccount = React.useRef(effectiveQuotaUserId);
+  const [viewOwner, setViewOwner] = React.useState(effectiveQuotaUserId);
   const resetPing = React.useCallback(() => {
     pingRef.current?.abort();
     pingRef.current = null;
@@ -1000,6 +1001,18 @@ export function KeysConsole({
   React.useEffect(() => {
     resetPing();
   }, [currentKey, testPolicyId, strictTest, resetPing]);
+
+  const resetKeyRules = React.useCallback(() => {
+    setNewKeyExpiryDays(null);
+    setNewKeyRateLimit(120);
+    setScopeOverride(null);
+    setNewKeyAllowedModels([]);
+    setCustomModelSearch('');
+    setNewKeyRedactSecrets(false);
+    setNewKeyCompactContext(false);
+    setNewKeyCacheEnabled(false);
+    setMintError(null);
+  }, []);
 
   const clearAccountViews = React.useCallback(() => {
     keyRevision.current++;
@@ -1017,6 +1030,15 @@ export function KeysConsole({
     setEditingKey(null);
     setEnvImportOpen(false);
     setCreateBarOpen(false);
+    setKeyRulesOpen(false);
+    resetKeyRules();
+    setNewKeyName('Default Key');
+    setMintTurnstileToken('');
+    setMintTurnstileNonce((n) => n + 1);
+    setRevokingId(null);
+    setLinkSocialBusy(null);
+    setLinkEmailInput('');
+    setLinkEmailBusy(false);
     setHordePersonalKeyOpen(false);
     setOauthBackupOpen({});
     setProviderInputs({});
@@ -1039,24 +1061,27 @@ export function KeysConsole({
     setAutoMintedBanner(false);
     setAutoMintedModel(null);
     resetPing();
-  }, [resetPing, setLastMintedKey]);
+  }, [resetKeyRules, resetPing, setEditingKey, setEnvImportOpen, setLastMintedKey, setRevealedKey]);
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     activeAccount.current = effectiveQuotaUserId;
-    if (previousAccount.current !== effectiveQuotaUserId) {
-      autoMintAttemptedRef.current = false;
-      revealRequestedRef.current = false;
-      if (previousAccount.current) clearAccountViews();
-      previousAccount.current = effectiveQuotaUserId;
-    }
+    const actions = vaultActions.current;
     return () => {
       activeAccount.current = null;
-      for (const { controller } of vaultActions.current.values()) controller.abort();
-      vaultActions.current.clear();
+      for (const { controller } of actions.values()) controller.abort();
+      actions.clear();
       refreshRef.current?.abort();
       pingRef.current?.abort();
     };
-  }, [clearAccountViews, effectiveQuotaUserId]);
+  }, [effectiveQuotaUserId]);
+
+  React.useLayoutEffect(() => {
+    if (viewOwner === effectiveQuotaUserId) return;
+    autoMintAttemptedRef.current = false;
+    revealRequestedRef.current = false;
+    if (viewOwner) clearAccountViews();
+    setViewOwner(effectiveQuotaUserId);
+  }, [clearAccountViews, effectiveQuotaUserId, viewOwner]);
 
   const revealFirstKey = React.useCallback((key: string, model?: string | null) => {
     if (!effectiveQuotaUserId || activeAccount.current !== effectiveQuotaUserId) return;
@@ -1066,7 +1091,7 @@ export function KeysConsole({
     setAutoMintedBanner(true);
     setAutoMintedModel(model ?? null);
     setConsoleTab('keys');
-  }, [effectiveQuotaUserId, resetPing, setLastMintedKey]);
+  }, [effectiveQuotaUserId, resetPing, setLastMintedKey, setRevealedKey]);
 
   const loadPoolSettings = React.useCallback(async () => {
     const signal = refreshRef.current?.signal;
@@ -1420,18 +1445,6 @@ export function KeysConsole({
     newKeyRedactSecrets,
     newKeyScopePreset,
   ]);
-
-  function resetKeyRules() {
-    setNewKeyExpiryDays(null);
-    setNewKeyRateLimit(120);
-    setScopeOverride(null);
-    setNewKeyAllowedModels([]);
-    setCustomModelSearch('');
-    setNewKeyRedactSecrets(false);
-    setNewKeyCompactContext(false);
-    setNewKeyCacheEnabled(false);
-    setMintError(null);
-  }
 
   function handleSelectScopePreset(preset: KeyScopePreset) {
     setMintError(null);
@@ -2109,6 +2122,10 @@ export function KeysConsole({
     }
     return base;
   }, [focusedProviderParam, oauthErrorParam, ui.oauthErrors, ui.oauthGenericError]);
+
+  // Hide the old tree, including exit animations and open dialogs, until its
+  // drafts, challenge and telemetry have been cleared for the new session.
+  if (viewOwner !== effectiveQuotaUserId) return <ConsoleSkeleton />;
 
   const testResult = (
     <div role="status" aria-atomic="true" className="min-w-0 text-xs [overflow-wrap:anywhere] empty:sr-only">
@@ -5699,7 +5716,7 @@ export function KeysConsole({
                   <UsageDashboard
                     key={effectiveQuotaUserId}
                     keys={keys}
-                    initialTelemetry={previousAccount.current === effectiveQuotaUserId ? telemetry : null}
+                    initialTelemetry={telemetry}
                     authHeaders={authHeaders}
                     ui={ui}
                     locale={locale}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { act, Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { act, Children, createElement, isValidElement, useLayoutEffect, type ReactElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { vi } from 'vitest';
 
@@ -20,7 +20,7 @@ function elements(node: ReactNode): ReactElement<ProbeProps>[] {
 }
 
 // Exercise real state, effects and callbacks without a DOM dependency or mounting child widgets.
-export function componentProbe(render: () => ReactNode) {
+export function componentProbe(render: () => ReactNode, onCommit?: () => void) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const doc = Object.assign(new EventTarget(), { getElementById: () => null, querySelector: () => null, activeElement: null });
   vi.stubGlobal('document', doc);
@@ -33,6 +33,8 @@ export function componentProbe(render: () => ReactNode) {
   let tree: ReactNode;
   function Probe() {
     tree = render();
+    // Observe the committed UI before passive effects can replace a stale frame.
+    useLayoutEffect(() => { onCommit?.(); });
     return null;
   }
   return {

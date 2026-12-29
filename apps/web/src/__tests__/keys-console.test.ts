@@ -38,6 +38,7 @@ const requests: Record<string, unknown>[] = [];
 const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
 const keyRow = { id: 'first', name: 'Test', createdAt: new Date().toISOString(), requestCount: 0, start: 'first' };
 let probe: ReturnType<typeof componentProbe>;
+let inspectCommit: (() => void) | undefined;
 
 async function mount(query = '') {
   state.params = new URLSearchParams(query);
@@ -79,9 +80,10 @@ beforeEach(() => {
   state.session = { user: { id: 'a' } };
   requests.length = 0;
   vi.stubGlobal('fetch', fetcher.mockReset().mockImplementation(respond));
+  inspectCommit = undefined;
   probe = componentProbe(() => KeysConsole({
     isDatabaseConfigured: true, isGithubOAuthConfigured: true, isMagicLinkEmailConfigured: true,
-  }));
+  }), () => inspectCommit?.());
 });
 afterEach(async () => {
   await probe.unmount();
@@ -446,6 +448,19 @@ describe('vault actions', () => {
     expect(attempts).toEqual([true]);
   });
 
+  it('keeps the previous draft out of every committed frame on account change', async () => {
+    await fillQuick();
+    const hasDraft = () => Boolean(probe.find('placeholder', ui.quickPasteHint)?.props.value);
+    expect(hasDraft()).toBe(true);
+    const frames: boolean[] = [];
+    inspectCommit = () => { frames.push(hasDraft()); };
+    state.session = { user: { id: 'b' } };
+    await probe.render();
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames).not.toContain(true);
+    expect(probe.find('placeholder', ui.quickPasteHint)?.props.value).toBe('');
+  });
+
   it('resets consent and slot label when changing the account', async () => {
     await mount('tab=sources&provider=groq');
     const row = () => ledgerRow('groq');
@@ -642,6 +657,34 @@ describe('First key and test request', () => {
     await mount();
     await submitKey();
     expect(requests.length).toBe(0);
+  });
+
+  it('discards the previous mint challenge when switching accounts', async () => {
+    state.context.turnstileSiteKey = 'configured';
+    await mount();
+    await act(async () => { probe.find('aria-label', ui.newApiKey)!.props.onClick!(); });
+    const callback = probe.all().find(el => typeof el.props.onToken === 'function')!.props.onToken;
+    await act(async () => { (callback as (answer: string) => void)(crypto.randomUUID()); });
+    state.session = { user: { id: 'b' } };
+    await probe.render();
+    await submitKey();
+    expect(requests.length).toBe(0);
+  });
+
+  it('resets the mint form for a newly selected account', async () => {
+    await mount();
+    const open = async () => {
+      await act(async () => { probe.find('aria-label', ui.newApiKey)!.props.onClick!(); });
+    };
+    await open();
+    const input = () => probe.find('placeholder', ui.keyLabelPlaceholder)!.props;
+    const initial = input().value;
+    await act(async () => { input().onChange!({ target: { value: 'Previous draft' } }); });
+    expect(input().value).not.toBe(initial);
+    state.session = { user: { id: 'b' } };
+    await probe.render();
+    await open();
+    expect(input().value).toBe(initial);
   });
 
   it('discards a failed manual request after the user has left the account', async () => {

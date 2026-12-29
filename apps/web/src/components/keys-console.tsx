@@ -457,7 +457,7 @@ const SHORT_FREE_LIMITS: Readonly<Record<UpstreamProviderId, string>> = {
   elevenlabs: '10,000 credits/mo (~10m TTS / 4.5h STT)',
   cartesia: '20,000 credits/mo Sonic 3.6 & Ink-2',
   inworld: '70 min/mo TTS + 400 min/mo STT · Monthly',
-  'fish-audio': '8,000 credits/mo (~7m S3 Pro Free TTS) · Monthly',
+  'fish-audio': PROVIDER_METADATA['fish-audio'].badgeLabel,
   inpherio: '25 RPD · 20K TPD Free* open grid · Email + 2FA · 00:00 UTC',
   'llm-kiwi': 'Recurring free access · Fair-use throttling',
   'z-ai': 'Permanent $0 input and output · Regional opt-in',

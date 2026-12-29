@@ -1524,7 +1524,24 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
       expect(formatModelQuotaBadge(offlineStatus, EN_QUOTA_LABELS)).toBe('Offline');
     });
 
-    it('Fix #10: media-only non-req providers (inworld minutes, fish-audio/cartesia credits, unhydrated elevenlabs chars) never subtract daily request counts from monthly allowances', () => {
+    it.each(['fish-audio', 'cartesia', 'elevenlabs', 'inworld'] as const)(
+      'does not use monthly allowance units as the denominator of a live request counter for %s', (provider) => {
+        const snapshot: AccountQuotaSnapshot = {
+          ...createEmptyAccountQuotaSnapshot(nowMs),
+          signedIn: true,
+          credentialCounts: { [provider]: 1 },
+          upstreamRateLimits: [{
+            provider, limitRequests: null, remainingRequests: 6, limitTokens: null, remainingTokens: null,
+            resetAtMs: nowMs + 60_000, observedAtMs: nowMs,
+          }],
+        };
+        expect(computeProviderQuotaStatus(provider, snapshot, nowMs)).toMatchObject({
+          state: 'ready', unit: 'req', remaining: 6, limit: null, source: 'live-header',
+        });
+      },
+    );
+
+    it('never subtracts daily HTTP requests from monthly or fair-use media allowances', () => {
       const mediaSnap: AccountQuotaSnapshot = {
         ...createEmptyAccountQuotaSnapshot(nowMs),
         signedIn: true,
@@ -1559,9 +1576,12 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
 
       const fishStatus = computeProviderQuotaStatus('fish-audio', mediaSnap, nowMs);
       expect(fishStatus.state).toBe('ready');
-      expect(fishStatus.unit).toBe('credits');
-      expect(fishStatus.remaining).toBeNull();
-      expect(fishStatus.balanceLabel).toBe('10K cr/mo');
+      expect(fishStatus).toMatchObject({ remaining: null, limit: null, unit: 'req', balanceLabel: null });
+      const fish = MEDIA_MODELS.find((m) => m.id === 'fish-audio/s3-pro-free')!;
+      const status = computeMediaModelQuotaStatus(fish, mediaSnap, { nowMs });
+      expect(formatModelQuotaBadge(status, EN_QUOTA_LABELS)).toBe(EN_QUOTA_LABELS.quotaReady);
+      expect(status.resetSchedule).toBe('Fair use');
+      expect(computeMediaModelQuotaStatus(fish, mediaSnap, { nowMs, zdrOnly: true }).zdrBlocked).toBe(true);
 
       const inworldMedia: Pick<WiresealMediaModel, 'id' | 'resetSchedule' | 'routes'> = {
         id: 'inworld/tts-1.5-max',

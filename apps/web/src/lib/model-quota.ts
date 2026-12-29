@@ -153,13 +153,13 @@ export function createEmptyAccountQuotaSnapshot(nowMs = Date.now()): AccountQuot
 function getBaseLimitAndUnit(
   provider: UpstreamProviderId,
   effectiveKeyCount: number,
-): { readonly baseLimit: number; readonly baseUnit: QuotaUnit } {
+): { readonly baseLimit: number | null; readonly baseUnit: QuotaUnit } {
   // OpenRouter applies one account-level limit across API keys.
   const mult = provider === 'openrouter' ? 1 : Math.max(1, effectiveKeyCount);
   if (Object.prototype.hasOwnProperty.call(MEDIA_PROVIDER_FREE_DEFAULTS, provider)) {
     const mediaDef = MEDIA_PROVIDER_FREE_DEFAULTS[provider as MediaOnlyProviderId];
     return {
-      baseLimit: mediaDef.limit * mult,
+      baseLimit: mediaDef.limit === null ? null : mediaDef.limit * mult,
       baseUnit: mediaDef.unit,
     };
   }
@@ -330,7 +330,8 @@ export function computeProviderQuotaStatus(
   const daily = provider === 'openrouter' ? currentDailyCounter(reported, nowMs) : null;
   const balance = reported?.catalogOnly || (reported?.freeModelDailyRequests && !daily)
     ? undefined : reported;
-  const effectiveDailyLimit = daily?.limit ?? baseLimit;
+  // A monthly character, minute or credit allowance cannot bound an HTTP request counter.
+  const effectiveDailyLimit = daily?.limit ?? (baseUnit === 'req' ? baseLimit : null);
 
   // 2. Live upstream rate-limit header snapshot (freshest non-expired observation)
   let freshestHeader: ProviderRateLimitSnapshot | null = null;
@@ -351,7 +352,7 @@ export function computeProviderQuotaStatus(
       Number.isFinite(freshestHeader.limitRequests) &&
       freshestHeader.limitRequests > 0
         ? Math.max(Math.floor(freshestHeader.limitRequests), remaining)
-        : Math.max(effectiveDailyLimit, remaining);
+        : effectiveDailyLimit === null ? null : Math.max(effectiveDailyLimit, remaining);
 
     if (remaining === 0) {
       // Multi-key provider with healthy keys remaining: upstreamRateLimits is provider-scoped,
@@ -436,7 +437,7 @@ export function computeProviderQuotaStatus(
     ) {
       const remaining = Math.max(0, Math.floor(balance.limitRemaining));
       let unit: QuotaUnit = 'req';
-      let limit = Math.max(remaining, baseLimit);
+      let limit = Math.max(remaining, baseLimit ?? 0);
 
       if (provider === 'elevenlabs') {
         unit = 'chars';
@@ -490,12 +491,11 @@ export function computeProviderQuotaStatus(
     };
   }
 
-  // 5. Media-only non-request units without live balance API (`inworld`, `fish-audio`, unhydrated `cartesia`/`elevenlabs`)
-  // Never subtract daily HTTP request count (`usedToday`) from monthly minutes/credits/chars caps!
-  if (baseUnit !== 'req') {
+  // 5. Daily request counts cannot measure remaining monthly units or fair-use capacity.
+  if (baseUnit !== 'req' || baseLimit === null) {
     const allowanceLabel =
       (balance?.ok && balance.label ? balance.label : null) ??
-      formatMediaMonthlyAllowanceLabel(baseLimit, baseUnit);
+      (baseLimit === null ? null : formatMediaMonthlyAllowanceLabel(baseLimit, baseUnit));
     return {
       provider,
       accessMethod,

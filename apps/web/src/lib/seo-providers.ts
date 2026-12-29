@@ -255,7 +255,7 @@ const COMPLIANCE_DISCLOSURES: Readonly<
   },
   'fish-non-commercial': {
     title: 'Fish Audio Free Non-Commercial Tier',
-    note: 'Recurring 8,000 credits/month free tier is non-commercial and auto-blocked (HTTP 422) under :zdr.',
+    note: 'S3 Pro Free has fair-use limits, requires non-commercial use and is auto-blocked (HTTP 422) under :zdr.',
   },
   'data-sale-optin': {
     title: 'Explicit Data-for-Inference Opt-In (Non-ZDR)',
@@ -476,6 +476,7 @@ export function getRelatedProviders(
 }
 
 export function formatDailyEstimate(provider: ProviderMetadata): string {
+  if (provider.resetScheduleType === 'fair-use') return provider.resetSchedule;
   const reqs = provider.estimatedDailyRequests;
   const tokens = provider.estimatedDailyTokens;
   const reqPart = reqs > 0 ? `~${reqs.toLocaleString('en-US')} req/d` : null;

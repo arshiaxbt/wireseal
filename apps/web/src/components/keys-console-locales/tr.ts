@@ -50,7 +50,7 @@ const TR_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'fish-non-commercial': {
     title: 'Fish Audio S3 Pro Ücretsiz',
-    body: 'Fish Audio ücretsiz katmanı (aylık 8.000 kredi) ticari olmayan kullanım içindir ve :zdr etkinken otomatik engellenir.',
+    body: 'Fish Audio ücretsiz katmanı ticari olmayan kullanım içindir ve :zdr etkinken otomatik engellenir.',
     checkbox: 'Bu Fish Audio ücretsiz anahtarının ticari olmayan prototipleme için olduğunu beyan ederim.',
   },
   'data-sale-optin': {

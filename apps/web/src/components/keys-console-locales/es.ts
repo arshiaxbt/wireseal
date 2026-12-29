@@ -50,7 +50,7 @@ const ES_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'fish-non-commercial': {
     title: 'Fish Audio Gratis',
-    body: 'El nivel gratis Fish Audio (8,000 créditos/mes) es no comercial y se bloquea con :zdr.',
+    body: 'El nivel gratis Fish Audio es no comercial y se bloquea con :zdr.',
     checkbox: 'Declaro que esta clave Fish Audio es para prototipado no comercial.',
   },
   'data-sale-optin': {

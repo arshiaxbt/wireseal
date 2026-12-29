@@ -50,7 +50,7 @@ const PT_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'fish-non-commercial': {
     title: 'Fish Audio S3 Pro Gratuito',
-    body: 'O plano gratuito do Fish Audio (8.000 créditos/mês) é não comercial e bloqueado automaticamente em :zdr.',
+    body: 'O plano gratuito do Fish Audio é não comercial e bloqueado automaticamente em :zdr.',
     checkbox: 'Declaro que esta chave gratuita do Fish Audio é para prototipagem não comercial.',
   },
   'data-sale-optin': {

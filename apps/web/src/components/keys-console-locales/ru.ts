@@ -50,7 +50,7 @@ const RU_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'fish-non-commercial': {
     title: 'Бесплатный Fish Audio S3 Pro',
-    body: 'Бесплатный тариф Fish Audio (8 000 кредитов/мес) является некоммерческим и автоматически блокируется при :zdr.',
+    body: 'Бесплатный тариф Fish Audio является некоммерческим и автоматически блокируется при :zdr.',
     checkbox: 'Подтверждаю, что этот бесплатный ключ Fish Audio используется для некоммерческого прототипирования.',
   },
   'data-sale-optin': {

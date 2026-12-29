@@ -45,6 +45,18 @@ describe('credential probes', () => {
     }));
   }
 
+  it.each([200, 404, 405])('keeps Fish Audio on its free API without inventing a credit balance (wallet HTTP %i)', async (status) => {
+    const models: Array<string | null> = [];
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      models.push(new Headers(init?.headers).get('model'));
+      return new Response(null, { status: models.length === 1 ? status : 200 });
+    });
+    const result = await (await probe('fish-audio')).json();
+    expect(result.valid).toBe(true);
+    expect(result.detail).not.toMatch(/credit|monthly|\/mo/i);
+    expect(models).toEqual(status === 200 ? [null] : [null, 's3-pro-free']);
+  });
+
   it.each([200, 401, 429])('releases status-only response bodies immediately (HTTP %i)', async (status) => {
     const cancel = vi.fn();
     vi.stubGlobal('fetch', async () => new Response(new ReadableStream({ cancel }), { status }));

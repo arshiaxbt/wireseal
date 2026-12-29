@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { MEDIA_PROVIDER_FREE_DEFAULTS } from '../provider-quotas.js';
 import {
   ALL_MODELS,
   BANNED_PROVIDER_IDS,
@@ -479,7 +480,13 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(PROVIDER_METADATA['cartesia'].resetScheduleType).toBe('monthly-reset');
     expect(PROVIDER_METADATA['inworld'].resetScheduleType).toBe('monthly-reset');
     expect(PROVIDER_METADATA['fish-audio'].inferenceBaseUrl).toBe('https://api.fish.audio');
-    expect(PROVIDER_METADATA['fish-audio'].resetScheduleType).toBe('monthly-reset');
+    const fish = PROVIDER_METADATA['fish-audio'];
+    const speech = getMediaModelById('fish-audio/s3-pro-free')!;
+    expect(fish.resetScheduleType).toBe('fair-use');
+    expect(fish.resetSchedule).toBe('Fair use');
+    expect(speech.resetSchedule).toBe(fish.resetSchedule);
+    expect(MEDIA_PROVIDER_FREE_DEFAULTS['fish-audio']).toEqual({ limit: null, unit: 'req', period: 'fair-use' });
+    expect([fish.freeLimits, fish.badgeLabel, speech.specLabel, speech.speedLabel].join(' ')).not.toMatch(/credits|\bcr\/|\dK?\/mo|monthly|\dms/i);
     expect(PROVIDER_METADATA['fish-audio'].complianceGate).toBe('fish-non-commercial');
 
     // Removed finite/paid/card-required & gray-market providers must NOT exist in PROVIDER_METADATA or schema
@@ -1021,6 +1028,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       'Midnight PT',
       'Rolling 24h',
       'Monthly Reset',
+      'Fair use',
       '18:30 UTC',
       '00:00 CST',
     ]);

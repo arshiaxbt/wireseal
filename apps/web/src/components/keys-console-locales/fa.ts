@@ -50,7 +50,7 @@ const FA_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'fish-non-commercial': {
     title: 'پلن رایگان Fish Audio',
-    body: 'پلن رایگان Fish Audio (۸٬۰۰۰ اعتبار/ماه) غیرتجاری است و در حالت :zdr مسدود می‌شود.',
+    body: 'پلن رایگان Fish Audio غیرتجاری است و در حالت :zdr مسدود می‌شود.',
     checkbox: 'تأیید می‌کنم این کلید رایگان Fish Audio برای نمونه‌سازی غیرتجاری است.',
   },
   'data-sale-optin': {

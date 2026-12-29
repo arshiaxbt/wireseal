@@ -823,7 +823,7 @@ async function probeProviderCredential(
       if (walletRes.status === 200) {
         return {
           valid: true,
-          detail: 'Fish Audio API key authenticated live (8K credits/mo free TTS).',
+          detail: 'Fish Audio API key authenticated. S3 Pro Free is subject to fair-use limits.',
         };
       }
       if (walletRes.status === 429) {

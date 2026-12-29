@@ -50,7 +50,7 @@ const KO_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'fish-non-commercial': {
     title: 'Fish Audio S3 Pro 무료 티어',
-    body: 'Fish Audio 무료 티어(월 8,000 크레딧)는 비상업적 용도이며 :zdr 시 자동 차단됩니다.',
+    body: 'Fish Audio 무료 티어는 비상업적 용도이며 :zdr 시 자동 차단됩니다.',
     checkbox: '이 Fish Audio 무료 키를 비상업적 프로토타이핑에만 사용함을 확인합니다.',
   },
   'data-sale-optin': {

@@ -50,7 +50,7 @@ const ZH_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'fish-non-commercial': {
     title: 'Fish Audio 免费层',
-    body: 'Fish Audio 每月 8,000 额度仅限非商业原型，:zdr 下自动拦截。',
+    body: 'Fish Audio 免费版仅限非商业原型，:zdr 下自动拦截。',
     checkbox: '我声明此 Fish Audio 免费密钥用于非商业开发。',
   },
   'data-sale-optin': {

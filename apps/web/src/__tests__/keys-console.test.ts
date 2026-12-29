@@ -4,6 +4,7 @@ import { createEmptyAccountQuotaSnapshot } from '@/lib/model-quota';
 import { invalidateAccountQuotas, resetAccountQuotasStoreForTests } from '@/hooks/use-account-quotas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KeysConsole } from '@/components/keys-console';
+import { loadKeysUiStrings } from '@/components/keys-console-locales/server';
 import { EN_KEYS_UI as ui } from '@/components/keys-console-locales/en';
 import { componentProbe } from './component-probe';
 import * as i18n from '@/lib/i18n/context';
@@ -551,6 +552,13 @@ describe('vault actions', () => {
 });
 
 describe('First key and test request', () => {
+  it.each(SUPPORTED_LOCALES)('keeps the Fish Audio disclosure in %s free of app credit quotas', async (locale) => {
+    const disclosure = (await loadKeysUiStrings(locale)).complianceByGate['fish-non-commercial'];
+    expect(disclosure.body).toContain(':zdr');
+    expect(disclosure.body).not.toMatch(/[0-9۰-۹٠-٩]/);
+    expect(disclosure.checkbox.trim()).toBeTruthy();
+  });
+
   it('localizes the extra sign-in disclosure and challenge retry', () => {
     for (const locale of SUPPORTED_LOCALES) {
       const { keys } = getServerMessages(locale);

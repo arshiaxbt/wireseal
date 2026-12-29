@@ -50,7 +50,7 @@ const JA_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'fish-non-commercial': {
     title: 'Fish Audio S3 Pro 無料枠',
-    body: 'Fish Audio無料枠（月8,000クレジット）は非商用限定で、:zdr 指定時は自動ブロックされます。',
+    body: 'Fish Audio無料枠は非商用限定で、:zdr 指定時は自動ブロックされます。',
     checkbox: 'このFish Audio無料キーを非商用プロトタイピングでのみ使用することを表明します。',
   },
   'data-sale-optin': {

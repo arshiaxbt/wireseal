@@ -132,7 +132,7 @@ const COMPLIANCE_GATE_ERRORS: Readonly<Record<ComplianceGate, string>> = {
   'research-data-non-zdr':
     'OpenTyphoon (SCB 10X Research Lab) requires acknowledging research data logging and training terms (blocked when :zdr is active).',
   'fish-non-commercial':
-    'Fish Audio Free TTS (8K credits/mo) requires attesting to non-commercial use and acknowledging non-ZDR logging terms.',
+    'Fish Audio S3 Pro Free requires attesting to non-commercial use and acknowledging non-ZDR logging terms.',
 };
 
 async function getOAuthAvailability(): Promise<OAuthAvailability> {

@@ -50,7 +50,7 @@ const AR_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'fish-non-commercial': {
     title: 'Fish Audio S3 Pro المجاني',
-    body: 'الطبقة المجانية من Fish Audio (8,000 رصيد/شهر) للاستخدام غير التجاري ومحظورة تلقائياً عند تفعيل :zdr.',
+    body: 'الطبقة المجانية من Fish Audio للاستخدام غير التجاري ومحظورة تلقائياً عند تفعيل :zdr.',
     checkbox: 'أُقرّ بأن مفتاح Fish Audio المجاني هذا للنماذج الأولية غير التجارية.',
   },
   'data-sale-optin': {

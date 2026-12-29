@@ -71,7 +71,7 @@ import {
   evaluateMediaModelAvailability,
   evaluateProviderLiveStatus,
 } from '@/lib/live-availability';
-import { buildProviderCodeSnippets, getProviderModels } from '@/lib/seo-providers';
+import { buildProviderCodeSnippets, formatDailyEstimate, getProviderAccessSummary, getProviderModels } from '@/lib/seo-providers';
 import { ModelLiveAvailability } from '@/components/model-live-availability';
 import { KeyEditModal } from '@/components/keys-console/key-edit-modal';
 import { EnvImportModal } from '@/components/keys-console/env-import-modal';
@@ -736,6 +736,14 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
         ...getProviderModels(provider), llms: [], media: [image],
       }, 'https://gateway.test');
       expect(examples.sdkSnippet).toContain('"job" in res');
+    });
+
+    it('shows fair use instead of a fixed daily quota or app credits for S3 Pro Free', () => {
+      const fish = PROVIDER_METADATA['fish-audio'];
+      expect(formatDailyEstimate(fish)).toBe('Fair use');
+      const summary = getProviderAccessSummary(fish);
+      expect(summary.complianceNote).toContain('422');
+      expect(summary.complianceNote).not.toMatch(/credits|monthly|\/mo/i);
     });
 
     it('sets accurate Groq Free daily limits (100 req / 200_000 tok) and dynamic provider denominators in quota calculator, status & observatory', () => {

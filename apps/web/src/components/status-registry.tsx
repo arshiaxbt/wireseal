@@ -109,7 +109,7 @@ function formatCompactLimitSummary(
     case 'inworld':
       return 'Inworld · 70m TTS / 400m STT';
     case 'fish-audio':
-      return 'Fish Audio · 8K cr/mo';
+      return 'Fish Audio · Fair use';
     case 'coarena':
       return 'CoArena · 30 RPM';
     case 'kado':

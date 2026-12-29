@@ -50,7 +50,7 @@ const EN_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'fish-non-commercial': {
     title: 'Fish Audio S3 Pro Free',
-    body: 'Fish Audio free tier (8,000 credits/mo) is non-commercial and auto-blocked under :zdr.',
+    body: 'Fish Audio free tier is non-commercial and auto-blocked under :zdr.',
     checkbox: 'I attest this Fish Audio free key is for non-commercial prototyping.',
   },
   'data-sale-optin': {

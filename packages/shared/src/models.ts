@@ -141,6 +141,7 @@ export type QuotaResetSchedule =
   | 'Midnight PT'
   | 'Rolling 24h'
   | 'Monthly Reset'
+  | 'Fair use'
   | '18:30 UTC'
   | '00:00 CST';
 
@@ -148,6 +149,7 @@ export type ProviderResetScheduleType =
   | 'utc-midnight'
   | 'pacific-midnight'
   | 'monthly-reset'
+  | 'fair-use'
   | 'rolling-rpm';
 
 export interface EstimatedListPricePer1M {
@@ -1042,17 +1044,17 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     inferenceBaseUrl: 'https://api.fish.audio',
     signupUrl: 'https://fish.audio/app/api-keys',
     keyPrefixHint: 'sk-fish-...',
-    freeLimits:
-      '8,000 credits/mo recurring (~7 min s3-pro-free TTS, 500-char/req); resets monthly (non-commercial, zero card)',
-    resetSchedule: 'Monthly Reset',
+    freeLimits: 'S3 Pro Free TTS for non-commercial prototyping, subject to fair-use limits',
+    resetSchedule: 'Fair use',
+    // Planning estimate only. Fish publishes no fixed API allowance for s3-pro-free.
     estimatedDailyRequests: 30,
     estimatedDailyTokens: 0,
-    resetScheduleType: 'monthly-reset',
+    resetScheduleType: 'fair-use',
     tokenExpiryDays: null,
     privacyPolicy: 'upstream-logs-no-train',
     complianceGate: 'fish-non-commercial',
     hardStopGuaranteed: true,
-    badgeLabel: '8K cr/mo TTS',
+    badgeLabel: 'Fair use · TTS',
   },
   inpherio: {
     id: 'inpherio',

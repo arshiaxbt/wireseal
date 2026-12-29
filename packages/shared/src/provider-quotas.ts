@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { LlmUpstreamProviderId } from './models.js';
+import type { LlmUpstreamProviderId, MediaOnlyProviderId } from './models.js';
 
 /**
  * Live upstream rate-limit header snapshot observed from a provider response
@@ -72,17 +72,14 @@ export const PROVIDER_RATE_WINDOW_DEFAULTS: Readonly<
   'z-ai': { rpm: 10, rpd: 200, defaultCooldownSeconds: 60 },
 };
 
-export interface MediaProviderFreeDefault {
-  readonly limit: number;
-  readonly unit: 'chars' | 'credits' | 'minutes';
-  readonly period: 'monthly';
-}
+export type MediaProviderFreeDefault =
+  | { readonly limit: number; readonly unit: 'chars' | 'credits' | 'minutes'; readonly period: 'monthly' }
+  | { readonly limit: null; readonly unit: 'req'; readonly period: 'fair-use' };
 
-export const MEDIA_PROVIDER_FREE_DEFAULTS: Readonly<
-  Record<'elevenlabs' | 'cartesia' | 'inworld' | 'fish-audio', MediaProviderFreeDefault>
-> = {
+export const MEDIA_PROVIDER_FREE_DEFAULTS = {
   elevenlabs: { limit: 10_000, unit: 'chars', period: 'monthly' },
   cartesia: { limit: 20_000, unit: 'credits', period: 'monthly' },
   inworld: { limit: 70, unit: 'minutes', period: 'monthly' },
-  'fish-audio': { limit: 10_000, unit: 'credits', period: 'monthly' },
-};
+  // https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits
+  'fish-audio': { limit: null, unit: 'req', period: 'fair-use' },
+} as const satisfies Record<MediaOnlyProviderId, MediaProviderFreeDefault>;

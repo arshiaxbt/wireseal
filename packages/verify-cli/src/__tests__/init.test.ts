@@ -8,6 +8,9 @@ import {
   exportPublicJwk,
   generateEd25519KeyPair,
   generateReceiptId,
+  getAliasById,
+  getModelById,
+  parseModelSlugModifiers,
   HEADER_WIRESEAL_MODEL_SERVED,
   HEADER_WIRESEAL_NEVER_STOP,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
@@ -1014,5 +1017,58 @@ describe('wireseal init', () => {
     expect(modSym.errors.join('\n')).toMatch(/symlink/i);
     expect(await fs.readdir(targetDir)).toEqual([]);
     expect(await fs.readFile(symClaude, 'utf8')).toBe('{"env":{"ORIGINAL":"yes"}}\n');
+  });
+});
+
+describe('privacy across generated client choices', () => {
+  async function generatedChoices(zdr: boolean, redact = false) {
+    const { cwd, homeDir } = await makeTempSandbox();
+    const result = await runInit({ client: 'all', dryRun: true, cwd, homeDir, zdr, redact, env: {} });
+    expect(result.ok).toBe(true);
+    return [
+      ...result.files.map(f => ({ client: f.client, text: f.content })),
+      ...result.instructions.map(i => ({ client: i.client, text: [i.snippet, ...i.steps].join(' ') })),
+    ];
+  }
+
+  it.each([true, false])('only suggests aliases supported by the selected ZDR policy (%s)', async zdr => {
+    const previews = await generatedChoices(zdr);
+    const issues: string[] = [];
+    for (const { client, text } of previews) {
+      for (const id of new Set(text.match(/wireseal\/[a-z-]+(?::[a-z-]+)*/g))) {
+        const { baseModelId, modifiers } = parseModelSlugModifiers(id);
+        const alias = getAliasById(baseModelId);
+        if (!alias) continue;
+        const eligible = [alias.targetModelId, ...alias.fallbackModelIds].some(candidate =>
+          getModelById(candidate)?.routes.some(route => route.privacyPolicy === 'zdr'));
+        if (modifiers.zdr !== zdr || (zdr && !eligible)) issues.push(client + ' ' + id);
+      }
+    }
+    expect(issues).toEqual([]);
+    if (!zdr) {
+      for (const client of ['opencode', 'cursor', 'pi']) {
+        expect(previews.find(p => p.client === client)?.text.includes('wireseal/reasoning'), client).toBe(true);
+      }
+    }
+  });
+
+  it('keeps --redact on helper models and alternatives when routing is strict', async () => {
+    const previews = await generatedChoices(true, true);
+    const missing = previews.filter(({ text }) => (text.match(/wireseal\/[a-z-]+(?::[a-z-]+)*/g) ?? []).some(id => {
+      const { baseModelId, modifiers } = parseModelSlugModifiers(id);
+      return getAliasById(baseModelId) && (!modifiers.redact || !modifiers.zdr);
+    }));
+    expect(missing.map(p => p.client)).toEqual([]);
+  });
+
+  it('labels OpenClaw defaults with the actual routing and retention settings', async () => {
+    const { cwd, homeDir } = await makeTempSandbox();
+    const result = await runInit({
+      client: 'openclaw', dryRun: true, cwd, homeDir, zdr: false, neverStop: false, env: {},
+    });
+    const text = result.instructions[0]?.snippet ?? '';
+    expect(text.includes('ZDR')).toBe(false);
+    expect(text.includes('Never-Stop')).toBe(false);
+    expect(text.includes('wireseal/auto-code:redact')).toBe(true);
   });
 });

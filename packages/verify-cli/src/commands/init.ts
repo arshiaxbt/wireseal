@@ -287,6 +287,32 @@ function applyZdrSuffix(modelId: string, zdrOnly: boolean): string {
   return /:zdr$/i.test(trimmed) ? trimmed : `${trimmed}:zdr`;
 }
 
+function hasStrictRoute(id: string): boolean {
+  const alias = getAliasById(id);
+  const candidates = alias ? [alias.targetModelId, ...alias.fallbackModelIds] : [id];
+  return candidates.some(candidate =>
+    getModelById(candidate)?.routes.some(route => route.privacyPolicy === 'zdr'));
+}
+
+function helperModel(id: string, primary: string, zdrOnly: boolean): string {
+  const redact = parseModelSlugModifiers(primary).modifiers.redact;
+  return applyZdrSuffix(redact ? `${id}:redact` : id, zdrOnly);
+}
+
+// Keep the selected model first. Additional choices must honor its privacy
+// settings, including when a client silently uses a helper for small tasks.
+function setupModelChoices(
+  primary: string,
+  zdrOnly: boolean,
+  alternatives: readonly string[] = ['wireseal/never-stop', 'wireseal/auto-code', 'wireseal/fast'],
+): string[] {
+  const ids = new Set([applyZdrSuffix(primary, zdrOnly)]);
+  for (const id of alternatives) {
+    if (!zdrOnly || hasStrictRoute(id)) ids.add(helperModel(id, primary, zdrOnly));
+  }
+  return [...ids];
+}
+
 function jsonObject(raw: string | null): Record<string, unknown> {
   if (!raw?.trim()) return {};
   try {
@@ -356,10 +382,7 @@ export function resolveInitModel(options: InitCommandOptions, inGitRepo: boolean
   if (ids.some((id) => !id)) errors.push('Missing model ID in --model.');
   if (zdrOnly) {
     for (const id of ids) {
-      const alias = getAliasById(id);
-      const candidates = alias ? [alias.targetModelId, ...alias.fallbackModelIds] : [id];
-      if ((alias || getModelById(id)) && !candidates.some((candidate) =>
-        getModelById(candidate)?.routes.some((route) => route.privacyPolicy === 'zdr'))) {
+      if ((getAliasById(id) || getModelById(id)) && !hasStrictRoute(id)) {
         errors.push(`Model "${id}" has no ZDR-capable route.`);
       }
     }
@@ -399,7 +422,7 @@ export function buildClaudeCodeConfig(
       ANTHROPIC_BASE_URL: apiBase,
       ANTHROPIC_AUTH_TOKEN: apiKey,
       ANTHROPIC_MODEL: applyZdrSuffix(model, zdrOnly),
-      ANTHROPIC_SMALL_FAST_MODEL: applyZdrSuffix('wireseal/fast', zdrOnly),
+      ANTHROPIC_SMALL_FAST_MODEL: helperModel('wireseal/fast', model, zdrOnly),
       WIRESEAL_ZDR_ONLY: zdrOnly ? 'true' : 'false',
       WIRESEAL_NEVER_STOP: neverStop ? 'true' : 'false',
     },
@@ -436,23 +459,17 @@ export function buildOpenCodeConfig(
   }
 
   const effectiveModel = applyZdrSuffix(model, zdrOnly);
-  const models: Record<string, { readonly name: string }> = {
-    [applyZdrSuffix('wireseal/never-stop', zdrOnly)]: {
-      name: 'Wireseal Never-Stop (Cross-Provider Flagship Auto-Failover)',
-    },
-    [applyZdrSuffix('wireseal/auto-code', zdrOnly)]: {
-      name: 'Wireseal Auto-Code (Prompt-Aware Coding Router)',
-    },
-    [applyZdrSuffix('wireseal/reasoning', zdrOnly)]: {
-      name: 'Wireseal Reasoning (Nemotron 3 Ultra)',
-    },
-    [applyZdrSuffix('wireseal/subagent', zdrOnly)]: {
-      name: 'Wireseal Subagent (Tool Calling & Agents)',
-    },
-    [applyZdrSuffix('wireseal/fast', zdrOnly)]: {
-      name: 'Wireseal Fast (Qwen3.8 27B · 450 t/s)',
-    },
+  const models: Record<string, { readonly name: string }> = {};
+  const labels = {
+    'wireseal/never-stop': 'Wireseal Never-Stop (Cross-Provider Flagship Auto-Failover)',
+    'wireseal/auto-code': 'Wireseal Auto-Code (Prompt-Aware Coding Router)',
+    'wireseal/reasoning': 'Wireseal Reasoning',
+    'wireseal/subagent': 'Wireseal Subagent (Tool Calling & Agents)',
+    'wireseal/fast': 'Wireseal Fast',
   };
+  for (const [id, name] of Object.entries(labels)) {
+    if (!zdrOnly || hasStrictRoute(id)) models[helperModel(id, model, zdrOnly)] = { name };
+  }
   if (!Object.prototype.hasOwnProperty.call(models, effectiveModel)) {
     models[effectiveModel] = {
       name: neverStop
@@ -485,13 +502,9 @@ function buildCursorInstruction(
   model: string,
 ): InitInstructionSnippet {
   const displayKey = apiKey === PLACEHOLDER_API_KEY ? PLACEHOLDER_API_KEY : maskKey(apiKey);
-  const customModels = Array.from(
-    new Set(
-      [model, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/reasoning', 'wireseal/fast'].map(
-        (id) => applyZdrSuffix(id, zdrOnly),
-      ),
-    ),
-  );
+  const customModels = setupModelChoices(model, zdrOnly, [
+    'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/reasoning', 'wireseal/fast',
+  ]);
   const snippetObj: Record<string, unknown> = {
     'cursor.openaiBaseUrl': `${apiBase}/v1`,
     'cursor.openaiApiKey': displayKey,
@@ -548,7 +561,7 @@ function buildClineInstruction(
     'Open Cline / Roo Code Settings → API Provider → select "OpenAI Compatible".',
     `Set Base URL to: ${apiBase}/v1`,
     `Set API Key to: ${displayKey}`,
-    `Set Model ID to: ${model} (or wireseal/auto-code / wireseal/reasoning / wireseal/fast).`,
+    `Set Model ID to: ${model}.`,
     ...(neverStop
       ? [`Add custom header "${HEADER_WIRESEAL_NEVER_STOP}: true" for Never-Stop cross-provider failover.`]
       : []),
@@ -603,13 +616,7 @@ function buildZedSettingsConfig(
       ? (existingLangModels['openai_compatible'] as Record<string, unknown>)
       : {};
 
-  const modelIds = Array.from(
-    new Set(
-      [model, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/fast'].map((id) =>
-        applyZdrSuffix(id, zdrOnly),
-      ),
-    ),
-  );
+  const modelIds = setupModelChoices(model, zdrOnly);
 
   return {
     ...existing,
@@ -697,13 +704,7 @@ function buildGooseCustomProviderConfig(
   model: string,
   zdrOnly: boolean,
 ): Record<string, unknown> {
-  const modelIds = Array.from(
-    new Set(
-      [model, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/fast'].map((id) =>
-        applyZdrSuffix(id, zdrOnly),
-      ),
-    ),
-  );
+  const modelIds = setupModelChoices(model, zdrOnly);
   return {
     name: 'wireseal',
     engine: 'openai',
@@ -731,13 +732,7 @@ function buildCrushConfig(
     !Array.isArray(existing['providers'])
       ? (existing['providers'] as Record<string, unknown>)
       : {};
-  const modelIds = Array.from(
-    new Set(
-      [model, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/fast'].map((id) =>
-        applyZdrSuffix(id, zdrOnly),
-      ),
-    ),
-  );
+  const modelIds = setupModelChoices(model, zdrOnly);
   const extraHeaders: Record<string, string> = {};
   if (zdrOnly) extraHeaders[HEADER_WIRESEAL_ZDR_ONLY] = 'true';
   if (neverStop) extraHeaders[HEADER_WIRESEAL_NEVER_STOP] = 'true';
@@ -853,23 +848,9 @@ function buildPiModelsConfig(
     maxTokens: 8192,
   });
 
-  const completionsIds = Array.from(
-    new Set(
-      [effectiveModel, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/fast'].map((id) =>
-        applyZdrSuffix(id, zdrOnly),
-      ),
-    ),
-  );
-  const responsesIds = Array.from(
-    new Set(
-      [effectiveModel, 'wireseal/reasoning'].map((id) => applyZdrSuffix(id, zdrOnly)),
-    ),
-  );
-  const anthropicIds = Array.from(
-    new Set(
-      [effectiveModel, 'wireseal/auto-code'].map((id) => applyZdrSuffix(id, zdrOnly)),
-    ),
-  );
+  const completionsIds = setupModelChoices(effectiveModel, zdrOnly);
+  const responsesIds = setupModelChoices(effectiveModel, zdrOnly, ['wireseal/reasoning']);
+  const anthropicIds = setupModelChoices(effectiveModel, zdrOnly, ['wireseal/auto-code']);
 
   return {
     ...existing,
@@ -928,13 +909,7 @@ function buildQwenCodeConfig(
   });
 
   const effectiveModel = applyZdrSuffix(model, zdrOnly);
-  const modelIds = Array.from(
-    new Set(
-      [effectiveModel, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/fast'].map((id) =>
-        applyZdrSuffix(id, zdrOnly),
-      ),
-    ),
-  );
+  const modelIds = setupModelChoices(effectiveModel, zdrOnly);
   const wiresealEntries = modelIds.map((id) => ({
     id,
     name: `Wireseal (${id})`,
@@ -1124,13 +1099,7 @@ function buildRaycastProvidersYaml(
 ): string {
   const newline = existingRaw?.includes('\r\n') ? '\r\n' : '\n';
   const effectiveModel = applyZdrSuffix(model, zdrOnly);
-  const modelIds = Array.from(
-    new Set(
-      [effectiveModel, 'wireseal/never-stop', 'wireseal/auto-code', 'wireseal/fast'].map((id) =>
-        applyZdrSuffix(id, zdrOnly),
-      ),
-    ),
-  );
+  const modelIds = setupModelChoices(effectiveModel, zdrOnly);
 
   const renderWiresealItem = (indentWidth: number): string[] => {
     const p = ' '.repeat(indentWidth);
@@ -1246,12 +1215,12 @@ function buildOpenClawInstruction(
     models: [
       {
         id: recommendedModel,
-        name: 'Wireseal Never-Stop (ZDR + Redact)',
+        name: `Wireseal ${neverStop ? 'Never-Stop' : 'Pinned'} (${zdrOnly ? 'ZDR + Redact' : 'Redact'})`,
         contextWindow: 128000,
         maxTokens: 8192,
       },
       {
-        id: applyZdrSuffix('wireseal/auto-code', zdrOnly),
+        id: helperModel('wireseal/auto-code', model, zdrOnly),
         name: 'Wireseal Auto-Code',
         contextWindow: 128000,
         maxTokens: 8192,
@@ -1294,7 +1263,7 @@ function buildLibreChatInstruction(
 ): InitInstructionSnippet {
   const displayKey = apiKey === PLACEHOLDER_API_KEY ? PLACEHOLDER_API_KEY : maskKey(apiKey);
   const effectiveModel = applyZdrSuffix(model, zdrOnly);
-  const fastModel = applyZdrSuffix('wireseal/fast', zdrOnly);
+  const fastModel = helperModel('wireseal/fast', model, zdrOnly);
   const headerLines = [
     '        X-Wireseal-Redact: "true"',
     ...(zdrOnly ? [`        ${HEADER_WIRESEAL_ZDR_ONLY}: "true"`] : []),
@@ -1315,7 +1284,7 @@ function buildLibreChatInstruction(
     `      models:`,
     `        default:`,
     `          - "${effectiveModel}"`,
-    `          - "${applyZdrSuffix('wireseal/auto-code', zdrOnly)}"`,
+    `          - "${helperModel('wireseal/auto-code', model, zdrOnly)}"`,
     `          - "${fastModel}"`,
     `        fetch: true`,
     `      headers:`,

@@ -68,10 +68,20 @@ export async function verifyTurnstileToken(
 
     const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
       method: 'POST',
+      redirect: 'manual',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
       signal: AbortSignal.timeout(5_000),
     });
+
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      return {
+        ok: false,
+        mode: 'verified',
+        error: 'Turnstile verification upstream returned an unexpected redirect.',
+      };
+    }
 
     if (!response.ok) {
       return {

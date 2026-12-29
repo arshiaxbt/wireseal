@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-export const OG_IMAGE_URL = '/og-image.png?v=51';
+export const OG_IMAGE_URL = '/og-image.png?v=53';
 
 const FALLBACK_BUILD_DATE_ISO = '2026-12-26';
 const MONTH_NAMES = [

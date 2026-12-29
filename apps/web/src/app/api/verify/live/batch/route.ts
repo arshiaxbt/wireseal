@@ -8,6 +8,7 @@ import {
   listUserCredentials,
   resolveCredentialActor,
 } from '@/lib/credentials-store';
+import { checkCookieMutationCsrf } from '@/lib/csrf';
 import { getCloudflareEnv, readRuntimeEnvVar } from '@/lib/runtime-env';
 
 const BatchVerifySchema = z.object({
@@ -53,7 +54,13 @@ interface BatchVerifyResultItem {
 export async function POST(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor || actor.isDemo) {
     return NextResponse.json(
       {

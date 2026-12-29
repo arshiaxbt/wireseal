@@ -16,15 +16,21 @@ async function fetchInitialObservatory(): Promise<ObservatorySnapshot | null> {
     const res = gw
       ? await gw.fetch(targetUrl, {
           method: 'GET',
+          redirect: 'manual',
           headers: { Accept: 'application/json' },
           signal: AbortSignal.timeout(4_500),
         })
       : await fetch(targetUrl, {
           method: 'GET',
+          redirect: 'manual',
           headers: { Accept: 'application/json' },
           next: { revalidate: 60 },
           signal: AbortSignal.timeout(4_500),
         });
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
     if (!res.ok) return null;
     return (await res.json()) as ObservatorySnapshot;
   } catch {

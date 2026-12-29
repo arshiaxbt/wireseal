@@ -65,6 +65,63 @@ function isExternalDomTranslationNoise(name: string, message: string): boolean {
   );
 }
 
+async function readBoundedPayloadText(
+  request: Request,
+  maxBytes: number,
+): Promise<
+  | { readonly ok: true; readonly text: string }
+  | { readonly ok: false; readonly reason: 'too_large' | 'read_error' }
+> {
+  const contentLengthHeader = request.headers.get('content-length');
+  if (contentLengthHeader) {
+    const declaredLen = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+      return { ok: false, reason: 'too_large' };
+    }
+  }
+
+  const reader = request.body?.getReader();
+  if (!reader) {
+    try {
+      const text = await request.text();
+      if (new TextEncoder().encode(text).byteLength > maxBytes) {
+        return { ok: false, reason: 'too_large' };
+      }
+      return { ok: true, text };
+    } catch {
+      return { ok: false, reason: 'read_error' };
+    }
+  }
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, reason: 'too_large' };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, reason: 'read_error' };
+  } finally {
+    reader.releaseLock();
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder().decode(merged) };
+}
+
 export async function POST(request: Request) {
   const ip = extractClientIp(request);
   if (!checkRateLimit(ip, Date.now())) {
@@ -74,31 +131,18 @@ export async function POST(request: Request) {
     );
   }
 
-  const contentLengthHeader = request.headers.get('content-length');
-  if (contentLengthHeader) {
-    const declaredLen = Number(contentLengthHeader);
-    if (Number.isFinite(declaredLen) && declaredLen > MAX_PAYLOAD_BYTES) {
+  const readResult = await readBoundedPayloadText(request, MAX_PAYLOAD_BYTES);
+  if (!readResult.ok) {
+    if (readResult.reason === 'too_large') {
       return NextResponse.json(
         { error: 'Error payload exceeds 8 KB limit.' },
         { status: 413, headers: { 'Cache-Control': 'no-store' } },
       );
     }
-  }
-
-  let rawText = '';
-  try {
-    rawText = await request.text();
-  } catch {
     return new NextResponse(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
   }
 
-  const byteLength = new TextEncoder().encode(rawText).byteLength;
-  if (byteLength > MAX_PAYLOAD_BYTES) {
-    return NextResponse.json(
-      { error: 'Error payload exceeds 8 KB limit.' },
-      { status: 413, headers: { 'Cache-Control': 'no-store' } },
-    );
-  }
+  const rawText = readResult.text;
 
   let payload: Record<string, unknown> = {};
   if (rawText.trim()) {

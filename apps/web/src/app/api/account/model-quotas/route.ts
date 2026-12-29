@@ -111,7 +111,10 @@ async function handleGet(request: Request) {
   }
 
   const requestUrl = new URL(request.url);
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   if (!actor) {
     return NextResponse.json<AccountQuotaSnapshot>(
       createEmptyAccountQuotaSnapshot(nowMs),
@@ -138,6 +141,7 @@ async function handleGet(request: Request) {
         const targetUrl = `${apiBase}/v1/account/pool-preferences?userId=${encodeURIComponent(actor.userId)}`;
         const init: RequestInit = {
           method: 'GET',
+          redirect: 'manual',
           headers: {
             Accept: 'application/json',
             'X-Wireseal-Internal-Secret': secret,
@@ -147,7 +151,9 @@ async function handleGet(request: Request) {
         const res = gatewayService
           ? await gatewayService.fetch(targetUrl, init)
           : await fetch(targetUrl, init);
-        if (res.ok) {
+        if (res.status >= 300 && res.status < 400) {
+          await res.body?.cancel().catch(() => {});
+        } else if (res.ok) {
           const json = (await res.json().catch(() => ({}))) as {
             disabledZeroSignupPools?: unknown;
           };
@@ -187,6 +193,7 @@ async function handleGet(request: Request) {
       const targetUrl = `${apiBase}/v1/account/telemetry?${qs.toString()}`;
       const init: RequestInit = {
         method: 'GET',
+        redirect: 'manual',
         headers: {
           Accept: 'application/json',
           'X-Wireseal-Internal-Secret': secret,
@@ -196,6 +203,10 @@ async function handleGet(request: Request) {
       const res = gatewayService
         ? await gatewayService.fetch(targetUrl, init)
         : await fetch(targetUrl, init);
+      if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel().catch(() => {});
+        return { byProvider: {}, activeCooldowns: [], upstreamRateLimits: [] };
+      }
       if (!res.ok) {
         return { byProvider: {}, activeCooldowns: [], upstreamRateLimits: [] };
       }

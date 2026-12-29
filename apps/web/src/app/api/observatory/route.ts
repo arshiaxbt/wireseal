@@ -14,12 +14,23 @@ export async function GET() {
   try {
     const request = new Request(targetUrl, {
       headers: { Accept: 'application/json' },
+      redirect: 'manual',
       signal: AbortSignal.timeout(8_000),
     });
     const [res, integrity_routes] = await Promise.all([
-      gatewayService ? gatewayService.fetch(request) : fetch(request, { cache: 'no-store' }),
+      gatewayService
+        ? gatewayService.fetch(request)
+        : fetch(request, { cache: 'no-store', redirect: 'manual' }),
       getObservatoryIntegrityRoutes().catch(() => []),
     ]);
+
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      return NextResponse.json(
+        { error: 'Observatory upstream returned an unexpected redirect.' },
+        { status: 502, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
 
     if (!res.ok) {
       return NextResponse.json(

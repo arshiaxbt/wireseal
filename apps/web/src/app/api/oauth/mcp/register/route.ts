@@ -13,6 +13,60 @@ const DCR_RATE_WINDOW_MS = 60_000;
 const DCR_RATE_MAX_PER_IP = 20;
 const dcrIpHits = new Map<string, number[]>();
 
+async function readBoundedRequestText(
+  request: Request,
+  maxBytes: number,
+): Promise<
+  | { readonly ok: true; readonly text: string }
+  | { readonly ok: false; readonly reason: 'too_large' | 'read_error' }
+> {
+  const declaredLength = Number.parseInt(request.headers.get('content-length') ?? '', 10);
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    return { ok: false, reason: 'too_large' };
+  }
+
+  const reader = request.body?.getReader();
+  if (!reader) {
+    try {
+      const text = await request.text();
+      if (new TextEncoder().encode(text).byteLength > maxBytes) {
+        return { ok: false, reason: 'too_large' };
+      }
+      return { ok: true, text };
+    } catch {
+      return { ok: false, reason: 'read_error' };
+    }
+  }
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, reason: 'too_large' };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, reason: 'read_error' };
+  } finally {
+    reader.releaseLock();
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder().decode(merged) };
+}
+
 function isDcrRateLimited(ip: string, nowMs: number): boolean {
   const cutoff = nowMs - DCR_RATE_WINDOW_MS;
   const prev = dcrIpHits.get(ip);
@@ -59,27 +113,9 @@ export async function POST(request: Request) {
     );
   }
 
-  const declaredLength = Number.parseInt(request.headers.get('content-length') ?? '', 10);
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_DCR_BODY_BYTES) {
-    return NextResponse.json(
-      {
-        error: 'invalid_client_metadata',
-        error_description: 'Client registration metadata exceeds the 16 KB limit.',
-      },
-      {
-        status: 413,
-        headers: {
-          ...CORS_HEADERS,
-          'Cache-Control': 'no-store',
-        },
-      },
-    );
-  }
-
-  let body: unknown;
-  try {
-    const rawText = await request.text();
-    if (new TextEncoder().encode(rawText).byteLength > MAX_DCR_BODY_BYTES) {
+  const readResult = await readBoundedRequestText(request, MAX_DCR_BODY_BYTES);
+  if (!readResult.ok) {
+    if (readResult.reason === 'too_large') {
       return NextResponse.json(
         {
           error: 'invalid_client_metadata',
@@ -94,7 +130,24 @@ export async function POST(request: Request) {
         },
       );
     }
-    body = JSON.parse(rawText) as unknown;
+    return NextResponse.json(
+      {
+        error: 'invalid_client_metadata',
+        error_description: 'Request body must be valid JSON.',
+      },
+      {
+        status: 400,
+        headers: {
+          ...CORS_HEADERS,
+          'Cache-Control': 'no-store',
+        },
+      },
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = JSON.parse(readResult.text) as unknown;
   } catch {
     return NextResponse.json(
       {

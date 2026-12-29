@@ -1114,7 +1114,8 @@ export function KeysConsole({
 
     void fetch('/api/keys/consume-reveal', {
       method: 'POST',
-      headers: authHeaders(),
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: '{}',
     })
       .then(async (res) => {
         if (!res.ok) return;

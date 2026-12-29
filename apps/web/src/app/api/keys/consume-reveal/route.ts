@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 import { resolveCredentialActor } from '@/lib/credentials-store';
+import { checkCookieMutationCsrf } from '@/lib/csrf';
 import {
   buildNewKeyClearCookieHeader,
   verifyNewKeyRevealCookie,
@@ -37,7 +38,15 @@ export async function POST(request: Request) {
   const clearHeader = buildNewKeyClearCookieHeader(requestUrl);
   try {
     const reqHeaders = await headers();
-    const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+    const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+    if (csrfError) {
+      return withPrivateCacheHeaders(csrfError);
+    }
+
+    const actor = await resolveCredentialActor(reqHeaders, {
+      requestUrl,
+      disableCookieCache: true,
+    });
 
     if (!actor) {
       const response = withPrivateCacheHeaders(

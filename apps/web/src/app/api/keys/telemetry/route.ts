@@ -203,7 +203,10 @@ function emptyTelemetry(userId: string, daysRequested: number): AccountTelemetry
 async function handleGet(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
 
   if (!actor) {
     let resourceOrigin = 'https://wireseal.dev';

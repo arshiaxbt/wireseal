@@ -110,8 +110,14 @@ export async function GET(request: Request) {
   try {
     return withPrivateCacheHeaders(await handleGet(request));
   } catch {
-    const fallbackUrl = new URL(request.url);
-    return redirect303(`${fallbackUrl.origin}/keys?link_error=invalid_or_expired`);
+    let reqUrl: URL | undefined;
+    try {
+      reqUrl = new URL(request.url);
+    } catch {
+      reqUrl = undefined;
+    }
+    const baseUrl = await resolveBaseUrl(reqUrl).catch(() => 'https://wireseal.dev');
+    return redirect303(`${baseUrl}/keys?link_error=invalid_or_expired`);
   }
 }
 

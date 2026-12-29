@@ -211,6 +211,8 @@ export const TR_KEYS_UI: KeysUiStrings = {
   testAccountRouting: 'Hesap yönlendirmesini test et',
   reloadKeys: 'Anahtarları yeniden yükle',
   keysUnavailable: 'Anahtarlara erişilemiyor',
+  revokeUnconfirmed: 'İptal doğrulanamadı. Anahtarı kontrol etmek için sayfayı yenileyin.',
+  revokeCachePending: 'Anahtar iptal edildi. Ağ geçidi önbelleğinin güncellendiği doğrulanamadı.',
   usageEmptyConnectSourceBtn: 'Ücretsiz Kaynak Bağla',
   usageEmptyOpenConnectBtn: 'Bağlantı Rehberini Aç',
   usagePreviewNotice: 'Canlı telemetri, Kasa destekli hesaplarda eşitlenir.',

@@ -211,6 +211,8 @@ export const KO_KEYS_UI: KeysUiStrings = {
   testAccountRouting: '계정 라우팅 테스트',
   reloadKeys: '키 다시 불러오기',
   keysUnavailable: '키를 불러올 수 없습니다',
+  revokeUnconfirmed: '키 폐기 여부를 확인하지 못했습니다. 페이지를 새로고침해 확인하세요.',
+  revokeCachePending: '키가 폐기되었습니다. 게이트웨이 캐시 업데이트는 확인되지 않았습니다.',
   usageEmptyConnectSourceBtn: '무료 소스 연결',
   usageEmptyOpenConnectBtn: '연동 가이드 열기',
   usagePreviewNotice: '실시간 텔레메트리는 볼트 연동 계정에서 동기화됩니다.',

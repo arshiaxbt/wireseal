@@ -123,6 +123,8 @@ export interface KeysUiStrings {
   readonly testAccountRouting: string;
   readonly reloadKeys: string;
   readonly keysUnavailable: string;
+  readonly revokeUnconfirmed: string;
+  readonly revokeCachePending: string;
   readonly usageEmptyConnectSourceBtn: string;
   readonly usageEmptyOpenConnectBtn: string;
   readonly usagePreviewNotice: string;

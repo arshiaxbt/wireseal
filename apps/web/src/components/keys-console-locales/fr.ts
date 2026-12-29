@@ -211,6 +211,8 @@ export const FR_KEYS_UI: KeysUiStrings = {
   testAccountRouting: 'Tester le routage du compte',
   reloadKeys: 'Recharger les clés',
   keysUnavailable: 'Clés indisponibles',
+  revokeUnconfirmed: 'Révocation non confirmée. Rechargez la page pour vérifier la clé.',
+  revokeCachePending: 'Clé révoquée. Mise à jour du cache de la passerelle non confirmée.',
   usageEmptyConnectSourceBtn: 'Connecter une source gratuite',
   usageEmptyOpenConnectBtn: 'Ouvrir le guide Connect',
   usagePreviewNotice: 'La télémétrie en direct se synchronise sur les comptes reliés au coffre.',

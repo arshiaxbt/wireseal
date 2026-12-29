@@ -224,7 +224,7 @@ interface AccountIdentities {
 }
 
 interface VaultAction {
-  kind: 'test' | 'save' | 'remove' | 'pools';
+  kind: 'test' | 'save' | 'remove' | 'pools' | 'revoke';
   controller: AbortController;
   edited: boolean;
 }
@@ -764,6 +764,7 @@ export function KeysConsole({
   const [autoMintedBanner, setAutoMintedBanner] = React.useState(false);
   const [autoMintedModel, setAutoMintedModel] = React.useState<string | null>(null);
   const [revokingId, setRevokingId] = React.useState<string | null>(null);
+  const [revokeNotice, setRevokeNotice] = React.useState<'unconfirmed' | 'cache' | null>(null);
   const [editingKey, setEditingKey] = React.useState<MaskedApiKeyRecord | null>(null);
   const [envImportOpen, setEnvImportOpen] = React.useState(false);
   const revealRequestedRef = React.useRef(false);
@@ -1036,6 +1037,7 @@ export function KeysConsole({
     setMintTurnstileToken('');
     setMintTurnstileNonce((n) => n + 1);
     setRevokingId(null);
+    setRevokeNotice(null);
     setLinkSocialBusy(null);
     setLinkEmailInput('');
     setLinkEmailBusy(false);
@@ -1464,7 +1466,7 @@ export function KeysConsole({
 
   async function handleMintKey(event?: React.FormEvent) {
     event?.preventDefault();
-    if (pendingMint.current || mintChallengePending || !effectiveQuotaUserId ||
+    if (pendingMint.current || vaultActions.current.has('revoke') || mintChallengePending || !effectiveQuotaUserId ||
         activeAccount.current !== effectiveQuotaUserId) return;
     if (newKeyScopePreset === 'custom' && newKeyAllowedModels.length === 0) {
       setKeyRulesOpen(true);
@@ -1585,39 +1587,45 @@ export function KeysConsole({
   }
 
   async function handleRevokeKey(id: string) {
+    const target = keys.find((key) => key.id === id);
+    if (!target || pendingMint.current) return;
+    const action = beginVaultAction('revoke', 'revoke');
+    if (!action) return;
+    const { signal } = action.controller;
     setRevokingId(id);
-    setMintError(null);
+    setRevokeNotice(null);
     try {
-      const revokedTarget = keys.find((k) => k.id === id);
-      const res = await fetch('/api/keys', {
-        method: 'DELETE',
+      const { response, rawResponseBody } = await fetchBoundedText(fetch, '/api/keys', {
+        method: 'DELETE', signal,
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ id }),
-      });
-      if (res.ok) {
-        if (activeAccount.current !== effectiveQuotaUserId) return;
-        keyRevision.current++;
-        resetPing();
-        setKeys((prev) => prev.filter((k) => k.id !== id));
-        if (revokedTarget?.start) {
-          if (revealedKey?.startsWith(revokedTarget.start)) {
-            setRevealedKey(null);
-          }
-          if (lastMintedKey?.startsWith(revokedTarget.start)) {
-            setLastMintedKey(null);
-            clearChatTabSessionKey();
-          }
-        }
-      } else {
-        const errData = (await res.json().catch(() => ({}))) as { error?: string };
-        setMintError(
-          errData.error ?? `Failed to revoke API key (HTTP ${res.status}). Please retry.`,
-        );
+      }, { timeoutMs: 20_000, maxBytes: 16_384 });
+      if (signal.aborted) return;
+      const result = response.ok ? JSON.parse(rawResponseBody) : null;
+      if (result?.revoked !== true || result.id !== id) {
+        setRevokeNotice('unconfirmed');
+        return;
+      }
+      if (result.kvPurged !== true) setRevokeNotice('cache');
+      keyRevision.current++;
+      resetPing();
+      setKeys((prev) => prev.filter((k) => k.id !== id));
+      if (target.start && revealedKey?.startsWith(target.start)) {
+        setRevealedKey(null);
+        setAutoMintedBanner(false);
+        setAutoMintedModel(null);
+      }
+      if (target.start && lastMintedKey?.startsWith(target.start)) {
+        setLastMintedKey(null);
+        clearChatTabSessionKey();
       }
     } catch {
-      setMintError('Network error while revoking API key. Key remains active until confirmed.');
+      if (!signal.aborted) setRevokeNotice('unconfirmed');
     } finally {
-      setRevokingId(null);
+      if (vaultActions.current.get('revoke') === action) {
+        vaultActions.current.delete('revoke');
+        setRevokingId(null);
+      }
     }
   }
 
@@ -3199,7 +3207,7 @@ export function KeysConsole({
 
                             <button
                               type="submit"
-                              disabled={minting || mintChallengePending}
+                              disabled={minting || revokingId !== null || mintChallengePending}
                               className="cta-glint inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
                             >
                               {minting ? (
@@ -3706,6 +3714,11 @@ export function KeysConsole({
                       </Link>
                     </div>
 
+                    {revokeNotice && (
+                      <p role="alert" className="mb-2 text-xs text-failed">
+                        {revokeNotice === 'cache' ? ui.revokeCachePending : ui.revokeUnconfirmed}
+                      </p>
+                    )}
                     <div
                       tabIndex={0}
                       role="region"
@@ -3930,6 +3943,7 @@ export function KeysConsole({
                                       <button
                                         type="button"
                                         aria-haspopup="dialog"
+                                        disabled={revokingId !== null}
                                         onClick={(event) => {
                                           event.currentTarget.focus({ preventScroll: true });
                                           setEditingKey(snapshotKey(key));
@@ -3941,7 +3955,7 @@ export function KeysConsole({
                                       </button>
                                       <button
                                         type="button"
-                                        disabled={revokingId === key.id}
+                                        disabled={minting || revokingId !== null}
                                         onClick={() => void handleRevokeKey(key.id)}
                                         className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-failed disabled:opacity-50 instrument-press"
                                       >

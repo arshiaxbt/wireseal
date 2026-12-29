@@ -211,6 +211,8 @@ export const ZH_KEYS_UI: KeysUiStrings = {
   testAccountRouting: '测试账户路由',
   reloadKeys: '重新加载密钥',
   keysUnavailable: '暂时无法获取密钥',
+  revokeUnconfirmed: '未能确认密钥是否已撤销。请刷新页面查看。',
+  revokeCachePending: '密钥已撤销。尚未确认网关缓存是否已更新。',
   usageEmptyConnectSourceBtn: '连接免费来源',
   usageEmptyOpenConnectBtn: '打开接入指南',
   usagePreviewNotice: '正式保险库账户登录后同步实时遥测。',

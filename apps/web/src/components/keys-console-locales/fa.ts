@@ -211,6 +211,8 @@ export const FA_KEYS_UI: KeysUiStrings = {
   testAccountRouting: 'آزمایش مسیریابی حساب',
   reloadKeys: 'بارگیری دوبارهٔ کلیدها',
   keysUnavailable: 'کلیدها در دسترس نیستند',
+  revokeUnconfirmed: 'لغو کلید تأیید نشد. برای بررسی کلید صفحه را دوباره بارگیری کنید.',
+  revokeCachePending: 'کلید لغو شد. به‌روزرسانی حافظهٔ نهان درگاه تأیید نشد.',
   usageEmptyConnectSourceBtn: 'اتصال منبع رایگان',
   usageEmptyOpenConnectBtn: 'راهنمای اتصال',
   usagePreviewNotice: 'آمار زنده در حساب‌های دارای گاوصندوق همگام می‌شود.',

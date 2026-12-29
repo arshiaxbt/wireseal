@@ -211,6 +211,8 @@ export const AR_KEYS_UI: KeysUiStrings = {
   testAccountRouting: 'اختبار التوجيه للحساب',
   reloadKeys: 'إعادة تحميل المفاتيح',
   keysUnavailable: 'المفاتيح غير متاحة',
+  revokeUnconfirmed: 'لم يتأكد إلغاء المفتاح. أعد تحميل الصفحة للتحقق.',
+  revokeCachePending: 'أُلغي المفتاح. لم يتأكد تحديث ذاكرة التخزين المؤقت للبوابة.',
   usageEmptyConnectSourceBtn: 'ربط مصدر مجاني',
   usageEmptyOpenConnectBtn: 'فتح دليل الربط',
   usagePreviewNotice: 'تتزامن القياسات الحية على الحسابات المدعومة بالخزنة.',

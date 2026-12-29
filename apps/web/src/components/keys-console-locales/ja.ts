@@ -211,6 +211,8 @@ export const JA_KEYS_UI: KeysUiStrings = {
   testAccountRouting: 'アカウントのルーティングをテスト',
   reloadKeys: 'キーを再読み込み',
   keysUnavailable: 'キーを取得できません',
+  revokeUnconfirmed: 'キーの失効を確認できませんでした。ページを再読み込みして確認してください。',
+  revokeCachePending: 'キーは失効しました。ゲートウェイのキャッシュ更新は未確認です。',
   usageEmptyConnectSourceBtn: '無料ソースを接続',
   usageEmptyOpenConnectBtn: '接続ガイドを開く',
   usagePreviewNotice: 'ライブテレメトリはVault対応アカウントで同期されます。',

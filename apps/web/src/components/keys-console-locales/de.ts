@@ -211,6 +211,8 @@ export const DE_KEYS_UI: KeysUiStrings = {
   testAccountRouting: 'Konto-Routing testen',
   reloadKeys: 'Schlüssel neu laden',
   keysUnavailable: 'Schlüssel nicht verfügbar',
+  revokeUnconfirmed: 'Widerruf nicht bestätigt. Lade die Seite neu, um den Schlüssel zu prüfen.',
+  revokeCachePending: 'Schlüssel widerrufen. Aktualisierung des Gateway-Caches nicht bestätigt.',
   usageEmptyConnectSourceBtn: 'Gratis-Quelle verbinden',
   usageEmptyOpenConnectBtn: 'Setup-Guide öffnen',
   usagePreviewNotice: 'Live-Telemetrie wird bei Vault-Konten synchronisiert.',

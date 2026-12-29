@@ -211,6 +211,8 @@ export const RU_KEYS_UI: KeysUiStrings = {
   testAccountRouting: 'Проверить маршрутизацию аккаунта',
   reloadKeys: 'Загрузить ключи заново',
   keysUnavailable: 'Ключи недоступны',
+  revokeUnconfirmed: 'Отзыв ключа не подтверждён. Обновите страницу для проверки.',
+  revokeCachePending: 'Ключ отозван. Обновление кеша шлюза не подтверждено.',
   usageEmptyConnectSourceBtn: 'Подключить источник',
   usageEmptyOpenConnectBtn: 'Открыть гайд подключения',
   usagePreviewNotice: 'Живая телеметрия синхронизируется в аккаунтах с хранилищем.',

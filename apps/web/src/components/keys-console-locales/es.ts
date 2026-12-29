@@ -211,6 +211,8 @@ export const ES_KEYS_UI: KeysUiStrings = {
   testAccountRouting: 'Probar enrutamiento de la cuenta',
   reloadKeys: 'Recargar claves',
   keysUnavailable: 'Claves no disponibles',
+  revokeUnconfirmed: 'Revocación sin confirmar. Recarga la página para comprobar la clave.',
+  revokeCachePending: 'Clave revocada. No se ha confirmado la actualización de la caché de la puerta de enlace.',
   usageEmptyConnectSourceBtn: 'Conectar fuente gratis',
   usageEmptyOpenConnectBtn: 'Abrir guía de conexión',
   usagePreviewNotice: 'Telemetría en vivo al iniciar sesión con Bóveda.',

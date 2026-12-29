@@ -211,6 +211,8 @@ export const PT_KEYS_UI: KeysUiStrings = {
   testAccountRouting: 'Testar roteamento da conta',
   reloadKeys: 'Recarregar chaves',
   keysUnavailable: 'Chaves indisponíveis',
+  revokeUnconfirmed: 'Revogação não confirmada. Recarregue a página para verificar a chave.',
+  revokeCachePending: 'Chave revogada. Atualização do cache do gateway não confirmada.',
   usageEmptyConnectSourceBtn: 'Conectar fonte gratuita',
   usageEmptyOpenConnectBtn: 'Abrir guia de conexão',
   usagePreviewNotice: 'A telemetria ao vivo sincroniza em contas com cofre ativo.',

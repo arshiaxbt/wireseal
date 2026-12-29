@@ -211,6 +211,8 @@ export const EN_KEYS_UI: KeysUiStrings = {
   testAccountRouting: 'Test account routing',
   reloadKeys: 'Reload keys',
   keysUnavailable: 'Keys unavailable',
+  revokeUnconfirmed: 'Revocation unconfirmed. Reload to check the key.',
+  revokeCachePending: 'Key revoked. Gateway cache update unconfirmed.',
   usageEmptyConnectSourceBtn: 'Connect Free Source',
   usageEmptyOpenConnectBtn: 'Open Connect Guide',
   usagePreviewNotice: 'Live telemetry syncs on Vault-backed accounts.',

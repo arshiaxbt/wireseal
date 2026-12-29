@@ -566,6 +566,108 @@ describe('vault actions', () => {
   });
 });
 
+describe('key revocation', () => {
+  const button = () => probe.button(getServerMessages('en').keys.revoke);
+  function serve(reply: () => Promise<Response>) {
+    const calls: RequestInit[] = [];
+    fetcher.mockImplementation((url, init) => {
+      if (url !== '/api/keys' || init?.method !== 'DELETE') return respond(url, init);
+      calls.push(init);
+      return reply();
+    });
+    return calls;
+  }
+
+  it.each([
+    ['empty', () => new Response(null, { status: 204 })],
+    ['mismatched', () => Response.json({ revoked: true, id: 'other' })],
+    ['declined', () => Response.json({ revoked: false, id: keyRow.id })],
+    ['malformed', () => new Response('invalid')],
+    ['failed', () => Response.json({ error: 'unavailable' }, { status: 503 })],
+    ['redirected', () => new Response(null, { status: 307 })],
+  ] as const)('leaves the row and shows a visible error on a %s reply', async (_, reply) => {
+    serve(async () => reply());
+    await mount();
+    await act(async () => { button()!.props.onClick!(); });
+    expect(button()).toBeDefined();
+    expect(probe.find('role', 'alert')?.props.children).toBe(ui.revokeUnconfirmed);
+    expect(ui.revokeUnconfirmed).toBeTruthy();
+  });
+
+  it.each([true, false])('confirms the row once, with cache confirmation %s', async kvPurged => {
+    const calls = serve(async () => Response.json({ revoked: true, id: keyRow.id, kvPurged }));
+    await mount();
+    const revoke = button()!.props.onClick!;
+    await act(async () => { revoke(); revoke(); });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.redirect).toBe('manual');
+    expect(button()).toBeUndefined();
+    expect(Boolean(probe.find('children', ui.revokeCachePending))).toBe(!kvPurged);
+  });
+
+  it('waits for revocation before revealing a replacement', async () => {
+    const pending = Promise.withResolvers<Response>();
+    serve(() => pending.promise);
+    await mount();
+    await act(async () => { button()!.props.onClick!(); });
+    try {
+      await submitKey();
+      expect(requests.length).toBe(0);
+    } finally {
+      await act(async () => pending.resolve(Response.json({ revoked: true, id: keyRow.id, kvPurged: true })));
+    }
+    await act(async () => { await probe.find('id', 'new-key-form')!.props.onSubmit!({ preventDefault() {} }); });
+    expect(requests.length).toBe(1);
+  });
+
+  it('keeps delete inactive while a manual mint is pending', async () => {
+    const pending = Promise.withResolvers<Response>();
+    const calls: RequestInit[] = [];
+    fetcher.mockImplementation((url, init) => {
+      if (init?.method === 'POST' && url === '/api/keys') return pending.promise;
+      if (init?.method === 'DELETE') calls.push(init);
+      return respond(url, init);
+    });
+    await mount();
+    const revoke = button()!.props.onClick!;
+    await act(async () => { probe.find('aria-label', ui.newApiKey)!.props.onClick!(); });
+    await act(async () => { void probe.find('id', 'new-key-form')!.props.onSubmit!({ preventDefault() {} }); });
+    try {
+      await act(async () => { revoke(); });
+      expect(calls).toHaveLength(0);
+      expect(button()?.props.disabled).toBe(true);
+    } finally {
+      await act(async () => pending.resolve(new Response(null, { status: 503 })));
+    }
+    expect(button()?.props.disabled).toBe(false);
+  });
+
+  it('cancels the old response even if the same account becomes active again', async () => {
+    const pending = Promise.withResolvers<Response>();
+    const calls = serve(() => pending.promise);
+    await mount();
+    await act(async () => { button()!.props.onClick!(); });
+    for (const id of ['b', 'a']) {
+      state.session = { user: { id } };
+      await probe.render();
+    }
+    await act(async () => pending.resolve(Response.json({ revoked: true, id: keyRow.id, kvPurged: true })));
+    expect(calls[0]?.signal?.aborted).toBe(true);
+    expect(button()).toBeDefined();
+    expect(probe.find('children', ui.revokeUnconfirmed)).toBeUndefined();
+  });
+
+  it('translates both revocation outcomes', async () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      const copy = await loadKeysUiStrings(locale);
+      for (const field of ['revokeUnconfirmed', 'revokeCachePending'] as const) {
+        expect(copy[field]?.trim()).toBeTruthy();
+        if (locale !== 'en') expect(copy[field]).not.toBe(ui[field]);
+      }
+    }
+  });
+});
+
 describe('First key and test request', () => {
   it.each(SUPPORTED_LOCALES)('keeps CoArena training consent independent of model counts in %s', async (locale) => {
     const { complianceByGate } = await loadKeysUiStrings(locale);

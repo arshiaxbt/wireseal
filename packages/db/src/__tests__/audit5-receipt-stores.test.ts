@@ -246,6 +246,59 @@ class Bucket implements R2BucketLike {
   }
 }
 
+describe('Incident feed parity', () => {
+  it('keeps older unexpired incidents when no time window was requested', async () => {
+    const { store, db } = sqliteStore();
+    try {
+      const row = receipt(71, { issuedAt: iso(NOW - 36 * HOUR), silentSwapDetected: true });
+      for (const driver of [store, new InMemoryReceiptStore(), new R2ReceiptStore(new Bucket())]) {
+        await driver.putReceipt(row);
+        expect((await driver.listIncidents(1)).map(r => r.receiptId)).toEqual([row.receiptId]);
+        expect(await driver.listIncidents(1, since)).toEqual([]);
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('fills a D1 page past invalid incident rows and keeps the selected time window', async () => {
+    const { store, db } = sqliteStore();
+    try {
+      for (const i of [1, 2, 3]) await store.putReceipt(receipt(i, { silentSwapDetected: true }));
+      db.prepare('UPDATE receipts SET receipt_json = ? WHERE receipt_id = ?').run('{', receipt(3).receiptId);
+      expect((await store.listIncidents(1)).map(r => r.receiptId)).toEqual([receipt(2).receiptId]);
+      expect((await store.listIncidents(2, since, { silentSwapsOnly: true })).map(r => r.receiptId)).toEqual([
+        receipt(2).receiptId, receipt(1).receiptId,
+      ]);
+      expect(await store.listIncidents(2, receipt(3).issuedAt)).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it.each([false, true])('keeps tied multi-incident prefixes stable across limits (reverse=%s)', async reverse => {
+    const { store, db } = sqliteStore();
+    const memory = new InMemoryReceiptStore();
+    const issuedAt = iso(NOW - HOUR);
+    try {
+      const rows = [
+        receipt(2, { issuedAt, silentSwapDetected: true, toolCallSafety: 'blocked-undeclared' }),
+        receipt(3, { issuedAt, silentSwapDetected: true }),
+        receipt(1, { issuedAt, toolCallSafety: 'malformed-json' }),
+      ];
+      for (const row of reverse ? rows.reverse() : rows) {
+        await store.putReceipt(row);
+        await memory.putReceipt(row);
+      }
+      for (const limit of [1, 2, 3, 4]) {
+        expect(await store.listIncidents(limit)).toEqual(await memory.listIncidents(limit));
+      }
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe('Audit #5 R2 receipt indexes', () => {
   it('#36 makes zero GETs for idle pending and expiry passes and reads only occupied 24h partitions', async () => {
     const bucket = new Bucket();

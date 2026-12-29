@@ -690,24 +690,38 @@ export class D1ReceiptStore implements ReceiptStore {
     const since = sinceIso ? Date.parse(sinceIso) : null;
     const until = Date.parse(filter?.untilIso ?? nowIso);
     if (!Number.isFinite(until) || (since !== null && (!Number.isFinite(since) || since > until))) return [];
-    const res = await this.db
-      .prepare(
-        `SELECT receipt_id, receipt_json, merkle_index, merkle_root
-         FROM receipts
-         WHERE expires_at > ? AND issued_at >= ? AND issued_at <= ?
-           AND upstream_provider <> 'wireseal-sandbox'
-           AND (silent_swap_detected = 1
-                ${filter?.silentSwapsOnly ? '' : "OR tool_call_safety IN ('blocked-undeclared', 'malformed-json')"})
-         ORDER BY issued_at DESC
-         LIMIT ?`,
-      )
-      .bind(nowIso, since === null ? '' : new Date(since).toISOString(), new Date(until).toISOString(), safeLimit)
-      .all<D1ReceiptRow>();
-
+    // Order ties by the first emitted incident ID (swap, tool block, tool JSON).
+    // Only advance past malformed rows after reading the rest of the requested page.
+    const statement = this.db.prepare(
+      `SELECT receipt_id, receipt_json, merkle_index, merkle_root
+       FROM receipts
+       WHERE expires_at > ? AND issued_at >= ? AND issued_at <= ?
+         AND upstream_provider <> 'wireseal-sandbox'
+         AND (silent_swap_detected = 1
+              ${filter?.silentSwapsOnly ? '' : "OR tool_call_safety IN ('blocked-undeclared', 'malformed-json')"})
+       ORDER BY issued_at DESC,
+         CASE WHEN silent_swap_detected = 1 THEN 0 WHEN tool_call_safety = 'blocked-undeclared' THEN 1 ELSE 2 END,
+         receipt_id ASC
+       LIMIT ? OFFSET ?`,
+    );
+    const start = since === null ? '' : new Date(since).toISOString();
+    const end = new Date(until).toISOString();
     const receipts: WiresealReceipt[] = [];
-    for (const row of requireD1Success(res).results ?? []) {
-      const receipt = parseD1ReceiptRow(row);
-      if (receipt) receipts.push(receipt);
+    let offset = 0;
+    while (receipts.length < safeLimit) {
+      const size = Math.min(500, Math.max(offset ? 32 : 1, safeLimit - receipts.length));
+      const response = await statement.bind(nowIso, start, end, size, offset).all<D1ReceiptRow>();
+      const rows = requireD1Success(response).results ?? [];
+      for (const row of rows) {
+        const receipt = parseD1ReceiptRow(row);
+        if (!receipt || receipt.upstreamProvider === 'wireseal-sandbox') continue;
+        const toolIncident = receipt.toolCallSafety === 'blocked-undeclared' || receipt.toolCallSafety === 'malformed-json';
+        if (!receipt.silentSwapDetected && (filter?.silentSwapsOnly || !toolIncident)) continue;
+        receipts.push(receipt);
+        if (receipts.length === safeLimit) break;
+      }
+      if (rows.length < size) break;
+      offset += rows.length;
     }
     return extractIncidentsFromReceipts(receipts, safeLimit, filter?.silentSwapsOnly);
   }

@@ -106,7 +106,6 @@ const LEGACY_INDEX_READY = INDEX_META + 'ready';
 const RECEIPT_INDEX_READY = INDEX_META + 'utc/ready';
 // Readers can encounter the repair pointer before its writer has dispatched the envelope.
 const INDEX_INTENT_GRACE_MS = 5 * 60_000;
-const HOUR_MS = 3_600_000;
 
 function utc(iso: string): string {
   return new Date(iso).toISOString();
@@ -713,9 +712,9 @@ export class R2ReceiptStore implements ReceiptStore {
     return (await this.getCompactionWindowSummary24h(sinceIso)).hourlyByModel;
   }
 
-  private async *readHours<T>(prefix: string, sinceIso: string): AsyncGenerator<T> {
+  private async *readHours<T>(prefix: string, sinceIso?: string): AsyncGenerator<T> {
     await this.ensureIndexes();
-    const start = prefix + hourOf(sinceIso);
+    const start = sinceIso ? prefix + hourOf(sinceIso) : prefix;
     for await (const key of this.listKeys(prefix, 32, start)) {
       if (key < start) continue;
       const obj = await this.bucket.get(key);
@@ -761,14 +760,14 @@ export class R2ReceiptStore implements ReceiptStore {
 
   async listIncidents(
     limit = 50,
-    sinceIso = new Date(Date.now() - 24 * HOUR_MS).toISOString(),
+    sinceIso?: string,
     filter?: IncidentFilter,
   ): Promise<IncidentRecord[]> {
     const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 50;
     const now = Date.now();
-    const since = Date.parse(sinceIso);
+    const since = sinceIso ? Date.parse(sinceIso) : -Infinity;
     const until = filter?.untilIso ? Date.parse(filter.untilIso) : now;
-    if (!Number.isFinite(since) || !Number.isFinite(until) || since > until) return [];
+    if (Number.isNaN(since) || !Number.isFinite(until) || since > until) return [];
     const results: IncidentRecord[] = [];
     for await (const records of this.readHours<HourIncidents>('incidents/', sinceIso)) {
       for (const { expiresMs, incidents } of Object.values(records)) {

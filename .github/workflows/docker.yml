@@ -8,9 +8,12 @@ on:
       - 'Dockerfile'
       - '.dockerignore'
       - 'docker-compose.yml'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
       - 'apps/gateway/**'
       - 'packages/shared/**'
       - 'packages/db/**'
+      - 'packages/verify-cli/package.json'
       - '.github/workflows/docker.yml'
   release:
     types: [published]
@@ -61,10 +64,16 @@ jobs:
         id: revision
         env:
           EXPECTED_SHA: ${{ inputs.release_sha || github.sha }}
+          TAG_CANDIDATE: ${{ env.RELEASE_TAG }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           echo "short=${EXPECTED_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          if [[ -z "${TAG_CANDIDATE}" && "${GITHUB_REF:-}" == "refs/heads/main" ]] || [[ "${TAG_CANDIDATE}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "tag_latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag_latest=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
@@ -95,7 +104,7 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
             name=docker.io/${{ env.IMAGE_NAME }},enable=${{ env.PUBLISH_DOCKERHUB }}
           tags: |
-            type=raw,value=latest,enable=${{ !env.RELEASE_TAG && github.ref == 'refs/heads/main' }}
+            type=raw,value=latest,enable=${{ steps.revision.outputs.tag_latest == 'true' }}
             type=semver,pattern={{version}},value=${{ env.RELEASE_TAG }},enable=${{ env.RELEASE_TAG != '' }}
             type=semver,pattern={{major}}.{{minor}},value=${{ env.RELEASE_TAG }},enable=${{ env.RELEASE_TAG != '' }}
             type=raw,value=sha-${{ steps.revision.outputs.short }},priority=100

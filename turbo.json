@@ -17,6 +17,14 @@
     "dev": {
       "cache": false,
       "persistent": true
+    },
+    "deploy:staging": {
+      "dependsOn": ["^build"],
+      "cache": false
+    },
+    "deploy:prod": {
+      "dependsOn": ["^build"],
+      "cache": false
     }
   }
 }

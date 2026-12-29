@@ -18,7 +18,7 @@
   <a href="https://www.bestpractices.dev/projects/18713"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/18713/badge"></a>
   <a href="https://www.npmjs.com/package/@wireseal/sdk"><img alt="npm @wireseal/sdk" src="https://img.shields.io/npm/v/@wireseal/sdk?style=flat-square&label=%40wireseal%2Fsdk&color=10B981"></a>
   <a href="https://pypi.org/project/wireseal/"><img alt="PyPI wireseal" src="https://img.shields.io/pypi/v/wireseal?style=flat-square&label=pypi%20wireseal&color=059669"></a>
-  <a href="https://glama.ai/mcp/servers/arshiaxbt/wireseal"><img alt="Glama MCP" src="https://img.shields.io/badge/MCP-Glama%20Verified-18181B?style=flat-square"></a>
+  <a href="https://glama.ai/mcp/servers/arshiaxbt/wireseal"><img alt="Listed on Glama" src="https://img.shields.io/badge/MCP-Listed%20on%20Glama-18181B?style=flat-square"></a>
   <a href="LICENSE"><img alt="Server License: AGPL-3.0-only" src="https://img.shields.io/badge/Server-AGPL--3.0--only-18181B?style=flat-square"></a>
   <a href="LICENSE-APACHE-2.0"><img alt="SDK & CLI License: Apache-2.0" src="https://img.shields.io/badge/SDK%20%26%20CLI-Apache--2.0-10B981?style=flat-square"></a>
 </p>
@@ -65,10 +65,10 @@ brew tap arshiaxbt/tap
 brew install wireseal
 ```
 
-> **The Free Quota Math (`$0.00`, 0 Credit Cards):**
-> - Single free provider (OpenRouter `$0`): **`50 req/day`** — runs out mid-session.
-> - Wireseal 1-Click OAuth Stack (**OpenRouter + Kilo + BazaarLink + OrcaRouter + Cloudflare Workers AI + Kado**): **`2,500–5,500+ req/day`** via automatic `402`/`429` failover (`wireseal/never-stop`).
-> - Add **`:cache`** + **`:compact`** + session-sticky prompt caching: stretches effective daily capacity another **`2x–4x`** while keeping **`0%` BYOK markup**.
+> **Stacking Zero-Card Free Quotas (`$0.00` AI Spend, `0%` BYOK Markup):**
+> - A single free tier (such as OpenRouter's `$0` tier at `50 req/day`) often exhausts mid-session.
+> - Wireseal stacks your connected **1-Click OAuth providers**, **default-on zero-signup pools**, and **personal BYOK keys** behind automatic `402`/`429` failover (`wireseal/never-stop`), deriving per-provider quota windows dynamically from the shared catalog ([`@wireseal/shared/provider-quotas`](packages/shared/src/provider-quotas.ts)) and live upstream `x-ratelimit-*` headers.
+> - Estimate daily request & token capacity for your exact connected stack in the **[Pool Advisor & Quota Calculator](https://wireseal.dev/keys)** or inspect live routes at **[wireseal.dev/models](https://wireseal.dev/models)** — and stretch eligible non-streaming calls further with **`:cache`**, **`:compact`**, and session-sticky prompt caching.
 
 ---
 
@@ -88,7 +88,7 @@ Two reasons developers avoid free AI tiers — and how Wireseal solves both toge
 | `$0` Edge Cache (`:cache`), `:compact`, zero-key `:online` search | **Yes** | Paid (`$4/1K`) | Cache Only | Redis / Plugin |
 | Scoped Keys (RPM/RPD/TPD, expiry, allowlists) + Broadcast OTLP/Langfuse | **Yes** | Yes | Yes | Yes |
 | BYOK Vault & Markup | **100 slots · `0%`** | `5%` overage | SaaS / Usage | `0%` (VPS) |
-| Self-Host Free Tier | **Docker / CF + Neon (`$0/mo`)** | SaaS only | Managed / SaaS | VPS / Docker |
+| Self-Hosting | **Docker · Railway · CF Workers + Neon** *(infra tier-dependent)* | SaaS only | Managed / SaaS | VPS / Docker |
 
 **When to use Wireseal vs. OpenRouter/Portkey:**
 - **Use Wireseal** when you want `$0.00` recurring free models across multiple zero-card pools, `0%` BYOK markup, RAM-only secret redaction before calling non-ZDR hosts, or a signed record of the gateway’s routing observations.
@@ -137,9 +137,13 @@ By default the gateway stores a 1% sample of ordinary receipts. The header reque
 
 For signed SSE streams, read the `: wireseal-receipt {...}` comment **before** the terminal frame (`data: [DONE]` or Anthropic `event: message_stop`). This summary and the HTTP headers omit some signed fields. See the [receipt format](docs/CRYPTOGRAPHY.md).
 
-**Privacy and caching.** `:redact` masks recognized secrets in supported content. It does not enable `:zdr`. Request both for private code. `:zdr` restricts routing and bypasses response caching. Explicit caching can apply to unstructured Chat Completions streams and to redaction requests with zero matches. Send `X-Wireseal-Cache: no-store` to opt out even when caching is enabled on the key. See the [cache rules](docs/MODIFIERS.md#response-cache).
+**Privacy and caching.** `:redact` masks recognized secrets in supported content in RAM. It does not enable `:zdr`; request both (`:zdr:redact`) for private code. Response caching (`:cache`) **always bypasses (`X-Wireseal-Cache: BYPASS`) on streaming requests (`stream: true`) and on active `:redact` requests (even when zero secrets are matched)**, as well as when `:zdr`, `:online`, or `X-Wireseal-Cache: no-store` is active. Send `X-Wireseal-Cache: no-store` to opt out even when caching is enabled on the key. See the [cache rules](docs/MODIFIERS.md#response-cache).
 
-The [native provider](packages/ai-sdk-provider) in this tree targets Vercel AI SDK v6 (`ai@6`, provider 2.x, `ProviderV3`). Provider 1.x targets AI SDK v5. Use the matching major versions for per-request `providerMetadata.wireseal`.
+The [native provider](packages/ai-sdk-provider) in this tree targets Vercel AI SDK v6 (`ai@6`, provider 2.x, `ProviderV3`). Provider 1.x targets AI SDK v5. Use the matching major versions for per-request `providerMetadata.wireseal`:
+
+```bash
+npm install ai@6 @wireseal/ai-sdk-provider@2
+```
 
 ```ts
 import { generateText } from 'ai';
@@ -244,7 +248,7 @@ Connect directly over Streamable HTTP (`https://api.wireseal.dev/mcp` · OAuth 2
 
 - **[Modifiers, Virtual Aliases & Routing](docs/MODIFIERS.md)** — `:zdr`, `:fast`, `:fallback`, `:never-stop`, `:redact`, `:compact`, `:online`, `:cache`, granular `provider` preferences, and session-sticky prompt caching.
 - **[Cryptography & Transparency Log](docs/CRYPTOGRAPHY.md)** — Ed25519 receipts, RFC 6962 C2SP `tlog-tiles`, JWKS, local verification, Anti-StealC firewall, and AES-256-GCM vault encryption.
-- **[Self-Hosting Guide](docs/SELF_HOSTING.md)** — 1-command `docker compose up -d`, standalone Node/Bun, or 1-Click Deploy to Cloudflare Workers Free + [Neon Serverless Postgres](https://neon.com) Free (`$0/mo` up to ~`48K req/day`).
+- **[Self-Hosting Guide](docs/SELF_HOSTING.md)** — 1-command `docker compose up -d`, standalone Node/Bun, or 3-Worker Cloudflare Workers + [Neon Serverless Postgres](https://neon.com) deployment (`0%` BYOK markup and Zero-Operator-AI-Spend; hosting infrastructure costs depend on your workload and cloud/VPS tier, starting on Cloudflare & Neon free tiers for low-volume personal use).
 - **[Live Observatory](https://wireseal.dev/observatory)** · **[Changelog](CHANGELOG.md)** · **[Roadmap](ROADMAP.md)** · **[Live Machine Docs (`llms-full.txt`)](https://wireseal.dev/llms-full.txt)**
 
 <picture>
@@ -269,21 +273,22 @@ flowchart LR
 
 ---
 
-## Packages, Versions & Licensing
+## Packages, Releases & Licensing
 
-Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, providers, and cryptographic verification anywhere under **Apache-2.0**, while the hosted gateway and portal remain transparent **AGPL-3.0-only**:
+Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, providers, and cryptographic verification anywhere under **Apache-2.0**, while the hosted gateway and portal remain transparent **AGPL-3.0-only**. Published client packages version independently on npm/PyPI, whereas internal monorepo workspaces (`apps/*` and `packages/db`) keep `"private": true` (`0.1.0` package manifests) and ship together under the `v5.3.x` product release:
 
-| Package | Version | License | Role |
+| Workspace / Package | Distribution / Release | License | Role |
 | :--- | :---: | :---: | :--- |
-| [`@wireseal/shared`](packages/shared) | `3.9.x` | [Apache-2.0](packages/shared/LICENSE) | Model catalogs, modifiers, Ed25519 receipts, RFC 6962 Merkle, AES-256-GCM |
-| [`@wireseal/sdk`](packages/sdk) | `2.4.x` | [Apache-2.0](packages/sdk/LICENSE) | Zero-dependency TypeScript/JS SDK with local Ed25519 verification |
-| [`@wireseal/ai-sdk-provider`](packages/ai-sdk-provider) | `2.0.x` | [Apache-2.0](packages/ai-sdk-provider/LICENSE) | Native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `EmbeddingModelV3` / `ImageModelV3`) |
-| [`wireseal`](packages/python-sdk) *(PyPI)* | `2.4.x` | [Apache-2.0](packages/python-sdk/LICENSE) | Sync + `AsyncWireseal` Python 3.10+ SDK (`py.typed`, all 17 endpoints) |
-| [`@wireseal/cli`](packages/cli) / [`wireseal-verify`](packages/verify-cli) | `4.5.0` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep CLI (`init`, `login`, `doctor`, `completion`, `models`, `usage`, `chat`, `diff`, `log-verify`, `mcp`) |
-| [`@wireseal/db`](packages/db) | `5.3.x` | [AGPL-3.0-only](packages/db/LICENSE) | Drizzle schemas for Neon Postgres, D1 receipt store & R2 NDJSON shards |
-| [`@wireseal/gateway`](apps/gateway) | `5.3.x` | [AGPL-3.0-only](apps/gateway/LICENSE) | Cloudflare Worker OpenAI/Anthropic/MCP/Decision/Multimodal gateway |
-| [`@wireseal/verifier`](apps/verifier) | `5.3.x` | [AGPL-3.0-only](apps/verifier/LICENSE) | C2SP Merkle compactor & opt-in BYOK TrustScore probe verifier |
-| [`@wireseal/web`](apps/web) | `5.3.x` | [AGPL-3.0-only](apps/web/LICENSE) | Next.js 16 portal, `/observatory`, `/keys`, `/verify`, WebMCP (12 languages incl. FA/AR RTL) |
+| [`@wireseal/shared`](packages/shared) | npm `3.9.x` | [Apache-2.0](packages/shared/LICENSE) | Model catalogs, modifiers, Ed25519 receipts, RFC 6962 Merkle, AES-256-GCM |
+| [`@wireseal/sdk`](packages/sdk) | npm `2.4.x` | [Apache-2.0](packages/sdk/LICENSE) | Zero-dependency TypeScript/JS SDK with local Ed25519 verification |
+| [`@wireseal/ai-sdk-provider`](packages/ai-sdk-provider) | npm `2.0.x` | [Apache-2.0](packages/ai-sdk-provider/LICENSE) | Native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `EmbeddingModelV3` / `ImageModelV3`) |
+| [`wireseal`](packages/python-sdk) *(PyPI)* | PyPI `2.4.x` | [Apache-2.0](packages/python-sdk/LICENSE) | Sync + `AsyncWireseal` Python 3.10+ SDK (`py.typed`, all 17 endpoints) |
+| [`@wireseal/cli`](packages/cli) | npm `4.5.x` | [Apache-2.0](packages/cli/LICENSE) | Official developer CLI (`init`, `login`, `run`, `doctor`, `completion`, `models`, `usage`, `chat`, `mcp`) |
+| [`wireseal-verify`](packages/verify-cli) | npm `4.5.x` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep Ed25519 & C2SP Merkle verifier + local stdio MCP bridge |
+| [`@wireseal/db`](packages/db) | Private (`0.1.0` manifest · `v5.3.x` release) | [AGPL-3.0-only](packages/db/LICENSE) | Drizzle schemas for Neon Postgres, D1 receipt store & R2 NDJSON shards |
+| [`@wireseal/gateway`](apps/gateway) | Private (`0.1.0` manifest · `v5.3.x` release) | [AGPL-3.0-only](apps/gateway/LICENSE) | Cloudflare Worker OpenAI/Anthropic/MCP/Decision/Multimodal gateway |
+| [`@wireseal/verifier`](apps/verifier) | Private (`0.1.0` manifest · `v5.3.x` release) | [AGPL-3.0-only](apps/verifier/LICENSE) | C2SP Merkle compactor & opt-in BYOK TrustScore probe verifier |
+| [`@wireseal/web`](apps/web) | Private (`0.1.0` manifest · `v5.3.x` release) | [AGPL-3.0-only](apps/web/LICENSE) | Next.js 16 portal, `/observatory`, `/keys`, `/verify`, `/kyoto`, WebMCP (12 languages incl. FA/AR RTL) |
 
 - **No-Core-Gutting Pledge:** Core gateway routing, Ed25519 signing, C2SP Merkle logging, `0%`-markup BYOK vault, all 8 modifiers, Anti-StealC firewall, and portal features remain open source forever ([CONTRIBUTING.md](CONTRIBUTING.md#no-core-gutting-pledge)).
 - **Commercial License & Enterprise SLA:** Need to embed Wireseal Gateway (`apps/*`) inside closed-source software without `AGPL-3.0-only` copyleft obligations, or want a commercial support SLA? Contact [`support@wireseal.dev`](mailto:support@wireseal.dev).

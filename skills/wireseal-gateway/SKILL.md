@@ -40,6 +40,10 @@ npx @wireseal/cli login
 # Auto-configure Claude Code, Cursor, Cline, OpenCode, Codex, Windsurf, Zed, Continue, Aider, Roo Code, Open WebUI, or .env
 npx @wireseal/cli init
 
+# Ephemerally launch a coding agent through Wireseal with zero permanent config mutation
+wireseal run -- <claude|codex|opencode>
+npx @wireseal/cli run --model wireseal/never-stop --zdr --redact -- claude
+
 # Explore catalog, run prompts, inspect usage, manage combos & cooldowns
 npx @wireseal/cli models --zdr
 npx @wireseal/cli chat "Summarize this diff" --model wireseal/never-stop --zdr --redact
@@ -60,22 +64,20 @@ Covers all gateway endpoints plus offline WebCrypto Ed25519 receipt verification
 import { createWiresealClient } from '@wireseal/sdk';
 
 const client = createWiresealClient({ apiKey: process.env.WIRESEAL_API_KEY! });
-const { data, meta } = await client.chat.completions.create(
-  {
-    model: 'wireseal/never-stop',
-    messages: [{ role: 'user', content: 'Explain Ed25519 receipts.' }],
-    modifiers: { zdr: true, redact: true },
-  },
-  { headers: { 'X-Wireseal-Persist-Receipt': 'true' } },
-);
+const { data, meta } = await client.chat.completions.create({
+  model: 'wireseal/never-stop',
+  messages: [{ role: 'user', content: 'Explain Ed25519 receipts.' }],
+  modifiers: { zdr: true, redact: true },
+  headers: { 'X-Wireseal-Persist-Receipt': 'true' },
+});
 if (meta.receiptId) {
   const check = await client.receipts.verify(meta.receiptId);
   console.log(check.valid);
 }
 ```
 
-### Vercel AI SDK (`@wireseal/ai-sdk-provider`)
-Native `ProviderV2` / `LanguageModelV2` with concurrency-safe per-call `providerMetadata.wireseal` (including SSE `: wireseal-receipt` trailer extraction on `streamText`):
+### Vercel AI SDK v6 (`@wireseal/ai-sdk-provider`)
+Native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `EmbeddingModelV3` / `ImageModelV3`) with concurrency-safe per-call `providerMetadata.wireseal` (including SSE `: wireseal-receipt` trailer extraction on `streamText`):
 ```ts
 import { generateText } from 'ai';
 import { wireseal } from '@wireseal/ai-sdk-provider';
@@ -107,7 +109,7 @@ async def example():
 
 ## MCP Server Tools
 Use Streamable HTTP at `https://api.wireseal.dev/mcp` or the local stdio bridge `npx @wireseal/cli mcp`. For read-only documentation use `https://api.wireseal.dev/docs/mcp`.
-- Anonymous tools include `wireseal_list_live_models`, `wireseal_verify_receipt`.
+- Anonymous tools include `wireseal_list_live_models`, `wireseal_verify_receipt`, `wireseal_get_live_observatory`, `wireseal_can_run`.
 - Authenticated tools include `wireseal_check_pool_health`, `wireseal_list_recent_receipts`, `wireseal_delegate_subtask`, `wireseal_score_decision`, `wireseal_extract_ocr`, `wireseal_create_embeddings`, `wireseal_generate_image`, `wireseal_transcribe_audio`.
 
 ## Composable Modifiers (Append in Any Order)
@@ -115,7 +117,7 @@ Use Streamable HTTP at `https://api.wireseal.dev/mcp` or the local stdio bridge 
 - `:zdr` — fail-closed (`HTTP 422`) Zero Data Retention routing
 - `:redact` — reversible RAM-only secret & PII scrubbing before upstream egress
 - `:compact` — deterministic prompt compaction
-- `:cache` — `$0` edge exact-match response caching
+- `:cache` — `$0` edge exact-match response caching (always bypasses on streaming, `:zdr`, `:online`, and active `:redact`)
 - `:online` — zero-key live web search grounding with dated citations
 - `:fast` — lowest time-to-first-token route selection
 - `:fallback` — enable cross-provider fallback chain

@@ -6,9 +6,6 @@ exclude_patterns = [
   "**/.next/**",
   "**/.open-next/**",
   "**/coverage/**",
-  "**/*.test.ts",
-  "**/*.test.tsx",
-  "**/*.spec.ts",
   "docs/assets/**",
 ]
 
@@ -17,7 +14,9 @@ test_patterns = [
   "packages/python-sdk/tests/**",
   "**/*.test.ts",
   "**/*.test.tsx",
+  "**/*.test.mjs",
   "**/*.spec.ts",
+  "**/*.spec.tsx",
 ]
 
 [[analyzers]]

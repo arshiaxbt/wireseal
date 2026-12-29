@@ -126,4 +126,56 @@ test('self-hosting defaults and contribution links stay usable', () => {
       '[CLA.md](https://github.com/arshiaxbt/wireseal/blob/main/CLA.md)',
     ),
   );
+  const bugReport = read('.github/ISSUE_TEMPLATE/bug_report.yml');
+  assert.ok(
+    bugReport.includes('https://github.com/arshiaxbt/wireseal/blob/main/SECURITY.md'),
+  );
+  assert.ok(!bugReport.includes('../../SECURITY.md'));
+  for (const pkg of [
+    'packages/shared',
+    'packages/sdk',
+    'packages/ai-sdk-provider',
+    'packages/cli',
+    'packages/verify-cli',
+    'packages/python-sdk',
+  ]) {
+    assert.ok(bugReport.includes(pkg), `bug_report.yml missing ${pkg}`);
+    assert.ok(
+      read('.github/ISSUE_TEMPLATE/feature_request.yml').includes(pkg),
+      `feature_request.yml missing ${pkg}`,
+    );
+    assert.ok(
+      read('.github/PULL_REQUEST_TEMPLATE.md').includes(pkg),
+      `PULL_REQUEST_TEMPLATE.md missing ${pkg}`,
+    );
+    assert.ok(read('CONTRIBUTING.md').includes(pkg), `CONTRIBUTING.md missing ${pkg}`);
+    assert.ok(read('SECURITY.md').includes(pkg), `SECURITY.md missing ${pkg}`);
+  }
+});
+
+test('docker latest tagging, canary observatory checks, synthetic MCP Apps, and DeepSource test globs stay aligned', () => {
+  const docker = read('.github/workflows/docker.yml');
+  for (const p of ['pnpm-lock.yaml', 'pnpm-workspace.yaml', 'packages/verify-cli/package.json']) {
+    assert.ok(docker.includes(`'${p}'`), `docker.yml missing path ${p}`);
+  }
+  assert.ok(docker.includes("type=raw,value=latest,enable=${{ steps.revision.outputs.tag_latest == 'true' }}"));
+
+  const canary = read('.github/workflows/live-canary.yml');
+  assert.ok(canary.includes('wireseal-verify@4.5.0'));
+  assert.ok(!canary.includes('wireseal-verify@4.4.0'));
+  assert.ok(canary.includes('d.generated_at') && canary.includes('d.summary') && canary.includes('d.providers.length === 0'));
+
+  const uptime = read('.github/workflows/synthetic-uptime.yml');
+  for (const uri of [
+    'ui://wireseal/model-picker',
+    'ui://wireseal/receipt-verifier',
+    'ui://wireseal/live-observatory',
+  ]) {
+    assert.ok(uptime.includes(uri), `synthetic-uptime.yml missing ${uri}`);
+  }
+  assert.ok(uptime.includes('wireseal-jwks.json') && uptime.includes('crypto.verify'));
+
+  const deepsource = read('.deepsource.toml');
+  const excludeBlock = deepsource.split('test_patterns')[0];
+  assert.ok(!excludeBlock.includes('*.test.ts') && !excludeBlock.includes('*.spec.ts'));
 });

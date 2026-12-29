@@ -87,6 +87,36 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
+async function fillQuick(provider = 'groq') {
+  await mount('tab=sources');
+  await act(async () => {
+    probe.find('placeholder', ui.quickPasteHint)!.props.onChange!({ target: { value: crypto.randomUUID() } });
+    probe.find('aria-label', getServerMessages('en').keys.quickAddSelectProvider)!.props.onChange!({
+      target: { value: provider },
+    });
+  });
+}
+
+function submitQuick() {
+  const form = probe.all().find((el) => el.type === 'form' && el.props.onSubmit?.name === 'handleQuickSaveKey');
+  return form!.props.onSubmit!({ preventDefault() {} });
+}
+
+describe('vault actions', () => {
+  it('only creates a new slot when using a suggested label', async () => {
+    const attempts: unknown[] = [];
+    fetcher.mockImplementation(async (url, init) => {
+      if (url !== '/api/credentials' || init?.method !== 'POST') return respond(url, init);
+      const { provider, keyLabel, createOnly } = JSON.parse(String(init.body));
+      attempts.push([provider, keyLabel, createOnly]);
+      return Response.json({ saved: true, credential: { provider, keyLabel } });
+    });
+    await fillQuick();
+    await act(async () => { await submitQuick(); });
+    expect(attempts).toEqual([['groq', 'primary', true]]);
+  });
+});
+
 describe('First key and test request', () => {
   it('localizes the extra sign-in disclosure and challenge retry', () => {
     for (const locale of SUPPORTED_LOCALES) {

@@ -1667,8 +1667,8 @@ export function KeysConsole({
     if (!rawKey) return;
 
     const existingList = credsByProvider.get(provider) ?? [];
-    const effectiveLabel =
-      (providerLabels[provider] ?? '').trim() || suggestNextKeyLabel(existingList);
+    const explicitLabel = providerLabels[provider]?.trim();
+    const effectiveLabel = explicitLabel || suggestNextKeyLabel(existingList);
     const attested = options?.complianceOverride ?? Boolean(providerAttested[provider]);
     const credType: StoredCredentialType = options?.credentialType ?? 'byok';
 
@@ -1680,6 +1680,7 @@ export function KeysConsole({
         body: JSON.stringify({
           provider,
           keyLabel: effectiveLabel,
+          createOnly: !explicitLabel,
           credentialType: credType,
           apiKey: rawKey,
           secret: rawKey,
@@ -1909,6 +1910,7 @@ export function KeysConsole({
         body: JSON.stringify({
           provider: quickEffectiveProvider,
           keyLabel: effectiveLabel,
+          createOnly: true,
           credentialType: isZeroSignup ? 'zero-signup-cloud' : 'byok',
           apiKey: trimmed,
           secret: trimmed,

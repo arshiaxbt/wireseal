@@ -920,6 +920,8 @@ export async function listUserCredentials(
 }
 
 export interface UpsertCredentialInput {
+  /** Automatically suggested labels must never replace a concurrent or unseen slot. */
+  readonly createOnly?: boolean;
   /** Signed-out logins must prove their predicted user ID inside the write transaction. */
   readonly accountLink?: {
     readonly newLinkId: string | null;
@@ -950,6 +952,12 @@ export type UpsertCredentialResult =
     }
   | { readonly ok: false; readonly status: 400 | 409 | 503; readonly error: string };
 
+const slotOccupied = {
+  ok: false,
+  status: 409,
+  error: 'This key slot is already in use. Refresh the list or choose a different label.',
+} as const;
+
 const credentialLimitReached = {
   ok: false,
   status: 400,
@@ -959,6 +967,9 @@ const credentialLimitReached = {
 export async function upsertEncryptedCredential(
   input: UpsertCredentialInput,
 ): Promise<UpsertCredentialResult> {
+  if (input.createOnly && input.accountLink) {
+    return { ok: false, status: 400, error: 'Account links require a named credential update.' };
+  }
   const masterKey = await getVaultMasterKey(input.actor.isDemo);
   if (!masterKey) {
     return {
@@ -1024,11 +1035,11 @@ export async function upsertEncryptedCredential(
              ${input.complianceGate}, ${input.complianceGate ? now.toISOString() : null},
              ${expiresAtDate?.toISOString() ?? null}, ${now.toISOString()}, ${now.toISOString()}
       FROM permitted
-      ON CONFLICT (user_id, provider, key_label) DO UPDATE SET
+      ON CONFLICT (user_id, provider, key_label) DO ${input.createOnly ? sql`NOTHING` : sql`UPDATE SET
         credential_type = excluded.credential_type, ciphertext = excluded.ciphertext,
         iv = excluded.iv, auth_tag = excluded.auth_tag, key_hint = excluded.key_hint,
         compliance_gate = excluded.compliance_gate, compliance_attested_at = excluded.compliance_attested_at,
-        expires_at = excluded.expires_at, updated_at = excluded.updated_at
+        expires_at = excluded.expires_at, updated_at = excluded.updated_at`}
       RETURNING id
     `;
 
@@ -1153,11 +1164,12 @@ export async function upsertEncryptedCredential(
       id = saved.id;
       generation = saved.generation;
     } else {
-      const [saved] = await mutateForUser<{ id: string; generation: string }>(db, userId, sql`
+      const [saved] = await mutateForUser<{ id: string | null; generation: string | null }>(db, userId, sql`
         WITH permitted AS (${capacity}), saved AS (${upsert}), bumped AS (${bumpVaultGeneration(userId)})
-        SELECT id, generation FROM saved CROSS JOIN bumped
+        SELECT (SELECT id FROM saved) AS id, (SELECT generation FROM bumped) AS generation FROM permitted
       `);
       if (!saved) return credentialLimitReached;
+      if (!saved.id || !saved.generation) return slotOccupied;
       id = saved.id;
       generation = saved.generation;
     }
@@ -1165,6 +1177,7 @@ export async function upsertEncryptedCredential(
   } else {
     const slots = getDemoCredsStore().get(input.actor.userId) ?? [];
     const current = slots.find((c) => c.provider === input.provider && c.keyLabel === keyLabel);
+    if (input.createOnly && current) return slotOccupied;
     if (
       (!current || isRetiredCredential(current)) &&
       slots.filter((c) => !isRetiredCredential(c)).length >= MAX_CREDENTIALS_PER_USER

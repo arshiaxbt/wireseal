@@ -446,6 +446,34 @@ describe('Vault versions and revocation', () => {
     });
   }
 
+  it('refuses automatic slot collisions without touching the old key or its vault generation', async () => {
+    const send = (apiKey: string, createOnly?: boolean) => addCredential(credentialRequest('POST', {
+      provider, apiKey, createOnly, complianceAccepted: true, keyLabel: ' Backup 2 ',
+    }));
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    expect((await send(first, true)).status).toBe(200);
+    const gen = cache.get(`creds:gen:v1:${actor.userId}`);
+    expect(gen).toBeTruthy();
+    expect((await send(second, true)).status).toBe(409);
+    expect(cache.get(`creds:gen:v1:${actor.userId}`)).toBe(gen);
+    expect((await lookup())?.apiKey === first).toBe(true);
+    expect((await send(second)).status).toBe(200);
+    expect((await lookup())?.apiKey === second).toBe(true);
+  });
+
+  it('applies create-only semantics in demo mode too', async () => {
+    const demoActor = { ...actor, userId: crypto.randomUUID(), isDemo: true };
+    const input = {
+      actor: demoActor, provider, keyLabel: 'primary', credentialType: 'byok',
+      secret: crypto.randomUUID(), complianceGate: null, createOnly: true,
+    } as const;
+    expect((await upsertEncryptedCredential(input)).ok).toBe(true);
+    const conflict = await upsertEncryptedCredential({ ...input, secret: crypto.randomUUID() });
+    expect(conflict.ok ? 200 : conflict.status).toBe(409);
+    expect((await upsertEncryptedCredential({ ...input, createOnly: false })).ok).toBe(true);
+  });
+
   it.each(['aihorde', 'blockrun'])('keeps personal %s credentials on BYOK', async (pool) => {
     const saved = await addCredential(credentialRequest('POST', {
       provider: pool, apiKey: crypto.randomUUID(), complianceAccepted: true,

@@ -4,6 +4,7 @@ import {
   CLOUDFLARE_ACCOUNT_ID_REGEX,
   decryptSecret,
   encryptSecret,
+  fetchBoundedText,
   generateAesGcmMasterKeyBase64,
   MAX_CREDENTIALS_PER_USER,
   UPSTREAM_PROVIDER_IDS,
@@ -359,40 +360,26 @@ export async function refreshStoredOAuthEnvelope(options: {
     }
   }
 
-  let res: Response;
+  let json: RawOAuthRefreshResponse;
   try {
-    res = await fetchImpl(tokenUrl, {
+    const { response, rawResponseBody } = await fetchBoundedText(fetchImpl, tokenUrl, {
       method: 'POST',
-      redirect: 'manual',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         Accept: 'application/json',
       },
       body: form.toString(),
-      signal: AbortSignal.timeout(OAUTH_REFRESH_TIMEOUT_MS),
-    });
+    }, { timeoutMs: OAUTH_REFRESH_TIMEOUT_MS, maxBytes: 256 * 1024 });
+    if (!response.ok) return null;
+    const decoded: unknown = JSON.parse(rawResponseBody);
+    if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) return null;
+    json = decoded as RawOAuthRefreshResponse;
   } catch {
     return null;
   }
 
-  if (res.status >= 300 && res.status < 400) {
-    await res.body?.cancel().catch(() => {});
-    return null;
-  }
-
-  if (!res.ok) {
-    return null;
-  }
-
-  let json: RawOAuthRefreshResponse;
-  try {
-    json = (await res.json()) as RawOAuthRefreshResponse;
-  } catch {
-    return null;
-  }
-
-  let newAccessToken = '';
-  let expiresInSec = 3600;
+  let newAccessToken = typeof json.access_token === 'string' ? json.access_token.trim() : '';
+  let expiry = json.expires_in;
 
   if (envelope.provider === 'kilo-gateway') {
     const preferredScope = envelope.scope?.trim() || KILO_OAUTH_DEFAULT_SCOPE;
@@ -416,36 +403,14 @@ export async function refreshStoredOAuthEnvelope(options: {
       : undefined;
     if (typeof issued?.access_token === 'string' && issued.access_token.trim().length > 0) {
       newAccessToken = issued.access_token.trim();
-    } else if (typeof json.access_token === 'string' && json.access_token.trim().length > 0) {
-      newAccessToken = json.access_token.trim();
     }
-    if (
-      typeof issued?.expires_in === 'number' &&
-      Number.isFinite(issued.expires_in) &&
-      issued.expires_in > 0
-    ) {
-      expiresInSec = issued.expires_in;
-    } else if (
-      typeof json.expires_in === 'number' &&
-      Number.isFinite(json.expires_in) &&
-      json.expires_in > 0
-    ) {
-      expiresInSec = json.expires_in;
-    }
-  } else {
-    if (typeof json.access_token === 'string' && json.access_token.trim().length > 0) {
-      newAccessToken = json.access_token.trim();
-    }
-    if (
-      typeof json.expires_in === 'number' &&
-      Number.isFinite(json.expires_in) &&
-      json.expires_in > 0
-    ) {
-      expiresInSec = json.expires_in;
-    }
+    expiry = issued?.expires_in ?? expiry;
   }
 
-  if (!newAccessToken) {
+  const expiresInSec = expiry === undefined || expiry === null ? 3600
+    : typeof expiry === 'number' || typeof expiry === 'string' ? Number(expiry) : NaN;
+  const expiresAtMs = nowMs + Math.round(expiresInSec * 1000);
+  if (!newAccessToken || expiresAtMs <= nowMs || !Number.isFinite(new Date(expiresAtMs).getTime())) {
     return null;
   }
 
@@ -459,7 +424,7 @@ export async function refreshStoredOAuthEnvelope(options: {
     provider: envelope.provider,
     accessToken: newAccessToken,
     refreshToken: rotatedRefreshToken,
-    expiresAtMs: nowMs + Math.round(expiresInSec * 1000),
+    expiresAtMs,
     ...(envelope.clientId ? { clientId: envelope.clientId } : {}),
     ...(envelope.resource ? { resource: envelope.resource } : {}),
     ...(typeof json.scope === 'string' && json.scope.trim()
@@ -489,17 +454,19 @@ export async function discoverCloudflareAccountId(
     return { ok: false, status: 400, error: 'Invalid Cloudflare API token.' };
   }
   try {
-    const res = await fetch('https://api.cloudflare.com/client/v4/accounts?per_page=10', {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${trimmedToken}`,
-        Accept: 'application/json',
+    const { response: res, rawResponseBody } = await fetchBoundedText(
+      fetch,
+      'https://api.cloudflare.com/client/v4/accounts?per_page=10',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${trimmedToken}`,
+          Accept: 'application/json',
+        },
       },
-      redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+      { timeoutMs, maxBytes: 256 * 1024 },
+    );
     if (res.status >= 300 && res.status < 400) {
-      void res.body?.cancel().catch(() => {});
       return {
         ok: false,
         status: 502,
@@ -521,7 +488,7 @@ export async function discoverCloudflareAccountId(
         error: `Cloudflare account discovery failed (HTTP ${res.status}). You can also paste "<accountId>:<apiToken>" directly.`,
       };
     }
-    const json = (await res.json()) as {
+    const json = JSON.parse(rawResponseBody) as {
       readonly result?: ReadonlyArray<{ readonly id?: unknown; readonly name?: unknown }>;
     };
     const accounts = Array.isArray(json.result) ? json.result : [];

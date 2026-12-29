@@ -4,8 +4,14 @@ import { describe, expect, it } from 'vitest';
 import { createGatewayApp } from '../index.js';
 import { enforceStructuredOutput } from '../lib/structured-output.js';
 import { detectSilentModelSwap } from '../lib/tool-safety.js';
+import {
+  fetchLiveMultiProviderCatalogSync,
+  KV_CATALOG_LIVE_KEY,
+  resetCatalogSyncCacheForTests,
+} from '../lib/catalog-sync.js';
 import { invokeOpenAiCompat } from '../lib/upstreams/openai-compat.js';
 import { buildUnsupportedParamFallback } from '../lib/upstreams/unsupported-param-fallback.js';
+import { createBaseTestEnv, MockKVNamespace } from './helpers.js';
 
 function makeOkCompletion(model: string): Response {
   return new Response(
@@ -652,5 +658,165 @@ describe('v90: kilo-gateway parameter stripping, silent-swap normalization, and 
       compatFallbacks: ['json_schema'],
       schemaRetrySpent: true,
     });
+  });
+
+  it('Phase 2 audit regressions: silent-swap aliases & exact upstream date match, Cohere parallel_tool_calls stripping, listed free-quota sync, and cold-isolate BlockRun KV retention', async () => {
+    // 1. NVIDIA NIM private/ prefix alias (verified live) & Gonka exact upstream date match
+    expect(
+      detectSilentModelSwap(
+        'nvidia/nemotron-3.5-super-vl-120b-a12b',
+        'private/nvidia/nemotron-3.5-super-120b-a12b',
+        'nvidia/nemotron-3.5-super-vl:free',
+      ),
+    ).toBe(false);
+    // Do NOT weaken -vl- checks for unaliased models
+    expect(
+      detectSilentModelSwap(
+        'meta/other-vl-120b-a12b',
+        'private/meta/other-120b-a12b',
+      ),
+    ).toBe(true);
+    // Exact upstream model echo must not conflict with a different canonical date tag
+    expect(
+      detectSilentModelSwap(
+        'deepseek-ai/DeepSeek-V4-Flash-0731',
+        'deepseek-ai/DeepSeek-V4-Flash-0731',
+        'deepseek/deepseek-v4.1-flash-1017',
+      ),
+    ).toBe(false);
+    // Conflicting upstream returned date is still caught
+    expect(
+      detectSilentModelSwap(
+        'deepseek-ai/DeepSeek-V4-Flash-0731',
+        'deepseek-ai/DeepSeek-V4-Flash-1017',
+        'deepseek/deepseek-v4.1-flash-1017',
+      ),
+    ).toBe(true);
+
+    // 2. Reactive 422 stripping for parallel_tool_calls + proactive omission on Cohere
+    const ptcFallback = buildUnsupportedParamFallback(
+      {
+        messages: [{ role: 'user', content: 'hi' }],
+        parallel_tool_calls: true,
+      },
+      'Unsupported parameter: parallel_tool_calls',
+      { error: { code: 'unsupported_parameter', param: 'parallel_tool_calls' } },
+    );
+    expect(ptcFallback).not.toBeNull();
+    expect(ptcFallback!.strippedParams).toEqual(['parallel_tool_calls']);
+    expect(ptcFallback!.payload.parallel_tool_calls).toBeUndefined();
+
+    let sentCohereBody: Record<string, unknown> | null = null;
+    await invokeOpenAiCompat({
+      provider: 'cohere',
+      upstreamModelId: 'north-mini-code-1.0',
+      servedModelId: 'cohere/north-mini-code-1.0',
+      apiKey: 'cohere-test-key',
+      request: {
+        model: 'cohere/north-mini-code-1.0',
+        messages: [{ role: 'user', content: 'hi' }],
+        tools: [
+          {
+            type: 'function',
+            function: {
+              name: 'ping',
+              parameters: { type: 'object', properties: {} },
+            },
+          },
+        ],
+        parallel_tool_calls: false,
+        stream: false,
+      },
+      fetchImpl: async (_input, init) => {
+        sentCohereBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            id: 'c1',
+            object: 'chat.completion',
+            created: 1,
+            model: 'north-mini-code-1.0',
+            choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+      nowMs: Date.parse('2026-12-29T14:30:00.000Z'),
+    });
+    expect(sentCohereBody).not.toBeNull();
+    expect(sentCohereBody!['parallel_tool_calls']).toBeUndefined();
+
+    // 3. Cold-isolate catalog refresh retains prior KV BlockRun IDs on transient empty response
+    //    and extracts listed free-quota models for freeinference, gonka, and synap402.
+    resetCatalogSyncCacheForTests();
+    const nowMs = Date.parse('2026-12-29T14:30:00.000Z');
+    const staleSyncedAt = new Date(nowMs - 20 * 60_000).toISOString();
+    const kv = new MockKVNamespace();
+    kv.seed(KV_CATALOG_LIVE_KEY, {
+      version: 2,
+      syncedAt: staleSyncedAt,
+      fetchedAtMs: nowMs - 20 * 60_000,
+      providers: {
+        blockrun: {
+          ids: ['nvidia/nemotron-3-super-120b'],
+          source: 'live-fetch',
+          syncedAt: staleSyncedAt,
+        },
+      },
+      quantization: {},
+    });
+    const pendingBg: Promise<unknown>[] = [];
+    const envWithKv = createBaseTestEnv({ GATEWAY_KV: kv });
+    const mockCatalogFetch: typeof globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('blockrun.ai')) {
+        return new Response(
+          JSON.stringify({ data: [{ id: 'nvidia/nemotron-3-super-120b', billing_mode: 'free', available: false }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('freeinference.org')) {
+        return new Response(
+          JSON.stringify({ data: [{ id: 'glm-5.3-flash', pricing: { prompt: '0.3', completion: '1.0' } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('proxy.gonkabroker.com')) {
+        return new Response(
+          JSON.stringify({ data: [{ id: 'deepseek-ai/DeepSeek-V4-Flash-0731', pricing: { input: 0.1, output: 0.1 } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('synap402.com')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'qwen3-coder-30b',
+                output_modalities: [{ type: 'text' }],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('not found', { status: 404 });
+    };
+    const initialSync = await fetchLiveMultiProviderCatalogSync({
+      env: envWithKv,
+      nowMs,
+      fetchImpl: mockCatalogFetch,
+      onBackgroundWrite: (p) => pendingBg.push(p),
+    });
+    expect(initialSync.providers['blockrun'].ids.has('nvidia/nemotron-3-super-120b')).toBe(true);
+    await Promise.all(pendingBg);
+    const refreshedSync = await fetchLiveMultiProviderCatalogSync({
+      env: envWithKv,
+      nowMs,
+      fetchImpl: mockCatalogFetch,
+    });
+    expect(refreshedSync.providers['blockrun'].ids.has('nvidia/nemotron-3-super-120b')).toBe(true);
+    expect(refreshedSync.providers['freeinference'].ids.has('glm-5.3-flash')).toBe(true);
+    expect(refreshedSync.providers['gonka'].ids.has('deepseek-ai/DeepSeek-V4-Flash-0731')).toBe(true);
+    expect(refreshedSync.providers['synap402'].ids.has('qwen3-coder-30b')).toBe(true);
   });
 });

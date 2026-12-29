@@ -16,7 +16,8 @@ export type OptionalStrippableParam =
   | 'top_p'
   | 'temperature'
   | 'prompt_cache_key'
-  | 'stream_options';
+  | 'stream_options'
+  | 'parallel_tool_calls';
 
 export const OPTIONAL_STRIPPABLE_PARAMS: ReadonlySet<OptionalStrippableParam> = new Set([
   'reasoning_effort',
@@ -28,6 +29,7 @@ export const OPTIONAL_STRIPPABLE_PARAMS: ReadonlySet<OptionalStrippableParam> = 
   'temperature',
   'prompt_cache_key',
   'stream_options',
+  'parallel_tool_calls',
 ]);
 
 const JSON_OBJECT_INSTRUCTION =
@@ -123,9 +125,15 @@ export function deriveUnsupportedParamsFromAllowlist(
   const supported = new Set(supportedParameters.map((p) => p.trim().toLowerCase()).filter(Boolean));
   const unsupported = new Set<OptionalStrippableParam>();
   for (const param of OPTIONAL_STRIPPABLE_PARAMS) {
-    // OpenAI/Kilo model catalogs do not enumerate `stream_options` or `prompt_cache_key`
-    // in `supported_parameters`, so only gate the standard cataloged sampling/format fields.
-    if (param === 'stream_options' || param === 'prompt_cache_key') continue;
+    // OpenAI/Kilo model catalogs do not enumerate `stream_options`, `prompt_cache_key`,
+    // or `parallel_tool_calls` in `supported_parameters`, so only gate cataloged fields.
+    if (
+      param === 'stream_options' ||
+      param === 'prompt_cache_key' ||
+      param === 'parallel_tool_calls'
+    ) {
+      continue;
+    }
     if (!supported.has(param)) {
       unsupported.add(param);
     }

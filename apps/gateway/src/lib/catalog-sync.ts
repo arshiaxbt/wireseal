@@ -905,7 +905,8 @@ const PROVIDER_SYNC_SPECS: Readonly<Record<SyncedCatalogProviderId, ProviderSync
     provider: 'freeinference',
     legacyKvKey: KV_FREEINFERENCE_SYNC_KEY,
     resolveEndpoint: (env) => env.FREEINFERENCE_MODELS_URL?.trim() || FREEINFERENCE_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
+    // Exposes reference list prices on /v1/models alongside Harvard SEAS recurring $0 daily quota.
+    extractIds: extractLiveRuncrateFreeIds,
   },
   orcarouter: {
     provider: 'orcarouter',
@@ -977,7 +978,8 @@ const PROVIDER_SYNC_SPECS: Readonly<Record<SyncedCatalogProviderId, ProviderSync
     provider: 'gonka',
     legacyKvKey: KV_GONKA_SYNC_KEY,
     resolveEndpoint: (env) => env.GONKA_MODELS_URL?.trim() || GONKA_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
+    // Exposes reference list prices on /v1/models alongside recurring 1M–1.2M tokens/mo free tier.
+    extractIds: extractLiveRuncrateFreeIds,
   },
   runcrate: {
     provider: 'runcrate',
@@ -1013,7 +1015,8 @@ const PROVIDER_SYNC_SPECS: Readonly<Record<SyncedCatalogProviderId, ProviderSync
     provider: 'synap402',
     legacyKvKey: KV_SYNAP402_SYNC_KEY,
     resolveEndpoint: (env) => env.SYNAP402_MODELS_URL?.trim() || SYNAP402_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
+    // Exposes reference list prices on /v1/models alongside recurring $0 free tier allowance.
+    extractIds: extractLiveRuncrateFreeIds,
   },
   moondream: {
     provider: 'moondream',
@@ -1294,17 +1297,22 @@ async function runDeduplicatedLiveMultiRefresh(
   const observedAtMs = nowMs;
   refreshObservedAtMs = observedAtMs;
   const refreshPromise = (async (): Promise<MultiProviderCatalogSyncResult> => {
-    // Recheck shared KV before starting the 27-provider loop so stale isolates adopt a fresh snapshot immediately.
+    // Recheck shared KV before starting the 27-provider loop so stale isolates adopt a fresh snapshot immediately
+    // and retain the prior stale KV snapshot to avoid wiping valid provider IDs on cold partial refreshes.
+    let staleKvFallback: ConsolidatedCatalogCacheV2 | null = null;
     if (options.env.GATEWAY_KV) {
       try {
         const freshKv = await options.env.GATEWAY_KV.get<ConsolidatedCatalogCacheV2>(
           KV_CATALOG_LIVE_KEY,
           'json',
         );
-        if (isUsableConsolidatedCache(freshKv, nowMs) && isFreshConsolidatedCache(freshKv, nowMs)) {
-          memoryConsolidatedEntry = buildMemoryConsolidatedEntry(freshKv);
-          nextRetryAllowedAtMs = 0;
-          return memoryConsolidatedEntry.kvResult;
+        if (isUsableConsolidatedCache(freshKv, nowMs)) {
+          if (isFreshConsolidatedCache(freshKv, nowMs)) {
+            memoryConsolidatedEntry = buildMemoryConsolidatedEntry(freshKv);
+            nextRetryAllowedAtMs = 0;
+            return memoryConsolidatedEntry.kvResult;
+          }
+          staleKvFallback = freshKv;
         }
       } catch {
         // Non-fatal KV read error — proceed to live refresh
@@ -1341,12 +1349,30 @@ async function runDeduplicatedLiveMultiRefresh(
     const recoveredProviders: SyncedCatalogProviderId[] = [];
 
     for (const { provider, raw } of fetchedEntries) {
-      // A partial refresh must not reopen previously filtered routes on a network/parse failure.
-      const previous = memoryConsolidatedEntry?.raw.providers[provider];
-      if (raw.source === 'fallback-catalog' && previous?.syncedAt &&
-          nowMs - Date.parse(previous.syncedAt) < CATALOG_SYNC_MAX_STALE_MS) {
-        providerCacheMap[provider] = previous.source === 'provider-offline'
-          ? previous : { ...previous, source: 'memory-cache' };
+      // A partial refresh must not reopen previously filtered routes or wipe valid cached IDs on cold isolates.
+      const previous =
+        memoryConsolidatedEntry?.raw.providers[provider] ?? staleKvFallback?.providers?.[provider];
+      const previousIsUsable = Boolean(
+        previous?.syncedAt && nowMs - Date.parse(previous.syncedAt) < CATALOG_SYNC_MAX_STALE_MS,
+      );
+      if (raw.source === 'fallback-catalog' && previousIsUsable && previous) {
+        providerCacheMap[provider] =
+          previous.source === 'provider-offline'
+            ? previous
+            : { ...previous, source: 'memory-cache' };
+        continue;
+      }
+      // Guard BlockRun against transient empty-availability blips overwriting previously valid IDs.
+      if (
+        provider === 'blockrun' &&
+        raw.source === 'live-fetch' &&
+        raw.ids.length === 0 &&
+        previousIsUsable &&
+        previous &&
+        previous.ids.length > 0 &&
+        previous.source !== 'provider-offline'
+      ) {
+        providerCacheMap[provider] = { ...previous, source: 'kv-cache' };
         continue;
       }
       if (raw.source === 'live-fetch' || raw.source === 'provider-offline') {

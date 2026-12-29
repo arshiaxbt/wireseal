@@ -206,6 +206,15 @@ function normalizeModelBaseSlug(raw: string): string {
 }
 
 const CLUSTER_ROUTING_PREFIX_REGEX = /^(?:[a-z]\d{1,3}|fw|cf|or|nv)-/;
+/**
+ * Narrowly scoped verified upstream-internal model identifiers returned verbatim by
+ * a provider for the exact requested checkpoint (never relaxes global `-vl-` checks).
+ */
+const KNOWN_UPSTREAM_MODEL_ALIASES: Readonly<Record<string, ReadonlySet<string>>> = {
+  'nvidia/nemotron-3.5-super-vl-120b-a12b': new Set([
+    'private/nvidia/nemotron-3.5-super-120b-a12b',
+  ]),
+};
 const PARAM_SIZE_TOKEN_REGEX = /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b)$/;
 const HARMLESS_EXTRA_TAG_REGEX =
   /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b|instruct|it|fp8|bf16|fp16|latest|preview|20\d{2}-?\d{2}-?\d{2}|(?:2\d|3\d)(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|00[1-9])$/;
@@ -271,6 +280,27 @@ export function detectSilentModelSwap(
     retClusterRemainder && retClusterRemainder.length > 0
       ? parseModelRevision(retClusterRemainder)
       : null;
+
+  const reqRawLower = requestedUpstreamModelId.trim().toLowerCase();
+  const retRawLower = returnedRawModel.trim().toLowerCase();
+  if (KNOWN_UPSTREAM_MODEL_ALIASES[reqRawLower]?.has(retRawLower)) {
+    return false;
+  }
+
+  const reqUpstreamSlug = normalizeModelBaseSlug(requestedUpstreamModelId);
+  if (reqUpstreamSlug) {
+    const reqUpstreamNorm = normalizeModelVersionSeparators(reqUpstreamSlug);
+    const reqUpstreamParsed = parseModelRevision(reqUpstreamSlug);
+    // Exact upstream model echo must never be flagged as a swap simply because the
+    // canonical Wireseal catalog slug carries a different snapshot date tag (e.g. Gonka
+    // faithfully returning `deepseek-ai/DeepSeek-V4-Flash-0731` for canonical `1017`).
+    if (
+      retNorm === reqUpstreamNorm &&
+      areModelDateTagsCompatible(reqUpstreamParsed.date, retParsed.date)
+    ) {
+      return false;
+    }
+  }
 
   const candidates = [requestedUpstreamModelId];
   if (canonicalModelId && canonicalModelId !== requestedUpstreamModelId) {

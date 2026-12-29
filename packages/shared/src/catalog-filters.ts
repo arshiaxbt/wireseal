@@ -324,9 +324,15 @@ export function extractLiveRuncrateFreeIds(payload: unknown): string[] {
       ? record.output_modalities
       : record.architecture?.output_modalities;
     if (Array.isArray(outMods) && outMods.length > 0) {
-      const hasTextOut = outMods.some(
-        (m) => typeof m === 'string' && m.trim().toLowerCase() === 'text',
-      );
+      const hasTextOut = outMods.some((m) => {
+        const label =
+          typeof m === 'string'
+            ? m
+            : m && typeof m === 'object' && typeof (m as { type?: unknown }).type === 'string'
+              ? (m as { type: string }).type
+              : '';
+        return label.trim().toLowerCase() === 'text';
+      });
       if (!hasTextOut) continue;
     }
 

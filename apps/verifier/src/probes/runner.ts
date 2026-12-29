@@ -717,11 +717,117 @@ export interface ExecuteZeroSignupProbeOptions {
   readonly nowMs?: number;
   readonly tryConsumeAiHordePoll?: () => boolean;
   readonly aiHordePollDelayMs?: number;
+  /** Override lightweight AI Horde worker-status probe (defaults to true in production). */
+  readonly useAiHordeStatusProbe?: boolean;
+}
+
+const AIHORDE_STATUS_MODELS_URL = 'https://aihorde.net/api/v2/status/models?type=text';
+
+async function executeAiHordeAvailabilityProbe(options: {
+  readonly target: ActiveZeroSignupProbeTarget;
+  readonly baseFetch: FetchLike;
+  readonly timeoutMs: number;
+  readonly checkedAt: string;
+}): Promise<RouteProbeOutcome> {
+  const { target, baseFetch, timeoutMs, checkedAt } = options;
+  const startedAt = Date.now();
+  try {
+    const res = await baseFetch(AIHORDE_STATUS_MODELS_URL, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        'Client-Agent': 'wireseal:1.0:https://wireseal.dev',
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      return {
+        modelId: target.model.id,
+        routeKey: target.routeKey,
+        passed: false,
+        checkedAt,
+        checkSource: 'synthetic-zero-signup',
+        errorCode: 'upstream_redirect_blocked',
+        errorMessage: `AI Horde status probe redirect blocked (HTTP ${res.status})`,
+        latencyMs,
+      };
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return {
+        modelId: target.model.id,
+        routeKey: target.routeKey,
+        passed: false,
+        checkedAt,
+        checkSource: 'synthetic-zero-signup',
+        errorCode: `upstream_${res.status}`,
+        errorMessage: `AI Horde status endpoint returned HTTP ${res.status}`,
+        latencyMs,
+      };
+    }
+    const rows: unknown = await res.json().catch(() => null);
+    if (!Array.isArray(rows)) {
+      return {
+        modelId: target.model.id,
+        routeKey: target.routeKey,
+        passed: false,
+        checkedAt,
+        checkSource: 'synthetic-zero-signup',
+        errorCode: 'invalid_status_payload',
+        errorMessage: 'AI Horde status endpoint did not return a JSON array',
+        latencyMs,
+      };
+    }
+    const expectedLower = target.route.upstreamModelId.trim().toLowerCase();
+    const matched = rows.find((row) => {
+      if (!row || typeof row !== 'object') return false;
+      const name = (row as { name?: unknown }).name;
+      return typeof name === 'string' && name.trim().toLowerCase() === expectedLower;
+    }) as { count?: unknown; eta?: unknown } | undefined;
+    const workerCount = typeof matched?.count === 'number' ? matched.count : 0;
+    if (!matched || workerCount < 1) {
+      return {
+        modelId: target.model.id,
+        routeKey: target.routeKey,
+        passed: false,
+        checkedAt,
+        checkSource: 'synthetic-zero-signup',
+        errorCode: 'no_active_workers',
+        errorMessage: `AI Horde currently has 0 active workers serving "${target.route.upstreamModelId}"`,
+        latencyMs,
+      };
+    }
+    return {
+      modelId: target.model.id,
+      routeKey: target.routeKey,
+      passed: true,
+      checkedAt,
+      checkSource: 'synthetic-zero-signup',
+      latencyMs,
+    };
+  } catch (err) {
+    const classified = classifyProbeError(err);
+    return {
+      modelId: target.model.id,
+      routeKey: target.routeKey,
+      passed: false,
+      checkedAt,
+      checkSource: 'synthetic-zero-signup',
+      errorCode: classified.errorCode,
+      errorMessage: classified.errorMessage,
+      latencyMs: Math.max(0, Date.now() - startedAt),
+    };
+  }
 }
 
 /**
- * Executes a single `$0.00`-compliant keyless zero-signup E2E completion probe (`max_tokens: 16`,
- * timeout `<= 6s`) verifying HTTP 200, non-empty content, and zero silent model swap.
+ * Executes a single `$0.00`-compliant keyless zero-signup E2E completion probe
+ * (`max_tokens: 16`, or `64` for reasoning models so encrypted/internal thinking does
+ * not truncate `content` to `""`) — or a lightweight worker-availability check for
+ * `aihorde` crowd queues whose ETAs routinely exceed the 6s completion timeout.
  */
 export async function executeZeroSignupE2EProbe(
   options: ExecuteZeroSignupProbeOptions,
@@ -736,12 +842,27 @@ export async function executeZeroSignupE2EProbe(
   const nowMs = options.nowMs ?? Date.now();
   const checkedAt = new Date(nowMs).toISOString();
   const timeoutMs = Math.max(500, Math.min(ACTIVE_PROBE_TIMEOUT_MS, options.timeoutMs ?? ACTIVE_PROBE_TIMEOUT_MS));
+  const baseFetch: FetchLike =
+    options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
+
+  // Avoid permanently pruning AI Horde crowd-queue models (typical queue ETA 12s–360s)
+  // via an impossible 6s completion timeout in production.
+  const useStatusProbe =
+    target.route.provider === 'aihorde' &&
+    (options.useAiHordeStatusProbe ?? (!options.fetchFn && !options.invoker));
+  if (useStatusProbe) {
+    return executeAiHordeAvailabilityProbe({
+      target,
+      baseFetch,
+      timeoutMs,
+      checkedAt,
+    });
+  }
+
   const defaultSecret =
     PROVIDER_METADATA[target.route.provider].zeroSignupDefaultSecret ?? 'keyless';
   const providerKeys: CallerProviderKeys = { [target.route.provider]: defaultSecret };
 
-  const baseFetch: FetchLike =
-    options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
   const wrappedFetch = wrapFetchForZeroSignupProbe(baseFetch, target.route.provider, {
     tryConsumeAiHordePoll: options.tryConsumeAiHordePoll ?? (() => true),
     pollDelayMs: options.aiHordePollDelayMs ?? AIHORDE_POLL_DELAY_MS,
@@ -768,7 +889,7 @@ export async function executeZeroSignupE2EProbe(
       ...(requiresTools
         ? { tools: MINIMAL_TOOLCALL_PROBE_TOOLS, toolChoice: 'auto' as const }
         : {}),
-      maxTokens: 16,
+      maxTokens: target.model.category === 'reasoning' ? 64 : 16,
       temperature: 0,
       timeoutMs,
       apiKey: defaultSecret,

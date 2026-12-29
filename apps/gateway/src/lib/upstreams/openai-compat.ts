@@ -242,6 +242,11 @@ const SEED_USER_UNSUPPORTED_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'z-ai',
 ]);
 
+/** Providers whose OpenAI compatibility layer rejects `parallel_tool_calls` (HTTP 422). */
+const PARALLEL_TOOL_CALLS_UNSUPPORTED_PROVIDERS = new Set<OpenAiCompatProviderId>([
+  'cohere',
+]);
+
 /** Providers that reject `assistant.content: null` even when `tool_calls` is present. */
 const COERCE_NULL_ASSISTANT_CONTENT_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'cloudflare-workers-ai',
@@ -1214,7 +1219,11 @@ function buildPayload(
     }
   }
   // Strict providers require a non-empty tools list for either control.
-  if (hasSentTools && request.parallel_tool_calls !== undefined) {
+  if (
+    hasSentTools &&
+    request.parallel_tool_calls !== undefined &&
+    !PARALLEL_TOOL_CALLS_UNSUPPORTED_PROVIDERS.has(provider)
+  ) {
     payload.parallel_tool_calls = request.parallel_tool_calls;
   }
   if (hasSentTools && request.tool_choice !== undefined) {

@@ -853,4 +853,72 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
       ]?.state,
     ).toBe('healthy');
   });
+
+  it('uses lightweight worker-status probing for AI Horde crowd queues and 64-token probe budget for reasoning models', async () => {
+    const qwen4 = getModelById('qwen/qwen4-35b-a3b')!;
+    const hordeRoute = qwen4.routes.find((r) => r.provider === 'aihorde')!;
+
+    const active = await executeZeroSignupE2EProbe({
+      target: {
+        model: qwen4,
+        route: hordeRoute,
+        routeKey: makeRouteKey(hordeRoute.provider, hordeRoute.upstreamModelId),
+      },
+      env: { ENVIRONMENT: 'test' },
+      useAiHordeStatusProbe: true,
+      fetchFn: async (input) => {
+        expect(String(input)).toBe('https://aihorde.net/api/v2/status/models?type=text');
+        return new Response(
+          JSON.stringify([{ name: 'Qwen/Qwen4-35B-A3B', count: 2, eta: 180 }]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+    expect(active.passed).toBe(true);
+
+    const idle = await executeZeroSignupE2EProbe({
+      target: {
+        model: qwen4,
+        route: hordeRoute,
+        routeKey: makeRouteKey(hordeRoute.provider, hordeRoute.upstreamModelId),
+      },
+      env: { ENVIRONMENT: 'test' },
+      useAiHordeStatusProbe: true,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify([{ name: 'Qwen/Qwen4-35B-A3B', count: 0, eta: 999 }]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    });
+    expect(idle.passed).toBe(false);
+    expect(idle.errorCode).toBe('no_active_workers');
+
+    const glyph = getModelById('stealth/glyph-cluster')!;
+    const glyphKilo = glyph.routes.find((r) => r.provider === 'kilo-gateway')!;
+    let seenMaxTokens: number | undefined;
+    const glyphRes = await executeZeroSignupE2EProbe({
+      target: {
+        model: glyph,
+        route: glyphKilo,
+        routeKey: makeRouteKey(glyphKilo.provider, glyphKilo.upstreamModelId),
+      },
+      env: { ENVIRONMENT: 'test' },
+      fetchFn: async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as { max_tokens?: number };
+        seenMaxTokens = body.max_tokens;
+        return new Response(
+          JSON.stringify({
+            id: 'g1',
+            object: 'chat.completion',
+            created: 1,
+            model: 'stealth/glyph-cluster',
+            choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+    expect(seenMaxTokens).toBe(64);
+    expect(glyphRes.passed).toBe(true);
+  });
 });

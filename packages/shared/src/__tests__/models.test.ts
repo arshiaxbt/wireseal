@@ -2030,12 +2030,16 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
             pricing: { prompt: '0.000000294', completion: '0.000001155' },
           },
           {
+            id: 'qwen3-coder-30b',
+            output_modalities: [{ type: 'text', max_length: { value: 131072, unit: 'token' } }],
+          },
+          {
             id: 'minimax/hailuo-02',
             output_modalities: ['video'],
           },
         ],
       }),
-    ).toEqual(['MiniMaxAI/MiniMax-M3']);
+    ).toEqual(['MiniMaxAI/MiniMax-M3', 'qwen3-coder-30b']);
 
     expect(
       extractLiveOpenRouterFreeIds({

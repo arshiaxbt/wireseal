@@ -636,7 +636,9 @@ export function createSafeEgressOpenAiSseStream(options: {
   });
 
   function finalizeReport() {
-    const model = upstreamModelReturned ?? rawModel;
+    // The adapter can emit a canonical fallback before it knows the real
+    // modelVersion. Only the provider's observed value belongs on a receipt.
+    const model = options.rawModelOverridePromise ? rawModel : upstreamModelReturned;
     resolveReport({
       upstreamModelReturned: model,
       silentSwapDetected: detectSilentModelSwap(options.upstreamModelRequested, model, options.canonicalModelId),

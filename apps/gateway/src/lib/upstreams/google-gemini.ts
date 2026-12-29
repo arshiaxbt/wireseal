@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { isBlockedSsrfHostname } from '@wireseal/shared';
+import { openAiEvents } from '../openai-sse.js';
+import { IncrementalSseFrameSplitter } from '../sse-frame-splitter.js';
 import { parseRateLimitHeaders } from '../rate-limit-headers.js';
 import { detectSilentModelSwap } from '../tool-safety.js';
 import { peekFirstSseEvent } from './openai-compat.js';
@@ -1331,15 +1333,45 @@ interface GeminiResponsePayload {
   };
 }
 
+function hasPromptBlock(payload: GeminiResponsePayload): boolean {
+  const block = payload.promptFeedback?.blockReason;
+  return typeof block === 'string' && block.length > 0 && block !== 'BLOCK_REASON_UNSPECIFIED';
+}
+
+function validateGeminiCandidate(raw: GeminiResponsePayload, streaming: boolean): boolean {
+  if (raw.candidates !== undefined && !Array.isArray(raw.candidates)) return false;
+  const candidate = raw.candidates?.[0];
+  if (candidate === undefined) {
+    // Metadata can arrive separately, including before the first text delta.
+    return hasPromptBlock(raw) || (streaming && Boolean(raw.usageMetadata || raw.modelVersion));
+  }
+  if (!isPlainRecord(candidate) || (candidate.content != null && !isPlainRecord(candidate.content))) return false;
+  const reason = candidate.finishReason;
+  if (reason != null && typeof reason !== 'string') return false;
+  if (reason && ['MALFORMED_FUNCTION_CALL', 'UNEXPECTED_TOOL_CALL', 'TOO_MANY_TOOL_CALLS',
+    'MISSING_THOUGHT_SIGNATURE', 'MALFORMED_RESPONSE'].includes(reason)) return false;
+  const parts = isPlainRecord(candidate.content) ? candidate.content.parts : undefined;
+  if (parts !== undefined && !Array.isArray(parts)) return false;
+  let hasOutput = false;
+  for (const part of parts ?? []) {
+    if (!isPlainRecord(part) || (part.text != null && typeof part.text !== 'string')) return false;
+    const call = part.functionCall;
+    if (call != null && (!isPlainRecord(call) || typeof call.name !== 'string' || !call.name.trim()
+        || (call.args != null && !isPlainRecord(call.args)))) return false;
+    if (part.text || call) hasOutput = true;
+  }
+  return streaming || hasOutput || mapGeminiFinishReason(reason ?? undefined, false, raw.promptFeedback?.blockReason) !== 'stop';
+}
+
 function mapGeminiFinishReason(
   reason: string | undefined,
   hasToolCalls: boolean,
   promptBlockReason?: string,
 ): string {
-  if (hasToolCalls) return 'tool_calls';
   switch (reason) {
     case 'MAX_TOKENS':
       return 'length';
+    case 'LANGUAGE':
     case 'SAFETY':
     case 'RECITATION':
     case 'PROHIBITED_CONTENT':
@@ -1353,7 +1385,7 @@ function mapGeminiFinishReason(
       if (promptBlockReason && promptBlockReason !== 'BLOCK_REASON_UNSPECIFIED') {
         return 'content_filter';
       }
-      return 'stop';
+      return hasToolCalls ? 'tool_calls' : 'stop';
   }
 }
 
@@ -1363,20 +1395,15 @@ function computeGeminiUsage(usage: GeminiResponsePayload['usageMetadata']): {
   total_tokens: number;
   prompt_tokens_details?: { cached_tokens: number };
 } {
-  const promptTokens = usage?.promptTokenCount ?? 0;
-  const candidateTokens = usage?.candidatesTokenCount ?? 0;
-  const thoughtsTokens = usage?.thoughtsTokenCount ?? 0;
-  const completionTokens = candidateTokens + thoughtsTokens;
-  const cachedTokens =
-    typeof usage?.cachedContentTokenCount === 'number' &&
-    Number.isFinite(usage.cachedContentTokenCount) &&
-    usage.cachedContentTokenCount > 0
-      ? Math.floor(usage.cachedContentTokenCount)
-      : 0;
+  const count = (value: unknown) =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  const promptTokens = count(usage?.promptTokenCount);
+  const completionTokens = count(count(usage?.candidatesTokenCount) + count(usage?.thoughtsTokenCount));
+  const cachedTokens = count(usage?.cachedContentTokenCount);
   return {
     prompt_tokens: promptTokens,
     completion_tokens: completionTokens,
-    total_tokens: usage?.totalTokenCount ?? promptTokens + completionTokens,
+    total_tokens: count(usage?.totalTokenCount) || count(promptTokens + completionTokens),
     ...(cachedTokens > 0 ? { prompt_tokens_details: { cached_tokens: cachedTokens } } : {}),
   };
 }
@@ -1555,7 +1582,9 @@ function geminiSseToOpenAiSseStream(
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   const chunkId = `chatcmpl_gem_${nowSec}`;
-  let buffer = '';
+  const splitter = new IncrementalSseFrameSplitter('normalize');
+  let ended = false;
+  let sawFinish = false;
   let toolCounter = 0;
   let emittedFirstChunk = false;
   let pendingThoughtSignature: string | undefined;
@@ -1575,19 +1604,22 @@ function geminiSseToOpenAiSseStream(
 
   let sawToolCalls = false;
 
-  const processLine = (
-    line: string,
-    controller: TransformStreamDefaultController<Uint8Array>,
-  ): void => {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith('data:')) return;
-    const dataStr = trimmed.slice(5).trim();
-    if (!dataStr || dataStr === '[DONE]') return;
+  type Controller = TransformStreamDefaultController<Uint8Array>;
+  const stop = (controller: Controller, frame: string): void => {
+    ended = true;
+    settleRawModel();
+    controller.enqueue(encoder.encode(frame));
+    controller.terminate();
+  };
 
+  const invalid = (controller: Controller) => stop(controller,
+    'event: error\ndata: {"error":{"type":"upstream_error","code":"invalid_upstream_json","status":502,"message":"Invalid Google Gemini stream reply."}}\n\n',
+  );
+
+  const processPayload = (rawParsed: unknown, controller: Controller): void => {
     try {
-      const rawParsed = JSON.parse(dataStr) as unknown;
       const unwrapped = Array.isArray(rawParsed) ? rawParsed[0] : rawParsed;
-      if (!unwrapped || typeof unwrapped !== 'object') return;
+      if (!isPlainRecord(unwrapped)) return invalid(controller);
       const parsed = unwrapped as GeminiResponsePayload;
 
       // Surface mid-stream Google error frames cleanly instead of swallowing them
@@ -1610,11 +1642,9 @@ function geminiSseToOpenAiSseStream(
             ...(typeof parsed.error.code === 'number' ? { status: parsed.error.code } : {}),
           },
         };
-        controller.enqueue(
-          encoder.encode(`event: error\ndata: ${JSON.stringify(errFrame)}\n\n`),
-        );
-        return;
+        return stop(controller, `event: error\ndata: ${JSON.stringify(errFrame)}\n\n`);
       }
+      if (!validateGeminiCandidate(parsed, true)) return invalid(controller);
 
       if (
         capturedModelVersion === null &&
@@ -1669,21 +1699,10 @@ function geminiSseToOpenAiSseStream(
         }
       }
 
-      const promptBlockReason = parsed.promptFeedback?.blockReason;
-      const hasPromptBlock =
-        typeof promptBlockReason === 'string' &&
-        promptBlockReason.length > 0 &&
-        promptBlockReason !== 'BLOCK_REASON_UNSPECIFIED';
-
-      const finishReason = candidate?.finishReason
-        ? mapGeminiFinishReason(
-            candidate.finishReason,
-            sawToolCalls || toolCalls.length > 0,
-            promptBlockReason,
-          )
-        : !candidate && hasPromptBlock
-          ? 'content_filter'
-          : null;
+      const finishReason = candidate?.finishReason && candidate.finishReason !== 'FINISH_REASON_UNSPECIFIED'
+        ? mapGeminiFinishReason(candidate.finishReason, sawToolCalls, parsed.promptFeedback?.blockReason)
+        : hasPromptBlock(parsed) ? 'content_filter' : null;
+      if (finishReason) sawFinish = true;
 
       const delta: Record<string, unknown> = {};
       if (!emittedFirstChunk) {
@@ -1726,30 +1745,39 @@ function geminiSseToOpenAiSseStream(
 
       controller.enqueue(encoder.encode(`data: ${JSON.stringify(openAiChunk)}\n\n`));
     } catch {
-      // ignore malformed SSE data line
+      invalid(controller);
     }
   };
 
+  function processFrame(frame: string, controller: Controller) {
+    for (const { data, payload } of openAiEvents(frame)) {
+      if (ended) return;
+      if (!data && !payload) continue;
+      if (data === '[DONE]') return stop(controller, 'data: [DONE]\n\n');
+      if (payload) processPayload(payload, controller);
+      else {
+        // Some Google transports wrap each response in an array.
+        let raw: unknown;
+        try { raw = JSON.parse(data); } catch { return invalid(controller); }
+        processPayload(raw, controller);
+      }
+    }
+  }
+
   const transform = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      buffer += decoder.decode(chunk, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        processLine(line, controller);
+      for (const { frame } of splitter.push(decoder.decode(chunk, { stream: true }))) {
+        processFrame(frame, controller);
+        if (ended) return;
       }
     },
     flush(controller) {
-      buffer += decoder.decode();
-      if (buffer.trim()) {
-        for (const line of buffer.split(/\r?\n/)) {
-          processLine(line, controller);
-        }
-        buffer = '';
-      }
+      const tail = splitter.flush() + decoder.decode();
+      if (tail.trim()) processFrame(tail, controller);
+      if (ended) return;
       settleRawModel();
-      controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+      // Without a finish reason, leave EOF visible to the protocol translator.
+      if (sawFinish) controller.enqueue(encoder.encode('data: [DONE]\n\n'));
     },
   });
 
@@ -2065,6 +2093,17 @@ export async function invokeGoogleGemini(
       provider: 'google-ai-studio',
       retryAfterSeconds: bodyRetryAfter ?? (mappedStatus === 429 ? 30 : 15),
       ...(isInvalidApiKey ? { code: 'invalid_google_api_key' } : {}),
+      rateLimitHints,
+      observedAtMs: rateLimitObservedAtMs,
+    });
+  }
+
+  if (!validateGeminiCandidate(json, false)) {
+    throw new UpstreamHttpError({
+      status: 502,
+      provider: 'google-ai-studio',
+      code: 'invalid_upstream_json',
+      message: 'Google Gemini returned a missing or invalid completion candidate.',
       rateLimitHints,
       observedAtMs: rateLimitObservedAtMs,
     });

@@ -7,6 +7,7 @@ import {
   UpstreamHttpError,
   type NormalizedToolDefinition,
 } from '../lib/upstreams/index.js';
+import { createSafeEgressOpenAiSseStream } from '../lib/tool-safety.js';
 import { createSseStream } from './helpers.js';
 
 const GEMINI_SCHEMA_ALLOWLIST = new Set([
@@ -1242,4 +1243,101 @@ describe('Google Gemma 4, thinkingConfig, maxOutputTokens, toolConfig, Data URL,
     expect((caughtBadJsonErr as UpstreamHttpError).status).toBe(502);
     expect((caughtBadJsonErr as UpstreamHttpError).code).toBe('invalid_upstream_json');
   });
+});
+
+describe('Gemini reply integrity', () => {
+  const name = 'gemini-2.5-flash';
+  const event = (payload: unknown) => 'data: ' + JSON.stringify(payload) + '\n\n';
+  const candidate = (text: string, finishReason?: string) =>
+    ({ candidates: [{ content: { parts: [{ text }] }, finishReason }] });
+
+  function invoke(payload: unknown, stream = false) {
+    return invokeGoogleGemini({
+      upstreamModelId: name, servedModelId: 'google/' + name,
+      nowMs: Date.now(), apiKey: 'fixture',
+      request: { model: 'google/' + name, stream, messages: [{ role: 'user', content: 'hello' }] },
+      fetchImpl: async () => stream
+        ? new Response(createSseStream(Array.from(String(payload))), { headers: { 'Content-Type': 'text/event-stream' } })
+        : Response.json(payload),
+    });
+  }
+
+  async function streamed(wire: string) {
+    const response = await invoke(wire, true);
+    if (!response.stream) throw new Error('Expected stream');
+    const guard = createSafeEgressOpenAiSseStream({
+      source: response.body, rawModelOverridePromise: response.rawModelPromise,
+      declaredTools: new Set(['read']), receiptId: 'unit', protocol: 'openai',
+      upstreamModelRequested: name, canonicalModelId: 'google/' + name,
+    });
+    const text = await new Response(guard.readable).text();
+    return { text, meta: await guard.reportPromise };
+  }
+
+  it.each([
+    {}, { candidates: [] }, { candidates: [null] }, { candidates: [{ finishReason: 'STOP' }] },
+    { candidates: [{ content: { parts: [null] } }] },
+    { candidates: [{ content: { parts: { text: 'wrong shape' } } }] },
+    { candidates: [{ content: { parts: [{ functionCall: { name: 'read', args: [] } }] } }] },
+    { candidates: [{ finishReason: 'MALFORMED_FUNCTION_CALL' }] },
+    { candidates: [{ finishReason: 'UNEXPECTED_TOOL_CALL' }] },
+    { candidates: [{ finishReason: 'MALFORMED_RESPONSE' }] },
+  ])('does not turn a malformed candidate into a success %#', async payload => {
+    await expect(invoke(payload)).rejects.toMatchObject({ status: 502, provider: 'google-ai-studio' });
+  });
+
+  it.each([['MAX_TOKENS', 'length'], ['SAFETY', 'content_filter']])(
+    'reports %s instead of completing a tool', async (finishReason, expected) => {
+      const payload = { candidates: [{
+        content: { parts: [{ functionCall: { name: 'read', args: {} } }] }, finishReason,
+      }] };
+      const result = await invoke(payload);
+      if (result.stream) throw new Error('Expected JSON');
+      expect(result.completion.choices[0]?.finish_reason).toBe(expected);
+      expect((await streamed(event(payload))).text).toContain('"finish_reason":"' + expected + '"');
+    },
+  );
+
+  it('keeps negative, fractional or string usage out of token accounting', async () => {
+    const payload = { ...candidate('ok', 'STOP'), usageMetadata: {
+      promptTokenCount: -1, candidatesTokenCount: 2, thoughtsTokenCount: '3',
+      cachedContentTokenCount: 2.5, totalTokenCount: -1,
+    } };
+    const result = await invoke(payload);
+    if (result.stream) throw new Error('Expected JSON');
+    expect(result.completion.usage).toEqual({ prompt_tokens: 0, completion_tokens: 2, total_tokens: 2 });
+    expect((await streamed(event(payload))).text).toContain('"completion_tokens":2,');
+  });
+
+  it('parses multiline data with CR delimiters and stops at an explicit DONE', async () => {
+    const split = event(candidate('東京', 'STOP')).replace('"candidates":[', '"candidates":[\ndata: ');
+    const wire = (split + 'data: [DONE]\n\n' + event(candidate('ignore', 'STOP'))).replaceAll('\n', '\r');
+    const result = await streamed(wire);
+    expect(result.text).toContain('東京');
+    expect(result.text).not.toContain('ignore');
+    expect(result.text.match(/\[DONE\]/g)).toHaveLength(1);
+  });
+
+  it('prefers the observed modelVersion even when only the last event has it', async () => {
+    const result = await streamed(event(candidate('start')) + event({
+      ...candidate('end', 'STOP'), modelVersion: 'gemini-2.5-pro',
+    }));
+    expect(result.meta).toMatchObject({ upstreamModelReturned: 'gemini-2.5-pro', silentSwapDetected: true });
+    const missing = await streamed(event(candidate('ok', 'STOP')));
+    expect(missing.meta.upstreamModelReturned).toBeNull();
+  });
+
+  it('does not promote a truncated reply to a finished stream', async () => {
+    const result = await streamed(event(candidate('partial')));
+    expect(result.meta.midStreamErrorStatus).toBe(502);
+    expect(result.text).toContain('upstream_stream_error');
+  });
+
+  it.each(['data: {bad\n\n', event({ candidates: [{ finishReason: 'MALFORMED_FUNCTION_CALL' }] })])(
+    'stops after malformed data without accepting later outputs %#', async bad => {
+      const result = await streamed(event(candidate('start')) + bad + event(candidate('ignore', 'STOP')));
+      expect(result.text).not.toContain('ignore');
+      expect(result.meta.midStreamErrorStatus).toBe(502);
+    },
+  );
 });

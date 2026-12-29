@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exportPublicJwk, generateEd25519KeyPair, signReceipt } from '@wireseal/shared/crypto/receipt';
 import { liveProofReceipt } from '@/lib/__tests__/live-proof-fixture';
 import { resetClientJwksCacheForTests } from '@/lib/verify-client';
-import { ALL_MODELS, SEMANTIC_ALIASES } from '@wireseal/shared/models';
+import { ALL_MODELS, PROVIDER_METADATA, SEMANTIC_ALIASES } from '@wireseal/shared/models';
 import { MEDIA_MODELS, MEDIA_SEMANTIC_ALIASES } from '@wireseal/shared/media-models';
 import { mountWebMcpTools } from '@/components/webmcp-bridge';
 
@@ -33,6 +33,24 @@ afterEach(() => {
   resetClientJwksCacheForTests();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe('WebMCP quota estimates', () => {
+  it('uses the same request-weighted ZDR share and account limits as the portal', async () => {
+    const { call } = mount();
+    const providers = ['openrouter', 'vaaya', 'openrouter'];
+    const requests = PROVIDER_METADATA.openrouter.estimatedDailyRequests;
+    const strict = PROVIDER_METADATA.vaaya.estimatedDailyRequests * 2;
+    const tokens = PROVIDER_METADATA.openrouter.estimatedDailyTokens + PROVIDER_METADATA.vaaya.estimatedDailyTokens * 2;
+    expect(await call('calculate_free_quota', { providers, keys_per_provider: 2 })).toMatchObject({
+      estimatedDailyRequests: requests + strict,
+      estimatedDailyTokens: tokens,
+      zdrSharePct: Math.round(100 * strict / (requests + strict)),
+    });
+  });
+  it.each([0.5, 0, 20])('rejects invalid key count %s', async (count) => {
+    expect(await mount().call('calculate_free_quota', { keys_per_provider: count })).toMatchObject({ ok: false });
+  });
 });
 
 describe('Browser integration handoff', () => {

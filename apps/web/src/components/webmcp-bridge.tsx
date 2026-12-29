@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 
+import { estimateDailyCapacity } from '@/lib/quota-estimates';
 import { buildOpenCodeConfig } from '@/lib/opencode-config';
 import { writeRoutingPrefs } from '@/lib/routing-prefs';
 
@@ -333,7 +334,7 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
             type: 'integer',
             minimum: 1,
             maximum: 10,
-            description: 'Number of connected accounts or keys per provider (1 to 10).',
+            description: 'Independent project pools per provider (1 to 10). OpenRouter keys share an account limit.',
           },
         },
       },
@@ -343,20 +344,19 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
           Array.isArray(input.providers) && input.providers.length > 0
             ? input.providers.filter((x): x is string => typeof x === 'string')
             : PROVIDER_LIST.filter((p) => p.oauthSupported).map((p) => p.id);
-        const mult =
-          typeof input.keys_per_provider === 'number' && input.keys_per_provider > 0
-            ? Math.min(10, Math.floor(input.keys_per_provider))
-            : 1;
+        const mult = input.keys_per_provider === undefined ? 1 : input.keys_per_provider;
+        if (typeof mult !== 'number' || !Number.isInteger(mult) || mult < 1 || mult > 10) {
+          return { ok: false, error: 'keys_per_provider must be an integer from 1 to 10.' };
+        }
         const matched = PROVIDER_LIST.filter((p) => requested.includes(p.id));
-        const dailyRequests = matched.reduce((sum, p) => sum + p.estimatedDailyRequests * mult, 0);
-        const dailyTokens = matched.reduce((sum, p) => sum + p.estimatedDailyTokens * mult, 0);
-        const zdrCount = matched.filter((p) => p.privacyPolicy === 'zdr').length;
+        const { dailyRequests, dailyTokens, zdrSharePct, zdrProviderCount } = estimateDailyCapacity(matched, mult);
         return {
           providers: matched.map((p) => p.id),
           keysPerProvider: mult,
           estimatedDailyRequests: dailyRequests,
           estimatedDailyTokens: dailyTokens,
-          zdrSharePct: matched.length > 0 ? Math.round((zdrCount / matched.length) * 100) : 0,
+          zdrSharePct,
+          zdrProviderCount,
           costUsd: 0,
         };
       },

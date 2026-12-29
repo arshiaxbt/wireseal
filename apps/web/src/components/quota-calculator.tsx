@@ -16,6 +16,8 @@ import {
 import { useWireseal } from './app-providers';
 import { AnimatedNumber } from './animated-number';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
+import { estimateDailyCapacity, quotaMultiplier } from '@/lib/quota-estimates';
 import { useClipboardFeedback } from '@/hooks/use-clipboard-feedback';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn } from '@/lib/utils';
@@ -78,7 +80,8 @@ export function QuotaCalculator({
   className,
 }: QuotaCalculatorProps) {
   const { directory } = useWireseal();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const sliderId = React.useId();
 
   // List LLM-capable providers dynamically from @wireseal/shared (ALL_MODELS) & live directory
   // while comparing against PROVIDER_LIST.length (total incl. media/OCR-only providers).
@@ -137,7 +140,7 @@ export function QuotaCalculator({
     if (typeof window === 'undefined' || hydratedRef.current) return;
     const params = new URLSearchParams(window.location.search);
     const calcParam = params.get('calc')?.trim();
-    if (calcParam) {
+    if (calcParam !== undefined) {
       const parsed = calcParam
         .split(',')
         .map((s) => s.trim())
@@ -146,7 +149,7 @@ export function QuotaCalculator({
             (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id) &&
             activeProviderIdSet.has(id),
         );
-      if (parsed.length > 0) {
+      if (parsed.length > 0 || calcParam === '') {
         setSelectedProviders(Array.from(new Set(parsed)));
       }
       const keysParam = Number(params.get('keys'));
@@ -171,44 +174,12 @@ export function QuotaCalculator({
   const preset = WORKLOAD_PRESETS.find((p) => p.id === presetId) ?? WORKLOAD_PRESETS[1]!;
 
   const metrics = React.useMemo(() => {
-    let baselineDailyRequests = 0;
-    let baselineDailyTokens = 0;
-    let ceilingDailyRequests = 0;
-    let ceilingDailyTokens = 0;
-    let zdrDailyRequests = 0;
-    let zdrProviderCount = 0;
-    let perModelCount = 0;
-    let sharedPoolCount = 0;
-
-    for (const id of selectedProviders) {
-      const meta = PROVIDER_METADATA[id];
-      const baseReq = meta.estimatedDailyRequests;
-      const baseTok = meta.estimatedDailyTokens;
-      const scaledReq = baseReq * keysPerProvider;
-      const scaledTok = baseTok * keysPerProvider;
-
-      baselineDailyRequests += baseReq;
-      baselineDailyTokens += baseTok;
-      ceilingDailyRequests += scaledReq;
-      ceilingDailyTokens += scaledTok;
-
-      if (PER_MODEL_QUOTA_PROVIDERS.has(id)) {
-        perModelCount += 1;
-      } else {
-        sharedPoolCount += 1;
-      }
-
-      if (meta.privacyPolicy === 'zdr') {
-        zdrDailyRequests += scaledReq;
-        zdrProviderCount += 1;
-      }
-    }
-
-    const dailyRequests = keysPerProvider > 1 ? ceilingDailyRequests : baselineDailyRequests;
-    const dailyTokens = keysPerProvider > 1 ? ceilingDailyTokens : baselineDailyTokens;
-
-    const zdrSharePct =
-      dailyRequests > 0 ? Math.round((zdrDailyRequests / dailyRequests) * 100) : 0;
+    const selected = selectedProviders.map((id) => PROVIDER_METADATA[id]);
+    const baseline = estimateDailyCapacity(selected, 1);
+    const { dailyRequests, dailyTokens, zdrSharePct, zdrProviderCount } =
+      keysPerProvider === 1 ? baseline : estimateDailyCapacity(selected, keysPerProvider);
+    const perModelCount = selectedProviders.filter((id) => PER_MODEL_QUOTA_PROVIDERS.has(id)).length;
+    const sharedPoolCount = selected.length - perModelCount;
 
     const sessionsByReq = dailyRequests / preset.reqPerSession;
     const sessionsByTok = dailyTokens / preset.tokensPerSession;
@@ -217,10 +188,8 @@ export function QuotaCalculator({
     const agentSessionsPerDay = Math.floor(Math.min(sessionsByReq, sessionsByTok));
 
     return {
-      baselineDailyRequests,
-      baselineDailyTokens,
-      ceilingDailyRequests,
-      ceilingDailyTokens,
+      baselineDailyRequests: baseline.dailyRequests,
+      baselineDailyTokens: baseline.dailyTokens,
       dailyRequests,
       dailyTokens,
       zdrSharePct,
@@ -247,7 +216,7 @@ export function QuotaCalculator({
 
   async function handleCopyShareLink() {
     if (typeof window === 'undefined') return;
-    const url = new URL('/models', window.location.origin);
+    const url = new URL(localizePath('/models', locale), window.location.origin);
     url.searchParams.set('calc', selectedProviders.join(','));
     url.searchParams.set('keys', String(keysPerProvider));
     url.searchParams.set('preset', presetId);
@@ -396,7 +365,7 @@ export function QuotaCalculator({
             LLM-capable · {totalProviderCount} total)
           </span>
           <span className="normal-case tracking-normal text-[10px]">
-            Groq = 100 req / 200K tok/d (Qwen3.8 27B; STT/TTS separate)
+            {t.calculator.estReqDay} · {t.calculator.estTokDay}
           </span>
         </div>
         <div
@@ -404,6 +373,7 @@ export function QuotaCalculator({
         >
           {activeProviders.map((provider) => {
             const checked = selectedProviders.includes(provider.id);
+            const multiplier = quotaMultiplier(provider.id, keysPerProvider);
             const quotaScope = getQuotaScopeLabel(provider.id);
             return (
               <button
@@ -468,8 +438,8 @@ export function QuotaCalculator({
                   dir="ltr"
                   className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums"
                 >
-                  {formatCompact(provider.estimatedDailyRequests * keysPerProvider)}/d ·{' '}
-                  {formatCompact(provider.estimatedDailyTokens * keysPerProvider)}
+                  {formatCompact(provider.estimatedDailyRequests * multiplier)}/d ·{' '}
+                  {formatCompact(provider.estimatedDailyTokens * multiplier)}
                 </span>
               </button>
             );
@@ -479,7 +449,7 @@ export function QuotaCalculator({
 
       {/* Project / Team Keys Slider (1-3) */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-inset px-3.5 py-2.5">
-        <label htmlFor="quota-backup-keys-slider" className="text-xs font-medium text-foreground">
+        <label htmlFor={sliderId} className="text-xs font-medium text-foreground">
           {t.calculator.backupKeysLabel}:{' '}
           <span dir="ltr" className="font-mono text-verified">
             {keysPerProvider}x
@@ -487,7 +457,7 @@ export function QuotaCalculator({
         </label>
         <div className="flex items-center gap-3">
           <input
-            id="quota-backup-keys-slider"
+            id={sliderId}
             type="range"
             min={1}
             max={3}

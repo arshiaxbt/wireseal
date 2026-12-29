@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { quotaMultiplier } from './quota-estimates';
 import type { PrivacyPolicy } from '@wireseal/shared/headers';
 import {
   PROVIDER_METADATA,
@@ -154,8 +155,7 @@ function getBaseLimitAndUnit(
   provider: UpstreamProviderId,
   effectiveKeyCount: number,
 ): { readonly baseLimit: number | null; readonly baseUnit: QuotaUnit } {
-  // OpenRouter applies one account-level limit across API keys.
-  const mult = provider === 'openrouter' ? 1 : Math.max(1, effectiveKeyCount);
+  const mult = quotaMultiplier(provider, effectiveKeyCount);
   if (Object.prototype.hasOwnProperty.call(MEDIA_PROVIDER_FREE_DEFAULTS, provider)) {
     const mediaDef = MEDIA_PROVIDER_FREE_DEFAULTS[provider as MediaOnlyProviderId];
     return {

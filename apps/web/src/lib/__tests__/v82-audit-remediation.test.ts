@@ -71,6 +71,7 @@ import {
   evaluateMediaModelAvailability,
   evaluateProviderLiveStatus,
 } from '@/lib/live-availability';
+import { estimateDailyCapacity } from '@/lib/quota-estimates';
 import { buildProviderCodeSnippets, formatDailyEstimate, getProviderAccessSummary, getProviderModels } from '@/lib/seo-providers';
 import { ModelLiveAvailability } from '@/components/model-live-availability';
 import { KeyEditModal } from '@/components/keys-console/key-edit-modal';
@@ -760,7 +761,9 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(quotaCalcSrc).toContain('Per-model');
       expect(quotaCalcSrc).toContain('Shared pool');
       expect(quotaCalcSrc).toContain('baselineDailyRequests');
-      expect(quotaCalcSrc).toContain('ceilingDailyRequests');
+      const baseline = estimateDailyCapacity([PROVIDER_METADATA.groq], 1);
+      const ceiling = estimateDailyCapacity([PROVIDER_METADATA.groq], 2);
+      expect(ceiling.dailyRequests).toBe(baseline.dailyRequests * 2);
 
       const observatorySrc = readFileSync(
         resolve(WEB_ROOT, 'src/components/observatory-view.tsx'),

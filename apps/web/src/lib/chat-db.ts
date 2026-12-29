@@ -99,6 +99,7 @@ const memoryMessages = new Map<string, LocalRow<ChatMessage>>();
 const memoryAttachments = new Map<string, ChatAttachment>();
 const deletedThreads = new Set<string>();
 const deletedMessages = new Set<string>();
+const deletedAttachments = new Map<string, string>();
 let cleared = false;
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
@@ -226,6 +227,18 @@ async function write(stores: string | string[], action: (tx: IDBTransaction) => 
   return false;
 }
 
+// A synchronous failure in a nested IDB callback happens after write()'s
+// try/catch. Roll back the entire change and use its usual memory fallback.
+function withinTransaction(tx: IDBTransaction, apply: () => void): () => void {
+  return () => {
+    try {
+      apply();
+    } catch {
+      tx.abort();
+    }
+  };
+}
+
 function mergeRows<T extends { id: string }>(
   stored: T[] | null,
   local: Map<string, LocalRow<T>>,
@@ -282,9 +295,9 @@ export async function deleteThread(threadId: string): Promise<void> {
     for (const name of [STORE_MESSAGES, STORE_ATTACHMENTS]) {
       const store = tx.objectStore(name);
       const keys = store.index('threadId').getAllKeys(threadId);
-      keys.onsuccess = () => {
+      keys.onsuccess = withinTransaction(tx, () => {
         for (const key of keys.result) store.delete(key);
-      };
+      });
     }
   });
   if (removed) deletedThreads.delete(threadId);
@@ -307,13 +320,61 @@ export async function putMessage(message: ChatMessage): Promise<void> {
 }
 
 export async function deleteMessage(messageId: string): Promise<void> {
+  const local = memoryMessages.get(messageId)?.value;
   deletedMessages.add(messageId);
   memoryMessages.delete(messageId);
-  const removed = await write(STORE_MESSAGES, (tx) => tx.objectStore(STORE_MESSAGES).delete(messageId));
+  // Regenerating a turn can discard an image. Only remove references owned by
+  // this thread, and never an image still used by a different turn.
+  const discarded = new Map<string, string>();
+  const collect = (message: ChatMessage) => {
+    for (const ref of message.attachments ?? []) discarded.set(ref.id, message.threadId);
+  };
+  const keep = (message: ChatMessage) => {
+    if (message.id !== messageId) {
+      for (const ref of message.attachments ?? []) discarded.delete(ref.id);
+    }
+  };
+  if (local) collect(local);
+  const removed = await write([STORE_MESSAGES, STORE_ATTACHMENTS], (tx) => {
+    const messages = tx.objectStore(STORE_MESSAGES);
+    const attachments = tx.objectStore(STORE_ATTACHMENTS);
+    const target = messages.get(messageId);
+    target.onsuccess = withinTransaction(tx, () => {
+      const saved = readMessage(target.result);
+      if (saved?.id === messageId) collect(saved);
+      const threadId = saved?.threadId ?? local?.threadId;
+      if (!threadId || !discarded.size) {
+        messages.delete(messageId);
+        return;
+      }
+      const turns = messages.index('threadId').getAll(threadId);
+      const owned = attachments.index('threadId').getAllKeys(threadId);
+      // Requests in one IndexedDB transaction complete in the order queued.
+      owned.onsuccess = withinTransaction(tx, () => {
+        for (const row of turns.result) {
+          const message = readMessage(row);
+          if (message) keep(message);
+        }
+        for (const { value } of memoryMessages.values()) keep(value);
+        for (const id of owned.result) {
+          if (typeof id === 'string' && discarded.get(id) === threadId) attachments.delete(id);
+        }
+        messages.delete(messageId);
+      });
+    });
+  });
+  if (discarded.size) {
+    for (const { value } of memoryMessages.values()) keep(value);
+    for (const [id, threadId] of discarded) {
+      if (memoryAttachments.get(id)?.threadId === threadId) memoryAttachments.delete(id);
+      if (!removed) deletedAttachments.set(id, threadId);
+    }
+  }
   if (removed) deletedMessages.delete(messageId);
 }
 
 export async function putAttachment(attachment: ChatAttachment): Promise<void> {
+  deletedAttachments.delete(attachment.id);
   memoryAttachments.set(attachment.id, attachment);
   const saved = await write(STORE_ATTACHMENTS, (tx) => tx.objectStore(STORE_ATTACHMENTS).put(attachment));
   if (saved && !cleared && memoryAttachments.get(attachment.id) === attachment) {
@@ -323,7 +384,10 @@ export async function putAttachment(attachment: ChatAttachment): Promise<void> {
 
 export async function getAttachment(id: string): Promise<ChatAttachment | null> {
   const attachment = memoryAttachments.get(id) ?? (await read(STORE_ATTACHMENTS, (store) => store.get(id)));
-  return isAttachment(attachment) && attachment.id === id && !deletedThreads.has(attachment.threadId)
+  return isAttachment(attachment) &&
+    attachment.id === id &&
+    deletedAttachments.get(id) !== attachment.threadId &&
+    !deletedThreads.has(attachment.threadId)
     ? attachment
     : null;
 }
@@ -338,6 +402,7 @@ function clearMemory(): void {
   memoryAttachments.clear();
   deletedThreads.clear();
   deletedMessages.clear();
+  deletedAttachments.clear();
 }
 
 export function resetChatDbConnectionForTests(): void {

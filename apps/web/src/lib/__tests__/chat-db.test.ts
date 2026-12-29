@@ -91,7 +91,12 @@ function installStorage() {
           return {
             getAll,
             get: (id: string) => request(rows.get(id), faults.read ? 'onerror' : 'onsuccess'),
-            index: () => ({ getAll, getAllKeys: () => request([...rows.keys()]) }),
+            index: () => ({
+              getAll,
+              getAllKeys: (threadId: string) => request([...rows.entries()]
+                .filter(([, row]) => (row as { threadId?: string })?.threadId === threadId)
+                .map(([id]) => id)),
+            }),
             put: (row: { id: string }) => change(() => rows.set(row.id, row)),
             delete: (id: string) => change(() => rows.delete(id)),
             clear: () => change(() => rows.clear()),
@@ -106,6 +111,46 @@ function installStorage() {
 }
 
 describe('local chat history', () => {
+  it.each(['memory', 'disk', 'reopened', 'rollback', 'throw'])('removes an image when its last reply is deleted (%s)', async (mode) => {
+    const db = mode === 'memory' ? null : installStorage();
+    if (!db) vi.stubGlobal('indexedDB', undefined);
+    const image: ChatMessage = {
+      ...reply, content: '', attachments: [{ id: attachment.id, kind: 'generated-image', mimeType: attachment.mimeType }],
+    };
+    await putThread(thread);
+    await putAttachment(attachment);
+    await putMessage(image);
+    if (mode === 'reopened') resetChatDbConnectionForTests();
+    if (mode === 'rollback') db!.faults.write = 'abort';
+    if (mode === 'throw') db!.faults.write = 'throw';
+    await deleteMessage(image.id);
+    expect(await listMessages(thread.id)).toEqual([]);
+    expect(await getAttachment(attachment.id)).toBeNull();
+    if (db) {
+      const rolledBack = mode === 'rollback' || mode === 'throw';
+      expect(db.records.attachments.has(attachment.id)).toBe(rolledBack);
+      expect(db.records.messages.has(image.id)).toBe(rolledBack);
+      expect(hasChatStorageWarning()).toBe(rolledBack);
+    }
+  });
+
+  it.each(['memory', 'reopened'])('preserves images referenced by another turn or owned by a different thread (%s)', async (mode) => {
+    if (mode === 'memory') vi.stubGlobal('indexedDB', undefined);
+    else installStorage();
+    const other = { ...attachment, id: 'att_other', threadId: 'other' };
+    const ref = { id: attachment.id, kind: 'user-vision' as const, mimeType: attachment.mimeType };
+    await putAttachment(attachment);
+    await putAttachment(other);
+    await putMessage({ ...reply, attachments: [ref, { ...ref, id: other.id }] });
+    await putMessage({ ...reply, id: 'shared', attachments: [ref] });
+    if (mode === 'reopened') resetChatDbConnectionForTests();
+    await deleteMessage(reply.id);
+    expect(await getAttachment(attachment.id)).toEqual(attachment);
+    expect(await getAttachment(other.id)).toEqual(other);
+    await deleteMessage('shared');
+    expect(await getAttachment(attachment.id)).toBeNull();
+  });
+
   it.each([
     ['missing', undefined],
     [

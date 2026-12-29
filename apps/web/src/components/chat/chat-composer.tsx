@@ -12,6 +12,7 @@ import {
   FileText,
   Globe,
   ImagePlus,
+  Loader2,
   SlidersHorizontal,
   Square,
   X,
@@ -73,7 +74,7 @@ async function processImageFile(file: File): Promise<PendingImageAttachment> {
     const origH = img.naturalHeight || 1024;
     const needsResize = origW > MAX_IMAGE_DIM || origH > MAX_IMAGE_DIM;
 
-    if (!needsResize) {
+    async function original(): Promise<PendingImageAttachment> {
       const dataUrl = await blobToDataUrl(file);
       return {
         blob: file,
@@ -87,6 +88,7 @@ async function processImageFile(file: File): Promise<PendingImageAttachment> {
       };
     }
 
+    if (!needsResize) return await original();
     const scale = Math.min(MAX_IMAGE_DIM / origW, MAX_IMAGE_DIM / origH);
     const targetW = Math.max(1, Math.round(origW * scale));
     const targetH = Math.max(1, Math.round(origH * scale));
@@ -94,38 +96,23 @@ async function processImageFile(file: File): Promise<PendingImageAttachment> {
     canvas.width = targetW;
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      const dataUrl = await blobToDataUrl(file);
-      return {
-        blob: file,
-        dataUrl,
-        previewUrl,
-        mimeType: file.type || 'image/png',
-        name: file.name || 'image.png',
-        width: origW,
-        height: origH,
-        mode: 'vision',
-      };
-    }
+    if (!ctx) return await original();
 
     ctx.drawImage(img, 0, 0, targetW, targetH);
     const targetMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-    const resizedBlob = await new Promise<Blob>((resolve) => {
-      canvas.toBlob(
-        (b) => resolve(b ?? file),
-        targetMime,
-        targetMime === 'image/jpeg' ? 0.9 : undefined,
-      );
+    const resizedBlob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob(resolve, targetMime, targetMime === 'image/jpeg' ? 0.9 : undefined);
     });
-    URL.revokeObjectURL(previewUrl);
-    const resizedPreviewUrl = URL.createObjectURL(resizedBlob);
+    if (!resizedBlob) return await original();
     const dataUrl = await blobToDataUrl(resizedBlob);
+    const resizedPreviewUrl = URL.createObjectURL(resizedBlob);
+    URL.revokeObjectURL(previewUrl);
 
     return {
       blob: resizedBlob,
       dataUrl,
       previewUrl: resizedPreviewUrl,
-      mimeType: targetMime,
+      mimeType: resizedBlob.type || targetMime,
       name: file.name || 'image.jpg',
       width: targetW,
       height: targetH,
@@ -191,6 +178,8 @@ export function ChatComposer({
   const optionsRef = React.useRef<HTMLDivElement | null>(null);
   const optionsTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const mountedRef = React.useRef(true);
+  const imageSelection = React.useRef(0);
+  const [decoding, setDecoding] = React.useState(false);
   const [altHeld, setAltHeld] = React.useState(false);
   React.useEffect(() => {
     if (!altHeld) return;
@@ -206,6 +195,7 @@ export function ChatComposer({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      imageSelection.current++;
     };
   }, []);
 
@@ -253,16 +243,18 @@ export function ChatComposer({
 
   const handleAttachFile = React.useCallback(
     async (file: File | undefined) => {
-      if (!file) return;
+      if (!file || disabled || isStreaming) return;
+      const current = ++imageSelection.current;
       if (!file.type.startsWith('image/')) {
-        if (mountedRef.current) {
-          setAttachError(imageErrorMessage);
-        }
+        setDecoding(false);
+        setAttachError(imageErrorMessage);
         return;
       }
+      setDecoding(true);
+      setAttachError(null);
       try {
         const processed = await processImageFile(file);
-        if (!mountedRef.current) {
+        if (!mountedRef.current || imageSelection.current !== current) {
           URL.revokeObjectURL(processed.previewUrl);
           return;
         }
@@ -272,15 +264,19 @@ export function ChatComposer({
         setAttachError(null);
         onAttachmentChange(processed);
       } catch {
-        if (mountedRef.current) {
+        if (mountedRef.current && imageSelection.current === current) {
           setAttachError(imageErrorMessage);
         }
+      } finally {
+        if (mountedRef.current && imageSelection.current === current) setDecoding(false);
       }
     },
-    [attachment, imageErrorMessage, onAttachmentChange],
+    [attachment, disabled, imageErrorMessage, isStreaming, onAttachmentChange],
   );
 
   function handleClearAttachment() {
+    imageSelection.current++;
+    setDecoding(false);
     if (attachment?.previewUrl) {
       URL.revokeObjectURL(attachment.previewUrl);
     }
@@ -295,7 +291,7 @@ export function ChatComposer({
       if (item.kind === 'file') {
         const file = item.getAsFile();
         event.preventDefault();
-        if (!file || !item.type.startsWith('image/')) {
+        if (!file) {
           setAttachError(imageErrorMessage);
           return;
         }
@@ -324,7 +320,7 @@ export function ChatComposer({
     }
   }
 
-  const canSend = !disabled && (value.trim().length > 0 || attachment !== null);
+  const canSend = !disabled && !decoding && (value.trim().length > 0 || attachment !== null);
   const visibleModifiers = isVirtualRouter
     ? MODIFIER_ITEMS.filter((item) => item.key !== 'neverStop')
     : MODIFIER_ITEMS;
@@ -558,10 +554,13 @@ export function ChatComposer({
               onClick={() => fileInputRef.current?.click()}
               aria-label={t.chat.attachImage}
               title={t.chat.attachImage}
-              disabled={isStreaming}
+              disabled={isStreaming || disabled}
+              aria-busy={decoding}
               className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-40 instrument-press"
             >
-              <ImagePlus className="size-4" aria-hidden="true" />
+              {decoding
+                ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" />
+                : <ImagePlus className="size-4" aria-hidden="true" />}
             </button>
 
             <button

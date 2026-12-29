@@ -21,6 +21,8 @@ import { useSession } from '@/lib/auth-client';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
+import { trackFunnelEvent } from '@/lib/analytics';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
@@ -77,7 +79,7 @@ function GetKeyModalDialog({
   readonly reduceMotion: boolean | null;
 }) {
   const { data: session } = useSession();
-  const { t, dir } = useI18n();
+  const { t, dir, locale } = useI18n();
   const copy = t.getKeyModal;
   const {
     apiBaseUrl,
@@ -168,7 +170,7 @@ function GetKeyModalDialog({
   const ctxLabel = formatContextLength(model.contextLength);
   const unlockHint = formatModelUnlockHint(model);
   const zdrQuerySuffix = zdrOnly ? '&zdr=1' : '';
-  const keysHref = zdrOnly ? '/keys?zdr=1' : '/keys';
+  const keysHref = localizePath(zdrOnly ? '/keys?zdr=1' : '/keys', locale);
 
   const offlineProviderSet = React.useMemo(
     () => toOfflineProviderSet(directory.offlineProviders),
@@ -194,7 +196,10 @@ function GetKeyModalDialog({
     [liveRoutes, liveZdrRoutes, unlockHint.primaryProvider, zdrOnly],
   );
   const primaryProviderName = formatProviderShort(effectivePrimaryProvider);
-  const providerSetupHref = `/keys?provider=${encodeURIComponent(effectivePrimaryProvider)}&model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`;
+  const providerSetupHref = localizePath(
+    `/keys?provider=${encodeURIComponent(effectivePrimaryProvider)}&model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`,
+    locale,
+  );
   const hasLiveZdrRoute = liveZdrRoutes.length > 0;
   const zdrBlockedOnModel = zdrOnly && !hasLiveZdrRoute;
   const effectiveModelId = zdrOnly
@@ -202,7 +207,10 @@ function GetKeyModalDialog({
       ? model.id
       : `${model.id}:zdr`
     : model.id;
-  const connectHref = `/connect?model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`;
+  const connectHref = localizePath(
+    `/connect?model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`,
+    locale,
+  );
 
   const activeVaultProviders = React.useMemo(() => {
     const nowMs = Date.now();
@@ -339,6 +347,10 @@ function GetKeyModalDialog({
       setMintedKey(created.plaintextKey);
       setMintIntent(false);
       setLastMintedKey(created.plaintextKey);
+      void trackFunnelEvent('wireseal_key_minted', {
+        source: 'get-key-modal',
+        zdrOnly: Boolean(zdrOnly),
+      });
       setExistingKeys((prev) => [
         { id: created.id, name: created.name, start: created.start },
         ...prev,
@@ -525,10 +537,11 @@ function GetKeyModalDialog({
                   {...fadeMotion(reduceMotion)}
                 >
                   {mintedKey ? (
-                    <div className="space-y-1.5">
+                    <div className="space-y-1.5" data-clarity-mask="true">
                       <div className="flex items-center justify-between gap-2">
                         <code
                           dir="ltr"
+                          data-clarity-mask="true"
                           className="min-w-0 break-all font-mono text-xs text-verified select-all"
                         >
                           {mintedKey}
@@ -647,7 +660,7 @@ function GetKeyModalDialog({
                   {copy.zdrRelaxBtn}
                 </button>
                 <Link
-                  href="/models?zdr=1"
+                  href={localizePath('/models?zdr=1', locale)}
                   onClick={onClose}
                   className="font-medium text-foreground underline underline-offset-4 hover:text-verified"
                 >

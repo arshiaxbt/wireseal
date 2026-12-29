@@ -44,6 +44,8 @@ import { RoutingSimulator } from './routing-simulator';
 import { EASE_OUT, SPRING_CONTROL, accordionMotion, fadeMotion } from '@/lib/motion';
 import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
+import { getReceiptPermalinkCopy } from '@/lib/receipt-permalink-i18n';
 import { cn, formatModelMaker, formatRelativeTime, truncateMiddle } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
 
@@ -272,6 +274,7 @@ export function VerifyLedger({
   const { directory, apiBaseUrl, openProofForModel } = useWireseal();
   const { t, locale } = useI18n();
   const lifecycleCopy = RECEIPT_LIFECYCLE_COPY[locale];
+  const permalinkCopy = getReceiptPermalinkCopy(locale);
   const reduceMotion = useReducedMotion();
   const [accessFilter, setAccessFilter] = React.useState<AccessFilter>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
@@ -483,7 +486,9 @@ export function VerifyLedger({
       if (!proof.signature.ok) return;
       void trackFunnelEvent('wireseal_receipt_verified', {
         source: 'verify-ledger',
+        signatureValid: true,
         merkleStatus: proof.merkle.status,
+        merkleVerified: proof.merkle.status === 'verified',
         zdrEnforced: Boolean(receipt.zdrEnforced),
       });
     },
@@ -734,7 +739,10 @@ export function VerifyLedger({
             href="/kyoto"
             className="whitespace-nowrap underline underline-offset-4 hover:text-verified"
           >
-            Test SSE decoding →
+            {permalinkCopy.testSseDecoding}{' '}
+            <span aria-hidden="true" className="inline-block rtl:-scale-x-100">
+              →
+            </span>
           </Link>
         </p>
       </div>
@@ -765,7 +773,7 @@ export function VerifyLedger({
                   poolProbeOutcome.code === 'auth_required' ||
                   poolProbeOutcome.code === 'no_connected_providers') && (
                   <Link
-                    href="/keys"
+                    href={localizePath('/keys', locale)}
                     className="ms-1.5 font-medium text-foreground underline underline-offset-2 hover:text-verified"
                   >
                     {t.status.connectInKeys}
@@ -991,19 +999,26 @@ export function VerifyLedger({
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-secondary-foreground">
                     <span>
-                      Model:{' '}
-                      <strong className="text-foreground">{lookupState.receipt.modelServed}</strong>
+                      {permalinkCopy.modelLabel}:{' '}
+                      <strong dir="ltr" className="text-foreground">
+                        {lookupState.receipt.modelServed}
+                      </strong>
                     </span>
                     <span>
-                      Provider: {formatProviderShort(lookupState.receipt.upstreamProvider)}
+                      {permalinkCopy.providerShort}:{' '}
+                      <bdi dir="ltr">{formatProviderShort(lookupState.receipt.upstreamProvider)}</bdi>
                     </span>
                     {lookupState.proof?.signature.signatureValid && (
                       <>
-                        {lookupState.proof.signature.modelMatched && <span>Model matched</span>}
+                        {lookupState.proof.signature.modelMatched && (
+                          <span>{permalinkCopy.modelMatched}</span>
+                        )}
                         {lookupState.receipt.zdrEnforced ? (
-                          <span>ZDR enforced</span>
+                          <span>{permalinkCopy.zdrEnforced}</span>
                         ) : (
-                          lookupState.receipt.privacyPolicy === 'zdr' && <span>ZDR policy</span>
+                          lookupState.receipt.privacyPolicy === 'zdr' && (
+                            <span>{permalinkCopy.zdrModelPolicy}</span>
+                          )
                         )}
                       </>
                     )}
@@ -1013,13 +1028,13 @@ export function VerifyLedger({
                     <div className="flex flex-wrap items-center gap-2 pt-0.5">
                       <CopyButton
                         value={buildReceiptPermalinkUrl(lookupState.receipt.receiptId, locale)}
-                        label="Copy Permalink"
+                        label={permalinkCopy.copyPermalink}
                         copiedLabel={t.common.copied}
                         className="h-7 rounded-full px-2.5 text-[11px]"
                       />
                       <CopyButton
                         value={buildReceiptBadgeMarkdown(lookupState.receipt.receiptId)}
-                        label="Copy Inspect Link"
+                        label={permalinkCopy.copyInspectLink}
                         copiedLabel={t.common.copied}
                         className="h-7 rounded-full px-2.5 text-[11px]"
                       />
@@ -1031,8 +1046,8 @@ export function VerifyLedger({
                         }
                         className="inline-flex items-center gap-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground"
                       >
-                        Open permalink
-                        <ArrowUpRight className="size-3" />
+                        {permalinkCopy.openPermalink}
+                        <ArrowUpRight className="size-3 rtl:-scale-x-100" />
                       </Link>
                     </div>
                   )}
@@ -1285,7 +1300,17 @@ export function VerifyLedger({
               const receipt = entry.latestReceipt;
               const row = rowStates[entry.model.id];
               const check = row?.receipt?.receiptId === receipt?.receiptId ? row : undefined;
-              const fullyVerified = check?.proof && sealState(check.proof).closed;
+              const fullyVerified = Boolean(check?.proof && sealState(check.proof).closed);
+              const sigValidOnly = Boolean(
+                check?.proof?.signature.signatureValid &&
+                  !fullyVerified &&
+                  (check.proof.merkle.status === 'uncompacted' ||
+                    check.proof.merkle.status === 'pending'),
+              );
+              const rowVerificationFailed = Boolean(
+                check?.proof &&
+                  (!check.proof.signature.ok || check.proof.merkle.status === 'failed'),
+              );
               const isOnline = entry.liveAvailable && entry.healthState !== 'pruned';
               const hasLiveZdrRoute =
                 isOnline &&
@@ -1346,7 +1371,13 @@ export function VerifyLedger({
                           onClick={() => void handleVerifyRowLocal(entry.model.id, receipt)}
                           className={cn(
                             'inline-flex cursor-pointer items-center gap-1.5 font-medium hover:underline underline-offset-4 instrument-press',
-                            fullyVerified ? 'text-verified' : 'text-foreground',
+                            fullyVerified
+                              ? 'text-verified'
+                              : rowVerificationFailed
+                                ? 'text-failed'
+                                : sigValidOnly
+                                  ? 'text-degraded'
+                                  : 'text-foreground',
                           )}
                         >
                           <motion.span
@@ -1364,6 +1395,13 @@ export function VerifyLedger({
                                 <CheckCircle2 className="size-3.5" />
                                 {t.common.verified}
                               </>
+                            ) : rowVerificationFailed ? (
+                              <>
+                                <AlertTriangle className="size-3.5" />
+                                {permalinkCopy.inclusionFailed}
+                              </>
+                            ) : sigValidOnly ? (
+                              permalinkCopy.merklePending
                             ) : (
                               t.verify.verifyReceipt
                             )}
@@ -1421,7 +1459,7 @@ export function VerifyLedger({
         >
           <div>
             <span className="text-sm font-semibold text-foreground">
-              Technical proof &amp; audit tools
+              {permalinkCopy.technicalProofTools}
             </span>
             <p className="mt-0.5 text-xs text-muted-foreground">
               Merkle · JWKS · CLI · {t.verify.simulatorTitle}

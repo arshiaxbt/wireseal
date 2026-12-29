@@ -215,13 +215,17 @@ const client = createWiresealClient({
   baseUrl: "${baseUrl}",${tsModLine}
 });
 
-const { data, meta } = await client.images.generate({
+const res = await client.images.generate({
   model: "${baseModelId}",
   prompt: "Minimal emerald crystal prism on matte obsidian glass",
   size: "1024x1024",
 });
 
-console.log(data.data[0]?.url ?? data.data[0]?.b64_json?.slice(0, 48), meta.receiptId);`;
+if (res.status === 202) {
+  console.log("Pending image job:", res.job.requestId, res.job.location);
+} else {
+  console.log(res.data.data[0]?.url ?? res.data.data[0]?.b64_json?.slice(0, 48), res.meta.receiptId);
+}`;
     }
     if (tab === 'sdk-py') {
       return `from wireseal import Wireseal
@@ -714,6 +718,7 @@ export function ModelDetailSnippets({
               {...fadeMotion(reduced)}
               key={`${resolvedTab}:${effectiveModelId}`}
               dir="ltr"
+              data-clarity-mask="true"
               className="font-mono text-[12px] leading-relaxed text-secondary-foreground"
             >
               <code>

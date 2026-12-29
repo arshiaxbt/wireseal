@@ -106,7 +106,7 @@ describe('The Seal Closes Twice', () => {
     expect(sealState(proof)).toEqual({ left: true, right: true, closed: true });
     const markup = render(proof);
     expect(markup).toContain('data-seal-closed="true"');
-    expect(markup).toContain('fill="#10B981"');
+    expect(markup).toContain('fill="var(--status-verified)"');
     expect(markup).toContain('Copy Leaf SHA-256');
     expect(markup).toContain('Copy Level 0 · L sibling');
     expect(markup).toContain('Copy Level 1 · R sibling');
@@ -157,7 +157,7 @@ describe('The Seal Closes Twice', () => {
     const mismatch = await verifyReceiptProofInBrowser(receipt, jwks, 'https://test.invalid');
     expect(sealState(mismatch)).toEqual({ left: true, right: true, closed: false });
     expect(render(mismatch)).toContain('Model mismatch');
-    expect(render(mismatch)).not.toContain('fill="#10B981"');
+    expect(render(mismatch)).not.toContain('fill="var(--status-verified)"');
     const invalid = await verifyReceiptProofInBrowser(
       { ...receipt, signature: 'A'.repeat(86) },
       jwks,
@@ -192,64 +192,95 @@ describe('Receipt social image', () => {
   const get = (receiptId = id) =>
     getCard(new Request('https://test.invalid'), { params: Promise.resolve({ id: receiptId }) });
 
-  it('uses the verified signature and treats an index as a coordinate, without asserting inclusion', async () => {
+  function parsePngDimensions(bytes: Uint8Array): { width: number; height: number } {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    // PNG magic bytes: 89 50 4E 47 0D 0A 1A 0A, followed by IHDR chunk at byte 16..24
+    expect(Array.from(bytes.slice(0, 8))).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    return { width: view.getUint32(16, false), height: view.getUint32(20, false) };
+  }
+
+  it('renders a 1200x630 PNG with verified signature semantics and compacted s-maxage=3600 caching', async () => {
     const { receipt, jwks } = await signed();
     vi.mocked(findReceiptById).mockResolvedValue(receipt);
     vi.mocked(fetchPublicJwks).mockResolvedValue(jwks);
     const res = await get();
-    expect(res.headers.get('content-type')).toContain('image/svg+xml');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('image/png');
     expect(res.headers.get('cache-control')).toBe('public, max-age=300, s-maxage=3600');
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
-    const svg = await res.text();
-    for (const value of [
-      'width="1200" height="630"',
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    expect(parsePngDimensions(bytes)).toEqual({ width: 1200, height: 630 });
+
+    const { buildReceiptOgCardModel } = await import('@/app/api/og/receipt/[id]/route');
+    const cardModel = buildReceiptOgCardModel(id, receipt, 'valid');
+    expect(cardModel).toMatchObject({
       id,
-      receipt.modelServed,
-      receipt.upstreamProvider,
-      'Signature valid',
-      'ZDR enforced',
-      'Index #1',
-      'wireseal.dev/verify',
-    ])
-      expect(svg).toContain(value);
-    expect(svg).not.toContain('Merkle verified');
-    expect(svg).not.toContain(receipt.signature);
-  });
-
-  it('escapes XML in text fields and strips controls before interpolation', async () => {
-    const { receipt, jwks } = await signed();
-    vi.mocked(findReceiptById).mockResolvedValue({
-      ...receipt,
-      modelServed: `</text><script>"&'\u0000`,
+      model: receipt.modelServed,
+      provider: receipt.upstreamProvider,
+      ed25519: 'Signature valid',
+      zdr: 'ZDR enforced',
+      merkle: 'Index #1',
+      compacted: true,
+      cacheControl: 'public, max-age=300, s-maxage=3600',
     });
-    vi.mocked(fetchPublicJwks).mockResolvedValue(jwks);
-    const svg = await (await get()).text();
-    expect(svg).toContain('&lt;/text&gt;&lt;script&gt;&quot;&amp;&#39;');
-    expect(svg).not.toContain('<script>');
-    expect(svg).not.toContain('\u0000');
-    expect(svg).toContain('Invalid signature');
-    expect(svg).not.toContain('ZDR enforced');
+    expect(JSON.stringify(cardModel)).not.toContain('Merkle verified');
+    expect(JSON.stringify(cardModel)).not.toContain(receipt.signature);
   });
 
-  it('rejects invalid IDs before lookup and renders an inert fallback for unavailable receipts', async () => {
-    expect(await (await get('../<script>')).text()).toContain('Invalid receipt ID');
+  it('uses short caching for uncompacted receipts and strips control characters safely', async () => {
+    const { receipt, jwks } = await signed();
+    const uncompacted = { ...receipt, merkleIndex: null, modelServed: `</text><script>"&'\u0000` };
+    vi.mocked(findReceiptById).mockResolvedValue(uncompacted);
+    vi.mocked(fetchPublicJwks).mockResolvedValue(jwks);
+
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('image/png');
+    expect(res.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=30');
+    parsePngDimensions(new Uint8Array(await res.arrayBuffer()));
+
+    const { buildReceiptOgCardModel } = await import('@/app/api/og/receipt/[id]/route');
+    const cardModel = buildReceiptOgCardModel(id, uncompacted, 'invalid');
+    expect(cardModel.model).not.toContain('\u0000');
+    expect(cardModel.ed25519).toBe('Invalid signature');
+    expect(cardModel.zdr).toBe('ZDR unknown');
+    expect(cardModel.merkle).toBe('Awaiting compaction');
+    expect(cardModel.cacheControl).toBe('public, max-age=0, s-maxage=30');
+  });
+
+  it('rejects invalid IDs before lookup and serves no-store PNG fallback for unavailable receipts', async () => {
+    const invalidRes = await get('../<script>');
+    expect(invalidRes.status).toBe(200);
+    expect(invalidRes.headers.get('content-type')).toContain('image/png');
+    expect(invalidRes.headers.get('cache-control')).toBe('no-store');
+    parsePngDimensions(new Uint8Array(await invalidRes.arrayBuffer()));
     expect(findReceiptById).not.toHaveBeenCalled();
+
     vi.mocked(findReceiptById)
       .mockResolvedValueOnce(null)
       .mockRejectedValueOnce(new Error('timeout'));
     for (let i = 0; i < 2; i++) {
       const res = await get();
       expect(res.status).toBe(200);
-      const svg = await res.text();
-      expect(svg).toContain('Receipt unavailable');
-      expect(svg).not.toMatch(/Signature valid|ZDR enforced|timeout/);
+      expect(res.headers.get('content-type')).toContain('image/png');
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      parsePngDimensions(new Uint8Array(await res.arrayBuffer()));
     }
+
+    const { buildReceiptOgCardModel } = await import('@/app/api/og/receipt/[id]/route');
+    const fallbackModel = buildReceiptOgCardModel(id);
+    expect(fallbackModel.model).toBe('Receipt unavailable');
+    expect(fallbackModel.ed25519).toBe('Unchecked');
+    expect(fallbackModel.zdr).toBe('ZDR unknown');
+    expect(fallbackModel.cacheControl).toBe('no-store');
   });
 
-  it.each(['en', 'fa'] as const)('uses the same encoded card on %s permalinks', (locale) => {
+  it.each(['en', 'fa'] as const)('uses the same encoded PNG card on %s permalinks', (locale) => {
     const metadata = buildReceiptPermalinkMetadata(id, locale);
     const url = expect.stringContaining('/api/og/receipt/' + encodeURIComponent(id));
-    expect(metadata.openGraph?.images).toMatchObject([{ url, width: 1200, height: 630 }]);
+    expect(metadata.openGraph?.images).toMatchObject([
+      { url, width: 1200, height: 630, type: 'image/png' },
+    ]);
     expect(metadata.twitter).toMatchObject({ card: 'summary_large_image', images: [url] });
   });
 });

@@ -2,7 +2,7 @@
 import { NextResponse } from 'next/server';
 
 const SECURITY_TXT = [
-  'Contact: mailto:support@wireseal.dev',
+  'Contact: mailto:security@wireseal.dev',
   'Contact: https://github.com/arshiaxbt/wireseal/security/advisories/new',
   'Expires: 2027-12-25T00:00:00.000Z',
   'Preferred-Languages: en, fa',

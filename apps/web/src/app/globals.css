@@ -35,13 +35,13 @@
   --border-strong: rgba(255, 255, 255, 0.16);
   --text-primary: #f5f5f7;
   --text-secondary: #a1a4ae;
-  --text-muted: #7c8191;
+  --text-muted: #8b90a0;
   --cta-primary: #ffffff;
   --cta-primary-ink: #050608;
   --spot-color: rgba(255, 255, 255, 0.045);
 
   /* Syntax tokens (restrained monochrome + surgical emerald, WCAG AA verified) */
-  --tok-comment: #787d8d;
+  --tok-comment: #878c9c;
   --tok-string: #34d399;
   --tok-keyword: #f5f5f7;
   --tok-key: #c7cbd6;
@@ -55,7 +55,7 @@
   --status-degraded: #eab308;
   --status-degraded-bg: rgba(234, 179, 8, 0.11);
   --status-degraded-border: rgba(234, 179, 8, 0.28);
-  --status-failed: #ef4444;
+  --status-failed: #f87171;
   --status-failed-bg: rgba(239, 68, 68, 0.12);
   --status-failed-border: rgba(239, 68, 68, 0.30);
 
@@ -81,19 +81,19 @@
   --border-strong: rgba(9, 9, 11, 0.24);
   --text-primary: #09090b;
   --text-secondary: #43464f;
-  --text-muted: #5d616e;
+  --text-muted: #525663;
   --cta-primary: #09090b;
   --cta-primary-ink: #ffffff;
   --spot-color: rgba(9, 9, 11, 0.032);
 
-  --tok-comment: #636775;
-  --tok-string: #047857;
+  --tok-comment: #565a68;
+  --tok-string: #065f46;
   --tok-keyword: #09090b;
   --tok-key: #3f424c;
   --tok-flag: #475569;
-  --tok-url: #047857;
+  --tok-url: #065f46;
 
-  --status-verified: #047857;
+  --status-verified: #065f46;
   --status-verified-bg: rgba(16, 185, 129, 0.09);
   --status-verified-border: rgba(16, 185, 129, 0.26);
   --status-degraded: #92400e;

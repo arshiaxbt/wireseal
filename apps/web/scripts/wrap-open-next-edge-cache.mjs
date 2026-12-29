@@ -229,6 +229,7 @@ const STATIC_HTML_PATHS = [
   '/free/gpt-6-api',
   '/free/qwen-api',
   '/guides',
+  '/guides/cloudflare-workers-ai-gateway-9-bugs-postmortem',
   '/guides/deploy-on-railway',
   '/guides/fix-openai-429-insufficient-quota-free',
   '/guides/free-aider-api',
@@ -258,8 +259,10 @@ const STATIC_HTML_PATHS = [
   '/guides/free-vercel-ai-sdk-api',
   '/guides/free-windsurf-api',
   '/guides/openrouter-50-requests-per-day-limit',
+  '/guides/openrouter-alternatives-free',
   '/guides/verify-ai-model-authenticity-ed25519',
   '/guides/zero-data-retention-free-llm-api',
+  '/kyoto',
   '/models',
   '/observatory',
   '/pricing',
@@ -300,6 +303,7 @@ const SPECIAL_CONTENT_TYPES = {
   '/guides/llms.txt': 'text/plain; charset=utf-8',
   '/developers/llms.txt': 'text/plain; charset=utf-8',
   '/SKILL.md': 'text/markdown; charset=utf-8',
+  '/skill.md': 'text/markdown; charset=utf-8',
   '/robots.txt': 'text/plain; charset=utf-8',
   '/sitemap.xml': 'application/xml; charset=utf-8',
   '/schemamap.xml': 'application/xml; charset=utf-8',
@@ -381,12 +385,13 @@ const ENGLISH_LOCALIZED_ROUTE_SET = new Set([
 ]);
 
 const NON_DEFAULT_LOCALIZED_ROUTE_RE = new RegExp(
-  `^\\/(${NON_DEFAULT_LOCALE_PATTERN})(?:\\/(${LOCALIZED_SUBPATH_PATTERN}))?$`,
+  `^\\/(${NON_DEFAULT_LOCALE_PATTERN})(?:\\/(?:(${LOCALIZED_SUBPATH_PATTERN})|verify\\/rcpt_[A-Za-z0-9_-]{8,64}))?$`,
 );
+const ENGLISH_RECEIPT_PERMALINK_RE = /^\/verify\/rcpt_[A-Za-z0-9_-]{8,64}$/;
 
 export function resolveLocalizedRouteLanguage(pathname) {
   const clean = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname || "/";
-  if (ENGLISH_LOCALIZED_ROUTE_SET.has(clean)) {
+  if (ENGLISH_LOCALIZED_ROUTE_SET.has(clean) || ENGLISH_RECEIPT_PERMALINK_RE.test(clean)) {
     return "en";
   }
   const match = NON_DEFAULT_LOCALIZED_ROUTE_RE.exec(clean);
@@ -448,6 +453,9 @@ const CACHEABLE_EXACT_HTML = new Set([
   "/sandbox",
   "/compare",
   "/guides",
+  "/guides/cloudflare-workers-ai-gateway-9-bugs-postmortem",
+  "/guides/openrouter-alternatives-free",
+  "/kyoto",
   "/privacy",
   "/terms",
   "/security",
@@ -473,6 +481,7 @@ const STATIC_SEO_LONG_TTL_PATHS = new Set([
   "/sandbox",
   "/compare",
   "/guides",
+  "/kyoto",
   "/privacy",
   "/terms",
   "/security",
@@ -558,10 +567,10 @@ function stripLocalePrefixInWorker(pathname) {
 
 function resolveLocalizedRouteLanguage(pathname) {
   const clean = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname || "/";
-  if (ENGLISH_LOCALIZED_ROUTE_SET.has(clean)) {
+  if (ENGLISH_LOCALIZED_ROUTE_SET.has(clean) || /^\\/verify\\/rcpt_[A-Za-z0-9_-]{8,64}$/.test(clean)) {
     return "en";
   }
-  const match = /^\\/(fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(?:\\/(models|chat|keys|verify|connect|status|observatory|pricing|free-ai-api|sandbox|about|contact|security))?$/.exec(clean);
+  const match = /^\\/(fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(?:\\/(?:models|chat|keys|verify|connect|status|observatory|pricing|free-ai-api|sandbox|about|contact|security|verify\\/rcpt_[A-Za-z0-9_-]{8,64}))?$/.exec(clean);
   return match ? match[1] : null;
 }
 

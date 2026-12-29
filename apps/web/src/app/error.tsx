@@ -5,6 +5,26 @@ import * as React from 'react';
 import Link from 'next/link';
 import { AlertTriangle, Home, RotateCcw } from 'lucide-react';
 
+const RSC_CONNECTION_CLOSED_RE = /^Connection closed\.?$/i;
+const DB_OR_SERVER_STACK_RE = /(?:neon|postgres|drizzle|pg-core|database|sql|@wireseal\/db)/i;
+
+function shouldSuppressClientTelemetry(
+  error: Error,
+  documentHidden: boolean,
+  pageUnloading: boolean,
+): boolean {
+  const stack = typeof error.stack === 'string' ? error.stack : '';
+  if (DB_OR_SERVER_STACK_RE.test(stack)) return false;
+  const msg = (error.message || '').trim();
+  if ((error.name === '' || error.name === 'Error') && RSC_CONNECTION_CLOSED_RE.test(msg)) {
+    return true;
+  }
+  if ((documentHidden || pageUnloading) && error.name === 'AbortError') {
+    return true;
+  }
+  return false;
+}
+
 export default function GlobalRouteError({
   error,
   reset,
@@ -13,12 +33,32 @@ export default function GlobalRouteError({
   readonly reset: () => void;
 }) {
   const reportedRef = React.useRef<string | null>(null);
+  const unloadingRef = React.useRef(false);
+
+  React.useEffect(() => {
+    const markUnloading = () => {
+      unloadingRef.current = true;
+    };
+    window.addEventListener('pagehide', markUnloading);
+    window.addEventListener('beforeunload', markUnloading);
+    return () => {
+      window.removeEventListener('pagehide', markUnloading);
+      window.removeEventListener('beforeunload', markUnloading);
+    };
+  }, []);
 
   React.useEffect(() => {
     console.error('[Wireseal Error Boundary]', error);
     const key = `${error.name}:${error.message}:${error.digest ?? ''}`;
     if (reportedRef.current === key) return;
     reportedRef.current = key;
+
+    const documentHidden =
+      typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    const pageUnloading = unloadingRef.current;
+    if (shouldSuppressClientTelemetry(error, documentHidden, pageUnloading)) {
+      return;
+    }
 
     void fetch('/api/telemetry/error', {
       method: 'POST',
@@ -31,6 +71,8 @@ export default function GlobalRouteError({
         digest: error.digest,
         route: typeof window !== 'undefined' ? window.location.pathname : undefined,
         source: 'route-error-boundary',
+        documentHidden,
+        pageUnloading,
       }),
     }).catch(() => {
       // Fire-and-forget telemetry never blocks UI recovery

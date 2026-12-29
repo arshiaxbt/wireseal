@@ -81,6 +81,7 @@ import {
 } from '@/lib/model-quota';
 import { formatChatSubtitle, formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn, formatContextLength, truncateMiddle } from '@/lib/utils';
 import { useWireseal } from './app-providers';
@@ -2210,7 +2211,7 @@ export function ChatWorkspace() {
                             {t.chat.pickerAll} ({liveModels.length})
                           </button>
                           <Link
-                            href="/keys?tab=sources"
+                            href={localizePath('/keys?tab=sources', locale)}
                             onClick={() => setModelPickerOpen(false)}
                             className="inline-flex h-6 items-center gap-1 font-medium text-verified hover:underline underline-offset-4"
                           >

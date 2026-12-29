@@ -129,11 +129,25 @@ async function handleAuthRequest(request: Request): Promise<Response> {
 
     // Enforce disposable email blocking, Cloudflare Turnstile, and burst rate limits on Magic Link POST requests
     if (request.method === 'POST' && url.pathname.includes('magic-link')) {
+      const mediaType = (request.headers.get('content-type') || '')
+        .split(';')[0]
+        ?.trim()
+        .toLowerCase();
+      if (mediaType !== 'application/json') {
+        const msg = 'Magic link requests require Content-Type: application/json.';
+        return withPrivateCacheHeaders(
+          NextResponse.json(
+            { code: 'unsupported_media_type', error: msg, message: msg },
+            { status: 415 },
+          ),
+        );
+      }
+
       let token = request.headers.get('x-turnstile-token')?.trim() || undefined;
       let emailFromBody: string | undefined;
       try {
         const cloned = request.clone();
-        const body = (await cloned.json().catch(() => null)) as
+        const body = (await cloned.json()) as
           | { turnstileToken?: unknown; email?: unknown }
           | null;
         if (!token && body && typeof body.turnstileToken === 'string' && body.turnstileToken.trim()) {
@@ -143,7 +157,23 @@ async function handleAuthRequest(request: Request): Promise<Response> {
           emailFromBody = body.email.trim().toLowerCase();
         }
       } catch {
-        // Ignore non-JSON bodies
+        const msg = 'Malformed JSON body.';
+        return withPrivateCacheHeaders(
+          NextResponse.json(
+            { code: 'invalid_json', error: msg, message: msg },
+            { status: 400 },
+          ),
+        );
+      }
+
+      if (!emailFromBody) {
+        const msg = 'A valid email address is required.';
+        return withPrivateCacheHeaders(
+          NextResponse.json(
+            { code: 'invalid_email', error: msg, message: msg },
+            { status: 400 },
+          ),
+        );
       }
 
       const controlsResult = await readAdminRuntimeControlsWithStatus();
@@ -170,10 +200,7 @@ async function handleAuthRequest(request: Request): Promise<Response> {
       }
 
       // Fast-reject known disposable/burner email domains BEFORE external Turnstile subrequest
-      if (
-        emailFromBody &&
-        isDisposableEmailDomain(emailFromBody, controls.extraBlockedEmailDomains)
-      ) {
+      if (isDisposableEmailDomain(emailFromBody, controls.extraBlockedEmailDomains)) {
         const msg =
           'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub, Google, or X.';
         return withPrivateCacheHeaders(
@@ -196,25 +223,23 @@ async function handleAuthRequest(request: Request): Promise<Response> {
         );
       }
 
-      if (emailFromBody) {
-        const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
-        const guard = await checkMagicLinkEmailGuard({
-          email: emailFromBody,
-          clientIp,
-          databaseUrl,
-          extraBlockedDomains: controls.extraBlockedEmailDomains,
-        });
-        if (!guard.ok) {
-          const msg =
-            guard.error ??
-            'Unable to send sign-in link right now. Please sign in with GitHub, Google, or X.';
-          return withPrivateCacheHeaders(
-            NextResponse.json(
-              { code: guard.code ?? 'magic_link_blocked', error: msg, message: msg },
-              { status: guard.status ?? 429 },
-            ),
-          );
-        }
+      const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
+      const guard = await checkMagicLinkEmailGuard({
+        email: emailFromBody,
+        clientIp,
+        databaseUrl,
+        extraBlockedDomains: controls.extraBlockedEmailDomains,
+      });
+      if (!guard.ok) {
+        const msg =
+          guard.error ??
+          'Unable to send sign-in link right now. Please sign in with GitHub, Google, or X.';
+        return withPrivateCacheHeaders(
+          NextResponse.json(
+            { code: guard.code ?? 'magic_link_blocked', error: msg, message: msg },
+            { status: guard.status ?? 429 },
+          ),
+        );
       }
     }
 

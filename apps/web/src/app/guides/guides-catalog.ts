@@ -979,7 +979,7 @@ Model ID:  wireseal/never-stop:redact`,
       {
         question: 'Does Wireseal charge any fee on top of free providers?',
         answer:
-          'No. As of Dec 2026, Wireseal is $0.00 with 0% BYOK markup (advance notice provided before any fee policy change).',
+          'No. Wireseal is $0.00 with 0% BYOK markup (advance notice provided before any fee policy change).',
       },
       {
         question: 'How do I revoke Windsurf access without rotating my upstream keys?',
@@ -1908,8 +1908,8 @@ console.log(res.choices[0]?.message.content);`,
       },
       {
         label: 'BYOK Markup',
-        value: '0% (Dec 2026 policy)',
-        detail: 'vs 5% OpenRouter BYOK fee above $25,000/mo inference (Dec 2026)',
+        value: '0% ($0.00)',
+        detail: 'vs 5% OpenRouter BYOK fee above $25,000/mo inference',
       },
     ],
     steps: [
@@ -2010,7 +2010,7 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
       {
         question: 'Why does Wireseal charge 0% BYOK markup while OpenRouter charges 5%?',
         answer:
-          'Wireseal is open-source infrastructure built on Zero-Operator-AI-Spend (Cloudflare Workers + Neon Free), so we never touch your billing or skim a percentage off your BYOK keys (as of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change; OpenRouter charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business, custom Enterprise, as of Dec 2026).',
+          'Wireseal is open-source infrastructure built on Zero-Operator-AI-Spend (Cloudflare Workers + Neon Free), so we never touch your billing or skim a percentage off your BYOK keys ($0.00 with 0% BYOK markup; advance notice provided before any fee policy change; OpenRouter charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business, custom Enterprise).',
       },
     ] satisfies readonly SeoFaqItem[],
   },

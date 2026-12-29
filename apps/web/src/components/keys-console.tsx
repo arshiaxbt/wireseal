@@ -54,6 +54,7 @@ import { MEDIA_MODELS, type MediaModality } from '@wireseal/shared/media-models'
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import { trackFunnelEvent } from '@/lib/analytics';
+import { localizePath } from '@/lib/i18n/routing';
 import { createSpotlightHandlers } from '@/lib/pointer-spotlight';
 import { clearChatTabSessionKey, readRoutingPrefs } from '@/lib/routing-prefs';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
@@ -1179,6 +1180,7 @@ export function KeysConsole({
     setAuthBusy(true);
     setAuthBusyProvider(provider);
     void trackFunnelEvent('wireseal_oauth_started', {
+      source: 'keys-console',
       provider,
       zdrOnly: requestedZdrOnly || zdrOnly,
     });
@@ -1208,10 +1210,6 @@ export function KeysConsole({
       return;
     }
     setAuthBusy(true);
-    void trackFunnelEvent('wireseal_oauth_started', {
-      provider: 'magic-link',
-      zdrOnly: requestedZdrOnly || zdrOnly,
-    });
     try {
       const result = await authClient.signIn.magicLink({
         email: email.trim(),
@@ -1361,6 +1359,7 @@ export function KeysConsole({
         setRevealedKey(created.plaintextKey);
         setLastMintedKey(created.plaintextKey);
         void trackFunnelEvent('wireseal_key_minted', {
+          source: 'keys-console',
           zdrOnly: Boolean(created.zdrOnly ?? effectiveZdrOnly),
           scopePreset: created.scopePreset ?? newKeyScopePreset,
         });
@@ -3916,7 +3915,7 @@ export function KeysConsole({
                     />
                   ) : (
                     <Link
-                      href="/models?tab=my-access"
+                      href={localizePath('/models?tab=my-access', locale)}
                       prefetch={false}
                       className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
                     >
@@ -5714,7 +5713,7 @@ function SmartPoolAdvisor({
             {connectedProviders === 1 ? ui.advisorProviderSingular : ui.advisorProviderPlural}
           </span>
           <Link
-            href="/models?tab=my-access"
+            href={localizePath('/models?tab=my-access', locale)}
             prefetch={false}
             title={ui.unlockedOpenCatalogLink}
             className="inline-flex items-center gap-1 text-secondary-foreground underline-offset-4 hover:text-foreground hover:underline"

@@ -15,6 +15,7 @@ import {
   hasConfiguredEmailTransport,
   readTransactionalEmailConfig,
 } from '@/lib/email-delivery';
+import { readAdminRuntimeControlsWithStatus } from '@/lib/admin-controls';
 import { isDisposableEmailDomain } from '@/lib/email-guard';
 
 const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
@@ -177,6 +178,32 @@ async function handlePost(request: Request) {
   }
 
   const normalizedEmail = parsed.data.email;
+
+  const controlsResult = await readAdminRuntimeControlsWithStatus();
+  if (controlsResult.status === 'error' || controlsResult.status === 'invalid') {
+    return NextResponse.json(
+      {
+        error: 'email_controls_unavailable',
+        message: 'Email linking is temporarily unavailable. Please try again shortly.',
+      },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
+  if (
+    isDisposableEmailDomain(
+      normalizedEmail,
+      controlsResult.controls.extraBlockedEmailDomains,
+    )
+  ) {
+    return NextResponse.json(
+      {
+        error: 'disposable_email_blocked',
+        message:
+          'Disposable, synthetic, or blocked email domains cannot be linked. Use a permanent email address.',
+      },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
+  }
 
   if (actor.isDemo) {
     return NextResponse.json(

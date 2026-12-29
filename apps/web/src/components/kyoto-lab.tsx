@@ -309,7 +309,7 @@ function Replay({
                   className={`${control} px-2.5`}
                   key={char}
                   title={label}
-                  aria-label={char}
+                  aria-label={`Inspect UTF-8 ${char} (${label})`}
                   onClick={() => seek(states.findIndex((s) => s.offset >= offset))}
                 >
                   {char}

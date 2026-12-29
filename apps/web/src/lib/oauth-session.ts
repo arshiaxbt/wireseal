@@ -17,6 +17,7 @@ import {
   user as userTable,
 } from '@wireseal/db';
 import { sql } from 'drizzle-orm';
+import { readAdminPausedUsers } from './admin-controls';
 import { checkDemoKeyMintQuota, mintFirstApiKeyInNeon, recordDemoKeyMint } from './api-key-limits';
 import { getAuth } from './auth';
 import {
@@ -705,6 +706,7 @@ export interface CompleteOAuthLoginInput {
 
 export type CompleteOAuthLoginErrorCode =
   | 'auth_required'
+  | 'account_paused'
   | 'session_failed'
   | 'vault_unavailable'
   | 'credential_limit_reached'
@@ -751,6 +753,9 @@ export async function completeOAuthLoginAndProvision(
       actor = input.currentActor;
       if (actor.isDemo && !demoAllowed) return oauthFailure('auth_required');
       if (!actor.isDemo) {
+        if ((await readAdminPausedUsers()).has(actor.userId)) {
+          return oauthFailure('account_paused');
+        }
         if (!databaseUrl) return oauthFailure('session_failed');
         const identity = await input.resolveIdentity();
         if (identity.providerId !== input.provider) return oauthFailure('session_failed');
@@ -776,6 +781,10 @@ export async function completeOAuthLoginAndProvision(
       return oauthFailure('session_failed');
     }
 
+    if (!actor.isDemo && (await readAdminPausedUsers()).has(actor.userId)) {
+      return oauthFailure('account_paused');
+    }
+
     const save = () => upsertEncryptedCredential({
       actor,
       accountLink,
@@ -792,6 +801,9 @@ export async function completeOAuthLoginAndProvision(
       const prediction = await predictLoginOwner(databaseUrl, loginIdentity, input.requestUrl);
       if (!prediction || prediction.actor.userId === actor.userId) return oauthFailure('session_failed');
       ({ actor, accountLink } = prediction);
+      if (!actor.isDemo && (await readAdminPausedUsers()).has(actor.userId)) {
+        return oauthFailure('account_paused');
+      }
       saved = await save();
     }
     if (!saved.ok) {

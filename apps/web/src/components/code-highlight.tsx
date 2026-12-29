@@ -62,13 +62,24 @@ const KIND_CLASS: Readonly<Record<TokenKind, string>> = {
   url: 'tok-url',
 };
 
+const LIVE_SECRET_TOKEN_RE =
+  /\b(?:wsl_live_(?!YOUR_(?:API_)?KEY\b)[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{12,}|nvapi-[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{16,})\b/;
+
 /**
  * Lightweight zero-dependency syntax highlighter for universal Wireseal API snippets
- * (Any App, Python, JavaScript, JSON, CLI, cURL). Respects dark & light theme tokens.
+ * (Any App, Python, JavaScript, JSON, CLI, cURL). Respects dark & light theme tokens
+ * and automatically masks live API keys from Microsoft Clarity session replays.
  */
-export function HighlightedCode({ code }: { readonly code: string }) {
+export function HighlightedCode({
+  code,
+  maskSecrets,
+}: {
+  readonly code: string;
+  readonly maskSecrets?: boolean;
+}) {
   const tokens = React.useMemo(() => tokenizeCode(code), [code]);
-  return (
+  const shouldMask = maskSecrets ?? LIVE_SECRET_TOKEN_RE.test(code);
+  const content = (
     <>
       {tokens.map((tok, idx) =>
         tok.kind === 'plain' ? (
@@ -81,4 +92,8 @@ export function HighlightedCode({ code }: { readonly code: string }) {
       )}
     </>
   );
+  if (shouldMask) {
+    return <span data-clarity-mask="true">{content}</span>;
+  }
+  return content;
 }

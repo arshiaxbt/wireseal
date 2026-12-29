@@ -56,6 +56,9 @@ function sanitizeShortString(value: unknown, maxLen: number): string | undefined
   return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
 }
 
+const RSC_CONNECTION_CLOSED_RE = /^Connection closed\.?$/i;
+const DB_OR_SERVER_STACK_RE = /(?:neon|postgres|drizzle|pg-core|database|sql|@wireseal\/db)/i;
+
 function isExternalDomTranslationNoise(name: string, message: string): boolean {
   if (name !== 'NotFoundError') return false;
   return (
@@ -63,6 +66,36 @@ function isExternalDomTranslationNoise(name: string, message: string): boolean {
     (message.includes('insertBefore') && message.includes('not a child of this node')) ||
     message.includes('The object can not be found here')
   );
+}
+
+function isClientAbortedRscFlightNoise(
+  name: string,
+  message: string,
+  stack: string | undefined,
+  payload: Record<string, unknown>,
+): boolean {
+  if (stack && DB_OR_SERVER_STACK_RE.test(stack)) return false;
+
+  const trimmed = message.trim();
+  const isFlightConnectionClosed =
+    (name === 'Error' || name === 'ClientError') && RSC_CONNECTION_CLOSED_RE.test(trimmed);
+  if (isFlightConnectionClosed) {
+    return true;
+  }
+
+  const hiddenOrUnloading =
+    payload.documentHidden === true || payload.pageUnloading === true;
+  if (
+    hiddenOrUnloading &&
+    (name === 'AbortError' ||
+      /^(?:The operation was aborted\.?|signal is aborted without reason|Load failed|Failed to fetch)$/i.test(
+        trimmed,
+      ))
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 async function readBoundedPayloadText(
@@ -161,7 +194,11 @@ export async function POST(request: Request) {
 
   const errorName = sanitizeShortString(payload.name, 128) ?? 'ClientError';
   const errorMessage = sanitizeShortString(payload.message, 1_024) ?? 'Uncaught client error';
-  if (isExternalDomTranslationNoise(errorName, errorMessage)) {
+  const errorStack = sanitizeShortString(payload.stack, 4_096);
+  if (
+    isExternalDomTranslationNoise(errorName, errorMessage) ||
+    isClientAbortedRscFlightNoise(errorName, errorMessage, errorStack, payload)
+  ) {
     return new NextResponse(null, {
       status: 204,
       headers: { 'Cache-Control': 'no-store' },
@@ -178,7 +215,7 @@ export async function POST(request: Request) {
     const errorObj = {
       name: errorName,
       message: errorMessage,
-      stack: sanitizeShortString(payload.stack, 4_096),
+      stack: errorStack,
     };
     const route = sanitizeShortString(payload.route, 256);
     const digest = sanitizeShortString(payload.digest, 128);

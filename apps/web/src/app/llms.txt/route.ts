@@ -15,6 +15,7 @@ import {
 } from '@wireseal/shared';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
+import { BUILD_UPDATED_ISO } from '@/lib/seo-constants';
 import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
 import { ALL_COMPARE_PAGES } from '../compare/compare-catalog';
 import { ALL_GUIDE_PAGES } from '../guides/guides-catalog';
@@ -65,14 +66,14 @@ export async function GET() {
     `# Wireseal (v${GATEWAY_VERSION})`,
     '',
     `> Open-source OpenAI, Anthropic, and MCP gateway unifying zero-card $0.00 AI providers with Ed25519 receipts, C2SP Merkle logs, and 0% BYOK markup.`,
-    `> Last verified: 2026-12-27`,
+    `> Last verified: ${BUILD_UPDATED_ISO}`,
     '',
     '## When to Use Wireseal',
     '- **Free coding-agent & IDE inference:** Use `https://api.wireseal.dev/v1` (OpenAI) or `https://api.wireseal.dev/v1/messages` (Anthropic / Claude Code) with `wireseal/never-stop` when you need zero-card recurring free models with automatic HTTP 402/429 failover.',
     '- **Zero-markup BYOK routing:** Route your own free-tier OAuth or BYOK keys across zero-card providers with 0% BYOK markup.',
     '- **Privacy-sensitive prompts:** Append `:zdr` for fail-closed Zero Data Retention routing (`HTTP 422` if unavailable) and `:redact` for reversible RAM-only secret & PII scrubbing.',
-    '- **Cryptographic model verification:** Every response carries an Ed25519 receipt (`X-Wireseal-Signature`; persisted to D1 on incidents, 1% default sample, or `X-Wireseal-Persist-Receipt: true`) processed by the RFC 6962 C2SP Merkle compactor every 15 minutes (up to 500 persisted receipts per batch).',
-    '- **MCP tool delegation:** Connect AI hosts (Claude, ChatGPT, Cursor, VS Code) to `https://api.wireseal.dev/mcp` (Streamable HTTP + OAuth 2.1 PKCE) to delegate subtasks, check live free pools, or verify receipts.',
+    '- **Cryptographic model verification:** Every response carries an Ed25519 receipt (`X-Wireseal-Signature` on non-streaming JSON or `: wireseal-receipt` SSE trailer on streams; persisted to D1 on incidents, 1% default sample, or `X-Wireseal-Persist-Receipt: true`) processed by the RFC 6962 C2SP Merkle compactor every 15 minutes (up to 500 persisted receipts per batch).',
+    '- **MCP tool delegation:** Connect AI hosts (Claude, ChatGPT, Cursor, VS Code) to `https://api.wireseal.dev/mcp` (Streamable HTTP + OAuth 2.1 PKCE) or zero-auth Docs MCP (`https://api.wireseal.dev/docs/mcp`) to preflight routes (`wireseal_can_run`), delegate subtasks, check live free pools, or verify receipts.',
     '',
     '## Docs',
     `- [Wireseal API & Developer Portal](${appUrl}/developers): Base URLs, authentication, Scoped Virtual Keys, rate-limit headers, RFC 8594 deprecation policy, and machine-readable specs.`,
@@ -155,9 +156,9 @@ export async function GET() {
     `- Catalog: ${totalModels} verified models (${ALL_MODELS.length} LLMs: ${formatCategorySummary()}; ${MEDIA_MODELS.length} Multimodal/Decision: ${formatModalitySummary()}) across ${providerCount} zero-card providers.`,
     `- Semantic Aliases (${SEMANTIC_ALIASES.length + MEDIA_SEMANTIC_ALIASES.length}) & Starter Combos (${STARTER_COMBO_TEMPLATES.length}): \`wireseal/never-stop\`, \`wireseal/auto-code\`, \`wireseal/decision\`, plus up to ${MAX_USER_ROUTING_PRESETS} custom combos (${MAX_COMBO_STEPS} steps each).`,
     '- Pricing: $0.00/mo with 0% BYOK markup (advance notice provided before any fee policy change), Zero-Operator-AI-Spend, zero credit card required.',
-    '- Licensing: AGPL-3.0-only server/portal (commercial license available via support@wireseal.dev); Apache-2.0 for @wireseal/sdk, Python wireseal, @wireseal/shared, and wireseal-verify CLI.',
+    '- Licensing: AGPL-3.0-only server/portal (commercial license available via support@wireseal.dev); Apache-2.0 for @wireseal/sdk, @wireseal/ai-sdk-provider (ProviderV3), @wireseal/cli, Python wireseal, @wireseal/shared, and wireseal-verify CLI.',
     `- Self-Hosting: Multi-arch Docker (\`ghcr.io/arshiaxbt/wireseal:latest\` with optional \`WIRESEAL_SELFHOST_API_KEY\` & dual-stack IPv6 \`HOST=::\`) or Cloudflare Workers + Neon Postgres (${appUrl}/pricing#support).`,
-    '- SDK, CLI & Telemetry: `npm i @wireseal/sdk`, `pip install wireseal`, `npx wireseal-verify log-verify`, Scoped Virtual Keys (`/api/keys`), and multi-day Usage Analytics (`/api/keys/telemetry`).',
+    '- SDK, CLI & Telemetry: `npm i @wireseal/sdk`, `npm i @wireseal/ai-sdk-provider`, `npx @wireseal/cli init`, `pip install wireseal`, `npx wireseal-verify log-verify`, Scoped Virtual Keys (`/api/keys`), and multi-day Usage Analytics (`/api/keys/telemetry`).',
     '- Versioning & Content Negotiation: URL-versioned /v1/ API with RFC 8594 90-day Deprecation/Sunset guarantee, RFC RateLimit-* headers, and Accept: text/markdown on all public pages.',
     '- Internationalization: 12-language subfolder portal (English unprefixed + /fa, /zh, /es, /ja, /ko, /de, /fr, /pt, /ru, /ar, /tr across 14 core routes; RTL on Persian & Arabic; 13-way hreflang).',
     '',

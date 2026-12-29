@@ -440,7 +440,7 @@ function buildSdkShowcaseSnippet(options: {
 
 const client = createWiresealClient({
   apiKey: "${apiKey}",
-  baseUrl: "${apiBase}/v1",${simpleTsModsLine}${requiresByokHeader ? '\n  headers: { "X-Provider-Key": process.env.UPSTREAM_FREE_KEY ?? "" },' : ''}
+  baseUrl: "${apiBase}/v1",${simpleTsModsLine}${requiresByokHeader ? '\n  defaultHeaders: { "X-Provider-Key": process.env.UPSTREAM_FREE_KEY ?? "" },' : ''}
 });
 
 const { data, meta } = await client.chat.completions.create({
@@ -476,6 +476,9 @@ print(res.data["choices"][0]["message"]["content"])`;
     }
   }
 
+  const tsClientByokHeadersBlock = requiresByokHeader
+    ? '\n  defaultHeaders: { "X-Provider-Key": process.env.UPSTREAM_FREE_KEY ?? "" },'
+    : '';
   const tsByokHeadersBlock = requiresByokHeader
     ? '\n  headers: { "X-Provider-Key": process.env.UPSTREAM_FREE_KEY ?? "" },'
     : '';
@@ -497,7 +500,7 @@ print(res.data["choices"][0]["message"]["content"])`;
 
 const client = createWiresealClient({
   apiKey: "${apiKey}",
-  baseUrl: "${apiBase}/v1",${simpleTsModsLine}${tsByokHeadersBlock}
+  baseUrl: "${apiBase}/v1",${simpleTsModsLine}${tsClientByokHeadersBlock}
   defaultProviderRouting: { order: ["groq", "google-ai-studio"], sort: "latency" },
   sessionId: "agent_session_01",
 });
@@ -742,13 +745,17 @@ const client = createWiresealClient({
   baseUrl: "${baseUrl}",${tsModLine}
 });
 
-const { data, meta } = await client.images.generate({
+const res = await client.images.generate({
   model: "${baseModelId}",
   prompt: "Minimal emerald crystal prism on matte obsidian glass",
   size: "1024x1024",${tsByokHeadersLine}
 });
 
-console.log(data.data[0]?.url ?? data.data[0]?.b64_json?.slice(0, 48), meta.receiptId);`;
+if (res.status === 202) {
+  console.log("Pending image job:", res.job.requestId, res.job.location);
+} else {
+  console.log(res.data.data[0]?.url ?? res.data.data[0]?.b64_json?.slice(0, 48), res.meta.receiptId);
+}`;
       }
       if (target === 'py-sdk') {
         return `from wireseal import Wireseal

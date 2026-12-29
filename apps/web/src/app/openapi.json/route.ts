@@ -42,8 +42,11 @@ const ALL_WIRESEAL_RESPONSE_HEADER_NAMES = [
   WIRESEAL_HEADERS.COMPACTED_RATIO,
   WIRESEAL_HEADERS.WEB_SEARCH,
   WIRESEAL_HEADERS.WEB_SOURCES,
+  WIRESEAL_HEADERS.WEB_CITATIONS,
   WIRESEAL_HEADERS.STRUCTURED_OUTPUT,
+  'X-Wireseal-Compat-Fallback',
   WIRESEAL_HEADERS.RECEIPT_PERSISTED,
+  WIRESEAL_HEADERS.RECEIPT_PERSISTENCE,
 ] as const;
 
 const MEDIA_WIRESEAL_RESPONSE_HEADER_NAMES = [
@@ -63,6 +66,7 @@ const MEDIA_WIRESEAL_RESPONSE_HEADER_NAMES = [
   WIRESEAL_HEADERS.CACHE,
   WIRESEAL_HEADERS.REDACTED_COUNT,
   WIRESEAL_HEADERS.RECEIPT_PERSISTED,
+  WIRESEAL_HEADERS.RECEIPT_PERSISTENCE,
 ] as const;
 
 const OPENAPI_CORS_HEADERS = {
@@ -127,6 +131,7 @@ export async function GET() {
 
   const v50RequestParameters = [
     { $ref: '#/components/parameters/IdempotencyKey' },
+    { $ref: '#/components/parameters/PersistReceiptHeader' },
     { $ref: '#/components/parameters/ZdrHeader' },
     { $ref: '#/components/parameters/NeverStopHeader' },
     { $ref: '#/components/parameters/RedactHeader' },
@@ -268,6 +273,14 @@ export async function GET() {
           required: false,
           description: 'Maximum number of incidents to return (1..100).',
           schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+        },
+        PersistReceiptHeader: {
+          name: WIRESEAL_HEADERS.PERSIST_RECEIPT,
+          in: 'header',
+          required: false,
+          description:
+            'Opt in (`true` or `1`) to persist the digest-only Ed25519 receipt in D1 for 7-day lookup via `GET /v1/receipts/{id}` and 15-minute RFC 6962 C2SP Merkle compaction (default sampling is 1% plus 100% of incidents).',
+          schema: { type: 'string', enum: ['true', '1'] },
         },
         ZdrHeader: {
           name: WIRESEAL_HEADERS.ZDR_ONLY,
@@ -488,15 +501,30 @@ export async function GET() {
           description: 'Number of live web sources injected by `:online` grounding.',
           schema: { type: 'integer', minimum: 0 },
         },
+        [WIRESEAL_HEADERS.WEB_CITATIONS]: {
+          description:
+            'Base64url-encoded JSON array of structured web citations (`title`, `url`, `snippet`, `source`) emitted when `:online` grounding is active.',
+          schema: { type: 'string' },
+        },
         [WIRESEAL_HEADERS.STRUCTURED_OUTPUT]: {
           description:
             'Strict `json_schema` enforcement status (`native`, `validated`, or `repaired`).',
           schema: { type: 'string', enum: ['native', 'validated', 'repaired'] },
         },
+        'X-Wireseal-Compat-Fallback': {
+          description:
+            'Comma-separated list of protocol compatibility fallbacks applied when adapting request features for an upstream provider.',
+          schema: { type: 'string' },
+        },
         [WIRESEAL_HEADERS.RECEIPT_PERSISTED]: {
           description:
             'Indicates whether this signed Ed25519 receipt was persisted to D1 for lookup via GET /v1/receipts/{id} (`true` on incidents, 1% default sampling, or when X-Wireseal-Persist-Receipt: true is sent).',
           schema: { type: 'string', enum: ['true', 'false'] },
+        },
+        [WIRESEAL_HEADERS.RECEIPT_PERSISTENCE]: {
+          description:
+            'Reason or disposition for receipt persistence (`incident`, `opt-in`, `sampled`, `skipped`, or `deferred`).',
+          schema: { type: 'string' },
         },
         'X-Wireseal-Sandbox': {
           description: 'Always `true` on deterministic zero-spend Wireseal Sandbox responses.',
@@ -1600,16 +1628,50 @@ export async function GET() {
         ObservatoryResponse: {
           type: 'object',
           description: 'Live 24-hour Free AI Observatory benchmark telemetry across zero-card providers.',
-          required: ['generatedAt', 'summary', 'providers', 'fastest_routes'],
+          required: ['object', 'generated_at', 'window', 'data_source', 'summary', 'providers', 'fastest_routes'],
           properties: {
-            generatedAt: { type: 'string', format: 'date-time', description: 'Snapshot generation timestamp.' },
+            object: {
+              type: 'string',
+              enum: ['observatory_snapshot'],
+              description: 'Snapshot object discriminator.',
+            },
+            generated_at: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Snapshot generation timestamp (UTC ISO-8601).',
+            },
+            window: {
+              type: 'string',
+              enum: ['24h'],
+              description: 'Rolling aggregation window.',
+            },
+            data_source: {
+              type: 'string',
+              enum: ['analytics-engine', 'live-rolling-kv', 'catalog-baseline'],
+              description: 'Live telemetry data backing this snapshot.',
+            },
             summary: {
               type: 'object',
               description: '24-hour global telemetry summary.',
+              required: [
+                'total_providers',
+                'zdr_providers',
+                'oauth_providers',
+                'observed_providers_24h',
+                'total_observed_calls_24h',
+                'global_success_rate_pct',
+                'global_429_rate_pct',
+                'median_ttft_ms',
+              ],
               properties: {
-                totalCalls24h: { type: 'integer', minimum: 0, description: 'Observed inference calls over 24 hours.' },
-                globalSuccessRate: { type: 'number', minimum: 0, maximum: 1, description: 'Overall success ratio.' },
-                medianTtftMs: { type: ['number', 'null'], description: 'Global p50 TTFT in ms.' },
+                total_providers: { type: 'integer', minimum: 0, description: 'Total cataloged zero-card providers.' },
+                zdr_providers: { type: 'integer', minimum: 0, description: 'Providers with ZDR privacy posture.' },
+                oauth_providers: { type: 'integer', minimum: 0, description: 'Providers supporting 1-Click OAuth.' },
+                observed_providers_24h: { type: 'integer', minimum: 0, description: 'Providers with observed live calls in the last 24h.' },
+                total_observed_calls_24h: { type: 'integer', minimum: 0, description: 'Observed inference calls over 24 hours.' },
+                global_success_rate_pct: { type: ['number', 'null'], minimum: 0, maximum: 100, description: 'Overall 24h success percentage (0..100).' },
+                global_429_rate_pct: { type: ['number', 'null'], minimum: 0, maximum: 100, description: 'Overall 24h HTTP 429 rate-limit percentage (0..100).' },
+                median_ttft_ms: { type: ['number', 'null'], description: 'Global p50 TTFT in ms.' },
               },
             },
             providers: {
@@ -1617,15 +1679,21 @@ export async function GET() {
               description: 'Per-provider 24-hour latency, throughput, and 429 reliability metrics.',
               items: {
                 type: 'object',
-                required: ['provider'],
+                required: ['provider', 'name', 'authMode', 'zdr', 'activeModelsCount', 'observedCalls24h'],
                 properties: {
                   provider: { type: 'string', description: 'Upstream provider ID.' },
-                  calls: { type: 'integer', minimum: 0, description: 'Total observed calls.' },
-                  successRate: { type: 'number', minimum: 0, maximum: 1, description: 'Success ratio.' },
-                  rateLimit429Rate: { type: 'number', minimum: 0, maximum: 1, description: 'HTTP 429 rate.' },
+                  name: { type: 'string', description: 'Human-readable provider name.' },
+                  authMode: { type: 'string', enum: ['oauth', 'zero-signup', 'byok'], description: 'Provider credential access mode.' },
+                  zdr: { type: 'boolean', description: 'Whether the provider offers Zero Data Retention.' },
+                  activeModelsCount: { type: 'integer', minimum: 0, description: 'Number of active catalog models served by this provider.' },
+                  observedCalls24h: { type: 'integer', minimum: 0, description: 'Total observed calls over the last 24h.' },
+                  successRatePct: { type: ['number', 'null'], minimum: 0, maximum: 100, description: 'Success percentage (0..100).' },
+                  rateLimit429Pct: { type: ['number', 'null'], minimum: 0, maximum: 100, description: 'HTTP 429 rate-limit percentage (0..100).' },
                   p50TtftMs: { type: ['number', 'null'], description: 'p50 time-to-first-token (ms).' },
                   p95TtftMs: { type: ['number', 'null'], description: 'p95 time-to-first-token (ms).' },
                   p50TokPerSec: { type: ['number', 'null'], description: 'p50 tokens/second.' },
+                  avgLatencyMs: { type: ['number', 'null'], description: 'Average end-to-end latency (ms).' },
+                  lastObservedAt: { type: ['string', 'null'], format: 'date-time', description: 'Most recent observation timestamp.' },
                 },
               },
             },
@@ -1634,12 +1702,17 @@ export async function GET() {
               description: 'Fastest live observed model-provider routes ranked by throughput and TTFT.',
               items: {
                 type: 'object',
-                required: ['modelId', 'provider'],
+                required: ['modelId', 'provider', 'providerName', 'zdr', 'observedCalls24h'],
                 properties: {
                   modelId: { type: 'string', description: 'Canonical model ID.' },
                   provider: { type: 'string', description: 'Upstream provider ID.' },
+                  providerName: { type: 'string', description: 'Human-readable provider name.' },
+                  zdr: { type: 'boolean', description: 'Whether this route enforces ZDR.' },
+                  observedCalls24h: { type: 'integer', minimum: 0, description: 'Observed calls on this route over 24h.' },
+                  successRatePct: { type: ['number', 'null'], minimum: 0, maximum: 100, description: 'Route 24h success percentage (0..100).' },
                   p50TtftMs: { type: ['number', 'null'], description: 'Median TTFT in ms.' },
                   p50TokPerSec: { type: ['number', 'null'], description: 'Median tokens/second.' },
+                  lastObservedAt: { type: ['string', 'null'], format: 'date-time', description: 'Most recent observation timestamp.' },
                 },
               },
             },

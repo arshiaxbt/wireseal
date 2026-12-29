@@ -1124,7 +1124,7 @@ export async function runBatchCompaction(
     try {
       [treeSize, checkpoint] = await Promise.all([
         store.getTreeSize(),
-        store.getCheckpoint(origin),
+        store.getCheckpointForCompaction?.(origin) ?? store.getCheckpoint(origin),
       ]);
       // An interrupted batch gets first claim on this tick's budget. Do not even
       // load fresh envelopes until the recovered prefix has a durable checkpoint.
@@ -1147,6 +1147,7 @@ export async function runBatchCompaction(
           origin,
           nowIso: startedAt,
         });
+        treeSize = checkpoint.treeSize;
         checkpointUpdated = true;
       }
       break;
@@ -1378,6 +1379,7 @@ export async function runBatchCompaction(
   // 6. Refresh the two caches independently. Unavailable proof data must never
   //    cause a degraded snapshot to replace the last known status.
   let kvWrites = 0;
+  let modelsPublished = 0;
   if (options.env.GATEWAY_KV) {
     const statusWrites =
       challenges === null
@@ -1400,7 +1402,9 @@ export async function runBatchCompaction(
         // A failed cache refresh must not stall Merkle compaction.
       }
     }
-    kvWrites += await statusWrites;
+    const published = await statusWrites;
+    if (published > 0) modelsPublished = Object.keys(records).length;
+    kvWrites += published;
   }
 
   for (const record of Object.values(records)) stateCounts[record.verificationState]++;
@@ -1412,7 +1416,7 @@ export async function runBatchCompaction(
     treeSize,
     checkpointUpdated,
     checkpoint,
-    modelsPublished: challenges === null ? 0 : Object.keys(records).length,
+    modelsPublished,
     incidentsObserved: incidents.length,
     kvWrites,
     stateCounts,

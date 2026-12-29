@@ -468,8 +468,20 @@ export async function publishGenesisCheckpoint(options: {
     note: signedCheckpoint.note,
     updatedAt: options.nowIso ?? new Date().toISOString(),
   };
-  await options.store.putCheckpoint(storedCheckpoint);
-  return storedCheckpoint;
+  return publishCheckpoint(options.store, storedCheckpoint);
+}
+
+// A simultaneous writer may have already signed a longer committed prefix.
+// Equal-size conflicts and all other failures must remain visible.
+async function publishCheckpoint(store: ReceiptStore, candidate: StoredCheckpoint): Promise<StoredCheckpoint> {
+  try {
+    await store.putCheckpoint(candidate);
+    return candidate;
+  } catch (error) {
+    const head = await store.getCheckpoint(candidate.origin);
+    if (!head || head.treeSize <= candidate.treeSize) throw error;
+    return head;
+  }
 }
 
 /**
@@ -629,17 +641,17 @@ export async function appendReceiptsBatchToMerkleLog(
       note: signedCheckpoint.note,
       updatedAt: new Date().toISOString(),
     };
-    await options.store.putCheckpoint(storedCheckpoint);
+    const published = await publishCheckpoint(options.store, storedCheckpoint);
 
     const updates: MerkleReceiptUpdate[] = appended.map((item) => ({
       receiptId: item.receiptId,
       merkleIndex: item.merkleIndex,
-      merkleRoot: rootHashBase64,
+      merkleRoot: published.rootHashBase64,
     }));
     await options.store.markReceiptsMerklized(updates);
 
     let githubMirrored = false;
-    if (options.githubMirror?.token && options.githubMirror?.repo) {
+    if (published === storedCheckpoint && options.githubMirror?.token && options.githubMirror?.repo) {
       try {
         githubMirrored = await mirrorCheckpointToGitHub({
           token: options.githubMirror.token,
@@ -656,9 +668,9 @@ export async function appendReceiptsBatchToMerkleLog(
 
     return {
       appendedCount: appended.length,
-      treeSize: finalTreeSize,
-      rootHashBase64,
-      checkpoint: storedCheckpoint,
+      treeSize: published.treeSize,
+      rootHashBase64: published.rootHashBase64,
+      checkpoint: published,
       updates,
       githubMirrored,
     };
@@ -753,22 +765,36 @@ export async function mirrorCheckpointToGitHub(params: {
   };
 
   let existingSha: string | undefined;
+  const signal = AbortSignal.timeout(5_000);
   const getRes = await fetchFn(`${apiUrl}?ref=${encodeURIComponent(branch)}`, {
     method: 'GET',
     headers,
+    signal,
     redirect: 'manual',
   });
   if (getRes.status >= 300 && getRes.status < 400) {
-    await getRes.body?.cancel().catch(() => {});
+    void getRes.body?.cancel().catch(() => {});
     return false;
   }
   if (getRes.ok) {
-    const existing = (await getRes.json()) as { sha?: unknown };
-    if (typeof existing.sha === 'string') {
-      existingSha = existing.sha;
+    const existing = (await getRes.json()) as { sha?: unknown; content?: unknown } | null;
+    if (typeof existing?.sha !== 'string' || !existing.sha || typeof existing.content !== 'string') return false;
+    // A delayed mirror can read the SHA of a newer publication. The SHA
+    // protects against concurrent writes only after this GET.
+    let note: string;
+    try {
+      note = new TextDecoder().decode(base64ToBytes(existing.content));
+    } catch {
+      return false;
     }
-  } else if (getRes.status !== 404) {
-    return false;
+    if (note === params.checkpoint.note) return true;
+    const [origin, size, root] = note.split('\n', 3);
+    if (origin !== params.checkpoint.origin || !size || !/^(?:0|[1-9]\d*)$/.test(size) ||
+        !root || Number(size) >= params.checkpoint.treeSize) return false;
+    existingSha = existing.sha;
+  } else {
+    void getRes.body?.cancel().catch(() => {});
+    if (getRes.status !== 404) return false;
   }
 
   const putBody: Record<string, unknown> = {
@@ -787,13 +813,11 @@ export async function mirrorCheckpointToGitHub(params: {
       'content-type': 'application/json',
     },
     body: JSON.stringify(putBody),
+    signal,
     redirect: 'manual',
   });
-  if (putRes.status >= 300 && putRes.status < 400) {
-    await putRes.body?.cancel().catch(() => {});
-    return false;
-  }
-
+  void putRes.body?.cancel().catch(() => {});
+  if (putRes.status >= 300 && putRes.status < 400) return false;
   return putRes.ok;
 }
 
@@ -901,14 +925,8 @@ export async function appendReceiptToMerkleLog(
       note: signed.note,
       updatedAt: new Date().toISOString(),
     };
-    try {
-      await options.store.putCheckpoint(checkpoint);
-    } catch (error) {
-      const current = await options.store.getCheckpoint(origin);
-      if (!current || current.treeSize <= treeSize) throw error;
-      checkpoint = current;
-      tileCache.clear();
-    }
+    checkpoint = await publishCheckpoint(options.store, checkpoint);
+    if (checkpoint.treeSize > treeSize) tileCache.clear();
   }
 
   const storedCheckpoint = checkpoint;

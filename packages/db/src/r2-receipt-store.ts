@@ -784,6 +784,14 @@ export class R2ReceiptStore implements ReceiptStore {
     return (await this.readCheckpoint(key)).checkpoint;
   }
 
+  async getCheckpointForCompaction(origin: string): Promise<StoredCheckpoint | null> {
+    // The origin note can survive a failed _latest write. Repair it under the
+    // usual ETag guards before the pending scan uses _latest for reconciliation.
+    const [head, latest] = await Promise.all([this.getCheckpoint(origin), this.getCheckpoint()]);
+    if (head && (!latest || latest.treeSize < head.treeSize)) await this.putCheckpoint(head);
+    return head;
+  }
+
   private async readTreeState(): Promise<TreeStateEnvelope> {
     const obj = await this.bucket.get(TREE_STATE_KEY);
     if (!obj) {

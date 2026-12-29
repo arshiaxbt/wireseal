@@ -214,6 +214,7 @@ describe('Audit #5 public challenge state', () => {
     });
     const result = await runBatchCompaction(options);
     expect(result.kvWrites).toBe(0);
+    expect(result.modelsPublished).toBe(0);
     expect(result.stateCounts['challenge-verified']).toBe(1);
     expect(write.mock.calls.map(([key]) => key)).toEqual([KV_MODELS_STATUS_KEY]);
     expect(kv.store.get(KV_MODELS_STATUS_KEY)).toBe(original);

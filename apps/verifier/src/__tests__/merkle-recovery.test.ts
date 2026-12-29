@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { R2ReceiptStore, type R2BucketLike } from '@wireseal/db';
 import {
   base64ToBytes,
   bytesToHex,
@@ -19,6 +20,7 @@ import {
   appendReceiptToMerkleLog,
   buildInclusionProofFromTiles,
   DEFAULT_TLOG_ORIGIN,
+  publishGenesisCheckpoint,
 } from '../merkle-publisher.js';
 import {
   createInstrumentedKV,
@@ -55,6 +57,73 @@ async function makeSignedTestReceipt(
 }
 
 describe('F-16 C2SP Merkle Crash Recovery & Recursive Level >= 1 Partial Tile Reconstruction', () => {
+  it('repairs an interrupted R2 latest pointer before picking up pending receipts on the next tick', async () => {
+    const data = new Map<string, Uint8Array>();
+    let interrupt = true;
+    const bucket: R2BucketLike = {
+      async put(key, value) {
+        if (key === 'checkpoints/_latest.json' && interrupt) throw new Error('latest write interrupted');
+        data.set(key, typeof value === 'string' ? new TextEncoder().encode(value) :
+          ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice() :
+          new Uint8Array(value));
+        return { etag: 'r2-test' };
+      },
+      async get(key) {
+        const bytes = data.get(key);
+        return bytes ? {
+          key, etag: 'r2-test', text: async () => new TextDecoder().decode(bytes),
+          arrayBuffer: async () => bytes.slice().buffer,
+        } : null;
+      },
+      async delete(keys) {
+        for (const key of Array.isArray(keys) ? keys : [keys]) data.delete(key);
+      },
+      async list(options) {
+        const keys = [...data.keys()].filter(k => k.startsWith(options?.prefix ?? '')).sort();
+        return { objects: keys.map(key => ({ key })), truncated: false };
+      },
+    };
+    const store = new R2ReceiptStore(bucket);
+    const signingKeys = { ...(await createTestEd25519Fixture()), ephemeral: false };
+    const receipt = await makeSignedTestReceipt(signingKeys, 1);
+    await store.putReceipt(receipt);
+    const options = {
+      env: { ENVIRONMENT: 'test' } as const, signingKeys, nowMs: Date.parse(receipt.issuedAt),
+      fetchFn: async () => new Response(null, { status: 503 }),
+    };
+    await expect(runBatchCompaction({ ...options, store })).rejects.toThrow('latest write interrupted');
+    const origin = await store.getCheckpoint(DEFAULT_TLOG_ORIGIN);
+    expect(origin?.treeSize).toBe(1);
+    expect(await store.getCheckpoint()).toBeNull();
+    interrupt = false;
+    const restarted = new R2ReceiptStore(bucket);
+    const result = await runBatchCompaction({ ...options, store: restarted });
+    expect(result.treeSize).toBe(1);
+    expect(await restarted.getCheckpoint()).toEqual(origin);
+    expect(await restarted.getTreeSize()).toBe(1);
+    expect((await restarted.getReceipt(receipt.receiptId))?.merkleIndex).toBe(0);
+    expect(await restarted.listUnmerklizedReceipts(1)).toEqual([]);
+  });
+
+  it.each([false, true])('adopts a larger concurrent checkpoint during batch or genesis publication (genesis=%s)', async genesis => {
+    const { store } = createTestD1ReceiptStore();
+    const signingKeys = { ...(await createTestEd25519Fixture()), ephemeral: false };
+    const first = await makeSignedTestReceipt(signingKeys, 0);
+    const second = await makeSignedTestReceipt(signingKeys, 1);
+    if (!genesis) await store.putReceipt(first);
+    const put = store.putCheckpoint.bind(store);
+    vi.spyOn(store, 'putCheckpoint').mockImplementationOnce(async checkpoint => {
+      await appendReceiptsBatchToMerkleLog({ store, signingKeys, receipts: [second] });
+      await put(checkpoint);
+    });
+    const head = genesis
+      ? await publishGenesisCheckpoint({ store, signingKeys })
+      : (await appendReceiptsBatchToMerkleLog({ store, signingKeys, receipts: [first] })).checkpoint;
+    expect(head).toEqual(await store.getCheckpoint());
+    expect(head?.treeSize).toBe(genesis ? 1 : 2);
+    if (!genesis) expect((await store.getReceipt(first.receiptId))?.merkleRoot).toBe(head?.rootHashBase64);
+  });
+
   it.each([false, true])('proves a reused receipt under a racing checkpoint (recovering=%s)', async (recovering) => {
     const { store } = createTestD1ReceiptStore();
     const key = await createTestEd25519Fixture('concurrent-append');

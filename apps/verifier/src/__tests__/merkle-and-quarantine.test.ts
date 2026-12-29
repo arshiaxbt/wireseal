@@ -26,9 +26,11 @@ import type { FetchLike } from '../lib/upstream-client.js';
 import {
   appendReceiptToMerkleLog,
   buildInclusionProofFromTiles,
+  DEFAULT_TLOG_ORIGIN,
   KV_MODELS_STATUS_KEY,
   KV_VERIFIER_STATE_KEY,
   MerkleAuditPublisher,
+  mirrorCheckpointToGitHub,
 } from '../merkle-publisher.js';
 import { getLogprobBaseline } from '../probes/baselines.js';
 import { runModelProbe } from '../probes/runner.js';
@@ -329,6 +331,26 @@ describe('C2SP Merkle Transparency Publisher & Real D1ReceiptStore', () => {
     }
   }, 20_000);
 
+  it('leaves newer, identical and unrecognized GitHub notes alone and bounds mirror requests', async () => {
+    const note = (size: number) => DEFAULT_TLOG_ORIGIN + '\n' + size + '\nroot\n\nsigned\n';
+    const checkpoint = {
+      origin: DEFAULT_TLOG_ORIGIN, treeSize: 1, note: note(1), rootHashBase64: 'root', updatedAt: new Date().toISOString(),
+    };
+    for (const existing of [note(2), note(1), 'invalid', note(1).replace('root', 'different')]) {
+      const methods: string[] = [];
+      const ok = await mirrorCheckpointToGitHub({
+        repo: 'wireseal/audit-log', token: '', checkpoint,
+        fetchFn: async (_, init) => {
+          methods.push(init?.method ?? 'GET');
+          expect.soft(init?.signal).toBeInstanceOf(AbortSignal);
+          return Response.json({ sha: 'previous', content: btoa(existing) });
+        },
+      });
+      expect.soft(methods).toEqual(['GET']);
+      expect.soft(ok).toBe(existing === checkpoint.note);
+    }
+  });
+
   it('mirrors signed C2SP checkpoint to GitHub audit repo when GITHUB_AUDIT_TOKEN & GITHUB_AUDIT_REPO are set', async () => {
     const { store } = createTestD1ReceiptStore();
     const keyFixture = await createTestEd25519Fixture('wireseal-gh-test');
@@ -344,7 +366,7 @@ describe('C2SP Merkle Transparency Publisher & Real D1ReceiptStore', () => {
       const method = init?.method ?? 'GET';
       githubCalls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined });
       if (method === 'GET') {
-        return new Response(JSON.stringify({ sha: 'prev_sha_abc123' }), { status: 200 });
+        return Response.json({ sha: 'prev_sha_abc123', content: btoa(DEFAULT_TLOG_ORIGIN + '\n0\nroot\n\nsigned\n') });
       }
       return new Response(JSON.stringify({ content: { sha: 'new_sha_def456' } }), { status: 200 });
     };

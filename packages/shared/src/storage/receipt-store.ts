@@ -203,6 +203,8 @@ export interface ReceiptStore {
 
   putCheckpoint(checkpoint: StoredCheckpoint): Promise<void>;
   getCheckpoint(origin?: string): Promise<StoredCheckpoint | null>;
+  /** Reconcile split checkpoint indexes before scanning pending receipts on a writer. */
+  getCheckpointForCompaction?(origin: string): Promise<StoredCheckpoint | null>;
 
   appendLogEntry(entry: NewLogEntry): Promise<StoredLogEntry>;
   /** Batch-appends Merkle log entries sequentially from the current tree size using batched DB ops. */

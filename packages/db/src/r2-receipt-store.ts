@@ -825,14 +825,18 @@ export class R2ReceiptStore implements ReceiptStore {
         this.readCheckpoint(LATEST_CHECKPOINT_KEY),
       ]);
       const originRetry = isCheckpointRetry(origin.checkpoint, checkpoint);
-      const latestRetry = isCheckpointRetry(latest.checkpoint, checkpoint);
+      // A new origin may be replaying a shared log in bounded prefixes. Its
+      // own head must advance monotonically without rewinding the bucket head.
+      const ahead = latest.checkpoint && latest.checkpoint.origin !== checkpoint.origin &&
+        latest.checkpoint.treeSize > checkpoint.treeSize;
+      const keepLatest = ahead || isCheckpointRetry(latest.checkpoint, checkpoint);
 
       // Publish the origin first. A retry can repair a missed latest write using
       // the original signed note. A lost ETag race requires checking both again.
       const accepted = originRetry ? origin.checkpoint! : checkpoint;
       if (!originRetry && !(await this.writeCheckpoint(key, accepted, origin.etag))) continue;
       if (
-        latestRetry ||
+        keepLatest ||
         (await this.writeCheckpoint(LATEST_CHECKPOINT_KEY, accepted, latest.etag))
       ) {
         return;

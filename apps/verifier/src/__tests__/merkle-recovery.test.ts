@@ -56,33 +56,63 @@ async function makeSignedTestReceipt(
   );
 }
 
+function recoveryBucket(interrupt: () => boolean = () => false): R2BucketLike {
+  const data = new Map<string, Uint8Array>();
+  return {
+    async put(key, value) {
+      if (key === 'checkpoints/_latest.json' && interrupt()) throw new Error('latest write interrupted');
+      data.set(key, typeof value === 'string' ? new TextEncoder().encode(value) :
+        ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice() :
+        new Uint8Array(value));
+      return { etag: 'r2-test' };
+    },
+    async get(key) {
+      const bytes = data.get(key);
+      return bytes ? {
+        key, etag: 'r2-test', text: async () => new TextDecoder().decode(bytes),
+        arrayBuffer: async () => bytes.slice().buffer,
+      } : null;
+    },
+    async delete(keys) {
+      for (const key of Array.isArray(keys) ? keys : [keys]) data.delete(key);
+    },
+    async list(options) {
+      const keys = [...data.keys()].filter(k => k.startsWith(options?.prefix ?? '')).sort();
+      return { objects: keys.map(key => ({ key })), truncated: false };
+    },
+  };
+}
+
 describe('F-16 C2SP Merkle Crash Recovery & Recursive Level >= 1 Partial Tile Reconstruction', () => {
+  it('lets a new origin catch up in bounded ticks without moving the latest pointer backwards', async () => {
+    const bucket = recoveryBucket();
+    const store = new R2ReceiptStore(bucket);
+    const signingKeys = { ...(await createTestEd25519Fixture()), ephemeral: false };
+    const first = await makeSignedTestReceipt(signingKeys, 1);
+    const second = await makeSignedTestReceipt(signingKeys, 2);
+    const previous = await appendReceiptsBatchToMerkleLog({ store, signingKeys, receipts: [first, second] });
+    expect(previous.checkpoint?.treeSize).toBe(2);
+
+    const origin = 'wireseal.test/new-origin';
+    const tick = () => runBatchCompaction({
+      store: new R2ReceiptStore(bucket), signingKeys, batchLimit: 1,
+      env: { ENVIRONMENT: 'test', TLOG_ORIGIN: origin },
+      fetchFn: async () => new Response(null, { status: 503 }),
+    });
+    const partial = await tick();
+    expect(partial.checkpoint).toMatchObject({ origin, treeSize: 1 });
+    expect(await store.getCheckpoint()).toEqual(previous.checkpoint);
+    expect(await store.getCheckpoint(origin)).toEqual(partial.checkpoint);
+    const complete = await tick();
+    expect(complete.checkpoint).toMatchObject({ origin, treeSize: 2, rootHashBase64: previous.checkpoint!.rootHashBase64 });
+    expect(await store.getCheckpoint(DEFAULT_TLOG_ORIGIN)).toEqual(previous.checkpoint);
+    expect(await store.getCheckpoint(origin)).toEqual(complete.checkpoint);
+    await expect(store.putCheckpoint(partial.checkpoint!)).rejects.toThrow(/rollback/i);
+  });
+
   it('repairs an interrupted R2 latest pointer before picking up pending receipts on the next tick', async () => {
-    const data = new Map<string, Uint8Array>();
     let interrupt = true;
-    const bucket: R2BucketLike = {
-      async put(key, value) {
-        if (key === 'checkpoints/_latest.json' && interrupt) throw new Error('latest write interrupted');
-        data.set(key, typeof value === 'string' ? new TextEncoder().encode(value) :
-          ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice() :
-          new Uint8Array(value));
-        return { etag: 'r2-test' };
-      },
-      async get(key) {
-        const bytes = data.get(key);
-        return bytes ? {
-          key, etag: 'r2-test', text: async () => new TextDecoder().decode(bytes),
-          arrayBuffer: async () => bytes.slice().buffer,
-        } : null;
-      },
-      async delete(keys) {
-        for (const key of Array.isArray(keys) ? keys : [keys]) data.delete(key);
-      },
-      async list(options) {
-        const keys = [...data.keys()].filter(k => k.startsWith(options?.prefix ?? '')).sort();
-        return { objects: keys.map(key => ({ key })), truncated: false };
-      },
-    };
+    const bucket = recoveryBucket(() => interrupt);
     const store = new R2ReceiptStore(bucket);
     const signingKeys = { ...(await createTestEd25519Fixture()), ephemeral: false };
     const receipt = await makeSignedTestReceipt(signingKeys, 1);

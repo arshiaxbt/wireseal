@@ -953,6 +953,22 @@ describe('Persistent receipt store reliability', () => {
     },
   );
 
+  it('preserves both same-origin ordering and the shared R2 head across an origin handover', async () => {
+    const store = new R2ReceiptStore(createInMemoryR2());
+    const partial = { ...checkpoint, origin: 'new-log', treeSize: 5, rootHashBase64: 'earlier-root' };
+    await store.putCheckpoint(checkpoint);
+    await store.putCheckpoint(partial);
+    expect(await store.getCheckpointForCompaction(partial.origin)).toEqual(partial);
+    expect(await store.getCheckpoint()).toEqual(checkpoint);
+    await expect(store.putCheckpoint({ ...partial, treeSize: 4 })).rejects.toThrow(/rollback/i);
+    await expect(store.putCheckpoint({ ...partial, treeSize: checkpoint.treeSize })).rejects.toThrow(/conflict/i);
+    expect(await store.getCheckpoint(partial.origin)).toEqual(partial);
+    const complete = { ...partial, treeSize: 11, rootHashBase64: 'root-B' };
+    await store.putCheckpoint(complete);
+    expect(await store.getCheckpoint()).toEqual(complete);
+    expect(await store.getCheckpoint(checkpoint.origin)).toEqual(checkpoint);
+  });
+
   it('R2 retries a failed latest write without replacing the accepted checkpoint', async () => {
     const bucket = createInMemoryR2();
     const store = new R2ReceiptStore(bucket);

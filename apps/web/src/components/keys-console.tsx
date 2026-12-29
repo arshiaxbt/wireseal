@@ -707,9 +707,12 @@ export function KeysConsole({
   const [magicTurnstileToken, setMagicTurnstileToken] = React.useState('');
   const [magicTurnstileNonce, setMagicTurnstileNonce] = React.useState(0);
   const [mintTurnstileToken, setMintTurnstileToken] = React.useState('');
-  const mintChallengePending = Boolean(
-    (turnstileSiteKey || process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim() && !mintTurnstileToken,
+  const challengeRequired = Boolean(
+    (turnstileSiteKey || process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim(),
   );
+  const mintChallengePending = challengeRequired && !mintTurnstileToken;
+  const emailChallengePending = challengeRequired && !magicTurnstileToken;
+  const magicPending = React.useRef(false);
   const [mintTurnstileNonce, setMintTurnstileNonce] = React.useState(0);
 
   const [keys, setKeys] = React.useState<ApiKeyItem[]>([]);
@@ -1296,12 +1299,13 @@ export function KeysConsole({
 
   async function handleMagicLinkSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (!email.trim()) return;
+    if (!email.trim() || emailChallengePending || magicPending.current || authBusy) return;
     setAuthError(null);
     if (!isDatabaseConfigured) {
       setAuthError(localDemoAllowed ? ui.errDbNotConfiguredLocal : ui.errDbNotConfigured);
       return;
     }
+    magicPending.current = true;
     setAuthBusy(true);
     try {
       const result = await authClient.signIn.magicLink({
@@ -1325,7 +1329,9 @@ export function KeysConsole({
     } catch {
       setAuthError(ui.errMagicLinkRequest);
     } finally {
+      magicPending.current = false;
       setAuthBusy(false);
+      setMagicTurnstileToken('');
       setMagicTurnstileNonce((n) => n + 1);
     }
   }
@@ -2556,7 +2562,7 @@ export function KeysConsole({
                 onClick={() => setMoreSignInOpen((v) => !v)}
                 className="inline-flex w-full cursor-pointer items-center justify-between rounded-lg py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
               >
-                <span>More sign-in options</span>
+                <span>{t.keys.moreSignIn}</span>
                 <ChevronDown
                   className={cn(
                     'size-3.5 transition-transform duration-150',
@@ -2718,6 +2724,7 @@ export function KeysConsole({
                               required
                               dir="ltr"
                               aria-label={ui.emailAria}
+                              readOnly={authBusy}
                               value={email}
                               onFocus={() => setEmailFormEngaged(true)}
                               onChange={(e) => {
@@ -2765,7 +2772,7 @@ export function KeysConsole({
 
                             <button
                               type="submit"
-                              disabled={authBusy}
+                              disabled={authBusy || emailChallengePending}
                               className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover disabled:opacity-50 instrument-press"
                             >
                               <Mail className="size-3.5 shrink-0" aria-hidden="true" />

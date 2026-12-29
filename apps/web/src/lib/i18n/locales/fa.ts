@@ -346,6 +346,8 @@ export const fa: Messages = {
     continueWithOpenRouter: 'ادامه رایگان با OpenRouter',
     orSignInEmailGithub: 'یا ورود با ایمیل یا حساب کاربری',
     emailMagicLink: 'لینک ورود ایمیلی',
+    moreSignIn: 'روش‌های دیگر ورود',
+    challengeRetry: 'تأیید کامل نشد. بررسی امنیتی را دوباره انجام دهید.',
     continueWithGithub: 'ورود با گیت‌هاب',
     continueWithGoogle: 'ورود با گوگل',
     continueWithTwitter: 'ورود با X',

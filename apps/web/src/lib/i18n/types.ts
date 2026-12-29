@@ -396,6 +396,8 @@ export interface Messages {
     readonly continueWithOpenRouter: string;
     readonly orSignInEmailGithub: string;
     readonly emailMagicLink: string;
+    readonly moreSignIn: string;
+    readonly challengeRetry: string;
     readonly continueWithGithub: string;
     readonly continueWithGoogle: string;
     readonly continueWithTwitter: string;

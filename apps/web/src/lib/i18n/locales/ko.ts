@@ -342,6 +342,8 @@ export const ko: Messages = {
     continueWithOpenRouter: 'OpenRouter로 무료 계속하기',
     orSignInEmailGithub: '또는 이메일이나 소셜 계정으로 로그인',
     emailMagicLink: '이메일 매직 링크',
+    moreSignIn: '다른 로그인 방법',
+    challengeRetry: '인증이 완료되지 않았습니다. 보안 확인을 다시 시도하세요.',
     continueWithGithub: 'GitHub로 계속하기',
     continueWithGoogle: 'Google로 계속하기',
     continueWithTwitter: 'X로 계속하기',

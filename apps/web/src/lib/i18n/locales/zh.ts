@@ -338,6 +338,8 @@ export const zh: Messages = {
     continueWithOpenRouter: '免费使用 OpenRouter 登录',
     orSignInEmailGithub: '或使用邮箱 / 社交账号登录',
     emailMagicLink: '邮箱登录链接',
+    moreSignIn: '更多登录方式',
+    challengeRetry: '验证未完成，请重新进行安全检查。',
     continueWithGithub: '使用 GitHub 登录',
     continueWithGoogle: '使用 Google 登录',
     continueWithTwitter: '使用 X 登录',

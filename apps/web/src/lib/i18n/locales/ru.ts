@@ -342,6 +342,8 @@ export const ru: Messages = {
     continueWithOpenRouter: 'Продолжить бесплатно с OpenRouter',
     orSignInEmailGithub: 'или войдите по email / через соцсети',
     emailMagicLink: 'Ссылка для входа по email',
+    moreSignIn: 'Другие способы входа',
+    challengeRetry: 'Проверка не завершена. Повторите проверку безопасности.',
     continueWithGithub: 'Продолжить с GitHub',
     continueWithGoogle: 'Продолжить с Google',
     continueWithTwitter: 'Продолжить с X',

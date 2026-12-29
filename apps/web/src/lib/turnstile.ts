@@ -75,7 +75,7 @@ export async function verifyTurnstileToken(
     });
 
     if (response.status >= 300 && response.status < 400) {
-      await response.body?.cancel().catch(() => {});
+      void response.body?.cancel().catch(() => {});
       return {
         ok: false,
         mode: 'verified',
@@ -84,6 +84,7 @@ export async function verifyTurnstileToken(
     }
 
     if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
       return {
         ok: false,
         mode: 'verified',
@@ -92,11 +93,14 @@ export async function verifyTurnstileToken(
     }
 
     const data = (await response.json()) as { success?: boolean; 'error-codes'?: string[] };
-    if (!data.success) {
+    if (data?.success !== true) {
+      const codes = Array.isArray(data?.['error-codes'])
+        ? data['error-codes'].filter(code => typeof code === 'string' && /^[a-z-]{1,48}$/.test(code)).slice(0, 3)
+        : [];
       return {
         ok: false,
         mode: 'verified',
-        error: `Turnstile check failed (${(data['error-codes'] ?? ['unknown']).join(', ')}).`,
+        error: `Turnstile check failed (${codes.join(', ') || 'unknown'}).`,
       };
     }
 

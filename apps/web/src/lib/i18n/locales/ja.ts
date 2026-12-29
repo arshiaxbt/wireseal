@@ -342,6 +342,8 @@ export const ja: Messages = {
     continueWithOpenRouter: 'OpenRouterで無料で続行',
     orSignInEmailGithub: 'またはメール・SNSアカウントでサインイン',
     emailMagicLink: 'メールマジックリンク',
+    moreSignIn: 'その他のログイン方法',
+    challengeRetry: '認証が完了しませんでした。セキュリティチェックを再試行してください。',
     continueWithGithub: 'GitHubで続行',
     continueWithGoogle: 'Googleで続行',
     continueWithTwitter: 'Xで続行',

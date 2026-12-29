@@ -340,6 +340,8 @@ export const ar: Messages = {
     continueWithOpenRouter: 'المتابعة مجاناً عبر OpenRouter',
     orSignInEmailGithub: 'أو سجّل الدخول بالبريد الإلكتروني أو حساب اجتماعي',
     emailMagicLink: 'رابط دخول سحري بالبريد',
+    moreSignIn: 'المزيد من خيارات تسجيل الدخول',
+    challengeRetry: 'لم يكتمل التحقق. أعد محاولة الفحص الأمني.',
     continueWithGithub: 'المتابعة عبر GitHub',
     continueWithGoogle: 'المتابعة عبر Google',
     continueWithTwitter: 'المتابعة عبر X',

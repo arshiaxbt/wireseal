@@ -340,6 +340,8 @@ export const tr: Messages = {
     continueWithOpenRouter: 'OpenRouter ile Ücretsiz Devam Et',
     orSignInEmailGithub: 'veya e-posta ya da sosyal hesapla giriş yapın',
     emailMagicLink: 'E-posta Sihirli Bağlantısı',
+    moreSignIn: 'Diğer giriş seçenekleri',
+    challengeRetry: 'Doğrulama tamamlanmadı. Güvenlik kontrolünü yeniden deneyin.',
     continueWithGithub: 'GitHub ile Devam Et',
     continueWithGoogle: 'Google ile Devam Et',
     continueWithTwitter: 'X ile Devam Et',

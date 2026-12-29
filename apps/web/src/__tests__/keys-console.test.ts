@@ -4,8 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KeysConsole } from '@/components/keys-console';
 import { EN_KEYS_UI as ui } from '@/components/keys-console-locales/en';
 import { componentProbe } from './component-probe';
+import { getServerMessages } from '@/lib/i18n/server';
+import { SUPPORTED_LOCALES } from '@/lib/i18n';
 
 const state = vi.hoisted(() => ({
+  magic: vi.fn(),
   params: new URLSearchParams(),
   session: { user: { id: 'a' } } as { user: { id: string } } | null,
   context: {
@@ -20,6 +23,7 @@ const state = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({ useSearchParams: () => state.params }));
 vi.mock('@/components/app-providers', () => ({ useWireseal: () => state.context }));
 vi.mock('@/lib/auth-client', () => ({
+  authClient: { signIn: { magicLink: state.magic } },
   useSession: () => ({ data: state.session, isPending: false }),
   signOut: async () => {},
 }));
@@ -84,6 +88,37 @@ afterEach(async () => {
 });
 
 describe('First key and test request', () => {
+  it('localizes the extra sign-in disclosure and challenge retry', () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      const { keys } = getServerMessages(locale);
+      expect(keys.moreSignIn?.trim()).toBeTruthy();
+      expect(keys.challengeRetry?.trim()).toBeTruthy();
+      if (locale !== 'en') {
+        expect(keys.moreSignIn).not.toBe('More sign-in options');
+        expect(keys.challengeRetry).not.toBe(getServerMessages('en').keys.challengeRetry);
+      }
+    }
+  });
+
+  it('does not request a magic link before completing the configured challenge', async () => {
+    state.context.turnstileSiteKey = 'configured';
+    state.session = null;
+    state.magic.mockResolvedValue({ error: null });
+    await mount('zdr=1');
+    await act(async () => { probe.button('More sign-in options')!.props.onClick!(); });
+    await act(async () => { probe.find('type', 'email')!.props.onChange!({ target: { value: 'sample@example.test' } }); });
+    const form = () => probe.all().find(el => el.key === 'magic-link-form')!;
+    const event = { preventDefault() {} };
+    await act(async () => { await form().props.onSubmit!(event); });
+    expect(state.magic.mock.calls.length).toBe(0);
+    const callback = probe.all().find(el => typeof el.props.onToken === 'function')!.props.onToken;
+    await act(async () => { (callback as (answer: string) => void)(crypto.randomUUID()); });
+    const submit = form().props.onSubmit!;
+    await act(async () => { await Promise.all([submit(event), submit(event)]); });
+    expect(state.magic.mock.calls.length).toBe(1);
+    expect(String(state.magic.mock.calls[0]?.[0].callbackURL)).toContain('zdr=1');
+  });
+
   it.each(['missing', 'blank', 'wrong scope', 'wrong label'])('rejects invalid mint replies (%s)', async mode => {
     fetcher.mockImplementation((url, init) => {
       if (init?.body && JSON.parse(String(init.body)).action === 'create') {

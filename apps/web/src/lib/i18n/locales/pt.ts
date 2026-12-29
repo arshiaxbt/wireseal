@@ -342,6 +342,8 @@ export const pt: Messages = {
     continueWithOpenRouter: 'Continuar grátis com OpenRouter',
     orSignInEmailGithub: 'ou entre com e-mail ou conta social',
     emailMagicLink: 'Link mágico por e-mail',
+    moreSignIn: 'Mais opções de login',
+    challengeRetry: 'A verificação não foi concluída. Repita a verificação de segurança.',
     continueWithGithub: 'Continuar com GitHub',
     continueWithGoogle: 'Continuar com Google',
     continueWithTwitter: 'Continuar com X',

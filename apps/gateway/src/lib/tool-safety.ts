@@ -808,53 +808,51 @@ export function createSafeEgressOpenAiSseStream(options: {
   }
 
   function upstreamError(controller: Controller, parsed: OpenAiSsePayload) {
-    if (parsed.error && typeof parsed.error === 'object') {
-      const errObj = parsed.error;
-      const numericCode =
-        typeof errObj.status === 'number'
-          ? errObj.status
-          : typeof errObj.code === 'number'
-            ? errObj.code
-            : Number(errObj.code);
-      const errTypeLower = typeof errObj.type === 'string' ? errObj.type.toLowerCase() : '';
-      const errMsg = typeof errObj.message === 'string' ? errObj.message : 'Upstream stream error.';
-      const is402 = numericCode === 402 || /balance|insufficient.*credits?/i.test(errMsg);
-      const is429 =
-        numericCode === 429 ||
-        errTypeLower.includes('rate_limit') ||
-        /rate[_ ]?limit|429|quota/i.test(errMsg);
-      const status = is402 ? 402 : is429 ? 429 : numericCode >= 400 ? numericCode : 502;
-      midStreamErrorStatus = status;
-      midStreamErrorCode =
-        typeof errObj.code === 'string' ? errObj.code : `upstream_${status}`;
-      midStreamErrorMessage = errMsg;
-
-      if (!errObj.wireseal && options.errorContext) {
-        const now = options.errorContext.nowMs ? options.errorContext.nowMs() : Date.now();
-        const retryAfterSec = is402 ? 900 : 45;
-        errObj.wireseal = {
-          code: is402 ? 'upstream_balance_exhausted' : is429 ? 'upstream_rate_limited' : 'model_offline',
-          limitType: is402 ? 'balance_exhausted' : is429 ? 'rpm' : 'model_offline',
-          ...(options.errorContext.requiredProviders
-            ? { requiredProviders: options.errorContext.requiredProviders }
-            : {}),
-          ...(options.errorContext.connectedProviders
-            ? { connectedProviders: options.errorContext.connectedProviders }
-            : {}),
-          exhaustedProviders: [
-            {
-              provider: options.errorContext.provider,
-              reason: errMsg.slice(0, 160),
-              retryAfterSeconds: retryAfterSec,
-              cooldownUntilMs: now + retryAfterSec * 1000,
-            },
-          ],
-          suggestedModifiers: [':never-stop'],
-        };
-      }
+    const raw = parsed.error;
+    const err = isPlainJsonObject(raw) ? raw : {};
+    const numeric = [err.status, err.code].find(value =>
+      (typeof value === 'string' || typeof value === 'number') && /^[45]\d\d$/.test(String(value)));
+    const detail = typeof raw === 'string' ? raw : typeof err.message === 'string' ? err.message : '';
+    const sample = detail.slice(0, 512);
+    const rateLimited = (typeof err.type === 'string' && err.type.toLowerCase().includes('rate_limit')) ||
+      /rate[_ ]?limit|429|quota/i.test(sample);
+    const status = numeric !== undefined ? Number(numeric)
+      : /balance|insufficient.*credits?/i.test(sample) ? 402 : rateLimited ? 429 : 502;
+    const is402 = status === 402;
+    const is429 = status === 429;
+    const message = is402 ? 'Upstream balance exhausted.'
+      : is429 ? 'Upstream rate limit reached.' : 'Upstream stream failed.';
+    midStreamErrorStatus = status;
+    midStreamErrorCode = err.code === 'upstream_stream_error' ? err.code : 'upstream_' + status;
+    // Keep diagnostics scoped to this request. The public frame and its
+    // routing context are generated locally, never copied from the provider.
+    midStreamErrorMessage = sample || message;
+    const publicError: NonNullable<OpenAiSsePayload['error']> = {
+      type: is429 ? 'rate_limit_error' : 'upstream_error',
+      code: midStreamErrorCode, message, status, receipt_id: options.receiptId,
+    };
+    if (options.errorContext) {
+      const now = options.errorContext.nowMs ? options.errorContext.nowMs() : Date.now();
+      const retryAfterSec = is402 ? 900 : 45;
+      publicError.wireseal = {
+        code: is402 ? 'upstream_balance_exhausted' : is429 ? 'upstream_rate_limited' : 'model_offline',
+        limitType: is402 ? 'balance_exhausted' : is429 ? 'rpm' : 'model_offline',
+        ...(options.errorContext.requiredProviders
+          ? { requiredProviders: options.errorContext.requiredProviders }
+          : {}),
+        ...(options.errorContext.connectedProviders
+          ? { connectedProviders: options.errorContext.connectedProviders }
+          : {}),
+        exhaustedProviders: [{
+          provider: options.errorContext.provider,
+          reason: message,
+          retryAfterSeconds: retryAfterSec,
+          cooldownUntilMs: now + retryAfterSec * 1000,
+        }],
+        suggestedModifiers: [':never-stop'],
+      };
     }
-
-    errorFrame(controller, parsed.error);
+    errorFrame(controller, publicError);
   }
 
   function inspect(controller: Controller, parsed: OpenAiSsePayload) {

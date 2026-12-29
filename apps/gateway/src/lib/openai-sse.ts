@@ -10,6 +10,8 @@ export function sseFields(frame: string) {
     if (trimmed.startsWith('data:') || trimmed === 'data') {
       dataLines.push(trimmed.slice(5).trimStart());
     } else {
+      // Only a locally signed trailer can annotate bytes emitted by Wireseal.
+      if (/^:\s*wireseal-receipt(?:\s|$)/i.test(trimmed)) continue;
       if (trimmed.startsWith('event:')) event = trimmed.slice(6).trim();
       fields.push(line);
     }
@@ -33,7 +35,7 @@ export function* openAiEvents(frame: string): Generator<OpenAiEvent> {
       const parsed = JSON.parse(data);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed;
     } catch {
-      if (dataLines.length > 1 && event !== 'error') {
+      if (dataLines.length > 1 && event.toLowerCase() !== 'error') {
         for (const [i, line] of dataLines.entries()) {
           if (line) yield* openAiEvents([...(i === 0 ? fields : []), 'data: ' + line].join('\n'));
         }
@@ -41,7 +43,7 @@ export function* openAiEvents(frame: string): Generator<OpenAiEvent> {
       }
     }
   }
-  if (event === 'error' && !payload?.error) {
+  if ((event.toLowerCase() === 'error' || payload?.type === 'error') && !payload?.error) {
     payload = { error: payload ?? { message: data || 'Upstream streaming error.' } };
   }
   yield { fields, data, payload };

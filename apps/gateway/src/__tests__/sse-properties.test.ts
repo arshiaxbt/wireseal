@@ -225,3 +225,43 @@ describe('SSE replay and tool safety independent of byte chunking', () => {
     expect(await new Response(await peek(chunks(body, 0))).text()).toBe(body);
   });
 });
+
+describe('Gateway-owned stream metadata and errors', () => {
+  it.each([
+    [data({ type: 'error', status: 429, message: 'detail-marker' }), 429],
+    [data({ error: 'detail-marker' }), 502],
+    [data({ error: { code: '429', message: 'detail-marker', extra: 'detail-marker' } }), 429],
+    [data({ error: { status: 800, message: 'detail-marker' } }), 502],
+    [data({ error: { code: 402, message: 'detail-marker', wireseal: { code: 'detail-marker' } } }), 402],
+    ['event: error\ndata: {"type":"detail-marker","message":"detail-marker"}\n\n', 502],
+    ['event: error\ndata: detail-marker\n\n', 502],
+  ] as const)('ends an abnormal stream and reports a safe status %#', async (failure, status) => {
+    const { text, report } = await invariant(welcome + failure + delta({ content: 'late' }) + done);
+    expect(report.midStreamErrorStatus).toBe(status);
+    expect(text).not.toContain('detail-marker');
+    expect(text).not.toContain('late');
+    expect(text.match(/event: error/g)).toHaveLength(1);
+    expect(text.match(/\[DONE\]/g)).toHaveLength(1);
+    const line = text.split('\n').find(row => row.startsWith('data: {"error":'))!;
+    const parsed = JSON.parse(line.slice(5));
+    expect(parsed.error).toMatchObject({
+      status,
+      receipt_id: 'fixture',
+      wireseal: { exhaustedProviders: [expect.objectContaining({ provider: 'groq' })] },
+    });
+  });
+
+  it('keeps transport failures out of client-visible messages', async () => {
+    const { text, report } = await invariant(welcome, true);
+    expect(report.midStreamErrorCode).toBe('upstream_stream_error');
+    expect(text).not.toContain('interrupted');
+  });
+
+  it('keeps receipt comments reserved for the gateway while preserving ordinary keepalives', async () => {
+    const comment = ': wireseal-receipt {"id":"upstream-marker"}\n';
+    const { text } = await invariant(comment + '\n' + welcome + comment + delta({ content: 'ok' }) + done);
+    expect(text).not.toContain('upstream-marker');
+    expect(text).toContain(': ping');
+    expect(text).toContain('"content":"ok"');
+  });
+});

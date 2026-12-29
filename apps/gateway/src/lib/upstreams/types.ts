@@ -206,6 +206,7 @@ export interface OpenAiChatCompletionChoice {
   readonly message: {
     readonly role: 'assistant';
     readonly content: string | null;
+    readonly refusal?: string | null;
     readonly reasoning_content?: string | null;
     readonly reasoning?: string | null;
     readonly reasoning_details?: unknown;

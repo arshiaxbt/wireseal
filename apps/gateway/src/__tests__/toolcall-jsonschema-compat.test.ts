@@ -825,3 +825,119 @@ describe('completion envelope integrity', () => {
     expect(result.receipt).toMatchObject({ upstreamProvider: 'runcrate', failoverCount: 1, toolCallSafety: 'no-tools' });
   });
 });
+
+describe('choice-preserving structured output repair', () => {
+  beforeEach(() => {
+    resetAuthCachesForTests();
+    resetEdgeResponseCacheForTests();
+    resetFallbackQuotaLimiterForTests();
+    resetModelStatusCacheForTests();
+  });
+
+  const wide = '{"path":"x","id":9007199254740993,"amount":0.10000000000000001}';
+  const flexible = { ...request, response_format: {
+    type: 'json_schema', json_schema: {
+      name: 'result', schema: { type: 'object', required: ['path'], properties: { path: { type: 'string' } } },
+    },
+  } };
+
+  it.each(['validated', 'repaired'])('rewrites index zero in place and preserves exact numeric literals when %s', async mode => {
+    let calls = 0;
+    const run = await runGateway(async () => {
+      calls++;
+      if (calls > 1) return completion({ content: wide });
+      return Response.json({
+        id: 'choices', model, choices: [
+          { index: 1, message: { role: 'assistant', content: 'sibling' }, finish_reason: 'stop' },
+          { index: 0, message: {
+            role: 'assistant', content: mode === 'repaired' ? 'missing' : '```json\n' + wide + '\n```',
+          }, finish_reason: 'stop' },
+        ],
+      });
+    }, flexible);
+    expect(run.status).toBe(200);
+    expect(run.headers.get(WIRESEAL_HEADERS.STRUCTURED_OUTPUT)).toBe(mode);
+    expect(JSON.parse(run.text).choices).toMatchObject([
+      { index: 1, message: { content: 'sibling' } },
+      { index: 0, message: { content: wide } },
+    ]);
+    expect(calls).toBe(mode === 'repaired' ? 2 : 1);
+  });
+
+  it('keeps auxiliary usage detail intact for a local cleanup', async () => {
+    const usage = { prompt_tokens: 7, completion_tokens: 1, total_tokens: 8, completion_tokens_details: { reasoning_tokens: 1 } };
+    const result = await runGateway(async () => Response.json({
+      choices: [{ index: 0, message: { role: 'assistant', content: 'result ' + wide }, finish_reason: 'stop' }],
+      usage, model,
+    }), flexible);
+    expect(JSON.parse(result.text).usage).toEqual(usage);
+    expect(JSON.parse(result.text).choices[0].message.content).toBe(wide);
+  });
+
+  it('uses the supplied usage totals across repair without filling unknown counters with zero', async () => {
+    let calls = 0;
+    const run = await runGateway(async () => {
+      const first = ++calls === 1;
+      return Response.json({
+        choices: [{ index: 0, message: { role: 'assistant', content: first ? 'unfinished' : wide }, finish_reason: 'stop' }],
+        usage: { total_tokens: first ? 37 : 5 }, model,
+      });
+    }, flexible);
+    expect(JSON.parse(run.text).usage).toEqual({ total_tokens: 42 });
+    expect(run.receipt).toMatchObject({ promptTokens: null, completionTokens: null });
+  });
+
+  it.each(['length', 'content_filter', 'tool_calls'])('keeps the original if repair ends in %s', async reason => {
+    let calls = 0;
+    const run = await runGateway(async () => {
+      if (++calls === 1) return completion({ content: 'original' });
+      return Response.json({
+        model, choices: [{ index: 0, finish_reason: reason, message: {
+          role: 'assistant', content: wide, ...(reason === 'tool_calls' ? {
+            tool_calls: [{ type: 'function', id: 'tool', function: { name: 'lookup', arguments: '{}' } }],
+          } : {}),
+        } }],
+      });
+    }, flexible);
+    expect(calls).toBe(2);
+    expect(JSON.parse(run.text).choices[0].message.content).toBe('original');
+    expect(run.headers.get(WIRESEAL_HEADERS.STRUCTURED_OUTPUT)).toBe('failed');
+  });
+
+  it('respects a refusal even if the required schema is missing', async () => {
+    let calls = 0;
+    const run = await runGateway(async () => {
+      calls++;
+      return completion({ content: null, refusal: 'unable' });
+    }, flexible);
+    expect(calls).toBe(1);
+    expect(JSON.parse(run.text).choices[0].message).toMatchObject({ content: null, refusal: 'unable' });
+    expect(run.headers.get(WIRESEAL_HEADERS.STRUCTURED_OUTPUT)).toBe('failed');
+  });
+
+  it.each(['length', 'content_filter'])('does not resubmit a response truncated by %s', async reason => {
+    let calls = 0;
+    const result = await runGateway(async () => {
+      calls++;
+      return Response.json({
+        choices: [{ index: 0, message: { role: 'assistant', content: '{"path":' }, finish_reason: reason }], model,
+      });
+    }, flexible);
+    expect(calls).toBe(1);
+    expect(result.headers.get(WIRESEAL_HEADERS.STRUCTURED_OUTPUT)).toBe('failed');
+    expect(JSON.parse(result.text).choices[0].finish_reason).toBe(reason);
+  });
+
+  it('skips JSON re-prompting when an agent announces its next tool call', async () => {
+    let calls = 0;
+    const result = await runGateway(async () => {
+      calls++;
+      return completion({ content: 'I will look it up.', tool_calls: [
+        { type: 'function', id: 'lookup', function: { name: 'read_file', arguments: '{"path":"a"}' } },
+      ] });
+    }, { ...flexible, tools });
+    expect(calls).toBe(1);
+    expect(result.headers.has(WIRESEAL_HEADERS.STRUCTURED_OUTPUT)).toBe(false);
+    expect(result.receipt?.toolCallSafety).toBe('schema-valid');
+  });
+});

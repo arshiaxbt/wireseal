@@ -14,10 +14,13 @@ import {
 import type { RouteCandidate } from './router.js';
 import {
   dispatchToUpstream,
+  extractCachedReadTokens,
+  isTokenCount,
   UpstreamHttpError,
   type CompatFallback,
   type NormalizedChatRequest,
   type OpenAiChatCompletion,
+  type OpenAiUsage,
 } from './upstreams/index.js';
 
 export type StructuredOutputHeaderStatus = 'native' | 'validated' | 'repaired' | 'failed';
@@ -29,7 +32,7 @@ export { extractJsonSchemaSpec, type ExtractedJsonSchemaSpec } from './json-comp
  * and repairs trailing commas before parsing.
  */
 export function cleanAndParseJson(rawText: string):
-  | { readonly ok: true; readonly value: unknown; readonly modified: boolean }
+  | { readonly ok: true; readonly value: unknown; readonly text: string; readonly modified: boolean }
   | { readonly ok: false; readonly error: string } {
   const trimmed = rawText.trim();
   if (!trimmed) {
@@ -38,7 +41,7 @@ export function cleanAndParseJson(rawText: string):
 
   // Fast path: raw text is already strict JSON
   try {
-    return { ok: true, value: JSON.parse(trimmed) as unknown, modified: false };
+    return { ok: true, value: JSON.parse(trimmed) as unknown, text: trimmed, modified: false };
   } catch {
     // Fall through to cleaning
   }
@@ -53,7 +56,7 @@ export function cleanAndParseJson(rawText: string):
   // 2. Fix trailing commas and try parsing
   const noTrailing = stripTrailingCommasOutsideStrings(candidate);
   try {
-    return { ok: true, value: JSON.parse(noTrailing) as unknown, modified: true };
+    return { ok: true, value: JSON.parse(noTrailing) as unknown, text: noTrailing, modified: true };
   } catch {
     // 3. Try extracting outermost JSON object or array if wrapped in prose
     const firstObj = candidate.indexOf('{');
@@ -69,7 +72,7 @@ export function cleanAndParseJson(rawText: string):
     for (const [start, end] of spans) {
       const slice = stripTrailingCommasOutsideStrings(candidate.slice(start, end + 1));
       try {
-        return { ok: true, value: JSON.parse(slice) as unknown, modified: true };
+        return { ok: true, value: JSON.parse(slice) as unknown, text: slice, modified: true };
       } catch {
         // continue
       }
@@ -280,42 +283,35 @@ export function validateAgainstJsonSchema(
   return { valid: errors.length === 0, errors };
 }
 
+function mergeRepairUsage(base: OpenAiUsage, extra: OpenAiUsage): OpenAiUsage {
+  const sum = (a?: number, b?: number) => {
+    if (a === undefined || b === undefined) return undefined;
+    return isTokenCount(a + b) ? a + b : undefined;
+  };
+  const total = (u: OpenAiUsage) => u.total_tokens ?? sum(u.prompt_tokens, u.completion_tokens);
+  const cached = sum(extractCachedReadTokens(base), extractCachedReadTokens(extra));
+  return {
+    prompt_tokens: sum(base.prompt_tokens, extra.prompt_tokens),
+    completion_tokens: sum(base.completion_tokens, extra.completion_tokens),
+    total_tokens: sum(total(base), total(extra)),
+    ...(cached ? { prompt_tokens_details: { cached_tokens: cached } } : {}),
+  };
+}
+
 function replaceCompletionContent(
   completion: OpenAiChatCompletion,
   nextContent: string,
-  extraUsage?: OpenAiChatCompletion['usage'],
+  extraUsage?: OpenAiUsage,
 ): OpenAiChatCompletion {
-  const firstChoice = completion.choices[0];
-  if (!firstChoice) return completion;
-
-  const baseUsage = completion.usage;
-  const mergedUsage =
-    baseUsage || extraUsage
-      ? {
-          prompt_tokens: (baseUsage?.prompt_tokens ?? 0) + (extraUsage?.prompt_tokens ?? 0),
-          completion_tokens:
-            (baseUsage?.completion_tokens ?? 0) + (extraUsage?.completion_tokens ?? 0),
-          total_tokens:
-            (baseUsage?.total_tokens ?? 0) + (extraUsage?.total_tokens ?? 0),
-          ...(baseUsage?.prompt_tokens_details
-            ? { prompt_tokens_details: baseUsage.prompt_tokens_details }
-            : {}),
-        }
-      : undefined;
-
+  const position = completion.choices.findIndex((choice, i) => (choice.index ?? i) === 0);
+  if (position === -1) return completion;
+  const choices = [...completion.choices];
+  const choice = choices[position]!;
+  choices[position] = { ...choice, message: { ...choice.message, content: nextContent } };
   return {
     ...completion,
-    choices: [
-      {
-        ...firstChoice,
-        message: {
-          ...firstChoice.message,
-          content: nextContent,
-        },
-      },
-      ...completion.choices.slice(1),
-    ],
-    ...(mergedUsage ? { usage: mergedUsage } : {}),
+    choices,
+    ...(extraUsage ? { usage: completion.usage ? mergeRepairUsage(completion.usage, extraUsage) : extraUsage } : {}),
   };
 }
 
@@ -390,14 +386,13 @@ export async function enforceStructuredOutput(options: {
     return buildResult(options.completion, null);
   }
 
-  // Skip enforcement when the model chose to emit tool_calls instead of final JSON content
-  if (
-    ((Array.isArray(firstChoice.message.tool_calls) &&
-      firstChoice.message.tool_calls.length > 0) ||
-      Boolean(firstChoice.message.function_call)) &&
-    (!firstChoice.message.content || firstChoice.message.content.trim().length === 0)
-  ) {
+  // A tool turn may include a text preamble. It is not a final structured response.
+  if (firstChoice.message.tool_calls?.length || firstChoice.message.function_call) {
     return buildResult(options.completion, null);
+  }
+  if (firstChoice.finish_reason === 'length' || firstChoice.finish_reason === 'content_filter' ||
+      firstChoice.message.refusal || Array.isArray(firstChoice.message.content)) {
+    return buildResult(options.completion, 'failed');
   }
 
   const rawText = typeof firstChoice.message.content === 'string' ? firstChoice.message.content : '';
@@ -417,7 +412,7 @@ export async function enforceStructuredOutput(options: {
         return buildResult(options.completion, 'native');
       }
       return buildResult(
-        replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value)),
+        replaceCompletionContent(options.completion, parsedInitial.text),
         'validated',
       );
     }
@@ -429,7 +424,7 @@ export async function enforceStructuredOutput(options: {
   // The reactive format fallback already spent the retry. Never resubmit the rejected schema.
   let repairUsage: OpenAiChatCompletion['usage'];
   const failed = () => buildResult(
-    replaceCompletionContent(options.completion, parsedInitial.ok ? JSON.stringify(parsedInitial.value) : rawText, repairUsage),
+    replaceCompletionContent(options.completion, parsedInitial.ok ? parsedInitial.text : rawText, repairUsage),
     'failed',
   );
   if (retryAlreadySpent) return failed();
@@ -521,7 +516,11 @@ export async function enforceStructuredOutput(options: {
       const repairedFirstChoice = repairedUpstream.completion.choices?.find(
         (c, i) => (c.index ?? i) === 0,
       );
-      const repairedRaw = repairedFirstChoice?.message.content ?? '';
+      if (!repairedFirstChoice || repairedFirstChoice.finish_reason === 'length' ||
+          repairedFirstChoice.finish_reason === 'content_filter' || repairedFirstChoice.message.refusal ||
+          repairedFirstChoice.message.tool_calls?.length || repairedFirstChoice.message.function_call ||
+          typeof repairedFirstChoice.message.content !== 'string') return failed();
+      const repairedRaw = repairedFirstChoice.message.content;
       const repairedParsed = cleanAndParseJson(repairedRaw);
       if (repairedParsed.ok) {
         const repairedCheck = validateAgainstJsonSchema(repairedParsed.value, spec.schema, {
@@ -531,7 +530,7 @@ export async function enforceStructuredOutput(options: {
           return buildResult(
             replaceCompletionContent(
               options.completion,
-              JSON.stringify(repairedParsed.value),
+              repairedParsed.text,
               repairUsage,
             ),
             'repaired',

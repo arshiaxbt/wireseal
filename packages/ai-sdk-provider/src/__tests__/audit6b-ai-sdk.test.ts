@@ -29,6 +29,43 @@ async function streamResponse(response: Response) {
   return collect((await model.doStream({ prompt: [] })).stream);
 }
 
+describe('tool selection after provider-tool filtering', () => {
+  const builtIn = { type: 'provider', id: 'vendor.search', name: 'search', args: {} } as const;
+  const local = { type: 'function', name: 'timer', inputSchema: { type: 'object' } } as const;
+
+  it.each([
+    { tools: [builtIn], toolChoice: { type: 'required' } },
+    { tools: [builtIn, local], toolChoice: { type: 'tool', toolName: 'search' } },
+    { tools: [local], toolChoice: { type: 'tool', toolName: 'missing' } },
+  ] as const)('rejects unsatisfiable tool choices before dispatch %j', async options => {
+    const fetch = vi.fn(async () => Response.json(completion));
+    const model = createWiresealProvider({ fetch })('m');
+    const invalid = { name: 'WiresealProviderError', statusCode: 400, isRetryable: false };
+    await expect(model.doGenerate({ ...options, prompt: [] })).rejects.toMatchObject(invalid);
+    await expect(model.doStream({ ...options, prompt: [] })).rejects.toMatchObject(invalid);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['auto', 'none'] as const)('omits %s when there is no compatible function', async type => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(completion));
+    const model = createWiresealProvider({ fetch })('m');
+    const result = await model.doGenerate({ tools: [builtIn], toolChoice: { type }, prompt: [] });
+    expect(result.warnings).toContainEqual(expect.objectContaining({ type: 'unsupported' }));
+    expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body))).not.toHaveProperty('tool_choice');
+  });
+
+  it('keeps an explicit supported function alongside filtered tools', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(completion));
+    await createWiresealProvider({ fetch })('m').doGenerate({
+      tools: [builtIn, local], toolChoice: { type: 'tool', toolName: 'timer' }, prompt: [],
+    });
+    expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body))).toMatchObject({
+      tools: [{ function: { name: 'timer' } }],
+      tool_choice: { type: 'function', function: { name: 'timer' } },
+    });
+  });
+});
+
 describe('Audit 6B completion validation', () => {
   it.each(['application/json; charset=utf-8', 'text/plain', 'application/problem+json'])(
     'reports HTTP 200 errors in %s even with plausible choices', async (type) => {

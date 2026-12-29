@@ -652,8 +652,19 @@ export class WiresealLanguageModel implements LanguageModelV3 {
       }
     }
 
-    if (options.toolChoice) {
-      switch (options.toolChoice.type) {
+    const choice = options.toolChoice;
+    if ((choice?.type === 'required' && !body.tools) ||
+        (choice?.type === 'tool' &&
+          !options.tools?.some(t => t.type === 'function' && t.name === choice.toolName))) {
+      throw new WiresealProviderError({
+        message: 'toolChoice requires a compatible function in tools.',
+        statusCode: 400,
+        url: `${this.config.baseURL}/chat/completions`,
+        responseBody: '',
+      });
+    }
+    if (choice && body.tools) {
+      switch (choice.type) {
         case 'auto':
           body.tool_choice = 'auto';
           break;
@@ -666,7 +677,7 @@ export class WiresealLanguageModel implements LanguageModelV3 {
         case 'tool':
           body.tool_choice = {
             type: 'function',
-            function: { name: options.toolChoice.toolName },
+            function: { name: choice.toolName },
           };
           break;
       }

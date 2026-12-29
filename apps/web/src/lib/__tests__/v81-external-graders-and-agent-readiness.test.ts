@@ -727,17 +727,18 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
     expect(wrapperSrc).toContain('headers.append("Link", buildAgentDiscoveryLinkHeader(pathname))');
     expect(wrapperSrc).toContain('"Cross-Origin-Opener-Policy", "same-origin"');
 
-    // WebMCP checks document.modelContext BEFORE navigator.modelContext and retains zero static catalog imports
-    const webMcpSrc = readFileSync(
-      resolve(WEB_ROOT, 'src/components/webmcp-bridge.tsx'),
-      'utf8',
-    );
-    const docIdx = webMcpSrc.indexOf('document.modelContext');
-    const navIdx = webMcpSrc.indexOf('navigator.modelContext');
-    expect(docIdx).toBeGreaterThan(-1);
-    expect(navIdx).toBeGreaterThan(-1);
-    expect(docIdx).toBeLessThan(navIdx);
-    expect(webMcpSrc).toContain('document.modelContext?.registerTool');
+    // Exercise both WebMCP entry points together so comments cannot affect the result.
+    const registerDocument = vi.fn();
+    const registerNavigator = vi.fn();
+    vi.stubGlobal('document', { modelContext: { registerTool: registerDocument } });
+    vi.stubGlobal('navigator', { modelContext: { registerTool: registerNavigator } });
+    try {
+      mountWebMcpTools('https://gateway.test')?.();
+      expect(registerDocument).toHaveBeenCalled();
+      expect(registerNavigator).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
 
     // Homepage footer >= 24px target-size + GitHub link
     const landingSrc = readFileSync(

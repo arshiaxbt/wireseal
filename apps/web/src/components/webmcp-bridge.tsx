@@ -17,11 +17,11 @@ interface ModelContextTool {
   readonly description: string;
   readonly inputSchema: Record<string, unknown>;
   readonly annotations?: ModelContextToolAnnotations;
-  readonly execute: (input: Record<string, unknown>) => Promise<unknown>;
+  readonly execute: (input: Record<string, unknown>, context?: { signal: AbortSignal }) => Promise<unknown>;
 }
 
 interface ModelContextApi {
-  registerTool?: (tool: ModelContextTool) => void;
+  registerTool?: (tool: ModelContextTool, options?: { signal: AbortSignal }) => void | Promise<void>;
   unregisterTool?: (name: string) => void;
 }
 
@@ -35,22 +35,15 @@ declare global {
 }
 
 /**
- * Registers read-only WebMCP browser agent tools (`document.modelContext` primary /
- * Chrome 149+ `navigator.modelContext` fallback) cleanly behind feature detection with zero
- * runtime overhead or static catalog bundle bloat in browsers without WebMCP support.
+ * Each mount owns its document tools and active calls. Older implementations expose
+ * synchronous registration and unregisterTool on navigator.modelContext.
  */
 export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
-  const docMc = typeof document !== 'undefined' ? document.modelContext : undefined;
-  const navMc = typeof navigator !== 'undefined' ? navigator.modelContext : undefined;
-  const mc: ModelContextApi | undefined =
-    typeof docMc?.registerTool === 'function'
-      ? docMc
-      : typeof navMc?.registerTool === 'function'
-        ? navMc
-        : undefined;
-  if (!mc) {
-    return undefined;
-  }
+  const mc = typeof document !== 'undefined' && typeof document.modelContext?.registerTool === 'function'
+    ? document.modelContext
+    : typeof navigator !== 'undefined' ? navigator.modelContext : undefined;
+  if (!mc?.registerTool) return undefined;
+  const lifetime = new AbortController();
 
   const baseApi = apiBaseUrl.replace(/\/+$/, '');
   const tools: ModelContextTool[] = [
@@ -308,12 +301,14 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
         },
         required: ['receipt_id'],
       },
-      execute: async (input) => {
+      execute: async (input, context) => {
         const id = typeof input.receipt_id === 'string' ? input.receipt_id.trim() : '';
         if (!/^rcpt_[A-Za-z0-9_-]{12,64}$/.test(id)) {
           return { ok: false, error: 'Invalid receipt_id format (expected rcpt_...).' };
         }
-        const res = await fetch(`${baseApi}/v1/receipts/${encodeURIComponent(id)}`);
+        const res = await fetch(`${baseApi}/v1/receipts/${encodeURIComponent(id)}`, {
+          signal: context?.signal, redirect: 'manual',
+        });
         if (!res.ok) {
           return { ok: false, status: res.status, error: 'Receipt not found or expired.' };
         }
@@ -505,7 +500,7 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
         },
         required: ['prompt'],
       },
-      execute: async (input) => {
+      execute: async (input, context) => {
         const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
         if (!prompt) {
           return { ok: false, error: 'prompt is required.' };
@@ -519,7 +514,7 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
             ? `${baseModel}:redact`
             : baseModel;
         const res = await fetch(`${baseApi}/v1/sandbox/chat/completions`, {
-          method: 'POST',
+          method: 'POST', signal: context?.signal, redirect: 'manual',
           headers: {
             'Content-Type': 'application/json',
             Authorization: 'Bearer wsl_test_sandbox',
@@ -601,30 +596,36 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
     },
   ];
 
+  const legacyNames: string[] = [];
   for (const tool of tools) {
     try {
-      if (
-        mc === docMc &&
-        typeof document !== 'undefined' &&
-        typeof document.modelContext?.registerTool === 'function'
-      ) {
-        document.modelContext.registerTool(tool);
-      } else {
-        mc.registerTool?.(tool);
-      }
+      const registration = mc.registerTool({
+        ...tool,
+        execute: async (input, context) => {
+          const signal = context?.signal
+            ? AbortSignal.any([lifetime.signal, context.signal])
+            : lifetime.signal;
+          if (signal.aborted) return { ok: false, error: 'Tool call cancelled.' };
+          return tool.execute(input, { signal });
+        },
+      }, { signal: lifetime.signal });
+      // Modern registrations are removed by aborting their signal. Legacy APIs
+      // return void and must only unregister names this mount actually owns.
+      if (registration) void registration.catch(() => undefined);
+      else legacyNames.push(tool.name);
     } catch {
-      // Ignore duplicate registration across hot navigations
+      // A duplicate registration must not prevent unrelated tools from loading.
     }
   }
 
   return () => {
-    if (typeof mc.unregisterTool === 'function') {
-      for (const tool of tools) {
-        try {
-          mc.unregisterTool(tool.name);
-        } catch {
-          // Non-fatal cleanup
-        }
+    if (lifetime.signal.aborted) return;
+    lifetime.abort();
+    for (const name of legacyNames) {
+      try {
+        mc.unregisterTool?.(name);
+      } catch {
+        // Legacy implementations can drop registrations before unmount.
       }
     }
   };

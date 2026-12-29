@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
-import { UPSTREAM_PROVIDER_IDS } from './models.js';
+import { PROVIDER_METADATA, UPSTREAM_PROVIDER_IDS, type UpstreamProviderId } from './models.js';
 
 export {
   WIRESEAL_HEADERS,
@@ -85,6 +85,32 @@ export const QuotaSourceSchema = z.enum([
   'playground-byok',
 ]);
 export type QuotaSource = z.infer<typeof QuotaSourceSchema>;
+
+type CredentialSource = Exclude<QuotaSource, 'sandbox' | 'playground-byok' | 'oauth-pollinations'>;
+const OAUTH_SOURCES: Partial<Record<UpstreamProviderId, Extract<CredentialSource, `oauth-${string}`>>> = {
+  openrouter: 'oauth-openrouter',
+  bazaarlink: 'oauth-bazaarlink',
+  orcarouter: 'oauth-orcarouter',
+  'kilo-gateway': 'oauth-kilo',
+  'cloudflare-workers-ai': 'oauth-cloudflare',
+  kado: 'oauth-kado',
+};
+
+/**
+ * Match how the adapter uses this credential, including legacy vault entries.
+ * OAuth provenance is declarative and must match the provider. A personal key
+ * never uses the anonymous pool, even when its provider offers both modes.
+ */
+export function credentialQuotaSource(
+  provider: UpstreamProviderId,
+  apiKey: string,
+  declared?: QuotaSource,
+): CredentialSource {
+  const anonymous = PROVIDER_METADATA[provider].zeroSignupDefaultSecret;
+  if (anonymous && apiKey.trim().toLowerCase() === anonymous) return 'zero-signup-cloud';
+  const oauth = OAUTH_SOURCES[provider];
+  return oauth && declared === oauth ? oauth : 'byok';
+}
 
 export const PrivacyPolicySchema = z.enum([
   'zdr',

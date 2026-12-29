@@ -1694,6 +1694,14 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(playgroundProof.receipt.quotaSource).toBe('playground-byok');
     expect(playgroundProof.receipt.upstreamProvider).toBe('coarena');
     expect(await verifyReceipt(playgroundProof.receipt, keyFixture.publicKey)).toBe(true);
+
+    const personalProof = await entrypoint.runLiveProof({
+      modelId: 'qwen/qwen4-35b-a3b', upstreamOverride: 'aihorde',
+      providerApiKey: crypto.randomUUID(), includeToolCheck: false, nonce: 'personal-horde-1234',
+      quotaSource: 'zero-signup-cloud',
+    });
+    expect(personalProof.receipt.quotaSource).toBe('byok');
+    expect(await verifyReceipt(personalProof.receipt, keyFixture.publicKey)).toBe(true);
   });
 
   it('accepts PEM-armored Ed25519 private keys and aligns default keyId & C2SP origin with apps/gateway', async () => {

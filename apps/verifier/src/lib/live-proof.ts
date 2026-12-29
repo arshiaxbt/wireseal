@@ -338,8 +338,7 @@ export async function executeLiveProof(
       upstreamProvider: route.provider,
       upstreamRequestId: response.upstreamRequestId,
       proofTier: 'T1-Audited',
-      quotaSource:
-        parsed.quotaSource ?? resolveQuotaSourceForProvider(route.provider, providerApiKey),
+      quotaSource: resolveQuotaSourceForProvider(route.provider, providerApiKey, parsed.quotaSource),
       stream: false,
       requestSha256,
       responseSha256,

@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 import { z } from 'zod';
+import { credentialQuotaSource } from '@wireseal/shared';
 import {
   parseCloudflareByokCredential,
   PROVIDER_METADATA,
@@ -18,7 +19,6 @@ import {
   resolveCredentialActor,
   upsertEncryptedCredential,
   type StoredCredentialSummary,
-  type StoredCredentialType,
 } from '@/lib/credentials-store';
 import { checkCookieMutationCsrf } from '@/lib/csrf';
 import { RETIRED_PROVIDER_IDS } from '@/lib/utils';
@@ -262,28 +262,14 @@ async function handlePost(request: Request) {
     return NextResponse.json({ error: 'This provider requires a BYOK credential.' }, { status: 400 });
   }
 
-  let secretToStore = rawSecret;
-  let effectiveCredentialType: StoredCredentialType = parsed.data.credentialType ?? 'byok';
-
-  // Zero-Signup Remote Cloud pools (`aihorde` anonymous `0000000000` or personal key; `blockrun`/`kilo-gateway` `keyless` or personal/OAuth key)
-  if (provider === 'aihorde') {
-    if (
-      secretToStore === '0000000000' ||
-      parsed.data.credentialType === 'zero-signup-cloud' ||
-      !parsed.data.credentialType
-    ) {
-      effectiveCredentialType = 'zero-signup-cloud';
-    }
-  } else if (provider === 'blockrun' || provider === 'kilo-gateway') {
-    if (secretToStore.toLowerCase() === 'keyless') {
-      secretToStore = 'keyless';
-      effectiveCredentialType = 'zero-signup-cloud';
-    } else if (parsed.data.credentialType === 'zero-signup-cloud') {
-      effectiveCredentialType = 'zero-signup-cloud';
-    } else if (provider === 'blockrun' && !parsed.data.credentialType) {
-      effectiveCredentialType = 'zero-signup-cloud';
-    }
+  const declared = parsed.data.credentialType;
+  const effectiveCredentialType = credentialQuotaSource(provider, rawSecret, declared);
+  if (declared && declared !== 'byok' && declared !== effectiveCredentialType) {
+    return NextResponse.json({ error: 'Credential type does not match the provider or key.' }, { status: 400 });
   }
+  let secretToStore = effectiveCredentialType === 'zero-signup-cloud'
+    ? PROVIDER_METADATA[provider].zeroSignupDefaultSecret!
+    : rawSecret;
 
   // Cloudflare Workers AI: auto-discover 32-hex accountId if user pasted a bare API token without `:`
   if (provider === 'cloudflare-workers-ai') {

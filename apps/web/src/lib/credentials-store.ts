@@ -8,6 +8,7 @@ import {
   MAX_CREDENTIALS_PER_USER,
   UPSTREAM_PROVIDER_IDS,
   type ComplianceGate,
+  credentialQuotaSource,
   type QuotaSource,
   type UpstreamProviderId,
   type WiresealModel,
@@ -1487,10 +1488,11 @@ export async function decryptUserProviderCredentialForModel(
 
   const resolved = await selectVaultCredential(db, actor.userId, [...candidates], masterKey, true);
   if (!resolved) return null;
+  const provider = resolved.row.provider as UpstreamProviderId;
   return {
-    provider: resolved.row.provider as UpstreamProviderId,
+    provider,
     keyLabel: normalizeKeyLabel(resolved.row.keyLabel),
     apiKey: resolved.apiKey,
-    quotaSource: mapCredentialTypeToQuotaSource(resolved.row.credentialType),
+    quotaSource: credentialQuotaSource(provider, resolved.apiKey, mapCredentialTypeToQuotaSource(resolved.row.credentialType)),
   };
 }

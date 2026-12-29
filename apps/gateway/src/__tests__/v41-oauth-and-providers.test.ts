@@ -13,6 +13,7 @@ import {
   KILO_OAUTH_TOKEN_URL,
   KV_ENCRYPTED_CREDS_PREFIX,
   mapCredentialTypeToQuotaSource,
+  resolveStatelessQuotaSource,
   resetAuthCachesForTests,
   resolveAllUserProviderCredentials,
   type StoredOAuthEnvelope,
@@ -110,6 +111,16 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     resetFallbackQuotaLimiterForTests();
     resetModelStatusCacheForTests();
     resetSigningKeyCacheForTests();
+  });
+
+  it('attributes only actual anonymous pool requests to zero-signup quota', () => {
+    for (const pool of ['aihorde', 'blockrun', 'kilo-gateway'] as const) {
+      expect(resolveStatelessQuotaSource(pool, crypto.randomUUID(), 'zero-signup-cloud')).toBe('byok');
+    }
+    expect(resolveStatelessQuotaSource('kilo-gateway', ' KEYLESS ', 'oauth-kilo')).toBe('zero-signup-cloud');
+    expect(resolveStatelessQuotaSource('aihorde', '0000000000', 'byok')).toBe('zero-signup-cloud');
+    expect(resolveStatelessQuotaSource('groq', crypto.randomUUID(), 'oauth-kado')).toBe('byok');
+    expect(resolveStatelessQuotaSource('kado', crypto.randomUUID(), 'oauth-kado')).toBe('oauth-kado');
   });
 
   it('dispatches ALL 21 new V4.1 OpenAI-compat providers to exact endpoints with provider-specific guardrails', async () => {

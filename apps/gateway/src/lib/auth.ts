@@ -32,6 +32,7 @@ import {
   WIRESEAL_HEADERS,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
+  credentialQuotaSource,
   type QuotaSource,
   type UpstreamProviderId,
   type WiresealMediaModel,
@@ -1552,11 +1553,13 @@ function isCurrentSlot({ row, oauth }: VaultSlot, now: number): boolean {
 function usableCredential(slot: VaultSlot, now: number): ResolvedProviderCredential | null {
   if (!isCurrentSlot(slot, now)) return null;
   const { row, oauth } = slot;
+  const provider = row.provider as UpstreamProviderId;
+  const apiKey = oauth ? formatOAuthEnvelopeApiKey(oauth) : slot.secret;
   return {
-    provider: row.provider as UpstreamProviderId,
+    provider,
     keyLabel: row.keyLabel,
-    apiKey: oauth ? formatOAuthEnvelopeApiKey(oauth) : slot.secret,
-    quotaSource: mapCredentialTypeToQuotaSource(row.credentialType),
+    apiKey,
+    quotaSource: credentialQuotaSource(provider, apiKey, mapCredentialTypeToQuotaSource(row.credentialType)),
     expiresAt: oauth ? new Date(oauth.expiresAtMs).toISOString() : row.expiresAt,
   };
 }
@@ -1687,33 +1690,7 @@ export function resolveStatelessQuotaSource(
   statelessProviderKey: string,
   statelessProviderAuth: StatelessProviderAuth | undefined,
 ): QuotaSource {
-  if (statelessProviderAuth === 'oauth-openrouter' && targetProvider === 'openrouter') {
-    return 'oauth-openrouter';
-  }
-  if (statelessProviderAuth === 'oauth-bazaarlink' && targetProvider === 'bazaarlink') {
-    return 'oauth-bazaarlink';
-  }
-  if (statelessProviderAuth === 'oauth-orcarouter' && targetProvider === 'orcarouter') {
-    return 'oauth-orcarouter';
-  }
-  if (statelessProviderAuth === 'oauth-kilo' && targetProvider === 'kilo-gateway') {
-    return 'oauth-kilo';
-  }
-  if (statelessProviderAuth === 'oauth-cloudflare' && targetProvider === 'cloudflare-workers-ai') {
-    return 'oauth-cloudflare';
-  }
-  if (statelessProviderAuth === 'oauth-kado' && targetProvider === 'kado') {
-    return 'oauth-kado';
-  }
-  if (
-    (statelessProviderAuth === 'zero-signup-cloud' && ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(targetProvider)) ||
-    (targetProvider === 'blockrun' && statelessProviderKey.trim().toLowerCase() === 'keyless') ||
-    (targetProvider === 'kilo-gateway' && statelessProviderKey.trim().toLowerCase() === 'keyless') ||
-    (targetProvider === 'aihorde' && statelessProviderKey.trim() === '0000000000')
-  ) {
-    return 'zero-signup-cloud';
-  }
-  return 'byok';
+  return credentialQuotaSource(targetProvider, statelessProviderKey, statelessProviderAuth);
 }
 
 function normalizeDisabledZeroSignupPools(raw: unknown): UpstreamProviderId[] {

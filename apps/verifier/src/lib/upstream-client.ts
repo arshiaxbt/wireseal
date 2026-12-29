@@ -4,6 +4,7 @@ import {
   parseCloudflareByokCredential,
   readBoundedText,
   type LlmUpstreamProviderId,
+  credentialQuotaSource,
   type QuotaSource,
   type UpstreamProviderId,
 } from '@wireseal/shared';
@@ -92,21 +93,13 @@ const AIHORDE_MIN_MAX_TOKENS = 16;
 export function resolveQuotaSourceForProvider(
   provider: UpstreamProviderId,
   apiKey?: string,
+  declared?: QuotaSource,
 ): QuotaSource {
-  switch (provider) {
-    case 'kilo-gateway':
-      return apiKey?.trim().toLowerCase() === 'keyless' ? 'zero-signup-cloud' : 'byok';
-    case 'aihorde': {
-      const trimmed = apiKey?.trim();
-      return !trimmed || trimmed === '0000000000' ? 'zero-signup-cloud' : 'byok';
-    }
-    case 'blockrun': {
-      const trimmed = apiKey?.trim().toLowerCase();
-      return !trimmed || trimmed === 'keyless' ? 'zero-signup-cloud' : 'byok';
-    }
-    default:
-      return 'byok';
+  if (!apiKey?.trim()) {
+    return provider === 'aihorde' || provider === 'blockrun' ? 'zero-signup-cloud' : 'byok';
   }
+  const source = credentialQuotaSource(provider, apiKey, declared);
+  return source === 'byok' && declared === 'playground-byok' ? declared : source;
 }
 
 const LOGPROB_CAPABLE_PROVIDERS = new Set<UpstreamProviderId>(['openrouter', 'modelscope']);

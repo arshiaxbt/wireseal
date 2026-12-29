@@ -446,6 +446,30 @@ describe('Vault versions and revocation', () => {
     });
   }
 
+  it.each(['aihorde', 'blockrun'])('keeps personal %s credentials on BYOK', async (pool) => {
+    const saved = await addCredential(credentialRequest('POST', {
+      provider: pool, apiKey: crypto.randomUUID(), complianceAccepted: true,
+    }));
+    expect(saved.status).toBe(200);
+    expect((await saved.json()).credential.credentialType).toBe('byok');
+  });
+
+  it.each(['zero-signup-cloud', 'oauth-kado'])('rejects an incompatible declared source %s', async (credentialType) => {
+    const saved = await addCredential(credentialRequest('POST', {
+      provider: 'groq', apiKey: crypto.randomUUID(), complianceAccepted: true, credentialType,
+    }));
+    expect(saved.status).toBe(400);
+  });
+
+  it('classifies existing personal keys by their actual use when requesting a proof', async () => {
+    const result = await upsertEncryptedCredential({
+      actor, provider, keyLabel: 'primary', credentialType: 'zero-signup-cloud', complianceGate: null,
+      secret: crypto.randomUUID(),
+    });
+    expect(result.ok).toBe(true);
+    expect((await lookup())?.quotaSource).toBe('byok');
+  });
+
   it.each([
     { key_label: 'backup' }, { keyLabel: '---' }, { keyLabel: '工作' }, { keyLabel: 'primary.' },
     { keyLabel: 'backup.' }, { keyLabel: 'backup 工作' },

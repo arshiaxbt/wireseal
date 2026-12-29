@@ -18,6 +18,7 @@ import * as observability from '../lib/observability-broadcast.js';
 import { KV_MODELS_HEALTH_KEY, recordProviderMaintenanceOutage, resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
 import { resetUserCombosCacheForTests } from '../lib/combos.js';
 import { resetEdgeResponseCacheForTests } from '../lib/edge-cache.js';
+import { createReceiptHashingStream } from '../lib/receipt-stream.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
 import { resetModelStatusCacheForTests, resetSessionAffinityCacheForTests } from '../lib/router.js';
 import { getSigningKeyMaterial } from '../lib/signing.js';
@@ -27,6 +28,7 @@ import {
   createBaseTestEnv,
   createMockExecutionContext,
   createSseStream,
+  MockAnalyticsEngine,
   MockEdgeCache,
   MockKVNamespace,
   seedApiKeyInKv,
@@ -164,6 +166,103 @@ async function setup(
   }
   return { kv, env, post, get, upload, call, fetchImpl, used, store, trackLeases, flush: ctx.flushWaitUntil };
 }
+
+describe('Request cancellation after SSE headers', () => {
+  it.each([
+    ['/v1/chat/completions', chat],
+    ['/v1/messages', { ...chat, max_tokens: 80 }],
+    ['/v1/responses', { model: primary, input: 'hi' }],
+  ] as const)('reconciles one 499 without archiving a partial reply on %s', async (path, body) => {
+    const client = new AbortController();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const { env, post, trackLeases, store, flush } = await setup({
+      fetchImpl: async () => new Response(new ReadableStream<Uint8Array>({
+        start(c) {
+          const chunk = { model: primary, choices: [{ index: 0, delta: { content: 'first' } }] };
+          c.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(chunk) + '\n\n'));
+        },
+        cancel,
+      }), { headers: { 'Content-Type': 'text/event-stream' } }),
+    });
+    const usage = new MockAnalyticsEngine();
+    env.USAGE_AE = usage;
+    const quota = trackLeases();
+    const res = await post(path, { ...body, stream: true }, {
+      ...persist, 'anthropic-version': '2023-06-01', [H.PROVIDER_ONLY]: 'openrouter',
+    }, client.signal);
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    expect((await reader.read()).done).toBe(false);
+    client.abort();
+    await setImmediate();
+    expect(cancel).toHaveBeenCalledOnce();
+    await expect(reader.read()).rejects.toMatchObject({ name: 'AbortError' });
+    await flush();
+    expect(usage.points.map(point => point.doubles?.[0])).toEqual([499]);
+    expect(quota.release).toHaveBeenCalledOnce();
+    expect(quota.releaseAndRecordCall).not.toHaveBeenCalled();
+    expect(await store.getReceipt(res.headers.get(H.RECEIPT_ID)!)).toBeNull();
+  });
+
+  it('settles consumer cancellation even when the underlying source never finishes cleanup', async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const source = new ReadableStream<Uint8Array>({ cancel });
+    const { readable, telemetryPromise } = createReceiptHashingStream({ source, startedAtMs: now, now: () => now });
+    const pending = readable.cancel();
+    await setImmediate();
+    expect(await Promise.race([pending, Promise.resolve('waiting')])).toBeUndefined();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(source.locked).toBe(false);
+    expect(await telemetryPromise).toMatchObject({ aborted: true });
+  });
+
+  it('discards a signature which finished after the reader left', async () => {
+    const signing = gate();
+    const finish = gate();
+    const persistFinalReceipt = vi.fn(async () => 'confirmed' as const);
+    const { readable, telemetryPromise } = createReceiptHashingStream({
+      source: createSseStream(['data: [DONE]\n\n']), startedAtMs: now, now: () => now,
+      signFinalReceipt: async () => {
+        signing.open();
+        await finish.wait;
+        return {} as never;
+      },
+      persistFinalReceipt,
+    });
+    await signing.wait;
+    await readable.cancel();
+    finish.open();
+    await setImmediate();
+    expect(await telemetryPromise).toMatchObject({ aborted: true });
+    expect(persistFinalReceipt).not.toHaveBeenCalled();
+  });
+
+  it.each(['pre-abort', 'success', 'failure'])('detaches the signal listener after %s', async mode => {
+    const client = new AbortController();
+    const remove = vi.spyOn(client.signal, 'removeEventListener');
+    const cancel = vi.fn();
+    if (mode === 'pre-abort') client.abort();
+    const options = {
+      source: new ReadableStream<Uint8Array>({
+        pull(c) {
+          if (mode === 'failure') c.error(new Error('interrupted'));
+          else c.close();
+        }, cancel,
+      }),
+      signal: client.signal, startedAtMs: now, now: () => now,
+    };
+    const { telemetryPromise, readable } = createReceiptHashingStream(options);
+    const [stats, read] = await Promise.allSettled([telemetryPromise, new Response(readable).text()]);
+    if (mode === 'pre-abort') {
+      expect(stats).toMatchObject({ status: 'fulfilled', value: { aborted: true } });
+      expect(cancel).toHaveBeenCalledOnce();
+    } else {
+      expect(stats.status).toBe(mode === 'failure' ? 'rejected' : 'fulfilled');
+      expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
+    }
+    expect(read.status).toBe(mode === 'success' ? 'fulfilled' : 'rejected');
+  });
+});
 
 describe('Bounded inbound reads and remote audio', () => {
   it.each([

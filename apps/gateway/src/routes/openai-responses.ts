@@ -2148,7 +2148,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   try {
     await getSigningKeyMaterial(c.env);
   } catch (err) {
-    await upstreamStream.body.cancel(err).catch(() => {});
+    void upstreamStream.body.cancel(err).catch(() => {});
     safeWaitUntil(
       c,
       releaseQuotaLease(c.env, {
@@ -2195,6 +2195,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   );
 
   const { readable, telemetryPromise } = createReceiptHashingStream({
+    signal: c.req.raw.signal,
     source: responsesSseStream,
     startedAtMs,
     attemptStartedAtMs: routed.attemptStartedAtMs ?? upstreamStream.attemptStartedAtMs ?? startedAtMs,

@@ -1452,7 +1452,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   try {
     await getSigningKeyMaterial(c.env);
   } catch (err) {
-    await upstreamStream.body.cancel(err).catch(() => {});
+    void upstreamStream.body.cancel(err).catch(() => {});
     safeWaitUntil(
       c,
       releaseQuotaLease(c.env, {
@@ -1488,6 +1488,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
 
   const unmaskedStream = createUnmaskingOpenAiSseStream(safeEgress.readable, redactSession);
   const { readable, telemetryPromise } = createReceiptHashingStream({
+    signal: c.req.raw.signal,
     source: unmaskedStream,
     startedAtMs,
     attemptStartedAtMs: routed.attemptStartedAtMs ?? upstreamStream.attemptStartedAtMs ?? startedAtMs,

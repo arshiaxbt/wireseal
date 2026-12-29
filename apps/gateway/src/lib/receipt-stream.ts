@@ -211,6 +211,7 @@ export function stripWiresealReceiptTrailer(sseText: string): string {
  */
 export function createReceiptHashingStream(options: {
   readonly source: ReadableStream<Uint8Array>;
+  readonly signal?: AbortSignal;
   readonly startedAtMs: number;
   /** Start timestamp of the winning upstream attempt so TTFT excludes prior failed hops. */
   readonly attemptStartedAtMs?: number;
@@ -397,7 +398,7 @@ export function createReceiptHashingStream(options: {
       latencyMs,
       bytesStreamed,
     });
-    if (!signed) return null;
+    if (!signed || cancelled) return null;
     finalSignedReceipt = signed;
     const persistence = options.persistFinalReceipt
       ? await options.persistFinalReceipt(signed)
@@ -419,6 +420,7 @@ export function createReceiptHashingStream(options: {
   function settleTelemetry(aborted = false): void {
     if (settled) return;
     settled = true;
+    detachSignal();
     const responseSha256 = computeHashOnce();
     const latencyMs = Math.max(0, options.now() - options.startedAtMs);
     resolveTelemetry({
@@ -431,13 +433,32 @@ export function createReceiptHashingStream(options: {
       latencyMs,
       bytesStreamed,
       ...(aborted ? { aborted: true } : {}),
-      ...(finalSignedReceipt ? { signedReceipt: finalSignedReceipt } : {}),
+      ...(!aborted && finalSignedReceipt ? { signedReceipt: finalSignedReceipt } : {}),
     });
   }
 
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   let cancelled = false;
   let finished = false;
+  let onAbort: (() => void) | undefined;
+
+  function detachSignal(): void {
+    if (onAbort) options.signal?.removeEventListener('abort', onAbort);
+    onAbort = undefined;
+  }
+
+  function cancelSource(reason?: unknown): void {
+    if (settled) return;
+    cancelled = true;
+    finished = true;
+    settleTelemetry(true);
+    const active = reader;
+    reader = null;
+    if (active) {
+      void active.cancel(reason).catch(() => {});
+      active.releaseLock();
+    }
+  }
 
   const emitFrame = async (
     frameText: string,
@@ -467,16 +488,22 @@ export function createReceiptHashingStream(options: {
 
   // Demand-driven pull() backpressure so slow downstream consumers naturally throttle upstream reads
   const guardedReadable = new ReadableStream<Uint8Array>({
-    start() {
-      if (!cancelled) {
-        reader = options.source.getReader();
+    start(controller) {
+      reader = options.source.getReader();
+      // The request can disconnect without the runtime calling readable.cancel().
+      if (options.signal) {
+        onAbort = () => {
+          const error = new DOMException('Client disconnected.', 'AbortError');
+          cancelSource(error);
+          controller.error(error);
+        };
+        if (options.signal.aborted) onAbort();
+        else options.signal.addEventListener('abort', onAbort, { once: true });
       }
     },
     async pull(controller) {
       if (cancelled || finished) return;
-      if (!reader) {
-        reader = options.source.getReader();
-      }
+      if (!reader) return;
       try {
         while (!cancelled && !finished) {
           const { done, value } = await reader.read();
@@ -544,29 +571,14 @@ export function createReceiptHashingStream(options: {
         } else {
           if (!settled) {
             settled = true;
+            detachSignal();
             rejectTelemetry(err);
           }
           controller.error(err);
         }
       }
     },
-    async cancel(reason) {
-      cancelled = true;
-      finished = true;
-      settleTelemetry(true);
-      const activeReader = reader;
-      reader = null;
-      if (activeReader) {
-        await activeReader.cancel(reason).catch(() => {});
-        try {
-          activeReader.releaseLock();
-        } catch {
-          // ignore
-        }
-      } else {
-        await options.source.cancel(reason).catch(() => {});
-      }
-    },
+    cancel: cancelSource,
   });
 
   return { readable: guardedReadable, telemetryPromise };

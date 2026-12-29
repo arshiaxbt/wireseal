@@ -1186,7 +1186,7 @@ export const messagesRoute = new Hono<AppEnv>()
     try {
       await getSigningKeyMaterial(c.env);
     } catch (err) {
-      await upstreamStream.body.cancel(err).catch(() => {});
+      void upstreamStream.body.cancel(err).catch(() => {});
       safeWaitUntil(
         c,
         releaseQuotaLease(c.env, {
@@ -1235,6 +1235,7 @@ export const messagesRoute = new Hono<AppEnv>()
     );
 
     const { readable, telemetryPromise } = createReceiptHashingStream({
+      signal: c.req.raw.signal,
       source: anthropicSseStream,
       startedAtMs,
       attemptStartedAtMs: routed.attemptStartedAtMs ?? upstreamStream.attemptStartedAtMs ?? startedAtMs,

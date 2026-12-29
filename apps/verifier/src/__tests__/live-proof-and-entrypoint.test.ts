@@ -34,7 +34,9 @@ import {
   LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT,
 } from '../probes/baselines.js';
 import {
+  buildZeroSignupProbeTargets,
   computeProbeTrustScore,
+  executeZeroSignupE2EProbe,
   resolveAdaptiveProbeTrack,
   runModelProbe,
   selectProbeRoute,
@@ -1706,6 +1708,53 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(cp.valid).toBe(true);
   });
 
+  it('returns a stable JWKS failure when the deployment is missing signing configuration', async () => {
+    const entry = new VerifierEntrypoint(createMockExecutionContext(), { ENVIRONMENT: 'production' });
+    const res = await entry.fetch(new Request('https://verifier.internal/v1/jwks'));
+    expect(res.status).toBe(503);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(await res.json()).toEqual({ error: 'signing_key_unavailable', message: 'Signing key unavailable' });
+  });
+
+  it('contains unknown transport exceptions at both live proof boundaries', async () => {
+    const { store } = createTestD1ReceiptStore();
+    const env: VerifierEnv = { ENVIRONMENT: 'test', INTERNAL_VERIFIER_SECRET: 'fixture' };
+    const entry = new VerifierEntrypoint(createMockExecutionContext(), env);
+    const invoke = async (): Promise<never> => { throw new Error('synthetic-request-detail'); };
+    entry.configureDependenciesForTest({ invoker: { invoke }, store });
+    const input = {
+      modelId: 'upstage/solar-mini-4-5-free', upstreamOverride: 'kilo-gateway' as const,
+      nonce: 'diagnostic-fixture', providerApiKey: 'fixture',
+    };
+    await expect(entry.runLiveProof(input)).rejects.toMatchObject({
+      code: 'upstream_error', status: 502, message: 'Live proof upstream request failed.',
+    });
+    const res = await entry.fetch(new Request('https://verifier.internal/internal/live-proof', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Wireseal-Internal-Secret': 'fixture' },
+      body: JSON.stringify(input),
+    }));
+    expect(res.status).toBe(502);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect((await res.text()).includes('synthetic-request-detail')).toBe(false);
+    expect(await store.getTreeSize()).toBe(0);
+  });
+
+  it.each([402, 429, 502])('stores the active probe status without retaining error text for HTTP %i', async (status) => {
+    const target = buildZeroSignupProbeTargets().find(({ route }) => route.provider === 'kilo-gateway')!;
+    const outcome = await executeZeroSignupE2EProbe({
+      target,
+      env: { ENVIRONMENT: 'test' },
+      invoker: { invoke: async () => { throw new Error(`HTTP ${status} synthetic-request-detail`); } },
+    });
+    expect(outcome).toMatchObject({
+      passed: false,
+      errorCode: `upstream_${status}`,
+      errorMessage: `Upstream returned HTTP ${status}.`,
+      immediatePrune: status === 402,
+    });
+  });
+
   it('scrubs caller API keys echoed by upstream 4xx/5xx error responses across OpenAI-compatible and Google AI Studio clients', async () => {
     const openRouterSecret = 'sk-or-v1-verifier-echo-secret-9999';
     const googleSecret = 'AIzaSyVerifierGoogleEchoSecret9999';
@@ -1744,6 +1793,8 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     }
     expect(orErr).toContain('[REDACTED]');
     expect(orErr).not.toContain(openRouterSecret);
+    expect(orErr.includes('Unauthorized')).toBe(false);
+    expect(orErr).toContain('HTTP 401');
 
     let gErr = '';
     try {
@@ -1758,5 +1809,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     }
     expect(gErr).toContain('[REDACTED]');
     expect(gErr).not.toContain(googleSecret);
+    expect(gErr.includes('Rejected key')).toBe(false);
+    expect(gErr).toContain('HTTP 401');
   });
 });

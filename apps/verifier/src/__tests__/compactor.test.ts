@@ -970,7 +970,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
         scheduledTime: Date.now(),
         noRetry: () => undefined,
       }),
-    ).rejects.toThrow(/D1 read timeout/);
+    ).rejects.toThrow('Verifier scheduled task failed (Error)');
     await Promise.all(waitUntilPromises.splice(0, waitUntilPromises.length));
     expect(sentryRequests).toHaveLength(1);
     expect(sentryRequests[0]!.url).toBe('https://o999.ingest.sentry.io/api/424242/envelope/');
@@ -983,6 +983,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(scheduledEvent.environment).toBe('staging');
     expect(scheduledEvent.tags.service).toBe('wireseal-verifier');
     expect(scheduledEvent.tags.trigger).toBe('scheduled');
+    expect(sentryRequests[0]!.body.includes('D1 read timeout')).toBe(false);
 
     // 2. HTTP app.onError with SENTRY_DSN set reports error non-blockingly and returns 500
     const httpRes = await entryWithDsn.fetch(
@@ -993,6 +994,8 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       }),
     );
     expect(httpRes.status).toBe(500);
+    expect((await httpRes.text()).includes('D1 read timeout')).toBe(false);
+    expect(httpRes.headers.get('Cache-Control')).toBe('no-store');
     await Promise.all(waitUntilPromises.splice(0, waitUntilPromises.length));
     expect(sentryRequests).toHaveLength(2);
     const httpEvent = JSON.parse(sentryRequests[1]!.body.split('\n')[2]!) as {
@@ -1003,6 +1006,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(httpEvent.tags.service).toBe('wireseal-verifier');
     expect(httpEvent.tags.path).toBe('/internal/compact');
     expect(httpEvent.tags.method).toBe('POST');
+    expect(sentryRequests[1]!.body.includes('D1 read timeout')).toBe(false);
 
     // 3. Unset SENTRY_DSN -> clean no-op (no additional Sentry requests)
     const entryNoDsn = new VerifierEntrypoint(ctx, {
@@ -1018,6 +1022,8 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       }),
     );
     expect(httpResNoDsn.status).toBe(500);
+    expect((await httpResNoDsn.text()).includes('D1 read timeout')).toBe(false);
+    await expect(entryNoDsn.runCompaction()).rejects.toThrow('Verifier compaction failed (Error)');
     await Promise.all(waitUntilPromises.splice(0, waitUntilPromises.length));
     expect(sentryRequests).toHaveLength(2);
   });

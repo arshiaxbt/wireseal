@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { GATEWAY_VERSION } from '@wireseal/shared/discovery';
-import { captureSentryException } from '@wireseal/shared/telemetry/sentry';
+import { captureSentryException, diagnosticErrorType } from '@wireseal/shared/telemetry/sentry';
 import { createVerifierApp, type VerifierAppDependencies } from './app.js';
 import { runBatchCompaction } from './cron/compactor.js';
 import { sendVerifierHeartbeat } from './lib/heartbeat.js';
-import { executeLiveProof } from './lib/live-proof.js';
+import { executeLiveProof, LiveProofError } from './lib/live-proof.js';
 import { runScheduledTask } from './scheduler.js';
 import type {
   CompactionSummary,
@@ -80,6 +80,7 @@ export class VerifierEntrypoint extends WorkerEntrypoint<VerifierEnv> {
               service: 'wireseal-verifier',
               environment: this.env?.ENVIRONMENT ?? 'dev',
               release: GATEWAY_VERSION,
+              omitExceptionDetails: true,
               tags: {
                 trigger: 'scheduled',
                 cron: controller.cron,
@@ -93,7 +94,7 @@ export class VerifierEntrypoint extends WorkerEntrypoint<VerifierEnv> {
             void report;
           }
         }
-        throw err;
+        throw new Error(`Verifier scheduled task failed (${diagnosticErrorType(err)})`);
       },
     );
     if (this.ctx && typeof this.ctx.waitUntil === 'function') {
@@ -116,6 +117,8 @@ export class VerifierEntrypoint extends WorkerEntrypoint<VerifierEnv> {
       fetchFn: this.deps.fetchFn,
       batchLimit: options?.batchLimit,
       retentionDays: options?.retentionDays,
+    }).catch((err) => {
+      throw new Error(`Verifier compaction failed (${diagnosticErrorType(err)})`);
     });
   }
 
@@ -131,6 +134,9 @@ export class VerifierEntrypoint extends WorkerEntrypoint<VerifierEnv> {
       invoker: this.deps.invoker,
       store: this.deps.store,
       fetchFn: this.deps.fetchFn,
+    }).catch((err) => {
+      if (err instanceof LiveProofError) throw err;
+      throw new LiveProofError(502, 'upstream_error', 'Live proof unavailable.');
     });
   }
 }

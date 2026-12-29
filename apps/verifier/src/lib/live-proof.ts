@@ -22,6 +22,7 @@ import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from './cr
 import {
   createUpstreamInvoker,
   resolveQuotaSourceForProvider,
+  UpstreamHttpStatusError,
   type FetchLike,
 } from './upstream-client.js';
 import { appendReceiptToMerkleLog, DEFAULT_TLOG_ORIGIN, KV_VERIFIER_STATE_KEY } from '../merkle-publisher.js';
@@ -149,7 +150,7 @@ export async function executeLiveProof(
     throw new LiveProofError(
       400,
       'unknown_model',
-      `Unknown Wireseal model or alias: "${parsed.modelId}"`,
+      'Unknown Wireseal model or alias.',
     );
   }
   const { model } = resolved;
@@ -287,7 +288,9 @@ export async function executeLiveProof(
     throw new LiveProofError(
       502,
       'upstream_error',
-      err instanceof Error ? err.message : String(err),
+      err instanceof UpstreamHttpStatusError
+        ? `Live proof upstream returned HTTP ${err.status}.`
+        : 'Live proof upstream request failed.',
     );
   }
 

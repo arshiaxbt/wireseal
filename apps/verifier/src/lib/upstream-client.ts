@@ -108,19 +108,6 @@ const LOGPROB_CAPABLE_PROVIDERS = new Set<UpstreamProviderId>(['openrouter', 'mo
 
 const GOOGLE_AI_STUDIO_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-function scrubSecretFromText(text: string, secret: string | null | undefined): string {
-  const trimmed = secret?.trim();
-  if (!trimmed || trimmed.length < 6 || !text) {
-    return text;
-  }
-  let sanitized = text.split(trimmed).join('[REDACTED]');
-  const encoded = encodeURIComponent(trimmed);
-  if (encoded !== trimmed && encoded.length >= 6) {
-    sanitized = sanitized.split(encoded).join('[REDACTED]');
-  }
-  return sanitized;
-}
-
 export function assertNoGoogleUrlQueryKey(url: string): void {
   const parsed = new URL(url);
   if (parsed.searchParams.has('key') || /[?&]key=/i.test(url)) {
@@ -326,16 +313,13 @@ async function invokeGoogleAiStudio(
       await response.body?.cancel().catch(() => {});
       throw new Error(`Google AI Studio redirect blocked (HTTP ${response.status})`);
     }
-    const { rawResponseBody, ttftMs, latencyMs } = await readTimedBody(response, startedAt);
     if (!response.ok) {
-      const safeBody = scrubSecretFromText(rawResponseBody, apiKey).slice(0, 240);
+      void response.body?.cancel().catch(() => undefined);
       throw new UpstreamHttpStatusError(
-        'google-ai-studio',
-        response.status,
-        `Google AI Studio HTTP ${response.status}: ${safeBody}`,
+        'google-ai-studio', response.status, `Google AI Studio HTTP ${response.status}: [REDACTED]`,
       );
     }
-
+    const { rawResponseBody, ttftMs, latencyMs } = await readTimedBody(response, startedAt);
     const parsed = JSON.parse(rawResponseBody) as Record<string, unknown>;
     const candidates = Array.isArray(parsed.candidates) ? parsed.candidates : [];
     const first = (candidates[0] as Record<string, unknown> | undefined) ?? {};
@@ -454,10 +438,6 @@ async function invokeOpenAiCompatible(
   const omitAuthorizationHeader =
     (request.provider === 'blockrun' || request.provider === 'kilo-gateway') &&
     effectiveBearerToken.toLowerCase() === 'keyless';
-  const isAnonymousZeroSignupSentinel =
-    omitAuthorizationHeader ||
-    (request.provider === 'aihorde' && effectiveBearerToken === '0000000000');
-
   const effectiveMaxTokens =
     request.provider === 'aihorde'
       ? Math.max(AIHORDE_MIN_MAX_TOKENS, request.maxTokens)
@@ -540,21 +520,13 @@ async function invokeOpenAiCompatible(
       await response.body?.cancel().catch(() => {});
       throw new Error(`Upstream ${request.provider} redirect blocked (HTTP ${response.status})`);
     }
-    const { rawResponseBody, ttftMs, latencyMs } = await readTimedBody(response, startedAt);
     if (!response.ok) {
-      const safeBody = isAnonymousZeroSignupSentinel
-        ? rawResponseBody.slice(0, 240)
-        : scrubSecretFromText(
-            scrubSecretFromText(rawResponseBody, apiKey),
-            effectiveBearerToken,
-          ).slice(0, 240);
+      void response.body?.cancel().catch(() => undefined);
       throw new UpstreamHttpStatusError(
-        request.provider,
-        response.status,
-        `Upstream ${request.provider} HTTP ${response.status}: ${safeBody}`,
+        request.provider, response.status, `Upstream ${request.provider} HTTP ${response.status}: [REDACTED]`,
       );
     }
-
+    const { rawResponseBody, ttftMs, latencyMs } = await readTimedBody(response, startedAt);
     const parsed = JSON.parse(rawResponseBody) as Record<string, unknown>;
     const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
     const first = (choices[0] as Record<string, unknown> | undefined) ?? {};

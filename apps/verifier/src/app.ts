@@ -11,6 +11,7 @@ import {
 import { captureSentryException } from '@wireseal/shared/telemetry/sentry';
 import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
+import { routePath } from 'hono/route';
 import { z } from 'zod';
 import {
   DEFAULT_COMPACT_BATCH_LIMIT,
@@ -136,13 +137,11 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
           'Cache-Control': 'public, max-age=300, s-maxage=3600',
         },
       });
-    } catch (err) {
+    } catch {
       return c.json(
-        {
-          error: 'signing_key_unavailable',
-          message: err instanceof Error ? err.message : 'Signing key unavailable',
-        },
+        { error: 'signing_key_unavailable', message: 'Signing key unavailable' },
         503,
+        { 'Cache-Control': 'no-store' },
       );
     }
   };
@@ -221,10 +220,14 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
             message: err.message,
           },
           err.status,
+          { 'Cache-Control': 'no-store' },
         );
       }
-      const message = err instanceof Error ? err.message : String(err);
-      return c.json({ error: 'upstream_error', code: 'upstream_error', message }, 502);
+      return c.json(
+        { error: 'upstream_error', code: 'upstream_error', message: 'Live proof unavailable.' },
+        502,
+        { 'Cache-Control': 'no-store' },
+      );
     }
   });
 
@@ -336,6 +339,7 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
               init,
             )) as typeof fetch
         : undefined;
+      const route = routePath(c, -1) || 'unknown';
       const report = captureSentryException(
         dsn,
         err,
@@ -343,10 +347,11 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
           service: 'wireseal-verifier',
           environment: c.env?.ENVIRONMENT ?? 'dev',
           release: GATEWAY_VERSION,
-          route: c.req.path,
+          omitExceptionDetails: true,
+          route,
           tags: {
-            path: c.req.path,
-            method: c.req.method,
+            path: route,
+            method: /^(GET|HEAD|POST)$/.test(c.req.method) ? c.req.method : 'other',
           },
         },
         sentryFetch,
@@ -358,11 +363,9 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
       }
     }
     return c.json(
-      {
-        error: 'Internal Verifier Error',
-        message: err instanceof Error ? err.message : 'Unexpected failure',
-      },
+      { error: 'Internal Verifier Error', message: 'Unexpected failure' },
       500,
+      { 'Cache-Control': 'no-store' },
     );
   });
 

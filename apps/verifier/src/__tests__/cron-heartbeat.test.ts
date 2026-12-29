@@ -118,7 +118,7 @@ describe('Better Stack Verifier Cron Heartbeat', () => {
         scheduledTime: Date.now(),
         noRetry: () => undefined,
       }),
-    ).rejects.toThrow(/Simulated D1 compaction failure/);
+    ).rejects.toThrow('Verifier scheduled task failed (Error)');
     await flush();
 
     expect(heartbeatCalls).toHaveLength(0);

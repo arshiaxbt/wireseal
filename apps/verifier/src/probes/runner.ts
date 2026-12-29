@@ -361,7 +361,7 @@ export async function runModelProbe(
     }
   } catch (err) {
     failureReasons.push(
-      `Upstream probe execution error: ${err instanceof Error ? err.message : String(err)}`,
+      classifyProbeError(err).errorMessage,
     );
   }
 
@@ -604,28 +604,18 @@ function classifyProbeError(err: unknown): {
     }
   }
 
-  if (status === 402) {
-    return { errorCode: 'upstream_402', errorMessage: message, immediatePrune: true };
+  if (status !== null && Number.isInteger(status) && status >= 100 && status <= 599) {
+    return {
+      errorCode: `upstream_${status}`,
+      errorMessage: `Upstream returned HTTP ${status}.`,
+      immediatePrune: status === 402 || status === 503 || status === 410,
+    };
   }
-  if (status === 503) {
-    return { errorCode: 'upstream_503', errorMessage: message, immediatePrune: true };
+  if ((err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) ||
+      /abort|timed?\s*out/i.test(message)) {
+    return { errorCode: 'timeout', errorMessage: 'Upstream probe timed out.', immediatePrune: false };
   }
-  if (status === 410) {
-    return { errorCode: 'upstream_410', errorMessage: message, immediatePrune: true };
-  }
-  if (status === 429) {
-    return { errorCode: 'upstream_429', errorMessage: message, immediatePrune: false };
-  }
-  if (status !== null && status >= 500) {
-    return { errorCode: `upstream_${status}`, errorMessage: message, immediatePrune: false };
-  }
-  if (status !== null) {
-    return { errorCode: `upstream_${status}`, errorMessage: message, immediatePrune: false };
-  }
-  if ((err instanceof Error && err.name === 'AbortError') || /abort|timed?\s*out/i.test(message)) {
-    return { errorCode: 'timeout', errorMessage: message, immediatePrune: false };
-  }
-  return { errorCode: 'upstream_error', errorMessage: message, immediatePrune: false };
+  return { errorCode: 'upstream_error', errorMessage: 'Upstream probe failed.', immediatePrune: false };
 }
 
 function wrapFetchForZeroSignupProbe(
@@ -954,7 +944,7 @@ export async function executeZeroSignupE2EProbe(
         checkedAt,
         checkSource: 'synthetic-zero-signup',
         errorCode: 'silent_swap',
-        errorMessage: `Silent upstream model swap: requested "${target.route.upstreamModelId}", served "${servedModel}"`,
+        errorMessage: 'Upstream returned an unexpected model identity.',
         latencyMs: response.latencyMs,
         immediatePrune: true,
       };

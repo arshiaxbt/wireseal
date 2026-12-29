@@ -31,7 +31,7 @@ interface QuotaStoreState {
   customAuthHeaders: Record<string, string> | undefined;
 }
 
-let store: QuotaStoreState = {
+const INITIAL_QUOTA_STORE: QuotaStoreState = {
   snapshot: createEmptyAccountQuotaSnapshot(0),
   loading: false,
   hydrated: false,
@@ -40,6 +40,7 @@ let store: QuotaStoreState = {
   customAuthHeaders: undefined,
 };
 
+let store = INITIAL_QUOTA_STORE;
 let quotaEpoch = 0;
 let balanceEpoch = 0;
 let quotaRequest: AbortController | null = null;
@@ -246,7 +247,7 @@ export async function fetchBalancesLazily(
   const myBalanceEpoch = balanceEpoch;
   const effectiveHeaders: Record<string, string> = {
     Accept: 'application/json',
-    ...(store.customAuthHeaders ?? {}),
+    ...store.customAuthHeaders,
     ...normalizeAuthHeadersRecord(perCallHeaders),
   };
 
@@ -300,7 +301,7 @@ async function performQuotaFetch(options?: {
   quotaRequest = controller;
   const effectiveHeaders: Record<string, string> = {
     Accept: 'application/json',
-    ...(store.customAuthHeaders ?? {}),
+    ...store.customAuthHeaders,
     ...normalizeAuthHeadersRecord(options?.authHeaders),
   };
 
@@ -399,14 +400,7 @@ export function resetAccountQuotas(): void {
   cancelBalanceFetch();
   activeAuthHeaderOverrides.clear();
   lastObservedSessionUserId = null;
-  store = {
-    snapshot: createEmptyAccountQuotaSnapshot(0),
-    loading: false,
-    hydrated: false,
-    cachedBalancesAt: 0,
-    cachedBalances: null,
-    customAuthHeaders: undefined,
-  };
+  store = INITIAL_QUOTA_STORE;
   emitChange();
 }
 
@@ -492,14 +486,7 @@ export function resetAccountQuotasStoreForTests(): void {
   inFlightBalanceEpoch = -1;
   lastObservedSessionUserId = undefined;
   activeAuthHeaderOverrides.clear();
-  store = {
-    snapshot: createEmptyAccountQuotaSnapshot(0),
-    loading: false,
-    hydrated: false,
-    cachedBalancesAt: 0,
-    cachedBalances: null,
-    customAuthHeaders: undefined,
-  };
+  store = INITIAL_QUOTA_STORE;
   listeners.clear();
 }
 
@@ -561,7 +548,6 @@ export function useAccountQuotas(options?: UseAccountQuotasOptions): {
   readonly nowMs: number;
   readonly refresh: (opts?: { readonly includeBalances?: boolean }) => Promise<void>;
 } {
-  const [, forceRender] = React.useReducer((x: number) => x + 1, 0);
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
 
   const normalizedAuthHeaders = React.useMemo(
@@ -585,16 +571,20 @@ export function useAccountQuotas(options?: UseAccountQuotasOptions): {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authHeadersKey]);
 
+  // A session change can clear the store between render and subscription.
+  // React rechecks that window even while the next account's fetch is pending.
+  const subscribeWithClock = React.useCallback((notify: () => void) => subscribeToQuotas(() => {
+    setNowMs(Date.now());
+    notify();
+  }), []);
+  const { snapshot, loading, hydrated } = React.useSyncExternalStore(
+    subscribeWithClock, () => store, () => INITIAL_QUOTA_STORE,
+  );
+
   React.useEffect(() => {
-    const listener = () => {
-      setNowMs(Date.now());
-      forceRender();
-    };
-    const unsubscribe = subscribeToQuotas(listener);
     if (!store.hydrated && !inFlightQuotaFetch) {
       void performQuotaFetch();
     }
-    return unsubscribe;
   }, []);
 
   const offlineProviders = options?.offlineProviders;
@@ -603,17 +593,17 @@ export function useAccountQuotas(options?: UseAccountQuotasOptions): {
     const hasOffline = Boolean(offlineProviders && offlineProviders.length > 0);
     const hasExtraCooldowns = Boolean(extraActiveCooldowns && extraActiveCooldowns.length > 0);
     if (!hasOffline && !hasExtraCooldowns) {
-      return store.snapshot;
+      return snapshot;
     }
     const mergedCooldowns = hasExtraCooldowns
-      ? mergeActiveCooldownOverlays(store.snapshot.activeCooldowns, extraActiveCooldowns, nowMs)
-      : store.snapshot.activeCooldowns;
+      ? mergeActiveCooldownOverlays(snapshot.activeCooldowns, extraActiveCooldowns, nowMs)
+      : snapshot.activeCooldowns;
     return {
-      ...store.snapshot,
+      ...snapshot,
       ...(hasOffline && offlineProviders ? { offlineProviders } : {}),
       ...(hasExtraCooldowns ? { activeCooldowns: mergedCooldowns } : {}),
     };
-  }, [extraActiveCooldowns, nowMs, offlineProviders, store.snapshot]);
+  }, [extraActiveCooldowns, nowMs, offlineProviders, snapshot]);
 
   const shouldTick = hasActiveTickingCooldown(mergedSnapshot, nowMs);
 
@@ -660,8 +650,8 @@ export function useAccountQuotas(options?: UseAccountQuotasOptions): {
 
   return {
     snapshot: mergedSnapshot,
-    loading: store.loading,
-    hydrated: store.hydrated,
+    loading,
+    hydrated,
     nowMs,
     refresh,
   };

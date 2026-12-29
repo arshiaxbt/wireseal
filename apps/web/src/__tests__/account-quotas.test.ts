@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { act, createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   fetchBalancesLazily,
+  useAccountQuotas,
   getAccountQuotasStoreStateForTests as state,
   invalidateAccountQuotas as reload,
   resetAccountQuotasStoreForTests,
   syncAccountQuotaSessionUser as switchUser,
 } from '@/hooks/use-account-quotas';
 import { createEmptyAccountQuotaSnapshot } from '@/lib/model-quota';
+import { componentProbe } from './component-probe';
 
 const openrouter = {
   ok: true, isFreeTier: true, limitRemaining: 3, usageDaily: 2, label: '3 left',
@@ -40,6 +44,42 @@ describe('account quota and balance transport', () => {
       expect(state().cachedBalances).toBeNull();
     },
   );
+
+  it('uses the empty hydration snapshot even when a client panel is already signed in', async () => {
+    fetcher.mockResolvedValueOnce(quotas('groq'));
+    await reload();
+    function InitialQuota() {
+      const { hydrated, snapshot } = useAccountQuotas();
+      return hydrated || snapshot.signedIn ? 'private' : 'initial';
+    }
+    expect(renderToStaticMarkup(createElement(InitialQuota))).toBe('initial');
+  });
+
+  it('rechecks the rendered quota snapshot if the session changed before subscription', async () => {
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    fetcher.mockResolvedValueOnce(quotas('groq')).mockReturnValueOnce(pending);
+    await reload();
+    expect(state().snapshot.signedIn).toBe(true);
+    let visible: ReturnType<typeof useAccountQuotas> | undefined;
+    const panel = componentProbe(() => {
+      visible = useAccountQuotas();
+      return null;
+    }, () => switchUser('b'));
+    try {
+      await panel.render();
+      expect(state().loading).toBe(true);
+      expect(visible?.snapshot.signedIn).toBe(false);
+      expect(visible?.snapshot.credentialCounts).toEqual({});
+      expect(visible?.loading).toBe(true);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await act(async () => finish(quotas('mistral')));
+      expect(visible?.loading).toBe(false);
+      expect(visible?.snapshot.credentialCounts).toEqual({ mistral: 1 });
+    } finally {
+      await panel.unmount();
+    }
+  });
 
   it('cancels the old quota body immediately when the session changes', async () => {
     const cancelled = vi.fn();

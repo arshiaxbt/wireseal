@@ -14,6 +14,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { getModelPageHref } from '@/lib/model-slugs';
+import { zdrBadgeLabel } from '@/lib/model-availability';
 import {
   buildArticleGraphJsonLd,
   buildSeoMetadata,
@@ -330,7 +331,7 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
               </thead>
               <tbody className="divide-y divide-border/80">
                 {recommendedModels.map((model) => {
-                  const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
+                  const zdrLabel = zdrBadgeLabel(model);
                   const brandKey = getModelBrandKey(model.id);
 
                   return (
@@ -361,8 +362,8 @@ export default async function GuideDetailPage({ params }: GuideDetailPageProps) 
                         ~{model.typicalTokPerSec} tok/s
                       </td>
                       <td className="whitespace-nowrap py-2.5 ps-3 text-end font-mono text-[10.5px]">
-                        {hasZdr ? (
-                          <span className="text-verified">ZDR</span>
+                        {zdrLabel ? (
+                          <span dir="ltr" className="text-verified">{zdrLabel}</span>
                         ) : (
                           <span className="text-muted-foreground">Non-ZDR</span>
                         )}

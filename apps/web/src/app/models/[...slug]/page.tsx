@@ -39,6 +39,7 @@ import {
   resolveModelFromSlugSegments,
   type ResolvedCatalogModel,
 } from '@/lib/model-slugs';
+import { zdrBadgeLabel } from '@/lib/model-availability';
 import {
   evaluateLlmModelAvailability,
   evaluateMediaModelAvailability,
@@ -127,15 +128,15 @@ function buildMetaDescription(resolved: ResolvedCatalogModel): string {
     const ctx = formatContextLength(model.contextLength);
     const providerCount = new Set(model.routes.map((r) => r.provider)).size;
     const providerWord = providerCount === 1 ? 'provider' : 'providers';
-    const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
+    const zdrLabel = zdrBadgeLabel(model);
 
     const candidates = [
-      hasZdr
-        ? `Use ${model.name} (${ctx} ctx, ~${model.typicalTokPerSec} tok/s) free across ${providerCount} zero-card ${providerWord}. ZDR, Never-Stop failover, Ed25519 receipts & 0% markup.`
+      zdrLabel
+        ? `Use ${model.name} (${ctx} ctx, ~${model.typicalTokPerSec} tok/s) free across ${providerCount} zero-card ${providerWord}. ${zdrLabel}, Never-Stop failover, Ed25519 receipts & 0% markup.`
         : `Use ${model.name} (${ctx} ctx, ~${model.typicalTokPerSec} tok/s) free across ${providerCount} zero-card ${providerWord}. Never-Stop failover, Ed25519 receipts & 0% markup.`,
       `Use ${model.name} (${ctx} ctx, ~${model.typicalTokPerSec} tok/s) free across ${providerCount} zero-card ${providerWord} via Wireseal. Ed25519 receipts, Never-Stop & 0% BYOK markup.`,
-      hasZdr
-        ? `Use ${model.name} (${ctx} ctx, ~${model.typicalTokPerSec} tok/s) free across ${providerCount} zero-card ${providerWord} on Wireseal. ZDR, Ed25519 receipts, Never-Stop & 0% markup.`
+      zdrLabel
+        ? `Use ${model.name} (${ctx} ctx, ~${model.typicalTokPerSec} tok/s) free across ${providerCount} zero-card ${providerWord} on Wireseal. ${zdrLabel}, Ed25519 receipts, Never-Stop & 0% markup.`
         : `Use ${model.name} (${ctx} ctx, ~${model.typicalTokPerSec} tok/s) free across ${providerCount} zero-card ${providerWord} on Wireseal. Ed25519 receipts, Never-Stop & 0% BYOK markup.`,
       `Use ${model.name} (${ctx} ctx, ~${model.typicalTokPerSec} tok/s) free via Wireseal across ${providerCount} zero-card ${providerWord} with Ed25519 receipts, Never-Stop & 0% BYOK markup.`,
       `Use ${model.name} (${ctx} ctx, ~${model.typicalTokPerSec} tok/s) free via Wireseal across ${providerCount} zero-card ${providerWord}. OpenAI & MCP ready, Ed25519 receipts & 0% markup.`,
@@ -152,11 +153,11 @@ function buildMetaDescription(resolved: ResolvedCatalogModel): string {
   const { model } = resolved;
   const providerCount = new Set(model.routes.map((r) => r.provider)).size;
   const routeWord = providerCount === 1 ? 'route' : 'routes';
-  const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
+  const zdrLabel = zdrBadgeLabel(model);
 
   const candidates = [
-    hasZdr
-      ? `Use ${model.name} (${model.specLabel}, ${model.speedLabel}) free via ${model.endpoint} on ${providerCount} zero-card ${routeWord}. ZDR, Ed25519 receipts & 0% BYOK markup.`
+    zdrLabel
+      ? `Use ${model.name} (${model.specLabel}, ${model.speedLabel}) free via ${model.endpoint} on ${providerCount} zero-card ${routeWord}. ${zdrLabel}, Ed25519 receipts & 0% BYOK markup.`
       : `Use ${model.name} (${model.specLabel}, ${model.speedLabel}) free via ${model.endpoint} on ${providerCount} zero-card ${routeWord}. Ed25519 receipts & 0% BYOK markup.`,
     `Use ${model.name} (${model.specLabel}, ${model.speedLabel}) free via ${model.endpoint} across ${providerCount} zero-card ${routeWord}. Verified Ed25519 receipts & 0% BYOK markup.`,
     `Use ${model.name} (${model.specLabel}, ${model.speedLabel}) free via Wireseal ${model.endpoint} on ${providerCount} zero-card ${routeWord} with Ed25519 receipts & 0% BYOK markup.`,
@@ -549,6 +550,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
     ? llmAvailability(resolved.model)
     : mediaAvailability(resolved.model);
   const hasZdrRoute = liveAvailability.hasLiveZdrRoute;
+  const zdrLabel = zdrBadgeLabel(model, hasZdrRoute);
   const uniqueProviderCount = new Set(model.routes.map((r) => r.provider)).size;
   const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
 
@@ -698,10 +700,10 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                     ? CATEGORY_DISPLAY[resolved.model.category]
                     : MODALITY_DISPLAY[resolved.model.modality].label}
                 </span>
-                {hasZdrRoute && (
+                {zdrLabel && (
                   <span className="inline-flex items-center gap-1 rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 text-[10px] font-medium text-verified">
                     <ShieldCheck className="size-3" aria-hidden="true" />
-                    <span>ZDR</span>
+                    <span dir="ltr">{zdrLabel}</span>
                   </span>
                 )}
               </div>
@@ -1138,7 +1140,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
           {resolved.kind === 'llm'
             ? relatedLlms.map((rel) => {
                 const relBrand = getModelBrandKey(rel.id);
-                const relZdr = llmAvailability(rel).hasLiveZdrRoute;
+                const relZdr = zdrBadgeLabel(rel, llmAvailability(rel).hasLiveZdrRoute);
                 return (
                   <Link
                     key={rel.id}
@@ -1159,7 +1161,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                           </span>
                         </div>
                         {relZdr && (
-                          <span className="shrink-0 font-mono text-[10px] text-verified">ZDR</span>
+                          <span dir="ltr" className="shrink-0 font-mono text-[10px] text-verified">{relZdr}</span>
                         )}
                       </div>
                       <p dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
@@ -1177,7 +1179,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
               })
             : relatedMedia.map((rel) => {
                 const relBrand = getModelBrandKey(rel.id);
-                const relZdr = mediaAvailability(rel).hasLiveZdrRoute;
+                const relZdr = zdrBadgeLabel(rel, mediaAvailability(rel).hasLiveZdrRoute);
                 return (
                   <Link
                     key={rel.id}
@@ -1198,7 +1200,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                           </span>
                         </div>
                         {relZdr && (
-                          <span className="shrink-0 font-mono text-[10px] text-verified">ZDR</span>
+                          <span dir="ltr" className="shrink-0 font-mono text-[10px] text-verified">{relZdr}</span>
                         )}
                       </div>
                       <p dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">

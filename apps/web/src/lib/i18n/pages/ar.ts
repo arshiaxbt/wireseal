@@ -180,6 +180,7 @@ export const arPages: LocalizedPagesCopy = {
     colPools: 'المجموعات',
     colPrivacy: 'الخصوصية',
     nonZdr: 'غير ZDR',
+    useZdr: 'استخدم :zdr',
     guidesCompareHeading: 'أدلة الإعداد ومقارنات البوابات',
     allGuidesLink: 'كل الأدلة ←',
     allCompareLink: 'كل المقارنات ←',

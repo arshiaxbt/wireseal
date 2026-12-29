@@ -603,6 +603,12 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(row.includes(`href="/providers/${remaining.provider}"`)).toBe(true);
       expect(row.includes('>ZDR</span>')).toBe(false);
       expect(row.match(/href="\/providers\//g)).toHaveLength(1);
+      if (strict) {
+        const sampleRow = html.split('<tr').find(s => s.includes(sample.id + '</code>'))?.split('</tr>')[0] ?? '';
+        expect(sampleRow.includes('Use :zdr')).toBe(true);
+      } else {
+        expect(html.includes('Use :redact')).toBe(false);
+      }
       expect(html.includes(`href="/connect?model=${encodeURIComponent(sample.id)}"`)).toBe(true);
       const example = html.split('id="family-snippets-heading"')[1]!.split('</section>')[0]!.replace(/<[^>]*>/g, '');
       expect(example.includes(sample.id + (strict ? ':zdr' : '') + ':never-stop:redact')).toBe(true);

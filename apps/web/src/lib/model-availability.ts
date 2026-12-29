@@ -162,6 +162,13 @@ export function summarizeRoutePrivacy(
     ? 'upstream-trains' : 'upstream-logs-no-train';
 }
 
+/** Only describe ZDR as unconditional when the full catalog guarantees it. */
+export function zdrBadgeLabel(model: AvailabilityModel, hasLiveZdr = true): 'ZDR' | 'Use :zdr' | null {
+  if (!hasLiveZdr) return null;
+  const policy = summarizeRoutePrivacy(model.routes, model.routes);
+  return policy === 'zdr' ? 'ZDR' : policy === 'zdr-optional' ? 'Use :zdr' : null;
+}
+
 /** Describe configured routes consistently in the public directory and its mirrors. */
 export function formatModelPrivacyTag(model: AvailabilityModel, format: 'text' | 'machine' = 'text'): string {
   const policy = summarizeRoutePrivacy(model.routes, model.routes);

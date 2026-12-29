@@ -180,6 +180,7 @@ export const ptPages: LocalizedPagesCopy = {
     colPools: 'Pools',
     colPrivacy: 'Privacidade',
     nonZdr: 'Não-ZDR',
+    useZdr: 'Use :zdr',
     guidesCompareHeading: 'Guias de configuração e comparações de gateways',
     allGuidesLink: 'Todos os guias →',
     allCompareLink: 'Todas as comparações →',

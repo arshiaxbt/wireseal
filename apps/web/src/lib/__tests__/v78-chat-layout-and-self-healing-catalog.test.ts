@@ -261,7 +261,8 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       const html = renderToStaticMarkup(React.createElement(AppProviders, { children: page }));
       expect(html.includes('"availability":"https://schema.org/InStock"')).toBe(live);
       expect(html.includes('"availability":"https://schema.org/OutOfStock"')).toBe(!live);
-      expect(/<header\b[^]*?<span>ZDR<\/span>[^]*?<\/header>/.test(html)).toBe(live);
+      const header = html.match(/<header\b[^]*?<\/header>/)?.[0];
+      expect(header?.includes('<span dir="ltr">ZDR</span>')).toBe(live);
       const related = html.match(/<a [^>]+href="\/models\/merkium\/charon-1\.2"[^>]*>[^]*?<\/a>/);
       expect(related?.[0].includes('>ZDR</span>')).toBe(id === 'charon-1.2');
       if (!live) expect(html.includes('ZDR) routing available')).toBe(false);

@@ -180,6 +180,7 @@ export const trPages: LocalizedPagesCopy = {
     colPools: 'Havuzlar',
     colPrivacy: 'Gizlilik',
     nonZdr: 'ZDR Dışı',
+    useZdr: ':zdr kullanın',
     guidesCompareHeading: 'Kurulum Rehberleri ve Ağ Geçidi Karşılaştırmaları',
     allGuidesLink: 'Tüm Rehberler →',
     allCompareLink: 'Tüm Karşılaştırmalar →',

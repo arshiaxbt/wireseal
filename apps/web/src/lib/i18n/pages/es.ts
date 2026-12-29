@@ -179,6 +179,7 @@ export const esPages: LocalizedPagesCopy = {
     colPools: 'Pools',
     colPrivacy: 'Privacidad',
     nonZdr: 'No ZDR',
+    useZdr: 'Usa :zdr',
     guidesCompareHeading: 'Guías de Configuración y Comparativas',
     allGuidesLink: 'Todas las Guías →',
     allCompareLink: 'Todas las Comparativas →',

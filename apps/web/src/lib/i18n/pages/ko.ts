@@ -180,6 +180,7 @@ export const koPages: LocalizedPagesCopy = {
     colPools: '풀',
     colPrivacy: '프라이버시',
     nonZdr: '비-ZDR',
+    useZdr: ':zdr 사용',
     guidesCompareHeading: '설정 가이드 및 게이트웨이 비교',
     allGuidesLink: '전체 가이드 →',
     allCompareLink: '전체 비교 →',

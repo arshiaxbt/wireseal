@@ -89,6 +89,7 @@ export interface LocalizedPagesCopy {
     readonly colPools: string;
     readonly colPrivacy: string;
     readonly nonZdr: string;
+    readonly useZdr: string;
     readonly guidesCompareHeading: string;
     readonly allGuidesLink: string;
     readonly allCompareLink: string;

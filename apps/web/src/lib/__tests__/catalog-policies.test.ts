@@ -13,7 +13,13 @@ import { ALL_GUIDE_PAGES } from '@/app/guides/guides-catalog';
 import { GET as llms } from '@/app/llms.txt/route';
 import { GET as llmsFull } from '@/app/llms-full.txt/route';
 import { GET as modelIndex } from '@/app/models/llms.txt/route';
-import { getModelPageHref } from '../model-slugs';
+import { AppProviders } from '@/components/app-providers';
+import { FreeAiApiPageContent } from '@/app/free-ai-api/free-ai-api-page-content';
+import GuideDetailPage from '@/app/guides/[slug]/page';
+import ModelDetailPage, { generateMetadata } from '@/app/models/[...slug]/page';
+import { SUPPORTED_LOCALES } from '../i18n';
+import { getServerPagesCopy } from '../i18n/pages';
+import { getModelPageHref, modelIdToSlugSegments } from '../model-slugs';
 import { buildSearchCorpus } from '../site-search-corpus';
 import PrivacyPage from '@/app/privacy/page';
 import TermsPage from '@/app/terms/page';
@@ -86,6 +92,39 @@ describe('per-route privacy in generated model listings', () => {
   const mixed = [...ALL_MODELS, ...MEDIA_MODELS].filter(model =>
     model.routes.some(r => r.privacyPolicy === 'zdr') && model.routes.some(r => r.privacyPolicy !== 'zdr'));
   const listed = (text: string, id: string) => text.split('\n').find(line => line.startsWith('- [') && line.includes('`' + id + '`'));
+
+  function mixedRows(html: string) {
+    return html.split('<tr ').slice(1).map(row => row.split('</tr>')[0]!).filter(row =>
+      mixed.some(m => row.includes(`href="${getModelPageHref(m.id)}"`)));
+  }
+
+  it.each(SUPPORTED_LOCALES)('names the strict suffix on mixed /free-ai-api rows (%s)', locale => {
+    const rows = mixedRows(renderToStaticMarkup(React.createElement(FreeAiApiPageContent, { locale })));
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.includes('dir="ltr">:zdr<')).toBe(true);
+      const label = getServerPagesCopy(locale).freeAiApi.useZdr;
+      expect(row.replace(/<[^>]*>/g, '').includes(label)).toBe(true);
+    }
+  });
+
+  it('labels mixed routes in guide recommendations', async () => {
+    const { slug } = ALL_GUIDE_PAGES.find(page => page.recommendedModelIds.some(id => mixed.some(m => m.id === id)))!;
+    const rows = mixedRows(renderToStaticMarkup(await GuideDetailPage({ params: Promise.resolve({ slug }) })));
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every(row => row.includes('Use :zdr'))).toBe(true);
+  });
+
+  it('qualifies model badges and descriptions when strict routing needs a modifier', async () => {
+    for (const { id } of mixed) {
+      const props = { params: Promise.resolve({ slug: modelIdToSlugSegments(id) }) };
+      const { description } = await generateMetadata(props);
+      expect.soft(description?.includes('. ZDR,'), id).toBe(false);
+      const html = renderToStaticMarkup(React.createElement(AppProviders, { children: await ModelDetailPage(props) }));
+      const header = html.split('<header ')[1]?.split('</header>')[0];
+      expect.soft(header?.includes('dir="ltr">Use :zdr</span>'), id).toBe(true);
+    }
+  });
 
   it('distinguishes mixed routes in model indexes and search', async () => {
     const index = await (await modelIndex()).text();

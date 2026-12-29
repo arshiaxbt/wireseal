@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowUpRight, ChevronRight, ExternalLink, KeyRound, ShieldCheck } from 'lucide-react';
 import { PROVIDER_LIST } from '@wireseal/shared/models';
 import { getModelPageHref } from '@/lib/model-slugs';
+import { summarizeRoutePrivacy } from '@/lib/model-availability';
 import { MODEL_FAMILY_HUBS } from '@/app/free/family-catalog';
 import { MULTIMODAL_HUB_LIST } from '@/app/free/modality-hub';
 import {
@@ -48,6 +49,7 @@ console.log(data.choices[0]?.message.content, meta.receiptId);`;
 export function FreeAiApiPageContent({ locale = 'en' }: { readonly locale?: Locale }) {
   const pagesCopy = getServerPagesCopy(locale);
   const c = pagesCopy.freeAiApi;
+  const [beforeZdr, afterZdr] = c.useZdr.split(':zdr');
   const meta = pagesCopy.meta['/free-ai-api'];
   const topModels = getTopFlagshipModels(10);
   const providerCounts = getProviderModelCounts();
@@ -258,7 +260,7 @@ export function FreeAiApiPageContent({ locale = 'en' }: { readonly locale?: Loca
               {topModels.map((model) => {
                 const uniqueProviders = Array.from(new Set(model.routes.map((r) => r.provider)));
                 const primaryProvider = uniqueProviders[0];
-                const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
+                const privacy = summarizeRoutePrivacy(model.routes, model.routes);
                 const brandKey = getModelBrandKey(model.id);
 
                 return (
@@ -295,10 +297,12 @@ export function FreeAiApiPageContent({ locale = 'en' }: { readonly locale?: Loca
                       )}
                     </td>
                     <td className="whitespace-nowrap py-2.5 ps-3 text-end font-mono text-[10.5px]">
-                      {hasZdr ? (
+                      {privacy === 'zdr' || privacy === 'zdr-optional' ? (
                         <span className="inline-flex items-center gap-1 text-verified">
                           <ShieldCheck className="size-3" aria-hidden="true" />
-                          <span>ZDR</span>
+                          {privacy === 'zdr' ? <span dir="ltr">ZDR</span> : (
+                            <span>{beforeZdr}<bdi dir="ltr">:zdr</bdi>{afterZdr}</span>
+                          )}
                         </span>
                       ) : (
                         <span className="text-muted-foreground">{c.nonZdr}</span>

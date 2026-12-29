@@ -22,6 +22,7 @@ import {
   type WiresealModel,
 } from '@wireseal/shared/models';
 import { getModelPageHref } from '@/lib/model-slugs';
+import { summarizeRoutePrivacy } from '@/lib/model-availability';
 import {
   getLiveModelRoutes,
   evaluateMediaModelAvailability,
@@ -371,7 +372,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
           <div className="bg-background px-3.5 py-3">
             <dt className="text-[11px] text-muted-foreground">ZDR Support</dt>
             <dd className="mt-1 font-mono text-base font-semibold text-verified tabular-nums">
-              {hasAnyZdr ? `${zdrCount}/${familyModels.length} ZDR` : 'Use :redact'}
+              {hasAnyZdr ? `${zdrCount}/${familyModels.length} eligible` : 'None available'}
             </dd>
           </div>
         </dl>
@@ -468,7 +469,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
               <tbody className="divide-y divide-border/80">
                 {familyModels.map((model) => {
                   const uniqueProviders = Array.from(new Set(model.routes.map((r) => r.provider)));
-                  const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
+                  const privacy = summarizeRoutePrivacy(getModelById(model.id)?.routes ?? model.routes, model.routes);
                   const brandKey = getModelBrandKey(model.id);
 
                   return (
@@ -518,12 +519,12 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
                         )}
                       </td>
                       <td className="whitespace-nowrap py-2.5 ps-3 text-end font-mono text-[10.5px]">
-                        {hasZdr ? (
+                        {privacy === 'zdr' || privacy === 'zdr-optional' ? (
                           <span className="inline-flex items-center gap-1 text-verified">
                             <ShieldCheck className="size-3" aria-hidden="true" />
-                            <span>ZDR</span>
+                            <span dir="ltr">{privacy === 'zdr' ? 'ZDR' : 'Use :zdr'}</span>
                           </span>
-                        ) : model.privacyPolicy === 'upstream-logs-no-train' ? (
+                        ) : privacy === 'upstream-logs-no-train' ? (
                           <span className="text-secondary-foreground">No Train</span>
                         ) : (
                           <span className="text-muted-foreground">Non-ZDR</span>

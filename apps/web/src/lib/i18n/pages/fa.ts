@@ -179,6 +179,7 @@ export const faPages: LocalizedPagesCopy = {
     colPools: 'مسیرها',
     colPrivacy: 'حریم خصوصی',
     nonZdr: 'غیر ZDR',
+    useZdr: 'از :zdr استفاده کنید',
     guidesCompareHeading: 'راهنماهای اتصال و مقایسه درگاه‌ها',
     allGuidesLink: 'همه راهنماها ←',
     allCompareLink: 'همه مقایسه‌ها ←',

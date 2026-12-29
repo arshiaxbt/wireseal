@@ -180,6 +180,7 @@ export const jaPages: LocalizedPagesCopy = {
     colPools: 'プール',
     colPrivacy: 'プライバシー',
     nonZdr: '非ZDR',
+    useZdr: ':zdr を指定',
     guidesCompareHeading: 'セットアップガイド＆ゲートウェイ比較',
     allGuidesLink: 'ガイド一覧 →',
     allCompareLink: '比較一覧 →',

@@ -177,6 +177,7 @@ export const zhPages: LocalizedPagesCopy = {
     colPools: '免费池',
     colPrivacy: '隐私',
     nonZdr: '非 ZDR',
+    useZdr: '使用 :zdr',
     guidesCompareHeading: '接入指南与网关对比',
     allGuidesLink: '全部指南 →',
     allCompareLink: '全部对比 →',

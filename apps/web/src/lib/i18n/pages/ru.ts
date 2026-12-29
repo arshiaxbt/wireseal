@@ -180,6 +180,7 @@ export const ruPages: LocalizedPagesCopy = {
     colPools: 'Пулы',
     colPrivacy: 'Приватность',
     nonZdr: 'Не-ZDR',
+    useZdr: 'Укажите :zdr',
     guidesCompareHeading: 'Гайды по подключению и сравнение шлюзов',
     allGuidesLink: 'Все гайды →',
     allCompareLink: 'Все сравнения →',

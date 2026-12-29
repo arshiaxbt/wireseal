@@ -11,16 +11,12 @@ import { z } from 'zod';
 import type { AppEnv } from '../env.js';
 import { readBoundedRequestText } from '../lib/body-limit.js';
 import { getRequestOrigin } from '../lib/origin.js';
-import {
-  createSignedWiresealReceipt,
-  persistReceiptIfRequested,
-} from '../lib/receipt-stream.js';
+import { createSignedWiresealReceipt } from '../lib/receipt-stream.js';
 import {
   isRedactEnabled,
   parseRedactMode,
   redactNormalizedChatRequest,
 } from '../lib/redact-shield.js';
-import { resolveReceiptStore } from '../env.js';
 import type { NormalizedChatRequest, NormalizedMessage } from '../lib/upstreams/index.js';
 
 export const SANDBOX_TEST_API_KEY = 'wsl_test_sandbox';
@@ -214,17 +210,8 @@ async function signSandboxReceiptBestEffort(options: {
       attemptedProviders: [SANDBOX_UPSTREAM_PROVIDER],
     });
 
-    const persistHeader = options.c.req.header(WIRESEAL_HEADERS.PERSIST_RECEIPT)?.toLowerCase();
-    if (persistHeader === 'true' || persistHeader === '1') {
-      const runtime = options.c.get('runtime');
-      const store = resolveReceiptStore(options.c.env, runtime.receiptStore);
-      await persistReceiptIfRequested({
-        shouldPersist: true,
-        receiptStore: store,
-        receipt: signed,
-      }).catch(() => {});
-    }
-
+    // Sandbox receipts are strictly ephemeral/inline and NEVER persisted to production D1/Merkle,
+    // even when X-Wireseal-Persist-Receipt: true is sent on unauthenticated /v1/sandbox/* calls.
     return signed;
   } catch {
     return null;

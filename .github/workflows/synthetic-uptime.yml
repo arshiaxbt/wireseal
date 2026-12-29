@@ -63,7 +63,16 @@ jobs:
               url: 'https://api.wireseal.dev/v1/transparency/checkpoint',
               check: async (res) => {
                 const t = await res.text();
-                return t.includes('wireseal.dev/transparency/v1') ? null : 'Invalid checkpoint note';
+                const lines = t.trim().split('\n');
+                if (lines[0] !== 'wireseal.dev/transparency/v1') {
+                  return 'Invalid checkpoint origin';
+                }
+                const treeSizeLine = (lines[1] || '').trim();
+                const treeSize = Number.parseInt(treeSizeLine, 10);
+                if (!/^[1-9][0-9]*$/.test(treeSizeLine) || !Number.isSafeInteger(treeSize) || treeSize <= 0) {
+                  return `Invalid or non-positive checkpoint treeSize: "${treeSizeLine}"`;
+                }
+                return null;
               },
             },
             {
@@ -78,6 +87,27 @@ jobs:
               check: async (res) => {
                 const j = await res.json();
                 if (!j?.result?.stateless) return 'server/discover missing stateless:true';
+                return null;
+              },
+            },
+            {
+              name: 'Docs MCP SEP-1865 MCP Apps',
+              url: 'https://api.wireseal.dev/docs/mcp',
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Mcp-Method': 'resources/list',
+              },
+              body: JSON.stringify({ jsonrpc: '2.0', id: 'uptime-apps-1', method: 'resources/list' }),
+              check: async (res) => {
+                const j = await res.json();
+                const resources = j?.result?.resources;
+                if (!Array.isArray(resources)) return 'resources/list missing resources array';
+                const picker = resources.find((r) => r && r.uri === 'ui://wireseal/model-picker');
+                if (!picker) return 'Missing SEP-1865 widget ui://wireseal/model-picker';
+                if (picker.mimeType !== 'text/html;profile=mcp-app') {
+                  return `Unexpected MCP App mimeType: ${String(picker.mimeType)}`;
+                }
                 return null;
               },
             },

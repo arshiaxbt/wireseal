@@ -60,6 +60,7 @@ export const DEFAULT_COMPACT_BATCH_LIMIT = 500;
 export const DEFAULT_RECEIPT_RETENTION_DAYS = 7;
 const MAX_COMPACTION_LOG_ATTEMPTS = 3;
 const QUARANTINE_INCIDENTS_LIMIT = 50;
+const SANDBOX_UPSTREAM_PROVIDER = 'wireseal-sandbox';
 
 function isConcurrentDuplicateLogEntryError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
@@ -1130,7 +1131,11 @@ export async function runBatchCompaction(
         await publish([]);
         if (compactedIds.size >= batchLimit) break;
       }
-      unmerklized = await store.listUnmerklizedReceipts(batchLimit - compactedIds.size);
+      const rawUnmerklized = await store.listUnmerklizedReceipts(batchLimit - compactedIds.size);
+      // Defense-in-depth: never compact ephemeral sandbox receipts into the production Merkle log.
+      unmerklized = rawUnmerklized.filter(
+        (item) => item.receipt.upstreamProvider !== SANDBOX_UPSTREAM_PROVIDER,
+      );
       if (unmerklized.length) {
         await publish(unmerklized.map((item) => item.receipt));
       } else if (treeSize === 0 && checkpoint === null) {

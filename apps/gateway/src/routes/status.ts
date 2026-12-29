@@ -28,6 +28,7 @@ import {
   saveUserPoolPreferences,
   verifyInternalSecretHeader,
 } from '../lib/auth.js';
+import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
   fetchLiveMultiProviderCatalogSync,
   isModelLiveAvailable,
@@ -757,38 +758,8 @@ export const statusRoute = new Hono<AppEnv>()
     );
   })
   .post('/v1/account/cooldowns/clear', async (c) => {
-    let rawBody: unknown;
-    try {
-      rawBody = await c.req.json();
-    } catch {
-      return c.json(
-        {
-          error: {
-            message: 'Request body must be valid JSON.',
-            type: 'invalid_request_error',
-            code: 'invalid_json',
-          },
-        },
-        400,
-      );
-    }
-
-    const parsed = ClearCooldownBodySchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          error: {
-            message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
-            type: 'invalid_request_error',
-            code: 'invalid_request_schema',
-          },
-        },
-        400,
-      );
-    }
-
     const internalAuth = await verifyInternalSecretHeader(c.req.raw.headers, c.env);
-    let targetUserId: string;
+    let authenticatedUserId: string | null = null;
 
     if (internalAuth.present) {
       if (!internalAuth.configured) {
@@ -815,19 +786,6 @@ export const statusRoute = new Hono<AppEnv>()
           401,
         );
       }
-      if (!parsed.data.userId) {
-        return c.json(
-          {
-            error: {
-              message: 'Body field "userId" is required when authenticating with X-Wireseal-Internal-Secret.',
-              type: 'invalid_request_error',
-              code: 'missing_user_id',
-            },
-          },
-          400,
-        );
-      }
-      targetUserId = parsed.data.userId;
     } else {
       const auth = await authenticateRequest(c);
       if (!auth.ok) {
@@ -867,7 +825,73 @@ export const statusRoute = new Hono<AppEnv>()
           403,
         );
       }
-      if (parsed.data.userId && parsed.data.userId !== auth.principal.userId) {
+      authenticatedUserId = auth.principal.userId;
+    }
+
+    const bodyResult = await readBoundedRequestText(c);
+    if (!bodyResult.ok) {
+      return c.json(
+        {
+          error: {
+            message:
+              bodyResult.reason === 'too_large'
+                ? 'Request body exceeds maximum 8 MiB limit.'
+                : 'Failed to read request body.',
+            type: 'invalid_request_error',
+            code: bodyResult.reason === 'too_large' ? 'payload_too_large' : 'invalid_body',
+          },
+        },
+        bodyResult.reason === 'too_large' ? 413 : 400,
+      );
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = JSON.parse(bodyResult.text);
+    } catch {
+      return c.json(
+        {
+          error: {
+            message: 'Request body must be valid JSON.',
+            type: 'invalid_request_error',
+            code: 'invalid_json',
+          },
+        },
+        400,
+      );
+    }
+
+    const parsed = ClearCooldownBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: {
+            message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+            type: 'invalid_request_error',
+            code: 'invalid_request_schema',
+          },
+        },
+        400,
+      );
+    }
+
+    let targetUserId: string;
+    if (internalAuth.present) {
+      if (!parsed.data.userId) {
+        return c.json(
+          {
+            error: {
+              message: 'Body field "userId" is required when authenticating with X-Wireseal-Internal-Secret.',
+              type: 'invalid_request_error',
+              code: 'missing_user_id',
+            },
+          },
+          400,
+        );
+      }
+      targetUserId = parsed.data.userId;
+    } else {
+      if (parsed.data.userId && parsed.data.userId !== authenticatedUserId) {
         return c.json(
           {
             error: {
@@ -879,7 +903,7 @@ export const statusRoute = new Hono<AppEnv>()
           403,
         );
       }
-      targetUserId = auth.principal.userId;
+      targetUserId = authenticatedUserId!;
     }
 
     // Immediately evict this isolate's RAM credential cache so freshly connected OAuth/BYOK keys
@@ -1012,38 +1036,8 @@ export const statusRoute = new Hono<AppEnv>()
   .put('/v1/account/pool-preferences', async (c) => {
     const runtime = c.get('runtime');
     const nowMs = runtime.now();
-    let rawBody: unknown;
-    try {
-      rawBody = await c.req.json();
-    } catch {
-      return c.json(
-        {
-          error: {
-            message: 'Request body must be valid JSON.',
-            type: 'invalid_request_error',
-            code: 'invalid_json',
-          },
-        },
-        400,
-      );
-    }
-
-    const parsed = PoolPreferencesBodySchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          error: {
-            message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
-            type: 'invalid_request_error',
-            code: 'invalid_request_schema',
-          },
-        },
-        400,
-      );
-    }
-
     const internalAuth = await verifyInternalSecretHeader(c.req.raw.headers, c.env);
-    let targetUserId: string;
+    let authenticatedUserId: string | null = null;
 
     if (internalAuth.present) {
       if (!internalAuth.configured) {
@@ -1070,25 +1064,6 @@ export const statusRoute = new Hono<AppEnv>()
           401,
         );
       }
-      const resolvedInternalUserId =
-        parsed.data.userId ||
-        c.req.header('x-wireseal-user-id')?.trim() ||
-        c.req.query('userId')?.trim() ||
-        '';
-      if (!resolvedInternalUserId) {
-        return c.json(
-          {
-            error: {
-              message:
-                'Field "userId" or header "X-Wireseal-User-Id" is required when authenticating with X-Wireseal-Internal-Secret.',
-              type: 'invalid_request_error',
-              code: 'missing_user_id',
-            },
-          },
-          400,
-        );
-      }
-      targetUserId = resolvedInternalUserId;
     } else {
       const auth = await authenticateRequest(c);
       if (!auth.ok) {
@@ -1128,7 +1103,79 @@ export const statusRoute = new Hono<AppEnv>()
           403,
         );
       }
-      if (parsed.data.userId && parsed.data.userId !== auth.principal.userId) {
+      authenticatedUserId = auth.principal.userId;
+    }
+
+    const bodyResult = await readBoundedRequestText(c);
+    if (!bodyResult.ok) {
+      return c.json(
+        {
+          error: {
+            message:
+              bodyResult.reason === 'too_large'
+                ? 'Request body exceeds maximum 8 MiB limit.'
+                : 'Failed to read request body.',
+            type: 'invalid_request_error',
+            code: bodyResult.reason === 'too_large' ? 'payload_too_large' : 'invalid_body',
+          },
+        },
+        bodyResult.reason === 'too_large' ? 413 : 400,
+      );
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = JSON.parse(bodyResult.text);
+    } catch {
+      return c.json(
+        {
+          error: {
+            message: 'Request body must be valid JSON.',
+            type: 'invalid_request_error',
+            code: 'invalid_json',
+          },
+        },
+        400,
+      );
+    }
+
+    const parsed = PoolPreferencesBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: {
+            message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+            type: 'invalid_request_error',
+            code: 'invalid_request_schema',
+          },
+        },
+        400,
+      );
+    }
+
+    let targetUserId: string;
+    if (internalAuth.present) {
+      const resolvedInternalUserId =
+        parsed.data.userId ||
+        c.req.header('x-wireseal-user-id')?.trim() ||
+        c.req.query('userId')?.trim() ||
+        '';
+      if (!resolvedInternalUserId) {
+        return c.json(
+          {
+            error: {
+              message:
+                'Field "userId" or header "X-Wireseal-User-Id" is required when authenticating with X-Wireseal-Internal-Secret.',
+              type: 'invalid_request_error',
+              code: 'missing_user_id',
+            },
+          },
+          400,
+        );
+      }
+      targetUserId = resolvedInternalUserId;
+    } else {
+      if (parsed.data.userId && parsed.data.userId !== authenticatedUserId) {
         return c.json(
           {
             error: {
@@ -1140,7 +1187,7 @@ export const statusRoute = new Hono<AppEnv>()
           403,
         );
       }
-      targetUserId = auth.principal.userId;
+      targetUserId = authenticatedUserId!;
     }
 
     const saved = await saveUserPoolPreferences({

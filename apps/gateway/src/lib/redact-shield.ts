@@ -67,11 +67,11 @@ export function parseRedactMode(headers: Headers): RedactMode {
 
 interface SecretDetectionRule {
   readonly regex: RegExp;
-  readonly mode: 'whole' | 'value' | 'url-trim' | 'env-value' | 'json-env-value';
+  readonly mode: 'whole' | 'value' | 'url-trim' | 'env-value' | 'json-env-value' | 'escaped-json-env-value';
 }
 
 const SENSITIVE_ENV_KEY_REGEX =
-  /^(?:[A-Za-z0-9_]{0,64}_)?(PASSWORD|PASSWD|PASS|SECRET_?KEY|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|CLIENT_?SECRET|DATABASE_URL|DB_URL)$/i;
+  /^(?:[A-Za-z0-9_-]{0,64}[_-])?(PASSWORD|PASSWD|PASS|SECRET[_-]?KEY|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|AUTH[_-]?KEY|CLIENT[_-]?SECRET|DATABASE_URL|DB_URL)$/i;
 
 const IGNORED_ENV_SECRET_EXACT = new Set([
   'password',
@@ -132,7 +132,7 @@ const IGNORED_ENV_SECRET_EXACT = new Set([
 function isIgnoredEnvSecretValue(value: string, keySuffix: string): boolean {
   const trimmed = value.trim();
   if (trimmed.length < 6) return true;
-  if (trimmed.startsWith('$')) return true;
+  if (/^\$(?:[A-Z_][A-Z0-9_]*|\{[^}]+\})$/.test(trimmed)) return true;
   if (/^<[^>]+>$/.test(trimmed)) return true;
   if (/^\[[^\]]+\]$/.test(trimmed)) return true;
   if (/^\{\{[^}]+\}\}$/.test(trimmed)) return true;
@@ -157,13 +157,15 @@ function isIgnoredEnvSecretValue(value: string, keySuffix: string): boolean {
  * atomically as a single secret rather than partially matched as an email address.
  */
 const SECRET_RULES: readonly SecretDetectionRule[] = [
-  // DB / broker URLs and HTTP URLs with userinfo. Stop before JSON escapes.
+  // DB / broker URLs and HTTP URLs with userinfo (including JSON-escaped `\/` slashes).
   {
-    regex: /(?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^\s"'`<>\\]+/gi,
+    regex:
+      /(?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|amqp):\\?\/\\?\/(?:\\\/|[^\s"'`<>\\])+/gi,
     mode: 'url-trim',
   },
   {
-    regex: /https?:\/\/(?=[^\s"'\x60<>\\/?#@]+@)[^\s"'\x60<>\\]+/gi,
+    regex:
+      /https?:\\?\/\\?\/(?=(?:[^\s"'\x60<>\\/?#@]|\\(?!["'\\/]))+@)(?:\\\/|[^\s"'\x60<>\\])+/gi,
     mode: 'url-trim',
   },
   // Capture entire values before matching provider-specific substrings inside them.
@@ -171,7 +173,12 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
     regex: /([?&](?:access_token|api[_-]?key|token|client_secret|password)=)[^\s"'\x60<>\\&#]+/gi,
     mode: 'value',
   },
-  { regex: /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{20,}/gi, mode: 'value' },
+  {
+    regex:
+      /((?:\\?["']?(?:Proxy-)?Authorization\\?["']?[ \t]*:[ \t]*\\?["']?)Basic[ \t]+)[A-Za-z0-9+/=_-]{8,}/gi,
+    mode: 'value',
+  },
+  { regex: /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, mode: 'value' },
   // Start only once per token, including on long runs of repeated JWT prefixes.
   {
     regex: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
@@ -187,20 +194,37 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
   { regex: /(?<![A-Za-z0-9_-])nvapi-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])gsk_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
-  { regex: /(?<![A-Za-z0-9_-])AKIA[0-9A-Z]{16}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])hf_[A-Za-z0-9]{16,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])xai-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])npm_[A-Za-z0-9]{16,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])pypi-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])sk_(?:kitani|car)_[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])kilo_(?:pat|bot)_[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])rqsty-[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])vaaya_sk_[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])kado_(?:live|eu)_[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])thk_live_[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
+  { regex: /(?<![A-Za-z0-9_-])rc_live_[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
   { regex: /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, mode: 'whole' },
-  // Plain env/config assignments (e.g. `export DB_PASSWORD="value"`, `SECRET_KEY=value`, `db_pass: value`).
+  // Plain env/config assignments and HTTP headers (e.g. `export DB_PASSWORD="value"`, `X-API-Key: value`, `X-Goog-Api-Key: value`).
   // Allows inline `;` in unquoted values (trailing `;` is trimmed in scrubCredentials) and opposite quote inside quotes.
   {
     regex:
-      /(?<![A-Za-z0-9_?&])((?:export[ \t]+)?(?:[A-Za-z0-9_]{0,64}_)?(PASSWORD|PASSWD|PASS|SECRET_?KEY|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|CLIENT_?SECRET|DATABASE_URL|DB_URL)(?:[ \t]*=[ \t]*(?!=)|:[ \t]+))(?:"((?:[^"\\\r\n]|\\.){6,1024})"|'((?:[^'\\\r\n]|\\.){6,1024})'|([^\s"'`<>\\,()}\]]{6,1024}))/gi,
+      /(?<![A-Za-z0-9_?&-])((?:export[ \t]+)?(?:[A-Za-z0-9_-]{0,64}[_-])?(PASSWORD|PASSWD|PASS|SECRET[_-]?KEY|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|AUTH[_-]?KEY|CLIENT[_-]?SECRET|DATABASE_URL|DB_URL)(?:[ \t]*=[ \t]*(?!=)|:[ \t]+))(?:"((?:[^"\\\r\n]|\\.){6,1024})"|'((?:[^'\\\r\n]|\\.){6,1024})'|([^\s"'`<>\\,()}\]]{6,1024}))/gi,
     mode: 'env-value',
   },
   // Quoted JSON / JS object properties embedded in prose or logs (e.g. `{"DB_PASSWORD": "value"}`).
   {
     regex:
-      /(["'])(?:[A-Za-z0-9_]{0,64}_)?(PASSWORD|PASSWD|PASS|SECRET_?KEY|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|CLIENT_?SECRET|DATABASE_URL|DB_URL)\1[ \t]*:[ \t]*(?:"((?:[^"\\\r\n]|\\.){6,1024})"|'((?:[^'\\\r\n]|\\.){6,1024})')/gi,
+      /(["'])(?:[A-Za-z0-9_-]{0,64}[_-])?(PASSWORD|PASSWD|PASS|SECRET[_-]?KEY|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|AUTH[_-]?KEY|CLIENT[_-]?SECRET|DATABASE_URL|DB_URL)\1[ \t]*:[ \t]*(?:"((?:[^"\\\r\n]|\\.){6,1024})"|'((?:[^'\\\r\n]|\\.){6,1024})')/gi,
     mode: 'json-env-value',
+  },
+  // JSON-escaped object properties inside log strings (e.g. `\"DB_PASSWORD\": \"secret\"`).
+  {
+    regex:
+      /\\"(?:[A-Za-z0-9_-]{0,64}[_-])?(PASSWORD|PASSWD|PASS|SECRET[_-]?KEY|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|AUTH[_-]?KEY|CLIENT[_-]?SECRET|DATABASE_URL|DB_URL)\\"[ \t]*:[ \t]*\\"((?:[^"\\\r\n]|\\(?!")){6,1024})\\"/gi,
+    mode: 'escaped-json-env-value',
   },
   // A word boundary would retry the entire remaining local part after every dot.
   { regex: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, mode: 'whole' },
@@ -311,13 +335,26 @@ class SecretScrubberState {
           const checkValue =
             !isQuoted && candidate.startsWith('[') && view.text[end] === ']'
               ? `${candidate}]`
-              : candidate;
+              : !isQuoted && candidate.startsWith('${') && view.text[end] === '}'
+                ? `${candidate}}`
+                : !isQuoted && candidate.startsWith('{{') && view.text.slice(end, end + 2) === '}}'
+                  ? `${candidate}}}`
+                  : candidate;
           if (isIgnoredEnvSecretValue(checkValue, keySuffix)) continue;
         } else if (rule.mode === 'json-env-value') {
           const keySuffix = match[2]!;
           const val = match[3] ?? match[4];
           if (val === undefined) continue;
           end = match.index + match[0].length - 1;
+          start = end - val.length;
+          const candidate = view.text.slice(start, end);
+          if (candidate.includes(`${PLACEHOLDER_PREFIX}${this.nonce}_`)) continue;
+          if (isIgnoredEnvSecretValue(candidate, keySuffix)) continue;
+        } else if (rule.mode === 'escaped-json-env-value') {
+          const keySuffix = match[1]!;
+          const val = match[2];
+          if (val === undefined) continue;
+          end = match.index + match[0].length - 2;
           start = end - val.length;
           const candidate = view.text.slice(start, end);
           if (candidate.includes(`${PLACEHOLDER_PREFIX}${this.nonce}_`)) continue;
@@ -344,6 +381,26 @@ class SecretScrubberState {
   }
 }
 
+const MEDIA_URL_SENSITIVE_QUERY_PARAM_REGEX =
+  /([?&](?:api[_-]?key|key|token|secret|client_secret|access_token|password|sig|auth)=)([^\s"'\x60<>\\&#]+)/gi;
+
+function scrubMediaUrl(url: string, state: SecretScrubberState): string {
+  if (!url || isBase64DataUri(url)) return url;
+  // First run standard credential scrubbing (catches `https://user:pass@host`, API keys, etc.).
+  let current = state.scrubString(url);
+  // Also scrub sensitive media URL query parameters (`key`, `secret`, `sig`, `auth`, `api_key`, `token`, `access_token`).
+  current = current.replace(
+    MEDIA_URL_SENSITIVE_QUERY_PARAM_REGEX,
+    (full, prefix: string, value: string) => {
+      if (state.placeholderToSecret.has(value) || value.includes(`${PLACEHOLDER_PREFIX}${state.nonce}_`)) {
+        return full;
+      }
+      return `${prefix}${state.register(value)}`;
+    },
+  );
+  return current;
+}
+
 function scrubContentParts(
   parts: readonly NormalizedContentPart[],
   state: SecretScrubberState,
@@ -352,6 +409,18 @@ function scrubContentParts(
     if (part.type === 'text') {
       const nextText = scrubSerializedJsonOrString(part.text, state, true);
       return nextText === part.text ? part : { ...part, text: nextText };
+    }
+    if (part.type === 'image_url') {
+      const nextUrl = scrubMediaUrl(part.image_url.url, state);
+      return nextUrl === part.image_url.url
+        ? part
+        : { ...part, image_url: { ...part.image_url, url: nextUrl } };
+    }
+    if (part.type === 'video_url') {
+      const nextUrl = scrubMediaUrl(part.video_url.url, state);
+      return nextUrl === part.video_url.url
+        ? part
+        : { ...part, video_url: { ...part.video_url, url: nextUrl } };
     }
     return part;
   });
@@ -382,7 +451,7 @@ function isRawBase64MediaBlob(value: string): boolean {
   // emails (`@`), JWTs (`.`), PEMs (`-`/`\n`), Bearer tokens (` `), and API keys with `-`/`_`.
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)) return false;
   // Never treat standalone fixed-format alphanumeric AWS / Google API keys as base64 media!
-  if (/^AKIA[0-9A-Z]{16}$/.test(trimmed)) return false;
+  if (/^(?:AKIA|ASIA)[0-9A-Z]{16}$/.test(trimmed)) return false;
   if (/^AIza[A-Za-z0-9]{30,45}$/.test(trimmed)) return false;
   return true;
 }
@@ -395,6 +464,12 @@ function scrubJsonStringLeaf(
   if (isBase64DataUri(value)) return value;
   const scrubbed = state.scrubString(value);
   if (parentKey && scrubbed === value) {
+    if (/^(?:proxy-)?authorization$/i.test(parentKey)) {
+      const basicMatch = /^(Basic[ \t]+)([A-Za-z0-9+/=_-]{8,})$/i.exec(value);
+      if (basicMatch) {
+        return `${basicMatch[1]!}${state.register(basicMatch[2]!)}`;
+      }
+    }
     const keyMatch = SENSITIVE_ENV_KEY_REGEX.exec(parentKey);
     if (keyMatch && !isIgnoredEnvSecretValue(value, keyMatch[1]!)) {
       return state.register(value);

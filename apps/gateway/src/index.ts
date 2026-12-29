@@ -14,6 +14,7 @@ import {
   type UserCredentialsListResolver,
 } from './env.js';
 import { AuthBackendUnavailableError, hasAuthHeader, verifySelfHostApiKey } from './lib/auth.js';
+import { MAX_INFERENCE_BODY_BYTES, readBoundedRequestBytes } from './lib/body-limit.js';
 import { DEFAULT_WEB_ORIGIN, getRequestOrigin, resolveWebOriginForOAuth } from './lib/origin.js';
 import { QuotaCoordinatorDO } from './lib/quota-do.js';
 import { HEADER_WIRESEAL_COMPAT_FALLBACK } from './lib/receipt-stream.js';
@@ -306,13 +307,30 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         subApp.route('/', sandboxRoute);
         const rewrittenUrl = new URL(reqUrl.toString());
         rewrittenUrl.pathname = sandboxTargetPath;
+        let forwardedBody: Uint8Array<ArrayBuffer> | undefined;
+        if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+          const bodyRead = await readBoundedRequestBytes(c, MAX_INFERENCE_BODY_BYTES);
+          if (!bodyRead.ok) {
+            return c.json(
+              {
+                error: {
+                  message:
+                    bodyRead.reason === 'too_large'
+                      ? 'Request body exceeds maximum 8 MiB limit.'
+                      : 'Failed to read request body.',
+                  type: 'invalid_request_error',
+                  code: bodyRead.reason === 'too_large' ? 'payload_too_large' : 'invalid_body',
+                },
+              },
+              bodyRead.reason === 'too_large' ? 413 : 400,
+            );
+          }
+          forwardedBody = bodyRead.bytes;
+        }
         const forwardedReq = new Request(rewrittenUrl.toString(), {
           method: c.req.method,
           headers: c.req.raw.headers,
-          body:
-            c.req.method === 'GET' || c.req.method === 'HEAD'
-              ? undefined
-              : await c.req.raw.arrayBuffer(),
+          body: forwardedBody,
         });
         let execCtx: unknown;
         try {

@@ -1245,9 +1245,15 @@ async function fetchOpenRouterEndpointsQuantization(options: {
             const res = await options.fetchImpl(url, {
               method: 'GET',
               headers: { Accept: 'application/json' },
+              redirect: 'manual',
               signal: AbortSignal.timeout(ENDPOINTS_FETCH_TIMEOUT_MS),
             });
+            if (res.status >= 300 && res.status < 400) {
+              await res.body?.cancel().catch(() => {});
+              return;
+            }
             if (!res.ok) {
+              await res.body?.cancel().catch(() => {});
               if (res.status === 404) continue;
               return;
             }

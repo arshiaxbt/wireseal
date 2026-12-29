@@ -1360,12 +1360,19 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     headers: c.req.raw.headers,
     modifiers: effectiveModifiers,
   });
-  if (onlineActive && effectiveZdrOnly && !isOnlineAllowedWithZdr(c.req.raw.headers)) {
+  const keyLocksZdr = auth.principal.zdrOnly === true;
+  if (
+    onlineActive &&
+    effectiveZdrOnly &&
+    (keyLocksZdr || !isOnlineAllowedWithZdr(c.req.raw.headers))
+  ) {
     return responsesError(
       422,
       'invalid_request_error',
       'zdr_online_conflict',
-      'Live web search (:online / X-Wireseal-Online) conflicts with Zero-Data-Retention (:zdr). Pass X-Wireseal-Allow-Online-With-Zdr: true to explicitly override.',
+      keyLocksZdr
+        ? 'Live web search (:online / X-Wireseal-Online) is prohibited for ZDR-locked API keys and cannot be overridden with X-Wireseal-Allow-Online-With-Zdr.'
+        : 'Live web search (:online / X-Wireseal-Online) conflicts with Zero-Data-Retention (:zdr). Pass X-Wireseal-Allow-Online-With-Zdr: true to explicitly override.',
     );
   }
 

@@ -669,7 +669,12 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
     expect(card.description).toBe(GATEWAY_MCP_DESCRIPTION);
     expect(GATEWAY_MCP_DESCRIPTION.length).toBeLessThanOrEqual(100);
     expect(card._meta).toEqual(MCP_DISCOVERY_META);
-    expect(cardTools.map((tool) => tool.name)).toEqual([...PUBLIC_MCP_TOOLS, ...AUTHENTICATED_MCP_TOOLS]);
+    expect(cardTools.map((tool) => tool.name)).toEqual([
+      ...PUBLIC_MCP_TOOLS,
+      ...AUTHENTICATED_MCP_TOOLS,
+      'wireseal_get_live_observatory',
+      'wireseal_can_run',
+    ]);
     expect(cardTools[0]?.outputSchema).toMatchObject({
       properties: { models: { items: { properties: {
         routes: { items: { properties: { live_available: { type: 'boolean' } } } },
@@ -715,7 +720,15 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
     expect(docsCard.title).toBe('Wireseal Documentation MCP');
     expect(docsCard.transport.endpoint).toBe('https://api.wireseal.dev/docs/mcp');
     expect(docsCard.authentication.schemes).toEqual(['none']);
-    expect(docsCard.tools.map((t) => t.name)).toEqual(['search_docs', 'get_docs_page', 'get_endpoint']);
+    expect(docsCard.tools.map((t) => t.name)).toEqual([
+      'search_docs',
+      'get_docs_page',
+      'get_endpoint',
+      'list_free_models',
+      'verify_receipt',
+      'get_live_observatory',
+      'wireseal_can_run',
+    ]);
   });
 
   it('serves zero-auth read-only Docs MCP at /docs/mcp supporting initialize, tools/list, search_docs, get_docs_page, and get_endpoint', async () => {
@@ -737,6 +750,10 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
       'search_docs',
       'get_docs_page',
       'get_endpoint',
+      'list_free_models',
+      'verify_receipt',
+      'get_live_observatory',
+      'wireseal_can_run',
     ]);
 
     const sseRes = await app.request(
@@ -786,7 +803,7 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
         }>;
       };
     };
-    expect(listJson.result.tools).toHaveLength(3);
+    expect(listJson.result.tools).toHaveLength(7);
     for (const tool of listJson.result.tools) {
       expect(tool.description.length).toBeGreaterThanOrEqual(110);
       expect(tool.outputSchema.type).toBe('object');

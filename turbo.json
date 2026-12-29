@@ -11,6 +11,12 @@
     "test": {
       "dependsOn": ["^build"]
     },
+    "wireseal-verify#test": {
+      "dependsOn": ["build"]
+    },
+    "@wireseal/cli#test": {
+      "dependsOn": ["build"]
+    },
     "lint": {
       "dependsOn": ["^lint"]
     },

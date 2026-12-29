@@ -1613,5 +1613,26 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     });
     const filtered = JSON.parse((await unavailable.get(KV_MODELS_STATUS_KEY))!);
     expect(filtered['stepfun-ai/step-5-preview']).toMatchObject({ liveAvailable: false, verificationState: 'offline' });
+
+    // The same account-quota catalog policy must apply on a cold verifier and a warm gateway.
+    const quotaCatalog = createInstrumentedKV();
+    await runBatchCompaction({
+      env: { ...env, GATEWAY_KV: quotaCatalog },
+      store,
+      nowMs,
+      fetchFn: async input => {
+        const url = String(input);
+        const id = url.includes('freeinference.org') ? 'glm-5.3-flash'
+          : url.includes('proxy.gonkabroker.com') ? 'deepseek-ai/DeepSeek-V4-Flash-0731'
+          : url.includes('synap402.com') ? 'meta/muse-glimmer-30b' : null;
+        return Response.json({ data: [
+          { id: id ?? 'other', pricing: { prompt: '0.5', completion: '1' }, output_modalities: ['text'] },
+        ] });
+      },
+    });
+    const quotas = JSON.parse((await quotaCatalog.get(KV_MODELS_STATUS_KEY))!);
+    expect(quotas['z-ai/glm-5.3-flash']).toMatchObject({ liveAvailable: true, activeProvider: 'freeinference' });
+    expect(quotas['deepseek/deepseek-v4.1-flash-1017']).toMatchObject({ liveAvailable: true, activeProvider: 'gonka' });
+    expect(quotas['meta/muse-glimmer-30b']).toMatchObject({ liveAvailable: true, activeProvider: 'synap402' });
   });
 });

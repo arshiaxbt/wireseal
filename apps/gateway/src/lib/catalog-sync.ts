@@ -2,6 +2,7 @@
 import {
   ALL_MODELS,
   hasCatalogModelRows,
+  isBlockRunFreeRow,
   extractLiveBlockRunFreeIds,
   extractLiveKiloGatewayFreeIds,
   extractLiveModelScopeIds,
@@ -1143,6 +1144,7 @@ async function fetchSingleProviderLive(
   nowMs: number,
 ): Promise<{
   readonly ids: string[];
+  readonly unavailableFreeIds?: ReadonlySet<string>;
   readonly source: CatalogSyncSource;
   readonly syncedAt: string | null;
   readonly reason?: string;
@@ -1196,8 +1198,14 @@ async function fetchSingleProviderLive(
       };
     }
 
+    const rows = (json as { data?: unknown } | null)?.data;
+    const unavailableFreeIds = provider === 'blockrun' && !ids.length && Array.isArray(rows)
+      ? new Set<string>(rows.filter(row => row?.available === false && isBlockRunFreeRow(row))
+        .map(row => row.id.trim()))
+      : undefined;
     return {
       ids,
+      unavailableFreeIds,
       source: 'live-fetch',
       syncedAt: new Date(nowMs).toISOString(),
     };
@@ -1362,17 +1370,18 @@ async function runDeduplicatedLiveMultiRefresh(
             : { ...previous, source: 'memory-cache' };
         continue;
       }
-      // Guard BlockRun against transient empty-availability blips overwriting previously valid IDs.
+      // Only carry over routes still explicitly free during a temporary availability blip.
+      // A paid flip or removed ID must displace stale KV even if no other provider refreshed.
       if (
-        provider === 'blockrun' &&
-        raw.source === 'live-fetch' &&
-        raw.ids.length === 0 &&
+        raw.unavailableFreeIds?.size &&
         previousIsUsable &&
         previous &&
         previous.ids.length > 0 &&
         previous.source !== 'provider-offline'
       ) {
-        providerCacheMap[provider] = { ...previous, source: 'kv-cache' };
+        const ids = previous.ids.filter(id => raw.unavailableFreeIds?.has(id));
+        anyLive = true;
+        providerCacheMap[provider] = { ...previous, ids, source: 'kv-cache' };
         continue;
       }
       if (raw.source === 'live-fetch' || raw.source === 'provider-offline') {

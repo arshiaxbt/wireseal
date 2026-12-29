@@ -33,6 +33,39 @@ function makeOkCompletion(model: string): Response {
 }
 
 describe('v90: kilo-gateway parameter stripping, silent-swap normalization, and api grader polish', () => {
+  it.each([false, true])('drops paid and removed BlockRun routes when refreshing a stale catalog (free outage: %s)', async (unavailable) => {
+    resetCatalogSyncCacheForTests();
+    const nowMs = Date.now();
+    const fetchedAtMs = nowMs - 20 * 60_000;
+    const syncedAt = new Date(fetchedAtMs).toISOString();
+    const kv = new MockKVNamespace();
+    kv.seed(KV_CATALOG_LIVE_KEY, {
+      version: 2, fetchedAtMs, syncedAt, quantization: {},
+      providers: { blockrun: { ids: ['changed', 'removed', 'priced', 'still-free'], source: 'live-fetch', syncedAt } },
+    });
+    const writes: Promise<unknown>[] = [];
+    const env = createBaseTestEnv({ GATEWAY_KV: kv });
+    const fetchImpl = async (input: RequestInfo | URL) => String(input).includes('blockrun.ai')
+      ? Response.json({ data: [
+          { id: 'changed', billing_mode: 'paid', available: false },
+          { id: 'priced', billing_mode: 'free', pricing: { per_second: 1 }, available: false },
+          ...(unavailable ? [
+            { id: 'still-free', billing_mode: 'free', available: false },
+            { id: 'new', billing_mode: 'free', available: false },
+          ] : []),
+        ] })
+      : new Response(null, { status: 503 });
+    await fetchLiveMultiProviderCatalogSync({ env, nowMs, fetchImpl, onBackgroundWrite: p => writes.push(p) });
+    await Promise.all(writes);
+    for (const cold of [false, true]) {
+      if (cold) resetCatalogSyncCacheForTests();
+      const { providers } = await fetchLiveMultiProviderCatalogSync({ env, nowMs, fetchImpl });
+      expect([...providers.blockrun.ids]).toEqual(unavailable ? ['still-free'] : []);
+      expect(providers.blockrun.source).not.toBe('fallback-catalog');
+    }
+    resetCatalogSyncCacheForTests();
+  });
+
   it('proactively strips unsupported kilo-gateway params on nemotron free models while preserving supported fields and converting json_schema', async () => {
     const sentBodies: Array<Record<string, unknown>> = [];
     const fetchImpl: typeof globalThis.fetch = async (_input, init) => {

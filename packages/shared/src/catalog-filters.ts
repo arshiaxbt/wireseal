@@ -91,6 +91,38 @@ export function hasPositiveNonZeroPrice(value: unknown): boolean {
   return false;
 }
 
+function hasPaidLabel(row: Record<string, unknown>): boolean {
+  const tier = typeof row.tier === 'string' ? row.tier.trim().toLowerCase() : '';
+  return row.isFree === false || row.is_free === false || row.billing_mode === 'paid' ||
+    tier === 'paid' || tier === 'premium' || tier === 'pro';
+}
+
+const PRICE_FIELDS = [
+  'input_price', 'output_price', 'input_cost', 'output_cost', 'prompt_price', 'completion_price',
+  'prompt_per_million', 'completion_per_million', 'input_token_price', 'output_token_price',
+];
+const NESTED_PRICE_FIELDS = [
+  ...PRICE_FIELDS, 'prompt', 'completion', 'input', 'output', 'request', 'per_image', 'per_track', 'per_second',
+];
+
+function isPaidPriceEntry(price: unknown): boolean {
+  if (hasPositiveNonZeroPrice(price)) return true;
+  if (!price || typeof price !== 'object') return false;
+  const fields = price as Record<string, unknown>;
+  return NESTED_PRICE_FIELDS.some(key => hasPositiveNonZeroPrice(fields[key]));
+}
+
+// Keep the runtime and discovery scanner in agreement when a provider adds a
+// paid tier, changes price units, or leaves an old free flag in place.
+function hasPaidPricing(row: Record<string, unknown>): boolean {
+  if (hasPaidLabel(row) || PRICE_FIELDS.some(key => hasPositiveNonZeroPrice(row[key]))) return true;
+  if (Array.isArray(row.pricing) ? row.pricing.some(isPaidPriceEntry) : isPaidPriceEntry(row.pricing)) return true;
+  const tiers = row.pricings as { prompt?: unknown; completion?: unknown } | undefined;
+  return [tiers?.prompt, tiers?.completion].some(list =>
+    Array.isArray(list) && list.some(entry => hasPositiveNonZeroPrice(entry?.value)),
+  );
+}
+
 function hasTextOutputModality(record: {
   readonly architecture?: { readonly output_modalities?: unknown };
 }): boolean {
@@ -121,7 +153,7 @@ export function isOpenRouterFreeRow(row: unknown): boolean {
 
   const pricing = record.pricing;
   if (!pricing || typeof pricing !== 'object') return false;
-  if (hasPositiveNonZeroPrice(pricing.request)) return false;
+  if (hasPaidPricing(record)) return false;
 
   const promptOk = isZeroPrice(pricing.prompt);
   const compOk =
@@ -175,24 +207,12 @@ export function isKiloFreeRow(row: unknown): boolean {
   const id = record.id.trim();
   if (!id || id.toLowerCase().includes('lyria')) return false;
 
-  if (record.isFree === false || record.is_free === false) {
-    return false;
-  }
+  if (hasPaidPricing(record)) return false;
 
   const pricing =
     record.pricing && typeof record.pricing === 'object' && !Array.isArray(record.pricing)
       ? record.pricing
       : null;
-
-  if (pricing) {
-    if (
-      hasPositiveNonZeroPrice(pricing.request) ||
-      hasPositiveNonZeroPrice(pricing.prompt) ||
-      hasPositiveNonZeroPrice(pricing.completion)
-    ) {
-      return false;
-    }
-  }
 
   const explicitFree = record.isFree === true || record.is_free === true;
   const zeroPriced =
@@ -235,45 +255,12 @@ export function extractLiveKiloGatewayFreeIds(payload: unknown): string[] {
  */
 export function isBlockRunFreeRow(row: unknown): boolean {
   if (!row || typeof row !== 'object') return false;
-  const record = row as {
-    id?: unknown;
-    billing_mode?: unknown;
-    pricing?: {
-      input?: unknown;
-      output?: unknown;
-      prompt?: unknown;
-      completion?: unknown;
-      request?: unknown;
-      per_image?: unknown;
-      per_track?: unknown;
-      per_second?: unknown;
-    };
-  };
+  const record = row as Record<string, unknown>;
   if (typeof record.id !== 'string') return false;
   const id = record.id.trim();
   if (!id || id.toLowerCase().includes('lyria')) return false;
 
-  if (record.billing_mode !== 'free') {
-    return false;
-  }
-
-  const p = record.pricing;
-  if (p && typeof p === 'object' && !Array.isArray(p)) {
-    if (
-      hasPositiveNonZeroPrice(p.input) ||
-      hasPositiveNonZeroPrice(p.output) ||
-      hasPositiveNonZeroPrice(p.prompt) ||
-      hasPositiveNonZeroPrice(p.completion) ||
-      hasPositiveNonZeroPrice(p.request) ||
-      hasPositiveNonZeroPrice(p.per_image) ||
-      hasPositiveNonZeroPrice(p.per_track) ||
-      hasPositiveNonZeroPrice(p.per_second)
-    ) {
-      return false;
-    }
-  }
-
-  return true;
+  return record.billing_mode === 'free' && !hasPaidPricing(record);
 }
 
 /**
@@ -320,6 +307,7 @@ export function extractLiveRuncrateFreeIds(payload: unknown): string[] {
     const id = record.id.trim();
     if (!id || id.toLowerCase().includes('lyria')) continue;
 
+    if (hasPaidLabel(record)) continue;
     const outMods = Array.isArray(record.output_modalities)
       ? record.output_modalities
       : record.architecture?.output_modalities;
@@ -400,35 +388,11 @@ export function extractLiveOpenAiCompatFreeIds(payload: unknown): string[] {
   const ids: string[] = [];
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
-    const record = item as {
-      id?: unknown;
-      isFree?: unknown;
-      is_free?: unknown;
-      pricing?: {
-        prompt?: unknown;
-        completion?: unknown;
-        request?: unknown;
-        input?: unknown;
-        output?: unknown;
-      };
-    };
+    const record = item as Record<string, unknown>;
     if (typeof record.id !== 'string') continue;
     const id = record.id.trim();
     if (!id || id.toLowerCase().includes('lyria')) continue;
-    if (record.isFree === false || record.is_free === false) continue;
-
-    if (record.pricing && typeof record.pricing === 'object' && !Array.isArray(record.pricing)) {
-      const p = record.pricing;
-      if (
-        hasPositiveNonZeroPrice(p.prompt) ||
-        hasPositiveNonZeroPrice(p.completion) ||
-        hasPositiveNonZeroPrice(p.request) ||
-        hasPositiveNonZeroPrice(p.input) ||
-        hasPositiveNonZeroPrice(p.output)
-      ) {
-        continue;
-      }
-    }
+    if (hasPaidPricing(record)) continue;
 
     ids.push(id);
   }
@@ -495,7 +459,7 @@ export function extractLiveRequestyFreeIds(payload: unknown): string[] {
       isStrictlyFree = isZeroPrice(record.input_price) && isZeroPrice(record.output_price);
     }
 
-    if (!isStrictlyFree) continue;
+    if (!isStrictlyFree || hasPaidPricing(record)) continue;
     if (!hasTextOutputModality(record)) continue;
 
     ids.push(id);

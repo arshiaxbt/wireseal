@@ -440,7 +440,7 @@ async function fetchLightweightLiveCatalogFallback(
     {
       provider: 'freeinference',
       url: env.FREEINFERENCE_MODELS_URL?.trim() || FREEINFERENCE_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
+      extract: extractLiveRuncrateFreeIds,
     },
     {
       provider: 'orcarouter',
@@ -501,7 +501,7 @@ async function fetchLightweightLiveCatalogFallback(
     {
       provider: 'gonka',
       url: env.GONKA_MODELS_URL?.trim() || GONKA_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
+      extract: extractLiveRuncrateFreeIds,
     },
     {
       provider: 'runcrate',
@@ -531,7 +531,7 @@ async function fetchLightweightLiveCatalogFallback(
     {
       provider: 'synap402',
       url: env.SYNAP402_MODELS_URL?.trim() || SYNAP402_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
+      extract: extractLiveRuncrateFreeIds,
     },
     {
       provider: 'moondream',

@@ -17,6 +17,7 @@ import {
   extractComboSlug,
   extractLiveBlockRunFreeIds,
   extractLiveKiloGatewayFreeIds,
+  extractLiveOpenAiCompatFreeIds,
   extractLiveOpenRouterFreeIds,
   extractLiveRuncrateFreeIds,
   FEATURED_TOP_MODELS,
@@ -1988,6 +1989,30 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(HEADER_WIRESEAL_PROVIDER_IGNORE).toBe('X-Wireseal-Provider-Ignore');
     expect(HEADER_WIRESEAL_PROVIDER_ONLY).toBe('X-Wireseal-Provider-Only');
     expect(HEADER_WIRESEAL_SORT).toBe('X-Wireseal-Sort');
+  });
+
+  it('rejects explicit paid tiers and alternate price fields even with stale free labels', () => {
+    const paid = [
+      { id: 'tier', tier: ' Premium ' },
+      { id: 'tier-pro', tier: 'pro' },
+      { id: 'tier-paid', tier: 'paid' },
+      { id: 'input', input_price: '0.1' },
+      { id: 'per-million', pricing: { prompt_per_million: '0.02' } },
+      { id: 'completion', pricing: { completion_per_million: { amount: 0.1 } } },
+      { id: 'tiered', pricing: [{ input_price: 0 }, { output_price: '1' }] },
+      { id: 'nested', pricings: { completion: [{ value: 0.6 }] } },
+      { id: 'conflict', is_free: false },
+    ];
+    const data = [...paid, { id: 'quota' }, { id: 'zero', tier: 'free', pricing: [{ output_price: '0' }] }];
+    expect(extractLiveOpenAiCompatFreeIds(data)).toEqual(['quota', 'zero']);
+    expect(extractLiveBlockRunFreeIds({ data: data.map(row => ({ ...row, billing_mode: 'free' })) }))
+      .toEqual(['quota', 'zero']);
+    expect(extractLiveKiloGatewayFreeIds({ data: data.map(row => ({ ...row, isFree: true })) }))
+      .toEqual(['quota', 'zero']);
+    expect(extractLiveRuncrateFreeIds([
+      { id: 'metered', tier: 'paid' }, { id: 'removed', is_free: false },
+      { id: 'included', pricing: { prompt: 1 } },
+    ])).toEqual(['included']);
   });
 
   it('validates shared catalog-filters (BlockRun billing_mode, Kilo isFree, Runcrate live, OpenRouter $0) and WiresealErrorContext contract', () => {

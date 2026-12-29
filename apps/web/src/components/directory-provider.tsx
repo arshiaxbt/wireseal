@@ -17,6 +17,7 @@ import {
   resolveMediaModelOrAlias,
   type WiresealMediaModel,
 } from '@wireseal/shared/media-models';
+import { feedModelId, readLiveModelFeed } from '@/lib/live-model-feed';
 import type { PassiveModelMetrics } from '@wireseal/shared';
 import type { QuotaSource, WiresealReceipt } from '@wireseal/shared/headers';
 import type {
@@ -388,25 +389,12 @@ function adaptMediaModelToEntry(
 }
 
 function hydrateFromApiPayload(raw: unknown): WiresealDirectoryPayload | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const payload = raw as Partial<WiresealDirectoryPayload>;
-  if (!Array.isArray(payload.models)) return null;
-
-  const byId = new Map<string, Partial<EnrichedModelEntry>>();
-  for (const item of payload.models) {
-    if (!item || typeof item !== 'object') continue;
-    const candidateId =
-      typeof item.id === 'string'
-        ? item.id
-        : typeof item.modelId === 'string'
-          ? item.modelId
-          : typeof item.model?.id === 'string'
-            ? item.model.id
-            : null;
-    if (candidateId) {
-      byId.set(candidateId, item);
-    }
-  }
+  const payload = readLiveModelFeed(raw);
+  if (!payload) return null;
+  const byId = new Map(payload.models.map(item => [feedModelId(item), item]));
+  // The unfiltered endpoint includes all models, even when offline. An empty
+  // or unrelated page must never resurrect the static catalog as a live feed.
+  if (!ALL_MODELS.some(model => byId.has(model.id))) return null;
 
   const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
     const remote = byId.get(model.id);
@@ -422,14 +410,12 @@ function hydrateFromApiPayload(raw: unknown): WiresealDirectoryPayload | null {
       activeProvider,
       quotaBadge,
       quotaSource,
-      liveAvailable: remote?.liveAvailable ?? true,
-      verificationState: remote?.verificationState ?? 'catalog-live',
+      liveAvailable: remote?.liveAvailable ?? false,
+      verificationState: remote?.verificationState ?? 'offline',
       ...(remote?.healthState !== undefined ? { healthState: remote.healthState } : {}),
       ...(remote?.prunedReason !== undefined ? { prunedReason: remote.prunedReason } : {}),
       ...(remote?.healthyRoutes !== undefined ? { healthyRoutes: remote.healthyRoutes } : {}),
-      ...(Array.isArray(remote?.offlineRouteKeys) && remote.offlineRouteKeys.length
-        ? { offlineRouteKeys: remote.offlineRouteKeys.filter((key) => typeof key === 'string') }
-        : {}),
+      ...(remote?.offlineRouteKeys?.length ? { offlineRouteKeys: remote.offlineRouteKeys } : {}),
       trustScore: remote?.trustScore ?? null,
       passive: remote?.passive ?? EMPTY_PASSIVE_METRICS,
       hourly24h: Array.isArray(remote?.hourly24h) ? remote.hourly24h : [],
@@ -463,9 +449,8 @@ function hydrateFromApiPayload(raw: unknown): WiresealDirectoryPayload | null {
   );
 
   return {
-    source: payload.source ?? 'gateway-live',
-    generatedAt:
-      typeof payload.generatedAt === 'string' ? payload.generatedAt : new Date().toISOString(),
+    source: payload.source,
+    generatedAt: payload.generatedAt,
     keyId: payload.keyId ?? null,
     jwks: payload.jwks ?? { keys: [] },
     checkpoint: payload.checkpoint ?? null,
@@ -479,7 +464,7 @@ function hydrateFromApiPayload(raw: unknown): WiresealDirectoryPayload | null {
       (payload.incidentsLoaded ?? payload.source !== 'static-catalog'),
     incidents: Array.isArray(payload.incidents) ? payload.incidents : [],
     recentReceipts,
-    offlineProviders: Array.isArray(payload.offlineProviders) ? payload.offlineProviders : [],
+    offlineProviders: payload.offlineProviders,
   };
 }
 
@@ -507,7 +492,7 @@ export function DirectoryProvider({
 
   const [liveDirectory, setLiveDirectory] = React.useState<WiresealDirectoryPayload | null>(null);
   const [liveFetchedAt, setLiveFetchedAt] = React.useState<string | null>(() =>
-    slimDirectory?.generatedAt ? slimDirectory.generatedAt : null,
+    slimDirectory?.source !== 'static-catalog' ? slimDirectory?.generatedAt ?? null : null,
   );
   const [liveError, setLiveError] = React.useState<string | null>(null);
   const [isLiveLoading, setIsLiveLoading] = React.useState<boolean>(false);
@@ -517,7 +502,8 @@ export function DirectoryProvider({
   React.useEffect(() => {
     if (slimDirectory) {
       setLiveDirectory(null);
-      setLiveFetchedAt(slimDirectory.generatedAt || null);
+      setLiveFetchedAt(slimDirectory.source === 'static-catalog' ? null : slimDirectory.generatedAt);
+      setIsLiveLoading(false);
       setLiveError(null);
     }
   }, [slimDirectory]);
@@ -541,7 +527,14 @@ export function DirectoryProvider({
     setIsLiveLoading(true);
     setLiveError(null);
 
+    const timeout = setTimeout(() => {
+      controller.abort();
+      setLiveError('Live availability check timed out.');
+      setIsLiveLoading(false);
+    }, 10_000);
+
     fetch('/api/models?include_offline=true', {
+      redirect: 'manual',
       method: 'GET',
       headers: { Accept: 'application/json' },
       cache: forceFresh ? 'no-store' : 'default',
@@ -558,24 +551,21 @@ export function DirectoryProvider({
         }
         if (controller.signal.aborted) return;
         setLiveDirectory(hydrated);
-        setLiveFetchedAt(hydrated.generatedAt || new Date().toISOString());
+        setLiveFetchedAt(hydrated.generatedAt);
         setLiveError(null);
       })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
-        const message =
-          err instanceof Error && err.message
-            ? err.message
-            : 'Unable to reach live availability feed.';
-        setLiveError(message);
+      .catch(() => {
+        if (!controller.signal.aborted) setLiveError('Live availability feed is unavailable.');
       })
       .finally(() => {
+        clearTimeout(timeout);
         if (!controller.signal.aborted) {
           setIsLiveLoading(false);
         }
       });
 
     return () => {
+      clearTimeout(timeout);
       controller.abort();
     };
   }, [slimDirectory, fetchNonce]);

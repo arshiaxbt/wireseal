@@ -491,6 +491,16 @@ export interface Messages {
     readonly trafficObserved: string;
     readonly catalogLive: string;
     readonly logsTrains: string;
+    readonly routeAvailability: string;
+    readonly prunedOffline: string;
+    readonly liveUnavailable: string;
+    readonly liveFeedError: string;
+    readonly liveChecking: string;
+    readonly liveRouteOne: string;
+    readonly liveRouteMany: string;
+    readonly liveChecked: string;
+    readonly liveAlternatives: string;
+    readonly liveRetry: string;
     readonly noMatchingModels: string;
     readonly zeroCardProvidersTitle: string;
     readonly connectInKeys: string;

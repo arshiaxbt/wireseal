@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 
-import { motion } from 'motion/react';
 import * as React from 'react';
 import Link from 'next/link';
 import { AlertTriangle, CheckCircle2, RefreshCw, XCircle } from 'lucide-react';
-import type { UpstreamProviderId } from '@wireseal/shared/models';
-import type { EnrichedModelEntry } from '@/lib/wireseal-data';
+import { feedModelId, readLiveModelFeed } from '@/lib/live-model-feed';
+import { formatMessage } from '@/lib/i18n';
+import type { Messages } from '@/lib/i18n/types';
+import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
 import {
   evaluateLlmModelAvailability,
   evaluateMediaModelAvailability,
@@ -16,12 +18,6 @@ import {
 } from '@/lib/model-availability';
 import { cn } from '@/lib/utils';
 
-interface ApiModelsLivePayload {
-  readonly generatedAt?: string;
-  readonly models?: readonly EnrichedModelEntry[];
-  readonly offlineProviders?: readonly UpstreamProviderId[];
-}
-
 export interface ModelLiveAvailabilityProps {
   readonly modelId: string;
   readonly routes: readonly EvaluableRoute[];
@@ -30,20 +26,11 @@ export interface ModelLiveAvailabilityProps {
   readonly initialCheckedAt?: string | null;
 }
 
-function getStatusLabel(availability: LiveModelAvailability): string {
-  if (!availability.liveAvailable) {
-    return 'Pruned / Offline';
-  }
-  switch (availability.verificationState) {
-    case 'challenge-verified':
-      return 'Challenge Verified';
-    case 'traffic-observed':
-      return 'Live Verified';
-    case 'catalog-live':
-      return 'Catalog Live';
-    default:
-      return 'Catalog Live';
-  }
+function getStatusLabel(availability: LiveModelAvailability, copy: Messages['status']): string {
+  if (!availability.liveAvailable) return copy.prunedOffline;
+  if (availability.verificationState === 'challenge-verified') return copy.challengeVerified;
+  if (availability.verificationState === 'traffic-observed') return copy.trafficObserved;
+  return copy.catalogLive;
 }
 
 export function ModelLiveAvailability({
@@ -59,72 +46,78 @@ export function ModelLiveAvailability({
   const [checkedAtLabel, setCheckedAtLabel] = React.useState<string | null>(() =>
     initialCheckedAt ? formatCheckedUtcTimestamp(initialCheckedAt) : null,
   );
-  const [loading, setLoading] = React.useState<boolean>(true);
-  const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
-
+  const { t, locale } = useI18n();
+  const copy = t.status;
+  const [loading, setLoading] = React.useState(true);
+  const [failure, setFailure] = React.useState<number | null>(null);
+  const pending = React.useRef<AbortController | null>(null);
   const checkLive = React.useCallback(async () => {
-    setLoading(true);
-    setErrorMessage(null);
+    pending.current?.abort();
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6_000);
+    pending.current = controller;
+    setLoading(true);
+    setFailure(null);
+    const fail = (status = 0) => {
+      if (controller.signal.aborted) return;
+      setAvailability(null);
+      setCheckedAtLabel(null);
+      setFailure(status);
+      setLoading(false);
+    };
+    const timeout = setTimeout(() => {
+      fail();
+      controller.abort();
+    }, 6_000);
+    const clearTimer = () => clearTimeout(timeout);
+    controller.signal.addEventListener('abort', clearTimer, { once: true });
 
     try {
-      // The filtered feed retains offline providers (also used for media models).
       const res = await fetch(`/api/models?include_offline=true&q=${encodeURIComponent(modelId)}`, {
-        method: 'GET',
         headers: { Accept: 'application/json' },
         cache: 'no-store',
+        redirect: 'manual',
         signal: controller.signal,
       });
-
-      if (!res.ok) {
-        setAvailability(null);
-        setCheckedAtLabel(formatCheckedUtcTimestamp(Date.now()));
-        setErrorMessage(`Live availability check failed (HTTP ${res.status}).`);
-        return;
-      }
-
-      const payload = (await res.json()) as ApiModelsLivePayload;
-      const offlineProviders = payload.offlineProviders ?? [];
-
+      if (!res.ok) return fail(res.status);
+      const payload = readLiveModelFeed(await res.json());
+      if (controller.signal.aborted) return;
+      if (!payload) return fail();
       const model = { id: modelId, routes };
+      const { offlineProviders } = payload;
       if (kind === 'llm') {
-        const entry = payload.models?.find(
-          (item) => item.model?.id === modelId || item.id === modelId || item.modelId === modelId,
-        );
+        const entry = payload.models.find((item) => feedModelId(item) === modelId);
+        if (!entry) return fail();
         setAvailability(evaluateLlmModelAvailability(model, { entry, offlineProviders }));
       } else {
         setAvailability(evaluateMediaModelAvailability(model, { offlineProviders }));
       }
-
-      setCheckedAtLabel(formatCheckedUtcTimestamp(Date.now()));
-    } catch {
-      setAvailability(null);
-      setCheckedAtLabel(formatCheckedUtcTimestamp(Date.now()));
-      setErrorMessage(
-        'Live availability feed is unreachable. Static model specs remain available below.',
-      );
-    } finally {
-      clearTimeout(timeout);
+      setCheckedAtLabel(formatCheckedUtcTimestamp(payload.generatedAt));
       setLoading(false);
+    } catch {
+      fail();
+    } finally {
+      clearTimer();
+      controller.signal.removeEventListener('abort', clearTimer);
+      if (pending.current === controller) pending.current = null;
     }
   }, [kind, modelId, routes]);
 
   React.useEffect(() => {
+    setAvailability(initialAvailability);
+    setCheckedAtLabel(initialCheckedAt ? formatCheckedUtcTimestamp(initialCheckedAt) : null);
     void checkLive();
-  }, [checkLive]);
+    return () => pending.current?.abort();
+  }, [checkLive, initialAvailability, initialCheckedAt]);
 
-  const statusText = errorMessage
-    ? 'Live status unavailable'
-    : availability
-      ? getStatusLabel(availability)
-      : loading
-        ? 'Checking live routes...'
-        : 'Live status unavailable';
+  const errorMessage = failure === null ? null
+    : failure ? `${copy.liveFeedError} (HTTP ${failure})` : copy.liveFeedError;
+  const statusText = availability
+    ? getStatusLabel(availability, copy)
+    : loading ? copy.liveChecking : copy.liveUnavailable;
 
   return (
     <section
-      aria-label="Live route availability"
+      aria-label={copy.routeAvailability}
       className={cn(
         'flex min-h-20 flex-col gap-2 border-y py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between',
         errorMessage
@@ -146,17 +139,13 @@ export function ModelLiveAvailability({
             )
           ) : (
             <RefreshCw
-              className="size-3.5 shrink-0 animate-spin text-muted-foreground"
+              className="size-3.5 shrink-0 motion-safe:animate-spin text-muted-foreground"
               aria-hidden="true"
             />
           )}
 
-          <motion.span
+          <span
             role="status"
-            key={statusText}
-            initial={{ opacity: 0.6 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.12 }}
             className={cn(
               'font-semibold',
               errorMessage
@@ -169,21 +158,19 @@ export function ModelLiveAvailability({
             )}
           >
             {statusText}
-          </motion.span>
+          </span>
 
           {availability && !errorMessage && (
-            <span
-              dir="ltr"
-              className="font-mono text-[11px] text-secondary-foreground tabular-nums"
-            >
-              · {availability.healthyRoutes}/{availability.totalRoutes}{' '}
-              {availability.totalRoutes === 1 ? 'route' : 'routes'} live
+            <span className="font-mono text-[11px] text-secondary-foreground tabular-nums">
+              · {formatMessage(availability.totalRoutes === 1 ? copy.liveRouteOne : copy.liveRouteMany, {
+                count: `${availability.healthyRoutes}/${availability.totalRoutes}`,
+              })}
             </span>
           )}
 
           {checkedAtLabel && (
-            <span dir="ltr" className="font-mono text-[11px] text-muted-foreground tabular-nums">
-              · Last checked {checkedAtLabel}
+            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+              · {formatMessage(copy.liveChecked, { time: checkedAtLabel })}
             </span>
           )}
         </div>
@@ -192,22 +179,21 @@ export function ModelLiveAvailability({
           <p className="text-[11px] leading-relaxed text-secondary-foreground">
             {errorMessage}{' '}
             <Link
-              href="/status"
+              href={localizePath('/status', locale)}
               className="font-medium text-foreground underline underline-offset-2"
             >
-              Open Live Status
+              {copy.title}
             </Link>
           </p>
         ) : availability && !availability.liveAvailable ? (
           <p className="text-[11px] leading-relaxed text-secondary-foreground">
-            {availability.prunedReason ??
-              'All configured upstream routes for this model are currently offline or pruned.'}{' '}
+            {locale === 'en' && availability.prunedReason ? availability.prunedReason : t.compareDrawer.noRoutes}{' '}
             <Link
-              href="/models"
+              href={localizePath('/models', locale)}
               prefetch={false}
               className="font-medium text-foreground underline underline-offset-2"
             >
-              Browse live alternatives
+              {copy.liveAlternatives}
             </Link>
           </p>
         ) : null}
@@ -218,11 +204,11 @@ export function ModelLiveAvailability({
           type="button"
           onClick={() => void checkLive()}
           disabled={loading}
-          aria-label="Retry live availability check"
+          aria-label={copy.liveRetry}
           className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground disabled:opacity-50"
         >
-          <RefreshCw className={cn('size-3', loading && 'animate-spin')} aria-hidden="true" />
-          <span>Retry</span>
+          <RefreshCw className={cn('size-3', loading && 'motion-safe:animate-spin')} aria-hidden="true" />
+          <span>{t.extras.modelsUi.retryFeedBtn}</span>
         </button>
       </div>
     </section>

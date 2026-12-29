@@ -526,13 +526,9 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(offlineHtml).toContain('Last checked 12:34:56 UTC');
       expect(offlineHtml).toContain('Retry');
 
-      // Component never silently falls back to "Catalog Live" on fetch error
-      const liveCompSrc = readFileSync(
-        resolve(WEB_ROOT, 'src/components/model-live-availability.tsx'),
-        'utf8',
-      );
-      expect(liveCompSrc).toContain('Live status unavailable');
-      expect(liveCompSrc).toContain('Live availability feed is unreachable');
+      const { status } = getServerMessages('en');
+      expect(status.liveUnavailable).toBe('Live status unavailable');
+      expect(status.liveFeedError).toContain('No current route data');
     });
   });
 

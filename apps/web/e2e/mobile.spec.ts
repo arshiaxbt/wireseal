@@ -7,19 +7,10 @@ import {
   getLocaleDirection,
   LOCALE_COOKIE_NAME,
   LOCALE_META,
+  SUPPORTED_LOCALES,
   type Locale,
 } from '../src/lib/i18n/types';
 import { localizePath } from '../src/lib/i18n/routing';
-
-// Covers Latin (en, es), CJK (zh, ja), and both RTL scripts (fa, ar) on 375px mobile viewports
-const E2E_MOBILE_LOCALES = [
-  'en',
-  'fa',
-  'zh',
-  'es',
-  'ja',
-  'ar',
-] as const satisfies readonly Locale[];
 
 const routes = [
   '/',
@@ -61,7 +52,7 @@ async function visit(page: Page, locale: Locale, route: string): Promise<string>
   return targetRoute;
 }
 
-for (const locale of E2E_MOBILE_LOCALES) {
+for (const locale of SUPPORTED_LOCALES) {
   for (const route of routes) {
     test(`${locale} ${route} fits at 375px and exposes named controls`, async ({ page }) => {
       const errors: string[] = [];

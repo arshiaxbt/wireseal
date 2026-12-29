@@ -61,6 +61,20 @@ void main() {
 }
 `;
 
+function silkContext(canvas: HTMLCanvasElement): WebGLRenderingContext | null {
+  if (typeof ResizeObserver !== 'function' || typeof window.matchMedia !== 'function') return null;
+  try {
+    return canvas.getContext('webgl', {
+      antialias: false,
+      alpha: false,
+      powerPreference: 'low-power',
+    });
+  } catch {
+    // Browsers can deny graphics access by throwing instead of returning null.
+    return null;
+  }
+}
+
 export interface OpticalSilkCanvasProps {
   readonly seed?: number;
   readonly className?: string;
@@ -93,13 +107,9 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
 
   React.useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || fallback) return;
 
-    const gl = canvas.getContext('webgl', {
-      antialias: false,
-      alpha: false,
-      powerPreference: 'low-power',
-    });
+    const gl = silkContext(canvas);
     if (!gl) {
       setFallback(true);
       return;
@@ -146,6 +156,13 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     }
 
     const buf = gl.createBuffer();
+    if (!buf) {
+      gl.deleteProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      setFallback(true);
+      return;
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(
       gl.ARRAY_BUFFER,
@@ -221,6 +238,7 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     const motionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
     let reduced = motionMq.matches;
     let hidden = document.hidden;
+    let disposed = false;
     let inViewport = true;
     let rafId: number | null = null;
     let lastTime = 0;
@@ -247,7 +265,7 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     };
 
     const tick = (now: number) => {
-      if (hidden || reduced || !inViewport) {
+      if (disposed || hidden || reduced || !inViewport) {
         rafId = null;
         return;
       }
@@ -267,6 +285,7 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     };
 
     const syncPlayback = () => {
+      if (disposed) return;
       if (hidden || !inViewport || reduced) {
         if (rafId !== null) window.cancelAnimationFrame(rafId);
         rafId = null;
@@ -296,14 +315,18 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
       syncPlayback();
     };
 
+    const onContextLost = () => setFallback(true);
+    canvas.addEventListener('webglcontextlost', onContextLost);
     strip.addEventListener('pointermove', onPointerMove, { passive: true });
     strip.addEventListener('pointerleave', onPointerLeave);
     strip.addEventListener('pointercancel', onPointerLeave);
     document.addEventListener('visibilitychange', onVisChange);
-    motionMq.addEventListener('change', onMotionChange);
+    motionMq.addEventListener?.('change', onMotionChange);
     syncPlayback();
 
     return () => {
+      disposed = true;
+      canvas.removeEventListener('webglcontextlost', onContextLost);
       redrawStaticRef.current = null;
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       io?.disconnect();
@@ -312,13 +335,13 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
       strip.removeEventListener('pointerleave', onPointerLeave);
       strip.removeEventListener('pointercancel', onPointerLeave);
       document.removeEventListener('visibilitychange', onVisChange);
-      motionMq.removeEventListener('change', onMotionChange);
+      motionMq.removeEventListener?.('change', onMotionChange);
       gl.deleteBuffer(buf);
       gl.deleteProgram(prog);
       gl.deleteShader(vs);
       gl.deleteShader(fs);
     };
-  }, []);
+  }, [fallback]);
 
   if (fallback) {
     return (

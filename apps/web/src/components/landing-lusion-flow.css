@@ -981,6 +981,8 @@ html[lang="ar"] .lusion-emerald-dot {
     transform: scaleX(-1);
   }
   .lusion-canvas,
+  .lusion-chapter-rail,
+  .lusion-scroll-cue,
   .lusion-root {
     transition: none;
   }

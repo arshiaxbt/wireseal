@@ -167,7 +167,7 @@ export function I18nProvider({
         return;
       }
     }
-    if (!cookieLocale && typeof localStorage !== 'undefined') {
+    if (!cookieLocale) {
       try {
         const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
         if (isValidLocale(stored) && stored !== locale) {

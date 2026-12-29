@@ -420,6 +420,12 @@ function rotate3D(
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
+function setControlHidden(element: HTMLElement | null, hidden: boolean) {
+  if (!element || element.dataset.hidden === String(hidden)) return;
+  element.dataset.hidden = String(hidden);
+  element.inert = hidden;
+}
+
 export function LandingLusionFlow() {
   const router = useRouter();
   const { theme, themePreference, cycleTheme, openKeyModal, githubRepoUrl } = useWireseal();
@@ -730,8 +736,8 @@ export function LandingLusionFlow() {
           : initialThemeRef.current === 'dark';
     let themeBlend = isDark ? 1.0 : 0.0;
 
-    const motionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let reducedMotion = motionMq.matches;
+    const motionMq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let reducedMotion = motionMq?.matches ?? true;
     let overviewOccludesCanvas = false;
     let canvasInView = true;
 
@@ -795,17 +801,17 @@ export function LandingLusionFlow() {
         }
 
         const railDot = railDotRefs.current[i];
-        if (railDot) {
-          railDot.setAttribute('data-active', i === activeIdx ? 'true' : 'false');
+        if (railDot && railDot.dataset.active !== String(i === activeIdx)) {
+          railDot.dataset.active = String(i === activeIdx);
+          if (i === activeIdx) railDot.setAttribute('aria-current', 'step');
+          else railDot.removeAttribute('aria-current');
         }
       }
 
       const chapter = String(activeIdx + 1);
       if (canvas.dataset.chapter !== chapter) canvas.dataset.chapter = chapter;
 
-      if (scrollCueRef.current) {
-        scrollCueRef.current.setAttribute('data-hidden', s > 0.06 ? 'true' : 'false');
-      }
+      setControlHidden(scrollCueRef.current, s > 0.06);
     };
 
     const drawBackgroundAndConduits = (
@@ -1649,10 +1655,7 @@ export function LandingLusionFlow() {
       const scrolled = window.scrollY > 32;
       topbarRef.current?.setAttribute('data-over-overview', overFooter ? 'true' : 'false');
       topbarRef.current?.setAttribute('data-scrolled', scrolled ? 'true' : 'false');
-      chapterRailRef.current?.setAttribute(
-        'data-hidden',
-        rect.top <= window.innerHeight * 0.55 ? 'true' : 'false',
-      );
+      setControlHidden(chapterRailRef.current, rect.top <= window.innerHeight * 0.55);
     };
 
     if (typeof IntersectionObserver !== 'undefined' && overviewRef.current) {
@@ -1744,6 +1747,7 @@ export function LandingLusionFlow() {
 
     const onMotionChange = (ev: MediaQueryListEvent) => {
       reducedMotion = ev.matches;
+      lastTypographyScroll = -1;
       if (reducedMotion && rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;
@@ -1760,7 +1764,7 @@ export function LandingLusionFlow() {
     window.addEventListener('pointerup', onPointerUp, { passive: true });
     window.addEventListener('pointerleave', onPointerLeave);
     document.addEventListener('visibilitychange', onVisibilityChange);
-    motionMq.addEventListener('change', onMotionChange);
+    motionMq?.addEventListener?.('change', onMotionChange);
 
     // Render frame 0 synchronously so there is NEVER a blank or black frame;
     // defer continuous rAF startup on narrow mobile viewports to cut initial TBT.
@@ -1805,7 +1809,7 @@ export function LandingLusionFlow() {
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointerleave', onPointerLeave);
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      motionMq.removeEventListener('change', onMotionChange);
+      motionMq?.removeEventListener?.('change', onMotionChange);
     };
     };
 
@@ -2066,6 +2070,7 @@ export function LandingLusionFlow() {
             type="button"
             data-chapter={idx}
             data-active={idx === 0 ? 'true' : 'false'}
+            aria-current={idx === 0 ? 'step' : undefined}
             aria-label={label}
             onClick={() => scrollToChapter(idx)}
           />

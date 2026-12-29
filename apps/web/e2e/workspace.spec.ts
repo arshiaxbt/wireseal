@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ALL_MODELS } from '@wireseal/shared/models';
 import { expect, test, type Page } from '@playwright/test';
 
 test('the first fold keeps the scroll cue between the hero actions and chapter two', async ({
@@ -230,8 +231,18 @@ test('workspace hydration keeps the main content and footer stable', async ({ pa
     );
   await page.route('**/api/models?**', (route) =>
     route.fulfill({
-      json: { source: 'gateway-live', models: [], incidents: [], incidentsLoaded: true },
+      json: {
+        source: 'gateway-live', generatedAt: new Date().toISOString(), offlineProviders: [],
+        models: ALL_MODELS.map(({ id }) => ({
+          id, liveAvailable: true, verificationState: 'catalog-live',
+        })),
+        incidents: [], incidentsLoaded: true,
+      },
     }),
+  );
+  // A retry row must occupy the same space as the loading state.
+  await page.route('**/api/observatory', (route) =>
+    route.fulfill({ status: 502, json: { error: 'Unavailable' } }),
   );
   const scenarios = [
     ['/models', 320, '[data-workspace-strip] button'],
@@ -297,19 +308,21 @@ test('cooldown controls escape the clipped HUD and stay on screen after resizing
   await expect(menu.getByText('Groq')).toBeVisible();
   for (const width of [375, 320]) {
     await page.setViewportSize({ width, height: 620 });
-    expect(
-      await menu.evaluate(async (el) => {
-        await new Promise(requestAnimationFrame);
-        const rect = el.getBoundingClientRect();
-        return (
-          el.parentElement === document.body &&
-          rect.left >= 0 &&
-          rect.top >= 0 &&
-          rect.right <= innerWidth &&
-          rect.bottom <= innerHeight
-        );
-      }),
-    ).toBe(true);
+    const bounds = await menu.evaluate(async (el) => {
+      await new Promise(requestAnimationFrame);
+      const { left, top, right, bottom } = el.getBoundingClientRect();
+      return {
+        portaled: el.parentElement === document.body,
+        left,
+        top,
+        right: innerWidth - right,
+        bottom: innerHeight - bottom,
+      };
+    });
+    expect(bounds.portaled).toBe(true);
+    for (const margin of [bounds.left, bounds.top, bounds.right, bounds.bottom]) {
+      expect(margin >= 0, `Cooldowns at ${width}px ${JSON.stringify(bounds)}`).toBe(true);
+    }
   }
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);

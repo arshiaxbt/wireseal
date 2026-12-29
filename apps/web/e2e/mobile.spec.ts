@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import type { ObservatorySnapshot } from '../src/lib/observatory-snapshot';
 import { getServerMessages } from '../src/lib/i18n/server';
 import { expect, test, type Page } from '@playwright/test';
 import { fa } from '../src/lib/i18n/locales/fa';
@@ -126,7 +127,19 @@ for (const locale of E2E_MOBILE_LOCALES) {
     let integrity = [clean, flagged, ...lowMatches];
     await page.route('**/api/observatory', (route) =>
       route.fulfill({
-        json: { providers: [], fastest_routes: [], integrity_routes: integrity },
+        json: {
+          generated_at: new Date().toISOString(),
+          window: '24h',
+          data_source: 'receipt-store',
+          summary: {
+            total_providers: 0, zdr_providers: 0, oauth_providers: 0, observed_providers_24h: 0,
+            total_observed_calls_24h: 0, global_success_rate_pct: null, global_429_rate_pct: null,
+            median_ttft_ms: null,
+          },
+          providers: [],
+          fastest_routes: [],
+          integrity_routes: integrity,
+        } satisfies ObservatorySnapshot,
       }),
     );
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);

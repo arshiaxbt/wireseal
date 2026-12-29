@@ -736,9 +736,10 @@ export function ObservatoryView({
             {...fadeMotion(reduced)}
             className="divide-y divide-border/70"
           >
+            {/* Reserve space for the retry action while the snapshot is pending. */}
             {loading && !data ? (
               <tr>
-                <td colSpan={8} className="px-3 py-10 text-center text-xs text-muted-foreground">
+                <td colSpan={8} className="h-32 px-3 py-5 text-center text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-2">
                     <Loader2 className="size-3.5 animate-spin" />
                     <span>{t.extras.observatory.loadingTelemetry}</span>
@@ -747,7 +748,7 @@ export function ObservatoryView({
               </tr>
             ) : error && rows.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-3 py-10 text-center text-xs">
+                <td colSpan={8} className="h-32 px-3 py-5 text-center text-xs">
                   <div className="flex flex-col items-center gap-2.5">
                     <span role="alert" className="inline-flex items-center gap-1.5 text-failed">
                       <AlertTriangle className="size-3.5 shrink-0" />
@@ -765,7 +766,7 @@ export function ObservatoryView({
               </tr>
             ) : rows.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-3 py-10 text-center text-xs text-muted-foreground">
+                <td colSpan={8} className="h-32 px-3 py-5 text-center text-xs text-muted-foreground">
                   <div className="flex flex-col items-center gap-2">
                     <span>{t.extras.observatory.noMatchingProviders}</span>
                     {(filter !== 'all' || query.trim() !== '') && (

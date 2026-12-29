@@ -89,9 +89,6 @@ export function FloatingPanel({
   above?: boolean;
 } & React.ComponentPropsWithoutRef<typeof motion.div>) {
   const reduced = useReducedMotion();
-  const [placementStyle, setPlacementStyle] = React.useState<React.CSSProperties | undefined>(
-    undefined,
-  );
   React.useLayoutEffect(() => {
     const trigger = anchor.current;
     const node = panel.current;
@@ -113,9 +110,11 @@ export function FloatingPanel({
         (getComputedStyle(trigger).direction === 'rtl') === (align === 'start')
           ? rect.right - node.offsetWidth
           : rect.left;
-      const next: React.CSSProperties = {
+      // Resize and scroll can land between React commits. Position before the
+      // next paint, without rerendering the contents of the open menu.
+      Object.assign(node.style, {
         maxWidth: `${Math.max(0, right - left)}px`,
-        maxHeight: `${Math.max(0, up ? before : after)}px`,
+        maxHeight: `${Math.max(0, Math.min(bottom - top, up ? before : after))}px`,
         left: `${Math.max(left, Math.min(start, right - node.offsetWidth))}px`,
         top: `${Math.max(
           top,
@@ -125,28 +124,18 @@ export function FloatingPanel({
           ),
         )}px`,
         transformOrigin: up ? 'bottom' : 'top',
-      };
-      setPlacementStyle((prev) =>
-        prev &&
-        prev.maxWidth === next.maxWidth &&
-        prev.maxHeight === next.maxHeight &&
-        prev.left === next.left &&
-        prev.top === next.top &&
-        prev.transformOrigin === next.transformOrigin
-          ? prev
-          : next,
-      );
+      });
     }
     place();
-    const observer = new ResizeObserver(place);
-    observer.observe(trigger);
-    observer.observe(node);
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
+    observer?.observe(trigger);
+    observer?.observe(node);
     window.addEventListener('scroll', place, true);
     window.addEventListener('resize', place);
     viewport?.addEventListener('resize', place);
     viewport?.addEventListener('scroll', place);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
       viewport?.removeEventListener('resize', place);
@@ -161,7 +150,6 @@ export function FloatingPanel({
           {...props}
           ref={panel}
           {...panelMotion(reduced)}
-          style={placementStyle ? { ...placementStyle, ...props.style } : props.style}
           className={
             'fixed z-[80] max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-xl border border-border-strong bg-surface-solid text-foreground shadow-2xl ' +
             props.className

@@ -4,11 +4,15 @@
 import asyncio
 import io
 import json
+import sys
 import unittest
 from email.utils import formatdate
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from urllib.error import HTTPError, URLError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from wireseal import (
     AsyncWireseal,
@@ -153,6 +157,46 @@ class TestParity(unittest.TestCase):
 
 
 class TestInjectedTransport(unittest.IsolatedAsyncioTestCase):
+    async def test_application_errors_on_success_preserve_context_in_every_transport(self):
+        for name, args in (
+            ("chat_completions", ("m", [])), ("messages", ("m", [])),
+            ("responses", ("m", "text")), ("decisions", ("m", "text", {})),
+            ("embeddings", ("m", "text")),
+        ):
+            body = {"error": ERROR}
+            headers = {"Retry-After": "4", "X-Wireseal-Receipt-Id": "rcpt_failure"}
+            reply = SimpleNamespace(status_code=200, text=json.dumps(body), headers=headers)
+            for client in (Wireseal(), AsyncWireseal(prefer_httpx=False),
+                           AsyncWireseal(httpx_client=Mock(request=AsyncMock(return_value=reply)))):
+                raw = response(body, headers)
+                with self.subTest(method=name, client=type(client).__name__):
+                    with patch("urllib.request.urlopen", return_value=raw) as send, self.assertRaises(WiresealError) as caught:
+                        result = getattr(client, name)(*args)
+                        if isinstance(client, AsyncWireseal):
+                            await result
+                    if send.called:
+                        self.assertTrue(raw.closed)
+                    error = caught.exception
+                    self.assertEqual((error.status_code, error.retry_after), (429, 4))
+                    self.assertEqual(error.meta.receipt_id, "rcpt_failure")
+                    self.assertEqual(error.exhausted_providers[0].kind, "timeout")
+
+    async def test_successful_http_response_can_contain_an_explicit_failure(self):
+        replies = [
+            {"type": "response.failed", "response": {"error": {"code": "zdr_route_unavailable"}}},
+            {"object": "response", "status": "failed", "error": None},
+            {"status": "completed", "error": {"message": " "}},
+        ]
+        for reply, status in zip(replies, (422, 502, None)):
+            http = SimpleNamespace(status_code=200, text=json.dumps(reply), headers={})
+            client = AsyncWireseal(httpx_client=Mock(request=AsyncMock(return_value=http)))
+            if status is not None:
+                with self.assertRaises(WiresealError) as caught:
+                    await client.responses("m", "text")
+                self.assertEqual(caught.exception.status_code, status)
+            else:
+                self.assertEqual((await client.responses("m", "text")).data, reply)
+
     async def test_timeout_and_modifiers_on_json_binary_and_stream_requests(self):
         reply = SimpleNamespace(status_code=200, text="{}", content=b"audio", headers={})
         transport = Mock(request=AsyncMock(return_value=reply), send=AsyncMock(side_effect=TimeoutError))

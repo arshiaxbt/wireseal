@@ -255,7 +255,7 @@ def parse_wireseal_error_context(body: Any) -> WiresealErrorContext | None:
 
 
 class WiresealError(Exception):
-    """Structured error raised when the Wireseal AI Gateway returns a non-2xx HTTP status."""
+    """Structured Wireseal HTTP or application error."""
 
     def __init__(
         self,
@@ -704,7 +704,9 @@ _STREAM_ERROR_STATUS = {
 }
 
 
-def _build_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> WiresealError | None:
+def _build_payload_error(
+    parsed: dict[str, Any], meta: WiresealMeta, headers: Any = None
+) -> WiresealError | None:
     """Build :class:`WiresealError` when a payload carries a real mid-stream or bare JSON error."""
     raw_err: Any = None
     is_response_failed = False
@@ -713,7 +715,9 @@ def _build_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> WiresealE
         raw_err = parsed["error"]
     elif parsed.get("type") == "error":
         raw_err = parsed
-    elif parsed.get("type") == "response.failed":
+    elif parsed.get("type") == "response.failed" or (
+        parsed.get("object") == "response" and parsed.get("status") == "failed"
+    ):
         is_response_failed = True
         resp_obj = parsed.get("response")
         if isinstance(resp_obj, dict) and _is_meaningful_error_value(resp_obj.get("error")):
@@ -728,9 +732,9 @@ def _build_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> WiresealE
     elif isinstance(raw_err, str) and raw_err.strip():
         message = raw_err.strip()
     elif is_response_failed:
-        message = "Wireseal response stream failed"
+        message = "Wireseal response stream failed" if headers is None else "Wireseal response failed"
     else:
-        message = "Wireseal mid-stream error"
+        message = "Wireseal mid-stream error" if headers is None else "Wireseal application error"
 
     code = (
         err_obj["code"].strip()
@@ -758,7 +762,17 @@ def _build_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> WiresealE
         error_type=error_type,
         meta=meta,
         body=parsed,
+        retry_after=_parse_retry_after(_normalize_headers_map(headers).get("retry-after")) if headers is not None else None,
     )
+
+
+def _check_inference_data(data: Any, meta: WiresealMeta, headers: Any) -> Any:
+    """Check the application envelope even on successful HTTP responses."""
+    if isinstance(data, dict):
+        error = _build_payload_error(data, meta, headers)
+        if error is not None:
+            raise error
+    return data
 
 
 def _extract_chunk_model(parsed: dict[str, Any]) -> str | None:
@@ -828,7 +842,7 @@ class _SSEDecoder:
             except ValueError:
                 parsed = None
         if isinstance(parsed, dict):
-            self.error = _build_stream_error(parsed, self.meta)
+            self.error = _build_payload_error(parsed, self.meta)
             if self.error is not None:
                 self._drain_deadline = time.monotonic() + 0.25
                 return None
@@ -1558,7 +1572,8 @@ class Wireseal:
         try:
             raw = response.read().decode("utf-8")
             status_code = getattr(response, "status", 200)
-            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+            data = _check_inference_data(json.loads(raw), meta, response.headers)
+            return WiresealResponse(data=data, meta=meta, status_code=status_code)
         finally:
             response.close()
 
@@ -1623,7 +1638,8 @@ class Wireseal:
         try:
             raw = response.read().decode("utf-8")
             status_code = getattr(response, "status", 200)
-            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+            data = _check_inference_data(json.loads(raw), meta, response.headers)
+            return WiresealResponse(data=data, meta=meta, status_code=status_code)
         finally:
             response.close()
 
@@ -1680,7 +1696,8 @@ class Wireseal:
         try:
             raw = response.read().decode("utf-8")
             status_code = getattr(response, "status", 200)
-            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+            data = _check_inference_data(json.loads(raw), meta, response.headers)
+            return WiresealResponse(data=data, meta=meta, status_code=status_code)
         finally:
             response.close()
 
@@ -1735,7 +1752,8 @@ class Wireseal:
         try:
             raw = response.read().decode("utf-8")
             status_code = getattr(response, "status", 200)
-            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+            data = _check_inference_data(json.loads(raw), meta, response.headers)
+            return WiresealResponse(data=data, meta=meta, status_code=status_code)
         finally:
             response.close()
 
@@ -1909,7 +1927,8 @@ class Wireseal:
         try:
             raw = response.read().decode("utf-8")
             status_code = getattr(response, "status", 200)
-            return WiresealResponse(data=json.loads(raw), meta=meta, status_code=status_code)
+            data = _check_inference_data(json.loads(raw), meta, response.headers)
+            return WiresealResponse(data=data, meta=meta, status_code=status_code)
         finally:
             response.close()
 

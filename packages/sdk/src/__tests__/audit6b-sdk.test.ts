@@ -63,6 +63,36 @@ describe('Audit 6B receipt verification', () => {
   });
 });
 
+describe('non-streaming application errors', () => {
+  it.each(['chat', 'responses', 'messages', 'decisions', 'embeddings'])('rejects HTTP 200 %s errors with retry and receipt metadata', async method => {
+    const body = { error: { code: 'upstream_429', message: 'busy', wireseal: { code: 'provider_cooldown_exhausted' } } };
+    const client = createWiresealClient({ fetch: async () => Response.json(body, {
+      headers: { 'Retry-After': '4', 'X-Wireseal-Receipt-Id': 'rcpt_failure' },
+    }) });
+    const result = method === 'chat' ? client.chat.completions.create({ model: 'm', messages: [] })
+      : method === 'responses' ? client.responses.create({ model: 'm', input: 'test' })
+      : method === 'messages' ? client.messages.create({ model: 'm', messages: [], max_tokens: 1 })
+      : method === 'decisions' ? client.decisions.create({ model: 'm', questions: {} })
+      : client.embeddings.create({ model: 'm', input: 'test' });
+    await expect(result).rejects.toMatchObject({
+      name: 'WiresealError', status: 429, message: 'busy', code: 'upstream_429', body,
+      meta: { receiptId: 'rcpt_failure' }, wireseal: { code: 'provider_cooldown_exhausted' },
+      retryAfterSeconds: 4, isRetryable: true,
+    });
+  });
+
+  it('distinguishes explicit failed envelopes from empty error fields', async () => {
+    const client = createWiresealClient({ fetch: vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ type: 'response.failed', response: { error: { code: 'zdr_route_unavailable' } } }))
+      .mockResolvedValueOnce(Response.json({ object: 'response', status: 'failed', error: null }))
+      .mockResolvedValueOnce(Response.json({ status: 'completed', error: { message: '  ' } })) });
+    const run = () => client.responses.create({ model: 'm', input: 'test' });
+    await expect(run()).rejects.toMatchObject({ status: 422, isRetryable: false });
+    await expect(run()).rejects.toMatchObject({ status: 502 });
+    await expect(run()).resolves.toMatchObject({ data: { status: 'completed' } });
+  });
+});
+
 describe('Audit 6B SSE lifecycle', () => {
   it.each(['return', 'throw'] as const)('settles finalMeta on %s before the first read', async action => {
     const cancel = vi.fn();

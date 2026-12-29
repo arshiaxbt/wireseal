@@ -1323,9 +1323,10 @@ function isMeaningfulStreamErrorValue(val: unknown): boolean {
   return Boolean(val);
 }
 
-function buildStreamWiresealError(
+function buildWiresealPayloadError(
   parsed: Record<string, unknown>,
   meta: WiresealResponseMeta,
+  headers?: Headers,
 ): WiresealError | null {
   let rawErr: unknown = undefined;
   let isResponseFailed = false;
@@ -1334,7 +1335,7 @@ function buildStreamWiresealError(
     rawErr = parsed.error;
   } else if (parsed.type === 'error') {
     rawErr = parsed;
-  } else if (parsed.type === 'response.failed') {
+  } else if (parsed.type === 'response.failed' || (parsed.object === 'response' && parsed.status === 'failed')) {
     isResponseFailed = true;
     const respObj =
       parsed.response && typeof parsed.response === 'object' && !Array.isArray(parsed.response)
@@ -1359,8 +1360,8 @@ function buildStreamWiresealError(
       : typeof rawErr === 'string' && rawErr.trim()
         ? rawErr.trim()
         : isResponseFailed
-          ? 'Wireseal response stream failed'
-          : 'Wireseal mid-stream error';
+          ? (headers ? 'Wireseal response failed' : 'Wireseal response stream failed')
+          : (headers ? 'Wireseal application error' : 'Wireseal mid-stream error');
   const code =
     typeof errObj?.code === 'string' && errObj.code.trim()
       ? errObj.code.trim()
@@ -1371,7 +1372,8 @@ function buildStreamWiresealError(
       : undefined;
   return new WiresealError({
     message,
-    status: streamErrorStatus(errObj),
+    status: streamErrorStatus(errObj ?? parsed),
+    retryAfterSeconds: parseRetryAfter(headers?.get('retry-after')),
     ...(code ? { code } : {}),
     ...(type ? { type } : {}),
     meta,
@@ -1546,7 +1548,7 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
       }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { done: false };
       const record = parsed as Record<string, unknown>;
-      if (buildStreamWiresealError(record, this._meta) !== null) {
+      if (buildWiresealPayloadError(record, this._meta) !== null) {
         pendingErrorPayload = record;
         drainDeadline = Date.now() + 250;
         return { done: false };
@@ -1671,7 +1673,7 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
 
       if (pendingErrorPayload) {
         // Rebuild with the final metadata, including any receipt just drained.
-        const error = buildStreamWiresealError(pendingErrorPayload, this._meta)!;
+        const error = buildWiresealPayloadError(pendingErrorPayload, this._meta)!;
         if (drainFailure !== undefined) error.cause = drainFailure;
         throw error;
       }
@@ -1687,7 +1689,7 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
           }
         }
         if (parsedBare && typeof parsedBare === 'object' && !Array.isArray(parsedBare)) {
-          const bareErr = buildStreamWiresealError(
+          const bareErr = buildWiresealPayloadError(
             parsedBare as Record<string, unknown>,
             this._meta,
           );
@@ -1742,6 +1744,16 @@ function normalizeBaseUrl(raw?: string): string {
     // Keep non-URL relative strings untouched
   }
   return value;
+}
+
+/** Proxies may relay an application error inside an HTTP 200 envelope. */
+async function readInferenceJson<T>(response: Response, meta: WiresealResponseMeta): Promise<T> {
+  const data: unknown = await response.json();
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    const error = buildWiresealPayloadError(data as Record<string, unknown>, meta, response.headers);
+    if (error) throw error;
+  }
+  return data as T;
 }
 
 async function parseErrorResponse(response: Response, meta: WiresealResponseMeta): Promise<WiresealError> {
@@ -2208,7 +2220,7 @@ export class Wireseal {
     }
 
     try {
-      const data = (await response.json()) as ChatCompletion;
+      const data = await readInferenceJson<ChatCompletion>(response, meta);
       return { data, meta, status: response.status };
     } finally {
       doneTimeout();
@@ -2246,7 +2258,7 @@ export class Wireseal {
     }
 
     try {
-      const data = (await response.json()) as ResponsesApiResponse;
+      const data = await readInferenceJson<ResponsesApiResponse>(response, meta);
       return { data, meta, status: response.status };
     } finally {
       doneTimeout();
@@ -2278,7 +2290,7 @@ export class Wireseal {
     });
 
     try {
-      const data = (await response.json()) as DecisionResponse;
+      const data = await readInferenceJson<DecisionResponse>(response, meta);
       return { data, meta, status: response.status };
     } finally {
       doneTimeout();
@@ -2310,7 +2322,7 @@ export class Wireseal {
     });
 
     try {
-      const data = (await response.json()) as EmbeddingResponse;
+      const data = await readInferenceJson<EmbeddingResponse>(response, meta);
       return { data, meta, status: response.status };
     } finally {
       doneTimeout();
@@ -2457,7 +2469,7 @@ export class Wireseal {
     }
 
     try {
-      const data = (await response.json()) as AnthropicMessageResponse;
+      const data = await readInferenceJson<AnthropicMessageResponse>(response, meta);
       return { data, meta, status: response.status };
     } finally {
       doneTimeout();

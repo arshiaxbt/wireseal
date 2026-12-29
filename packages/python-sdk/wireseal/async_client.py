@@ -28,6 +28,7 @@ from .client import (
     _ModelModifiers,
     _SSEDecoder,
     _THREE_D_ACCEPT,
+    _check_inference_data,
     _decode_3d,
     _decode_generation,
     _decode_transcription,
@@ -272,6 +273,8 @@ class AsyncWireseal:
             data = _decode_transcription(raw, ct, response_format)
         else:
             data = json.loads(raw) if "application/json" in ct or raw.lstrip().startswith("{") else {"text": raw}
+        if path in ("/chat/completions", "/responses", "/messages", "/decisions", "/embeddings"):
+            _check_inference_data(data, meta, response.headers)
         return WiresealResponse(data=data, meta=meta, status_code=int(response.status_code))
 
     async def _httpx_stream(

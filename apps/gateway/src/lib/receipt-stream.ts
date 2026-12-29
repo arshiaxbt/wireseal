@@ -27,7 +27,7 @@ import type { QuotaRateLimitInfo } from './quota-do.js';
 import { getSigningKeyMaterial } from './signing.js';
 import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
 import type { StructuredOutputHeaderStatus } from './structured-output.js';
-import { extractCachedReadTokens, type CompatFallback } from './upstreams/types.js';
+import { extractCachedReadTokens, isTokenCount, type CompatFallback } from './upstreams/types.js';
 
 export const HEADER_WIRESEAL_FAILOVER_COUNT = WIRESEAL_HEADERS.FAILOVER_COUNT;
 export const HEADER_WIRESEAL_FAILOVER_REASON = WIRESEAL_HEADERS.FAILOVER_REASON;
@@ -251,10 +251,10 @@ export function createReceiptHashingStream(options: {
     const u = usage as Record<string, unknown>;
     // Zero placeholders should never suppress byte-estimate fallback.
     for (const n of [u.prompt_tokens, u.input_tokens]) {
-      if (typeof n === 'number' && n > 0) promptTokens = n;
+      if (isTokenCount(n) && n > 0) promptTokens = n;
     }
     for (const n of [u.completion_tokens, u.output_tokens]) {
-      if (typeof n === 'number' && n > 0) completionTokens = n;
+      if (isTokenCount(n) && n > 0) completionTokens = n;
     }
     cachedTokens = Math.max(cachedTokens, extractCachedReadTokens(u));
   }

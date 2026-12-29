@@ -116,14 +116,57 @@ export interface NormalizedChatRequest {
 }
 
 export interface OpenAiUsage {
-  readonly prompt_tokens: number;
-  readonly completion_tokens: number;
-  readonly total_tokens: number;
+  readonly prompt_tokens?: number;
+  readonly completion_tokens?: number;
+  readonly total_tokens?: number;
   readonly prompt_tokens_details?: {
     readonly cached_tokens?: number;
   };
   readonly cache_read_input_tokens?: number;
   readonly cache_creation_input_tokens?: number;
+}
+
+export function isTokenCount(n: unknown): n is number {
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+}
+
+/** Preserve provider extensions, but only accept counters that can be signed and settled. */
+export function normalizeOpenAiUsage(raw: unknown): OpenAiUsage | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const usage: Record<string, unknown> = { ...raw };
+  for (const key of [
+    'prompt_tokens', 'completion_tokens', 'total_tokens', 'input_tokens', 'output_tokens',
+    'cache_read_input_tokens', 'cache_creation_input_tokens', 'cachedContentTokenCount',
+  ]) {
+    if (key in usage && !isTokenCount(usage[key])) delete usage[key];
+  }
+  for (const key of ['prompt_tokens_details', 'input_tokens_details']) {
+    const details = usage[key];
+    if (details == null) continue;
+    if (typeof details !== 'object' || Array.isArray(details)) {
+      delete usage[key];
+    } else if ('cached_tokens' in details && !isTokenCount(details.cached_tokens)) {
+      const copy: Record<string, unknown> = { ...details };
+      delete copy.cached_tokens;
+      usage[key] = copy;
+    }
+  }
+  if (usage.prompt_tokens == null && isTokenCount(usage.input_tokens)) usage.prompt_tokens = usage.input_tokens;
+  if (usage.completion_tokens == null && isTokenCount(usage.output_tokens)) usage.completion_tokens = usage.output_tokens;
+  return usage;
+}
+
+/** Some providers report only a total, or all-zero placeholders. Keep estimates out of receipts. */
+export function quotaTokenCount(
+  prompt: number | null,
+  completion: number | null,
+  total: number | undefined,
+  requestAndResponseSize: number,
+): number {
+  const split = (prompt ?? 0) + (completion ?? 0);
+  if (isTokenCount(total) && total > 0 && (prompt === null || completion === null || !split)) return total;
+  if (isTokenCount(split) && split > 0) return split;
+  return Math.max(1, Math.ceil(requestAndResponseSize / 4));
 }
 
 /**
@@ -148,9 +191,7 @@ export function extractCachedReadTokens(usage: unknown): number {
     u.cachedContentTokenCount,
   ];
   for (const val of candidates) {
-    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
-      return Math.floor(val);
-    }
+    if (isTokenCount(val) && val > 0) return val;
   }
   return 0;
 }

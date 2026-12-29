@@ -1822,3 +1822,107 @@ describe('Redacted inference failures', () => {
     expect(await res.text()).not.toContain('detail-marker');
   });
 });
+
+describe('Gateway usage accounting', () => {
+  const cases = [
+    ['/v1/chat/completions', chat],
+    ['/v1/messages', { ...chat, max_tokens: 80 }],
+    ['/v1/responses', { model: primary, input: 'hi' }],
+  ] as const;
+
+  async function exchange(path: string, body: object, usage: unknown, stream = false) {
+    const { post, store, flush, trackLeases } = await setup({
+      fetchImpl: async () => {
+        if (stream) return new Response(createSseStream([
+          'data: ' + JSON.stringify({
+            model: primary, choices: [{ index: 0, delta: { content: 'done' }, finish_reason: 'stop' }],
+          }) + '\n\n',
+          'data: ' + JSON.stringify({ choices: [], usage }) + '\n\n',
+          'data: [DONE]\n\n',
+        ]), { headers: { 'Content-Type': 'text/event-stream' } });
+        const base = await completion(primary, 'done').json() as object;
+        return Response.json({ ...base, usage });
+      },
+    });
+    const quota = trackLeases();
+    const res = await post(path, { ...body, stream }, persist);
+    const wire = await res.text();
+    await flush();
+    expect(res.status).toBe(200);
+    expect(quota.releaseAndRecordCall).toHaveBeenCalledTimes(1);
+    const settlement = quota.releaseAndRecordCall.mock.calls[0]![0] as {
+      actualTokens: number; promptTokens: number; completionTokens: number;
+    };
+    const receipt = await store.getReceipt(res.headers.get(H.RECEIPT_ID)!);
+    return { wire, receipt, settlement };
+  }
+
+  it.each(cases)('uses safe counts and retains the valid split on %s', async (path, body) => {
+    const { settlement, receipt, wire } = await exchange(path, body, {
+      prompt_tokens: 'invalid-count', completion_tokens: 7, total_tokens: -1,
+      prompt_tokens_details: { cached_tokens: 3.2 },
+    });
+    expect(settlement).toMatchObject({ actualTokens: 7, promptTokens: 0, completionTokens: 7 });
+    expect(receipt?.completionTokens).toBe(7);
+    expect(receipt?.promptTokens).toBeNull();
+    expect(wire).not.toContain('invalid-count');
+    expect(wire).not.toContain('"total_tokens":-1');
+    expect(wire).not.toContain('"cached_tokens":3.2');
+  });
+
+  it.each(cases)('falls back to an estimate for zero placeholders on %s', async (path, body) => {
+    const { settlement } = await exchange(path, body, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
+    expect(settlement.actualTokens).toBeGreaterThan(0);
+  });
+
+  it.each(cases)('uses the reported total when no split was supplied on %s', async (path, body) => {
+    const { settlement, receipt } = await exchange(path, body, { total_tokens: 701 });
+    expect(receipt).toMatchObject({ promptTokens: null, completionTokens: null });
+    expect(settlement.actualTokens).toBe(701);
+  });
+
+  it.each(cases)('settles total-only stream usage on %s', async (path, body) => {
+    const { settlement } = await exchange(path, body, { total_tokens: 701 }, true);
+    expect(settlement.actualTokens).toBe(701);
+  });
+
+  it('settles a total-only delegated task without inventing token splits', async () => {
+    const { call, trackLeases, flush } = await setup({
+      fetchImpl: async () => Response.json({
+        choices: [{ index: 0, message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }],
+        usage: { total_tokens: 701 },
+      }),
+    });
+    const quota = trackLeases();
+    const result = await call('wireseal_delegate_subtask', { prompt: 'hi', model: primary });
+    expect(result.structuredContent.content).toBe('done');
+    await flush();
+    expect(quota.releaseAndRecordCall).toHaveBeenCalledWith(expect.objectContaining({
+      actualTokens: 701, promptTokens: 0, completionTokens: 0,
+    }));
+  });
+
+  it.each(cases)('does not sign fractional or unsafe stream counts on %s', async (path, body) => {
+    const { settlement, receipt, wire } = await exchange(path, body, {
+      prompt_tokens: 10.25, completion_tokens: Number.MAX_SAFE_INTEGER + 1,
+    }, true);
+    expect(settlement.actualTokens).toBeGreaterThan(0);
+    expect(settlement.actualTokens).toBeLessThan(10000);
+    expect(settlement).toMatchObject({ promptTokens: 0, completionTokens: 0 });
+    expect(receipt).toMatchObject({ promptTokens: null, completionTokens: null });
+    expect(wire).not.toContain('10.25');
+    expect(wire).not.toContain(String(Number.MAX_SAFE_INTEGER + 1));
+  });
+
+  it('keeps auxiliary provider data and maps input/output aliases to the same usage', async () => {
+    const { wire, settlement } = await exchange('/v1/chat/completions', chat, {
+      input_tokens: 19, output_tokens: 4, prompt_tokens_details: { cached_tokens: 3 },
+      completion_tokens_details: { reasoning_tokens: 2 },
+    });
+    expect(settlement).toMatchObject({ actualTokens: 23, promptTokens: 19, completionTokens: 4 });
+    expect(JSON.parse(wire).usage).toMatchObject({
+      prompt_tokens: 19, completion_tokens: 4,
+      prompt_tokens_details: { cached_tokens: 3 }, completion_tokens_details: { reasoning_tokens: 2 },
+    });
+  });
+});

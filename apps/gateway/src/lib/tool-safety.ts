@@ -12,7 +12,7 @@ import { normalizeToolArguments } from './json-compat.js';
 import { openAiEvents } from './openai-sse.js';
 import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
 import { validateAgainstJsonSchema } from './structured-output.js';
-import type { NormalizedChatRequest, OpenAiChatCompletion } from './upstreams/types.js';
+import { normalizeOpenAiUsage, type NormalizedChatRequest, type OpenAiChatCompletion } from './upstreams/types.js';
 
 export interface ToolChatRequest extends NormalizedChatRequest {
   readonly parallel_tool_calls?: boolean;
@@ -500,6 +500,8 @@ export interface SafeEgressErrorContext {
 }
 
 export interface SafeEgressStreamHandle {
+  /** Available after the upstream usage event even when a downstream dialect has no total. */
+  readonly totalTokens: number | undefined;
   readonly readable: ReadableStream<Uint8Array>;
   readonly reportPromise: Promise<StreamingSafeEgressReport>;
 }
@@ -525,6 +527,7 @@ interface SseDeltaLegacyFunctionCall {
 }
 
 interface OpenAiSsePayload {
+  usage?: unknown;
   readonly model?: unknown;
   readonly error?: {
     type?: string;
@@ -873,11 +876,17 @@ export function createSafeEgressOpenAiSseStream(options: {
     errorFrame(controller, publicError);
   }
 
+  let totalTokens: number | undefined;
   function inspect(controller: Controller, parsed: OpenAiSsePayload) {
     if (!upstreamModelReturned && typeof parsed.model === 'string' && parsed.model.trim()) {
       upstreamModelReturned = parsed.model.trim();
     }
     if (parsed.error) return upstreamError(controller, parsed);
+    if (parsed.usage != null) {
+      const usage = normalizeOpenAiUsage(parsed.usage);
+      parsed.usage = usage;
+      if (usage?.total_tokens) totalTokens = usage.total_tokens;
+    }
     if (!Array.isArray(parsed.choices)) return;
     for (const [pos, choice] of parsed.choices.entries()) {
       if (!choice || typeof choice !== 'object') continue;
@@ -1017,5 +1026,5 @@ export function createSafeEgressOpenAiSseStream(options: {
       return cancellation.catch(() => {});
     },
   });
-  return { readable, reportPromise };
+  return { readable, reportPromise, get totalTokens() { return totalTokens; } };
 }

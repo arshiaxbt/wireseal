@@ -94,6 +94,7 @@ import {
 import {
   ClientAbortedError,
   extractCachedReadTokens,
+  quotaTokenCount,
   SecurityPolicyError,
   UpstreamHttpError,
 } from '../lib/upstreams/index.js';
@@ -951,13 +952,13 @@ export const messagesRoute = new Hono<AppEnv>()
         0,
         runtime.now() - (routed.attemptStartedAtMs ?? routed.upstream.attemptStartedAtMs ?? startedAtMs),
       );
-      const promptTokens = unmaskedCompletion.usage?.prompt_tokens ?? 0;
-      const completionTokens = unmaskedCompletion.usage?.completion_tokens ?? 0;
+      const promptTokens = unmaskedCompletion.usage?.prompt_tokens ?? null;
+      const completionTokens = unmaskedCompletion.usage?.completion_tokens ?? null;
       const cacheReadTokens = extractCachedReadTokens(unmaskedCompletion.usage);
-      const actualTokens =
-        promptTokens + completionTokens > 0
-          ? promptTokens + completionTokens
-          : Math.max(1, Math.ceil((rawBodyText.length + responseBodyText.length) / 4));
+      const actualTokens = quotaTokenCount(
+        promptTokens, completionTokens,
+        unmaskedCompletion.usage?.total_tokens, rawBodyText.length + responseBodyText.length,
+      );
 
       let signedReceipt;
       try {
@@ -1109,8 +1110,8 @@ export const messagesRoute = new Hono<AppEnv>()
             modelId: routed.servedModelId,
             modelRequested: requestedModelForAudit,
             provider: routed.candidate.route.provider,
-            promptTokens,
-            completionTokens,
+            promptTokens: promptTokens ?? 0,
+            completionTokens: completionTokens ?? 0,
             cachedTokens: cacheReadTokens,
             cacheHit: false,
             status: isBlockedToolCall ? 502 : 200,
@@ -1144,8 +1145,8 @@ export const messagesRoute = new Hono<AppEnv>()
             quotaSource: signedReceipt.quotaSource,
             stream: false,
             status: isIncident ? 502 : 200,
-            promptTokens,
-            completionTokens,
+            promptTokens: promptTokens ?? 0,
+            completionTokens: completionTokens ?? 0,
             ...(cacheReadTokens > 0 ? { cacheReadInputTokens: cacheReadTokens } : {}),
             ...(processedCompletion.choices[0]?.finish_reason
               ? { finishReason: processedCompletion.choices[0].finish_reason }
@@ -1331,10 +1332,10 @@ export const messagesRoute = new Hono<AppEnv>()
 
     const finalizePromise = telemetryPromise
       .then(async (telemetry) => {
-        const actualTokens =
-          telemetry.promptTokens !== null || telemetry.completionTokens !== null
-            ? (telemetry.promptTokens ?? 0) + (telemetry.completionTokens ?? 0)
-            : Math.max(1, Math.ceil((rawBodyText.length + telemetry.bytesStreamed) / 4));
+        const actualTokens = quotaTokenCount(
+          telemetry.promptTokens, telemetry.completionTokens,
+          safeEgress.totalTokens, rawBodyText.length + telemetry.bytesStreamed,
+        );
 
         // Client disconnected mid-stream: release quota without signing/persisting truncated 200 receipt
         if (telemetry.aborted) {

@@ -40,6 +40,7 @@ import {
   isToolSearchToolType,
   MAX_UPSTREAM_ERROR_BODY_BYTES,
   MAX_UPSTREAM_RESPONSE_BYTES,
+  normalizeOpenAiUsage,
   parseRetryAfterSeconds,
   readResponseTextWithCap,
   redactUpstreamAccountFieldsInJson,
@@ -1800,6 +1801,7 @@ async function invokeCandidate(
   const nowSec = Math.floor(options.nowMs / 1000);
   const rawCompletion: OpenAiChatCompletion = {
     ...rawJson,
+    usage: normalizeOpenAiUsage(rawJson.usage),
     id: rawJson.id || `chatcmpl_${options.provider}_${nowSec}`,
     object: 'chat.completion',
     created: rawJson.created || nowSec,

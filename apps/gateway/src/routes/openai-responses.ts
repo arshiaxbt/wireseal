@@ -88,6 +88,7 @@ import {
 import {
   ClientAbortedError,
   extractCachedReadTokens,
+  quotaTokenCount,
   isToolSearchToolType,
   SecurityPolicyError,
   UpstreamHttpError,
@@ -1918,10 +1919,10 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
     const promptTokens = processedCompletion.usage?.prompt_tokens ?? null;
     const completionTokens = processedCompletion.usage?.completion_tokens ?? null;
     const cacheReadTokens = extractCachedReadTokens(processedCompletion.usage);
-    const actualTokens =
-      promptTokens !== null || completionTokens !== null
-        ? (promptTokens ?? 0) + (completionTokens ?? 0)
-        : Math.max(1, Math.ceil((rawBodyText.length + responseBodyText.length) / 4));
+    const actualTokens = quotaTokenCount(
+      promptTokens, completionTokens,
+      processedCompletion.usage?.total_tokens, rawBodyText.length + responseBodyText.length,
+    );
 
     let signedReceipt;
     try {
@@ -2290,10 +2291,10 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
 
   const finalizePromise = telemetryPromise
     .then(async (telemetry) => {
-      const actualTokens =
-        telemetry.promptTokens !== null || telemetry.completionTokens !== null
-          ? (telemetry.promptTokens ?? 0) + (telemetry.completionTokens ?? 0)
-          : Math.max(1, Math.ceil((rawBodyText.length + telemetry.bytesStreamed) / 4));
+      const actualTokens = quotaTokenCount(
+        telemetry.promptTokens, telemetry.completionTokens,
+        safeEgress.totalTokens, rawBodyText.length + telemetry.bytesStreamed,
+      );
 
       // Client disconnected mid-stream: release quota without signing/persisting truncated 200 receipt
       if (telemetry.aborted) {

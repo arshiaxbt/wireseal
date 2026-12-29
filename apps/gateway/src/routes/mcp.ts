@@ -108,6 +108,7 @@ import { inspectOpenAiCompletionToolCalls } from '../lib/tool-safety.js';
 import {
   ClientAbortedError,
   fetchUpstreamHeaders,
+  quotaTokenCount,
   SecurityPolicyError,
   UpstreamHttpError,
   type NormalizedChatRequest,
@@ -2334,10 +2335,10 @@ async function handleDelegateSubtaskTool(
   );
   const promptTokens = routed.upstream.completion.usage?.prompt_tokens ?? null;
   const completionTokens = routed.upstream.completion.usage?.completion_tokens ?? null;
-  const actualTokens =
-    promptTokens !== null || completionTokens !== null
-      ? (promptTokens ?? 0) + (completionTokens ?? 0)
-      : Math.max(1, Math.ceil((canonicalReqPayload.length + responseBodyText.length) / 4));
+  const actualTokens = quotaTokenCount(
+    promptTokens, completionTokens,
+    routed.upstream.completion.usage?.total_tokens, canonicalReqPayload.length + responseBodyText.length,
+  );
 
   if (assistantContent === undefined && toolInspection.status !== 'blocked-undeclared') {
     await releaseQuotaLease(c.env, {

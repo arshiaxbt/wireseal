@@ -54,6 +54,8 @@ import {
 import { KV_PROVIDER_MANUAL_PAUSES_KEY } from '../admin-controls';
 import { readCachedLiveKvSnapshot, resetLiveKvSnapshotCacheForTests } from '../live-kv-snapshot';
 import { GET as getModels } from '@/app/api/models/route';
+import ModelDetailPage from '@/app/models/[...slug]/page';
+import ProviderDetailPage from '@/app/providers/[provider]/page';
 import { AppProviders } from '@/components/app-providers';
 import { AppShellFrame } from '@/components/app-shell-frame';
 import { DirectoryProvider } from '@/components/directory-provider';
@@ -238,6 +240,49 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       resetLiveKvSnapshotCacheForTests();
       expect((await getWiresealDirectoryData()).offlineProviders).toEqual(['vaaya']);
       expect([...(await readCachedLiveKvSnapshot()).offlineProviders]).toEqual(['vaaya']);
+    });
+
+    it.each([
+      ['live-api', 'charon-1.2', false],
+      ['live-api', 'neptune-1.1', true],
+      ['live-fetch', 'merkium/neptune-1.1', true],
+      ['fallback-catalog', 'charon-1.2', true],
+    ] as const)('matches the directory, model offer and ZDR badge for %s inventory containing %s', async (source, id, live) => {
+      const kv = createMemoryKv();
+      kv.store.set(KV_MODELS_STATUS_KEY, JSON.stringify(buildBaselineStatusSnapshot()));
+      kv.store.set(KV_CATALOG_LIVE_KEY, JSON.stringify({
+        version: 2, providers: { merkium: { ids: [id], source } },
+      }));
+      mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
+      const entry = (await getWiresealDirectoryData()).models.find(m => m.id === 'merkium/neptune-1.1');
+      expect(entry?.liveAvailable).toBe(live);
+
+      const page = await ModelDetailPage({ params: Promise.resolve({ slug: ['merkium', 'neptune-1.1'] }) });
+      const html = renderToStaticMarkup(React.createElement(AppProviders, { children: page }));
+      expect(html.includes('"availability":"https://schema.org/InStock"')).toBe(live);
+      expect(html.includes('"availability":"https://schema.org/OutOfStock"')).toBe(!live);
+      expect(/<header\b[^]*?<span>ZDR<\/span>[^]*?<\/header>/.test(html)).toBe(live);
+      const related = html.match(/<a [^>]+href="\/models\/merkium\/charon-1\.2"[^>]*>[^]*?<\/a>/);
+      expect(related?.[0].includes('>ZDR</span>')).toBe(id === 'charon-1.2');
+      if (!live) expect(html.includes('ZDR) routing available')).toBe(false);
+    });
+
+    it.each(['charon-1.2', 'unrelated'])('counts only listed routes in a partially available provider snapshot with %s', async id => {
+      const kv = createMemoryKv();
+      kv.store.set(KV_CATALOG_LIVE_KEY, JSON.stringify({
+        providers: { merkium: { ids: [id], source: 'live-api' } },
+      }));
+      mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
+      const page = await ProviderDetailPage({ params: Promise.resolve({ provider: 'merkium' }) });
+      const html = renderToStaticMarkup(React.createElement(AppProviders, { children: page }));
+      const live = id === 'charon-1.2';
+      expect(html.includes('"availability":"https://schema.org/InStock"')).toBe(live);
+      expect(html.includes('"availability":"https://schema.org/OutOfStock"')).toBe(!live);
+      const total = ALL_MODELS.filter(m => m.routes.some(r => r.provider === 'merkium')).length;
+      expect(html.includes(`${Number(live)}/${total} live models`)).toBe(true);
+      const rows = html.split('<tr');
+      expect(rows.find(row => row.includes('merkium/neptune-1.1</div>'))?.includes('Offline')).toBe(true);
+      expect(rows.find(row => row.includes('merkium/charon-1.2</div>'))?.includes('Offline')).toBe(!live);
     });
 
     it.each(['throws', 'stalls'])('keeps other reads when a single KV binding %s', async mode => {

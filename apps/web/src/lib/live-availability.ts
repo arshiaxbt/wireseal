@@ -74,6 +74,7 @@ export function evaluateProviderLiveStatus(
   options?: {
     readonly offlineProviders?: Iterable<UpstreamProviderId> | ReadonlySet<UpstreamProviderId> | null;
     readonly directoryModels?: readonly EnrichedModelEntry[] | null;
+    readonly catalogPrunedRoutes?: ReadonlyMap<string, ReadonlySet<string>>;
     readonly modelHealthById?: Readonly<Record<string, ModelHealthEntry>> | null;
     readonly prunedRouteKeys?: ReadonlySet<string> | null;
   },
@@ -100,6 +101,10 @@ export function evaluateProviderLiveStatus(
 
     const entry = entryById.get(model.id) ?? null;
     const modelHealth = options?.modelHealthById?.[model.id] ?? null;
+    const missing = options?.catalogPrunedRoutes?.get(model.id);
+    const prunedRouteKeys = missing && options?.prunedRouteKeys
+      ? new Set([...missing, ...options.prunedRouteKeys])
+      : missing ?? options?.prunedRouteKeys;
     const hasLiveRouteOnProvider =
       !providerOffline &&
       providerRoutes.some(
@@ -108,7 +113,7 @@ export function evaluateProviderLiveStatus(
             entry,
             offlineProviders: offlineSet,
             modelHealth,
-            prunedRouteKeys: options?.prunedRouteKeys,
+            prunedRouteKeys,
           }).live,
       );
 

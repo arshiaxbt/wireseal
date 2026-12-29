@@ -472,6 +472,29 @@ function classifyRouteRealtime(
   return 'unknown';
 }
 
+// A provider can still be online after retiring one of its models. The
+// catalog accepts both canonical and upstream IDs, so keep exclusions scoped
+// to the canonical model instead of sharing them across aliases or media.
+export function getCatalogPrunedRoutes(
+  catalog: ParsedCatalogFallback | null,
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const pruned = new Map<string, Set<string>>();
+  if (!catalog?.providers.size) return pruned;
+  for (const model of ALL_MODELS) {
+    for (const route of model.routes) {
+      if (catalog.offlineProviders.has(route.provider)) continue;
+      if (classifyRouteRealtime(model.id, route, catalog, catalog.offlineProviders) !== 'offline') continue;
+      let keys = pruned.get(model.id);
+      if (!keys) {
+        keys = new Set();
+        pruned.set(model.id, keys);
+      }
+      keys.add(`${route.provider}:${route.upstreamModelId}`);
+    }
+  }
+  return pruned;
+}
+
 function evaluateRealtimeModelHealth(
   model: WiresealModel,
   rec: ModelStatusRecord | undefined,

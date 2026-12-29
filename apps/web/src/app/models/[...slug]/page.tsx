@@ -16,7 +16,6 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
-import type { ModelHealthEntry } from '@wireseal/shared';
 import {
   ALL_MODELS,
   getModelById,
@@ -24,7 +23,6 @@ import {
   PROVIDER_METADATA,
   SEMANTIC_ALIASES,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
-  type UpstreamProviderId,
   type WiresealModel,
 } from '@wireseal/shared/models';
 import {
@@ -267,7 +265,7 @@ function buildModelFaqs(
       },
       {
         question: `What are ${model.name}'s specifications, context window, and upstream provider limits?`,
-        answer: `${model.name} (${[model.releasedAt, model.license].filter(Boolean).join(', ')}) offers a ${ctx} context window (${model.contextLength.toLocaleString('en-US')} tokens), ${maxOut} max output, ~${model.typicalTokPerSec} tok/s throughput, ${formatModalitiesLabel(model)} support, and ${hasZdr ? 'Zero-Data-Retention (ZDR) routing available' : 'upstream free-tier retention policies'}. Configured zero-card routes: ${limitsSummary}.`,
+        answer: `${model.name} (${[model.releasedAt, model.license].filter(Boolean).join(', ')}) offers a ${ctx} context window (${model.contextLength.toLocaleString('en-US')} tokens), ${maxOut} max output, ~${model.typicalTokPerSec} tok/s throughput, ${formatModalitiesLabel(model)} support, and ${hasZdr ? 'a configured Zero-Data-Retention (ZDR) route' : 'upstream free-tier retention policies'}. Configured zero-card routes: ${limitsSummary}.`,
       },
       {
         question: `How does Wireseal verify ${model.name} responses with Ed25519 receipts and Never-Stop failover?`,
@@ -515,19 +513,6 @@ function getRelatedMediaModels(current: WiresealMediaModel): readonly WiresealMe
   return picked;
 }
 
-async function readSafeKvLiveSnapshot(modelId: string): Promise<{
-  readonly hasSnapshot: boolean;
-  readonly offlineProviders: ReadonlySet<UpstreamProviderId>;
-  readonly modelHealth: ModelHealthEntry | null;
-}> {
-  const snapshot = await readCachedLiveKvSnapshot();
-  return {
-    hasSnapshot: snapshot.hasSnapshot,
-    offlineProviders: snapshot.offlineProviders,
-    modelHealth: snapshot.modelHealthById[modelId] ?? null,
-  };
-}
-
 export default async function ModelDetailPage({ params }: ModelPageProps) {
   const { slug } = await params;
   const resolved = resolveModelFromSlugSegments(slug);
@@ -541,7 +526,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
     permanentRedirect(canonicalPath);
   }
 
-  const snapshot = await readSafeKvLiveSnapshot(resolved.model.id);
+  const snapshot = await readCachedLiveKvSnapshot();
 
   const rawAppUrl = getPublicAppUrl().replace(/\/+$/, '');
   const rawApiBase = getPublicApiBaseUrl().replace(/\/+$/, '');
@@ -551,17 +536,19 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
   const { model } = resolved;
   const brandKey = getModelBrandKey(model.id);
   const brandMeta = BRAND_META[brandKey] ?? BRAND_META.openrouter;
-  const liveAvailability =
-    resolved.kind === 'llm'
-      ? evaluateLlmModelAvailability(resolved.model, {
-          offlineProviders: snapshot.offlineProviders,
-          modelHealth: snapshot.modelHealth,
-        })
-      : evaluateMediaModelAvailability(resolved.model, {
-          offlineProviders: snapshot.offlineProviders,
-          modelHealth: snapshot.modelHealth,
-        });
-  const hasZdrRoute = model.routes.some((r) => r.privacyPolicy === 'zdr');
+  const llmAvailability = (llm: WiresealModel) => evaluateLlmModelAvailability(llm, {
+    offlineProviders: snapshot.offlineProviders,
+    modelHealth: snapshot.modelHealthById[llm.id],
+    prunedRouteKeys: snapshot.catalogPrunedRoutes.get(llm.id),
+  });
+  const mediaAvailability = (media: WiresealMediaModel) => evaluateMediaModelAvailability(media, {
+    offlineProviders: snapshot.offlineProviders,
+    modelHealth: snapshot.modelHealthById[media.id],
+  });
+  const liveAvailability = resolved.kind === 'llm'
+    ? llmAvailability(resolved.model)
+    : mediaAvailability(resolved.model);
+  const hasZdrRoute = liveAvailability.hasLiveZdrRoute;
   const uniqueProviderCount = new Set(model.routes.map((r) => r.provider)).size;
   const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
 
@@ -1151,7 +1138,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
           {resolved.kind === 'llm'
             ? relatedLlms.map((rel) => {
                 const relBrand = getModelBrandKey(rel.id);
-                const relZdr = rel.routes.some((r) => r.privacyPolicy === 'zdr');
+                const relZdr = llmAvailability(rel).hasLiveZdrRoute;
                 return (
                   <Link
                     key={rel.id}
@@ -1190,7 +1177,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
               })
             : relatedMedia.map((rel) => {
                 const relBrand = getModelBrandKey(rel.id);
-                const relZdr = rel.routes.some((r) => r.privacyPolicy === 'zdr');
+                const relZdr = mediaAvailability(rel).hasLiveZdrRoute;
                 return (
                   <Link
                     key={rel.id}

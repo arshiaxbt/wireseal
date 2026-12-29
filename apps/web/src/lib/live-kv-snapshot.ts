@@ -2,17 +2,19 @@
 import type { ModelHealthEntry } from '@wireseal/shared';
 import type { UpstreamProviderId } from '@wireseal/shared/models';
 import { getCloudflareEnv } from '@/lib/runtime-env';
-import { readLiveRouteSnapshot } from '@/lib/wireseal-data';
+import { getCatalogPrunedRoutes, readLiveRouteSnapshot } from '@/lib/wireseal-data';
 
 export interface LiveKvSnapshot {
   readonly hasSnapshot: boolean;
   readonly offlineProviders: ReadonlySet<UpstreamProviderId>;
+  readonly catalogPrunedRoutes: ReadonlyMap<string, ReadonlySet<string>>;
   readonly modelHealthById: Readonly<Record<string, ModelHealthEntry>>;
 }
 
 const EMPTY_SNAPSHOT: LiveKvSnapshot = {
   hasSnapshot: false,
   offlineProviders: new Set<UpstreamProviderId>(),
+  catalogPrunedRoutes: new Map(),
   modelHealthById: {},
 };
 
@@ -64,6 +66,7 @@ export async function readCachedLiveKvSnapshot(): Promise<LiveKvSnapshot> {
     const value: LiveKvSnapshot = {
       hasSnapshot: Boolean(catalog || offlineProviders.size > 0 || health),
       offlineProviders,
+      catalogPrunedRoutes: getCatalogPrunedRoutes(catalog),
       modelHealthById: health?.models ?? {},
     };
     cachedSnapshot = { request, value, expiresAt: Date.now() + SNAPSHOT_TTL_MS };

@@ -14,12 +14,10 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react';
-import type { ModelHealthEntry } from '@wireseal/shared';
 import {
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
   type ProviderMetadata,
-  type UpstreamProviderId,
 } from '@wireseal/shared/models';
 import { getModelPageHref } from '@/lib/model-slugs';
 import {
@@ -271,17 +269,6 @@ export async function generateMetadata({ params }: ProviderPageProps): Promise<M
   };
 }
 
-async function readSafeProviderKvSnapshot(): Promise<{
-  readonly offlineProviders: ReadonlySet<UpstreamProviderId>;
-  readonly modelHealthById: Readonly<Record<string, ModelHealthEntry>>;
-}> {
-  const snapshot = await readCachedLiveKvSnapshot();
-  return {
-    offlineProviders: snapshot.offlineProviders,
-    modelHealthById: snapshot.modelHealthById,
-  };
-}
-
 export default async function ProviderDetailPage({ params }: ProviderPageProps) {
   const { provider: rawProvider } = await params;
   if (!isValidUpstreamProviderId(rawProvider)) {
@@ -293,13 +280,10 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
   const jsonLdAppUrl = rawAppUrl.includes('.workers.dev') ? PRODUCTION_APP_URL : rawAppUrl;
   const displayApiBase = rawApiBase.includes('.workers.dev') ? PRODUCTION_API_URL : rawApiBase;
 
-  const snapshot = await readSafeProviderKvSnapshot();
+  const snapshot = await readCachedLiveKvSnapshot();
   const provider = PROVIDER_METADATA[rawProvider];
   const models = getProviderModels(provider.id);
-  const liveStatus = evaluateProviderLiveStatus(provider.id, {
-    offlineProviders: snapshot.offlineProviders,
-    modelHealthById: snapshot.modelHealthById,
-  });
+  const liveStatus = evaluateProviderLiveStatus(provider.id, snapshot);
   const liveLlmSet = new Set(liveStatus.liveLlms.map((m) => m.id));
   const liveMediaSet = new Set(liveStatus.liveMedia.map((m) => m.id));
   const liveTotalCount = liveStatus.liveLlms.length + liveStatus.liveMedia.length;

@@ -64,6 +64,90 @@ describe('Audit 6B receipt verification', () => {
 });
 
 describe('Audit 6B SSE lifecycle', () => {
+  it.each(['return', 'throw'] as const)('settles finalMeta on %s before the first read', async action => {
+    const cancel = vi.fn();
+    const closed = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    const stream = new WiresealStream(new Response(body), meta, 250, closed);
+    const iterator = stream[Symbol.asyncIterator]();
+    if (action === 'return') await iterator.return!();
+    else await expect(iterator.throw!(new Error('stop'))).rejects.toThrow('stop');
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(closed).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+    expect(await Promise.race([stream.finalMeta, Promise.resolve(null)])).toEqual(meta);
+    await expect(iterator.next()).resolves.toMatchObject({ done: true });
+  });
+
+  it('a duplicate iterator cannot close the active reader or settle its metadata', async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(encoder.encode('data: {"id":"a"}\n\ndata: [DONE]\n\n')); },
+      cancel,
+    });
+    const stream = new WiresealStream(new Response(body), meta);
+    const first = stream[Symbol.asyncIterator]();
+    expect((await first.next()).value).toEqual({ id: 'a' });
+    await expect(stream.toArray()).rejects.toThrow('already been consumed');
+    expect(cancel).not.toHaveBeenCalled();
+    expect(await Promise.race([stream.finalMeta, Promise.resolve(null)])).toBeNull();
+    expect((await first.next()).done).toBe(true);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(await stream.finalMeta).toEqual(meta);
+  });
+
+  it('unblocks a pending read on return even if transport cancellation stalls', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    const stream = new WiresealStream(new Response(body), meta, 1000);
+    const iterator = stream[Symbol.asyncIterator]();
+    const result = Promise.all([iterator.next(), iterator.return!()]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await Promise.race([result, Promise.resolve(null)])).toMatchObject([
+      { done: true }, { done: true },
+    ]);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(await stream.finalMeta).toEqual(meta);
+  });
+
+  it('drops buffered frames and late receipts when the caller aborts between chunks', async () => {
+    const caller = new AbortController();
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(encoder.encode('data: {"id":"a"}\n\ndata: {"id":"b"}\n\n' +
+          ': wireseal-receipt {"id":"late"}\n\ndata: [DONE]\n\n'));
+      },
+      cancel,
+    });
+    const client = createWiresealClient({ fetch: async () => new Response(body), timeoutMs: 200 });
+    const stream = await client.chat.completions.create({ model: 'm', messages: [], stream: true, signal: caller.signal });
+    const iterator = stream[Symbol.asyncIterator]();
+    expect((await iterator.next()).value).toEqual({ id: 'a' });
+    const reason = new Error('stop reading');
+    caller.abort(reason);
+    await expect(iterator.next()).rejects.toBe(reason);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+    expect((await stream.finalMeta).receiptId).toBeFalsy();
+  });
+
+  it('cancels unopened streams on abort even when the fetch implementation ignores signals', async () => {
+    const caller = new AbortController();
+    const cancel = vi.fn();
+    const client = createWiresealClient({
+      fetch: async () => new Response(new ReadableStream({ cancel })), timeoutMs: 0,
+    });
+    const stream = await client.responses.create({ model: 'm', input: 'test', stream: true, signal: caller.signal });
+    caller.abort();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(await Promise.race([stream.finalMeta, Promise.resolve(null)])).toEqual(stream.meta);
+    await expect(stream.toArray()).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
   it('ignores non-object SSE frames and captures the Anthropic message_start model', async () => {
     const start = { type: 'message_start', message: { model: ' actual ' } };
     const data = [null, 1, [], 'noise', start].map(event => 'data: ' + JSON.stringify(event) + '\n\n');

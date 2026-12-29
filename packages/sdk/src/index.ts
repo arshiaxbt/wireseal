@@ -1391,6 +1391,9 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
   private readonly _servedModelFromHeader: boolean;
   private _receiptTrailer: WiresealStreamReceiptTrailer | null = null;
   private _consumed = false;
+  private _closed = false;
+  private _reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  private readonly _onAbort = () => this.close();
   private _resolveFinalMeta!: (meta: WiresealResponseMeta) => void;
   private readonly _idleTimeoutMs: number | undefined;
   readonly finalMeta: Promise<WiresealResponseMeta>;
@@ -1401,6 +1404,7 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
     initialMeta: WiresealResponseMeta,
     idleTimeoutMs?: number,
     private readonly onClose?: () => void,
+    private readonly signal?: AbortSignal,
   ) {
     this.response = response;
     this._meta = initialMeta;
@@ -1412,6 +1416,8 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
     this.finalMeta = new Promise<WiresealResponseMeta>((resolve) => {
       this._resolveFinalMeta = resolve;
     });
+    if (signal?.aborted) this.close();
+    else signal?.addEventListener('abort', this._onAbort, { once: true });
   }
 
   get meta(): WiresealResponseMeta {
@@ -1471,13 +1477,49 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
     }
   }
 
-  async *[Symbol.asyncIterator](): AsyncIterator<TChunk> {
+  private close() {
+    if (this._closed) return;
+    this._closed = true;
+    this.signal?.removeEventListener('abort', this._onAbort);
+    // Never await transport cleanup. A slow cancel must not strand finalMeta.
+    if (this._reader) {
+      void this._reader.cancel().catch(() => {});
+      this._reader.releaseLock();
+      this._reader = undefined;
+    } else if (this.response.body && !this.response.body.locked) {
+      void this.response.body.cancel().catch(() => {});
+    }
+    this._resolveFinalMeta(this._meta);
+    this.onClose?.();
+  }
+
+  [Symbol.asyncIterator](): AsyncIterableIterator<TChunk> {
     if (this._consumed) {
-      throw new Error('WiresealStream has already been consumed.');
+      return {
+        [Symbol.asyncIterator]() { return this; },
+        async next() { throw new Error('WiresealStream has already been consumed.'); },
+      };
     }
     this._consumed = true;
+    const events = this.readEvents();
+    // Async generators queue return/throw behind an outstanding next(), and
+    // skip finally altogether before the first next(). Cancel outside that queue.
+    return {
+      [Symbol.asyncIterator]() { return this; },
+      next: () => events.next(),
+      return: value => {
+        this.close();
+        return events.return(value);
+      },
+      throw: error => {
+        this.close();
+        return events.throw(error);
+      },
+    };
+  }
 
-    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  private async *readEvents(): AsyncGenerator<TChunk> {
+    this.signal?.throwIfAborted();
     const decoder = new SseLineDecoder();
     let dataLines: string[] = [];
     let sawSseData = false;
@@ -1564,7 +1606,8 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
         }
         return;
       }
-      reader = this.response.body.getReader();
+      const reader = this.response.body.getReader();
+      this._reader = reader;
       let drainFailure: unknown;
       try {
         // After an application error only look for receipt comments, within
@@ -1572,6 +1615,8 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
         read: for (;;) {
           if (pendingErrorPayload && (drainBytes <= 0 || Date.now() >= drainDeadline)) break;
           const { value, done } = await readNextChunk(reader);
+          this.signal?.throwIfAborted();
+          if (this._closed) return;
           let bytes = value;
           if (pendingErrorPayload && bytes) {
             bytes = bytes.subarray(0, drainBytes);
@@ -1586,7 +1631,11 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
             if (line === '') {
               const event = flushEvent();
               if (event.done) break read;
-              if (event.chunk !== undefined) yield event.chunk;
+              if (event.chunk !== undefined) {
+                yield event.chunk;
+                this.signal?.throwIfAborted();
+                if (this._closed) return;
+              }
             } else if (line.startsWith(RECEIPT_TRAILER_PREFIX)) {
               this.applyTrailer(line.slice(RECEIPT_TRAILER_PREFIX.length).trim());
             } else if (line.startsWith('data:')) {
@@ -1607,7 +1656,11 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
           }
           if (done) {
             const event = flushEvent();
-            if (event.chunk !== undefined) yield event.chunk;
+            if (event.chunk !== undefined) {
+              yield event.chunk;
+              this.signal?.throwIfAborted();
+              if (this._closed) return;
+            }
             break;
           }
         }
@@ -1654,13 +1707,7 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
         }
       }
     } finally {
-      this._resolveFinalMeta(this._meta);
-      this.onClose?.();
-      if (reader) {
-        // An uncooperative transport's cancellation must not delay a typed error.
-        void reader.cancel().catch(() => {});
-        reader.releaseLock();
-      }
+      this.close();
     }
   }
 
@@ -2025,6 +2072,7 @@ export class Wireseal {
     readonly response: Response;
     readonly meta: WiresealResponseMeta;
     readonly clearTimeout: () => void;
+    readonly signal: AbortSignal | undefined;
   }> {
     const mergedHeaders = buildWiresealRequestHeaders({
       modifiers: options.modifiers,
@@ -2108,7 +2156,7 @@ export class Wireseal {
         // Streaming responses switch to per-chunk idle timeout inside WiresealStream
         clearDeadline();
       }
-      return { response, meta, clearTimeout: cleanupTimeout };
+      return { response, meta, clearTimeout: cleanupTimeout, signal };
     } catch (err) {
       cleanupTimeout();
       throw err;
@@ -2143,7 +2191,7 @@ export class Wireseal {
     }
 
     const isStream = params.stream === true;
-    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+    const { response, meta, signal, clearTimeout: doneTimeout } = await this.requestRaw({
       method: 'POST',
       path: '/chat/completions',
       body,
@@ -2156,7 +2204,7 @@ export class Wireseal {
     });
 
     if (isStream) {
-      return new WiresealStream<ChatCompletionChunk>(response, meta, this.timeoutMs, doneTimeout);
+      return new WiresealStream<ChatCompletionChunk>(response, meta, this.timeoutMs, doneTimeout, signal);
     }
 
     try {
@@ -2181,7 +2229,7 @@ export class Wireseal {
     }
 
     const isStream = params.stream === true;
-    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+    const { response, meta, signal, clearTimeout: doneTimeout } = await this.requestRaw({
       method: 'POST',
       path: '/responses',
       body,
@@ -2194,7 +2242,7 @@ export class Wireseal {
     });
 
     if (isStream) {
-      return new WiresealStream<ResponsesStreamEvent>(response, meta, this.timeoutMs, doneTimeout);
+      return new WiresealStream<ResponsesStreamEvent>(response, meta, this.timeoutMs, doneTimeout, signal);
     }
 
     try {
@@ -2392,7 +2440,7 @@ export class Wireseal {
     };
 
     const isStream = params.stream === true;
-    const { response, meta, clearTimeout: doneTimeout } = await this.requestRaw({
+    const { response, meta, signal, clearTimeout: doneTimeout } = await this.requestRaw({
       method: 'POST',
       path: '/messages',
       body,
@@ -2405,7 +2453,7 @@ export class Wireseal {
     });
 
     if (isStream) {
-      return new WiresealStream<AnthropicStreamEvent>(response, meta, this.timeoutMs, doneTimeout);
+      return new WiresealStream<AnthropicStreamEvent>(response, meta, this.timeoutMs, doneTimeout, signal);
     }
 
     try {

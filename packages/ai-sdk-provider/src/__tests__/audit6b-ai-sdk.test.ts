@@ -180,6 +180,62 @@ describe('Audit 6B provider streaming', () => {
     expect(body.locked).toBe(false);
   });
 
+  it('caller abort stops buffered events and releases an uncooperative reader', async () => {
+    const caller = new AbortController();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        const events = ['one', 'two'].map(content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }));
+        c.enqueue(encoder.encode([...events, 'data: [DONE]', ''].join('\n\n')));
+      },
+      cancel,
+    });
+    const provider = createWiresealProvider({ fetch: async () => new Response(body) });
+    const { stream } = await provider('m').doStream({ prompt: [], abortSignal: caller.signal });
+    const reader = stream.getReader();
+    for (const type of ['stream-start', 'text-start', 'text-delta']) expect((await reader.read()).value?.type).toBe(type);
+    const reason = new Error('stop');
+    caller.abort(reason);
+    await expect(reader.read()).rejects.toBe(reason);
+    expect(cancel).toHaveBeenCalledWith(reason);
+    expect(body.locked).toBe(false);
+  });
+
+  it('caller abort interrupts a blocked read even when the transport ignores signals', async () => {
+    const caller = new AbortController();
+    let start!: () => void;
+    const reading = new Promise<void>(resolve => { start = resolve; });
+    const body = new ReadableStream<Uint8Array>({
+      pull() { start(); return new Promise<void>(() => {}); },
+    }, { highWaterMark: 0 });
+    const provider = createWiresealProvider({ fetch: async () => new Response(body) });
+    const { stream } = await provider('m').doStream({ prompt: [], abortSignal: caller.signal });
+    const reader = stream.getReader();
+    await reader.read();
+    const result = reader.read().catch(error => error);
+    await reading;
+    const reason = new Error('stop');
+    caller.abort(reason);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(await Promise.race([result, Promise.resolve(null)])).toBe(reason);
+    expect(body.locked).toBe(false);
+  });
+
+  it('checks caller cancellation before dispatch and removes the listener after completion', async () => {
+    const c = new AbortController();
+    const remove = vi.spyOn(c.signal, 'removeEventListener');
+    const fetch = vi.fn(async () => Response.json(completion));
+    const provider = createWiresealProvider({ fetch });
+    const opts = { prompt: [], abortSignal: c.signal };
+    const { stream } = await provider('m').doStream(opts);
+    expect((await collect(stream)).at(-1)?.type).toBe('finish');
+    expect(remove).toHaveBeenCalledOnce();
+    c.abort();
+    await expect(provider('m').doStream(opts)).rejects.toBe(c.signal.reason);
+    await expect(provider('m').doGenerate(opts)).rejects.toBe(c.signal.reason);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it('interrupts a pending upstream read, releases its lock and aborts the request', async () => {
     const cancel = vi.fn();
     let reading!: () => void;

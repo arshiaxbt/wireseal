@@ -712,6 +712,7 @@ export class WiresealLanguageModel implements LanguageModelV3 {
   }
 
   async doGenerate(options: LanguageModelV3CallOptions): Promise<LanguageModelV3GenerateResult> {
+    options.abortSignal?.throwIfAborted();
     const { url, headers, body, warnings } = this.buildRequest(options, false);
 
     const response = await this.config.fetchImpl(url, {
@@ -727,7 +728,9 @@ export class WiresealLanguageModel implements LanguageModelV3 {
 
     const wiresealMeta = extractWiresealProviderMetadata(response.headers);
     const responseHeaders = headersToRecord(response.headers);
-    const json = parseCompletion(await response.text(), {
+    const responseText = await response.text();
+    options.abortSignal?.throwIfAborted();
+    const json = parseCompletion(responseText, {
       url, requestBodyValues: body, responseHeaders,
     });
     const choice = json.choices[0]!;
@@ -783,6 +786,7 @@ export class WiresealLanguageModel implements LanguageModelV3 {
   }
 
   async doStream(options: LanguageModelV3CallOptions): Promise<LanguageModelV3StreamResult> {
+    options.abortSignal?.throwIfAborted();
     const { url, headers, body, warnings } = this.buildRequest(options, true);
     const abort = new AbortController();
     const signal = options.abortSignal && typeof AbortSignal.any === 'function'
@@ -1172,20 +1176,42 @@ export class WiresealLanguageModel implements LanguageModelV3 {
     }
 
     const parts = readParts();
+    const caller = options.abortSignal;
+    let onAbort: (() => void) | undefined;
+    const detach = () => {
+      if (onAbort) caller?.removeEventListener('abort', onAbort);
+      onAbort = undefined;
+    };
+    const cancel = (reason?: unknown) => {
+      if (cancelled) return;
+      cancelled = true;
+      detach();
+      // Interrupt read() directly. Iterator.return() alone waits for it.
+      releaseReader(reason);
+      abort.abort(reason);
+      void parts.return(undefined).catch(() => {});
+    };
     const stream = new ReadableStream<LanguageModelV3StreamPart>({
+      start(controller) {
+        if (!caller) return;
+        // Fetch cancellation alone cannot retract parts buffered in a decoded SSE event.
+        onAbort = () => {
+          cancel(caller.reason);
+          controller.error(caller.reason);
+        };
+        if (caller.aborted) onAbort();
+        else caller.addEventListener('abort', onAbort, { once: true });
+      },
       async pull(controller) {
         const part = await parts.next();
         if (cancelled) return;
         if (!part.done) controller.enqueue(part.value);
-        if (part.done || part.value.type === 'finish') controller.close();
+        if (part.done || part.value.type === 'finish') {
+          detach();
+          controller.close();
+        }
       },
-      cancel(reason) {
-        cancelled = true;
-        // Interrupt read() directly. Iterator.return() alone waits for it.
-        releaseReader(reason);
-        abort.abort(reason);
-        void parts.return(undefined);
-      },
+      cancel,
     }, { highWaterMark: 0 });
 
     return {

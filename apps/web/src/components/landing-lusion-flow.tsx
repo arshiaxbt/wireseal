@@ -185,7 +185,43 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-function createPinpointSprite(
+const REQUIRED_CANVAS_2D_METHODS = [
+  'arc',
+  'beginPath',
+  'closePath',
+  'createRadialGradient',
+  'drawImage',
+  'fill',
+  'fillRect',
+  'fillText',
+  'lineTo',
+  'moveTo',
+  'restore',
+  'save',
+  'setTransform',
+  'stroke',
+] as const;
+
+export function hasFullCanvas2D(ctx: unknown): ctx is CanvasRenderingContext2D {
+  if (!ctx || typeof ctx !== 'object') return false;
+  const record = ctx as Record<string, unknown>;
+  return REQUIRED_CANVAS_2D_METHODS.every((method) => typeof record[method] === 'function');
+}
+
+export function getSafeCanvas2DContext(
+  canvas: Pick<HTMLCanvasElement, 'getContext'>,
+  options?: CanvasRenderingContext2DSettings,
+): CanvasRenderingContext2D | null {
+  try {
+    if (typeof canvas.getContext !== 'function') return null;
+    const ctx = options ? canvas.getContext('2d', options) : canvas.getContext('2d');
+    return hasFullCanvas2D(ctx) ? ctx : null;
+  } catch {
+    return null;
+  }
+}
+
+export function createPinpointSprite(
   coreRgb: string,
   midRgb: string,
   outerRgb: string,
@@ -194,17 +230,33 @@ function createPinpointSprite(
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
-  const g = c.getContext('2d');
-  if (!g) return c;
+  let g: CanvasRenderingContext2D | null = null;
+  try {
+    g = typeof c.getContext === 'function' ? c.getContext('2d') : null;
+  } catch {
+    return c;
+  }
+  if (
+    !g ||
+    typeof g.createRadialGradient !== 'function' ||
+    typeof g.fillRect !== 'function'
+  ) {
+    return c;
+  }
   const half = size * 0.5;
-  const grad = g.createRadialGradient(half, half, 0, half, half, half);
-  grad.addColorStop(0.0, `rgba(${coreRgb}, 1)`);
-  grad.addColorStop(0.16, `rgba(${coreRgb}, 0.92)`);
-  grad.addColorStop(0.32, `rgba(${midRgb}, 0.32)`);
-  grad.addColorStop(0.62, `rgba(${outerRgb}, 0.08)`);
-  grad.addColorStop(1.0, `rgba(${outerRgb}, 0)`);
-  g.fillStyle = grad;
-  g.fillRect(0, 0, size, size);
+  try {
+    const grad = g.createRadialGradient(half, half, 0, half, half, half);
+    if (!grad || typeof grad.addColorStop !== 'function') return c;
+    grad.addColorStop(0.0, `rgba(${coreRgb}, 1)`);
+    grad.addColorStop(0.16, `rgba(${coreRgb}, 0.92)`);
+    grad.addColorStop(0.32, `rgba(${midRgb}, 0.32)`);
+    grad.addColorStop(0.62, `rgba(${outerRgb}, 0.08)`);
+    grad.addColorStop(1.0, `rgba(${outerRgb}, 0)`);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+  } catch {
+    return c;
+  }
   return c;
 }
 
@@ -412,7 +464,7 @@ export function LandingLusionFlow() {
   React.useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d', { alpha: false });
+    const ctx = getSafeCanvas2DContext(canvas, { alpha: false });
     if (!ctx) return;
 
     let cancelledBeforeInit = false;
@@ -778,26 +830,30 @@ export function LandingLusionFlow() {
 
       const auraRadius = Math.max(width, height) * (0.42 + w3 * 0.14);
       const aura = ctx.createRadialGradient(cx, cy, 0, cx, cy, auraRadius);
-      aura.addColorStop(
-        0.0,
-        `rgba(16, 185, 129, ${(emAlpha * (0.88 + w3 * 0.45)).toFixed(3)})`,
-      );
-      aura.addColorStop(0.36, `rgba(16, 185, 129, ${(emAlpha * 0.34).toFixed(3)})`);
-      aura.addColorStop(0.74, `rgba(148, 163, 184, ${(silAlpha * 0.22).toFixed(3)})`);
-      aura.addColorStop(1.0, 'rgba(16, 185, 129, 0)');
-      ctx.fillStyle = aura;
-      ctx.fillRect(0, 0, width, height);
+      if (aura && typeof aura.addColorStop === 'function') {
+        aura.addColorStop(
+          0.0,
+          `rgba(16, 185, 129, ${(emAlpha * (0.88 + w3 * 0.45)).toFixed(3)})`,
+        );
+        aura.addColorStop(0.36, `rgba(16, 185, 129, ${(emAlpha * 0.34).toFixed(3)})`);
+        aura.addColorStop(0.74, `rgba(148, 163, 184, ${(silAlpha * 0.22).toFixed(3)})`);
+        aura.addColorStop(1.0, 'rgba(16, 185, 129, 0)');
+        ctx.fillStyle = aura;
+        ctx.fillRect(0, 0, width, height);
+      }
 
       const offX = width * (0.18 + w3 * 0.32);
       const offY = height * (0.24 + w1 * 0.44);
       const sheen = ctx.createRadialGradient(offX, offY, 0, offX, offY, width * 0.5);
-      sheen.addColorStop(
-        0.0,
-        themeBlend > 0.5 ? 'rgba(220, 228, 244, 0.036)' : 'rgba(5, 150, 105, 0.036)',
-      );
-      sheen.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = sheen;
-      ctx.fillRect(0, 0, width, height);
+      if (sheen && typeof sheen.addColorStop === 'function') {
+        sheen.addColorStop(
+          0.0,
+          themeBlend > 0.5 ? 'rgba(220, 228, 244, 0.036)' : 'rgba(5, 150, 105, 0.036)',
+        );
+        sheen.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = sheen;
+        ctx.fillRect(0, 0, width, height);
+      }
 
       // State 0: Precision Hairline Wireframe on L5 Stepped Harness Seal
       if (w0 > 0.04) {
@@ -1040,18 +1096,20 @@ export function LandingLusionFlow() {
         const midR = scale * 0.765;
 
         const portalGlow = ctx.createRadialGradient(cx, cy, innerR * 0.78, cx, cy, scale * 1.18);
-        portalGlow.addColorStop(0.0, 'rgba(16, 185, 129, 0)');
-        portalGlow.addColorStop(
-          0.32,
-          `rgba(16, 185, 129, ${(w3 * lerp(0.11, 0.24, themeBlend)).toFixed(3)})`,
-        );
-        portalGlow.addColorStop(
-          0.54,
-          `rgba(52, 211, 153, ${(w3 * lerp(0.08, 0.16, themeBlend)).toFixed(3)})`,
-        );
-        portalGlow.addColorStop(1.0, 'rgba(16, 185, 129, 0)');
-        ctx.fillStyle = portalGlow;
-        ctx.fillRect(0, 0, width, height);
+        if (portalGlow && typeof portalGlow.addColorStop === 'function') {
+          portalGlow.addColorStop(0.0, 'rgba(16, 185, 129, 0)');
+          portalGlow.addColorStop(
+            0.32,
+            `rgba(16, 185, 129, ${(w3 * lerp(0.11, 0.24, themeBlend)).toFixed(3)})`,
+          );
+          portalGlow.addColorStop(
+            0.54,
+            `rgba(52, 211, 153, ${(w3 * lerp(0.08, 0.16, themeBlend)).toFixed(3)})`,
+          );
+          portalGlow.addColorStop(1.0, 'rgba(16, 185, 129, 0)');
+          ctx.fillStyle = portalGlow;
+          ctx.fillRect(0, 0, width, height);
+        }
 
         ctx.beginPath();
         ctx.arc(cx, cy, innerR, 0, Math.PI * 2);

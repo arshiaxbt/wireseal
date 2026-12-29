@@ -2166,6 +2166,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
   }
 
   const safeEgress = createSafeEgressOpenAiSseStream({
+    protocol: 'openai-responses',
     source: upstreamStream.body,
     parallelToolCalls: baseNormalizedRequest.parallel_tool_calls,
     declaredTools,

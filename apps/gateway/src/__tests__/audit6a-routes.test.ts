@@ -167,6 +167,66 @@ async function setup(
   return { kv, env, post, get, upload, call, fetchImpl, used, store, trackLeases, flush: ctx.flushWaitUntil };
 }
 
+describe('Stream completion status', () => {
+  const cases = [
+    ['/v1/chat/completions', chat, 'upstream_stream_error'],
+    ['/v1/messages', { ...chat, max_tokens: 80 }, 'upstream_stream_error'],
+    ['/v1/responses', { model: primary, input: 'hi' }, '"reason":"upstream_eof"'],
+  ] as const;
+  const frame = (value: string, reason: string | null = null) =>
+    'data: ' + JSON.stringify({
+      model: primary, choices: [{ index: 0, delta: { content: value }, finish_reason: reason }],
+    }) + '\n\n';
+
+  async function streamed(path: string, body: object, parts: string[]) {
+    const { env, post, trackLeases, flush, store } = await setup({
+      fetchImpl: async () => new Response(createSseStream(parts), { headers: { 'Content-Type': 'text/event-stream' } }),
+    });
+    const usage = new MockAnalyticsEngine();
+    env.USAGE_AE = usage;
+    const quota = trackLeases();
+    const res = await post(path, { ...body, stream: true }, {
+      ...persist, 'anthropic-version': '2023-06-01', [H.PROVIDER_ONLY]: 'openrouter',
+    });
+    expect(res.status).toBe(200);
+    const wire = await res.text();
+    await flush();
+    const receipt = await store.getReceipt(res.headers.get(H.RECEIPT_ID)!);
+    expect(receipt?.responseSha256).toBe(await sha256Hex(wire.replace(/^: wireseal-receipt .*\n\n/m, '')));
+    return { wire, quota, statuses: usage.points.map(point => point.doubles?.[0]) };
+  }
+
+  it.each(cases)('records premature EOF as a provider failure on %s', async (path, body, marker) => {
+    const { wire, statuses, quota } = await streamed(path, body, [frame('partial')]);
+    expect(wire).toContain('partial');
+    expect(wire).toContain(marker);
+    expect(wire).not.toMatch(/message_stop|response\.completed/);
+    expect(statuses).toEqual([502]);
+    expect(quota.releaseAndRecordCall).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 502 }));
+  });
+
+  it.each(cases)('accepts a final finish reason or DONE without miscounting on %s', async (path, body) => {
+    for (const end of [frame('', 'stop'), 'data: [DONE]\n\n']) {
+      const { wire, statuses } = await streamed(path, body, [frame('complete'), end]);
+      expect(wire).not.toMatch(/upstream_stream_error|upstream_eof/);
+      expect(statuses).toEqual([200]);
+    }
+  });
+
+  it.each(['', '{"p":"a"'])('keeps partial tool input %j incomplete on the Responses API', async partial => {
+    const incomplete = { index: 0, id: 'tc', type: 'function', function: { name: 'read', arguments: partial } };
+    const [path, body] = cases[2];
+    const { wire } = await streamed(path, {
+      ...body, tools: [{ type: 'function', name: 'read', parameters: { type: 'object' } }],
+    }, [frame('partial'), 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [incomplete] } }] }) + '\n\n']);
+    const event = wire.split('\n').find(line => line.startsWith('data: {') && line.includes('"type":"response.incomplete"'));
+    const output = JSON.parse(event!.slice(6)).response.output;
+    expect(output.find((item: { type: string }) => item.type === 'function_call')).toMatchObject({
+      arguments: incomplete.function.arguments, status: 'incomplete',
+    });
+  });
+});
+
 describe('Request cancellation after SSE headers', () => {
   it.each([
     ['/v1/chat/completions', chat],

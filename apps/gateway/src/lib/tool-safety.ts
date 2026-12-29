@@ -603,7 +603,7 @@ export function createSafeEgressOpenAiSseStream(options: {
   readonly canonicalModelId: string;
   readonly rawModelOverridePromise?: Promise<string | null>;
   readonly parallelToolCalls?: boolean;
-  readonly anthropic?: boolean;
+  readonly protocol?: 'openai' | 'openai-responses' | 'anthropic';
   readonly errorContext?: SafeEgressErrorContext;
 }): SafeEgressStreamHandle {
   const decoder = new TextDecoder();
@@ -867,7 +867,7 @@ export function createSafeEgressOpenAiSseStream(options: {
       const delta = choice.delta;
       if (choice.stop_sequence && choice.finish_reason === 'stop') {
         discardStoppedCalls(index);
-        if (!options.anthropic) delete choice.stop_sequence;
+        if (options.protocol !== 'anthropic') delete choice.stop_sequence;
       }
       const tools = delta?.tool_calls;
       const legacy = delta?.function_call;
@@ -944,9 +944,21 @@ export function createSafeEgressOpenAiSseStream(options: {
           if (done) {
             const tail = frameSplitter.flush() + decoder.decode();
             if (tail.trim()) processFrame(tail, controller);
-            if (!terminal) finishCalls(controller);
-            if (!terminal && options.anthropic && !finishedChoices.has(0)) {
-              fail(controller, 'upstream_stream_error', 'Upstream closed the stream before completion.');
+            // A provider can legitimately omit [DONE] after finish_reason.
+            // With neither signal the outstanding calls are fragments, even
+            // when an empty argument would normally be normalized to "{}".
+            const interrupted = options.protocol && !finishedChoices.has(0);
+            if (!terminal) finishCalls(controller, undefined, interrupted ? 'length' : undefined);
+            if (!terminal && interrupted) {
+              const message = 'Upstream closed the stream before completion.';
+              if (options.protocol === 'openai-responses') {
+                // Preserve response.incomplete / upstream_eof on the wire.
+                midStreamErrorStatus = 502;
+                midStreamErrorCode = 'upstream_stream_error';
+                midStreamErrorMessage = message;
+              } else {
+                fail(controller, 'upstream_stream_error', message);
+              }
             }
             if (!terminal) flush(controller);
             close(controller, true);

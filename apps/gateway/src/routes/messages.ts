@@ -1208,7 +1208,7 @@ export const messagesRoute = new Hono<AppEnv>()
     const safeEgress = createSafeEgressOpenAiSseStream({
       source: upstreamStream.body,
       parallelToolCalls: translatedOpenAiReq.parallel_tool_calls,
-      anthropic: true,
+      protocol: 'anthropic',
       declaredTools,
       declaredToolSchemas,
       receiptId,

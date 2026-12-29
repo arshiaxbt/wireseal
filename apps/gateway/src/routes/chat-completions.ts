@@ -1470,6 +1470,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   }
 
   const safeEgress = createSafeEgressOpenAiSseStream({
+    protocol: 'openai',
     source: upstreamStream.body,
     parallelToolCalls: normalizedRequest.parallel_tool_calls,
     declaredTools,

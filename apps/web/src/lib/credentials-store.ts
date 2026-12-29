@@ -1224,7 +1224,6 @@ export async function deleteUserCredential(
 }
 
 type VaultRow = typeof userProviderCredentials.$inferSelect;
-type UsableCredential = { apiKey: string; credentialType: string };
 
 async function decryptVaultRow(row: VaultRow, masterKey: string, userId: string) {
   const base = `${userId}:${row.provider}`;
@@ -1403,11 +1402,12 @@ async function selectVaultCredential(
   }
 }
 
-export async function resolveVaultCredential(
-  db: NeonHttpDb, userId: string, row: VaultRow, masterKey: string, allowRefresh = true,
-): Promise<UsableCredential | null> {
-  const selected = await selectVaultCredential(db, userId, [row], masterKey, allowRefresh);
-  return selected ? { apiKey: selected.apiKey, credentialType: selected.row.credentialType } : null;
+/** Prefer a ready personal slot to refreshing a primary or probing a public pool. */
+export async function resolveBalanceCredential(
+  db: NeonHttpDb, userId: string, rows: VaultRow[], masterKey: string,
+): Promise<string | null> {
+  const selected = await selectVaultCredential(db, userId, rows, masterKey, true, async () => false);
+  return selected?.apiKey ?? null;
 }
 
 export interface DecryptedUserRouteCredential {

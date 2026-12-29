@@ -275,7 +275,7 @@ describe('Web OWASP Hardening & OG Cache-Buster', () => {
       const rows = await Promise.all([
         makeRow('openrouter', 'sk-or-v1-test123456'),
         makeRow('elevenlabs', 'sk_el_test123456'),
-        makeRow('aihorde', '0000000000'),
+        makeRow('aihorde', crypto.randomUUID()),
         makeRow('kilo-gateway', 'kilo_pat_test123456'),
         makeRow('cloudflare-workers-ai', '0123456789abcdef0123456789abcdef:cf_token_12345'),
       ]);

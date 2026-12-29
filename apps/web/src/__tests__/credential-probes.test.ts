@@ -18,7 +18,7 @@ vi.mock('@/lib/credentials-store', () => ({
   resolveCredentialActor: async () => ({ isDemo: false, userId: crypto.randomUUID() }),
   getVaultMasterKey: async () => crypto.randomUUID(),
   readRuntimeEnvVar: async () => 'test',
-  resolveVaultCredential: async () => ({ apiKey: crypto.randomUUID(), credentialType: 'byok' }),
+  resolveBalanceCredential: async () => crypto.randomUUID(),
   normalizeKeyLabel: (value: string) => value,
 }));
 afterEach(() => {

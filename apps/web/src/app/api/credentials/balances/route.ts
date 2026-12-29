@@ -10,7 +10,7 @@ import {
   normalizeKeyLabel,
   readRuntimeEnvVar,
   resolveCredentialActor,
-  resolveVaultCredential,
+  resolveBalanceCredential,
 } from '@/lib/credentials-store';
 
 export interface ProviderBalanceSummary {
@@ -158,9 +158,8 @@ async function fetchElevenLabsBalance(apiKey: string, signal: AbortSignal): Prom
 
 async function fetchAiHordeBalance(apiKey: string, signal: AbortSignal): Promise<ProviderBalanceSummary> {
   try {
-    const effectiveKey = apiKey === 'zero-signup-cloud' || !apiKey ? '0000000000' : apiKey;
     const { response: res, rawResponseBody } = await fetchBoundedText(fetch, 'https://stablehorde.net/api/v2/find_user', {
-      headers: { apikey: effectiveKey, Accept: 'application/json' },
+      headers: { apikey: apiKey, Accept: 'application/json' },
       signal,
     }, BALANCE_FETCH);
     if (res.status >= 300 && res.status < 400) {
@@ -171,7 +170,7 @@ async function fetchAiHordeBalance(apiKey: string, signal: AbortSignal): Promise
     }
     const data = JSON.parse(rawResponseBody) as { kudos?: number; username?: string };
     const kudos = typeof data?.kudos === 'number' && Number.isFinite(data.kudos) ? Math.round(data.kudos) : null;
-    if (kudos === null && effectiveKey !== '0000000000') {
+    if (kudos === null) {
       return unavailable();
     }
     return {
@@ -179,7 +178,7 @@ async function fetchAiHordeBalance(apiKey: string, signal: AbortSignal): Promise
       isFreeTier: true,
       limitRemaining: kudos,
       usageDaily: null,
-      label: kudos !== null ? `${kudos.toLocaleString()} Kudos` : 'Anonymous Pool Active',
+      label: `${kudos.toLocaleString()} Kudos`,
     };
   } catch (error) {
     return balanceFailure(error);
@@ -337,25 +336,20 @@ async function handleGet(request: Request) {
       ),
     );
 
-  const primaryByProvider = new Map<string, (typeof rows)[number]>();
+  const byProvider = new Map<string, typeof rows>();
   for (const row of rows) {
-    const prev = primaryByProvider.get(row.provider);
-    if (!prev) {
-      primaryByProvider.set(row.provider, row);
-      continue;
-    }
-    const currIsPrimary = normalizeKeyLabel(row.keyLabel) === 'primary';
-    const prevIsPrimary = normalizeKeyLabel(prev.keyLabel) === 'primary';
-    if (currIsPrimary && !prevIsPrimary) {
-      primaryByProvider.set(row.provider, row);
-    }
+    const slots = byProvider.get(row.provider);
+    if (slots) slots.push(row);
+    else byProvider.set(row.provider, [row]);
   }
 
   const entries = await Promise.all(
-    Array.from(primaryByProvider.entries()).map(async ([provider, row]) => {
-      const resolved = await resolveVaultCredential(db, actor.userId, row, masterKey);
-      if (!resolved) return null;
-      const effectiveRaw = resolved.apiKey;
+    Array.from(byProvider.entries()).map(async ([provider, slots]) => {
+      slots.sort((a, b) =>
+        Number(normalizeKeyLabel(b.keyLabel) === 'primary') - Number(normalizeKeyLabel(a.keyLabel) === 'primary') ||
+        a.createdAt.getTime() - b.createdAt.getTime());
+      const effectiveRaw = await resolveBalanceCredential(db, actor.userId, slots, masterKey);
+      if (!effectiveRaw) return null;
       const { token } = unwrapOAuthAccessToken(effectiveRaw);
 
       let summary: ProviderBalanceSummary | null = null;

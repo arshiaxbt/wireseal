@@ -5,7 +5,7 @@ import {
   account, apikey, user, userObservabilityConfigs, userProviderCredentials, userRoutingPresets,
 } from '@wireseal/db';
 import {
-  ALL_MODELS, decryptSecret, MAX_CREDENTIALS_PER_USER, MAX_USER_ROUTING_PRESETS, sha256Hex,
+  ALL_MODELS, PROVIDER_METADATA, decryptSecret, MAX_CREDENTIALS_PER_USER, MAX_USER_ROUTING_PRESETS, sha256Hex,
 } from '@wireseal/shared';
 import { createTestNeon } from './neon-test-db';
 import { GET as getKeys, POST as postKey, PATCH as patchKey } from '@/app/api/keys/route';
@@ -494,6 +494,42 @@ describe('OAuth refresh compare-and-swap', () => {
   const balances = () => getBalances(new Request('https://wireseal.dev/api/credentials/balances'));
   const rotated = (token: string) => Response.json({
     access_token: token, refresh_token: `rotated-${token}`, expires_in: 3600,
+  });
+
+  it.each([true, false])('makes one personal balance probe with a usable slot (primary expired=%s)', async (expired) => {
+    const backup = crypto.randomUUID();
+    const primary = crypto.randomUUID();
+    for (const [label, value] of [['backup', backup], ['primary', primary]] as const) {
+      const result = await upsertEncryptedCredential({
+        actor, provider, keyLabel: label, credentialType: 'byok', complianceGate: null,
+        secret: value, expiresAt: expired && label === 'primary' ? new Date(0) : null,
+      });
+      expect(result.ok).toBe(true);
+    }
+    const selected: boolean[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      selected.push(new Headers(init?.headers).get('authorization') === 'Bearer ' + (expired ? backup : primary));
+      return Response.json({});
+    });
+    const data = await (await balances()).json();
+    expect(selected).toEqual([true]);
+    expect(data.balances[provider]?.ok).toBe(true);
+  });
+
+  it('skips legacy anonymous pool entries when probing personal balances', async () => {
+    const saved = await upsertEncryptedCredential({
+      actor, provider: 'aihorde', keyLabel: 'primary', credentialType: 'byok', complianceGate: null,
+      secret: PROVIDER_METADATA.aihorde.zeroSignupDefaultSecret!,
+    });
+    expect(saved.ok).toBe(true);
+    let attempts = 0;
+    vi.stubGlobal('fetch', async () => {
+      attempts++;
+      return Response.json({ kudos: 42 });
+    });
+    const data = await (await balances()).json();
+    expect(attempts).toBe(0);
+    expect(data.balances).toEqual({});
   });
 
   async function seedToken(ttl = -10_000) {

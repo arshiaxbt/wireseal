@@ -32,7 +32,7 @@ vi.mock('@/lib/use-dialog-focus-trap', () => ({ useDialogFocusTrap: () => {} }))
 const request = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
 const create = vi.fn<() => Promise<Response>>();
 const reply = (strict = false) => Response.json({
-  id: crypto.randomUUID(), name: 'local', start: 'test', plaintextKey: crypto.randomUUID(), zdrOnly: strict,
+  id: crypto.randomUUID(), name: 'local', start: 'test', plaintextKey: 'test' + crypto.randomUUID(), zdrOnly: strict,
 }, { status: 201 });
 let probe: ReturnType<typeof componentProbe>;
 const submit = () => probe.all().find(({ type, props }) =>
@@ -121,9 +121,10 @@ it('discards late results after a session change and clears an earlier reveal', 
   expect(state.event.mock.calls.length).toBe(1);
 });
 
-it.each(['empty', 'wrong scope'])('requires a valid mint response (%s)', async mode => {
+it.each(['empty', 'wrong scope', 'unrelated'])('requires a valid mint response (%s)', async mode => {
   state.strict = true;
-  create.mockResolvedValueOnce(mode === 'empty' ? Response.json({}) : reply(false));
+  create.mockResolvedValueOnce(mode === 'empty' ? Response.json({})
+    : mode === 'unrelated' ? Response.json({ ...await reply(true).json(), start: 'other' }) : reply(false));
   await probe.render();
   await click();
   expect(state.save.mock.calls.length).toBe(0);

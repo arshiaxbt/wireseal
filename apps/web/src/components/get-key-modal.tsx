@@ -23,6 +23,7 @@ import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
 import { trackFunnelEvent } from '@/lib/analytics';
+import { isKeyCreationReply } from '@/lib/key-mint-reply';
 import { getLiveModelRoutes, toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal, type KeyModalTarget } from './app-providers';
 import { CopyButton } from './copy-button';
@@ -362,11 +363,8 @@ function GetKeyModalDialog({
         else setError('errCreateKey');
         return;
       }
-      if (!created || typeof created.id !== 'string' || !created.id ||
-          typeof created.name !== 'string' || typeof created.start !== 'string' ||
-          typeof created.plaintextKey !== 'string' || !created.plaintextKey.trim() ||
-          (zdrOnly && created.zdrOnly !== true)) {
-        setError('errCreateKey');
+      if (!isKeyCreationReply(created, zdrOnly)) {
+        setError('errNetworkMint');
         return;
       }
       const { id, name, start, plaintextKey } = created;

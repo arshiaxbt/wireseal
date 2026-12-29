@@ -112,6 +112,7 @@ import { useI18n } from '@/lib/i18n/context';
 import { cn, formatRelativeTime, isRetiredCredential, truncateMiddle } from '@/lib/utils';
 import { formatProviderName, formatProviderShort } from '@/lib/catalog-utils';
 import { computeSmartPoolAdvice, type SmartPoolAdvice } from '@/lib/smart-pool-advisor';
+import { isKeyCreationReply, matchesMintedRow } from '@/lib/key-mint-reply';
 
 type KeyScopePreset = 'all' | 'zdr' | 'fast' | 'flagship' | 'custom';
 type KeyExpiryDays = 1 | 7 | 30 | 90 | null;
@@ -650,7 +651,7 @@ export function KeysConsole({
   hasInitialSessionCookie = false,
 }: KeysConsoleProps) {
   const searchParams = useSearchParams();
-  const { directory, apiBaseUrl, openProofForModel, lastMintedKey, setLastMintedKey, zdrOnly } =
+  const { directory, apiBaseUrl, openProofForModel, lastMintedKey, setLastMintedKey, zdrOnly, turnstileSiteKey } =
     useWireseal();
   const { t, locale, isRtl } = useI18n();
   const { data: session, isPending: sessionPending } = useSession();
@@ -706,6 +707,9 @@ export function KeysConsole({
   const [magicTurnstileToken, setMagicTurnstileToken] = React.useState('');
   const [magicTurnstileNonce, setMagicTurnstileNonce] = React.useState(0);
   const [mintTurnstileToken, setMintTurnstileToken] = React.useState('');
+  const mintChallengePending = Boolean(
+    (turnstileSiteKey || process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim() && !mintTurnstileToken,
+  );
   const [mintTurnstileNonce, setMintTurnstileNonce] = React.useState(0);
 
   const [keys, setKeys] = React.useState<ApiKeyItem[]>([]);
@@ -1022,7 +1026,7 @@ export function KeysConsole({
 
     async function read<T>(path: string): Promise<T | null> {
       try {
-        const res = await fetch(path, { headers: authHeaders(), signal });
+        const res = await fetch(path, { headers: authHeaders(), signal, redirect: 'manual', cache: 'no-store' });
         return res.ok ? (await res.json()) as T : null;
       } catch {
         return null;
@@ -1080,6 +1084,8 @@ export function KeysConsole({
       // A routine refresh must not cancel an in-flight one-time reveal.
       const res = await fetch('/api/keys', {
         method: 'POST',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(20_000),
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           action: 'auto_mint_first',
@@ -1088,11 +1094,17 @@ export function KeysConsole({
       });
       if (!res.ok) return;
       const minted = (await res.json()) as { keys?: ApiKeyItem[]; autoMintedPlaintextKey?: string };
-      if (activeAccount.current !== effectiveQuotaUserId || revision !== keyRevision.current) return;
-      if ((!signal.aborted || minted.autoMintedPlaintextKey) && Array.isArray(minted.keys)) setKeys(minted.keys);
-      if (minted.autoMintedPlaintextKey) {
+      if (activeAccount.current !== effectiveQuotaUserId || revision !== keyRevision.current ||
+          pendingMint.current !== autoMint || !Array.isArray(minted?.keys)) return;
+      const plaintext = minted.autoMintedPlaintextKey;
+      if (plaintext !== undefined && !minted.keys.some(row => matchesMintedRow(row, plaintext, strict))) {
+        setMintError(t.getKeyModal.errNetworkMint);
+        return;
+      }
+      if (!signal.aborted || plaintext) setKeys(minted.keys);
+      if (plaintext) {
         keyRevision.current++;
-        revealFirstKey(minted.autoMintedPlaintextKey);
+        revealFirstKey(plaintext);
       }
     } catch {
       // The manual create action remains available if automatic provisioning fails.
@@ -1106,7 +1118,7 @@ export function KeysConsole({
         setHasLoadedKeys(true);
       }
     }
-  }, [authHeaders, autoKeyParam, effectiveQuotaUserId, requestedZdrOnly, revealFirstKey]);
+  }, [authHeaders, autoKeyParam, effectiveQuotaUserId, requestedZdrOnly, revealFirstKey, t.getKeyModal.errNetworkMint]);
 
   React.useEffect(() => {
     void loadConsoleData();
@@ -1200,6 +1212,8 @@ export function KeysConsole({
 
     void fetch('/api/keys/consume-reveal', {
       method: 'POST',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(20_000),
       headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: '{}',
     })
@@ -1209,7 +1223,9 @@ export function KeysConsole({
           key?: string | null;
           model?: string | null;
         };
-        if (data.key && revision === keyRevision.current) revealFirstKey(data.key, data.model);
+        if (typeof data.key === 'string' && data.key.trim() && revision === keyRevision.current) {
+          revealFirstKey(data.key, typeof data.model === 'string' ? data.model : null);
+        }
       })
       .catch(() => {
         // Ignore silent reveal errors
@@ -1373,7 +1389,8 @@ export function KeysConsole({
 
   async function handleMintKey(event?: React.FormEvent) {
     event?.preventDefault();
-    if (pendingMint.current) return;
+    if (pendingMint.current || mintChallengePending || !effectiveQuotaUserId ||
+        activeAccount.current !== effectiveQuotaUserId) return;
     if (newKeyScopePreset === 'custom' && newKeyAllowedModels.length === 0) {
       setKeyRulesOpen(true);
       setMintError(ui.ruleCustomEmptyHint);
@@ -1385,9 +1402,12 @@ export function KeysConsole({
     setMintError(null);
     const effectiveZdrOnly = requestedZdrOnly || newKeyScopePreset === 'zdr';
     const effectiveAllowedModels = newKeyScopePreset === 'custom' ? newKeyAllowedModels : [];
+    const isCurrent = () => activeAccount.current === effectiveQuotaUserId && pendingMint.current === operation;
     try {
       const res = await fetch('/api/keys', {
         method: 'POST',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(20_000),
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           action: 'create',
@@ -1425,7 +1445,18 @@ export function KeysConsole({
           newKeyExpiryDays !== null
             ? new Date(Date.now() + newKeyExpiryDays * 86_400_000).toISOString()
             : null;
-        if (activeAccount.current !== effectiveQuotaUserId || operation !== pendingMint.current) return;
+        if (!isCurrent()) return;
+        if (!isKeyCreationReply(created, effectiveZdrOnly) ||
+            created.scopePreset !== newKeyScopePreset ||
+            (newKeyRedactSecrets && !created.redactSecrets) ||
+            (newKeyScopePreset === 'custom' && (
+              !Array.isArray(created.allowedModels) ||
+              created.allowedModels.length !== effectiveAllowedModels.length ||
+              !effectiveAllowedModels.every(id => created.allowedModels!.includes(id))
+            ))) {
+          setMintError(t.getKeyModal.errNetworkMint);
+          return;
+        }
         keyRevision.current++;
         autoMintAttemptedRef.current = true;
         resetPing();
@@ -1463,14 +1494,16 @@ export function KeysConsole({
         resetKeyRules();
       } else {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
-        setMintError(errData.error ?? formatMessage(ui.errMintGeneric, { status: res.status }));
+        if (isCurrent()) setMintError(typeof errData?.error === 'string'
+          ? errData.error : formatMessage(ui.errMintGeneric, { status: res.status }));
       }
     } catch {
-      setMintError(ui.errMintNetwork);
+      if (isCurrent()) setMintError(t.getKeyModal.errNetworkMint);
     } finally {
       if (pendingMint.current === operation) {
         pendingMint.current = null;
         setMinting(false);
+        setMintTurnstileToken('');
         setMintTurnstileNonce((n) => n + 1);
       }
     }
@@ -3144,7 +3177,7 @@ export function KeysConsole({
 
                             <button
                               type="submit"
-                              disabled={minting}
+                              disabled={minting || mintChallengePending}
                               className="cta-glint inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
                             >
                               {minting ? (

@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   context: {
     directory: { models: [], offlineProviders: [] },
     apiBaseUrl: 'https://api.wireseal.test',
+    turnstileSiteKey: '',
     lastMintedKey: null as string | null,
     setLastMintedKey: vi.fn(),
     zdrOnly: false,
@@ -47,10 +48,15 @@ async function respond(url: string, init?: RequestInit) {
     const body = JSON.parse(String(init.body));
     requests.push(body);
     if (body.action === 'auto_mint_first') {
-      return Response.json({ keys: [keyRow], autoMintedPlaintextKey: crypto.randomUUID() });
+      return Response.json({
+        keys: [{ ...keyRow, zdrOnly: body.zdrOnly }], autoMintedPlaintextKey: keyRow.start + crypto.randomUUID(),
+      });
     }
     if (body.action === 'create') {
-      return Response.json({ ...keyRow, id: crypto.randomUUID(), plaintextKey: crypto.randomUUID() });
+      return Response.json({
+        ...keyRow, id: crypto.randomUUID(), plaintextKey: keyRow.start + crypto.randomUUID(),
+        zdrOnly: body.zdrOnly, scopePreset: body.scopePreset,
+      });
     }
     return Response.json({ connected: true, modelServed: 'test-model', receiptId: 'sample' });
   }
@@ -61,6 +67,7 @@ async function respond(url: string, init?: RequestInit) {
   return new Response(null, { status: 503 });
 }
 beforeEach(() => {
+  state.context.turnstileSiteKey = '';
   state.context.zdrOnly = false;
   state.context.lastMintedKey = null;
   state.session = { user: { id: 'a' } };
@@ -77,6 +84,65 @@ afterEach(async () => {
 });
 
 describe('First key and test request', () => {
+  it.each(['missing', 'blank', 'wrong scope', 'wrong label'])('rejects invalid mint replies (%s)', async mode => {
+    fetcher.mockImplementation((url, init) => {
+      if (init?.body && JSON.parse(String(init.body)).action === 'create') {
+        const created = {
+          ...keyRow, scopePreset: 'zdr', zdrOnly: true, plaintextKey: keyRow.start + crypto.randomUUID(),
+        };
+        return Promise.resolve(Response.json(
+          mode === 'missing' ? { ...created, plaintextKey: undefined }
+            : mode === 'blank' ? { ...created, plaintextKey: ' ' }
+              : mode === 'wrong label' ? { ...created, start: 'unrelated' }
+                : { ...created, zdrOnly: false },
+        ));
+      }
+      return respond(url, init);
+    });
+    await mount('zdr=1');
+    await submitKey();
+    expect(state.context.setLastMintedKey.mock.calls.length).toBe(0);
+    expect(probe.find('children', ui.createdKeyHeadline)).toBeUndefined();
+  });
+
+  it.each(['blank', 'wrong scope', 'unrelated'])('requires the matching first-key row (%s)', async mode => {
+    fetcher.mockImplementation((url, init) => {
+      if (url === '/api/keys' && !init?.method) return Promise.resolve(Response.json({ mode: 'neon', keys: [] }));
+      if (init?.body && JSON.parse(String(init.body)).action === 'auto_mint_first') {
+        return Promise.resolve(Response.json({
+          keys: [{ ...keyRow, zdrOnly: mode !== 'wrong scope' }],
+          autoMintedPlaintextKey: mode === 'blank' ? ' '
+            : (mode === 'unrelated' ? 'other' : keyRow.start) + crypto.randomUUID(),
+        }));
+      }
+      return respond(url, init);
+    });
+    await mount('zdr=1');
+    expect(state.context.setLastMintedKey.mock.calls.length).toBe(0);
+    expect(probe.find('children', ui.autoMintedHeadline)).toBeUndefined();
+  });
+
+  it('does not send a manual mint until the configured challenge is ready', async () => {
+    state.context.turnstileSiteKey = 'configured';
+    await mount();
+    await submitKey();
+    expect(requests.length).toBe(0);
+  });
+
+  it('discards a failed manual request after the user has left the account', async () => {
+    const late = Promise.withResolvers<Response>();
+    fetcher.mockImplementation((url, init) =>
+      init?.body && JSON.parse(String(init.body)).action === 'create' ? late.promise : respond(url, init));
+    await mount();
+    await act(async () => { probe.find('aria-label', ui.newApiKey)!.props.onClick!(); });
+    await act(async () => { void probe.find('id', 'new-key-form')!.props.onSubmit!({ preventDefault() {} }); });
+    state.session = { user: { id: 'b' } };
+    await probe.render();
+    await act(async () => { late.resolve(Response.json({ error: 'prior account' }, { status: 403 })); });
+    await act(async () => { probe.find('aria-label', ui.newApiKey)!.props.onClick!(); });
+    expect(probe.find('children', 'prior account')).toBeUndefined();
+  });
+
   it.each(['zdr=1', 'model=wireseal%2Fauto%3AZDR%3Afast', 'stored'])('preserves %s for provider signup', async (query) => {
     state.session = null;
     state.context.zdrOnly = query === 'stored';

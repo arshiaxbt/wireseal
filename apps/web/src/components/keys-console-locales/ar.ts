@@ -400,6 +400,7 @@ export const AR_KEYS_UI: KeysUiStrings = {
   envImportAria: 'استيراد مفاتيح .env',
   envImportTitle: 'استيراد .env',
   envImportFileTooLarge: 'يتجاوز الملف حد 256 KB.',
+  envImportReadFailed: 'تعذّرت قراءة الملف. اختر ملفًا آخر أو الصق المفاتيح.',
   envImportDetectHint: 'يكتشف تلقائياً جميع مزودي Wireseal الـ {count} محلياً قبل الحفظ',
   envImportChooseFile: 'اختيار ملف',
   envImportFailedBadge: 'فشل',

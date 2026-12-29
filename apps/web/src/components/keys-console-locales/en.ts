@@ -400,6 +400,7 @@ export const EN_KEYS_UI: KeysUiStrings = {
   envImportAria: 'Import .env keys',
   envImportTitle: 'Import .env',
   envImportFileTooLarge: 'File exceeds 256 KB limit.',
+  envImportReadFailed: 'Couldn’t read this file. Choose another file or paste the keys.',
   envImportDetectHint: 'Auto-detects all {count} Wireseal providers locally before saving',
   envImportChooseFile: 'Choose file',
   envImportFailedBadge: 'Failed',

@@ -400,6 +400,7 @@ export const ZH_KEYS_UI: KeysUiStrings = {
   envImportAria: '导入 .env 密钥',
   envImportTitle: '导入 .env',
   envImportFileTooLarge: '文件大小超过 256 KB 限制。',
+  envImportReadFailed: '无法读取此文件。请选择其他文件或粘贴密钥。',
   envImportDetectHint: '保存前在本地自动识别全部 {count} 个 Wireseal 供应商',
   envImportChooseFile: '选择文件',
   envImportFailedBadge: '失败',

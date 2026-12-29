@@ -59,6 +59,10 @@
       "types": "./dist/provider-quotas.d.ts",
       "import": "./dist/provider-quotas.js"
     },
+    "./bounded-fetch": {
+      "types": "./dist/bounded-fetch.d.ts",
+      "import": "./dist/bounded-fetch.js"
+    },
     "./header-constants": {
       "types": "./dist/header-constants.d.ts",
       "import": "./dist/header-constants.js"

@@ -400,6 +400,7 @@ export const FA_KEYS_UI: KeysUiStrings = {
   envImportAria: 'وارد کردن کلیدهای .env',
   envImportTitle: 'وارد کردن .env',
   envImportFileTooLarge: 'حجم فایل از ۲۵۶ کیلوبایت بیشتر است.',
+  envImportReadFailed: 'خواندن این فایل ممکن نبود. فایل دیگری را انتخاب کنید یا کلیدها را جای‌گذاری کنید.',
   envImportDetectHint: 'شناسایی محلی هر {count} سرویس‌دهنده Wireseal پیش از ذخیره',
   envImportChooseFile: 'انتخاب فایل',
   envImportFailedBadge: 'ناموفق',

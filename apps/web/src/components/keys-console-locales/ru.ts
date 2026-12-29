@@ -400,6 +400,7 @@ export const RU_KEYS_UI: KeysUiStrings = {
   envImportAria: 'Импорт ключей из .env',
   envImportTitle: 'Импорт .env',
   envImportFileTooLarge: 'Файл превышает лимит 256 КБ.',
+  envImportReadFailed: 'Не удалось прочитать файл. Выберите другой или вставьте ключи.',
   envImportDetectHint: 'Локально распознаёт все {count} провайдеров Wireseal перед сохранением',
   envImportChooseFile: 'Выбрать файл',
   envImportFailedBadge: 'Ошибка',

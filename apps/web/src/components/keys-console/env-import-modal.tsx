@@ -3,6 +3,8 @@
 
 import { SecretDialog } from '../animated-panels';
 import * as React from 'react';
+import { useIsPresent } from 'motion/react';
+import { saveVaultCredential } from './vault-client';
 import { AlertTriangle, Check, FileUp, Loader2, Upload, X } from 'lucide-react';
 import {
   detectProviderFromKeyPrefix,
@@ -31,7 +33,7 @@ type RowImportOutcome = 'idle' | 'saved' | 'failed';
 const ENV_VAR_PROVIDER_HINTS: ReadonlyArray<readonly [RegExp, UpstreamProviderId]> = [
   [/OPENROUTER/i, 'openrouter'],
   [/GOOGLE|GEMINI/i, 'google-ai-studio'],
-  [/NVIDIA|NIM/i, 'nvidia-nim'],
+  [/(?:^|_)(?:NVIDIA|NIM)(?:_|$)/i, 'nvidia-nim'],
   [/GROQ/i, 'groq'],
   [/CLOUDFLARE|CF_AI|WORKERS_AI/i, 'cloudflare-workers-ai'],
   [/KILO/i, 'kilo-gateway'],
@@ -81,7 +83,10 @@ function maskKey(raw: string): string {
   return `${raw.slice(0, 6)}••••${raw.slice(-4)}`;
 }
 
-export function parseEnvKeysText(rawText: string): DetectedEnvEntry[] {
+type ExistingSlot = { readonly provider: string; readonly keyLabel: string };
+
+export function parseEnvKeysText(rawText: string, slots: readonly ExistingSlot[] = []): DetectedEnvEntry[] {
+  const occupied = new Set(slots.map(({ provider, keyLabel }) => `${provider}:${keyLabel}`));
   const results: DetectedEnvEntry[] = [];
   const labelCounter = new Map<UpstreamProviderId, number>();
   const seenKeys = new Set<string>();
@@ -90,21 +95,21 @@ export function parseEnvKeysText(rawText: string): DetectedEnvEntry[] {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
 
-    let envVar = 'KEY';
-    let rawVal = line;
-    const eqIdx = line.indexOf('=');
-    if (eqIdx > 0) {
-      envVar = line
-        .slice(0, eqIdx)
-        .replace(/^export\s+/i, '')
-        .trim();
-      rawVal = line.slice(eqIdx + 1).trim();
-    }
-    const cleanVal = rawVal.replace(/^["']|["']$/g, '').trim();
-    if (cleanVal.length < 10 || seenKeys.has(cleanVal)) continue;
+    const assignment = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/i.exec(line);
+    const envVar = assignment?.[1] ?? 'KEY';
+    const rawVal = assignment?.[2] ?? line;
+    const quoted = /^(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$/.exec(rawVal);
+    if (!quoted && /^["']/.test(rawVal)) continue;
+    const cleanVal = (quoted?.[1] ?? quoted?.[2] ?? rawVal.replace(/\s+#.*$/, '')).trim();
+    if (cleanVal.length < 10 || cleanVal.length > 2048 || seenKeys.has(cleanVal) ||
+        /^(?:\$|https?:\/\/)/i.test(cleanVal)) continue;
 
+    // A provider name also occurs on models, base URLs, login settings and
+    // file paths. Only use the name as a hint for an actual key variable.
+    if (assignment && (/(?:^|_)(?:CLIENT|OAUTH|REFRESH|SESSION|PRIVATE|PUBLIC|SIGNING|ID)_/i.test(envVar) ||
+        !/(?:^|_)(?:API_?)?(?:KEY|TOKEN)(?:_?\d+)?$/i.test(envVar))) continue;
     let provider: UpstreamProviderId | null = detectProviderFromKeyPrefix(cleanVal);
-    if (!provider && eqIdx > 0) {
+    if (!provider && assignment) {
       for (const [pattern, pid] of ENV_VAR_PROVIDER_HINTS) {
         if (pattern.test(envVar)) {
           provider = pid;
@@ -115,9 +120,13 @@ export function parseEnvKeysText(rawText: string): DetectedEnvEntry[] {
     if (!provider || !PROVIDER_METADATA[provider]) continue;
 
     seenKeys.add(cleanVal);
-    const count = (labelCounter.get(provider) ?? 0) + 1;
+    let count = labelCounter.get(provider) ?? 0;
+    let keyLabel: string;
+    do {
+      count++;
+      keyLabel = count === 1 ? 'primary' : `backup-${count}`;
+    } while (occupied.has(`${provider}:${keyLabel}`));
     labelCounter.set(provider, count);
-    const keyLabel = count === 1 ? 'primary' : `backup-${count}`;
 
     results.push({
       envVar,
@@ -143,10 +152,12 @@ export function EnvImportModal({
 function ImportForm({
   onClose,
   onImported,
+  existingSlots,
   authHeaders,
   ui = EN_KEYS_UI,
 }: {
   readonly onClose: () => void;
+  readonly existingSlots?: readonly ExistingSlot[];
   readonly onImported: () => Promise<void> | void;
   readonly authHeaders?: () => HeadersInit;
   readonly ui?: KeysUiStrings;
@@ -163,25 +174,39 @@ function ImportForm({
   // The dialog shell can outlive dismissal while its exit animation plays.
   // Discard the pasted text, file reads and parsed credentials immediately.
   const readId = React.useRef(0);
-  const dismiss = () => {
+  const pending = React.useRef<AbortController | null>(null);
+  const present = useIsPresent();
+  const cancel = React.useCallback(() => {
     readId.current++;
-    setRawText('');
-    setEntries([]);
+    pending.current?.abort();
+    pending.current = null;
+  }, []);
+  React.useEffect(() => {
+    if (!present) cancel();
+    return cancel;
+  }, [cancel, present]);
+
+  function replaceText(text: string, error?: string) {
+    if (pending.current) return;
+    readId.current++;
+    const tooLarge = text.length > 256_000 || new TextEncoder().encode(text).length > 256_000;
+    const value = tooLarge ? '' : text;
+    setRawText(value);
+    // Keep assigned labels stable if the parent refreshes between retries.
+    setEntries(parseEnvKeysText(value, existingSlots));
     setRowOutcomes({});
     setComplianceAcknowledged(false);
-    setStatusMsg(null);
-    setStatusFailed(false);
+    setStatusMsg(tooLarge ? ui.envImportFileTooLarge : error ?? null);
+    setStatusFailed(tooLarge || Boolean(error));
+  }
+
+  function dismiss() {
+    cancel();
+    replaceText('');
+    setSaving(false);
     setDragging(false);
     onClose();
-  };
-
-  React.useEffect(() => {
-    setEntries(parseEnvKeysText(rawText));
-    setRowOutcomes({});
-    setComplianceAcknowledged(false);
-    setStatusMsg(null);
-    setStatusFailed(false);
-  }, [rawText]);
+  }
 
   const gatedSelectedProviders = React.useMemo(() => {
     const names: string[] = [];
@@ -206,74 +231,78 @@ function ImportForm({
   const importBlockedByCompliance = requiresComplianceAck && !complianceAcknowledged;
 
   const handleFile = async (file: File) => {
+    if (pending.current) return;
+    replaceText('');
     if (file.size > 256_000) {
       setStatusMsg(ui.envImportFileTooLarge);
       setStatusFailed(true);
       return;
     }
-    const request = ++readId.current;
-    const text = await file.text();
-    if (request === readId.current) setRawText(text);
-    setStatusMsg(null);
-    setStatusFailed(false);
+    const request = readId.current;
+    try {
+      const text = await file.text();
+      if (request === readId.current) replaceText(text);
+    } catch {
+      if (request === readId.current) replaceText('', ui.envImportReadFailed);
+    }
   };
 
   const handleImport = async () => {
     const chosen = entries.filter((e) => e.selected);
-    if (chosen.length === 0 || importBlockedByCompliance) return;
+    if (!present || pending.current || chosen.length === 0 || importBlockedByCompliance) return;
+    const batch = new AbortController();
+    pending.current = batch;
     setSaving(true);
     setStatusMsg(null);
     setStatusFailed(false);
+    const outcomes = { ...rowOutcomes };
     let saved = 0;
-    let failed = 0;
-    const outcomes: Record<string, RowImportOutcome> = {};
-
-    for (const item of chosen) {
-      const rowKey = `${item.provider}:${item.keyLabel}`;
-      const hasGate = Boolean(PROVIDER_METADATA[item.provider]?.complianceGate);
-      try {
-        const res = await fetch('/api/credentials', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(authHeaders ? authHeaders() : {}),
-          },
-          body: JSON.stringify({
+    try {
+      for (const item of chosen) {
+        if (batch.signal.aborted) break;
+        const rowKey = `${item.provider}:${item.keyLabel}`;
+        try {
+          const result = await saveVaultCredential({
             provider: item.provider,
             apiKey: item.apiKey,
             keyLabel: item.keyLabel,
-            complianceAccepted: hasGate ? complianceAcknowledged : false,
-          }),
-        });
-        if (res.ok) {
-          saved++;
-          outcomes[rowKey] = 'saved';
-        } else {
-          failed++;
+            createOnly: true,
+            complianceAccepted: Boolean(PROVIDER_METADATA[item.provider].complianceGate && complianceAcknowledged),
+          }, authHeaders?.(), batch.signal);
+          outcomes[rowKey] = result.saved ? 'saved' : 'failed';
+          if (result.saved) saved++;
+        } catch {
           outcomes[rowKey] = 'failed';
         }
-      } catch {
-        failed++;
-        outcomes[rowKey] = 'failed';
       }
-    }
 
-    setRowOutcomes(outcomes);
-    setStatusFailed(failed > 0);
-    setStatusMsg(
-      failed === 0
-        ? formatMessage(ui.envImportSuccessMsg, { count: saved })
-        : formatMessage(ui.envImportPartialMsg, { saved, failed }),
-    );
-    try {
+      const failed = chosen.length - saved;
+      if (!batch.signal.aborted) {
+        setRowOutcomes(outcomes);
+        setEntries((prev) => prev.map((row) =>
+          outcomes[`${row.provider}:${row.keyLabel}`] === 'saved' ? { ...row, selected: false } : row,
+        ));
+        setStatusFailed(failed > 0);
+        setStatusMsg(
+          failed === 0
+            ? formatMessage(ui.envImportSuccessMsg, { count: saved })
+            : formatMessage(ui.envImportPartialMsg, { saved, failed }),
+        );
+      }
       if (saved > 0) {
-        await onImported();
-        if (failed === 0) {
-          dismiss();
+        try {
+          await onImported();
+        } catch {
+          // A refresh failure does not invalidate confirmed writes.
+          return;
         }
+        if (!batch.signal.aborted && failed === 0) dismiss();
       }
     } finally {
-      setSaving(false);
+      if (pending.current === batch) {
+        pending.current = null;
+        setSaving(false);
+      }
     }
   };
 
@@ -316,10 +345,8 @@ function ImportForm({
           dir="ltr"
           aria-label={ui.envImportAria}
           value={rawText}
-          onChange={(e) => {
-            readId.current++;
-            setRawText(e.target.value);
-          }}
+          disabled={saving}
+          onChange={(e) => replaceText(e.target.value)}
           rows={5}
           spellCheck={false}
           placeholder={`GROQ_API_KEY=gsk_...\nGEMINI_API_KEY=AIza...\nNVIDIA_API_KEY=nvapi-...`}
@@ -334,10 +361,12 @@ function ImportForm({
             <span>{ui.envImportChooseFile}</span>
             <input
               type="file"
+              disabled={saving}
               accept=".env,.txt,text/plain"
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
+                e.target.value = '';
                 if (f) void handleFile(f);
               }}
             />
@@ -363,6 +392,7 @@ function ImportForm({
                   <input
                     type="checkbox"
                     checked={item.selected}
+                    disabled={saving || outcome === 'saved'}
                     onChange={() =>
                       setEntries((prev) =>
                         prev.map((row, i) =>
@@ -417,6 +447,7 @@ function ImportForm({
           <input
             type="checkbox"
             checked={complianceAcknowledged}
+            disabled={saving}
             onChange={(e) => setComplianceAcknowledged(e.target.checked)}
             className="mt-0.5 shrink-0 accent-verified"
           />
@@ -435,7 +466,7 @@ function ImportForm({
       )}
 
       {statusMsg && (
-        <p className={cn('mt-2.5 text-xs', statusFailed ? 'text-failed' : 'text-verified')}>
+        <p role={statusFailed ? 'alert' : 'status'} className={cn('mt-2.5 text-xs', statusFailed ? 'text-failed' : 'text-verified')}>
           {statusMsg}
         </p>
       )}

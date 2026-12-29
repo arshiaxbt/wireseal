@@ -400,6 +400,7 @@ export const TR_KEYS_UI: KeysUiStrings = {
   envImportAria: '.env anahtarlarını içe aktar',
   envImportTitle: '.env İçe Aktar',
   envImportFileTooLarge: 'Dosya 256 KB sınırını aşıyor.',
+  envImportReadFailed: 'Dosya okunamadı. Başka bir dosya seçin veya anahtarları yapıştırın.',
   envImportDetectHint: 'Kaydetmeden önce {count} Wireseal sağlayıcısının tamamını yerelde otomatik algılar',
   envImportChooseFile: 'Dosya seç',
   envImportFailedBadge: 'Başarısız',

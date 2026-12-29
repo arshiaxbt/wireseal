@@ -5803,11 +5803,14 @@ export function KeysConsole({
         {envImportOpen && (
           <EnvImportModal
             key="env-import"
+            existingSlots={credentials}
             onClose={() => setEnvImportOpen(false)}
             authHeaders={authHeaders}
             ui={ui}
             onImported={async () => {
+              if (activeAccount.current !== effectiveQuotaUserId) return;
               await loadConsoleData();
+              if (activeAccount.current !== effectiveQuotaUserId) return;
               await loadBalances();
               invalidateAccountQuotas({ includeBalances: true });
             }}

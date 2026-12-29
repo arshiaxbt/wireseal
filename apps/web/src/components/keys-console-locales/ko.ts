@@ -400,6 +400,7 @@ export const KO_KEYS_UI: KeysUiStrings = {
   envImportAria: '.env 키 가져오기',
   envImportTitle: '.env 가져오기',
   envImportFileTooLarge: '파일 크기가 256 KB 제한을 초과했습니다.',
+  envImportReadFailed: '파일을 읽지 못했습니다. 다른 파일을 선택하거나 키를 붙여 넣으세요.',
   envImportDetectHint: '저장 전 로컬에서 전체 {count}개 Wireseal 프로바이더를 자동 감지합니다',
   envImportChooseFile: '파일 선택',
   envImportFailedBadge: '실패',

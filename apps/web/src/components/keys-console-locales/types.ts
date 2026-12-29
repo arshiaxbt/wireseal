@@ -309,6 +309,7 @@ export interface KeysUiStrings {
   readonly envImportAria: string;
   readonly envImportTitle: string;
   readonly envImportFileTooLarge: string;
+  readonly envImportReadFailed: string;
   readonly envImportDetectHint: string;
   readonly envImportChooseFile: string;
   readonly envImportFailedBadge: string;

@@ -400,6 +400,7 @@ export const JA_KEYS_UI: KeysUiStrings = {
   envImportAria: '.envキーをインポート',
   envImportTitle: '.envをインポート',
   envImportFileTooLarge: 'ファイルサイズが上限の256 KBを超えています。',
+  envImportReadFailed: 'ファイルを読み込めませんでした。別のファイルを選択するか、キーを貼り付けてください。',
   envImportDetectHint: '保存前にローカルで全{count}個のWiresealプロバイダーを自動検出します',
   envImportChooseFile: 'ファイルを選択',
   envImportFailedBadge: '失敗',

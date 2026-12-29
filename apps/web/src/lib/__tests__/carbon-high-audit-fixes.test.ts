@@ -8,8 +8,8 @@ import {
   AUTHENTICATED_MCP_TOOLS,
   PUBLIC_MCP_TOOLS,
   UPSTREAM_PROVIDER_IDS,
-  type WiresealReceipt,
 } from '@wireseal/shared';
+import { liveProofReceipt } from './live-proof-fixture';
 import { serializeApiKeyMetadata } from '@wireseal/db';
 import type { GatewayServiceBinding, WiresealCloudflareEnv } from '../runtime-env';
 
@@ -491,11 +491,7 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
               passed: false,
               nonce: req.nonce,
               durationMs: 120,
-              receipt: {
-                receiptId: 'rcpt_batch_test_123456',
-                upstreamProvider: 'openrouter',
-                latencyMs: 120,
-              } as WiresealReceipt,
+              receipt: liveProofReceipt(req.modelId, 'openrouter', req.quotaSource),
               telemetry: {
                 trustScore: callCount === 1 ? { total: 62 } : 37,
               },

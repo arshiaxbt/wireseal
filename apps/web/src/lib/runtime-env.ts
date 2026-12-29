@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { D1DatabaseLike } from '@wireseal/db';
-import type { Ed25519PublicJwk, StoredCheckpoint, WiresealReceipt } from '@wireseal/shared';
+import type { Ed25519PublicJwk, QuotaSource, StoredCheckpoint, WiresealReceipt } from '@wireseal/shared';
 
 export interface CloudflareKvBinding {
   get(key: string, type?: 'text'): Promise<string | null>;
@@ -17,6 +17,7 @@ export interface VerifierLiveProofRpcRequest {
   readonly prompt?: string;
   readonly nonce: string;
   readonly upstreamOverride?: string;
+  readonly quotaSource?: QuotaSource;
   readonly providerApiKey?: string;
   readonly maxTokens?: number;
   readonly includeToolCheck?: boolean;

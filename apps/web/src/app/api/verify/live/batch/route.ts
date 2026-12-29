@@ -2,42 +2,30 @@
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { ALL_MODELS, WIRESEAL_HEADERS, type WiresealModel } from '@wireseal/shared';
+import { ALL_MODELS, parseModelSlugModifiers, resolveModelOrAlias, type WiresealModel } from '@wireseal/shared';
 import {
   decryptUserProviderCredentialForModel,
   listUserCredentials,
   resolveCredentialActor,
 } from '@/lib/credentials-store';
 import { checkCookieMutationCsrf } from '@/lib/csrf';
-import { getCloudflareEnv, readRuntimeEnvVar } from '@/lib/runtime-env';
+import { resolveLiveProofTransport } from '@/lib/live-proof-transport';
 
 const BatchVerifySchema = z.object({
   modelIds: z.array(z.string().min(1).max(160)).max(3).optional(),
   maxModels: z.number().int().min(1).max(3).default(3),
+  zdrOnly: z.boolean().optional(),
 });
 
 const BATCH_RATE_WINDOW_MS = 120_000;
 const batchLastHit = new Map<string, number>();
 
-const ECHOED_API_KEY_PATTERN =
-  /\b(?:sk-[A-Za-z0-9_-]{8,}|sk_[A-Za-z0-9_-]{8,}|wsl_live_[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9_-]{8,}|xai-[A-Za-z0-9_-]{8,}|nvapi-[A-Za-z0-9_-]{8,}|kilo_(?:pat|bot)_[A-Za-z0-9_-]{8,}|rqsty-[A-Za-z0-9_-]{8,}|vaaya_sk_[A-Za-z0-9_-]{8,}|kado_(?:live|eu)_[A-Za-z0-9_-]{8,}|thk_live_[A-Za-z0-9_-]{8,}|rc_live_[A-Za-z0-9_-]{8,}|rc-[A-Za-z0-9_-]{8,}|ms-[A-Za-z0-9_-]{8,})\b/g;
+function fail(status: number, code: string, error: string) {
+  return NextResponse.json({ error, code }, { status, headers: { 'Cache-Control': 'no-store' } });
+}
 
-function scrubSecretFromText(
-  text: string,
-  ...secrets: ReadonlyArray<string | null | undefined>
-): string {
-  let sanitized = text;
-  if (!sanitized) return sanitized;
-  for (const secret of secrets) {
-    const trimmed = secret?.trim();
-    if (!trimmed || trimmed.length < 6) continue;
-    sanitized = sanitized.split(trimmed).join('[REDACTED]');
-    const encoded = encodeURIComponent(trimmed);
-    if (encoded !== trimmed && encoded.length >= 6) {
-      sanitized = sanitized.split(encoded).join('[REDACTED]');
-    }
-  }
-  return sanitized.replace(ECHOED_API_KEY_PATTERN, '[REDACTED]');
+function strictUnavailable() {
+  return fail(422, 'zdr_unavailable', 'No connected ZDR route is available for this challenge.');
 }
 
 function scoreTotal(score: unknown): number | null {
@@ -78,223 +66,120 @@ export async function POST(request: Request) {
     );
   }
 
-  const nowMs = Date.now();
-  const prev = batchLastHit.get(actor.userId) ?? 0;
-  if (nowMs - prev < BATCH_RATE_WINDOW_MS) {
-    const retryAfterSec = Math.max(1, Math.ceil((BATCH_RATE_WINDOW_MS - (nowMs - prev)) / 1000));
-    return NextResponse.json(
-      {
-        error: `Please wait ${retryAfterSec} seconds between batch TrustScore challenges.`,
-        code: 'rate_limited',
-      },
-      {
-        status: 429,
-        headers: { 'Cache-Control': 'no-store', 'Retry-After': String(retryAfterSec) },
-      },
-    );
-  }
-
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json(
-      { error: 'Malformed JSON body.', code: 'invalid_json' },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } },
-    );
+    return fail(400, 'invalid_json', 'Malformed JSON body.');
   }
   const parsed = BatchVerifySchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: 'Invalid batch verification payload.' }, { status: 400 });
-  }
+  if (!parsed.success) return fail(400, 'invalid_batch', 'Invalid batch verification payload.');
 
-  // Reserve cooldown slot atomically BEFORE async credential loading / upstream work
-  // so concurrent duplicate requests cannot bypass the 120s window.
+  // Check and reserve together, after the last asynchronous request body read.
+  const nowMs = Date.now();
+  const prev = batchLastHit.get(actor.userId);
+  if (prev !== undefined && nowMs - prev < BATCH_RATE_WINDOW_MS) {
+    const retryAfterSec = Math.ceil((BATCH_RATE_WINDOW_MS - (nowMs - prev)) / 1000);
+    return NextResponse.json(
+      { error: `Please wait ${retryAfterSec} seconds between batch TrustScore challenges.`, code: 'rate_limited' },
+      { status: 429, headers: { 'Cache-Control': 'no-store', 'Retry-After': String(retryAfterSec) } },
+    );
+  }
+  for (const [id, ts] of batchLastHit) {
+    if (nowMs - ts >= BATCH_RATE_WINDOW_MS) batchLastHit.delete(id);
+  }
   batchLastHit.set(actor.userId, nowMs);
   if (batchLastHit.size > 512) {
     const oldest = batchLastHit.keys().next().value;
     if (oldest) batchLastHit.delete(oldest);
   }
-  const releaseCooldownSlot = () => {
-    if (batchLastHit.get(actor.userId) === nowMs) {
-      if (prev > 0) batchLastHit.set(actor.userId, prev);
-      else batchLastHit.delete(actor.userId);
+
+  let dispatched = false;
+  try {
+    const { maxModels, modelIds, zdrOnly = false } = parsed.data;
+    const creds = await listUserCredentials(actor);
+    const connected = new Set(creds.map(c => c.provider));
+    if (!connected.size) {
+      return zdrOnly || modelIds?.some(id => parseModelSlugModifiers(id).modifiers.zdr) ? strictUnavailable() :
+        fail(400, 'no_connected_providers', 'Connect at least one free provider in /keys before running pool verification.');
     }
-  };
-
-  const creds = await listUserCredentials(actor);
-  const connectedProviders = new Set(creds.map((c) => c.provider));
-  if (connectedProviders.size === 0) {
-    releaseCooldownSlot();
-    return NextResponse.json(
-      {
-        error: 'Connect at least one free provider in /keys before running pool verification.',
-        code: 'no_connected_providers',
-      },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    const eligible = (model: WiresealModel, strict: boolean) => model.routes.some(
+      route => connected.has(route.provider) && (!strict || route.privacyPolicy === 'zdr'),
     );
-  }
-
-  const maxModels = parsed.data.maxModels;
-  let targets: WiresealModel[] = [];
-  if (parsed.data.modelIds && parsed.data.modelIds.length > 0) {
-    for (const id of parsed.data.modelIds) {
-      const m = ALL_MODELS.find(
-        (cand) => cand.id === id && cand.routes.some((r) => connectedProviders.has(r.provider)),
-      );
-      if (m) targets.push(m);
+    const targets = new Map<string, { model: WiresealModel; strict: boolean }>();
+    if (modelIds?.length) {
+      for (const id of modelIds) {
+        const resolved = resolveModelOrAlias(id);
+        if (!resolved) {
+          if (zdrOnly || parseModelSlugModifiers(id).modifiers.zdr) return strictUnavailable();
+          continue;
+        }
+        const { model } = resolved;
+        // A duplicate or alias cannot weaken an earlier explicit ZDR request.
+        const strict = zdrOnly || Boolean(resolved.modifiers?.zdr || targets.get(model.id)?.strict);
+        if (!eligible(model, strict)) {
+          if (strict) return strictUnavailable();
+          continue;
+        }
+        targets.set(model.id, { model, strict });
+      }
+    } else {
+      const models = ALL_MODELS.filter(model => eligible(model, zdrOnly));
+      models.sort((a, b) => Number(Boolean(b.isFlagship)) - Number(Boolean(a.isFlagship)));
+      for (const model of models.slice(0, maxModels)) targets.set(model.id, { model, strict: zdrOnly });
     }
-  } else {
-    // Prefer flagship & fast models connected to the user's pool
-    const eligible = ALL_MODELS.filter((m) =>
-      m.routes.some((r) => connectedProviders.has(r.provider)),
-    );
-    const prioritized = [
-      ...eligible.filter((m) => m.isFlagship),
-      ...eligible.filter((m) => !m.isFlagship),
-    ];
-    targets = prioritized.slice(0, maxModels);
-  }
-
-  if (targets.length === 0) {
-    releaseCooldownSlot();
-    return NextResponse.json(
-      { error: 'No eligible models match your connected providers.', code: 'no_eligible_models' },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } },
-    );
-  }
-
-  const cfEnv = await getCloudflareEnv();
-  const verifierBinding = cfEnv?.VERIFIER;
-  const [internalUrl, internalSecret, fallbackUrl] = await Promise.all([
-    readRuntimeEnvVar('VERIFIER_INTERNAL_URL'),
-    readRuntimeEnvVar('INTERNAL_VERIFIER_SECRET'),
-    readRuntimeEnvVar('VERIFIER_URL'),
-  ]);
-  const httpBase = (internalUrl || fallbackUrl || '').replace(/\/+$/, '');
-
-  // Run sequentially so verifier KV writes (`models:status:latest`) never race or clobber one another
-  const results: BatchVerifyResultItem[] = [];
-  for (const model of targets.slice(0, maxModels)) {
-    const cred = await decryptUserProviderCredentialForModel(actor, model);
-    if (!cred) {
-      results.push({
-        modelId: model.id,
-        ok: false,
-        error: 'No matching credential in vault.',
-      });
-      continue;
+    if (!targets.size) {
+      return zdrOnly ? strictUnavailable() :
+        fail(400, 'no_eligible_models', 'No eligible models match your connected providers.');
     }
-    const nonce = `pool-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
+    const transport = await resolveLiveProofTransport();
+    if (!transport) return fail(503, 'verifier_unavailable', 'Verifier binding unavailable.');
 
-    try {
-      if (verifierBinding && typeof verifierBinding.runLiveProof === 'function') {
-        const out = await verifierBinding.runLiveProof({
-          modelId: model.id,
-          nonce,
-          upstreamOverride: cred.provider,
-          providerApiKey: cred.apiKey,
-          skipGlobalStatusMutation: false,
-        });
-        const passed = Boolean(out.passed);
-        results.push({
-          modelId: model.id,
-          ok: true,
-          passed,
-          provider: out.receipt.upstreamProvider,
-          receiptId: out.receipt.receiptId,
-          trustScore: scoreTotal(out.telemetry?.trustScore),
-          latencyMs: out.durationMs ?? out.receipt.latencyMs ?? 0,
-        });
+    // Keep probes sequential so the verifier's global status writes do not race.
+    const results: BatchVerifyResultItem[] = [];
+    for (const { model, strict } of targets.values()) {
+      if (results.length >= maxModels) break;
+      if (request.signal.aborted) return fail(499, 'client_aborted', 'Challenge cancelled.');
+      const cred = await decryptUserProviderCredentialForModel(actor, model, undefined, { zdrOnly: strict });
+      if (request.signal.aborted) return fail(499, 'client_aborted', 'Challenge cancelled.');
+      if (strict && (!cred || !model.routes.some(r => r.provider === cred.provider && r.privacyPolicy === 'zdr'))) {
+        return strictUnavailable();
+      }
+      if (!cred) {
+        results.push({ modelId: model.id, ok: false, error: 'No matching credential in vault.' });
         continue;
       }
 
-      if (httpBase && internalSecret) {
-        const res = await fetch(`${httpBase}/internal/live-proof`, {
-          method: 'POST',
-          redirect: 'manual',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Wireseal-Internal-Secret': internalSecret,
-            [WIRESEAL_HEADERS.PROVIDER_KEY]: cred.apiKey,
-          },
-          body: JSON.stringify({
-            modelId: model.id,
-            nonce,
-            upstreamOverride: cred.provider,
-            skipGlobalStatusMutation: false,
-          }),
-          signal: AbortSignal.timeout(22_000),
-        });
-        if (res.status >= 300 && res.status < 400) {
-          await res.body?.cancel().catch(() => {});
-          results.push({
-            modelId: model.id,
-            ok: false,
-            provider: cred.provider,
-            error: 'Verifier endpoint returned an unexpected redirect.',
-          });
-          continue;
+      dispatched = true;
+      const outcome = await transport({
+        modelId: model.id + (strict ? ':zdr' : ''),
+        nonce: `pool-${crypto.randomUUID()}`,
+        upstreamOverride: cred.provider,
+        providerApiKey: cred.apiKey,
+        quotaSource: cred.quotaSource,
+        skipGlobalStatusMutation: false,
+      }, request.signal);
+
+      if (!outcome.ok) {
+        if (outcome.status === 499 || (strict && outcome.status === 422)) {
+          return fail(outcome.status, outcome.code, outcome.message);
         }
-        const data = (await res.json().catch(() => ({}))) as {
-          passed?: boolean;
-          receipt?: { receiptId?: string; upstreamProvider?: string; latencyMs?: number };
-          telemetry?: { trustScore?: unknown };
-          durationMs?: number;
-          message?: string;
-          error?: string;
-        };
-        if (!res.ok || !data.receipt?.receiptId) {
-          const rawErr = data.message ?? data.error ?? `HTTP ${res.status}`;
-          results.push({
-            modelId: model.id,
-            ok: false,
-            provider: cred.provider,
-            error: scrubSecretFromText(rawErr, cred.apiKey, internalSecret).slice(0, 140),
-          });
-          continue;
-        }
-        const passed = Boolean(data.passed);
-        results.push({
-          modelId: model.id,
-          ok: true,
-          passed,
-          provider: data.receipt.upstreamProvider ?? cred.provider,
-          receiptId: data.receipt.receiptId,
-          trustScore: scoreTotal(data.telemetry?.trustScore),
-          latencyMs: data.durationMs ?? data.receipt.latencyMs ?? 0,
-        });
+        results.push({ modelId: model.id, provider: cred.provider, ok: false, error: outcome.message.slice(0, 140) });
         continue;
       }
-
+      const { receipt, passed, telemetry, durationMs } = outcome.data;
       results.push({
-        modelId: model.id,
-        ok: false,
-        provider: cred.provider,
-        error: 'Verifier binding unavailable.',
-      });
-    } catch (err) {
-      const rawErr = err instanceof Error ? err.message : 'Challenge failed.';
-      results.push({
-        modelId: model.id,
-        ok: false,
-        provider: cred.provider,
-        error: scrubSecretFromText(rawErr, cred.apiKey, internalSecret).slice(0, 140),
+        modelId: model.id, ok: true, passed, provider: receipt.upstreamProvider, receiptId: receipt.receiptId,
+        trustScore: scoreTotal(telemetry?.trustScore), latencyMs: durationMs ?? receipt.latencyMs ?? 0,
       });
     }
+    return NextResponse.json(
+      { ok: true, checkedAt: new Date(nowMs).toISOString(), results },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    );
+  } catch {
+    return fail(503, 'challenge_unavailable', 'Unable to load credentials or run the challenge.');
+  } finally {
+    if (!dispatched && batchLastHit.get(actor.userId) === nowMs) batchLastHit.delete(actor.userId);
   }
-
-  // Prune stale rate map entries occasionally
-  for (const [k, ts] of batchLastHit.entries()) {
-    if (nowMs - ts > BATCH_RATE_WINDOW_MS) batchLastHit.delete(k);
-  }
-
-  return NextResponse.json(
-    {
-      ok: true,
-      checkedAt: new Date(nowMs).toISOString(),
-      results,
-    },
-    { status: 200, headers: { 'Cache-Control': 'private, no-store' } },
-  );
 }

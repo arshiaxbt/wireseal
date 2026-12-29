@@ -17,7 +17,7 @@ const state = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({ useSearchParams: () => state.params }));
 vi.mock('@/components/directory-provider', () => ({ useDirectory: () => ({ incidentsLoaded: true }) }));
 vi.mock('@/components/app-providers', () => ({
-  useWireseal: () => ({ directory: state.directory, apiBaseUrl: 'https://gateway.test' }),
+  useWireseal: () => ({ directory: state.directory, apiBaseUrl: 'https://gateway.test', zdrOnly: true }),
 }));
 vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: state.event }));
 vi.mock('@/lib/verify-client', () => ({ verifyReceiptProofInBrowser: state.verify }));
@@ -164,4 +164,14 @@ it('recovers the form after an unresponsive receipt lookup', async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
   expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
   expect(probe.find('children', getDefaultMessages().workspace.lookupError)).toBeDefined();
+});
+
+it('sends the portal ZDR preference on opt-in pool challenges', async () => {
+  lookup.mockImplementationOnce(async () => Response.json({ results: [] }));
+  await probe.render();
+  await act(async () => { probe.find('aria-label', getDefaultMessages().proofDrawer.runLive)!.props.onClick!(); });
+  const [url, init] = lookup.mock.calls[0]!;
+  expect(url).toBe('/api/verify/live/batch');
+  expect(JSON.parse(String(init?.body))).toMatchObject({ zdrOnly: true });
+  expect(init?.redirect).toBe('manual');
 });

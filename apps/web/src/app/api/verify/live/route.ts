@@ -7,6 +7,7 @@ import {
   resolveModelOrAlias,
   UPSTREAM_PROVIDER_IDS,
   WIRESEAL_HEADERS,
+  type QuotaSource,
   type UpstreamProviderId,
 } from '@wireseal/shared';
 import {
@@ -14,11 +15,8 @@ import {
   resolveCredentialActor,
 } from '@/lib/credentials-store';
 import { checkCookieMutationCsrf } from '@/lib/csrf';
-import {
-  getCloudflareEnv,
-  readRuntimeEnvVar,
-  type VerifierLiveProofRpcResponse,
-} from '@/lib/runtime-env';
+import type { VerifierLiveProofRpcResponse } from '@/lib/runtime-env';
+import { resolveLiveProofTransport } from '@/lib/live-proof-transport';
 
 const LIVE_PROOF_RATE_WINDOW_MS = 60_000;
 const LIVE_PROOF_MAX_PER_WINDOW = 6;
@@ -53,20 +51,7 @@ const LiveProofRequestSchema = z.object({
   zdrOnly: z.boolean().optional(),
 });
 
-function scrubSecretFromText(text: string, ...secrets: ReadonlyArray<string | null | undefined>): string {
-  let sanitized = text;
-  if (!sanitized) return sanitized;
-  for (const secret of secrets) {
-    const trimmed = secret?.trim();
-    if (!trimmed || trimmed.length < 6) continue;
-    sanitized = sanitized.split(trimmed).join('[REDACTED]');
-    const encoded = encodeURIComponent(trimmed);
-    if (encoded !== trimmed && encoded.length >= 6) {
-      sanitized = sanitized.split(encoded).join('[REDACTED]');
-    }
-  }
-  return sanitized;
-}
+
 
 function inferProviderForKey(
   rawKey: string,
@@ -88,7 +73,7 @@ function buildNormalizedLiveResponse(
   return {
     mode,
     ok: true,
-    passed: Boolean(raw.passed),
+    passed: raw.passed,
     nonce: raw.nonce,
     checkedAt: raw.checkedAt ?? raw.receipt.issuedAt,
     durationMs: raw.durationMs ?? raw.receipt.latencyMs ?? 0,
@@ -118,133 +103,7 @@ function buildNormalizedLiveResponse(
   };
 }
 
-async function callVerifierServiceBinding(input: {
-  readonly modelId: string;
-  readonly prompt?: string;
-  readonly nonce: string;
-  readonly upstreamOverride?: UpstreamProviderId;
-  readonly providerApiKey: string;
-  readonly skipGlobalStatusMutation?: boolean;
-}): Promise<
-  | { readonly ok: true; readonly data: VerifierLiveProofRpcResponse }
-  | { readonly ok: false; readonly status: number; readonly code: string; readonly message: string }
-  | null
-> {
-  const cfEnv = await getCloudflareEnv();
-  const binding = cfEnv?.VERIFIER;
-  if (!binding || typeof binding.runLiveProof !== 'function') {
-    return null;
-  }
 
-  try {
-    const res = await binding.runLiveProof({
-      modelId: input.modelId,
-      ...(input.prompt ? { prompt: input.prompt } : {}),
-      nonce: input.nonce,
-      ...(input.upstreamOverride ? { upstreamOverride: input.upstreamOverride } : {}),
-      providerApiKey: input.providerApiKey,
-      ...(input.skipGlobalStatusMutation ? { skipGlobalStatusMutation: true } : {}),
-    });
-    if (res && res.receipt) {
-      return { ok: true, data: res };
-    }
-    return {
-      ok: false,
-      status: 502,
-      code: 'verifier_invalid_response',
-      message: 'Verifier returned an empty response.',
-    };
-  } catch (err) {
-    const rawMessage = err instanceof Error ? err.message : 'Live verifier challenge failed.';
-    return {
-      ok: false,
-      status: 502,
-      code: 'upstream_error',
-      message: scrubSecretFromText(rawMessage, input.providerApiKey),
-    };
-  }
-}
-
-async function callVerifierInternalHttp(input: {
-  readonly modelId: string;
-  readonly prompt?: string;
-  readonly nonce: string;
-  readonly upstreamOverride?: UpstreamProviderId;
-  readonly providerApiKey: string;
-  readonly skipGlobalStatusMutation?: boolean;
-}): Promise<
-  | { readonly ok: true; readonly data: VerifierLiveProofRpcResponse }
-  | { readonly ok: false; readonly status: number; readonly code: string; readonly message: string }
-  | null
-> {
-  const [internalUrl, internalSecret] = await Promise.all([
-    readRuntimeEnvVar('VERIFIER_INTERNAL_URL'),
-    readRuntimeEnvVar('INTERNAL_VERIFIER_SECRET'),
-  ]);
-  const fallbackUrl = await readRuntimeEnvVar('VERIFIER_URL');
-  const baseUrl = internalUrl || fallbackUrl;
-  if (!baseUrl || !internalSecret) {
-    return null;
-  }
-
-  try {
-    const endpoint = `${baseUrl.replace(/\/+$/, '')}/internal/live-proof`;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      redirect: 'manual',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Wireseal-Internal-Secret': internalSecret,
-        [WIRESEAL_HEADERS.PROVIDER_KEY]: input.providerApiKey,
-      },
-      body: JSON.stringify({
-        modelId: input.modelId,
-        ...(input.prompt ? { prompt: input.prompt } : {}),
-        nonce: input.nonce,
-        ...(input.upstreamOverride ? { upstreamOverride: input.upstreamOverride } : {}),
-        ...(input.skipGlobalStatusMutation ? { skipGlobalStatusMutation: true } : {}),
-      }),
-      signal: AbortSignal.timeout(22_000),
-    });
-
-    if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel().catch(() => {});
-      return {
-        ok: false,
-        status: 502,
-        code: 'verifier_redirect_blocked',
-        message: 'Verifier endpoint returned an unexpected redirect.',
-      };
-    }
-
-    const json = (await res.json().catch(() => ({}))) as Partial<VerifierLiveProofRpcResponse> & {
-      readonly error?: string;
-      readonly code?: string;
-      readonly message?: string;
-    };
-
-    if (!res.ok || !json.receipt) {
-      const rawMessage =
-        json.message ?? json.error ?? `Live proof challenge failed (HTTP ${res.status}).`;
-      return {
-        ok: false,
-        status: res.ok ? 502 : res.status || 502,
-        code: json.code ?? json.error ?? 'verifier_error',
-        message: scrubSecretFromText(rawMessage, input.providerApiKey, internalSecret),
-      };
-    }
-
-    return { ok: true, data: json as VerifierLiveProofRpcResponse };
-  } catch (err) {
-    const rawMessage = err instanceof Error ? err.message : 'Unable to reach verifier service.';
-    return {
-      ok: false,
-      status: 502,
-      code: 'verifier_unreachable',
-      message: scrubSecretFromText(rawMessage, input.providerApiKey, internalSecret),
-    };
-  }
-}
 
 export async function POST(request: Request) {
   let rawBody: unknown;
@@ -331,6 +190,7 @@ export async function POST(request: Request) {
   // Strict $0 Operator-AI-Spend enforcement:
   // Resolve caller's ephemeral RAM-only `X-Provider-Key` header OR signed-in user's decrypted vault key.
   let providerApiKey: string | null = null;
+  let quotaSource: QuotaSource | undefined;
   let targetProvider: UpstreamProviderId | undefined = parsed.data.upstreamOverride;
 
   if (targetProvider && !allowedProviders.has(targetProvider)) {
@@ -384,15 +244,25 @@ export async function POST(request: Request) {
       targetProvider = matched;
     }
   } else if (actor) {
-    const vaultCred = await decryptUserProviderCredentialForModel(
-      actor,
-      resolved.model,
-      parsed.data.upstreamOverride,
-      { zdrOnly },
-    );
-    if (vaultCred) {
+    let vaultCred;
+    try {
+      vaultCred = await decryptUserProviderCredentialForModel(
+        actor,
+        resolved.model,
+        parsed.data.upstreamOverride,
+        { zdrOnly },
+      );
+    } catch {
+      return NextResponse.json(
+        { error: 'Unable to load credentials for this challenge.', code: 'credential_unavailable' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+    if (vaultCred && allowedProviders.has(vaultCred.provider) &&
+        (!targetProvider || targetProvider === vaultCred.provider)) {
       providerApiKey = vaultCred.apiKey;
       targetProvider = vaultCred.provider;
+      quotaSource = vaultCred.quotaSource;
     }
   }
 
@@ -414,40 +284,25 @@ export async function POST(request: Request) {
   // Never allow custom prompts or unauthenticated callers to overwrite global models:status:latest trust scores or exhaust KV write quota!
   const skipGlobalStatusMutation = Boolean(prompt) || !isSignedInActor;
 
-  // Keep the policy in the slug so both verifier transports repeat the eligibility check.
-  const input = {
-    modelId: resolved.resolvedModelId + (zdrOnly ? ':zdr' : ''),
-    prompt,
-    nonce: parsed.data.nonce,
-    upstreamOverride: targetProvider,
-    providerApiKey,
-    skipGlobalStatusMutation,
-  };
-  const bindingOutcome = await callVerifierServiceBinding(input);
-  const outcome = bindingOutcome ?? await callVerifierInternalHttp(input);
-  if (outcome) {
+  // Keep the policy in the slug so either verifier transport repeats the eligibility check.
+  const transport = await resolveLiveProofTransport();
+  if (transport && targetProvider) {
+    const outcome = await transport({
+      modelId: resolved.resolvedModelId + (zdrOnly ? ':zdr' : ''),
+      prompt,
+      nonce: parsed.data.nonce,
+      upstreamOverride: targetProvider,
+      providerApiKey,
+      quotaSource,
+      skipGlobalStatusMutation,
+    }, request.signal);
     if (!outcome.ok) {
       return NextResponse.json(
-        {
-          error: scrubSecretFromText(outcome.message, providerApiKey),
-          code: outcome.code,
-        },
+        { error: outcome.message, code: outcome.code },
         { status: outcome.status, headers: { 'Cache-Control': 'no-store' } },
       );
     }
-    const { receipt } = outcome.data;
-    if (zdrOnly && (
-      receipt.zdrEnforced !== true || receipt.privacyPolicy !== 'zdr' ||
-      receipt.upstreamProvider !== targetProvider || !allowedProviders.has(receipt.upstreamProvider)
-    )) {
-      return NextResponse.json(
-        { error: 'The verifier receipt does not attest the requested ZDR route.', code: 'zdr_unverified' },
-        { status: 422, headers: { 'Cache-Control': 'no-store' } },
-      );
-    }
-    const payload = buildNormalizedLiveResponse(
-      outcome.data, bindingOutcome ? 'service-binding' : 'internal-http',
-    );
+    const payload = buildNormalizedLiveResponse(outcome.data, outcome.mode);
     return NextResponse.json(payload, {
       status: 200,
       headers: {

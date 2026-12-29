@@ -274,7 +274,7 @@ export function VerifyLedger({
   readonly initialRecentReceipts?: readonly WiresealReceipt[];
 } = {}) {
   const searchParams = useSearchParams();
-  const { directory, apiBaseUrl, openProofForModel } = useWireseal();
+  const { directory, apiBaseUrl, openProofForModel, zdrOnly } = useWireseal();
   const { t, locale } = useI18n();
   const lifecycleCopy = RECEIPT_LIFECYCLE_COPY[locale];
   const permalinkCopy = getReceiptPermalinkCopy(locale);
@@ -406,8 +406,9 @@ export function VerifyLedger({
     try {
       const res = await fetch('/api/verify/live/batch', {
         method: 'POST',
+        redirect: 'manual',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ maxModels: 3 }),
+        body: JSON.stringify({ maxModels: 3, zdrOnly }),
       });
       const json = (await res.json().catch(() => ({}))) as {
         error?: string;
@@ -428,7 +429,7 @@ export function VerifyLedger({
     } finally {
       setPoolProbeRunning(false);
     }
-  }, []);
+  }, [zdrOnly]);
 
   const filteredModels = React.useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();

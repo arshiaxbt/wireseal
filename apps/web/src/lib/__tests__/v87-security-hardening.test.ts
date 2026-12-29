@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from 'node:fs';
+import { liveProofReceipt } from './live-proof-fixture';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateAesGcmMasterKeyBase64, sha256Hex, WIRESEAL_HEADERS } from '@wireseal/shared';
@@ -247,10 +248,8 @@ describe('Codex Audit #3 Security & Reliability Hardening (apps/web)', () => {
       return {
         ok: true as const, passed: true, nonce: input.nonce,
         receipt: {
-          receiptId: 'rcpt_fixture_123456789', upstreamProvider: 'nous-portal',
-          modelRequested: input.modelId, modelServed: modelId, signature: 'fixture',
-          privacyPolicy: 'zdr', zdrEnforced: attested,
-        } as import('@wireseal/shared').WiresealReceipt,
+          ...liveProofReceipt(input.modelId, 'nous-portal'), zdrEnforced: attested,
+        },
       };
     };
     if (transport === 'rpc') {

@@ -154,6 +154,38 @@ describe('Featureflip edge flags', () => {
     expect(await waiting).toEqual(defaults);
   });
 
+  it.each(['gateway-never-stop-fast-enabled', 'gateway-route-explain-enabled'])(
+    'preserves evaluated switches when only %s throws',
+    async (broken) => {
+      sdk.jsonVariation.mockReturnValue(['groq']);
+      sdk.boolVariation.mockImplementation((key) => {
+        if (key === broken) throw new Error('one flag unavailable');
+        return false;
+      });
+      const flags = await loadGatewayFlags(envWithFlags(), 'example');
+      expect(flags.killedProviders.has('groq')).toBe(true);
+      expect(flags.hedgingEnabled).toBe(broken === 'gateway-never-stop-fast-enabled');
+      expect(flags.routeExplainEnabled).toBe(broken === 'gateway-route-explain-enabled');
+    },
+  );
+
+  it('retains evaluated booleans if provider switches are unavailable', async () => {
+    sdk.jsonVariation.mockImplementationOnce(() => { throw new Error('missing list'); });
+    sdk.boolVariation.mockReturnValue(false);
+    expect(await loadGatewayFlags(envWithFlags(), 'example')).toEqual({
+      killedProviders: new Set(), hedgingEnabled: false, routeExplainEnabled: false,
+    });
+  });
+
+  it('discards redirected SDK responses and releases their bodies', async () => {
+    const cancel = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({ cancel }), { status: 307 })));
+    await loadGatewayFlags(envWithFlags(), 'example');
+    const config = vi.mocked(createEdgeClient).mock.calls[0]![0];
+    await expect(config.fetch!('https://example.test')).rejects.toThrow();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it('reports an offline connected account and ignores its cached generations while killed', async () => {
     const env = envWithFlags();
     sdk.jsonVariation.mockReturnValue(['munito']);

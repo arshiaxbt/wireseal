@@ -18,6 +18,15 @@ const defaults: GatewayFeatureFlags = {
 
 let singleton: { key: string; client: EdgeClient } | undefined;
 
+// A failed evaluation must not undo an independent switch from the same snapshot.
+function evaluate<T>(read: () => T, fallback: T): T {
+  try {
+    return read();
+  } catch {
+    return fallback;
+  }
+}
+
 export async function loadGatewayFlags(
   env: GatewayBindings,
   userId: string,
@@ -33,7 +42,14 @@ export async function loadGatewayFlags(
         sdkKey: key,
         ttlSeconds: 5,
         loadTimeoutMs: 5,
-        fetch: (input, init) => fetch(input, { ...init, redirect: 'manual' }),
+        fetch: async (input, init) => {
+          const response = await fetch(input, { ...init, redirect: 'manual' });
+          if (response.status >= 300 && response.status < 400) {
+            void response.body?.cancel().catch(() => {});
+            throw new Error('Unexpected feature flag redirect');
+          }
+          return response;
+        },
       });
       singleton = { key, client };
     }
@@ -49,15 +65,17 @@ export async function loadGatewayFlags(
 
     // Stable rollout buckets without putting account IDs, keys or prompts in SDK events.
     const context = { user_id: await sha256Hex(`wireseal:featureflip:${userId}`) };
-    const killed = snapshot.jsonVariation<unknown>('gateway-provider-kill-switches', context, []);
+    const killed = evaluate(
+      () => snapshot.jsonVariation<unknown>('gateway-provider-kill-switches', context, []),
+      [],
+    );
+    const enabled = (name: string) => evaluate(() => snapshot.boolVariation(name, context, true), true) !== false;
     return {
       killedProviders: new Set(
         Array.isArray(killed) ? UPSTREAM_PROVIDER_IDS.filter((id) => killed.includes(id)) : [],
       ),
-      hedgingEnabled:
-        snapshot.boolVariation('gateway-never-stop-fast-enabled', context, true) !== false,
-      routeExplainEnabled:
-        snapshot.boolVariation('gateway-route-explain-enabled', context, true) !== false,
+      hedgingEnabled: enabled('gateway-never-stop-fast-enabled'),
+      routeExplainEnabled: enabled('gateway-route-explain-enabled'),
     };
   } catch {
     return defaults;

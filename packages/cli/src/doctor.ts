@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync, statSync } from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import {
   fetchJwks,
   normalizeApiBaseUrl,
   resolvePublicKeys,
+  resolveSavedApiKey,
 } from 'wireseal-verify';
 import type { DoctorCheckItem, DoctorCommandOptions, DoctorResult, FetchLike } from './types.js';
 
@@ -192,29 +194,102 @@ async function checkClients(
   return configs.filter((check): check is DoctorCheckItem => check !== undefined);
 }
 
+function peekSavedApiBase(cwd: string, home: string): string | undefined {
+  let savedKey: string | undefined;
+  let savedBase: string | undefined;
+  try {
+    const cfgPath = join(home, '.wireseal', 'config.json');
+    const info = statSync(cfgPath);
+    if (info.isFile() && info.size <= MAX_CONFIG_BYTES) {
+      const parsed = asObject(JSON.parse(readFileSync(cfgPath, 'utf8')));
+      if (typeof parsed?.apiKey === 'string' && parsed.apiKey.trim()) {
+        savedKey = parsed.apiKey.trim();
+      }
+      if (typeof parsed?.apiBaseUrl === 'string' && parsed.apiBaseUrl.trim()) {
+        savedBase = parsed.apiBaseUrl.trim();
+      }
+    }
+  } catch {
+    // Absent or unreadable saved config
+  }
+
+  try {
+    const envPath = join(cwd, '.env');
+    const info = statSync(envPath);
+    if (info.isFile() && info.size <= MAX_CONFIG_BYTES) {
+      const values: Record<string, string> = {};
+      for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+        const match = /^(?:export\s+)?(WIRESEAL_API_KEY|WIRESEAL_API_URL|WIRESEAL_API_BASE)\s*=\s*(.+)$/.exec(
+          line.trim(),
+        );
+        if (!match) continue;
+        const val = match[2]!.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+        if (val) values[match[1]!] ??= val;
+      }
+      if (values.WIRESEAL_API_KEY) {
+        const dotenvBase = values.WIRESEAL_API_BASE ?? values.WIRESEAL_API_URL;
+        if (dotenvBase) return dotenvBase;
+        if (values.WIRESEAL_API_KEY === savedKey && savedBase) return savedBase;
+        return DEFAULT_API_BASE_URL;
+      }
+    }
+  } catch {
+    // Absent or unreadable .env
+  }
+
+  return savedKey ? (savedBase ?? DEFAULT_API_BASE_URL) : DEFAULT_API_BASE_URL;
+}
+
 export async function runDoctor(options: DoctorCommandOptions = {}): Promise<DoctorResult> {
   const env = options.env ?? process.env;
-  const hasEnvKey = Boolean(env.WIRESEAL_API_KEY?.trim());
-  const apiKeySource = options.apiKey?.trim() ? 'flag' : hasEnvKey ? 'env' : 'none';
+  const cwd = options.cwd ?? process.cwd();
+  const home = options.homeDir ?? env.HOME ?? env.USERPROFILE ?? homedir();
+  const explicitRaw = options.apiBaseUrl ?? env.WIRESEAL_API_URL ?? env.WIRESEAL_API_BASE;
+  const explicitBase = explicitRaw !== undefined ? apiBase(explicitRaw) : undefined;
+  const hasDirectOrEnvKey = Boolean(options.apiKey?.trim() || env.WIRESEAL_API_KEY?.trim());
+
+  const candidateRaw =
+    explicitRaw !== undefined
+      ? explicitBase
+      : hasDirectOrEnvKey
+        ? DEFAULT_API_BASE_URL
+        : peekSavedApiBase(cwd, home);
+  const base = candidateRaw ? (apiBase(candidateRaw) ?? '') : '';
+
+  const keySourcePromise = (async (): Promise<DoctorResult['apiKeySource']> => {
+    try {
+      const resolved = await resolveSavedApiKey({
+        apiKey: options.apiKey,
+        apiBaseUrl: explicitRaw !== undefined ? explicitBase : undefined,
+        env:
+          explicitRaw !== undefined
+            ? { ...env, WIRESEAL_API_URL: undefined, WIRESEAL_API_BASE: undefined }
+            : env,
+        cwd,
+        homeDir: home,
+      });
+      return resolved.source;
+    } catch {
+      return options.apiKey?.trim() ? 'flag' : env.WIRESEAL_API_KEY?.trim() ? 'env' : 'none';
+    }
+  })();
+
+  const [apiKeySource, gateway, clients] = await Promise.all([
+    keySourcePromise,
+    base ? checkGateway(base, options.fetchFn ?? globalThis.fetch) : null,
+    checkClients(cwd, home, base, env),
+  ]);
+
   const checks: DoctorCheckItem[] = [
-    hasEnvKey
+    apiKeySource !== 'none'
       ? { name: 'WIRESEAL_API_KEY', status: 'pass', detail: 'Set (****)' }
       : { name: 'WIRESEAL_API_KEY', status: 'warn', detail: 'Not set. Public checks still work.' },
   ];
-
-  const raw = options.apiBaseUrl ?? env.WIRESEAL_API_URL ?? env.WIRESEAL_API_BASE ?? DEFAULT_API_BASE_URL;
-  const base = apiBase(raw) ?? '';
   if (!base) {
     checks.push({
       name: 'API URL', status: 'fail', detail: 'Use an HTTP(S) URL without credentials, query or fragment.',
     });
   }
-
-  const home = options.homeDir ?? env.HOME ?? env.USERPROFILE ?? homedir();
-  const [gateway, clients] = await Promise.all([
-    base ? checkGateway(base, options.fetchFn ?? globalThis.fetch) : null,
-    checkClients(options.cwd ?? process.cwd(), home, base, env),
-  ]);
   if (gateway) checks.push(...gateway.checks);
   checks.push(...clients);
   return {

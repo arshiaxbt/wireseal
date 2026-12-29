@@ -24,7 +24,16 @@ import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 
 export const DEFAULT_STATE_FILE = path.join(os.homedir(), '.wireseal-checkpoint.json');
 
-const LocalCheckpointStateSchema = z.object({
+export interface LocalCheckpointState {
+  origin: string;
+  treeSize: number;
+  rootHashBase64: string;
+  note: string;
+  verifiedAt: string;
+  apiBaseUrl: string;
+}
+
+const LocalCheckpointStateSchema: z.ZodType<LocalCheckpointState> = z.object({
   origin: z.string().min(1),
   treeSize: z.number().int().nonnegative(),
   rootHashBase64: z.string().min(1),
@@ -32,8 +41,6 @@ const LocalCheckpointStateSchema = z.object({
   verifiedAt: z.string().min(1),
   apiBaseUrl: z.string().min(1),
 });
-
-export type LocalCheckpointState = z.infer<typeof LocalCheckpointStateSchema>;
 
 export interface LogVerifyOptions {
   readonly apiBaseUrl?: string;

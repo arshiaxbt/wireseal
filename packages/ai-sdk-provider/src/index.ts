@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { modelsPath, type ModelsListParams, type ModelsListResponse } from './gateway.js';
 import { WiresealEmbeddingModel } from './embedding-model.js';
-import { isSafeImageUrl, WiresealImageModel } from './image-model.js';
+import {
+  isSafeImageUrl,
+  WiresealImageModel,
+  WiresealPendingJobError,
+  type WiresealPendingImageJob,
+  type WiresealPendingJobErrorOptions,
+} from './image-model.js';
 import {
   throwResponseError,
   WiresealLanguageModel,
@@ -71,7 +77,10 @@ export {
   WiresealEmbeddingModel,
   WiresealImageModel,
   WiresealLanguageModel,
+  WiresealPendingJobError,
   WiresealProviderError,
+  type WiresealPendingImageJob,
+  type WiresealPendingJobErrorOptions,
   type WiresealProviderErrorOptions,
 };
 

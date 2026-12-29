@@ -84,6 +84,7 @@ export {
   type RunCommandOptions,
   type RunCommandResult,
   type RunPreparedEnvironment,
+  type RunPricingSummary,
   type RunSessionReport,
   type RunSpawnFn,
   type RunSpawnOutcome,

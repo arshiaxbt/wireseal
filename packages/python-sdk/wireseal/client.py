@@ -64,6 +64,7 @@ WIRESEAL_HEADERS: dict[str, str] = {
     "STRUCTURED_OUTPUT": "X-Wireseal-Structured-Output",
     "COMPAT_FALLBACK": "X-Wireseal-Compat-Fallback",
     "RECEIPT_PERSISTED": "X-Wireseal-Receipt-Persisted",
+    "RECEIPT_PERSISTENCE": "X-Wireseal-Receipt-Persistence",
     "PROVIDER_ORDER": "X-Wireseal-Provider-Order",
     "PROVIDER_IGNORE": "X-Wireseal-Provider-Ignore",
     "PROVIDER_ONLY": "X-Wireseal-Provider-Only",
@@ -123,6 +124,7 @@ class WiresealMeta:
     tool_safety: str | None = None
     silent_swap: bool = False
     receipt_persisted: bool | None = None
+    receipt_persistence: str | None = None
     mapped_from: str | None = None
     redact_mode: str | None = None
     compat_fallback: str | None = None
@@ -265,6 +267,7 @@ class WiresealError(Exception):
         retry_after: float | None = None,
         meta: WiresealMeta | None = None,
         body: Any = None,
+        is_retryable: bool | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
@@ -275,7 +278,11 @@ class WiresealError(Exception):
         self.body = body
         self.wireseal = parse_wireseal_error_context(body)
         self.exhausted_providers = self.wireseal.exhausted_providers if self.wireseal else ()
-        self.is_retryable = status_code in (408, 409, 429) or status_code >= 500
+        self.is_retryable = (
+            is_retryable
+            if is_retryable is not None
+            else (status_code in (408, 409, 429) or status_code >= 500)
+        )
 
 
 class _MediaModifiers(TypedDict):
@@ -364,7 +371,10 @@ def _normalize_headers_map(
         k = str(key).lower()
         values = val if isinstance(val, (list, tuple)) else (val,)
         for value in values:
-            if k in ("x-wireseal-attempted-providers", "x-wireseal-web-sources") and k in lower_map:
+            if (
+                k in ("x-wireseal-attempted-providers", "x-wireseal-web-sources", "x-wireseal-compat-fallback")
+                and k in lower_map
+            ):
                 lower_map[k] += ", " + str(value)
             else:
                 lower_map[k] = str(value)
@@ -569,6 +579,7 @@ def parse_wireseal_headers(
         receipt_persisted=_parse_optional_bool(
             _get_header(hmap, WIRESEAL_HEADERS["RECEIPT_PERSISTED"])
         ),
+        receipt_persistence=_get_header(hmap, WIRESEAL_HEADERS["RECEIPT_PERSISTENCE"]),
         mapped_from=_get_header(hmap, WIRESEAL_HEADERS["MAPPED_FROM"]),
         redact_mode=_get_header(hmap, WIRESEAL_HEADERS["REDACT_MODE"]),
     )
@@ -752,8 +763,10 @@ def _extract_chunk_model(parsed: dict[str, Any]) -> str | None:
 class _SSEDecoder:
     """Shared byte-to-event state machine for urllib and httpx streams."""
 
-    def __init__(self, meta: WiresealMeta) -> None:
+    def __init__(self, meta: WiresealMeta, *, content_type: str | None = None) -> None:
         self.meta = meta
+        media_type = (content_type or "").partition(";")[0].strip().lower()
+        self._is_json_ct = media_type == "application/json" or media_type.endswith("+json")
         self._served_model_from_header = bool(meta.served_model and meta.served_model.strip())
         self.receipt_trailer: dict[str, Any] | None = None
         self._utf8 = codecs.getincrementaldecoder("utf-8-sig")(errors="replace")
@@ -792,20 +805,34 @@ class _SSEDecoder:
             self._partial = ""
 
     def _dispatch(self, payload: str, *, bare: bool = False) -> dict[str, Any] | None:
-        if payload == "[DONE]":
+        if not bare and payload == "[DONE]":
             self.done = True
             return None
-        try:
-            parsed = json.loads(payload)
-        except ValueError:
+        parsed: Any = None
+        parsed_ok = False
+        if payload:
+            try:
+                parsed = json.loads(payload)
+                parsed_ok = True
+            except ValueError:
+                parsed = None
+        if isinstance(parsed, dict):
+            self.error = _build_stream_error(parsed, self.meta)
+            if self.error is not None:
+                self._drain_deadline = time.monotonic() + 0.25
+                return None
+        if bare:
+            self.error = WiresealError(
+                "Expected text/event-stream SSE response for streaming request, but received application/json body.",
+                status_code=502,
+                code="stream_protocol_error",
+                error_type="protocol_error",
+                meta=self.meta,
+                body=parsed if parsed_ok else payload,
+                is_retryable=False,
+            )
             return None
         if not isinstance(parsed, dict):
-            return None
-        self.error = _build_stream_error(parsed, self.meta)
-        if self.error is not None:
-            self._drain_deadline = time.monotonic() + 0.25
-            return None
-        if bare:
             return None
         if not self.meta.served_model:
             self.meta.served_model = _extract_chunk_model(parsed)
@@ -851,8 +878,10 @@ class _SSEDecoder:
                 event = self._dispatch("\n".join(self._data).strip())
                 if event is not None:
                     yield event
-            elif not self._saw_data and self._bare:
-                self._dispatch("\n".join(self._bare).strip(), bare=True)
+            elif not self._saw_data and (self._is_json_ct or self._bare):
+                candidate = "\n".join(self._bare).strip()
+                if self._is_json_ct or candidate:
+                    self._dispatch(candidate, bare=True)
 
     def _apply_trailer(self, raw_json: str) -> None:
         try:
@@ -872,6 +901,8 @@ class _SSEDecoder:
             self.meta.silent_swap = parsed["silentSwap"]
         if isinstance(parsed.get("persisted"), bool):
             self.meta.receipt_persisted = parsed["persisted"]
+        if isinstance(parsed.get("persistence"), str) and parsed["persistence"].strip():
+            self.meta.receipt_persistence = parsed["persistence"].strip()
         if (
             not self._served_model_from_header
             and isinstance(parsed.get("upstreamModel"), str)
@@ -883,10 +914,15 @@ class _SSEDecoder:
 class WiresealStream(Iterator[dict[str, Any]]):
     """Streaming SSE iterator that yields parsed JSON chunks and captures receipt trailer metadata."""
 
-    def __init__(self, response: Any, meta: WiresealMeta) -> None:
+    def __init__(self, response: Any, meta: WiresealMeta, *, content_type: str | None = None) -> None:
         self._response = response
         self.meta = meta
-        self._decoder = _SSEDecoder(meta)
+        inferred_ct = content_type
+        if inferred_ct is None:
+            raw_headers = getattr(response, "headers", None)
+            if raw_headers is not None:
+                inferred_ct = _normalize_headers_map(raw_headers).get("content-type")
+        self._decoder = _SSEDecoder(meta, content_type=inferred_ct)
         self._closed = False
         self._iterator = self._iter_events()
 

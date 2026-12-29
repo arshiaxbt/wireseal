@@ -66,15 +66,77 @@ function write(path: string, text: string) {
 }
 
 describe('wireseal doctor', () => {
-  it('advertises public checks in help without making requests', async () => {
+  it('advertises public checks and --key / --api-key options in help without making requests', async () => {
     const { invoke, fetchFn } = setup();
     for (const args of [[], ['--help'], ['doctor', '-h']]) {
       const { code, stdout } = await invoke(...args);
       expect(code).toBe(0);
-      expect(stdout).toContain('wireseal doctor [--api <url>] [--json]');
-      expect(stdout).not.toMatch(/wireseal doctor .*--api-key/);
+      expect(stdout).toContain('wireseal doctor [--api <url>] [--api-key <key> | --key <key>] [--json]');
     }
     expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('resolves API keys from --key, --api-key, ./.env, and ~/.wireseal/config.json without exposing secrets', async () => {
+    // 1. --key and --api-key flags
+    const flagSetup = setup();
+    for (const flag of ['--key', '--api-key']) {
+      const { code, stdout } = await flagSetup.invoke('doctor', flag, 'wsl_live_flag_secret', '--json');
+      expect(code).toBe(0);
+      expect(stdout).not.toContain('wsl_live_flag_secret');
+      const report: DoctorResult = JSON.parse(stdout);
+      expect(report).toMatchObject({ ok: true, hasApiKey: true, apiKeySource: 'flag' });
+      expect(report.checks[0]).toEqual({
+        name: 'WIRESEAL_API_KEY',
+        status: 'pass',
+        detail: 'Set (****)',
+      });
+    }
+
+    // 2. ./.env file
+    const dotenvSetup = setup();
+    write(join(dotenvSetup.cwd, '.env'), 'WIRESEAL_API_KEY="wsl_live_dotenv_secret"\n');
+    const dotenvRes = await dotenvSetup.invoke('doctor', '--json');
+    expect(dotenvRes.code).toBe(0);
+    expect(dotenvRes.stdout).not.toContain('wsl_live_dotenv_secret');
+    const dotenvReport: DoctorResult = JSON.parse(dotenvRes.stdout);
+    expect(dotenvReport).toMatchObject({ ok: true, hasApiKey: true, apiKeySource: 'dotenv' });
+    expect(dotenvReport.checks[0]).toEqual({
+      name: 'WIRESEAL_API_KEY',
+      status: 'pass',
+      detail: 'Set (****)',
+    });
+
+    // 3. ~/.wireseal/config.json saved login config
+    const cfgSetup = setup();
+    write(
+      join(cfgSetup.homeDir, '.wireseal/config.json'),
+      JSON.stringify({ apiKey: 'wsl_live_config_secret', apiBaseUrl: 'https://custom.gateway.test/v1' }),
+    );
+    const cfgRes = await cfgSetup.invoke('doctor', '--json');
+    expect(cfgRes.code).toBe(0);
+    expect(cfgRes.stdout).not.toContain('wsl_live_config_secret');
+    const cfgReport: DoctorResult = JSON.parse(cfgRes.stdout);
+    expect(cfgReport).toMatchObject({
+      ok: true,
+      apiBaseUrl: 'https://custom.gateway.test',
+      hasApiKey: true,
+      apiKeySource: 'config',
+    });
+    expect(cfgReport.checks[0]).toEqual({
+      name: 'WIRESEAL_API_KEY',
+      status: 'pass',
+      detail: 'Set (****)',
+    });
+
+    // Cross-origin --api override still checks the target public endpoint cleanly without crashing
+    const crossRes = await cfgSetup.invoke('doctor', '--api', 'http://localhost:8080', '--json');
+    expect(crossRes.code).toBe(0);
+    expect(JSON.parse(crossRes.stdout)).toMatchObject({
+      ok: true,
+      apiBaseUrl: 'http://localhost:8080',
+      hasApiKey: false,
+      apiKeySource: 'none',
+    });
   });
 
   it('verifies a rotated signing key and uses only the three public endpoints', async () => {

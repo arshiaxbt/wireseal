@@ -207,6 +207,14 @@ function parseBool(val: string | null): boolean {
   return lower === 'true' || lower === '1' || lower === 'yes';
 }
 
+function parseOptionalBool(val: string | null): boolean | null {
+  if (!val) return null;
+  const lower = val.toLowerCase();
+  if (lower === 'true' || lower === '1' || lower === 'yes') return true;
+  if (lower === 'false' || lower === '0' || lower === 'no') return false;
+  return null;
+}
+
 function parseIntOrNull(val: string | null): number | null {
   if (!val || !/^\d+$/.test(val)) return null;
   const n = Number.parseInt(val, 10);
@@ -341,6 +349,9 @@ export function extractWiresealProviderMetadata(headers: Headers): WiresealProvi
     webCitations,
     toolSafety: getTrimmedHeader(headers, 'x-wireseal-tool-safety'),
     silentSwap: parseBool(getTrimmedHeader(headers, 'x-wireseal-silent-swap')),
+    receiptPersistence: getTrimmedHeader(headers, 'x-wireseal-receipt-persistence'),
+    receiptPersisted: parseOptionalBool(getTrimmedHeader(headers, 'x-wireseal-receipt-persisted')),
+    compatFallback: getTrimmedHeader(headers, 'x-wireseal-compat-fallback'),
   };
 }
 
@@ -373,6 +384,12 @@ export function applyStreamReceiptTrailer(
           : base.toolSafety,
       silentSwap:
         typeof trailer.silentSwap === 'boolean' ? trailer.silentSwap : base.silentSwap,
+      receiptPersistence:
+        typeof trailer.persistence === 'string' && trailer.persistence.trim()
+          ? trailer.persistence.trim()
+          : base.receiptPersistence,
+      receiptPersisted:
+        typeof trailer.persisted === 'boolean' ? trailer.persisted : base.receiptPersisted,
     };
   } catch {
     return base;

@@ -34,7 +34,7 @@ const flags: Record<string, string[]> = {
   run: [...authenticated, '--model', '--never-stop', '--no-never-stop', '--zdr', '--no-zdr', '--redact'],
   combos: common,
   cooldowns: [...common, '--provider', '--key-label'],
-  doctor: [...endpoint, '--json'],
+  doctor: common,
   mcp: authenticated,
   receipt: [...endpoint, '--json'],
   'log-verify': [...endpoint, '--json', '--state-file'],
@@ -50,7 +50,7 @@ const values: Record<string, readonly string[]> = {
   '--state-file': [],
   '--client': SUPPORTED_INIT_CLIENTS,
   '--window': SUPPORTED_USAGE_WINDOWS,
-  '--modality': ['chat', 'image', 'audio-tts', 'audio-stt', 'embedding', 'rerank', 'ocr', '3d', 'video', 'decision'],
+  '--modality': ['chat', 'image', 'audio-tts', 'audio-stt', 'embeddings', 'rerank', 'ocr', '3d', 'video', 'decision'],
   '--provider': [],
   '--prompts': Array.from({ length: 10 }, (_, i) => String(i + 1)),
 };

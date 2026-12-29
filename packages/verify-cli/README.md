@@ -3,6 +3,7 @@
 Independent CLI setup tool, stdio MCP bridge, and client-side cryptographic verifier for the [Wireseal AI Gateway](https://wireseal.dev).
 
 - **1-command setup (`wireseal init`)** — configures Claude Code, OpenCode, Cursor, Cline, Codex CLI, Windsurf, Zed, Continue, Aider, or generic `.env` with Never-Stop failover and fail-closed `:zdr` inside git repos.
+- **Ephemeral session wrapper (`wireseal run -- <claude|codex|opencode>`)** — runs Claude Code, Codex CLI, or OpenCode against Wireseal in an isolated temporary environment (without touching permanent client configs) and prints a post-session telemetry & list-price-equivalent report.
 - **Stdio MCP bridge (`wireseal mcp`)** — connects stdio-only MCP clients to `https://api.wireseal.dev/mcp` (also available natively over Streamable HTTP).
 - **Cryptographic verification (`wireseal-verify`)** — independently verifies Ed25519 receipts, RFC 6962 C2SP Merkle inclusion/consistency proofs, live model probes, and blind upstream BYOK diffs (`--byok` goes only to the selected upstream).
 - **Zero runtime dependencies** — single bundled ESM executable for Node >= 20.
@@ -13,6 +14,11 @@ Independent CLI setup tool, stdio MCP bridge, and client-side cryptographic veri
 ```bash
 # Configure your IDE / CLI tool automatically
 npx wireseal-verify init --key wsl_live_...
+
+# Run Claude Code, Codex CLI, or OpenCode ephemerally through Wireseal
+npx wireseal-verify run -- claude
+npx wireseal-verify run -- codex
+npx wireseal-verify run -- opencode
 
 # Start the stdio MCP bridge
 WIRESEAL_API_KEY=wsl_live_... npx wireseal-verify mcp

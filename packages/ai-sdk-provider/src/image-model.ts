@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { throwResponseError, WiresealProviderError, type WiresealLanguageModelConfig } from './language-model.js';
+import {
+  throwResponseError,
+  WiresealProviderError,
+  type WiresealLanguageModelConfig,
+  type WiresealProviderErrorOptions,
+} from './language-model.js';
 import {
   buildWiresealModelId,
   buildWiresealRequestHeaders,
@@ -16,8 +21,58 @@ import type {
   SharedV3Warning,
   WiresealImageModelSettings,
   WiresealModelModifiers,
+  WiresealProviderMetadata,
   WiresealProviderRouting,
 } from './types.js';
+
+const WIRESEAL_PENDING_JOB_SYMBOL = Symbol.for('wireseal.WiresealPendingJobError');
+
+export interface WiresealPendingImageJob {
+  readonly requestId: string | null;
+  readonly location: string | null;
+  readonly retryAfter: string | null;
+}
+
+export interface WiresealPendingJobErrorOptions extends Omit<
+  WiresealProviderErrorOptions,
+  'statusCode' | 'isRetryable'
+> {
+  readonly job: WiresealPendingImageJob;
+  readonly providerMetadata: { readonly wireseal: WiresealProviderMetadata };
+}
+
+/**
+ * Typed non-retryable error surfaced when `POST /v1/images/generations` returns HTTP `202 Accepted`
+ * (e.g. an asynchronous NVIDIA image generation job). Marking `isRetryable: false` prevents AI SDK
+ * retry loops from automatically re-submitting duplicate generation jobs while exposing `job`
+ * (`requestId`, `location`, `retryAfter`) and `providerMetadata.wireseal` to callers.
+ */
+export class WiresealPendingJobError extends WiresealProviderError {
+  readonly job: WiresealPendingImageJob;
+  readonly providerMetadata: { readonly wireseal: WiresealProviderMetadata };
+
+  constructor(options: WiresealPendingJobErrorOptions) {
+    super({
+      ...options,
+      statusCode: 202,
+      isRetryable: false,
+    });
+    this.name = 'WiresealPendingJobError';
+    this.job = options.job;
+    this.providerMetadata = options.providerMetadata;
+    Object.defineProperty(this, WIRESEAL_PENDING_JOB_SYMBOL, { value: true });
+  }
+
+  static override isInstance(error: unknown): error is WiresealPendingJobError {
+    return (
+      error instanceof WiresealPendingJobError ||
+      (error !== null &&
+        typeof error === 'object' &&
+        WIRESEAL_PENDING_JOB_SYMBOL in error &&
+        (error as Record<symbol, unknown>)[WIRESEAL_PENDING_JOB_SYMBOL] === true)
+    );
+  }
+}
 
 const DEFAULT_MAX_IMAGES_PER_CALL = 4;
 
@@ -180,6 +235,9 @@ const BLOCKED_HOSTNAME_SUFFIXES = [
   '.corp',
   '.home',
   '.invalid',
+  '.nip.io',
+  '.sslip.io',
+  '.xip.io',
 ] as const;
 
 function parseIpv4Octets(host: string): readonly [number, number, number, number] | null {
@@ -314,7 +372,7 @@ export function isSafeImageUrl(raw: string): boolean {
     return false;
   }
   for (const suffix of BLOCKED_HOSTNAME_SUFFIXES) {
-    if (rawHost.endsWith(suffix)) {
+    if (rawHost === suffix.slice(1) || rawHost.endsWith(suffix)) {
       return false;
     }
   }
@@ -571,6 +629,54 @@ export class WiresealImageModel implements ImageModelV3 {
 
     const wiresealMeta = extractWiresealProviderMetadata(response.headers);
     const responseHeaders = headersToRecord(response.headers);
+
+    if (response.status === 202) {
+      const responseBody = await response.text().catch(() => '');
+      let data: Record<string, unknown> = { status: 'pending' };
+      const trimmed = responseBody.trim();
+      if (trimmed) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            data = parsed as Record<string, unknown>;
+          }
+        } catch {
+          data = { status: 'pending', text: trimmed };
+        }
+      }
+      const headerReqId = response.headers.get('nvcf-reqid')?.trim() || null;
+      const bodyReqId =
+        typeof data['nvcf-reqid'] === 'string' && data['nvcf-reqid'].trim()
+          ? data['nvcf-reqid'].trim()
+          : typeof data.id === 'string' && data.id.trim()
+            ? data.id.trim()
+            : null;
+      const upstreamReqId = response.headers.get('x-wireseal-upstream-request-id')?.trim() || null;
+      const requestId =
+        headerReqId ??
+        bodyReqId ??
+        (upstreamReqId && upstreamReqId !== 'none' ? upstreamReqId : null);
+      const location = response.headers.get('location')?.trim() || null;
+      const retryAfter = response.headers.get('retry-after')?.trim() || null;
+      const details = [
+        requestId ? `requestId=${requestId}` : null,
+        location ? `location=${location}` : null,
+        retryAfter ? `retryAfter=${retryAfter}` : null,
+      ]
+        .filter(Boolean)
+        .join(', ');
+      throw new WiresealPendingJobError({
+        message: `Wireseal image generation job is pending (HTTP 202${details ? `, ${details}` : ''}). Poll the job location instead of resubmitting.`,
+        url,
+        requestBodyValues: body,
+        responseHeaders,
+        responseBody,
+        data,
+        job: { requestId, location, retryAfter },
+        providerMetadata: { wireseal: wiresealMeta },
+      });
+    }
+
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
 
     if (contentType.startsWith('image/')) {

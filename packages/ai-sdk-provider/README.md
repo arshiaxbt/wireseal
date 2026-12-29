@@ -11,7 +11,7 @@ Zero-dependency native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `Emb
 
 ## Install
 
-This source targets provider 2.x and AI SDK v6. Use the command below once 2.x is published. If you have provider 1.x installed, keep it paired with AI SDK v5 until upgrading both packages together.
+`@wireseal/ai-sdk-provider` 2.x implements `ProviderV3` (`LanguageModelV3`, `EmbeddingModelV3`, `ImageModelV3`) for Vercel AI SDK v6 (`ai@^6.0.0`, `@ai-sdk/provider@^3.0.0`). If you are still on AI SDK v5, use `@wireseal/ai-sdk-provider@1` until upgrading both packages together.
 
 ```bash
 npm install @wireseal/ai-sdk-provider@2 ai@6
@@ -71,7 +71,7 @@ console.log('Dimensions:', embedding.length);
 
 `await wireseal.models.list({ include_offline: true, connected_only: false })` returns the catalog. Check `data[i].routes?.[j]?.live_available` for the health of a specific route. Missing health means unknown.
 
-Set `defaultModifiers` on the provider, `modifiers` on the model, or `providerOptions.wireseal.modifiers` on a call. A call override takes precedence. The flags `zdr`, `neverStop`, `redact`, `online` and `cache` map to `:zdr`, `:never-stop`, `:redact`, `:online` and `:cache`. An explicit `false` removes the corresponding suffix.
+Set `defaultModifiers` on the provider, `modifiers` on the model, or `providerOptions.wireseal.modifiers` on a call. A call override takes precedence. The flags `zdr`, `fast`, `fallback`, `neverStop`, `redact`, `compact`, `online`, and `cache` map to `:zdr`, `:fast`, `:fallback`, `:never-stop`, `:redact`, `:compact`, `:online`, and `:cache` (with `fast` also setting `X-Wireseal-Sort: latency` when no explicit sort is configured, and `fallback` setting `X-Wireseal-Allow-Fallback: true`). An explicit `false` removes the corresponding suffix.
 
 Use `WiresealProviderError.isInstance(err)` for HTTP failures and stream error parts. The error retains the AI SDK fields and exposes `code`, `type`, `retryAfterSeconds`, `wireseal` and `exhaustedProviders`. Each provider can report its own `status` and `kind` (`rate_limited`, `quota_exhausted`, `timeout` or `upstream_error`). Use `parseWiresealErrorContext(err)` to read routing details from an error or decoded body.
 

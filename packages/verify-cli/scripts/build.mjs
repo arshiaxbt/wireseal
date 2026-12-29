@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { chmodSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
@@ -8,6 +8,32 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const pkgRoot = path.resolve(__dirname, '..');
 const distDir = path.join(pkgRoot, 'dist');
+
+function collectDtsFiles(dir) {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...collectDtsFiles(full));
+    else if (entry.name.endsWith('.d.ts')) out.push(full);
+  }
+  return out;
+}
+
+if (process.argv.includes('--verify-dts')) {
+  const dtsFiles = collectDtsFiles(distDir);
+  if (dtsFiles.length === 0) {
+    throw new Error('No .d.ts files found in packages/verify-cli/dist!');
+  }
+  for (const fullPath of dtsFiles) {
+    const rel = path.relative(pkgRoot, fullPath);
+    const content = readFileSync(fullPath, 'utf8');
+    if (/(?:from\s+['"]|import\s*\(\s*['"])(?:@wireseal\/|zod(?:\/|['"]))/.test(content)) {
+      throw new Error(`Published declaration ${rel} still references an external @wireseal/* or zod package!`);
+    }
+  }
+  console.log(`Verified ${dtsFiles.length} self-contained .d.ts files in wireseal-verify/dist`);
+  process.exit(0);
+}
 
 // Clean stale build artifacts so npm pack only ships bundled entrypoints + .d.ts
 rmSync(distDir, { recursive: true, force: true });

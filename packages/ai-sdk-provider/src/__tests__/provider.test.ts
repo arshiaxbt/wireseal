@@ -12,11 +12,13 @@ import { embed, generateText, streamText } from 'ai';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   createWiresealProvider,
+  extractWiresealProviderMetadata,
   isSafeImageUrl,
   wireseal,
   WiresealEmbeddingModel,
   WiresealImageModel,
   WiresealNoSuchModelError,
+  WiresealPendingJobError,
   WiresealProviderError,
   type LanguageModelV3StreamPart,
   parseWiresealErrorContext,
@@ -1171,6 +1173,13 @@ describe('@wireseal/ai-sdk-provider (AI SDK v6 / ProviderV3 / LanguageModelV3)',
       'https://printer.local/img.png',
       'https://singlelabel/img.png',
       'https://user:pass@cdn.example.com/img.png',
+      'https://nip.io/rebind.png',
+      'https://nip.io./rebind.png',
+      'https://127.0.0.1.nip.io/rebind.png',
+      'https://sslip.io/rebind.png',
+      'https://169-254-169-254.sslip.io/rebind.png',
+      'https://xip.io/rebind.png',
+      'https://10.0.0.1.xip.io/rebind.png',
     ];
 
     for (const unsafeUrl of blockedUrls) {
@@ -1272,6 +1281,110 @@ describe('@wireseal/ai-sdk-provider (AI SDK v6 / ProviderV3 / LanguageModelV3)',
       providerOptions: {},
     });
     expect(Array.from(safeRedirectRes.images[0] as Uint8Array)).toEqual(pngSignature);
+  });
+
+  it('handles HTTP 202 pending NVIDIA image jobs with non-retryable WiresealPendingJobError (Carbon P2-1)', async () => {
+    const pendingFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ status: 'pending', 'nvcf-reqid': 'nvcf_job_987' }), {
+        status: 202,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'nvcf-reqid': 'nvcf_job_987',
+          Location: 'https://api.nvcf.nvidia.com/v2/nvcf/pexec/status/nvcf_job_987',
+          'Retry-After': '4',
+          'X-Wireseal-Receipt-Id': 'rcpt_img_pending_202',
+          'X-Wireseal-Upstream-Provider': 'nvidia-nim',
+          'X-Wireseal-Receipt-Persistence': 'confirmed',
+          'X-Wireseal-Receipt-Persisted': 'true',
+        },
+      }),
+    );
+
+    const imgModel = createWiresealProvider({
+      apiKey: 'wsl_live_img_202',
+      fetch: pendingFetch,
+    }).imageModel('black-forest-labs/flux-2-dev');
+
+    const caught: unknown = await imgModel
+      .doGenerate({
+        prompt: 'Async NVIDIA image',
+        n: 1,
+        size: '1024x1024',
+        aspectRatio: undefined,
+        seed: undefined,
+        providerOptions: {},
+      })
+      .catch((e: unknown) => e);
+
+    expect(WiresealPendingJobError.isInstance(caught)).toBe(true);
+    expect(WiresealProviderError.isInstance(caught)).toBe(true);
+    expect(APICallError.isInstance(caught)).toBe(true);
+    if (WiresealPendingJobError.isInstance(caught)) {
+      expect(caught.statusCode).toBe(202);
+      expect(caught.isRetryable).toBe(false);
+      expect(caught.retryAfterSeconds).toBe(4);
+      expect(caught.job).toEqual({
+        requestId: 'nvcf_job_987',
+        location: 'https://api.nvcf.nvidia.com/v2/nvcf/pexec/status/nvcf_job_987',
+        retryAfter: '4',
+      });
+      expect(caught.providerMetadata.wireseal).toMatchObject({
+        receiptId: 'rcpt_img_pending_202',
+        servedProvider: 'nvidia-nim',
+        receiptPersistence: 'confirmed',
+        receiptPersisted: true,
+      });
+    }
+    expect(pendingFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('parses X-Wireseal-Receipt-Persistence and X-Wireseal-Compat-Fallback in headers and SSE receipt trailers (Astra P2-10)', async () => {
+    const directMeta = extractWiresealProviderMetadata(
+      new Headers({
+        'X-Wireseal-Receipt-Id': 'rcpt_hdr_parity_1',
+        'X-Wireseal-Receipt-Persistence': 'pending',
+        'X-Wireseal-Receipt-Persisted': 'false',
+        'X-Wireseal-Compat-Fallback': 'json_schema, tool_arguments',
+      }),
+    );
+    expect(directMeta).toMatchObject({
+      receiptId: 'rcpt_hdr_parity_1',
+      receiptPersistence: 'pending',
+      receiptPersisted: false,
+      compatFallback: 'json_schema, tool_arguments',
+    });
+
+    const streamFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      createSseResponse(
+        [
+          'data: {"id":"chatcmpl_p_1","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n',
+          ': wireseal-receipt {"id":"rcpt_hdr_stream_1","sig":"sig_p_1","persistence":"confirmed","persisted":true}\n\n',
+          'data: [DONE]\n\n',
+        ],
+        {
+          'X-Wireseal-Receipt-Id': 'rcpt_hdr_stream_1',
+          'X-Wireseal-Receipt-Persistence': 'pending',
+          'X-Wireseal-Receipt-Persisted': 'false',
+          'X-Wireseal-Compat-Fallback': 'tool_arguments',
+        },
+      ),
+    );
+    const provider = createWiresealProvider({ apiKey: 'wsl_live_p', fetch: streamFetch });
+    const { stream } = await provider('wireseal/never-stop').doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }],
+    });
+    const parts = await readAllStreamParts(stream);
+    const finish = parts.find((p) => p.type === 'finish');
+    expect(finish?.type).toBe('finish');
+    if (finish?.type === 'finish') {
+      expect(finish.providerMetadata.wireseal).toMatchObject({
+        receiptId: 'rcpt_hdr_stream_1',
+        signature: 'sig_p_1',
+        receiptPersistence: 'confirmed',
+        receiptPersisted: true,
+        compatFallback: 'tool_arguments',
+      });
+    }
   });
 });
 

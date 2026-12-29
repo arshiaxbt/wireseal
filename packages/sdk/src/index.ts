@@ -87,6 +87,7 @@ export const WIRESEAL_SDK_HEADERS = {
   STRUCTURED_OUTPUT: 'X-Wireseal-Structured-Output',
   COMPAT_FALLBACK: 'X-Wireseal-Compat-Fallback',
   RECEIPT_PERSISTED: 'X-Wireseal-Receipt-Persisted',
+  RECEIPT_PERSISTENCE: 'X-Wireseal-Receipt-Persistence',
   PROVIDER_ORDER: 'X-Wireseal-Provider-Order',
   PROVIDER_IGNORE: 'X-Wireseal-Provider-Ignore',
   PROVIDER_ONLY: 'X-Wireseal-Provider-Only',
@@ -165,6 +166,7 @@ export interface WiresealResponseMeta {
   readonly toolSafety: string | null;
   readonly silentSwap: boolean;
   readonly receiptPersisted: boolean | null;
+  readonly receiptPersistence: string | null;
   readonly mappedFrom: string | null;
   readonly redactMode: string | null;
 }
@@ -180,6 +182,7 @@ export interface WiresealStreamReceiptTrailer {
   readonly toolCallSafety?: string;
   readonly silentSwap?: boolean;
   readonly upstreamModel?: string;
+  readonly persistence?: string;
   readonly persisted?: boolean;
   readonly [key: string]: unknown;
 }
@@ -791,6 +794,7 @@ export class WiresealError extends Error {
     readonly retryAfterSeconds?: number | null;
     readonly meta: WiresealResponseMeta;
     readonly body?: unknown;
+    readonly isRetryable?: boolean;
   }) {
     super(options.message);
     this.name = 'WiresealError';
@@ -801,7 +805,8 @@ export class WiresealError extends Error {
     this.meta = options.meta;
     this.body = options.body;
     this.wireseal = parseWiresealErrorContext(options.body);
-    this.isRetryable = [408, 409, 429].includes(this.status) || this.status >= 500;
+    this.isRetryable =
+      options.isRetryable ?? ([408, 409, 429].includes(this.status) || this.status >= 500);
   }
 }
 
@@ -1028,7 +1033,10 @@ function toLowerHeaderMap(headers: WiresealHeadersLike): Map<string, string> {
   const add = (name: string, value: string) => {
     const key = name.toLowerCase();
     const previous = map.get(key);
-    const list = key === 'x-wireseal-attempted-providers' || key === 'x-wireseal-web-sources';
+    const list =
+      key === 'x-wireseal-attempted-providers' ||
+      key === 'x-wireseal-web-sources' ||
+      key === 'x-wireseal-compat-fallback';
     map.set(key, list && previous ? previous + ', ' + value : value);
   };
   if (typeof Headers !== 'undefined' && headers instanceof Headers) {
@@ -1271,6 +1279,7 @@ export function parseWiresealHeaders(headers: WiresealHeadersLike): WiresealResp
     toolSafety: getHeader(map, WIRESEAL_SDK_HEADERS.TOOL_SAFETY),
     silentSwap: parseBoolHeader(getHeader(map, WIRESEAL_SDK_HEADERS.SILENT_SWAP)),
     receiptPersisted: parseOptionalBoolHeader(getHeader(map, WIRESEAL_SDK_HEADERS.RECEIPT_PERSISTED)),
+    receiptPersistence: getHeader(map, WIRESEAL_SDK_HEADERS.RECEIPT_PERSISTENCE),
     mappedFrom: getHeader(map, WIRESEAL_SDK_HEADERS.MAPPED_FROM),
     redactMode: getHeader(map, WIRESEAL_SDK_HEADERS.REDACT_MODE),
   };
@@ -1443,6 +1452,10 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
           typeof trailer.persisted === 'boolean'
             ? trailer.persisted
             : this._meta.receiptPersisted,
+        receiptPersistence:
+          typeof trailer.persistence === 'string' && trailer.persistence.trim()
+            ? trailer.persistence.trim()
+            : this._meta.receiptPersistence,
       };
     } catch {
       // Ignore malformed trailer comment
@@ -1526,8 +1539,30 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
       }
     };
 
+    const mediaType = this.response.headers
+      .get('content-type')
+      ?.split(';', 1)[0]
+      ?.trim()
+      .toLowerCase();
+    const isJsonContentType =
+      mediaType === 'application/json' || Boolean(mediaType?.endsWith('+json'));
+
     try {
-      if (!this.response.body) return;
+      if (!this.response.body) {
+        if (isJsonContentType) {
+          throw new WiresealError({
+            message:
+              'Expected text/event-stream SSE response for streaming request, but received application/json body.',
+            status: 502,
+            code: 'stream_protocol_error',
+            type: 'protocol_error',
+            isRetryable: false,
+            meta: this._meta,
+            body: null,
+          });
+        }
+        return;
+      }
       reader = this.response.body.getReader();
       let drainFailure: unknown;
       try {
@@ -1587,22 +1622,34 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
         throw error;
       }
 
-      if (!sawSseData && nonSseLines.length > 0) {
+      if (!sawSseData && (isJsonContentType || nonSseLines.length > 0)) {
         const candidate = nonSseLines.join('\n').trim();
-        if (candidate.startsWith('{')) {
-          let parsedBare: unknown;
+        let parsedBare: unknown = null;
+        if (candidate) {
           try {
             parsedBare = JSON.parse(candidate);
           } catch {
             parsedBare = null;
           }
-          if (parsedBare && typeof parsedBare === 'object' && !Array.isArray(parsedBare)) {
-            const bareErr = buildStreamWiresealError(
-              parsedBare as Record<string, unknown>,
-              this._meta,
-            );
-            if (bareErr !== null) throw bareErr;
-          }
+        }
+        if (parsedBare && typeof parsedBare === 'object' && !Array.isArray(parsedBare)) {
+          const bareErr = buildStreamWiresealError(
+            parsedBare as Record<string, unknown>,
+            this._meta,
+          );
+          if (bareErr !== null) throw bareErr;
+        }
+        if (isJsonContentType || candidate.length > 0) {
+          throw new WiresealError({
+            message:
+              'Expected text/event-stream SSE response for streaming request, but received application/json body.',
+            status: 502,
+            code: 'stream_protocol_error',
+            type: 'protocol_error',
+            isRetryable: false,
+            meta: this._meta,
+            body: parsedBare ?? candidate,
+          });
         }
       }
     } finally {

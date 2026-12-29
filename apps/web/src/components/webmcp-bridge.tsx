@@ -34,6 +34,25 @@ declare global {
   }
 }
 
+async function fetchToolReply(url: string, init: RequestInit) {
+  const { fetchBoundedText } = await import('@wireseal/shared/bounded-fetch');
+  try {
+    const { response, rawResponseBody } = await fetchBoundedText(fetch, url,
+      { ...init, cache: 'no-store' }, { timeoutMs: 8_000, maxBytes: 256 * 1024 });
+    const status = response.status;
+    if ((status >= 300 && status < 400) || !response.ok) {
+      return { ok: false, status, error: 'Gateway request failed.' } as const;
+    }
+    const data: unknown = JSON.parse(rawResponseBody);
+    if (!data || typeof data !== 'object' || Array.isArray(data) || 'error' in data) {
+      return { ok: false, status, error: 'Invalid gateway reply.' } as const;
+    }
+    return { ok: true, response, data: data as Record<string, unknown> } as const;
+  } catch {
+    return { ok: false, error: init.signal?.aborted ? 'Tool call cancelled.' : 'Gateway reply unavailable.' } as const;
+  }
+}
+
 /**
  * Each mount owns its document tools and active calls. Older implementations expose
  * synchronous registration and unregisterTool on navigator.modelContext.
@@ -289,7 +308,7 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
     {
       name: 'verify_receipt',
       description:
-        'Fetch a Wireseal Ed25519 cryptographic receipt by receipt ID (rcpt_...) and return its model, provider, ZDR, and transparency metadata.',
+        'Check a receipt ID (rcpt_...) against Wireseal’s published Ed25519 keys in this browser. Report signature and transparency log inclusion separately.',
       annotations: { readOnlyHint: true },
       inputSchema: {
         type: 'object',
@@ -303,20 +322,35 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
       },
       execute: async (input, context) => {
         const id = typeof input.receipt_id === 'string' ? input.receipt_id.trim() : '';
-        if (!/^rcpt_[A-Za-z0-9_-]{12,64}$/.test(id)) {
+        const { RECEIPT_ID_REGEX, WiresealReceiptSchema } = await import('@wireseal/shared/headers');
+        if (!RECEIPT_ID_REGEX.test(id)) {
           return { ok: false, error: 'Invalid receipt_id format (expected rcpt_...).' };
         }
-        const res = await fetch(`${baseApi}/v1/receipts/${encodeURIComponent(id)}`, {
-          signal: context?.signal, redirect: 'manual',
+        const reply = await fetchToolReply(`${baseApi}/v1/receipts/${encodeURIComponent(id)}`, {
+          signal: context?.signal,
         });
-        if (!res.ok) {
-          return { ok: false, status: res.status, error: 'Receipt not found or expired.' };
+        if (!reply.ok) {
+          return reply.status === 404 ? { ...reply, error: 'Receipt not found or expired.' } : reply;
         }
-        const receipt = await res.json();
+        const receipt = WiresealReceiptSchema.safeParse(reply.data);
+        if (!receipt.success || receipt.data.receiptId !== id) {
+          return { ok: false, error: 'Receipt is malformed or has a different ID.' };
+        }
+        const { verifyReceiptProofInBrowser } = await import('@/lib/verify-client');
+        if (context?.signal.aborted) return { ok: false, error: 'Tool call cancelled.' };
+        const { signature, merkle } = await verifyReceiptProofInBrowser(
+          receipt.data, { keys: [] }, baseApi, context?.signal,
+        );
+        if (context?.signal.aborted) return { ok: false, error: 'Tool call cancelled.' };
+        const verifyUrl = `https://wireseal.dev/verify?receipt=${encodeURIComponent(id)}`;
+        if (!signature.ok) return { ok: false, signatureVerified: false, error: signature.code, verifyUrl };
         return {
-          ok: true,
-          receipt,
-          verifyUrl: `https://wireseal.dev/verify?receipt=${encodeURIComponent(id)}`,
+          ok: merkle.status !== 'failed',
+          signatureVerified: true,
+          inclusion: merkle.status,
+          ...(merkle.status === 'failed' ? { error: merkle.code } : {}),
+          receipt: receipt.data,
+          verifyUrl,
         };
       },
     },
@@ -513,8 +547,8 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
           input.redact === true && !baseModel.includes(':redact')
             ? `${baseModel}:redact`
             : baseModel;
-        const res = await fetch(`${baseApi}/v1/sandbox/chat/completions`, {
-          method: 'POST', signal: context?.signal, redirect: 'manual',
+        const reply = await fetchToolReply(`${baseApi}/v1/sandbox/chat/completions`, {
+          method: 'POST', signal: context?.signal,
           headers: {
             'Content-Type': 'application/json',
             Authorization: 'Bearer wsl_test_sandbox',
@@ -524,11 +558,17 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
             messages: [{ role: 'user', content: prompt }],
           }),
         });
-        const data = (await res.json()) as Record<string, unknown>;
+        if (!reply.ok) return reply;
+        const { response: res, data } = reply;
+        const message = Array.isArray(data.choices) ? data.choices[0]?.message : null;
+        if (res.headers.get('X-Wireseal-Sandbox') !== 'true' || data.sandbox !== true ||
+            message?.role !== 'assistant' || typeof message.content !== 'string') {
+          return { ok: false, status: res.status, error: 'Invalid sandbox completion.' };
+        }
         return {
-          ok: res.ok,
+          ok: true,
           status: res.status,
-          sandbox: res.headers.get('X-Wireseal-Sandbox') === 'true',
+          sandbox: true,
           receiptId: res.headers.get('X-Wireseal-Receipt-Id'),
           signature: res.headers.get('X-Wireseal-Signature'),
           modelServed: res.headers.get('X-Wireseal-Model-Served'),

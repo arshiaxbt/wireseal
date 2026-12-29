@@ -314,6 +314,9 @@ export interface Messages {
     readonly placeholder: string;
     readonly prompt: string;
     readonly defaultPrompt: string;
+    readonly challengePassed: string;
+    readonly challengeFailed: string;
+    readonly receiptUnavailable: string;
     readonly routes: string;
     readonly probing: string;
     readonly connectOAuth: string;

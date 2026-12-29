@@ -38,6 +38,7 @@ import { CopyButton } from './copy-button';
 import { EASE_OUT, drawerMotion, fadeMotion } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
 import { cn, formatRelativeTime, truncateMiddle } from '@/lib/utils';
 import { formatProviderShort, getModelDirectOAuthStart } from '@/lib/catalog-utils';
 
@@ -71,6 +72,7 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
   const liveAbortRef = React.useRef<AbortController | null>(null);
+  const proofAbortRef = React.useRef<AbortController | null>(null);
   const verifySeqRef = React.useRef(0);
   const liveSeqRef = React.useRef(0);
 
@@ -87,35 +89,27 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
   const [liveSelectedMeta, setLiveSelectedMeta] = React.useState<{
     readonly provider: string;
     readonly zdrEnforced: boolean;
+    readonly passed: boolean | null;
   } | null>(null);
   const [verifyState, setVerifyState] = React.useState<LocalVerifyState>({ status: 'idle' });
   const [nonce, setNonce] = React.useState<string>(() => createClientNonce());
-  const [customPrompt, setCustomPrompt] = React.useState<string | null>(null);
-  const prompt =
-    customPrompt ??
-    formatMessage(copy.defaultPrompt, {
-      model: proofTarget?.modelEntry.model.id ?? '',
-      json: JSON.stringify({ verified: true, nonce }),
-    });
+  const [customPrompt, setCustomPrompt] = React.useState('');
   const [ephemeralProviderKey, setEphemeralProviderKey] = React.useState<string>('');
   const [showAdvancedChallenge, setShowAdvancedChallenge] = React.useState(false);
   const [runningLive, setRunningLive] = React.useState(false);
   const [liveError, setLiveError] = React.useState<
-    'missingKey' | 'rateLimit' | 'networkError' | number | null
+    'missingKey' | 'rateLimit' | 'networkError' | 'invalidReceipt' | number | null
   >(null);
   const [liveOutput, setLiveOutput] = React.useState<string | null>(null);
 
+  const selectedModelId = proofTarget?.modelEntry.model.id;
+  const overrideId = proofTarget?.overrideReceipt?.receiptId;
+  const expectedReceiptId = proofTarget?.expectedReceiptId;
+  // Directory hydration and publishing our own receipt rebuild proofTarget.
+  // Only a different selection or closing the drawer ends this challenge.
   React.useEffect(() => {
-    liveAbortRef.current?.abort();
-    liveAbortRef.current = null;
-    verifySeqRef.current += 1;
-    liveSeqRef.current += 1;
     setRunningLive(false);
-    if (!proofTarget) return;
-    setActiveReceipt(
-      proofTarget.overrideReceipt ??
-        (proofTarget.expectedReceiptId ? null : proofTarget.modelEntry.latestReceipt),
-    );
+    setActiveReceipt(null);
     setActivePublicJwk(undefined);
     setActiveMerkleBundle(null);
     setLiveSelectedMeta(null);
@@ -123,13 +117,18 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
     setLiveError(null);
     setLiveOutput(null);
     setEphemeralProviderKey('');
-    setNonce(createClientNonce());
-    setCustomPrompt(null);
+    if (selectedModelId) setNonce(createClientNonce());
+    setCustomPrompt('');
+    setShowAdvancedChallenge(false);
     return () => {
+      verifySeqRef.current++;
+      liveSeqRef.current++;
       liveAbortRef.current?.abort();
       liveAbortRef.current = null;
+      proofAbortRef.current?.abort();
+      proofAbortRef.current = null;
     };
-  }, [proofTarget]);
+  }, [selectedModelId, overrideId, expectedReceiptId]);
 
   const runBrowserEd25519Verify = React.useCallback(
     async (
@@ -141,6 +140,10 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
       } | null,
     ) => {
       const seq = ++verifySeqRef.current;
+      proofAbortRef.current?.abort();
+      const controller = new AbortController();
+      proofAbortRef.current = controller;
+      setActiveReceipt(receiptToVerify);
       setVerifyState({ status: 'verifying' });
       try {
         const [sigResult, merkleResult] = await Promise.all([
@@ -151,6 +154,7 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
             preferredJwk,
             apiBaseUrl,
             supplied ?? undefined,
+            controller.signal,
           ),
         ]);
         if (verifySeqRef.current !== seq) return;
@@ -168,6 +172,7 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
             merkleVerified: merkleResult.status === 'verified',
             zdrEnforced: Boolean(receiptToVerify.zdrEnforced),
           });
+          return true;
         } else {
           setVerifyState({
             status: 'invalid',
@@ -180,36 +185,57 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
       } catch {
         if (verifySeqRef.current !== seq) return;
         setVerifyState({ status: 'invalid', code: 'invalidSignature' });
+      } finally {
+        if (proofAbortRef.current === controller) proofAbortRef.current = null;
       }
+      return false;
     },
     [directory.jwks, apiBaseUrl],
   );
 
+  function clearChallengeResult() {
+    setLiveError(null);
+    setLiveSelectedMeta(null);
+    setLiveOutput(null);
+  }
+
+  const validNonce = /^[A-Za-z0-9._:-]{8,128}$/.test(nonce.trim());
+
   async function handleRunLiveProof() {
-    if (!proofTarget) return;
-    liveAbortRef.current?.abort();
+    if (!proofTarget || liveAbortRef.current || !validNonce || !routes.length) return;
     const controller = new AbortController();
     liveAbortRef.current = controller;
     const seq = ++liveSeqRef.current;
     const targetModelId = proofTarget.modelEntry.model.id;
 
     setRunningLive(true);
-    setLiveError(null);
+    clearChallengeResult();
+    const timer = setTimeout(() => {
+      if (liveSeqRef.current !== seq) return;
+      controller.abort();
+      liveAbortRef.current = null;
+      setLiveError('networkError');
+      setRunningLive(false);
+    }, 30_000);
+    const clearTimer = () => clearTimeout(timer);
+    controller.signal.addEventListener('abort', clearTimer, { once: true });
     try {
       const reqHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
       const trimmedKey = ephemeralProviderKey.trim();
       if (trimmedKey) {
         reqHeaders[WIRESEAL_HEADERS.PROVIDER_KEY] = trimmedKey;
+        setEphemeralProviderKey('');
       }
 
       const res = await fetch('/api/verify/live', {
         method: 'POST',
+        redirect: 'manual',
         headers: reqHeaders,
         signal: controller.signal,
         body: JSON.stringify({
           modelId: targetModelId,
-          prompt: prompt.trim() || undefined,
-          nonce,
+          prompt: customPrompt.trim() || undefined,
+          nonce: nonce.trim(),
           zdrOnly,
         }),
       });
@@ -217,12 +243,23 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
       if (controller.signal.aborted || liveSeqRef.current !== seq) return;
 
       const data = (await res.json()) as LiveVerifyApiResponse;
+      clearTimer();
       if (controller.signal.aborted || liveSeqRef.current !== seq) return;
 
-      if (!res.ok || !data.receipt) {
-        if (data.code === 'missing_user_credential') setLiveError('missingKey');
+      if (!res.ok) {
+        if (data.code === 'missing_user_credential' || data.code === 'zdr_credential_missing') setLiveError('missingKey');
         else if (res.status === 429) setLiveError('rateLimit');
         else setLiveError(res.status);
+        return;
+      }
+
+      const requested = targetModelId + (zdrOnly ? ':zdr' : '');
+      if (data.ok !== true || data.nonce !== nonce.trim() || typeof data.passed !== 'boolean' ||
+          data.receipt?.modelRequested !== requested ||
+          !proofTarget.modelEntry.model.routes.some(r => r.provider === data.receipt?.upstreamProvider &&
+            (!zdrOnly || r.privacyPolicy === 'zdr')) ||
+          (zdrOnly && (!data.receipt.zdrEnforced || data.receipt.privacyPolicy !== 'zdr'))) {
+        setLiveError('invalidReceipt');
         return;
       }
 
@@ -230,23 +267,28 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
         data.merkleProof || data.merkleCheckpoint
           ? { merkleProof: data.merkleProof, merkleCheckpoint: data.merkleCheckpoint }
           : null;
-      setActiveReceipt(data.receipt);
       setActivePublicJwk(data.publicJwk);
       setActiveMerkleBundle(merkleBundle);
       setLiveSelectedMeta({
-        provider: data.selectedProvider ?? data.receipt.upstreamProvider,
-        zdrEnforced: Boolean(data.zdrEnforced ?? data.receipt.zdrEnforced),
+        provider: data.receipt.upstreamProvider,
+        zdrEnforced: Boolean(data.receipt.zdrEnforced),
+        passed: customPrompt.trim() ? null : data.passed,
       });
-      onReceiptMinted(targetModelId, data.receipt);
       setLiveOutput(
         data.outputPreview || JSON.stringify(data.telemetry ?? { passed: data.passed }, null, 2),
       );
-      await runBrowserEd25519Verify(data.receipt, data.publicJwk, merkleBundle);
+      const verified = await runBrowserEd25519Verify(data.receipt, data.publicJwk, merkleBundle);
+      if (verified && data.passed && !controller.signal.aborted && liveSeqRef.current === seq) {
+        onReceiptMinted(targetModelId, data.receipt);
+      }
     } catch {
       if (controller.signal.aborted || liveSeqRef.current !== seq) return;
       setLiveError('networkError');
     } finally {
+      clearTimer();
+      controller.signal.removeEventListener('abort', clearTimer);
       if (liveSeqRef.current === seq) {
+        liveAbortRef.current = null;
         setRunningLive(false);
       }
     }
@@ -257,13 +299,12 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
     () => toOfflineProviderSet(directory.offlineProviders),
     [directory.offlineProviders],
   );
-  const expectedReceiptId = proofTarget?.expectedReceiptId;
   const hasMissingExpectedReceipt = Boolean(
     expectedReceiptId && !activeReceipt && !proofTarget?.overrideReceipt,
   );
   const receipt = hasMissingExpectedReceipt
     ? null
-    : (activeReceipt ?? (expectedReceiptId ? null : (entry?.latestReceipt ?? null)));
+    : (activeReceipt ?? proofTarget?.overrideReceipt ?? entry?.latestReceipt ?? null);
   const failovers = receipt?.failoverCount ?? 0;
   const cliCmd = receipt
     ? `npx wireseal-verify receipt ${receipt.receiptId}`
@@ -273,11 +314,14 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
         ? `npx wireseal-verify diff ${entry.model.id} --provider ${entry.activeProvider} --byok $OFFICIAL_KEY`
         : 'npx wireseal-verify log-verify';
 
-  const directOAuth = entry ? getModelDirectOAuthStart(entry.model) : null;
-  const primaryProvider = entry?.activeProvider ?? 'openrouter';
+  const routes = entry?.model.routes.filter(r => !zdrOnly || r.privacyPolicy === 'zdr') ?? [];
+  const oauth = entry ? getModelDirectOAuthStart({ ...entry.model, routes }) : null;
+  const directOAuth = oauth && routes.some(r => r.provider === oauth.provider) ? oauth : null;
+  const primaryProvider = routes.find(r => r.provider === entry?.activeProvider)?.provider ?? routes[0]?.provider;
   const setupHref = entry
-    ? `/keys?provider=${encodeURIComponent(primaryProvider)}&model=${encodeURIComponent(entry.model.id)}`
-    : '/keys';
+    ? `${localizePath('/keys', locale)}?model=${encodeURIComponent(entry.model.id)}` +
+      (primaryProvider ? `&provider=${encodeURIComponent(primaryProvider)}` : '') + (zdrOnly ? '&zdr=1' : '')
+    : localizePath('/keys', locale);
 
   return (
     <OverlayPresence onPresenceChange={onPresenceChange}>
@@ -446,7 +490,7 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
                       className="text-xs leading-relaxed text-muted-foreground"
                     >
                       {hasMissingExpectedReceipt && expectedReceiptId
-                        ? `Receipt ${expectedReceiptId} is not yet persisted, expired past the 7-day retention window, or still propagating. Wireseal intentionally does not substitute another turn's receipt.`
+                        ? formatMessage(copy.receiptUnavailable, { id: expectedReceiptId })
                         : copy.noSavedBody}
                     </p>
                   ) : (
@@ -851,7 +895,13 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
                           <input
                             type="text"
                             value={nonce}
-                            onChange={(e) => setNonce(e.target.value)}
+                            disabled={runningLive}
+                            onChange={(e) => {
+                              clearChallengeResult();
+                              setNonce(e.target.value);
+                            }}
+                            aria-invalid={!validNonce}
+                            maxLength={128}
                             dir="ltr"
                             className="h-9 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                           />
@@ -859,11 +909,13 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
                         <button
                           type="button"
                           onClick={() => {
+                            clearChallengeResult();
                             setNonce(createClientNonce());
-                            setCustomPrompt(null);
+                            setCustomPrompt('');
                           }}
                           title={copy.newNonce}
                           aria-label={copy.newNonce}
+                          disabled={runningLive}
                           className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border px-2.5 font-mono text-[11px] text-muted-foreground hover:border-border-strong hover:text-foreground instrument-press"
                         >
                           <RefreshCw className="size-3" />
@@ -877,7 +929,11 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
                         <input
                           type="password"
                           value={ephemeralProviderKey}
-                          onChange={(e) => setEphemeralProviderKey(e.target.value)}
+                          disabled={runningLive}
+                          onChange={(e) => {
+                            clearChallengeResult();
+                            setEphemeralProviderKey(e.target.value);
+                          }}
                           dir={ephemeralProviderKey ? 'ltr' : dir}
                           placeholder={copy.placeholder}
                           className="h-9 rounded-lg border border-border bg-inset px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
@@ -889,8 +945,14 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
                         <textarea
                           rows={2}
                           dir="auto"
-                          value={prompt}
-                          onChange={(e) => setCustomPrompt(e.target.value)}
+                          placeholder={copy.defaultPrompt}
+                          value={customPrompt}
+                          maxLength={1200}
+                          disabled={runningLive}
+                          onChange={(e) => {
+                            clearChallengeResult();
+                            setCustomPrompt(e.target.value);
+                          }}
                           className="min-h-[56px] resize-y rounded-lg border border-border bg-inset px-2.5 py-2 font-mono text-xs leading-relaxed text-foreground focus:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
                         />
                       </label>
@@ -901,29 +963,28 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
                     <span className="font-mono text-[10.5px] text-muted-foreground">
                       {copy.routes}:{' '}
                       <bdi dir="ltr">
-                        {(zdrOnly
-                          ? entry.model.routes.filter((r) => r.privacyPolicy === 'zdr')
-                          : entry.model.routes
-                        )
-                          .map((r) => formatProviderShort(r.provider))
-                          .join(' · ') || 'None (ZDR)'}
+                        {routes.map(r => formatProviderShort(r.provider)).join(' · ') || t.compareDrawer.noRoutes}
                       </bdi>
                       {' · '}
                       <span className={zdrOnly ? 'text-verified' : ''}>
-                        {zdrOnly ? 'ZDR enforced (fail-closed)' : 'Standard routing'}
+                        {zdrOnly ? t.common.zdrOnly : copy.standard}
                       </span>
                       {liveSelectedMeta ? (
-                        <bdi dir="ltr">
-                          {' '}
-                          · last: {formatProviderShort(liveSelectedMeta.provider)} (
-                          {liveSelectedMeta.zdrEnforced ? 'ZDR' : 'non-ZDR'})
-                        </bdi>
+                        <span role="status" data-challenge-result={
+                          liveSelectedMeta.passed === null ? 'custom' : liveSelectedMeta.passed ? 'passed' : 'failed'
+                        }>
+                          {' · '}
+                          {liveSelectedMeta.passed === null ? copy.prompt
+                            : liveSelectedMeta.passed ? copy.challengePassed : copy.challengeFailed}
+                          {' · '}<bdi dir="ltr">{formatProviderShort(liveSelectedMeta.provider)}</bdi>
+                          {liveSelectedMeta.zdrEnforced ? ' (ZDR)' : ''}
+                        </span>
                       ) : null}
                     </span>
                     <button
                       type="button"
                       onClick={() => void handleRunLiveProof()}
-                      disabled={runningLive || !nonce.trim()}
+                      disabled={runningLive || !validNonce || !routes.length}
                       className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 instrument-press"
                     >
                       {runningLive ? (
@@ -966,11 +1027,11 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
                               ? formatMessage(copy.liveFailed, { status: liveError })
                               : copy[liveError]}
                           </p>
-                          {liveError === 'missingKey' && (
+                          {liveError === 'missingKey' && primaryProvider && (
                             <div className="flex flex-wrap items-center gap-2 pt-0.5">
                               {directOAuth ? (
                                 <a
-                                  href={directOAuth.startPath}
+                                  href={directOAuth.startPath + (zdrOnly ? '&zdr=1' : '')}
                                   className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90"
                                 >
                                   <Zap className="size-3" />

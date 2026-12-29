@@ -16,8 +16,8 @@ import {
   LayoutGroup,
   motion,
   useIsPresent,
-  useReducedMotion,
 } from 'motion/react';
+import { prefersReducedMotion, useReducedMotion } from '@/hooks/use-reduced-motion';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -3736,9 +3736,10 @@ function SetupSheet({
         },
         SPRING_CONTROL,
       );
-    const enter = reduced ? null : slide(frame, dx, dy);
+    const skipSlide = prefersReducedMotion();
+    const enter = skipSlide ? null : slide(frame, dx, dy);
     // Cancel only the panel's offset. The shared layoutId controls the icon's entire flight.
-    const counterSlide = initialGlide.current && !reduced ? slide(icon, -dx, -dy) : null;
+    const counterSlide = initialGlide.current && !skipSlide ? slide(icon, -dx, -dy) : null;
     return () => {
       enter?.cancel();
       counterSlide?.cancel();

@@ -47,6 +47,7 @@ declare module '@playwright/test' {
   export interface Page {
     keyboard: { press(key: string): Promise<void> };
     setViewportSize(size: { width: number; height: number }): Promise<void>;
+    emulateMedia(options: { reducedMotion: 'no-preference' | 'reduce' }): Promise<void>;
     addInitScript(fn: () => void): Promise<void>;
     route(pattern: string, handler: (route: Route) => Promise<void>): Promise<void>;
     goto(

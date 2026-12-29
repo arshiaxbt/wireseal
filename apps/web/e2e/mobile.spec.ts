@@ -178,6 +178,35 @@ for (const locale of SUPPORTED_LOCALES) {
   });
 }
 
+test('media selections honor the current motion setting after hydration', async ({ page }) => {
+  await visit(page, 'en', '/models?tab=image');
+  await page.locator('[data-media-row]').first().waitFor({ state: 'visible' });
+  await page.evaluate(() => {
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (options) {
+      if (this.hasAttribute('data-media-row') && typeof options === 'object') {
+        document.documentElement.dataset.mediaScroll = options.behavior;
+      } else {
+        original.call(this, options);
+      }
+    };
+  });
+
+  for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.mediaScroll;
+      const modelId = document.querySelector<HTMLElement>('[data-media-row]')?.dataset.mediaRow;
+      window.dispatchEvent(new CustomEvent('wireseal:select-model', {
+        detail: { modelId, tabGroup: 'image' },
+      }));
+    });
+    await page.waitForFunction(() => Boolean(document.documentElement.dataset.mediaScroll));
+    const behavior = await page.evaluate(() => document.documentElement.dataset.mediaScroll);
+    expect(behavior).toBe(reducedMotion === 'reduce' ? 'auto' : 'smooth');
+  }
+});
+
 test('Persian Observatory keeps coverage values aligned with their labels', async ({ page }) => {
   await visit(page, 'fa', '/observatory');
   const coverage = page.locator(

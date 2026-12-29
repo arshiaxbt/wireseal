@@ -1,7 +1,7 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useReducedMotion } from '@/hooks/use-reduced-motion';
+import { prefersReducedMotion, useReducedMotion } from '@/hooks/use-reduced-motion';
 import { Accordion } from './animated-panels';
 import * as React from 'react';
 import dynamic from 'next/dynamic';
@@ -500,6 +500,19 @@ export function BeamSplitModels() {
     };
   }, []);
 
+  const mediaScrollFrame = React.useRef<number | null>(null);
+  const revealMediaRow = React.useCallback((id: string) => {
+    if (mediaScrollFrame.current !== null) window.cancelAnimationFrame(mediaScrollFrame.current);
+    mediaScrollFrame.current = window.requestAnimationFrame(() => {
+      mediaScrollFrame.current = null;
+      document.querySelector<HTMLElement>(`[data-media-row="${CSS.escape(id)}"]`)
+        ?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
+    });
+  }, []);
+  React.useEffect(() => () => {
+    if (mediaScrollFrame.current !== null) window.cancelAnimationFrame(mediaScrollFrame.current);
+  }, []);
+
   // Hydrate `?tab=...&q=...&zdr=1&access=...&ready=1&sort=...&offline=1&model=...&compare=a,b,c` safely on mount
   React.useEffect(() => {
     if (typeof window === 'undefined' || urlHydratedRef.current) return;
@@ -599,11 +612,7 @@ export function BeamSplitModels() {
           ) {
             setShowOffline(true);
           }
-          window.requestAnimationFrame(() => {
-            document
-              .querySelector<HTMLElement>(`[data-media-row="${CSS.escape(matchedMedia.id)}"]`)
-              ?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
-          });
+          revealMediaRow(matchedMedia.id);
         }
       }
     }
@@ -631,6 +640,7 @@ export function BeamSplitModels() {
     directory.models,
     liveMediaModels,
     offlineProviderSet,
+    revealMediaRow,
     setActiveModelId,
     setZdrOnly,
   ]);
@@ -647,16 +657,12 @@ export function BeamSplitModels() {
         setSearchQuery('');
         setExpandedId(detail.modelId);
         setCodeOpenFor(null);
-        window.requestAnimationFrame(() => {
-          document
-            .querySelector<HTMLElement>(`[data-media-row="${CSS.escape(detail.modelId!)}"]`)
-            ?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
-        });
+        revealMediaRow(detail.modelId);
       }
     }
     window.addEventListener('wireseal:select-model', handleSelectModel);
     return () => window.removeEventListener('wireseal:select-model', handleSelectModel);
-  }, []);
+  }, [revealMediaRow]);
 
   // Bidirectionally sync `?q=`, `?tab=`, `?zdr=1`, `?access=`, `?ready=1`, `?sort=`, `?offline=1`, `?model=`, `?compare=`
   React.useEffect(() => {

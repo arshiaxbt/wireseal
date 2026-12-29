@@ -530,11 +530,13 @@ ${hub.faqs.map((faq) => `### ${faq.question}\n${faq.answer}`).join('\n\n')}`,
 - **Anthropic Endpoint:** \`POST ${API_URL}/v1/messages\`
 - **Free Key Setup:** ${APP_URL}/keys
 
-## Verified ${hub.familyLabel} LLMs (${llms.length})
+For current availability, see the [live model directory](${APP_URL}/api/models).
+
+## Configured ${hub.familyLabel} LLMs (${llms.length})
 ${llms.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`) · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${formatModelPrivacyTag(m)} · routes: ${m.routes.map((r) => r.provider).join(', ')}`).join('\n')}
 ${
   media.length > 0
-    ? `\n## Verified ${hub.familyLabel} Multimodal & Decision Models (${media.length})\n${media.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`) · ${m.modality} · \`POST ${m.endpoint}\` · ${m.privacyPolicy.toUpperCase()}`).join('\n')}`
+    ? `\n## Configured ${hub.familyLabel} Multimodal & Decision Models (${media.length})\n${media.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`) · ${m.modality} · \`POST ${m.endpoint}\` · ${m.privacyPolicy.toUpperCase()}`).join('\n')}`
     : ''
 }
 

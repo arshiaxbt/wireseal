@@ -23,7 +23,7 @@ import {
 } from '@wireseal/shared/models';
 import { getModelPageHref } from '@/lib/model-slugs';
 import {
-  evaluateLlmModelAvailability,
+  getLiveModelRoutes,
   evaluateMediaModelAvailability,
   getOfferAvailabilitySchemaUrl,
 } from '@/lib/live-availability';
@@ -135,17 +135,17 @@ export default async function ModelFamilyHubPage({ params }: ModelFamilyPageProp
   const staticFamilyMedia = getFamilyMediaModels(hub);
   const directory = await getWiresealDirectoryData().catch(() => null);
   const directoryById = new Map((directory?.models ?? []).map((entry) => [entry.model.id, entry]));
-  const offlineProviders = directory?.offlineProviders ?? [];
+  const offlineProviders = new Set(directory?.offlineProviders ?? []);
+  const liveRoutes = (model: WiresealModel, zdrOnly = false) =>
+    getLiveModelRoutes(directoryById.get(model.id) ?? { model }, offlineProviders, zdrOnly);
 
-  const familyModels = staticFamilyModels.filter((model) =>
-      evaluateLlmModelAvailability(model, {
-        entry: directoryById.get(model.id) ?? null,
-        offlineProviders,
-      }).liveAvailable,
-  );
-  const offlineFamilyModels = staticFamilyModels.filter(
-    (model) => !familyModels.some((liveModel) => liveModel.id === model.id),
-  );
+  const familyModels: WiresealModel[] = [];
+  const offlineFamilyModels: WiresealModel[] = [];
+  for (const model of staticFamilyModels) {
+    const routes = liveRoutes(model);
+    if (routes.length) familyModels.push({ ...model, routes });
+    else offlineFamilyModels.push(model);
+  }
   const familyMedia = staticFamilyMedia.filter((media) =>
     evaluateMediaModelAvailability(media, { offlineProviders }).liveAvailable,
   );
@@ -153,22 +153,19 @@ export default async function ModelFamilyHubPage({ params }: ModelFamilyPageProp
   const offerAvailability = getOfferAvailabilitySchemaUrl(hasAnyLiveModels);
 
   const providers = collectFamilyProviders(familyModels);
-  const flagshipModel = familyModels[0];
   const maxContext = familyModels.reduce((max, m) => Math.max(max, m.contextLength), 0);
-  const zdrCount = familyModels.filter((m) =>
-      evaluateLlmModelAvailability(m, {
-        entry: directoryById.get(m.id) ?? null,
-        offlineProviders,
-      }).hasLiveZdrRoute,
-  ).length;
+  const strictModels = familyModels.filter(m => m.routes.some(r => r.privacyPolicy === 'zdr'));
+  const zdrCount = strictModels.length;
   const hasAnyZdr = zdrCount > 0;
+  const sampleModel = strictModels[0] ?? familyModels[0];
+  const sampleModelId = sampleModel?.id ?? '';
+  const modelQuery = sampleModel ? `?model=${encodeURIComponent(sampleModelId)}` : '';
 
-  const neverStopIds = flagshipModel ? getNeverStopChainForModel(flagshipModel.id) : [];
+  const neverStopIds = sampleModel ? getNeverStopChainForModel(sampleModel.id, { zdrOnly: hasAnyZdr }) : [];
   const neverStopModels = neverStopIds
     .map((id) => getModelById(id))
-    .filter((m): m is WiresealModel => Boolean(m));
+    .filter((m): m is WiresealModel => Boolean(m && liveRoutes(m, hasAnyZdr).length));
 
-  const sampleModelId = flagshipModel?.id ?? 'wireseal/never-stop';
   const sampleModifier = hasAnyZdr ? ':zdr:never-stop:redact' : ':never-stop:redact';
 
   const curlSnippet = `curl ${SEO_API_URL}/v1/chat/completions \\
@@ -310,7 +307,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <Link
               prefetch={false}
-              href={`/keys?model=${encodeURIComponent(sampleModelId)}`}
+              href={`/keys${modelQuery}`}
               className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
             >
               <KeyRound className="size-3.5" aria-hidden="true" />
@@ -318,14 +315,14 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
             </Link>
             <Link
               prefetch={false}
-              href={`/connect?model=${encodeURIComponent(sampleModelId)}`}
+              href={`/connect${modelQuery}`}
               className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >
               <span>Connect</span>
             </Link>
             <Link
               prefetch={false}
-              href={`/chat?model=${encodeURIComponent(sampleModelId)}`}
+              href={`/chat${modelQuery}`}
               className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >
               <span>Try Chat</span>
@@ -380,27 +377,28 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
         </dl>
       </header>
 
-      {/* Single Tabbed Quickstart (replaces 4 stacked code blocks) */}
-      <section aria-labelledby="family-snippets-heading" className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 id="family-snippets-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Quickstart
-          </h2>
-          <Link prefetch={false} href="/connect" className="text-xs text-muted-foreground hover:text-foreground">
-            All IDE configs →
-          </Link>
-        </div>
+      {sampleModel && (
+        <section aria-labelledby="family-snippets-heading" className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="family-snippets-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Quickstart
+            </h2>
+            <Link prefetch={false} href="/connect" className="text-xs text-muted-foreground hover:text-foreground">
+              All IDE configs →
+            </Link>
+          </div>
 
-        <CodeSnippetTabs
-          ariaLabel={`${hub.familyLabel} quickstart examples`}
-          tabs={[
-            { id: 'curl', label: 'cURL', code: curlSnippet, caption: 'POST /v1/chat/completions' },
-            { id: 'ts', label: 'TypeScript', code: tsSdkSnippet, caption: '@wireseal/sdk' },
-            { id: 'ai-sdk', label: 'Vercel AI SDK', code: aiSdkSnippet, caption: '@wireseal/ai-sdk-provider' },
-            { id: 'python', label: 'Python', code: pythonSnippet, caption: 'pip install wireseal' },
-          ]}
-        />
-      </section>
+          <CodeSnippetTabs
+            ariaLabel={`${hub.familyLabel} quickstart examples`}
+            tabs={[
+              { id: 'curl', label: 'cURL', code: curlSnippet, caption: 'POST /v1/chat/completions' },
+              { id: 'ts', label: 'TypeScript', code: tsSdkSnippet, caption: '@wireseal/sdk' },
+              { id: 'ai-sdk', label: 'Vercel AI SDK', code: aiSdkSnippet, caption: '@wireseal/ai-sdk-provider' },
+              { id: 'python', label: 'Python', code: pythonSnippet, caption: 'pip install wireseal' },
+            ]}
+          />
+        </section>
+      )}
 
       {/* Live Family Models Table */}
       <section aria-labelledby="family-models-heading" className="space-y-3">
@@ -573,7 +571,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
         </h2>
 
         <div className="divide-y divide-border border-y border-border">
-          {neverStopModels.length > 1 && flagshipModel && (
+          {neverStopModels.length > 1 && sampleModel && (
             <MinimalDisclosure
               compact
               className="group py-3"
@@ -583,7 +581,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
                   <span>
                     Never-Stop failover chain for{' '}
                     <code dir="ltr" className="font-mono text-verified">
-                      {flagshipModel.id}:never-stop
+                      {sampleModel.id}{sampleModifier}
                     </code>{' '}
                     ({neverStopModels.length} steps)
                   </span>

@@ -88,7 +88,7 @@ import FreeAiApiPage from '@/app/free-ai-api/page';
 import GuidesIndexPage from '@/app/guides/page';
 import GuideDetailPage from '@/app/guides/[slug]/page';
 import ModelFamilyHubPage from '@/app/free/[family]/page';
-import { MODEL_FAMILY_HUBS } from '@/app/free/family-catalog';
+import { getFamilyModels, MODEL_FAMILY_HUBS } from '@/app/free/family-catalog';
 import { MULTIMODAL_HUB_CONFIGS, MULTIMODAL_HUB_LIST } from '@/app/free/modality-hub';
 import { GET as getLlmsFullTxt } from '@/app/llms-full.txt/route';
 import { GET as getLlmsTxt } from '@/app/llms.txt/route';
@@ -568,6 +568,53 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(countsAllDown.liveTotal).toBe(0);
     });
 
+    it.each([true, false])('keeps /free routes, policy badges and quickstart consistent after partial pruning (strict remaining: %s)', async strict => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 503 }));
+      resetWiresealDirectoryCacheForTests();
+      const directory = await getWiresealDirectoryData();
+      const hub = MODEL_FAMILY_HUBS.find(h => h.family === 'deepseek-api')!;
+      const models = getFamilyModels(hub);
+      const mixed = models.filter(m => m.routes.some(r => r.privacyPolicy === 'zdr') &&
+        m.routes.some(r => r.privacyPolicy !== 'zdr'));
+      const pruned = mixed[0]!;
+      const sample = strict ? mixed[1]! : models[0]!;
+      const remaining = pruned.routes.find(r => r.privacyPolicy !== 'zdr')!;
+      globalThis.__wiresealDirectoryCache = {
+        fetchedAt: Date.now(),
+        data: {
+          ...directory,
+          offlineProviders: [],
+          models: directory.models.map(entry => {
+            const routes = entry.model.routes.filter(r =>
+              entry.id === pruned.id
+                ? r.provider !== remaining.provider || r.upstreamModelId !== remaining.upstreamModelId
+                : r.privacyPolicy === 'zdr' && (!strict || entry.id !== sample.id));
+            return {
+              ...entry, liveAvailable: true, healthState: 'healthy' as const, verificationState: 'catalog-live' as const,
+              healthyRoutes: entry.model.routes.length - routes.length,
+              offlineRouteKeys: routes.map(r => `${r.provider}:${r.upstreamModelId}`),
+            };
+          }),
+        },
+      };
+      const page = await ModelFamilyHubPage({ params: Promise.resolve({ family: hub.family }) });
+      const html = renderToStaticMarkup(page);
+      const row = html.split('<tr').find(s => s.includes(pruned.id + '</code>'))?.split('</tr>')[0] ?? '';
+      expect(row.includes(`href="/providers/${remaining.provider}"`)).toBe(true);
+      expect(row.includes('>ZDR</span>')).toBe(false);
+      expect(row.match(/href="\/providers\//g)).toHaveLength(1);
+      expect(html.includes(`href="/connect?model=${encodeURIComponent(sample.id)}"`)).toBe(true);
+      const example = html.split('id="family-snippets-heading"')[1]!.split('</section>')[0]!.replace(/<[^>]*>/g, '');
+      expect(example.includes(sample.id + (strict ? ':zdr' : '') + ':never-stop:redact')).toBe(true);
+    });
+
+    it('labels family Markdown as configured inventory and links to live availability', () => {
+      const hub = MODEL_FAMILY_HUBS[0]!;
+      const md = renderRouteMarkdown(`/free/${hub.family}`).markdown;
+      expect(md).toContain(`Configured ${hub.familyLabel} LLMs`);
+      expect(md).toContain('/api/models');
+    });
+
     it('renders /free/gpt-6-api honestly when routes are offline without staticFamilyModels fallback and emits OutOfStock JSON-LD', async () => {
       vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 503 }));
       const gpt6Hub = MODEL_FAMILY_HUBS.find((h) => h.family === 'gpt-6-api');
@@ -595,6 +642,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       const html = renderToStaticMarkup(element);
 
       expect(html).toContain('Currently Offline (0/');
+      expect(html.includes('id="family-snippets-heading"')).toBe(false);
       expect(html).toContain('https://schema.org/OutOfStock');
       expect(html).not.toContain('https://schema.org/InStock');
       expect(html).toContain('/free/deepseek-api');

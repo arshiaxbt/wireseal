@@ -2,33 +2,13 @@
 import { RECEIPT_ID_REGEX } from '@wireseal/shared';
 import { Hono } from 'hono';
 import {
-  cloneMutableResponse,
-  getEdgeCache,
   resolveReceiptStore,
   safeWaitUntil,
   type AppEnv,
 } from '../env.js';
+import { readPublicCache, writePublicCache } from '../lib/public-cache.js';
 
 const RECEIPT_CACHE_CONTROL = 'public, max-age=3600, s-maxage=86400, immutable';
-
-// The edge cache is optional on all public receipt and status reads. Catch
-// both synchronous binding failures and rejected Cache API promises.
-export async function readPublicCache(key: Request): Promise<Response | undefined> {
-  try {
-    const cached = await getEdgeCache()?.match(key);
-    if (cached) return cloneMutableResponse(cached);
-  } catch {
-    // Continue to the authoritative source.
-  }
-}
-
-export async function writePublicCache(key: Request, response: Response): Promise<void> {
-  try {
-    await getEdgeCache()?.put(key, response.clone());
-  } catch {
-    // Cache availability must not affect the response or waitUntil.
-  }
-}
 
 export const receiptsRoute = new Hono<AppEnv>().get('/v1/receipts/:id', async (c) => {
   const receiptId = c.req.param('id').trim();

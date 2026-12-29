@@ -6,6 +6,7 @@ import {
   generateReceiptId,
   hashLeaf,
   importPublicKeyFromJwk,
+  InMemoryReceiptStore,
   sha256Hex,
   signCheckpoint,
   signReceipt,
@@ -25,6 +26,15 @@ import {
   MockEdgeCache,
   SqliteD1Database,
 } from './helpers.js';
+
+async function publishGenesis(store: InMemoryReceiptStore, origin: string, privateKey: CryptoKey) {
+  const rootHash = await computeMerkleRoot([]);
+  const cp = await signCheckpoint({ origin, treeSize: 0, rootHash }, privateKey, 'test');
+  await store.putCheckpoint({
+    origin, treeSize: 0, rootHashBase64: cp.rootHashBase64, note: cp.note, updatedAt: new Date().toISOString(),
+  });
+  return cp.note;
+}
 
 describe('Receipts, JWKS & C2SP Transparency endpoints', () => {
   const originalCaches = (globalThis as { caches?: unknown }).caches;
@@ -174,6 +184,81 @@ describe('Receipts, JWKS & C2SP Transparency endpoints', () => {
     expect(badRes.status).toBe(400);
   });
 
+  it('partitions HTTP cache entries by the selected origin and representation and agrees with MCP', async () => {
+    const store = new InMemoryReceiptStore();
+    const env = createBaseTestEnv();
+    const app = createGatewayApp({ receiptStore: store });
+    const originA = 'first.test/log';
+    const originB = 'second.test/log';
+    const key = await getSigningKeyMaterial(env);
+    const uri = 'wireseal://transparency/checkpoint';
+    const http = async (origin: string, accept = 'text/plain', query = '') => {
+      const ctx = createMockExecutionContext();
+      const res = await app.request('/v1/transparency/checkpoint' + query, {
+        headers: { accept },
+      }, { ...env, WIRESEAL_ORIGIN: originA, TLOG_ORIGIN: origin }, ctx.executionCtx);
+      await ctx.flushWaitUntil();
+      return res;
+    };
+    const mcp = async (origin: string) => {
+      const res = await app.request('/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Mcp-Method': 'resources/read' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri } }),
+      }, { ...env, WIRESEAL_ORIGIN: originA, TLOG_ORIGIN: origin });
+      return res.json() as Promise<{ result?: { contents: { text: string }[] }; error?: { code: number } }>;
+    };
+    (globalThis as { caches?: unknown }).caches = { default: new MockEdgeCache() };
+    const noteA = await publishGenesis(store, originA, key.privateKey);
+    expect(await (await http(originA)).text() === noteA).toBe(true);
+    const noteB = await publishGenesis(store, originB, key.privateKey);
+    expect(await (await http(originB)).text() === noteB).toBe(true);
+    expect((await mcp(originB)).result?.contents[0]?.text === noteB).toBe(true);
+    const explicit = await http(originB, 'application/json', '?origin=' + encodeURIComponent(originA));
+    expect((await explicit.json() as { origin: string }).origin).toBe(originA);
+    const json = await http(originB, 'application/json, text/plain;q=0.1');
+    expect((await json.json() as { origin: string }).origin).toBe(originB);
+    expect(json.headers.get('vary')).toMatch(/Accept/i);
+  });
+
+  it('does not substitute a different log or fabricate an unsigned checkpoint for a missing origin', async () => {
+    const store = new InMemoryReceiptStore();
+    const app = createGatewayApp({ receiptStore: store });
+    const env = createBaseTestEnv({ TLOG_ORIGIN: 'missing.test/log' });
+    const origin = 'published.test/log';
+    const key = await getSigningKeyMaterial(env);
+    await publishGenesis(store, origin, key.privateKey);
+    const response = await app.request('/v1/transparency/checkpoint', {}, env);
+    expect.soft(response.status).toBe(404);
+    const uri = 'wireseal://transparency/checkpoint';
+    const resource = await app.request('/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Mcp-Method': 'resources/read' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri } }),
+    }, env);
+    const body = await resource.json() as { error?: { code: number; data: { uri: string } } };
+    expect(body.error?.code).toBe(-32002);
+    expect(body.error?.data?.uri).toBe(uri);
+  });
+
+  it.each([
+    ['application/json;q=0, text/plain', '', 'text/plain'],
+    ['text/plain, application/json;q=0.1', '', 'text/plain'],
+    ['application/jsonp, text/plain', '', 'text/plain'],
+    ['application/json', '?format=text', 'text/plain'],
+    ['text/plain', '?format=json', 'application/json'],
+  ])('negotiates checkpoint media types for %s %s', async (accept, query, expected) => {
+    const store = new InMemoryReceiptStore();
+    const env = createBaseTestEnv();
+    const origin = env.WIRESEAL_ORIGIN!;
+    const key = await getSigningKeyMaterial(env);
+    await publishGenesis(store, origin, key.privateKey);
+    const res = await createGatewayApp({ receiptStore: store }).request(
+      '/v1/transparency/checkpoint' + query, { headers: { accept } }, env,
+    );
+    expect(res.headers.get('content-type')).toContain(expected);
+  });
+
   it('serves signed C2SP checkpoint and binary tlog-tiles and rejects path traversal', async () => {
     const d1 = new SqliteD1Database();
     const store = new D1ReceiptStore(d1);
@@ -216,11 +301,13 @@ describe('Receipts, JWKS & C2SP Transparency endpoints', () => {
       match() { throw new Error('cache offline'); },
       async put() { throw new Error('cache write failed'); },
     } };
+    // The test environment has a separate default log, published later below.
+    const publishedEnv = { ...env, WIRESEAL_ORIGIN: signedCheckpoint.origin };
     // Checkpoint in raw C2SP text/plain
     const cpTextRes = await app.request(
       'http://api.wireseal.dev/v1/transparency/checkpoint',
       {},
-      env,
+      publishedEnv,
     );
     expect(cpTextRes.status).toBe(200);
     expect(cpTextRes.headers.get('content-type')).toContain('text/plain');
@@ -241,7 +328,7 @@ describe('Receipts, JWKS & C2SP Transparency endpoints', () => {
     const cpJsonRes = await app.request(
       'http://api.wireseal.dev/v1/transparency/checkpoint?format=json',
       {},
-      env,
+      publishedEnv,
     );
     expect(cpJsonRes.status).toBe(200);
     const cpJson = (await cpJsonRes.json()) as { treeSize: number; origin: string };

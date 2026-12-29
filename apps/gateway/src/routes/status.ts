@@ -47,7 +47,7 @@ import {
   getUserDailyTelemetry,
   parseStrictUtcDayBucket,
 } from '../lib/quota-do.js';
-import { readPublicCache, writePublicCache } from './receipts.js';
+import { readPublicCache, writePublicCache } from '../lib/public-cache.js';
 import { loadUnifiedModelStatusSnapshot } from '../lib/router.js';
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;

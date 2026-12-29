@@ -283,6 +283,10 @@ export function safeWaitUntil(c: Context<AppEnv>, promise: Promise<unknown>): vo
 
 let sharedMemoryStore: InMemoryReceiptStore | null = null;
 
+export function transparencyLogOrigin(env: GatewayBindings): string {
+  return env.TLOG_ORIGIN?.trim() || env.WIRESEAL_ORIGIN?.trim() || 'wireseal.dev/transparency/v1';
+}
+
 export function resolveReceiptStore(
   env: GatewayBindings,
   override?: ReceiptStore,

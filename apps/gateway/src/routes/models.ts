@@ -28,7 +28,7 @@ import {
 } from '@wireseal/shared';
 import { Hono, type Context } from 'hono';
 import { safeWaitUntil, type AppEnv } from '../env.js';
-import { readPublicCache, writePublicCache } from './receipts.js';
+import { readPublicCache, writePublicCache } from '../lib/public-cache.js';
 import {
   authenticateRequest,
   hasAuthHeader,

@@ -24,6 +24,7 @@ import { z } from 'zod';
 import {
   resolveReceiptStore,
   safeWaitUntil,
+  transparencyLogOrigin,
   type AppEnv,
 } from '../env.js';
 import {
@@ -187,7 +188,6 @@ const MCP_TOOL_ERROR_OUTPUT_PROPERTIES = {
   },
 } as const;
 
-const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
 const MAX_MCP_BATCH_SIZE = 50;
 const MAX_UNAUTH_MCP_BATCH_SIZE = 10;
 const TOKEN_EXPIRY_WARN_MS = 7 * 24 * 60 * 60 * 1000;
@@ -2948,18 +2948,17 @@ async function handleReadMcpResource(
   if (uri === 'wireseal://transparency/checkpoint') {
     const runtime = c.get('runtime');
     const store = resolveReceiptStore(c.env, runtime.receiptStore);
-    const checkpointOrigin =
-      c.env.TLOG_ORIGIN?.trim() || c.env.WIRESEAL_ORIGIN?.trim() || DEFAULT_TLOG_ORIGIN;
-    const checkpoint = store ? await store.getCheckpoint(checkpointOrigin) : null;
-    const note =
-      checkpoint?.note ??
-      `${checkpointOrigin}\n0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n`;
+    const origin = transparencyLogOrigin(c.env);
+    const checkpoint = store ? await store.getCheckpoint(origin) : null;
+    if (!checkpoint?.note || checkpoint.origin !== origin) {
+      return jsonRpcError(id, -32002, 'No signed checkpoint has been published for this origin.', 200, { uri });
+    }
     return jsonRpcResult(id, {
       contents: [
         {
           uri,
           mimeType: 'text/plain',
-          text: note,
+          text: checkpoint.note,
         },
       ],
     });

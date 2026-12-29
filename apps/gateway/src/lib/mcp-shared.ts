@@ -31,7 +31,7 @@ import {
 } from '@wireseal/shared';
 import type { Context } from 'hono';
 import { z } from 'zod';
-import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
+import { resolveReceiptStore, safeWaitUntil, transparencyLogOrigin, type AppEnv } from '../env.js';
 import {
   fetchLiveMultiProviderCatalogSync,
   isModelLiveAvailable,
@@ -44,8 +44,6 @@ import { buildObservatorySnapshot } from './live-telemetry.js';
 import type { AuthenticatedPrincipal } from './auth.js';
 import { isRouteQuarantined, isWiresealModelAllowedByPrincipal, loadUnifiedModelStatusMap, semanticAliasPool } from './router.js';
 import { getGatewayJwks } from './signing.js';
-
-const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
 
 export const VerifyReceiptArgsSchema = z.strictObject({
   receipt_id: z.string().min(1),
@@ -659,8 +657,7 @@ export async function executeVerifyReceiptLookup(
 
   if (typeof receipt.merkleIndex === 'number') {
     merkleChecked = true;
-    const checkpointOrigin =
-      c.env.TLOG_ORIGIN?.trim() || c.env.WIRESEAL_ORIGIN?.trim() || DEFAULT_TLOG_ORIGIN;
+    const checkpointOrigin = transparencyLogOrigin(c.env);
     const checkpoint = await store.getCheckpoint(checkpointOrigin);
     if (!checkpoint) {
       checkpointValid = false;

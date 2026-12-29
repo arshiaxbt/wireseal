@@ -1,51 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Hono } from 'hono';
-import {
-  cloneMutableResponse,
-  getEdgeCache,
-  resolveReceiptStore,
-  safeWaitUntil,
-  type AppEnv,
-  type EdgeCacheLike,
-} from '../env.js';
-
-const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
+import { accepts } from 'hono/accepts';
+import { resolveReceiptStore, safeWaitUntil, transparencyLogOrigin, type AppEnv } from '../env.js';
+import { readPublicCache, writePublicCache } from '../lib/public-cache.js';
 
 const C2SP_TILE_PATH_REGEX =
   /^tile\/(data|[0-9]{1,2})\/(x[0-9]{3}\/)*[0-9]{3}(\.p\/[1-9][0-9]{0,2})?$/;
 
-async function readCache(cache: EdgeCacheLike, key: Request) {
-  try {
-    return await cache.match(key);
-  } catch {
-    return undefined;
-  }
-}
-
-async function writeCache(cache: EdgeCacheLike, key: Request, response: Response): Promise<void> {
-  try {
-    await cache.put(key, response.clone());
-  } catch {
-    // The edge cache is optional. The receipt store is authoritative.
-  }
-}
-
 export const transparencyRoute = new Hono<AppEnv>()
   .get('/v1/transparency/checkpoint', async (c) => {
-    const edgeCache = getEdgeCache();
-    const wantsJson =
-      c.req.query('format')?.toLowerCase() === 'json' ||
-      (c.req.header('accept')?.toLowerCase().includes('application/json') ?? false);
+    const origin = c.req.query('origin')?.trim() || transparencyLogOrigin(c.env);
+    const format = c.req.query('format')?.trim().toLowerCase();
+    const wantsJson = format === 'json' || (format !== 'text' && accepts(c, {
+      header: 'Accept',
+      supports: ['text/plain', 'application/json'],
+      default: 'text/plain',
+    }) === 'application/json');
     const cacheUrl = new URL(c.req.url);
+    cacheUrl.search = '';
+    cacheUrl.searchParams.set('origin', origin);
     cacheUrl.searchParams.set('_fmt', wantsJson ? 'json' : 'text');
-    const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' });
-
-    if (edgeCache) {
-      const cached = await readCache(edgeCache, cacheKey);
-      if (cached) {
-        return cloneMutableResponse(cached);
-      }
-    }
+    const cacheKey = new Request(cacheUrl, { method: 'GET' });
+    const cached = await readPublicCache(cacheKey);
+    if (cached) return cached;
 
     const store = resolveReceiptStore(c.env, c.get('runtime').receiptStore);
     if (!store) {
@@ -61,12 +38,8 @@ export const transparencyRoute = new Hono<AppEnv>()
       );
     }
 
-    const explicitOrigin = c.req.query('origin')?.trim();
-    const defaultOrigin = c.env.WIRESEAL_ORIGIN?.trim() || DEFAULT_TLOG_ORIGIN;
-    const checkpoint = explicitOrigin
-      ? await store.getCheckpoint(explicitOrigin)
-      : (await store.getCheckpoint(defaultOrigin)) ?? (await store.getCheckpoint());
-    if (!checkpoint) {
+    const checkpoint = await store.getCheckpoint(origin);
+    if (!checkpoint?.note || checkpoint.origin !== origin) {
       return c.json(
         {
           error: {
@@ -97,9 +70,7 @@ export const transparencyRoute = new Hono<AppEnv>()
           },
         });
 
-    if (edgeCache) {
-      safeWaitUntil(c, writeCache(edgeCache, cacheKey, response));
-    }
+    safeWaitUntil(c, writePublicCache(cacheKey, response));
 
     return response;
   })
@@ -121,16 +92,11 @@ export const transparencyRoute = new Hono<AppEnv>()
       );
     }
 
-    const edgeCache = getEdgeCache();
     const cleanTileUrl = new URL(c.req.url);
     cleanTileUrl.search = '';
     const cacheKey = new Request(cleanTileUrl.toString(), { method: 'GET' });
-    if (edgeCache) {
-      const cached = await readCache(edgeCache, cacheKey);
-      if (cached) {
-        return cloneMutableResponse(cached);
-      }
-    }
+    const cached = await readPublicCache(cacheKey);
+    if (cached) return cached;
 
     const store = resolveReceiptStore(c.env, c.get('runtime').receiptStore);
     if (!store) {
@@ -174,9 +140,7 @@ export const transparencyRoute = new Hono<AppEnv>()
       },
     });
 
-    if (edgeCache) {
-      safeWaitUntil(c, writeCache(edgeCache, cacheKey, response));
-    }
+    safeWaitUntil(c, writePublicCache(cacheKey, response));
 
     return response;
   });

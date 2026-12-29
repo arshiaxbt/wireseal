@@ -50,6 +50,44 @@ export const BANNED_PROVIDER_IDS = [
 
 export const BANNED_PROVIDER_SET: ReadonlySet<string> = new Set<string>(BANNED_PROVIDER_IDS);
 
+/** Shared routing state across the gateway, verifier and portal. */
+export const KV_PROVIDER_MANUAL_PAUSES_KEY = 'provider:manual-pause:v1';
+
+export function catalogAgeWithin(timestamp: number, nowMs: number, maxAgeMs = 86_400_000): boolean {
+  const age = nowMs - timestamp;
+  // Allow small differences across isolates without pinning a future-dated cache.
+  return age >= -60_000 && age < maxAgeMs;
+}
+
+export function isCatalogIdList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(id => typeof id === 'string' && id.trim().length > 0);
+}
+
+/** An explicit empty inventory means offline. A malformed inventory provides no signal. */
+export function parseCatalogProviderState(entry: unknown, nowMs?: number): {
+  readonly ids: ReadonlySet<string>;
+  readonly liveChecked: boolean;
+  readonly source?: string;
+} | null {
+  if (isCatalogIdList(entry)) return { ids: new Set(entry), liveChecked: entry.length > 0 };
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  const row = entry as Record<string, unknown>;
+  if (row.syncedAt != null) {
+    const observed = typeof row.syncedAt === 'string' ? Date.parse(row.syncedAt) : NaN;
+    if (!Number.isFinite(observed) || (nowMs !== undefined && !catalogAgeWithin(observed, nowMs))) return null;
+  }
+  const source = row.source;
+  if (source === 'provider-offline') return { ids: new Set(), liveChecked: true, source };
+  if (source !== undefined && (typeof source !== 'string' ||
+      !['live-fetch', 'live-api', 'kv-cache', 'memory-cache', 'fallback-catalog'].includes(source))) return null;
+  const ids = row.ids ?? row.liveIds;
+  if (!isCatalogIdList(ids)) return null;
+  const liveChecked = source !== undefined
+    ? source !== 'fallback-catalog'
+    : ids.length > 0 || row.live === true || typeof row.syncedAt === 'string';
+  return { ids: new Set(ids), liveChecked, ...(source !== undefined ? { source } : {}) };
+}
+
 // A recognized list can be authoritative even when every model is filtered out.
 export function hasCatalogModelRows(payload: unknown): boolean {
   const rows = Array.isArray(payload) ? payload : (payload as { data?: unknown } | null)?.data;

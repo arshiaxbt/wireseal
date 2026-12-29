@@ -2,6 +2,8 @@
 import { closeWiresealDb, createHyperdriveDb, createNeonHttpDb, createReceiptStore } from '@wireseal/db';
 import {
   ALL_MODELS,
+  catalogAgeWithin,
+  parseCatalogProviderState,
   applyChallengeScoreStaleness,
   computeTrustScore,
   challengeVerificationState,
@@ -188,11 +190,6 @@ function addQuantizationsFromRecord(
   }
 }
 
-function extractStringArray(value: unknown): string[] | null {
-  if (!Array.isArray(value)) return null;
-  return value.every(item => typeof item === 'string' && item.trim().length > 0) ? value : null;
-}
-
 /**
  * Defensively parses Gateway's consolidated `catalog:live:v2` KV payload.
  * Supports provider live-ID maps (`providers[p].ids` / `liveIdsByProvider[p]`),
@@ -238,42 +235,8 @@ export function parseCatalogLiveV2(rawJson: string | null, nowMs?: number): Pars
       if (!KNOWN_UPSTREAM_PROVIDER_IDS.has(providerId)) continue;
       const typedProvider = providerId as UpstreamProviderId;
 
-      const directIds = extractStringArray(entry);
-      if (directIds !== null) {
-        providers.set(typedProvider, {
-          ids: new Set(directIds),
-          liveChecked: directIds.length > 0,
-        });
-        continue;
-      }
-
-      if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
-        const obj = entry as Record<string, unknown>;
-        if (obj.syncedAt != null) {
-          const observedAt = typeof obj.syncedAt === 'string' ? Date.parse(obj.syncedAt) : NaN;
-          if (!Number.isFinite(observedAt) ||
-              (nowMs !== undefined && !catalogAgeWithin(observedAt, nowMs, DAY_MS))) continue;
-        }
-        const source = typeof obj.source === 'string' ? obj.source : undefined;
-        if (source === 'provider-offline') {
-          providers.set(typedProvider, {
-            ids: new Set(),
-            liveChecked: true,
-          });
-          continue;
-        }
-        const ids = extractStringArray(obj.ids) ?? extractStringArray(obj.liveIds);
-        if (!ids || (source !== undefined &&
-            !['live-fetch', 'live-api', 'kv-cache', 'memory-cache', 'fallback-catalog'].includes(source))) continue;
-        const liveChecked =
-          source !== undefined
-            ? source !== 'fallback-catalog'
-            : ids.length > 0 || obj.live === true || typeof obj.syncedAt === 'string';
-        providers.set(typedProvider, {
-          ids: new Set(ids),
-          liveChecked,
-        });
-      }
+      const provider = parseCatalogProviderState(entry, nowMs);
+      if (provider) providers.set(typedProvider, provider);
     }
   }
 
@@ -302,11 +265,6 @@ export function parseCatalogLiveV2(rawJson: string | null, nowMs?: number): Pars
   addQuantizationsFromRecord(quantizations, root.openrouterEndpoints);
 
   return { providers, modelLiveOverrides, quantizations, fetchedAtMs, syncedAt };
-}
-
-function catalogAgeWithin(timestamp: number, nowMs: number, maxAgeMs: number): boolean {
-  const age = nowMs - timestamp;
-  return age >= -60_000 && age < maxAgeMs;
 }
 
 export function isCatalogLiveV2Fresh(

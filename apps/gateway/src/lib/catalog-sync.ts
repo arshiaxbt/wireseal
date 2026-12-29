@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   ALL_MODELS,
+  catalogAgeWithin,
+  isCatalogIdList,
+  KV_PROVIDER_MANUAL_PAUSES_KEY,
   fetchBoundedText,
   hasCatalogModelRows,
   isBlockRunFreeRow,
@@ -72,7 +75,7 @@ export const MODEL_HEALTH_ISOLATE_TTL_MS = 30_000; // 30s isolate memory cache
 export const KV_PROVIDER_OUTAGES_KEY = 'provider:outage:v1';
 const PROVIDER_OUTAGE_PREFIX = `${KV_PROVIDER_OUTAGES_KEY}:`;
 /** Administratively paused providers isolated from automatic Gateway outage recovery. */
-export const KV_PROVIDER_MANUAL_PAUSES_KEY = 'provider:manual-pause:v1';
+export { KV_PROVIDER_MANUAL_PAUSES_KEY };
 export const PROVIDER_OUTAGE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const PROVIDER_OUTAGE_MEMORY_TTL_MS = 30 * 1000; // 30s isolate memory cache
 export const PROVIDER_MANUAL_PAUSE_MEMORY_TTL_MS = 15 * 1000; // 15s isolate memory cache
@@ -1076,16 +1079,6 @@ function buildMultiProviderResultFromSets(
   };
 }
 
-function catalogAgeWithin(fetchedAtMs: number, nowMs: number, ttlMs: number): boolean {
-  const age = nowMs - fetchedAtMs;
-  // Tolerate small differences across isolates, but never pin a future-dated cache.
-  return age >= -60_000 && age < ttlMs;
-}
-
-function isIdList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every(id => typeof id === 'string' && id.trim().length > 0);
-}
-
 function buildMemoryConsolidatedEntry(
   input: ConsolidatedCatalogCacheV2,
   nowMs = input.fetchedAtMs,
@@ -1097,7 +1090,7 @@ function buildMemoryConsolidatedEntry(
     const row = input.providers[provider];
     const ids = row?.source === 'provider-offline' ? [] : row?.ids;
     // Keep an explicit empty/paid-only inventory distinct from an unreadable provider record.
-    if (row && isIdList(ids) && ['provider-offline', 'live-fetch', 'kv-cache', 'memory-cache'].includes(row.source)) {
+    if (row && isCatalogIdList(ids) && ['provider-offline', 'live-fetch', 'kv-cache', 'memory-cache'].includes(row.source)) {
       const observedAt = row.syncedAt == null ? input.fetchedAtMs :
         typeof row.syncedAt === 'string' ? Date.parse(row.syncedAt) : NaN;
       if (catalogAgeWithin(observedAt, nowMs, CATALOG_SYNC_MAX_STALE_MS)) {
@@ -1574,7 +1567,7 @@ export async function fetchLiveProviderCatalogIds(
       );
       if (
         legacyKv &&
-        isIdList(legacyKv.ids) &&
+        isCatalogIdList(legacyKv.ids) &&
         typeof legacyKv.fetchedAtMs === 'number' &&
         catalogAgeWithin(legacyKv.fetchedAtMs, nowMs, CATALOG_SYNC_TTL_MS)
       ) {

@@ -7,7 +7,7 @@ import { getCloudflareEnv } from '@/lib/runtime-env';
 export const KV_ADMIN_CONTROLS_KEY = 'admin:controls:v1';
 export const KV_ADMIN_PAUSED_USERS_KEY = 'admin:paused-users:v1';
 export const KV_ADMIN_AUDIT_KEY = 'admin:audit:v1';
-export const KV_PROVIDER_MANUAL_PAUSES_KEY = 'provider:manual-pause:v1';
+export { KV_PROVIDER_MANUAL_PAUSES_KEY } from '@wireseal/shared';
 
 export const ADMIN_MAX_BLOCKED_DOMAINS = 200;
 export const ADMIN_AUDIT_MAX_ENTRIES = 100;

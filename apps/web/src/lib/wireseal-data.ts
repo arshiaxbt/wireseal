@@ -2,6 +2,9 @@
 import { createNeonHttpDb, createReceiptStore } from '@wireseal/db';
 import {
   ALL_MODELS,
+  catalogAgeWithin,
+  KV_PROVIDER_MANUAL_PAUSES_KEY,
+  parseCatalogProviderState,
   ELITE_MODELS,
   IncidentRecordSchema,
   ModelHealthSnapshotV1Schema,
@@ -38,6 +41,7 @@ import {
   getCloudflareEnv,
   getCloudflareExecutionContext,
   readRuntimeEnvVar,
+  type CloudflareKvBinding,
   type WiresealCloudflareEnv,
 } from './runtime-env';
 import { getPublicApiBaseUrl } from './utils';
@@ -377,12 +381,16 @@ export interface ParsedCatalogFallback {
   readonly offlineProviders: ReadonlySet<UpstreamProviderId>;
 }
 
-export function parseCatalogLiveFallback(rawJson: string | null): ParsedCatalogFallback | null {
+export function parseCatalogLiveFallback(rawJson: string | null, nowMs = Date.now()): ParsedCatalogFallback | null {
   if (!rawJson) return null;
   try {
     const parsed: unknown = JSON.parse(rawJson);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     const root = parsed as Record<string, unknown>;
+    const syncedAt = typeof root.syncedAt === 'string' ? Date.parse(root.syncedAt) : NaN;
+    if (root.syncedAt != null && !Number.isFinite(syncedAt)) return null;
+    const timestamp = root.fetchedAtMs ?? (root.syncedAt == null ? null : syncedAt);
+    if (timestamp !== null && (typeof timestamp !== 'number' || !catalogAgeWithin(timestamp, nowMs))) return null;
     const providers = new Map<UpstreamProviderId, ParsedProviderCatalogState>();
     const quantization = new Map<string, QuantizationSummary>();
     const offlineProviders = new Set<UpstreamProviderId>();
@@ -390,26 +398,11 @@ export function parseCatalogLiveFallback(rawJson: string | null): ParsedCatalogF
     if (root.providers && typeof root.providers === 'object' && !Array.isArray(root.providers)) {
       for (const [providerId, entry] of Object.entries(root.providers as Record<string, unknown>)) {
         if (!KNOWN_UPSTREAM_PROVIDER_IDS.has(providerId)) continue;
-        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const provider = parseCatalogProviderState(entry, nowMs);
+        if (!provider) continue;
         const typedProvider = providerId as UpstreamProviderId;
-        const obj = entry as Record<string, unknown>;
-        const ids = Array.isArray(obj.ids)
-          ? obj.ids.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-          : [];
-        const source = typeof obj.source === 'string' ? obj.source : undefined;
-        const isExplicitOffline = source === 'provider-offline';
-        const idSet = isExplicitOffline ? new Set<string>() : new Set(ids);
-        const liveChecked =
-          isExplicitOffline ||
-          (source !== undefined ? source !== 'fallback-catalog' : idSet.size > 0);
-        if (isExplicitOffline || (liveChecked && idSet.size === 0)) {
-          offlineProviders.add(typedProvider);
-        }
-        providers.set(typedProvider, {
-          ids: idSet,
-          liveChecked,
-          ...(source !== undefined ? { source } : {}),
-        });
+        if (provider.liveChecked && provider.ids.size === 0) offlineProviders.add(typedProvider);
+        providers.set(typedProvider, provider);
       }
     }
 
@@ -428,6 +421,39 @@ export function parseCatalogLiveFallback(rawJson: string | null): ParsedCatalogF
   } catch {
     return null;
   }
+}
+
+async function readDirectoryKv(kv: CloudflareKvBinding | undefined, key: string, timeoutMs = 250) {
+  if (!kv) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      kv.get(key, 'text'),
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), timeoutMs); }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** Isolate each read so one slow or unreadable key cannot clear unrelated provider outages. */
+export async function readLiveRouteSnapshot(kv: CloudflareKvBinding | undefined) {
+  const [inventory, health, automatic, manual] = await Promise.all([
+    readDirectoryKv(kv, KV_CATALOG_LIVE_KEY),
+    readDirectoryKv(kv, KV_MODELS_HEALTH_KEY),
+    readDirectoryKv(kv, KV_PROVIDER_OUTAGES_KEY),
+    readDirectoryKv(kv, KV_PROVIDER_MANUAL_PAUSES_KEY),
+  ]);
+  const nowMs = Date.now();
+  const catalog = parseCatalogLiveFallback(inventory, nowMs);
+  const offlineProviders = new Set<UpstreamProviderId>([
+    ...(catalog?.offlineProviders ?? []),
+    ...parseActiveProviderOutages(automatic, nowMs),
+    ...parseActiveProviderOutages(manual, nowMs),
+  ]);
+  return { catalog, health: parseModelsHealthSnapshot(health), offlineProviders };
 }
 
 type RealtimeRouteVerdict = 'confirmed-live' | 'offline' | 'unknown';
@@ -854,7 +880,7 @@ export async function loadQuarantineIncidents(
   const requestedLimit = Math.max(0, Math.min(limit, MAX_QUARANTINE_INCIDENTS_CACHE_LIMIT));
   const kv = cfEnv?.GATEWAY_KV;
   if (kv) {
-    const rawKv = await kv.get(KV_QUARANTINE_INCIDENTS_KEY, 'text').catch(() => null);
+    const rawKv = await readDirectoryKv(kv, KV_QUARANTINE_INCIDENTS_KEY);
     const cached = parseQuarantineIncidentsCache(rawKv);
     if (cached !== null) {
       return cached.slice(0, requestedLimit);
@@ -942,32 +968,19 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
 
   const since24hIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-  // Phase 1: Single parallel Promise.all across KV snapshots (`models:status:latest`, `models:health:v1`, `catalog:live:v2`, `provider:outage:v1`), JWKS, D1 telemetry, and Neon quarantine incidents.
+  // Load live routing, status, public keys, telemetry and incidents in parallel.
   // Skip expensive full 24h D1 `getHourlyMetrics24h` scan unless KV `models:status:latest` lacks hourly buckets!
-  const nowMs = Date.now();
   const [
     rawStatusKv,
-    rawHealthKv,
-    rawCatalogKv,
-    rawOutagesKv,
+    { health: healthSnapshot, catalog: catalogFallback, offlineProviders: offlineProviderSet },
     jwks,
     d1Checkpoint,
     d1Incidents,
     d1RecentRows,
     quarantineIncidents,
   ] = await Promise.all([
-    cfEnv?.GATEWAY_KV
-      ? cfEnv.GATEWAY_KV.get(KV_MODELS_STATUS_KEY, 'text').catch(() => null)
-      : Promise.resolve(null),
-    cfEnv?.GATEWAY_KV
-      ? cfEnv.GATEWAY_KV.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null)
-      : Promise.resolve(null),
-    cfEnv?.GATEWAY_KV
-      ? cfEnv.GATEWAY_KV.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null)
-      : Promise.resolve(null),
-    cfEnv?.GATEWAY_KV
-      ? cfEnv.GATEWAY_KV.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null)
-      : Promise.resolve(null),
+    readDirectoryKv(cfEnv?.GATEWAY_KV, KV_MODELS_STATUS_KEY),
+    readLiveRouteSnapshot(cfEnv?.GATEWAY_KV),
     fetchPublicJwks(cfEnv).catch(() => ({ keys: [] })),
     d1Store ? d1Store.getCheckpoint().catch(() => null) : Promise.resolve(null),
     d1Store ? d1Store.listIncidents(50).catch(() => null) : Promise.resolve(null),
@@ -988,20 +1001,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
 
   let source: WiresealDirectoryPayload['source'] = 'static-catalog';
   let statusByModel: Record<string, ModelStatusRecord> | null = parseModelsStatusSnapshot(rawStatusKv);
-  const healthSnapshot: ModelHealthSnapshotV1 | null = parseModelsHealthSnapshot(rawHealthKv);
-  const catalogFallback: ParsedCatalogFallback | null = parseCatalogLiveFallback(rawCatalogKv);
-  const activeProviderOutages = parseActiveProviderOutages(rawOutagesKv, nowMs);
   let d1HourlyMap: Record<string, readonly HourlyMetricBucket[]> = {};
-
-  const offlineProviderSet = new Set<UpstreamProviderId>();
-  if (catalogFallback) {
-    for (const providerId of catalogFallback.offlineProviders) {
-      offlineProviderSet.add(providerId);
-    }
-  }
-  for (const providerId of activeProviderOutages) {
-    offlineProviderSet.add(providerId);
-  }
   const offlineProviders: readonly UpstreamProviderId[] = Array.from(offlineProviderSet).sort();
 
   const kvHasHourly =
@@ -1023,7 +1023,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
     if (gatewayStatus) {
       statusByModel = gatewayStatus;
       source = 'gateway-live';
-    } else if (activeProviderOutages.size > 0) {
+    } else if (offlineProviderSet.size > 0) {
       source = 'catalog-live';
     }
   }
@@ -1276,12 +1276,17 @@ function buildStaticDirectoryFallback(): WiresealDirectoryPayload {
 
 const DIRECTORY_RETRY_BACKOFF_MS = 5_000;
 
+let directoryRequest = 0;
+let publishedDirectoryRequest = 0;
+
 function startDirectoryRefresh(): Promise<WiresealDirectoryPayload> {
+  const request = ++directoryRequest;
   // Never await a cross-request global Promise across Cloudflare Worker IoContexts;
   // cache only resolved directory snapshots and preserve original `fetchedAt` on failure.
   return loadWiresealDirectoryFresh()
     .then((data) => {
       const existing = globalThis.__wiresealDirectoryCache;
+      if (existing && request < publishedDirectoryRequest) return existing.data;
       if (data.source === 'static-catalog' && existing) {
         const now = Date.now();
         globalThis.__wiresealDirectoryRetryAfterMs = now + DIRECTORY_RETRY_BACKOFF_MS;
@@ -1290,6 +1295,7 @@ function startDirectoryRefresh(): Promise<WiresealDirectoryPayload> {
         }
         return data;
       }
+      publishedDirectoryRequest = request;
       globalThis.__wiresealDirectoryCache = {
         data,
         fetchedAt: Date.now(),
@@ -1298,6 +1304,9 @@ function startDirectoryRefresh(): Promise<WiresealDirectoryPayload> {
       return data;
     })
     .catch(() => {
+      if (request < publishedDirectoryRequest && globalThis.__wiresealDirectoryCache) {
+        return globalThis.__wiresealDirectoryCache.data;
+      }
       const now = Date.now();
       globalThis.__wiresealDirectoryRetryAfterMs = now + DIRECTORY_RETRY_BACKOFF_MS;
       const existing = globalThis.__wiresealDirectoryCache;

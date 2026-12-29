@@ -2,14 +2,7 @@
 import type { ModelHealthEntry } from '@wireseal/shared';
 import type { UpstreamProviderId } from '@wireseal/shared/models';
 import { getCloudflareEnv } from '@/lib/runtime-env';
-import {
-  KV_CATALOG_LIVE_KEY,
-  KV_MODELS_HEALTH_KEY,
-  KV_PROVIDER_OUTAGES_KEY,
-  parseActiveProviderOutages,
-  parseCatalogLiveFallback,
-  parseModelsHealthSnapshot,
-} from '@/lib/wireseal-data';
+import { readLiveRouteSnapshot } from '@/lib/wireseal-data';
 
 export interface LiveKvSnapshot {
   readonly hasSnapshot: boolean;
@@ -25,7 +18,8 @@ const EMPTY_SNAPSHOT: LiveKvSnapshot = {
 
 const SNAPSHOT_TTL_MS = 60_000;
 
-let cachedSnapshot: { readonly value: LiveKvSnapshot; readonly expiresAt: number } | null = null;
+let snapshotRequest = 0;
+let cachedSnapshot: { readonly request: number; readonly value: LiveKvSnapshot; readonly expiresAt: number } | null = null;
 
 async function resolveWithTimeout<T>(
   promise: Promise<T>,
@@ -59,33 +53,20 @@ export async function readCachedLiveKvSnapshot(): Promise<LiveKvSnapshot> {
   }
 
   try {
+    const request = ++snapshotRequest;
     const cfEnv = await resolveWithTimeout(getCloudflareEnv(), 200, null);
     const kv = cfEnv?.GATEWAY_KV;
     if (!kv) {
       return EMPTY_SNAPSHOT;
     }
-    const [rawCatalog, rawOutages, rawHealth] = await resolveWithTimeout(
-      Promise.all([
-        kv.get(KV_CATALOG_LIVE_KEY, 'text').catch(() => null),
-        kv.get(KV_PROVIDER_OUTAGES_KEY, 'text').catch(() => null),
-        kv.get(KV_MODELS_HEALTH_KEY, 'text').catch(() => null),
-      ]),
-      250,
-      [null, null, null] as [string | null, string | null, string | null],
-    );
-    const catalog = parseCatalogLiveFallback(rawCatalog);
-    const outages = parseActiveProviderOutages(rawOutages);
-    const health = parseModelsHealthSnapshot(rawHealth);
-    const offlineProviders = new Set<UpstreamProviderId>([
-      ...(catalog?.offlineProviders ?? []),
-      ...outages,
-    ]);
+    const { catalog, health, offlineProviders } = await readLiveRouteSnapshot(kv);
+    if (cachedSnapshot && request < cachedSnapshot.request) return cachedSnapshot.value;
     const value: LiveKvSnapshot = {
-      hasSnapshot: Boolean(catalog || outages.size > 0 || health),
+      hasSnapshot: Boolean(catalog || offlineProviders.size > 0 || health),
       offlineProviders,
       modelHealthById: health?.models ?? {},
     };
-    cachedSnapshot = { value, expiresAt: Date.now() + SNAPSHOT_TTL_MS };
+    cachedSnapshot = { request, value, expiresAt: Date.now() + SNAPSHOT_TTL_MS };
     return value;
   } catch {
     return EMPTY_SNAPSHOT;

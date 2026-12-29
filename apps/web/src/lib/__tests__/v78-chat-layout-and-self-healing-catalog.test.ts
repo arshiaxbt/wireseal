@@ -51,6 +51,8 @@ import {
   resetWiresealDirectoryCacheForTests,
   toSlimDirectoryPayload,
 } from '../wireseal-data';
+import { KV_PROVIDER_MANUAL_PAUSES_KEY } from '../admin-controls';
+import { readCachedLiveKvSnapshot, resetLiveKvSnapshotCacheForTests } from '../live-kv-snapshot';
 import { GET as getModels } from '@/app/api/models/route';
 import { AppProviders } from '@/components/app-providers';
 import { AppShellFrame } from '@/components/app-shell-frame';
@@ -114,6 +116,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
     process.env = { ...originalEnv, WIRESEAL_OFFLINE_DEMO: 'true' };
     delete process.env.DATABASE_URL;
     resetWiresealDirectoryCacheForTests();
+    resetLiveKvSnapshotCacheForTests();
     mockCreateNeonHttpDb.mockReset();
     mockGetCloudflareEnv.mockReset();
     mockGetCloudflareEnv.mockResolvedValue(null);
@@ -172,15 +175,112 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
         JSON.stringify({
           version: 2,
           providers: {
-            coarena: { ids: [], source: 'provider-offline', syncedAt: '2026-12-25T08:50:00Z' },
-            vaaya: { ids: [], source: 'live-fetch', syncedAt: '2026-12-25T08:50:00Z' },
+            coarena: { ids: [], source: 'provider-offline', syncedAt: new Date().toISOString() },
+            vaaya: { ids: [], source: 'live-fetch', syncedAt: new Date().toISOString() },
             kado: { ids: [], source: 'fallback-catalog', syncedAt: null },
-            openrouter: { ids: ['z-ai/glm-5.3:free'], source: 'live-fetch', syncedAt: '2026-12-25T08:50:00Z' },
+            openrouter: { ids: ['z-ai/glm-5.3:free'], source: 'live-fetch', syncedAt: new Date().toISOString() },
           },
         }),
       );
       expect(parsed).not.toBeNull();
       expect(Array.from(parsed!.offlineProviders).sort()).toEqual(['coarena', 'vaaya']);
+    });
+
+    it.each([
+      { fetchedAtMs: Date.now() - 86_400_000 },
+      { fetchedAtMs: Date.now() + 120_000 },
+      { syncedAt: 'unreadable' },
+      { fetchedAtMs: 'recent' },
+    ])('ignores a snapshot with an expired or invalid clock %j', clock => {
+      expect(parseCatalogLiveFallback(JSON.stringify({
+        ...clock, providers: { coarena: { source: 'provider-offline' } },
+      }))).toBeNull();
+    });
+
+    it('keeps fresh sibling outages when an individual provider row cannot be trusted', () => {
+      const now = Date.now();
+      const catalog = parseCatalogLiveFallback(JSON.stringify({
+        fetchedAtMs: now,
+        providers: {
+          coarena: { source: 'live-fetch', ids: [7] },
+          openrouter: { source: 'live-fetch', ids: ['one', ''] },
+          groq: { source: 'live-fetch' },
+          kado: { source: 'provider-offline', syncedAt: new Date(now - 86_400_000).toISOString() },
+          vaaya: { source: 'provider-offline', syncedAt: new Date(now).toISOString() },
+          'kilo-gateway': { source: 'malformed', ids: [] },
+        },
+      }));
+      expect([...(catalog?.providers.keys() ?? [])]).toEqual(['vaaya']);
+      expect([...(catalog?.offlineProviders ?? [])]).toEqual(['vaaya']);
+    });
+
+    it('applies temporary administrative pauses on directory and detail pages without publishing reasons', async () => {
+      const kv = createMemoryKv();
+      mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
+      kv.store.set(KV_MODELS_STATUS_KEY, JSON.stringify(buildBaselineStatusSnapshot()));
+      kv.store.set(KV_QUARANTINE_INCIDENTS_KEY, '[]');
+      kv.store.set(KV_PROVIDER_OUTAGES_KEY, JSON.stringify({ vaaya: { expiresAtMs: Date.now() + 60_000 } }));
+      expect(KV_PROVIDER_MANUAL_PAUSES_KEY).toBe('provider:manual-pause:v1');
+      kv.store.set(KV_PROVIDER_MANUAL_PAUSES_KEY, JSON.stringify({
+        version: 1,
+        providers: {
+          coarena: { expiresAtMs: Date.now() + 60_000, reason: 'internal-break' },
+          kado: { expiresAtMs: Date.now() - 1 },
+        },
+      }));
+      const [directory, details] = await Promise.all([getWiresealDirectoryData(), readCachedLiveKvSnapshot()]);
+      expect(directory.offlineProviders).toEqual(['coarena', 'vaaya']);
+      expect([...details.offlineProviders].sort()).toEqual(directory.offlineProviders);
+      expect(directory.models.find(m => m.id === 'openai/gpt-6.2-sol')?.liveAvailable).toBe(false);
+      expect(JSON.stringify(directory)).not.toContain('internal-break');
+      kv.store.delete(KV_PROVIDER_MANUAL_PAUSES_KEY);
+      resetWiresealDirectoryCacheForTests();
+      resetLiveKvSnapshotCacheForTests();
+      expect((await getWiresealDirectoryData()).offlineProviders).toEqual(['vaaya']);
+      expect([...(await readCachedLiveKvSnapshot()).offlineProviders]).toEqual(['vaaya']);
+    });
+
+    it.each(['throws', 'stalls'])('keeps other reads when a single KV binding %s', async mode => {
+      const kv = createMemoryKv();
+      kv.store.set(KV_MODELS_STATUS_KEY, JSON.stringify(buildBaselineStatusSnapshot()));
+      kv.store.set(KV_QUARANTINE_INCIDENTS_KEY, '[]');
+      kv.store.set(KV_PROVIDER_OUTAGES_KEY, JSON.stringify({ vaaya: { expiresAtMs: Date.now() + 60_000 } }));
+      const read = kv.get;
+      kv.get = key => {
+        if (key === KV_CATALOG_LIVE_KEY) {
+          if (mode === 'stalls') return new Promise(() => {});
+          throw new Error('one read failed');
+        }
+        return read(key);
+      };
+      mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
+      expect((await getWiresealDirectoryData()).offlineProviders).toEqual(['vaaya']);
+      expect([...(await readCachedLiveKvSnapshot()).offlineProviders]).toEqual(['vaaya']);
+    });
+
+    it.each(['directory', 'details'])('does not replace a newer %s outage with a slow request', async view => {
+      const kv = createMemoryKv();
+      kv.store.set(KV_QUARANTINE_INCIDENTS_KEY, '[]');
+      kv.store.set(KV_MODELS_STATUS_KEY, JSON.stringify(buildBaselineStatusSnapshot()));
+      mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
+      const load = view === 'directory' ? getWiresealDirectoryData : readCachedLiveKvSnapshot;
+      const read = kv.get;
+      let announce!: () => void;
+      const started = new Promise<void>(resolve => { announce = resolve; });
+      let finish!: (value: null) => void;
+      kv.get = key => {
+        if (key !== KV_PROVIDER_OUTAGES_KEY) return read(key);
+        kv.get = read;
+        announce();
+        return new Promise<null>(resolve => { finish = resolve; });
+      };
+      const older = load();
+      await started;
+      kv.store.set(KV_PROVIDER_OUTAGES_KEY, JSON.stringify({ vaaya: { expiresAtMs: Date.now() + 60_000 } }));
+      expect([...(await load()).offlineProviders]).toEqual(['vaaya']);
+      finish(null);
+      await older;
+      expect([...(await load()).offlineProviders]).toEqual(['vaaya']);
     });
 
     it('overlays catalog:live:v2 provider-offline AND provider:outage:v1 onto models:status:latest and auto-restores on recovery', async () => {
@@ -193,7 +293,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
         JSON.stringify({
           version: 2,
           providers: {
-            coarena: { ids: [], source: 'provider-offline', syncedAt: '2026-12-25T08:55:00Z' },
+            coarena: { ids: [], source: 'provider-offline', syncedAt: new Date().toISOString() },
           },
         }),
       );
@@ -239,7 +339,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
             coarena: {
               ids: ['gpt-6-2-sol', 'gpt-6-1-sol', 'gpt-6-1-terra', 'gpt-6-luna'],
               source: 'live-fetch',
-              syncedAt: '2026-12-25T08:45:00Z',
+              syncedAt: new Date().toISOString(),
             },
           },
         }),
@@ -314,7 +414,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
         JSON.stringify({
           version: 2,
           providers: {
-            coarena: { ids: [], source: 'provider-offline', syncedAt: '2026-12-25T08:55:00Z' },
+            coarena: { ids: [], source: 'provider-offline', syncedAt: new Date().toISOString() },
           },
         }),
       );
@@ -420,7 +520,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
         JSON.stringify({
           version: 2,
           providers: {
-            coarena: { ids: [], source: 'provider-offline', syncedAt: '2026-12-25T08:55:00Z' },
+            coarena: { ids: [], source: 'provider-offline', syncedAt: new Date().toISOString() },
           },
         }),
       );

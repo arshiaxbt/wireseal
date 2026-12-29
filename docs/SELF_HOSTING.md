@@ -1,6 +1,10 @@
 # Self-Hosting Wireseal
 
-Self-host the Wireseal AI Gateway in **one command with Docker / Node / Bun**, or deploy the full 3-Worker stack at **`$0/mo` up to ~`48,000 req/day`** on **Cloudflare Workers Free + [Neon Serverless Postgres](https://neon.com) Free**.
+Self-host the Wireseal AI Gateway in **one command with Docker / Node / Bun**, or deploy the full 3-Worker stack (`gateway`, `verifier`, `web`) on **Cloudflare Workers + [Neon Serverless Postgres](https://neon.com)**.
+
+> **Cost Framing (`0%` BYOK Markup vs. Infrastructure Hosting):**
+> - **AI Token Spend (`$0.00`):** Wireseal enforces **Zero-Operator-AI-Spend** and **`0%` BYOK markup** — you never fund operator upstream AI pools, and all inference uses caller-owned 1-Click OAuth / BYOK credentials or third-party zero-signup pools.
+> - **Hosting Infrastructure:** Cloud/VPS hosting costs depend on your workload and plan. Low-volume personal deployments can start on **Cloudflare Workers Free + Neon Free** (within daily request, 10ms CPU-time, KV-write, D1, and Neon compute-hour limits). Sustained production deployments, Cloudflare **Hyperdrive** (`NEON_HD`), or extended Worker CPU caps (`limits.cpu_ms`: `500ms` on Gateway, `1000ms` on Verifier and Web) require **Cloudflare Workers Paid** (`$5/mo` base) plus your chosen Neon or container host tier.
 
 ---
 
@@ -71,9 +75,9 @@ HOST=127.0.0.1 PORT=8787 bun run apps/gateway/dist-standalone/server.mjs
 
 ---
 
-## Option 2 — 1-Click Deploy to Cloudflare Workers Free (`$0/mo`)
+## Option 2 — 1-Click Deploy to Cloudflare Workers
 
-Deploy each Worker directly to your Cloudflare account via Cloudflare's monorepo deploy flow (auto-provisions D1, KV, and Durable Objects from each app's `wrangler.jsonc`):
+Deploy each Worker directly to your Cloudflare account via Cloudflare's monorepo deploy flow (provisions D1, KV, and Durable Objects from each app's `wrangler.jsonc`; configure per-Worker secrets below after initial provisioning):
 
 | Service | 1-Click Deploy | Role |
 | :--- | :--- | :--- |
@@ -86,26 +90,34 @@ Deploy each Worker directly to your Cloudflare account via Cloudflare's monorepo
 ## Option 3 — Manual CLI Deployment (Cloudflare Workers + Neon)
 
 ### Prerequisites
-- `Node >= 20` & `pnpm 12.x`
-- Free [Cloudflare](https://dash.cloudflare.com) account (Workers, D1, KV, SQLite Durable Objects, Analytics Engine, Hyperdrive, Turnstile)
-- Free [Neon Serverless Postgres](https://neon.com) project
+- `Node >= 20` (CI uses Node 22) & `pnpm 12.x`
+- [Cloudflare](https://dash.cloudflare.com) account (Workers, D1, KV, SQLite Durable Objects; Workers Paid required if enabling Hyperdrive or `limits.cpu_ms > 10`)
+- [Neon Serverless Postgres](https://neon.com) project
 
-### 1. Database Setup (Neon Serverless Postgres + D1)
+### 1. Provision Neon Postgres, Cloudflare D1, KV & Optional Hyperdrive
 
-1. Create a free project at [neon.com](https://neon.com).
-2. Set `DATABASE_URL` (pooled) and `DATABASE_URL_UNPOOLED` (direct) in `.env.local`.
-3. Push the Drizzle schema:
+1. **Neon Serverless Postgres** — create a project at [neon.com](https://neon.com), copy the pooled (`DATABASE_URL`) and direct (`DATABASE_URL_UNPOOLED`) connection strings into `.env.local`, and push the Drizzle schema:
    ```bash
    pnpm --filter @wireseal/db db:push
    ```
-4. Initialize Cloudflare D1 for Ed25519 receipts and RFC 6962 Merkle tiles:
+2. **Cloudflare D1 (`RECEIPTS_D1`)** — create the shared D1 database for Ed25519 receipts and RFC 6962 C2SP Merkle tiles and apply the schema:
    ```bash
-   npx wrangler d1 execute wireseal-receipts --remote --file=packages/db/src/d1-receipt-schema.sql
+   npx wrangler d1 create wireseal-receipts-production
+   npx wrangler d1 execute wireseal-receipts-production --remote --file=packages/db/src/d1-receipt-schema.sql
+   ```
+3. **Cloudflare KV (`GATEWAY_KV`)** — create the shared KV namespace used across `gateway`, `verifier`, and `web` for credential-metadata cache fencing, model health snapshots, and debounced Observatory telemetry:
+   ```bash
+   npx wrangler kv namespace create GATEWAY_KV
+   ```
+4. **SQLite Durable Objects (`QUOTA_DO`) & Analytics Engine (`USAGE_AE`)** — `QuotaCoordinatorDO` is provisioned automatically on `apps/gateway` via the `migrations` block in `apps/gateway/wrangler.jsonc`; `USAGE_AE` (`wireseal_usage_production`) initializes automatically on first write when Workers Analytics Engine is enabled on your Cloudflare account.
+5. **Optional Cloudflare Hyperdrive (`NEON_HD`, Workers Paid)** — create a Hyperdrive config pointing at `DATABASE_URL_UNPOOLED`, or omit the `hyperdrive` block in your `*.local.jsonc` files and set `DATABASE_URL` via `wrangler secret put` so Workers connect over Neon's serverless HTTP driver:
+   ```bash
+   npx wrangler hyperdrive create wireseal-neon --connection-string="$DATABASE_URL_UNPOOLED"
    ```
 
-### 2. Configure Wrangler & Secrets
+### 2. Configure Local Wrangler Overrides
 
-Copy the tracked templates to gitignored `*.local.jsonc` files (so account/resource IDs stay out of git):
+Copy the tracked templates to gitignored `*.local.jsonc` files and replace the placeholder D1, KV, Hyperdrive, and domain values with your own IDs (keeping account/resource UUIDs out of git):
 
 ```bash
 cp apps/gateway/wrangler.jsonc apps/gateway/wrangler.production.local.jsonc
@@ -113,16 +125,55 @@ cp apps/verifier/wrangler.jsonc apps/verifier/wrangler.production.local.jsonc
 cp apps/web/wrangler.jsonc apps/web/wrangler.production.local.jsonc
 ```
 
-Set required secrets with `wrangler secret put` on each Worker:
-- `WIRESEAL_ED25519_PRIVATE_KEY`
-- `WIRESEAL_BYOK_MASTER_KEY`
-- `WIRESEAL_INTERNAL_SECRET` / `INTERNAL_VERIFIER_SECRET`
-- `BETTER_AUTH_SECRET`
-- `TURNSTILE_SECRET_KEY`
-- Transactional auth email (Loops primary + Resend automatic fallback): `LOOPS_API_KEY`, `LOOPS_MAGIC_LINK_TEMPLATE_ID`, `LOOPS_LINK_EMAIL_TEMPLATE_ID`, and/or `RESEND_API_KEY` (sync Loops secrets via `./scripts/sync-loops-secrets.sh`)
-- Optional social login OAuth secrets (`GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `TWITTER_CLIENT_ID`/`TWITTER_CLIENT_SECRET`), 1-Click provider OAuth secrets (Cloudflare, Kado), and optional `SENTRY_DSN`
+### 3. Per-Worker Secret & Environment Matrix
 
-### 3. Deploy
+> **Critical Signing-Key Isolation:** **NEVER configure `WIRESEAL_ED25519_PRIVATE_KEY` on `apps/web`.** Only `apps/gateway` (receipt signing) and `apps/verifier` (C2SP Merkle checkpoint signing) hold the Ed25519 private signing key. `apps/web` verifies receipts strictly through public JWKS (`/.well-known/wireseal-jwks.json`).
+
+Provision runtime secrets in each app directory with `npx wrangler secret put <SECRET_NAME> -c wrangler.production.local.jsonc --env production`:
+
+| Secret / Variable | `apps/gateway` | `apps/verifier` | `apps/web` | Purpose |
+| :--- | :---: | :---: | :---: | :--- |
+| `WIRESEAL_ED25519_PRIVATE_KEY` | **Secret (Required)** | **Secret (Required)** | **NEVER** | Base64 PKCS#8 Ed25519 signing key for receipts & C2SP checkpoints |
+| `WIRESEAL_ED25519_KEY_ID` | `vars` (`wrangler`) | `vars` (`wrangler`) | — | Active Ed25519 JWK `kid` (must match across `gateway` & `verifier`) |
+| `WIRESEAL_ED25519_PREVIOUS_PUBLIC_KEYS_JSON` | Optional Secret/`vars` | Optional Secret/`vars` | — | JSON array of retiring Ed25519 public keys during key rotation |
+| `WIRESEAL_BYOK_MASTER_KEY` | **Secret (Required)** | — | **Secret (Required)** | 32-byte base64 AES-256-GCM master key for the user BYOK vault |
+| `DATABASE_URL` | **Secret** *(if no `NEON_HD`)* | Optional Secret | **Secret (Required)** | Neon Postgres connection string for Better Auth, keys & vault |
+| `INTERNAL_VERIFIER_SECRET` | **Secret (Required)** | **Secret (Required)** | **Secret (Required)** | Timing-safe shared secret for internal Gateway/Web <-> Verifier RPC |
+| `WIRESEAL_INTERNAL_SECRET` | **Secret (Required)** | — | **Secret (Required)** | Shared secret for internal Web -> Gateway cooldown & quota RPC |
+| `BETTER_AUTH_SECRET` | — | — | **Secret (`>=32` chars)** | Better Auth session & CSRF signing secret |
+| `BETTER_AUTH_URL` | — | — | `vars` (`wrangler`) | Canonical HTTPS origin of the web portal (e.g. `https://wireseal.dev`) |
+| `TURNSTILE_SECRET_KEY` | Optional Secret | — | **Secret (Required)** | Server-side Cloudflare Turnstile siteverify secret |
+| `LOOPS_API_KEY` + `LOOPS_*_TEMPLATE_ID` | — | — | Optional Secret | Primary transactional email transport (`LOOPS_MAGIC_LINK_TEMPLATE_ID`, `LOOPS_LINK_EMAIL_TEMPLATE_ID`) |
+| `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | — | — | Optional Secret/`vars` | Transactional email transport (or automatic fallback when Loops is set) |
+| `GITHUB_*` / `GOOGLE_*` / `TWITTER_*` | — | — | Optional Secrets | Social sign-in OAuth (`*_CLIENT_ID` & `*_CLIENT_SECRET`) |
+| `CLOUDFLARE_OAUTH_*` / `KADO_OAUTH_*` | Optional `*_CLIENT_SECRET` | — | Optional ID + Secret | 1-Click provider OAuth connect (`web`) and token refresh (`gateway`) |
+| `SENTRY_DSN` | Optional Secret | Optional Secret | Optional Secret | Error telemetry DSN (zero PII) |
+
+#### Build-Time `NEXT_PUBLIC_*` Variables vs. Runtime Worker Secrets
+
+Next.js (`@opennextjs/cloudflare`) inlines `NEXT_PUBLIC_*` variables into static and client JavaScript bundles **at build time** when `pnpm --filter @wireseal/web run cf:build` executes:
+- **Build-time public config (`apps/web`):** `NEXT_PUBLIC_SITE_NAME`, `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, and `NEXT_PUBLIC_GITHUB_URL` must be present in `apps/web/.env.production.local` (or exported in the shell) **before** running `cf:build` / `deploy:prod`, and mirrored in `apps/web/wrangler.production.local.jsonc` `vars` for server routes.
+- **Runtime secrets:** Never prefix secrets (`BETTER_AUTH_SECRET`, `WIRESEAL_BYOK_MASTER_KEY`, `DATABASE_URL`, `TURNSTILE_SECRET_KEY`, `LOOPS_API_KEY`, `RESEND_API_KEY`, or `*_CLIENT_SECRET`) with `NEXT_PUBLIC_`. Always store them with `wrangler secret put`.
+
+### 4. Deploy Workspaces in Order
+
+On your **first** deployment, deploy in dependency order (`verifier` -> `gateway` -> `web`) so Cloudflare Service Bindings (`VERIFIER` and `GATEWAY`) resolve to existing Workers:
+
+```bash
+# 1. Build shared workspace packages
+pnpm --filter @wireseal/shared build && pnpm --filter @wireseal/db build
+
+# 2. Deploy Verifier, then Gateway, then Web Portal
+pnpm --filter @wireseal/verifier run deploy:prod
+pnpm --filter @wireseal/gateway run deploy:prod
+
+NEXT_PUBLIC_APP_URL=https://your-portal.example \
+NEXT_PUBLIC_API_BASE_URL=https://api.your-portal.example \
+NEXT_PUBLIC_TURNSTILE_SITE_KEY=0x4AAAAAAA... \
+  pnpm --filter @wireseal/web run deploy:prod
+```
+
+Once all three Workers exist in your Cloudflare account, subsequent updates can be deployed either per workspace (`pnpm --filter @wireseal/<gateway|verifier|web> run deploy:prod`) or across the monorepo via Turbo:
 
 ```bash
 pnpm deploy:staging

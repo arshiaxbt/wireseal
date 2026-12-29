@@ -39,17 +39,21 @@ directory and will never weaken, gate, or remove core open-source features.
 ```text
 wireseal/
 ├── packages/
-│   ├── shared/          # Apache-2.0 — @wireseal/shared: catalog, Ed25519, C2SP Merkle, Trust Score
-│   ├── verify-cli/      # Apache-2.0 — wireseal-verify: standalone zero-dep verification & init CLI
-│   └── db/              # AGPL-3.0-only — @wireseal/db: Drizzle ORM (Neon Postgres) & D1 schema
+│   ├── shared/           # Apache-2.0 — @wireseal/shared: catalog, Ed25519, C2SP Merkle, AES-256-GCM
+│   ├── sdk/              # Apache-2.0 — @wireseal/sdk: zero-dep TypeScript/JS SDK + offline verifier
+│   ├── ai-sdk-provider/  # Apache-2.0 — @wireseal/ai-sdk-provider: native Vercel AI SDK v6 ProviderV3
+│   ├── cli/              # Apache-2.0 — @wireseal/cli: interactive setup, run, chat & MCP bridge CLI
+│   ├── verify-cli/       # Apache-2.0 — wireseal-verify: standalone zero-dep verification & init CLI
+│   ├── python-sdk/       # Apache-2.0 — wireseal (PyPI): zero-dep sync + AsyncWireseal Python 3.10+ SDK
+│   └── db/               # AGPL-3.0-only — @wireseal/db: Drizzle ORM (Neon Postgres) & D1 schema
 ├── apps/
-│   ├── gateway/         # AGPL-3.0-only — Cloudflare Worker (Hono): OpenAI/Anthropic proxy + DO limiter
-│   ├── verifier/        # AGPL-3.0-only — Cloudflare Worker: authenticity probes & Merkle compactor
-│   └── web/             # AGPL-3.0-only — Next.js 16 developer portal + Better Auth
+│   ├── gateway/          # AGPL-3.0-only — Cloudflare Worker (Hono): OpenAI/Anthropic/MCP gateway
+│   ├── verifier/         # AGPL-3.0-only — Cloudflare Worker: authenticity probes & Merkle compactor
+│   └── web/              # AGPL-3.0-only — Next.js 16 developer portal + Better Auth
 ├── scripts/
 │   ├── add-spdx-headers.mjs       # Idempotent SPDX license header tool
 │   └── check-oss-boundaries.mjs   # CI boundary, SPDX, and secret hygiene checker
-└── docs/                # MCP and integration examples
+└── docs/                 # Architecture decisions, modifiers, cryptography & self-hosting guides
 ```
 
 ---
@@ -87,22 +91,30 @@ pnpm dev
 
 ```bash
 pnpm --filter @wireseal/shared test
+pnpm --filter @wireseal/sdk test
+pnpm --filter @wireseal/ai-sdk-provider test
 pnpm --filter wireseal-verify build && pnpm --filter wireseal-verify test
+pnpm --filter @wireseal/cli build && pnpm --filter @wireseal/cli test
+python3 -m unittest discover -s packages/python-sdk/tests -v
 pnpm --filter @wireseal/gateway test
 pnpm --filter @wireseal/verifier test
+pnpm --filter @wireseal/web test
 ```
 
 ---
 
 ## Licensing, SPDX Headers & Cross-Boundary Rules
 
-Every TypeScript source file (`.ts` / `.tsx`) must carry an exact SPDX license
-header within the first 5 lines:
+Every TypeScript source file (`.ts` / `.tsx`) under `packages/*/src` and `apps/*/src` (and Python source files under `packages/python-sdk`) must carry an exact SPDX license header within the first 5 lines:
 
 | Directory | Required SPDX Header |
 | --- | --- |
 | `packages/shared/src/**` | `// SPDX-License-Identifier: Apache-2.0` |
+| `packages/sdk/src/**` | `// SPDX-License-Identifier: Apache-2.0` |
+| `packages/ai-sdk-provider/src/**` | `// SPDX-License-Identifier: Apache-2.0` |
+| `packages/cli/src/**` | `// SPDX-License-Identifier: Apache-2.0` |
 | `packages/verify-cli/src/**` | `// SPDX-License-Identifier: Apache-2.0` |
+| `packages/python-sdk/**/*.py` | `# SPDX-License-Identifier: Apache-2.0` |
 | `packages/db/src/**` | `// SPDX-License-Identifier: AGPL-3.0-only` |
 | `apps/gateway/src/**` | `// SPDX-License-Identifier: AGPL-3.0-only` |
 | `apps/verifier/src/**` | `// SPDX-License-Identifier: AGPL-3.0-only` |
@@ -117,9 +129,10 @@ then verify with `pnpm run check:oss`.
 
 ### Strict Anti-Contamination Rule
 
-**Apache-2.0 packages (`packages/shared` and `packages/verify-cli`) MUST NEVER
+**Apache-2.0 packages (`packages/shared`, `packages/sdk`, `packages/ai-sdk-provider`,
+`packages/cli`, `packages/verify-cli`, and `packages/python-sdk`) MUST NEVER
 import from AGPL-3.0 packages (`@wireseal/db`, `packages/db/`, `apps/*`, or
-`ee/`).** This keeps the client SDK and verification CLI cleanly permissive for
+`ee/`).** This keeps all client SDKs, providers, and verification CLIs cleanly permissive for
 commercial and open-source consumers alike. `pnpm run check:oss` enforces this
 rule on every PR.
 

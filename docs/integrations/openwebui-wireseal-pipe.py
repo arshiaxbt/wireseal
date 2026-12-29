@@ -5,17 +5,22 @@ author_url: https://github.com/arshiaxbt/wireseal
 funding_url: https://github.com/arshiaxbt/wireseal
 version: 1.0.0
 license: Apache-2.0
-description: Route Open WebUI through Wireseal (https://api.wireseal.dev/v1) with Never-Stop 402/429 failover, fail-closed :zdr, RAM-only :redact secret scrubbing, and Ed25519 receipt verification.
+description: Route Open WebUI through Wireseal (https://api.wireseal.dev/v1) with Never-Stop 402/429 failover, fail-closed :zdr, RAM-only :redact secret scrubbing, and Ed25519 receipt verification links.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Generator, Iterator, Union
 
 from pydantic import BaseModel, Field
+
+RECEIPT_ID_RE = re.compile(r"^rcpt_[A-Za-z0-9_-]{16,64}$")
+SAFE_PROVIDER_RE = re.compile(r"[^A-Za-z0-9._:/-]")
 
 
 class Pipe:
@@ -34,7 +39,11 @@ class Pipe:
         )
         SHOW_RECEIPT_FOOTER: bool = Field(
             default=False,
-            description="Append a compact Ed25519 receipt verification link at the end of non-streaming replies.",
+            description="Append a receipt verification link (/verify/<id>) at the end of non-streaming replies.",
+        )
+        VERIFY_RECEIPT_PROOF: bool = Field(
+            default=False,
+            description="When SHOW_RECEIPT_FOOTER is enabled and the 'wireseal' Python SDK (with 'cryptography') is installed, verify the persisted Ed25519 receipt locally before labeling it 'Verified'.",
         )
         TIMEOUT_SECONDS: int = Field(
             default=90,
@@ -46,6 +55,41 @@ class Pipe:
 
     def _base_url(self) -> str:
         return self.valves.WIRESEAL_BASE_URL.rstrip("/")
+
+    def _verify_persisted_receipt(self, receipt_id: str, api_key: str) -> bool:
+        """Return True strictly when a cryptographic Ed25519 receipt check succeeds."""
+        if not self.valves.VERIFY_RECEIPT_PROOF:
+            return False
+        try:
+            from wireseal import Wireseal  # type: ignore[import-not-found]
+
+            client = Wireseal(api_key=api_key, base_url=self._base_url())
+            result = client.verify_receipt(receipt_id)
+            return bool(getattr(result, "valid", False) is True)
+        except Exception:
+            return False
+
+    def _format_receipt_footer(
+        self,
+        receipt_id: str,
+        served_provider: str | None,
+        api_key: str,
+    ) -> str:
+        clean_id = receipt_id.strip()
+        if not RECEIPT_ID_RE.match(clean_id):
+            return ""
+        quoted_id = urllib.parse.quote(clean_id, safe="")
+        verify_url = f"https://wireseal.dev/verify/{quoted_id}"
+        clean_provider = (
+            SAFE_PROVIDER_RE.sub("", served_provider.strip()) if served_provider else ""
+        )
+        prov = f" via `{clean_provider}`" if clean_provider else ""
+        label = (
+            "Verified"
+            if self._verify_persisted_receipt(clean_id, api_key)
+            else "Receipt available · Verify"
+        )
+        return f"\n\n---\n_[{label}]({verify_url}) (`{clean_id}`{prov})_"
 
     def pipes(self) -> list[dict[str, str]]:
         """Discover live verified $0 models directly from Wireseal /v1/models."""
@@ -124,8 +168,7 @@ class Pipe:
                 .get("content", "")
             )
             if self.valves.SHOW_RECEIPT_FOOTER and receipt_id:
-                prov = f" via `{served_provider}`" if served_provider else ""
-                content = f"{content}\n\n---\n_Verified{prov}: [{receipt_id}](https://wireseal.dev/verify?receipt={receipt_id})_"
+                content = f"{content}{self._format_receipt_footer(receipt_id, served_provider, api_key)}"
             return str(content)
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:400]

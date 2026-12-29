@@ -16,8 +16,10 @@ Instead, report vulnerabilities through either of these private channels:
    repository's [**Security -> Advisories -> Report a vulnerability**](https://github.com/arshiaxbt/wireseal/security/advisories/new) page.
 2. **Email:** Send an encrypted or plain-text report to
    **`security@wireseal.dev`** with:
-   - Affected component (`gateway`, `verifier`, `web`, `shared`, `verify-cli`,
-     or `db`)
+   - Affected component (`apps/gateway`, `apps/verifier`, `apps/web`,
+     `packages/db`, `packages/shared`, `packages/sdk`,
+     `packages/ai-sdk-provider`, `packages/cli`, `packages/verify-cli`, or
+     `packages/python-sdk`)
    - Clear reproduction steps or a minimal proof-of-concept request/payload
    - Potential security impact and any suggested mitigation
 
@@ -37,8 +39,9 @@ We specifically prioritize reports affecting these security boundaries:
 
 1. **Ed25519 Receipt Signing & JWKS Verification:**
    - Forgery, canonical payload ambiguity, signature malleability, key-ID
-     confusion, or replay flaws in `@wireseal/shared`, `apps/gateway`, or
-     `packages/verify-cli`.
+     confusion, or replay flaws in `packages/shared`, `packages/sdk`,
+     `packages/ai-sdk-provider`, `packages/cli`, `packages/verify-cli`,
+     `packages/python-sdk`, `apps/gateway`, or `apps/verifier`.
 2. **C2SP `tlog-tiles` / RFC 6962 Merkle Transparency Log:**
    - Inclusion proof bypass, consistency proof bypass, split-view / equivocation
      handling bugs, or checkpoint signature validation flaws.

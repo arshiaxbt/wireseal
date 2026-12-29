@@ -62,15 +62,96 @@ jobs:
               name: 'RFC 6962 Merkle Checkpoint',
               url: 'https://api.wireseal.dev/v1/transparency/checkpoint',
               check: async (res) => {
+                const crypto = require('node:crypto');
                 const t = await res.text();
-                const lines = t.trim().split('\n');
-                if (lines[0] !== 'wireseal.dev/transparency/v1') {
+                const sepIdx = t.indexOf('\n\n');
+                if (sepIdx <= 0 || !t.endsWith('\n')) {
+                  return 'Malformed C2SP signed-note checkpoint framing';
+                }
+                const body = t.slice(0, sepIdx + 1);
+                const bodyLines = body.slice(0, -1).split('\n');
+                if (bodyLines.length < 3 || bodyLines[0] !== 'wireseal.dev/transparency/v1') {
                   return 'Invalid checkpoint origin';
                 }
-                const treeSizeLine = (lines[1] || '').trim();
+                const treeSizeLine = (bodyLines[1] || '').trim();
                 const treeSize = Number.parseInt(treeSizeLine, 10);
                 if (!/^[1-9][0-9]*$/.test(treeSizeLine) || !Number.isSafeInteger(treeSize) || treeSize <= 0) {
                   return `Invalid or non-positive checkpoint treeSize: "${treeSizeLine}"`;
+                }
+                const rootB64 = bodyLines[2] || '';
+                const rootBuf = Buffer.from(rootB64, 'base64');
+                if (rootBuf.byteLength !== 32 || rootBuf.toString('base64') !== rootB64) {
+                  return 'Invalid 32-byte base64 checkpoint rootHash';
+                }
+                const sigLines = t.slice(sepIdx + 2, -1).split('\n');
+                if (sigLines.length === 0) {
+                  return 'Missing C2SP checkpoint signature line';
+                }
+                const parsedSigs = [];
+                for (const line of sigLines) {
+                  const m = /^— (\S+) (\S+)$/.exec(line);
+                  if (!m) return 'Malformed C2SP checkpoint signature line';
+                  const keyName = m[1];
+                  const sigB64 = m[2];
+                  const payload = Buffer.from(sigB64, 'base64');
+                  if (payload.byteLength !== 68 || payload.toString('base64') !== sigB64) {
+                    return 'Invalid C2SP signature payload length (expected 4-byte keyId + 64-byte Ed25519 signature)';
+                  }
+                  parsedSigs.push({
+                    keyName,
+                    keyIdPrefix: payload.subarray(0, 4),
+                    rawSig: payload.subarray(4),
+                  });
+                }
+                const jwksRes = await fetch('https://api.wireseal.dev/.well-known/wireseal-jwks.json', {
+                  headers: { 'User-Agent': 'Wireseal-Synthetic-Uptime/1.0' },
+                  redirect: 'manual',
+                  signal: AbortSignal.timeout(10000),
+                });
+                if (jwksRes.status !== 200) {
+                  return `JWKS endpoint returned HTTP ${jwksRes.status}`;
+                }
+                const jwks = await jwksRes.json();
+                if (!Array.isArray(jwks?.keys) || jwks.keys.length === 0) {
+                  return 'JWKS missing Ed25519 public keys';
+                }
+                const bodyBytes = Buffer.from(body, 'utf8');
+                let verified = false;
+                for (const jwk of jwks.keys) {
+                  if (!jwk || typeof jwk.kid !== 'string' || !jwk.kid.trim() || jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519' || typeof jwk.x !== 'string') {
+                    continue;
+                  }
+                  const rawPub = Buffer.from(jwk.x, 'base64url');
+                  if (rawPub.byteLength !== 32) continue;
+                  const pubKey = crypto.createPublicKey({
+                    key: { kty: 'OKP', crv: 'Ed25519', x: jwk.x },
+                    format: 'jwk',
+                  });
+                  for (const sig of parsedSigs) {
+                    const c2spKeyId = crypto
+                      .createHash('sha256')
+                      .update(Buffer.from(sig.keyName, 'utf8'))
+                      .update(Buffer.from([0x0a, 0x01]))
+                      .update(rawPub)
+                      .digest()
+                      .subarray(0, 4);
+                    const legacyKeyId = crypto
+                      .createHash('sha256')
+                      .update(Buffer.from(sig.keyName, 'utf8'))
+                      .digest()
+                      .subarray(0, 4);
+                    if (!sig.keyIdPrefix.equals(c2spKeyId) && !sig.keyIdPrefix.equals(legacyKeyId)) {
+                      continue;
+                    }
+                    if (crypto.verify(null, bodyBytes, pubKey, sig.rawSig)) {
+                      verified = true;
+                      break;
+                    }
+                  }
+                  if (verified) break;
+                }
+                if (!verified) {
+                  return 'Checkpoint Ed25519 signature/keyId did not verify against active JWKS';
                 }
                 return null;
               },
@@ -103,10 +184,47 @@ jobs:
                 const j = await res.json();
                 const resources = j?.result?.resources;
                 if (!Array.isArray(resources)) return 'resources/list missing resources array';
-                const picker = resources.find((r) => r && r.uri === 'ui://wireseal/model-picker');
-                if (!picker) return 'Missing SEP-1865 widget ui://wireseal/model-picker';
-                if (picker.mimeType !== 'text/html;profile=mcp-app') {
-                  return `Unexpected MCP App mimeType: ${String(picker.mimeType)}`;
+                const requiredUris = [
+                  'ui://wireseal/model-picker',
+                  'ui://wireseal/receipt-verifier',
+                  'ui://wireseal/live-observatory',
+                ];
+                for (const uri of requiredUris) {
+                  const widget = resources.find((r) => r && r.uri === uri);
+                  if (!widget) return `Missing SEP-1865 widget ${uri}`;
+                  if (widget.mimeType !== 'text/html;profile=mcp-app') {
+                    return `Unexpected MCP App mimeType on ${uri}: ${String(widget.mimeType)}`;
+                  }
+                  const readRes = await fetch('https://api.wireseal.dev/docs/mcp', {
+                    method: 'POST',
+                    headers: {
+                      'User-Agent': 'Wireseal-Synthetic-Uptime/1.0',
+                      'Content-Type': 'application/json',
+                      'Mcp-Method': 'resources/read',
+                    },
+                    body: JSON.stringify({
+                      jsonrpc: '2.0',
+                      id: `uptime-read-${uri}`,
+                      method: 'resources/read',
+                      params: { uri },
+                    }),
+                    redirect: 'manual',
+                    signal: AbortSignal.timeout(10000),
+                  });
+                  if (readRes.status !== 200) {
+                    return `resources/read for ${uri} returned HTTP ${readRes.status}`;
+                  }
+                  const readJson = await readRes.json();
+                  const content = readJson?.result?.contents?.[0];
+                  if (
+                    !content ||
+                    content.uri !== uri ||
+                    content.mimeType !== 'text/html;profile=mcp-app' ||
+                    typeof content.text !== 'string' ||
+                    !/<html/i.test(content.text)
+                  ) {
+                    return `Invalid SEP-1865 HTML payload for ${uri}`;
+                  }
                 }
                 return null;
               },

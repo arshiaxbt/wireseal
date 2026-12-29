@@ -58,18 +58,65 @@ jobs:
       - name: Run JS/TS unit tests with lcov coverage
         run: pnpm exec turbo run test --force -- --testTimeout=15000 --coverage --coverage.provider=v8 --coverage.reporter=lcov --coverage.reportsDirectory=coverage
 
+      - name: Run Python SDK unit tests with lcov coverage
+        run: |
+          python3 -m pip install --quiet --require-hashes -r packages/python-sdk/requirements-test.txt
+          python3 - <<'PY'
+          import dis, pathlib, sys, trace, types, unittest
+
+          def executable_lines(py_path: pathlib.Path) -> list[int]:
+              code = compile(py_path.read_bytes(), str(py_path), "exec")
+              lines: set[int] = set()
+              stack = [code]
+              while stack:
+                  co = stack.pop()
+                  for _, lineno in dis.findlinestarts(co):
+                      if isinstance(lineno, int) and lineno > 0:
+                          lines.add(lineno)
+                  for const in co.co_consts:
+                      if isinstance(const, types.CodeType):
+                          stack.append(const)
+              return sorted(lines)
+
+          sdk_root = pathlib.Path("packages/python-sdk").resolve()
+          sys.path.insert(0, str(sdk_root))
+          tracer = trace.Trace(count=1, trace=0, ignoredirs=[sys.prefix, sys.exec_prefix])
+          def run_suite():
+              suite = unittest.defaultTestLoader.discover(str(sdk_root / "tests"))
+              return unittest.TextTestRunner(verbosity=2).run(suite)
+          result = tracer.runfunc(run_suite)
+          if not result.wasSuccessful():
+              sys.exit(1)
+
+          counts = {(str(pathlib.Path(f).resolve()), ln): c for (f, ln), c in tracer.results().counts.items()}
+          records: list[str] = []
+          for py_file in sorted((sdk_root / "wireseal").rglob("*.py")):
+              exec_lines = executable_lines(py_file)
+              if not exec_lines:
+                  continue
+              rel = py_file.relative_to(pathlib.Path.cwd()).as_posix()
+              records.extend(["TN:", f"SF:{rel}"])
+              lh = 0
+              resolved = str(py_file.resolve())
+              for lineno in exec_lines:
+                  hits = counts.get((resolved, lineno), 0)
+                  records.append(f"DA:{lineno},{hits}")
+                  if hits > 0:
+                      lh += 1
+              records.extend([f"LF:{len(exec_lines)}", f"LH:{lh}", "end_of_record"])
+
+          out_dir = sdk_root / "coverage"
+          out_dir.mkdir(parents=True, exist_ok=True)
+          (out_dir / "lcov.info").write_text("\n".join(records) + "\n", encoding="utf-8")
+          PY
+
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
         with:
-          files: apps/gateway/coverage/lcov.info,apps/verifier/coverage/lcov.info,apps/web/coverage/lcov.info,packages/shared/coverage/lcov.info,packages/db/coverage/lcov.info,packages/sdk/coverage/lcov.info,packages/ai-sdk-provider/coverage/lcov.info,packages/verify-cli/coverage/lcov.info,packages/cli/coverage/lcov.info
+          files: apps/gateway/coverage/lcov.info,apps/verifier/coverage/lcov.info,apps/web/coverage/lcov.info,packages/shared/coverage/lcov.info,packages/db/coverage/lcov.info,packages/sdk/coverage/lcov.info,packages/ai-sdk-provider/coverage/lcov.info,packages/verify-cli/coverage/lcov.info,packages/cli/coverage/lcov.info,packages/python-sdk/coverage/lcov.info
           disable_search: true
           use_oidc: true
           fail_ci_if_error: false
-
-      - name: Run Python SDK unit tests
-        run: |
-          python3 -m pip install --quiet --require-hashes -r packages/python-sdk/requirements-test.txt
-          python3 -m unittest discover -s packages/python-sdk/tests -v
 
       - name: Build all packages and apps
         run: pnpm build

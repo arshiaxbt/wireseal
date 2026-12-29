@@ -57,19 +57,19 @@ jobs:
 
           log "### 2. Gateway /v1/observatory"
           OBS_STATUS=$(curl -sS -o /tmp/obs.json -w "%{http_code}" --max-time 15 "https://api.wireseal.dev/v1/observatory" || true)
-          if [ "${OBS_STATUS}" = "200" ] && node -e 'const d=JSON.parse(require("fs").readFileSync("/tmp/obs.json","utf8")); if(!d || typeof d !== "object") process.exit(1);' 2>/dev/null; then
-            log "- PASS: https://api.wireseal.dev/v1/observatory -> HTTP 200 (valid JSON)"
+          if [ "${OBS_STATUS}" = "200" ] && node -e 'const d=JSON.parse(require("fs").readFileSync("/tmp/obs.json","utf8")); if(!d || typeof d !== "object" || Array.isArray(d) || typeof d.generated_at !== "string" || !d.generated_at.trim() || Number.isNaN(Date.parse(d.generated_at)) || !d.summary || typeof d.summary !== "object" || Array.isArray(d.summary) || typeof d.summary.total_providers !== "number" || d.summary.total_providers <= 0 || !Array.isArray(d.providers) || d.providers.length === 0) process.exit(1);' 2>/dev/null; then
+            log "- PASS: https://api.wireseal.dev/v1/observatory -> HTTP 200 (non-empty Observatory snapshot)"
           else
             log "- FAIL: https://api.wireseal.dev/v1/observatory -> HTTP ${OBS_STATUS}"
             FAILED=1
           fi
 
           log "### 3. C2SP Merkle Transparency Log Verification"
-          if timeout 120s npx --yes wireseal-verify@4.4.0 log-verify --api https://api.wireseal.dev; then
-            log "- PASS: wireseal-verify verified the live checkpoint signature"
+          if timeout 120s npx --yes wireseal-verify@4.5.0 log-verify --api https://api.wireseal.dev; then
+            log "- PASS: wireseal-verify@4.5.0 verified the live checkpoint signature"
           else
             status=$?
-            log "- FAIL: wireseal-verify@4.4.0 log-verify exited $status (124 means timeout). See the workflow log for diagnostics."
+            log "- FAIL: wireseal-verify@4.5.0 log-verify exited $status (124 means timeout). See the workflow log for diagnostics."
             FAILED=1
           fi
 

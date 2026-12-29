@@ -22,9 +22,12 @@ For a private repository, use `wireseal/never-stop:zdr:redact` to combine failov
 ## Response cache
 
 - **Opt out** with `X-Wireseal-Cache: no-store`. This overrides `:cache` and key defaults. `false` and `0` also disable response caching.
-- **Explicit opt-in** comes from `:cache`, `X-Wireseal-Cache: true` (or `1`) or a cache-enabled key. It can apply even with nonzero temperature. `X-Wireseal-Cache: auto` alone applies to non-streaming requests at temperature zero or endpoints treated as deterministic by the gateway.
-- **Bypass** applies when the cache decision sees ZDR, online search, playground or live-proof traffic, or active redaction with detected matches. Active redaction also bypasses caching for opaque OCR inputs. With zero matches, other text requests can still be cached. Use `no-store` for sensitive content even if you enable redaction.
-- **Streaming** normally bypasses the response cache. Explicitly enabled Chat Completions streams can use it unless the response format is `json_schema` or `json_object`. Messages and Responses streams bypass it.
+- **Explicit opt-in** comes from `:cache`, `X-Wireseal-Cache: true` (or `1`), or a cache-enabled key on non-streaming requests. It can apply even with nonzero temperature. `X-Wireseal-Cache: auto` applies only to non-streaming requests at temperature zero (or deterministic non-chat endpoints when temperature is omitted).
+- **Strict bypass (`X-Wireseal-Cache: BYPASS`)** always applies whenever:
+  1. **Streaming is enabled (`stream: true`)** — streaming requests always bypass the response cache across Chat Completions, Messages, and Responses.
+  2. **Redaction is active (`:redact` or `X-Wireseal-Redact: true`)** — active `:redact` always bypasses the response cache, even when zero secrets or PII tokens were matched.
+  3. **Zero Data Retention (`:zdr` / `zdrOnly`)** or **live web search (`:online`)** is active.
+  4. **`X-Wireseal-Cache: no-store`** is sent, or the request originates from playground or live-proof traffic.
 
 The response cache, upstream prompt caching and [receipt persistence](CRYPTOGRAPHY.md#receipt-delivery) are separate. A response cache hit can still receive a fresh receipt.
 

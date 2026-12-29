@@ -15,8 +15,12 @@ body:
         - Gateway Routing & Failover (apps/gateway)
         - Cryptographic Verification & Merkle Log (apps/verifier)
         - Web Portal & UX (apps/web)
-        - CLI & MCP Bridge (packages/verify-cli)
-        - Shared SDK & Model Catalog (packages/shared)
+        - TypeScript SDK (packages/sdk)
+        - Vercel AI SDK Provider (packages/ai-sdk-provider)
+        - Python SDK (packages/python-sdk)
+        - CLI & MCP Bridge (packages/cli, packages/verify-cli)
+        - Shared Crypto & Model Catalog (packages/shared)
+        - Database & Schemas (packages/db)
         - Documentation / Self-Hosting
     validations:
       required: true

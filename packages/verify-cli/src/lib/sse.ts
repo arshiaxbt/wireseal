@@ -4,7 +4,11 @@
 export async function* readSseData(
   body: ReadableStream<Uint8Array>,
   signal?: AbortSignal,
-  onComment?: (line: string) => void,
+  options: {
+    onComment?: (line: string) => void;
+    drainTrailers?: () => boolean;
+    maxBytes?: number;
+  } = {},
 ): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -12,12 +16,21 @@ export async function* readSseData(
   let line = '';
   let afterCr = false;
   let data: string[] = [];
+  let remaining = options.maxBytes ?? Infinity;
+  let drainTimer: ReturnType<typeof setTimeout> | undefined;
+  let drainUntil = Infinity;
   signal?.addEventListener('abort', cancel, { once: true });
   try {
     for (;;) {
       signal?.throwIfAborted();
+      if (drainTimer && Date.now() >= drainUntil) return;
       const { done, value } = await reader.read();
       signal?.throwIfAborted();
+      remaining -= value?.byteLength ?? 0;
+      if (remaining < 0) {
+        if (drainTimer) return;
+        throw new Error('SSE response exceeds the read limit.');
+      }
       // Flush a final unterminated event for compatible completion servers.
       const chunk = done ? decoder.decode() + '\n\n' : decoder.decode(value, { stream: true });
       let start = 0;
@@ -35,10 +48,20 @@ export async function* readSseData(
         line += chunk.slice(start, i);
         start = i + 1;
         if (line === '') {
-          if (data.length) yield data.join('\n');
+          if (data.length) {
+            yield data.join('\n');
+            signal?.throwIfAborted();
+            if (!drainTimer && options.drainTrailers?.()) {
+              // A receipt comment may follow a terminal error on a still-open connection.
+              remaining = Math.min(remaining, 64 * 1024 - (chunk.length - start));
+              if (remaining < 0) return;
+              drainUntil = Date.now() + 250;
+              drainTimer = setTimeout(cancel, 250);
+            }
+          }
           data = [];
         } else if (line.startsWith(':')) {
-          onComment?.(line);
+          options.onComment?.(line);
         } else if (line === 'data' || line.startsWith('data:')) {
           data.push(line.slice(line[5] === ' ' ? 6 : 5));
         }
@@ -48,6 +71,7 @@ export async function* readSseData(
       line += chunk.slice(start);
     }
   } finally {
+    clearTimeout(drainTimer);
     signal?.removeEventListener('abort', cancel);
     cancel();
     reader.releaseLock();

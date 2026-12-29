@@ -335,6 +335,8 @@ function extractMidStreamError(parsed: Record<string, unknown>): string | null {
 
   if ('error' in parsed && isMeaningfulErrorValue(parsed.error)) {
     rawErr = parsed.error;
+  } else if (parsed.type === 'error') {
+    rawErr = parsed;
   } else if (parsed.type === 'response.failed') {
     isResponseFailed = true;
     const respObj =
@@ -374,7 +376,7 @@ async function readCompletion(res: Response) {
   }
   const body = json as Record<string, unknown>;
   const error = extractMidStreamError(body);
-  if (error || body.error != null) throw new Error(error ?? 'Chat completion returned an error.');
+  if (error) throw new Error(error);
   const message: unknown = Array.isArray(body.choices) ? body.choices[0]?.message : null;
   if (!message || typeof message !== 'object' || !('content' in message) ||
       typeof message.content !== 'string' || !message.content.length) {
@@ -684,6 +686,7 @@ export async function streamChatTurn(
   };
 
   const handleData = (payload: string): void => {
+    if (streamError !== null) return;
     let parsed: Record<string, unknown>;
     try {
       const raw: unknown = JSON.parse(payload);
@@ -696,10 +699,6 @@ export async function streamChatTurn(
     const errMsg = extractMidStreamError(parsed);
     if (errMsg !== null) {
       streamError = errMsg;
-      return;
-    }
-
-    if (streamError !== null) {
       return;
     }
 
@@ -745,7 +744,9 @@ export async function streamChatTurn(
           applyTrailer(line.slice(RECEIPT_TRAILER_PREFIX.length).trim());
         }
       };
-      for await (const payload of readSseData(res.body, options.signal, onComment)) {
+      for await (const payload of readSseData(res.body, options.signal, {
+        onComment, drainTrailers: () => streamError !== null,
+      })) {
         if (payload.trim() === '[DONE]') break;
         handleData(payload);
       }
@@ -754,7 +755,7 @@ export async function streamChatTurn(
     if (isAbortError(err, options.signal)) aborted = true;
     else {
       const detail = err instanceof Error ? err.message : String(err);
-      streamError = jsonResponse ? `Chat completion failed: ${detail}` : `Stream interrupted: ${detail}`;
+      streamError ??= jsonResponse ? `Chat completion failed: ${detail}` : `Stream interrupted: ${detail}`;
     }
   } finally {
     thinkSplitter.flush();

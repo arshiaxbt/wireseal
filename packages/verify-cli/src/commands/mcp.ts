@@ -130,7 +130,7 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
     if (!target) return;
     requests.delete(id);
     target.cancelledIds.add(id);
-    if (!hasUncancelledPending(target)) {
+    if (!hasUncancelledPending(target) && !queue.includes(target)) {
       target.controller.abort();
     }
   }
@@ -145,7 +145,18 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
 
   async function forward(job: Job) {
     const { signal } = job.controller;
-    if (signal.aborted || (job.ids.length > 0 && !hasUncancelledPending(job))) return;
+    if (signal.aborted) return;
+    if (job.cancelledIds.size) {
+      if (!job.batch) return;
+      // Remove only cancelled requests. A batch can also carry notifications or
+      // client responses which must still be sent even when no calls remain.
+      const items = (JSON.parse(job.body) as RpcObject[]).filter(item =>
+        typeof item.method !== 'string' || !rpcId(item.id) || !job.cancelledIds.has(item.id));
+      if (!items.length) return;
+      job.body = JSON.stringify(items);
+      job.ids = job.ids.filter(id => !job.cancelledIds.has(id));
+      job.pendingIds = new Set(job.ids);
+    }
     if (job.initializeId !== undefined && !job.cancelledIds.has(job.initializeId)) session = {};
     const sent = session;
     const headers: Record<string, string> = {
@@ -160,7 +171,10 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
       const response = await fetchFn(endpoint, {
         method: 'POST', headers, body: job.body, signal, redirect: 'manual',
       });
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        void response.body?.cancel().catch(() => {});
+        return;
+      }
       if (!response.ok) {
         if (response.status === 404) {
           if (session === sent) session = {};
@@ -251,13 +265,14 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
       // Reserve a transport slot for cancellation even at full concurrency.
       if (active.size >= MAX_IN_FLIGHT - (queue[0]!.cancellation ? 0 : 1)) return;
       const job = queue.shift()!;
-      initializing = job.initializeId !== undefined && !job.cancelledIds.has(job.initializeId);
+      const startsSession = job.initializeId !== undefined && !job.cancelledIds.has(job.initializeId);
+      initializing = startsSession;
       const task = forward(job).finally(() => {
         active.delete(task);
         for (const id of job.ids) {
           if (requests.get(id) === job) requests.delete(id);
         }
-        if (job.initializeId !== undefined) initializing = false;
+        if (startsSession) initializing = false;
         dispatch();
       });
       active.add(task);
@@ -316,9 +331,9 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
       continue;
     }
     for (const id of job.ids) requests.set(id, job);
-    for (const cancelledId of cancellations) cancelRequest(cancelledId);
     if (job.cancellation) queue.unshift(job);
     else queue.push(job);
+    for (const cancelledId of cancellations) cancelRequest(cancelledId);
     dispatch();
     // Give ready HTTP completions a turn without ever blocking stdin on them.
     await yieldToIO();

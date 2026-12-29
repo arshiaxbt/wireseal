@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
+import { setImmediate as yieldToIO } from 'node:timers/promises';
 import {
   ALL_MODELS, buildTileBytes, computeMerkleRoot, getModelById, hashLeaf,
   parseModelSlugModifiers, signCheckpoint, signReceipt, tilePathFor, verifyConsistencyProof,
@@ -500,6 +501,42 @@ describe('chat completions, arguments and comparison evidence (#11, #17, #21, #3
     expect(result).toMatchObject({ ok: true, content: 'message' });
   });
 
+  it('handles placeholder errors and rejects explicit error events even with content', async () => {
+    const fetchFn = async () => Response.json({ ...completion, error: { message: '' } });
+    expect(await runChat({ prompt: 'hello', apiKey, fetchFn })).toMatchObject({ ok: true });
+    const failed = async () => Response.json({ ...completion, type: 'error', message: 'Rejected' });
+    expect(await runChat({ prompt: 'hello', apiKey, fetchFn: failed })).toMatchObject({ ok: false });
+  });
+
+  it('stops between buffered events when a delta cancels the turn', async () => {
+    const controller = new AbortController();
+    const body = ['first', 'second'].map(content =>
+      'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n').join('');
+    const turn = await streamChatTurn({
+      messages, apiKey, signal: controller.signal, onContentDelta: () => controller.abort(),
+      fetchFn: async () => new Response(body + 'data: [DONE]\n\n'),
+    });
+    expect(turn).toMatchObject({ aborted: true, content: 'first' });
+  });
+
+  it('preserves the first stream error and receipt without waiting forever for EOF', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const encoder = new TextEncoder();
+        controller.enqueue(encoder.encode('data: {"type":"error","message":"First"}\n\n'));
+        controller.enqueue(encoder.encode('data: {"error":"Second"}\n\n: wireseal-receipt {"id":"late"}\n\n'));
+      },
+      cancel,
+    });
+    const result = streamChatTurn({ messages, apiKey, fetchFn: async () => new Response(body) });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(await result).toMatchObject({ ok: false, error: 'First', receiptId: 'late', aborted: false });
+  });
+
   it.each([['--stdin', 'summarize'], ['summarize', '--stdin']])('keeps the prompt with %s %s', async (a, b) => {
     const args = ['chat', a, b];
     expect(parseArgs(args)).toMatchObject({ flags: { stdin: true }, positionals: ['summarize'] });
@@ -550,6 +587,40 @@ async function bridgeOptions() {
 }
 
 describe('MCP Streamable HTTP bridge (#13, #14, #15, #16)', () => {
+  it.each([true, false])('omits cancelled calls from queued batches while retaining notifications (other call %s)', async (other) => {
+    const { io, input, out } = await bridgeOptions();
+    const initialized = gate();
+    const firstPost = gate();
+    const batches: unknown[] = [];
+    const notice = { jsonrpc: '2.0', method: 'notifications/initialized' };
+    const bridge = runMcpBridge({
+      ...io,
+      fetchFn: async (_url, init) => {
+        const msg = JSON.parse(String(init?.body));
+        if (msg.id === 1) {
+          firstPost.open();
+          await initialized.wait;
+          return Response.json(response(1));
+        }
+        if (Array.isArray(msg)) {
+          batches.push(msg);
+          if (other) return Response.json([response(3)]);
+        }
+        return new Response(null, { status: 202 });
+      },
+    });
+    input.write(line(rpc(1, 'initialize')));
+    await firstPost.wait;
+    input.end(line([rpc(2, 'tools/call'), notice, ...(other ? [rpc(3)] : [])]) +
+      line({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 } }));
+    // Let each line reach the queue while initialize still holds the transport.
+    for (let i = 0; i < 4; i++) await yieldToIO();
+    initialized.open();
+    expect(await bridge).toMatchObject({ ok: true, errorsCount: 0 });
+    expect(batches).toEqual([[notice, ...(other ? [rpc(3)] : [])]]);
+    expect(out).toHaveLength(other ? 2 : 1);
+  });
+
   it.each(['404', 'session-error'])('orders initialization and clears expired session headers (%s)', async (failure) => {
     const { io, input, out } = await bridgeOptions();
     const headers: Headers[] = [];

@@ -2,6 +2,7 @@
 import { closeWiresealDb, createHyperdriveDb, createNeonHttpDb } from '@wireseal/db';
 import {
   bytesToBase64,
+  fetchBoundedText,
   decryptSecret,
   type MediaModality,
   sha256Hex,
@@ -601,6 +602,18 @@ export async function broadcastObservabilityEvents(options: {
     if (!masterKey) return;
 
     const userId = events[0]!.userId;
+    if (events.some(event => event.userId !== userId)) {
+      const byAccount = new Map<string, ObservabilityBroadcastEvent[]>();
+      for (const event of events) {
+        const batch = byAccount.get(event.userId);
+        if (batch) batch.push(event);
+        else byAccount.set(event.userId, [event]);
+      }
+      await Promise.allSettled(Array.from(byAccount.values(), batch =>
+        broadcastObservabilityEvents({ ...options, events: batch }),
+      ));
+      return;
+    }
     const configs = await loadUserObservabilityConfigs(env, userId, options.nowMs ?? Date.now());
     if (configs.length === 0) return;
 
@@ -654,14 +667,11 @@ export async function broadcastObservabilityEvents(options: {
               headers['X-Wireseal-Webhook-Signature'] = `sha256=${sig}`;
             }
 
-            const broadcastRes = await fetchImpl(payload.url, {
+            await fetchBoundedText(fetchImpl, payload.url, {
               method: 'POST',
               headers,
               body: payload.body,
-              redirect: 'manual',
-              signal: AbortSignal.timeout(BROADCAST_TIMEOUT_MS),
-            });
-            await broadcastRes.body?.cancel().catch(() => {});
+            }, { timeoutMs: BROADCAST_TIMEOUT_MS, maxBytes: 0 });
           }),
         );
       }),

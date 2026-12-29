@@ -335,8 +335,34 @@ describe('observability', () => {
           return new Response(null, { status: 204 });
         },
       });
-    return { kv, send, spans, config };
+    return { kv, send, spans, config, env };
   }
+
+  it('uses the owner of each event when choosing a destination', async () => {
+    const { send, spans } = await collector();
+    await send(event, { ...event, userId: 'second-fixture' });
+    expect(spans).toHaveLength(1);
+  });
+
+  it.each(['headers', 'cleanup'])('finishes delivery with stalled %s', async phase => {
+    const { env } = await collector();
+    const started = deferred<void>();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      started.resolve();
+      return phase === 'headers'
+        ? new Promise<Response>(() => {})
+        : new Response(new ReadableStream({ cancel }));
+    });
+    const pending = broadcastObservabilityEvents({ env, events: [event], fetchImpl });
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await Promise.race([pending, Promise.resolve('waiting')])).toBeUndefined();
+    expect(fetchImpl.mock.calls[0]?.[1]?.redirect).toBe('manual');
+    expect(cancel).toHaveBeenCalledTimes(phase === 'cleanup' ? 1 : 0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 
   it.each([userId, undefined])('#28 fences delayed KV reads after invalidation for %s', async (target) => {
     const { kv, send, spans } = await collector();

@@ -243,6 +243,7 @@ export const RU_KEYS_UI: KeysUiStrings = {
   linkedTwitterNotice: 'X привязан.',
   linkedEmailNotice: 'Email подтверждён и привязан.',
   linkEmailSentNotice: 'Ссылка для подтверждения отправлена — проверьте почту.',
+  linkEmailPreview: 'Это предпросмотр. Письмо с подтверждением не отправлено.',
   linkEmailAlreadyLinked: 'Email уже привязан.',
   linkErrorExpired: 'Срок действия ссылки истёк. Повторите попытку.',
   linkErrorEmailInUse: 'Этот email уже привязан к другому аккаунту.',

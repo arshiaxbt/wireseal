@@ -243,6 +243,7 @@ export const JA_KEYS_UI: KeysUiStrings = {
   linkedTwitterNotice: 'Xを連携しました。',
   linkedEmailNotice: 'メールアドレスを確認・連携しました。',
   linkEmailSentNotice: '確認リンクを送信しました。受信トレイを確認してください。',
+  linkEmailPreview: 'プレビューのみです。確認メールは送信されていません。',
   linkEmailAlreadyLinked: 'このメールアドレスはすでに連携済みです。',
   linkErrorExpired: '確認リンクの有効期限が切れました。もう一度お試しください。',
   linkErrorEmailInUse: 'このメールアドレスは別のアカウントに連携されています。',

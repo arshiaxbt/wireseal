@@ -243,6 +243,7 @@ export const KO_KEYS_UI: KeysUiStrings = {
   linkedTwitterNotice: 'X 계정이 연결되었습니다.',
   linkedEmailNotice: '이메일 인증 및 연결이 완료되었습니다.',
   linkEmailSentNotice: '인증 링크를 보냈습니다. 받은편지함을 확인하세요.',
+  linkEmailPreview: '미리보기입니다. 인증 이메일이 전송되지 않았습니다.',
   linkEmailAlreadyLinked: '이미 연결된 이메일입니다.',
   linkErrorExpired: '인증 링크가 만료되었습니다. 다시 시도하세요.',
   linkErrorEmailInUse: '이미 다른 계정에 연결된 이메일입니다.',

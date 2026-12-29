@@ -224,7 +224,7 @@ interface AccountIdentities {
 }
 
 interface VaultAction {
-  kind: 'test' | 'save' | 'remove' | 'pools' | 'revoke';
+  kind: 'test' | 'save' | 'remove' | 'pools' | 'revoke' | 'link';
   controller: AbortController;
   edited: boolean;
 }
@@ -1945,7 +1945,9 @@ export function KeysConsole({
         : provider === 'google'
           ? isGoogleOAuthConfigured
           : isTwitterOAuthConfigured;
-    if (!isConfigured || linkSocialBusy) return;
+    if (!isConfigured || linkSocialBusy || linkEmailBusy) return;
+    const action = beginVaultAction('link-account', 'link');
+    if (!action) return;
     const fallbackError =
       provider === 'github'
         ? ui.linkErrorGithub
@@ -1960,64 +1962,73 @@ export function KeysConsole({
         callbackURL: localizePath(`/keys?linked=${provider}`, locale),
         errorCallbackURL: localizePath(`/keys?link_error=${provider}`, locale),
       });
+      if (action.controller.signal.aborted) return;
       if (res?.error) {
         setLinkInlineFeedback({
           status: 'error',
           message: res.error.message ?? fallbackError,
         });
-        setLinkSocialBusy(null);
       }
     } catch {
-      setLinkInlineFeedback({ status: 'error', message: fallbackError });
-      setLinkSocialBusy(null);
+      if (!action.controller.signal.aborted) {
+        setLinkInlineFeedback({ status: 'error', message: fallbackError });
+      }
+    } finally {
+      if (vaultActions.current.get('link-account') === action) {
+        vaultActions.current.delete('link-account');
+        setLinkSocialBusy(null);
+      }
     }
   }
 
   async function handleLinkEmailSubmit(event: React.FormEvent) {
     event.preventDefault();
     const trimmed = linkEmailInput.trim();
-    if (!trimmed || linkEmailBusy) return;
+    if (!trimmed || linkEmailBusy || linkSocialBusy) return;
+    const action = beginVaultAction('link-account', 'link');
+    if (!action) return;
+    const { signal } = action.controller;
     setLinkEmailBusy(true);
     setLinkInlineFeedback(null);
     try {
-      const res = await fetch('/api/account/link-email', {
-        method: 'POST',
+      const { response, rawResponseBody } = await fetchBoundedText(fetch, '/api/account/link-email', {
+        method: 'POST', signal,
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ email: trimmed }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        alreadyLinked?: boolean;
-        error?: string;
-        message?: string;
-      };
-      if (res.status === 409 || data.error === 'email_already_in_use') {
-        setLinkInlineFeedback({ status: 'error', message: ui.linkErrorEmailInUse });
+      }, { timeoutMs: 20_000, maxBytes: 16_384, readErrorBody: true });
+      if (signal.aborted || action.edited) return;
+      const data = JSON.parse(rawResponseBody);
+      if (!response.ok) {
+        const message = data?.error === 'email_already_in_use' ? ui.linkErrorEmailInUse
+          : typeof data?.message === 'string' && data.message.trim() ? data.message
+          : formatMessage(ui.linkErrorGeneric, { code: String(response.status) });
+        setLinkInlineFeedback({ status: 'error', message });
         return;
       }
-      if (!res.ok) {
-        setLinkInlineFeedback({
-          status: 'error',
-          message:
-            data.message ??
-            formatMessage(ui.linkErrorGeneric, { code: data.error ?? String(res.status) }),
-        });
+      const preview = data?.demo === true || typeof data?.previewUrl === 'string';
+      const linked = data?.alreadyLinked === true;
+      if (data?.ok !== true || data.email !== trimmed.toLowerCase() ||
+          (!linked && !preview && data.sent !== true) || (linked && (preview || data.sent === true))) {
+        setLinkInlineFeedback({ status: 'error', message: formatMessage(ui.linkErrorGeneric, { code: 'response' }) });
         return;
       }
       setLinkEmailInput('');
-      if (data.alreadyLinked) {
-        setLinkInlineFeedback({ status: 'ok', message: ui.linkEmailAlreadyLinked });
-        void loadConsoleData();
-      } else {
-        setLinkInlineFeedback({ status: 'ok', message: ui.linkEmailSentNotice });
-      }
+      setLinkInlineFeedback({
+        status: 'ok',
+        message: linked ? ui.linkEmailAlreadyLinked : preview ? ui.linkEmailPreview : ui.linkEmailSentNotice,
+      });
+      if (linked) void loadConsoleData();
     } catch {
+      if (signal.aborted || action.edited) return;
       setLinkInlineFeedback({
         status: 'error',
         message: formatMessage(ui.linkErrorGeneric, { code: 'network' }),
       });
     } finally {
-      setLinkEmailBusy(false);
+      if (vaultActions.current.get('link-account') === action) {
+        vaultActions.current.delete('link-account');
+        setLinkEmailBusy(false);
+      }
     }
   }
 
@@ -4092,7 +4103,7 @@ export function KeysConsole({
                                 <button
                                   type="button"
                                   onClick={() => void handleLinkSocial('github')}
-                                  disabled={linkSocialBusy !== null}
+                                  disabled={linkSocialBusy !== null || linkEmailBusy}
                                   className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-50 instrument-press"
                                 >
                                   {linkSocialBusy === 'github' ? (
@@ -4114,7 +4125,7 @@ export function KeysConsole({
                                 <button
                                   type="button"
                                   onClick={() => void handleLinkSocial('google')}
-                                  disabled={linkSocialBusy !== null}
+                                  disabled={linkSocialBusy !== null || linkEmailBusy}
                                   className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-50 instrument-press"
                                 >
                                   {linkSocialBusy === 'google' ? (
@@ -4136,7 +4147,7 @@ export function KeysConsole({
                                 <button
                                   type="button"
                                   onClick={() => void handleLinkSocial('twitter')}
-                                  disabled={linkSocialBusy !== null}
+                                  disabled={linkSocialBusy !== null || linkEmailBusy}
                                   className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-50 instrument-press"
                                 >
                                   {linkSocialBusy === 'twitter' ? (
@@ -4168,6 +4179,8 @@ export function KeysConsole({
                                   dir="ltr"
                                   value={linkEmailInput}
                                   onChange={(e) => {
+                                    const action = vaultActions.current.get('link-account');
+                                    if (action) action.edited = true;
                                     setLinkEmailInput(e.target.value);
                                     if (linkInlineFeedback) setLinkInlineFeedback(null);
                                   }}
@@ -4177,7 +4190,7 @@ export function KeysConsole({
                                 />
                                 <button
                                   type="submit"
-                                  disabled={linkEmailBusy || !linkEmailInput.trim()}
+                                  disabled={linkEmailBusy || linkSocialBusy !== null || !linkEmailInput.trim()}
                                   className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-45 instrument-press"
                                 >
                                   {linkEmailBusy ? (
@@ -4193,6 +4206,7 @@ export function KeysConsole({
 
                           {linkInlineFeedback && (
                             <div
+                              role={linkInlineFeedback.status === 'ok' ? 'status' : 'alert'}
                               className={cn(
                                 'flex items-center justify-between gap-2 border-s-2 ps-2.5 text-[11.5px]',
                                 linkInlineFeedback.status === 'ok'

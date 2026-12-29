@@ -243,6 +243,7 @@ export const ZH_KEYS_UI: KeysUiStrings = {
   linkedTwitterNotice: '已关联 X。',
   linkedEmailNotice: '邮箱已验证并关联。',
   linkEmailSentNotice: '验证链接已发送 — 请查收邮件。',
+  linkEmailPreview: '仅供预览，未发送验证邮件。',
   linkEmailAlreadyLinked: '该邮箱已关联。',
   linkErrorExpired: '验证链接已过期，请重试。',
   linkErrorEmailInUse: '该邮箱已绑定至其他账户。',

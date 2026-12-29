@@ -243,6 +243,7 @@ export const DE_KEYS_UI: KeysUiStrings = {
   linkedTwitterNotice: 'X verknüpft.',
   linkedEmailNotice: 'E-Mail bestätigt und verknüpft.',
   linkEmailSentNotice: 'Bestätigungslink gesendet — prüfe dein Postfach.',
+  linkEmailPreview: 'Nur Vorschau. Es wurde keine Bestätigungs-E-Mail gesendet.',
   linkEmailAlreadyLinked: 'E-Mail ist bereits verknüpft.',
   linkErrorExpired: 'Bestätigungslink abgelaufen. Bitte erneut versuchen.',
   linkErrorEmailInUse: 'Diese E-Mail ist bereits mit einem anderen Konto verknüpft.',

@@ -243,6 +243,7 @@ export const TR_KEYS_UI: KeysUiStrings = {
   linkedTwitterNotice: 'X bağlandı.',
   linkedEmailNotice: 'E-posta doğrulandı ve bağlandı.',
   linkEmailSentNotice: 'Doğrulama bağlantısı gönderildi — gelen kutunuzu kontrol edin.',
+  linkEmailPreview: 'Yalnızca önizleme. Doğrulama e-postası gönderilmedi.',
   linkEmailAlreadyLinked: 'E-posta zaten bağlı.',
   linkErrorExpired: 'Doğrulama bağlantısının süresi doldu. Tekrar deneyin.',
   linkErrorEmailInUse: 'Bu e-posta zaten başka bir hesaba bağlı.',

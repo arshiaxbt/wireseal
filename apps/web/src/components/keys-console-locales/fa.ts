@@ -243,6 +243,7 @@ export const FA_KEYS_UI: KeysUiStrings = {
   linkedTwitterNotice: 'حساب X متصل شد.',
   linkedEmailNotice: 'ایمیل تأیید و متصل شد.',
   linkEmailSentNotice: 'لینک تأیید ارسال شد — صندوق ورودی را بررسی کنید.',
+  linkEmailPreview: 'فقط پیش‌نمایش است. ایمیل تأیید ارسال نشد.',
   linkEmailAlreadyLinked: 'ایمیل قبلاً متصل شده است.',
   linkErrorExpired: 'لینک تأیید منقضی شده است. دوباره تلاش کنید.',
   linkErrorEmailInUse: 'این ایمیل قبلاً به حساب دیگری متصل شده است.',

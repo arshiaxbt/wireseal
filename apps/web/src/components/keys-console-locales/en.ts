@@ -243,6 +243,7 @@ export const EN_KEYS_UI: KeysUiStrings = {
   linkedTwitterNotice: 'X linked.',
   linkedEmailNotice: 'Email verified and linked.',
   linkEmailSentNotice: 'Verification link sent — check your inbox.',
+  linkEmailPreview: 'Preview only. No verification email was sent.',
   linkEmailAlreadyLinked: 'Email already linked.',
   linkErrorExpired: 'Verification link expired. Try again.',
   linkErrorEmailInUse: 'Email already linked to another account.',

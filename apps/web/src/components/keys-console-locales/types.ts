@@ -155,6 +155,7 @@ export interface KeysUiStrings {
   readonly linkedTwitterNotice: string;
   readonly linkedEmailNotice: string;
   readonly linkEmailSentNotice: string;
+  readonly linkEmailPreview: string;
   readonly linkEmailAlreadyLinked: string;
   readonly linkErrorExpired: string;
   readonly linkErrorEmailInUse: string;

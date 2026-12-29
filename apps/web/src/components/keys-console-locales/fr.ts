@@ -243,6 +243,7 @@ export const FR_KEYS_UI: KeysUiStrings = {
   linkedTwitterNotice: 'X lié.',
   linkedEmailNotice: 'E-mail vérifié et lié.',
   linkEmailSentNotice: 'Lien de vérification envoyé — vérifiez votre boîte de réception.',
+  linkEmailPreview: 'Aperçu uniquement. Aucun e-mail de vérification envoyé.',
   linkEmailAlreadyLinked: 'Cet e-mail est déjà lié.',
   linkErrorExpired: 'Lien de vérification expiré. Veuillez réessayer.',
   linkErrorEmailInUse: 'Cet e-mail est déjà lié à un autre compte.',

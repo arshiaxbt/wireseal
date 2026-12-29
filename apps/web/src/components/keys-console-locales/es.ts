@@ -243,6 +243,7 @@ export const ES_KEYS_UI: KeysUiStrings = {
   linkedTwitterNotice: 'X vinculado.',
   linkedEmailNotice: 'Correo verificado y vinculado.',
   linkEmailSentNotice: 'Enlace enviado — revisa tu bandeja.',
+  linkEmailPreview: 'Solo vista previa. No se envió ningún correo de verificación.',
   linkEmailAlreadyLinked: 'Correo ya vinculado.',
   linkErrorExpired: 'Enlace expirado. Intenta de nuevo.',
   linkErrorEmailInUse: 'Correo ya vinculado a otra cuenta.',

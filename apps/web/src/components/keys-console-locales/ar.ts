@@ -243,6 +243,7 @@ export const AR_KEYS_UI: KeysUiStrings = {
   linkedTwitterNotice: 'تم ربط X.',
   linkedEmailNotice: 'تم تأكيد البريد الإلكتروني وربطه.',
   linkEmailSentNotice: 'تم إرسال رابط التحقق — تفقد بريدك الوارد.',
+  linkEmailPreview: 'معاينة فقط. لم تُرسل رسالة التحقق.',
   linkEmailAlreadyLinked: 'البريد الإلكتروني مرتبط بالفعل.',
   linkErrorExpired: 'انتهت صلاحية رابط التحقق. أعد المحاولة.',
   linkErrorEmailInUse: 'البريد الإلكتروني مرتبط بالفعل بحساب آخر.',

@@ -126,6 +126,114 @@ it('keeps social account linking and its error callback in the selected language
   }
 });
 
+describe('account linking responses', () => {
+  const email = 'link@example.test';
+  const event = { preventDefault() {} };
+  const draft = () => probe.find('placeholder', ui.linkEmailPlaceholder)!.props;
+  async function prepare(reply: () => Promise<Response>) {
+    const calls: RequestInit[] = [];
+    fetcher.mockImplementation((url, init) => {
+      if (url === '/api/account/identities') {
+        return Promise.resolve(Response.json({ userId: state.session?.user.id, githubLinked: false }));
+      }
+      if (url === '/api/account/link-email') {
+        calls.push(init!);
+        return reply();
+      }
+      return respond(url, init);
+    });
+    await mount();
+    await act(async () => { draft().onChange!({ target: { value: email.toUpperCase() } }); });
+    const submit = probe.all().find(el => el.props.onSubmit?.name === 'handleLinkEmailSubmit')!.props.onSubmit!;
+    return { calls, submit: () => submit(event) };
+  }
+
+  it.each([
+    ['empty', () => new Response(null, { status: 204 })],
+    ['declined', () => Response.json({ ok: false, email })],
+    ['wrong address', () => Response.json({ ok: true, sent: true, email: 'other@example.test' })],
+    ['not sent', () => Response.json({ ok: true, email })],
+    ['changed', () => Response.json({ error: 'email_changed' }, { status: 409 })],
+    ['unexpected type', () => Response.json({ ok: true, alreadyLinked: 'no', email })],
+    ['conflicting', () => Response.json({ ok: true, alreadyLinked: true, sent: true, email })],
+  ] as const)('does not confirm a %s response or discard the draft', async (_, reply) => {
+    const { submit } = await prepare(async () => reply());
+    await act(async () => { await submit(); });
+    expect(probe.find('children', ui.linkEmailSentNotice)).toBeUndefined();
+    expect(probe.find('children', ui.linkEmailAlreadyLinked)).toBeUndefined();
+    expect(probe.find('children', ui.linkErrorEmailInUse)).toBeUndefined();
+    expect(probe.find('role', 'alert')).toBeDefined();
+    expect(Boolean(draft().value)).toBe(true);
+  });
+
+  it.each([
+    [{ sent: true }, 'linkEmailSentNotice'],
+    [{ alreadyLinked: true }, 'linkEmailAlreadyLinked'],
+    [{ demo: true }, 'linkEmailPreview'],
+    [{ sent: true, previewUrl: 'local-preview' }, 'linkEmailPreview'],
+  ] as const)('submits once and shows the right result for %o', async (outcome, field) => {
+    const { calls, submit } = await prepare(async () => Response.json({ ok: true, email, ...outcome }));
+    await act(async () => { await Promise.all([submit(), submit()]); });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.redirect).toBe('manual');
+    expect(probe.find('children', ui[field])).toBeDefined();
+    expect(ui[field]).toBeTruthy();
+    expect(probe.find('role', 'status')).toBeDefined();
+  });
+
+  it('keeps preview delivery distinct in all locales', async () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      const copy = await loadKeysUiStrings(locale);
+      expect(copy.linkEmailPreview?.trim()).toBeTruthy();
+      expect(copy.linkEmailPreview).not.toBe(copy.linkEmailSentNotice);
+      if (locale !== 'en') expect(copy.linkEmailPreview).not.toBe(ui.linkEmailPreview);
+    }
+  });
+
+  it('identifies a genuine address conflict without clearing the input', async () => {
+    const { submit } = await prepare(async () => Response.json({ error: 'email_already_in_use' }, { status: 409 }));
+    await act(async () => { await submit(); });
+    expect(probe.find('children', ui.linkErrorEmailInUse)).toBeDefined();
+    expect(Boolean(draft().value)).toBe(true);
+  });
+
+  it('preserves edits made while waiting for the response', async () => {
+    const pending = Promise.withResolvers<Response>();
+    const { submit } = await prepare(() => pending.promise);
+    await act(async () => { void submit(); });
+    const replacement = 'replacement@example.test';
+    await act(async () => { draft().onChange!({ target: { value: replacement } }); });
+    await act(async () => pending.resolve(Response.json({ ok: true, email, sent: true })));
+    expect(draft().value === replacement).toBe(true);
+    expect(probe.find('children', ui.linkEmailSentNotice)).toBeUndefined();
+  });
+
+  it('cancels the old request and suppresses a late result on account change', async () => {
+    const pending = Promise.withResolvers<Response>();
+    const { calls, submit } = await prepare(() => pending.promise);
+    await act(async () => { void submit(); });
+    state.session = { user: { id: 'b' } };
+    await probe.render();
+    await act(async () => pending.resolve(Response.json({ ok: true, email, sent: true })));
+    expect(probe.find('children', ui.linkEmailSentNotice)).toBeUndefined();
+    expect(calls[0]?.signal?.aborted).toBe(true);
+    expect(Boolean(draft().value)).toBe(false);
+  });
+
+  it('ignores a late social error and suppresses same-turn duplicate redirects', async () => {
+    const pending = Promise.withResolvers<{ error: { message: string } }>();
+    state.link.mockReturnValueOnce(pending.promise);
+    await prepare(async () => new Response());
+    const link = probe.button(ui.linkGithubBtn)!.props.onClick!;
+    await act(async () => { link(); link(); });
+    state.session = { user: { id: 'b' } };
+    await probe.render();
+    await act(async () => pending.resolve({ error: { message: 'Previous operation' } }));
+    expect(probe.find('children', 'Previous operation')).toBeUndefined();
+    expect(state.link).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('vault actions', () => {
   function poolBadge(label: string) {
     return probe.all().some(({ props }) => props.children === label ||

@@ -1,18 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const { mockResendSend } = vi.hoisted(() => ({
-  mockResendSend: vi.fn(),
-}));
-
-vi.mock('resend', () => ({
-  Resend: class MockResend {
-    emails = {
-      send: mockResendSend,
-    };
-  },
-}));
-
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   deliverTransactionalEmail,
   hasConfiguredEmailTransport,
@@ -32,10 +19,6 @@ const SAMPLE_PAYLOAD = {
 
 describe('V95: Loops primary transactional email delivery + automatic Resend fallback', () => {
   const originalFetch = globalThis.fetch;
-
-  beforeEach(() => {
-    mockResendSend.mockReset();
-  });
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
@@ -89,7 +72,6 @@ describe('V95: Loops primary transactional email delivery + automatic Resend fal
 
     const result = await deliverTransactionalEmail(config, SAMPLE_PAYLOAD);
     expect(result).toEqual({ ok: true, provider: 'loops' });
-    expect(mockResendSend).not.toHaveBeenCalled();
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
@@ -104,11 +86,13 @@ describe('V95: Loops primary transactional email delivery + automatic Resend fal
     });
   });
 
-  it('automatically falls back to Resend when Loops returns 5xx, 429, or redirect', async () => {
-    globalThis.fetch = vi.fn(async () =>
-      new Response(null, { status: 302, headers: { location: 'https://evil.example' } }),
-    ) as unknown as typeof fetch;
-    mockResendSend.mockResolvedValueOnce({ data: { id: 're_123' }, error: null });
+  it.each([500, 429, 302])('automatically falls back to Resend on Loops status %i', async (status) => {
+    const urls: string[] = [];
+    globalThis.fetch = vi.fn(async (url: string) => {
+      urls.push(url);
+      if (url.includes('loops.so')) return new Response(null, { status });
+      return Response.json({ id: 'queued' });
+    }) as unknown as typeof fetch;
 
     const config: TransactionalEmailConfig = {
       loopsApiKey: 'loops_secret',
@@ -119,7 +103,7 @@ describe('V95: Loops primary transactional email delivery + automatic Resend fal
 
     const result = await deliverTransactionalEmail(config, SAMPLE_PAYLOAD);
     expect(result).toEqual({ ok: true, provider: 'resend' });
-    expect(mockResendSend).toHaveBeenCalledTimes(1);
+    expect(urls).toEqual(['https://app.loops.so/api/v1/transactional', 'https://api.resend.com/emails']);
   });
 
   it('classifies Loops 429 rate-limit cleanly when no Resend fallback is configured', async () => {
@@ -143,7 +127,7 @@ describe('V95: Loops primary transactional email delivery + automatic Resend fal
   });
 
   it('uses Resend directly when Loops is unconfigured and returns not_configured when both are absent', async () => {
-    mockResendSend.mockResolvedValueOnce({ data: { id: 're_ok' }, error: null });
+    globalThis.fetch = vi.fn(async () => Response.json({ id: 'queued' })) as unknown as typeof fetch;
     const resendOnly = await deliverTransactionalEmail(
       {
         loopsApiKey: undefined,
@@ -165,5 +149,94 @@ describe('V95: Loops primary transactional email delivery + automatic Resend fal
       SAMPLE_PAYLOAD,
     );
     expect(none).toEqual({ ok: false, reason: 'not_configured' });
+  });
+});
+
+describe('transactional mail acknowledgements and deadlines', () => {
+  const config = {
+    loopsApiKey: undefined,
+    loopsTemplateId: undefined,
+    resendApiKey: crypto.randomUUID(),
+    resendFromEmail: 'dev@example.com',
+  };
+  const both = { ...config, loopsApiKey: crypto.randomUUID(), loopsTemplateId: 'magic-link' };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('uses the configured sender on each attempt and never reuses the other transport’s authorization', async () => {
+    const authenticated: boolean[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const first = url.includes('loops.so');
+      const headers = new Headers(init?.headers);
+      authenticated.push(headers.get('Authorization') === 'Bearer ' + (first ? both.loopsApiKey : both.resendApiKey));
+      return first ? Response.json({ success: false }) : Response.json({ id: 'queued' });
+    }));
+    expect(await deliverTransactionalEmail(both, SAMPLE_PAYLOAD)).toEqual({ ok: true, provider: 'resend' });
+    expect(authenticated).toEqual([true, true]);
+  });
+
+  it.each([null, {}, { id: '' }, { id: 5 }, { id: 'value', error: 'failed' }, { error: null }])(
+    'does not acknowledge malformed Resend success %#',
+    async payload => {
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json(payload)));
+      expect(await deliverTransactionalEmail(config, SAMPLE_PAYLOAD))
+        .toEqual({ ok: false, provider: 'resend', reason: 'send_failed' });
+    },
+  );
+
+  it('does not follow a redirect or accept a success shape in the redirect body', async () => {
+    let mode: RequestRedirect | undefined;
+    const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
+      mode = init?.redirect;
+      return Response.json({ id: 'unlikely' }, { status: 307 });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    expect(await deliverTransactionalEmail(config, SAMPLE_PAYLOAD))
+      .toEqual({ ok: false, provider: 'resend', reason: 'send_failed' });
+    expect(mode).toBe('manual');
+    expect(fetcher.mock.calls.length).toBe(1);
+  });
+
+  it.each([
+    [429, {}], [403, { name: 'daily_quota_exceeded' }], [422, { message: 'Rate limit exceeded' }],
+  ] as const)('reports quota refusal from Resend (%i)', async (status, error) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(error, { status })));
+    expect(await deliverTransactionalEmail(config, SAMPLE_PAYLOAD))
+      .toEqual({ ok: false, provider: 'resend', reason: 'quota_exceeded' });
+  });
+
+  it('uses the fallback when the Loops acknowledgement exceeds 64 KiB', async () => {
+    const fetcher = vi.fn(async (url: string) => url.includes('loops.so')
+      ? new Response(new ReadableStream({
+          start(c) {
+            c.enqueue(new TextEncoder().encode(JSON.stringify({ success: true, x: 'x'.repeat(65_536) })));
+            c.close();
+          },
+        }))
+      : Response.json({ id: 'resend-id' }));
+    vi.stubGlobal('fetch', fetcher);
+    expect(await deliverTransactionalEmail(both, SAMPLE_PAYLOAD)).toEqual({ ok: true, provider: 'resend' });
+    expect(fetcher.mock.calls.length).toBe(2);
+  });
+
+  it.each(['headers', 'body'])('releases stalled %s on both attempts', async (stage) => {
+    vi.useFakeTimers();
+    const signals: AbortSignal[] = [];
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      if (stage === 'headers') return new Promise<Response>(() => {});
+      return new Response(new ReadableStream({ cancel }));
+    }));
+    let outcome: unknown;
+    void deliverTransactionalEmail(both, SAMPLE_PAYLOAD).then(value => { outcome = value; });
+    await vi.advanceTimersByTimeAsync(20_001);
+    expect(outcome).toEqual({ ok: false, provider: 'resend', reason: 'send_failed' });
+    expect(signals.filter(s => s.aborted)).toHaveLength(2);
+    expect(cancel).toHaveBeenCalledTimes(stage === 'body' ? 2 : 0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

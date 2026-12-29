@@ -44,6 +44,21 @@ describe('bounded text requests', () => {
     expect(result.ttftMs).toBeNull();
   });
 
+  it.each([307, 400, 503])('only reads opted-in error bodies for non-redirect status %i', async (status) => {
+    const response = new Response('diagnostic', { status });
+    const result = await fetchBoundedText(async () => response, 'https://test.invalid/', {},
+      { maxBytes: 32, timeoutMs: 200, readErrorBody: true });
+    expect(result.rawResponseBody).toBe(status === 307 ? '' : 'diagnostic');
+    expect(response.body?.locked).toBe(false);
+  });
+
+  it('applies the same byte limit to opt-in error bodies', async () => {
+    const response = new Response('diagnostic', { status: 422 });
+    await expect(fetchBoundedText(async () => response, 'https://test.invalid/', {},
+      { maxBytes: 2, timeoutMs: 200, readErrorBody: true })).rejects.toThrow('byte limit');
+    expect(response.body?.locked).toBe(false);
+  });
+
   it('aborts on caller disconnect before dispatch, while awaiting headers and while reading', async () => {
     vi.useFakeTimers();
     for (const stage of ['before', 'headers', 'body']) {

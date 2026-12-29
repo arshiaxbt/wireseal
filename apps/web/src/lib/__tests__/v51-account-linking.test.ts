@@ -27,14 +27,6 @@ vi.mock('next/headers', () => ({
   headers: async () => mockNextHeadersState.current,
 }));
 
-vi.mock('resend', () => ({
-  Resend: class MockResend {
-    emails = {
-      send: (...args: unknown[]) => mockResendSend(...args),
-    };
-  },
-}));
-
 vi.mock('@wireseal/db', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@wireseal/db')>();
   return {
@@ -92,6 +84,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
     globalThis.__wiresealAuthInstanceCache?.clear();
     mockCreateNeonHttpDb.mockReset();
     mockResendSend.mockReset();
+    vi.stubGlobal('fetch', mockResendSend);
     mockResolveCredentialActor.mockReset();
     mockNextHeadersState.current = new Headers({ host: 'localhost:3000' });
   });
@@ -99,6 +92,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
   afterEach(() => {
     process.env = { ...originalEnv };
     globalThis.__wiresealAuthInstanceCache?.clear();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -544,7 +538,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       process.env.RESEND_API_KEY = 're_test_12345';
       process.env.RESEND_FROM_EMAIL = 'Wireseal <auth@wireseal.dev>';
       mockResolveCredentialActor.mockResolvedValue({ userId: 'usr_oauth_1', isDemo: false });
-      mockResendSend.mockResolvedValue({ data: { id: 'msg_1' }, error: null });
+      mockResendSend.mockResolvedValue(Response.json({ id: 'msg_1' }));
 
       await seedDb({
         users: [
@@ -571,7 +565,11 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       expect(body.previewUrl).toBeUndefined();
 
       expect(mockResendSend).toHaveBeenCalledTimes(1);
-      const sentPayload = mockResendSend.mock.calls[0]?.[0] as {
+      const [endpoint, init] = mockResendSend.mock.calls[0]! as [string, RequestInit];
+      expect(endpoint).toBe('https://api.resend.com/emails');
+      expect(init.method).toBe('POST');
+      expect(init.redirect).toBe('manual');
+      const sentPayload = JSON.parse(String(init.body)) as {
         from: string;
         to: string;
         subject: string;
@@ -949,9 +947,9 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       await setup('usr_delivery');
       process.env.RESEND_API_KEY = 'test-resend';
       mockResendSend.mockImplementationOnce(async () => {
-        mockResendSend.mockResolvedValueOnce({ data: { id: 'sent' } });
+        mockResendSend.mockResolvedValueOnce(Response.json({ id: 'sent' }));
         expect((await submit('successful@example.com')).status).toBe(200);
-        return { error: { name: 'delivery_failed' } };
+        return Response.json({ name: 'delivery_failed' }, { status: 500 });
       });
       expect((await submit('failed@example.com')).status).toBe(502);
       const pending = await store.db.select().from(verification);

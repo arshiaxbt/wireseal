@@ -62,9 +62,11 @@ export async function readBoundedText(
 }
 
 interface FetchOptions {
-  /** A zero limit requests status and headers only. Non-2xx bodies are always discarded. */
+  /** A zero limit requests status and headers only. Redirect bodies are always discarded. */
   readonly maxBytes: number;
   readonly timeoutMs: number;
+  /** Opt in only when the caller must classify a bounded API error. */
+  readonly readErrorBody?: boolean;
   readonly skipBody?: (response: Response) => boolean;
 }
 
@@ -73,7 +75,7 @@ export async function fetchBoundedText(
   send: (url: string, init?: RequestInit) => Promise<Response>,
   url: string,
   init: Omit<RequestInit, 'redirect'>,
-  { timeoutMs, maxBytes, skipBody }: FetchOptions,
+  { timeoutMs, maxBytes, skipBody, readErrorBody = false }: FetchOptions,
 ) {
   const startedAt = Date.now();
   const controller = new AbortController();
@@ -96,7 +98,7 @@ export async function fetchBoundedText(
   async function request() {
     const response = await send(url, { ...init, redirect: 'manual', signal });
     if (signal.aborted || (response.status >= 300 && response.status < 400) ||
-        !response.ok || maxBytes === 0 || skipBody?.(response)) {
+        (!response.ok && !readErrorBody) || maxBytes === 0 || skipBody?.(response)) {
       discard(response);
       return { response, rawResponseBody: '', ttftMs: null, latencyMs: Math.max(0, Date.now() - startedAt) };
     }

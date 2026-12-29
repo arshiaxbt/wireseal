@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { Resend } from 'resend';
+import { fetchBoundedText } from '@wireseal/shared';
 import { readRuntimeEnvVar } from './runtime-env';
 
 const LOOPS_TRANSACTIONAL_ENDPOINT = 'https://app.loops.so/api/v1/transactional';
-const LOOPS_TIMEOUT_MS = 10_000;
+const RESEND_EMAILS_ENDPOINT = 'https://api.resend.com/emails';
 
 export interface TransactionalEmailConfig {
   readonly loopsApiKey: string | undefined;
@@ -62,98 +62,54 @@ function isQuotaError(status: number | undefined, name: string | undefined, mess
   );
 }
 
-async function sendViaLoops(
+async function sendEmail(
+  provider: 'loops' | 'resend',
   apiKey: string,
-  transactionalId: string,
-  payload: TransactionalEmailPayload,
+  body: Record<string, unknown>,
 ): Promise<TransactionalEmailResult> {
+  const endpoint = provider === 'loops' ? LOOPS_TRANSACTIONAL_ENDPOINT : RESEND_EMAILS_ENDPOINT;
   try {
-    const res = await fetch(LOOPS_TRANSACTIONAL_ENDPOINT, {
+    const { response, rawResponseBody } = await fetchBoundedText(fetch, endpoint, {
       method: 'POST',
-      redirect: 'manual',
-      signal: AbortSignal.timeout(LOOPS_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        'User-Agent': 'wireseal-web',
       },
-      body: JSON.stringify({
-        transactionalId,
-        email: payload.to,
-        dataVariables: payload.dataVariables,
-      }),
+      body: JSON.stringify(body),
+    }, {
+      maxBytes: 64 * 1024, timeoutMs: 10_000, readErrorBody: true,
+      skipBody: (res) => res.status === 429,
     });
+    if (response.status === 429) return { ok: false, provider, reason: 'quota_exceeded' };
+    if (response.status >= 300 && response.status < 400) return { ok: false, provider, reason: 'send_failed' };
 
-    if (res.status >= 300 && res.status < 400) {
-      return { ok: false, reason: 'send_failed', provider: 'loops' };
-    }
+    const result = JSON.parse(rawResponseBody) as {
+      id?: unknown;
+      success?: unknown;
+      name?: string;
+      message?: string;
+      error?: { message?: string };
+    } | null;
+    // Loops explicitly confirms the enqueue. Resend must return a non-empty message ID.
+    const queued = provider === 'loops'
+      ? result?.success === true
+      : typeof result?.id === 'string' && result.id.trim() !== '';
+    if (response.ok && queued && !result?.error) return { ok: true, provider };
 
-    let body: { success?: boolean; message?: string; error?: { message?: string } } | null = null;
-    try {
-      body = (await res.json()) as {
-        success?: boolean;
-        message?: string;
-        error?: { message?: string };
-      };
-    } catch {
-      body = null;
-    }
-
-    if (res.ok && body?.success === true) {
-      return { ok: true, provider: 'loops' };
-    }
-
-    const errMsg = body?.message ?? body?.error?.message;
+    const message = result?.message ?? result?.error?.message;
     return {
       ok: false,
-      reason: isQuotaError(res.status, undefined, errMsg) ? 'quota_exceeded' : 'send_failed',
-      provider: 'loops',
+      reason: isQuotaError(response.status, result?.name, message) ? 'quota_exceeded' : 'send_failed',
+      provider,
     };
   } catch {
-    return { ok: false, reason: 'send_failed', provider: 'loops' };
+    return { ok: false, reason: 'send_failed', provider };
   }
 }
 
-async function sendViaResend(
-  apiKey: string,
-  fromEmail: string,
-  payload: TransactionalEmailPayload,
-): Promise<TransactionalEmailResult> {
-  try {
-    const resend = new Resend(apiKey);
-    const sendResult = await resend.emails.send({
-      from: fromEmail,
-      to: payload.to,
-      subject: payload.subject,
-      html: payload.html,
-    });
-
-    if (sendResult && typeof sendResult === 'object' && 'error' in sendResult && sendResult.error) {
-      const errObj = sendResult.error as {
-        name?: string;
-        message?: string;
-        statusCode?: number;
-      };
-      return {
-        ok: false,
-        reason: isQuotaError(errObj.statusCode, errObj.name, errObj.message)
-          ? 'quota_exceeded'
-          : 'send_failed',
-        provider: 'resend',
-      };
-    }
-
-    return { ok: true, provider: 'resend' };
-  } catch {
-    return { ok: false, reason: 'send_failed', provider: 'resend' };
-  }
-}
-
-/**
- * Delivers an authentication / account verification email using Loops OSS (unlimited sends up to
- * 50K contacts) when configured, with seamless automatic fallback to Resend if Loops fails or is
- * not yet configured.
- */
+/** Loops is primary when configured. An unconfirmed send can fall back to Resend. */
 export async function deliverTransactionalEmail(
   config: TransactionalEmailConfig,
   payload: TransactionalEmailPayload,
@@ -165,7 +121,11 @@ export async function deliverTransactionalEmail(
   let primaryFailure: TransactionalEmailResult | null = null;
 
   if (loopsApiKey && loopsTemplateId) {
-    const loopsResult = await sendViaLoops(loopsApiKey, loopsTemplateId, payload);
+    const loopsResult = await sendEmail('loops', loopsApiKey, {
+      transactionalId: loopsTemplateId,
+      email: payload.to,
+      dataVariables: payload.dataVariables,
+    });
     if (loopsResult.ok) {
       return loopsResult;
     }
@@ -173,7 +133,12 @@ export async function deliverTransactionalEmail(
   }
 
   if (resendApiKey) {
-    return sendViaResend(resendApiKey, config.resendFromEmail, payload);
+    return sendEmail('resend', resendApiKey, {
+      from: config.resendFromEmail,
+      to: payload.to,
+      subject: payload.subject,
+      html: payload.html,
+    });
   }
 
   return primaryFailure ?? { ok: false, reason: 'not_configured' };

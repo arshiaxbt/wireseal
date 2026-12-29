@@ -2118,3 +2118,80 @@ describe('OpenAI-compatible content and metadata', () => {
     expect(result.structuredContent.content).toBe('first second');
   });
 });
+
+describe('Structured repair budget and cancellation', () => {
+  const format = {
+    type: 'json_schema', json_schema: {
+      name: 'answer', schema: { type: 'object', required: ['answer'], properties: { answer: { type: 'string' } } },
+    },
+  };
+  const cases = [
+    ['/v1/chat/completions', { ...chat, response_format: format }],
+    ['/v1/messages', { ...chat, max_tokens: 80, response_format: format }],
+    ['/v1/responses', { model: primary, input: 'hi', text: { format } }],
+  ] as const;
+
+  it.each(cases)('ends a cancelled repair with one lease settlement and no receipt on %s', async (path, body) => {
+    const client = new AbortController();
+    const started = gate();
+    let attempts = 0;
+    const { env, post, trackLeases, store, flush, used } = await setup({
+      fetchImpl: async () => {
+        if (++attempts === 1) return completion(primary, 'invalid');
+        started.open();
+        return new Promise<Response>(() => {});
+      },
+    });
+    const usage = new MockAnalyticsEngine();
+    env.USAGE_AE = usage;
+    const quota = trackLeases();
+    const write = vi.spyOn(store, 'putReceipt');
+    const pending = post(path, body, persist, client.signal);
+    await started.wait;
+    client.abort();
+    const res = await pending;
+    await flush();
+    expect(attempts).toBe(2);
+    expect(res.status).toBe(499);
+    expect(usage.points.map(point => point.doubles?.[0])).toEqual([499]);
+    expect(quota.release).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ actualTokens: 5 }));
+    expect(quota.releaseAndRecordCall).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(used).not.toHaveBeenCalled();
+    expect(res.headers.has(H.RECEIPT_ID)).toBe(false);
+  });
+
+  it.each(cases)('charges the repair to the remaining interactive deadline on %s', async (path, body) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(now);
+    let attempts = 0;
+    const started = gate();
+    let repairSignal: AbortSignal | undefined;
+    const { post, flush } = await setup({
+      now: Date.now,
+      fetchImpl: async (_, init) => {
+        if (++attempts === 1) {
+          vi.setSystemTime(now + 11500);
+          return completion(primary, 'invalid');
+        }
+        repairSignal = init?.signal ?? undefined;
+        started.open();
+        return new Promise<Response>(() => {});
+      },
+    });
+    const controller = new AbortController();
+    const pending = post(path, { ...body, model: primary + ':never-stop' }, {
+      [H.PROVIDER_ONLY]: 'openrouter',
+    }, controller.signal);
+    await started.wait;
+    await vi.advanceTimersByTimeAsync(500);
+    const cancelled = repairSignal?.aborted;
+    if (!cancelled) controller.abort();
+    const res = await pending;
+    await flush();
+    expect(attempts).toBe(2);
+    expect(cancelled).toBe(true);
+    expect(res.status).toBe(200);
+    expect(res.headers.get(H.STRUCTURED_OUTPUT)).toBe('failed');
+  });
+});

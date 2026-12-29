@@ -337,6 +337,7 @@ export async function enforceStructuredOutput(options: {
   readonly now?: () => number;
   readonly userId?: string;
   readonly signal?: AbortSignal;
+  readonly deadlineAtMs?: number;
   readonly onBackgroundWrite?: (promise: Promise<unknown>) => void;
   readonly upstreamModelReturned?: string | null;
   readonly upstreamRequestId?: string | null;
@@ -427,7 +428,8 @@ export async function enforceStructuredOutput(options: {
     replaceCompletionContent(options.completion, parsedInitial.ok ? parsedInitial.text : rawText, repairUsage),
     'failed',
   );
-  if (retryAlreadySpent) return failed();
+  if (retryAlreadySpent || options.signal?.aborted ||
+      (options.deadlineAtMs !== undefined && (options.now?.() ?? options.nowMs) >= options.deadlineAtMs)) return failed();
 
   // Up to 1 fast auto-repair retry passing the schema + validation errors back to the upstream
   const repairPrompt = [
@@ -463,6 +465,7 @@ export async function enforceStructuredOutput(options: {
       apiKey: options.candidate.apiKey,
       ...(options.userId ? { userId: options.userId } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
+      deadlineAtMs: options.deadlineAtMs,
       fetchImpl: options.fetchImpl,
       nowMs: options.now ? options.now() : options.nowMs,
       ...(options.now ? { now: options.now } : {}),

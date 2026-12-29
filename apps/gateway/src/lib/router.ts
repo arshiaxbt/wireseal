@@ -434,6 +434,8 @@ export interface RoutedExecutionResult {
   readonly hedgeDelayMs?: number;
   /** Start timestamp (ms) of the winning upstream attempt, excluding prior failed hops. */
   readonly attemptStartedAtMs?: number;
+  /** Shared interactive deadline, including any downstream schema repair. */
+  readonly deadlineAtMs?: number;
 }
 
 export interface NormalizedModelStatusEntry {
@@ -3353,6 +3355,7 @@ export async function executeRoutedInference(options: {
         queuedMs,
         ...(triggeredDelayMs !== undefined ? { hedgeDelayMs: triggeredDelayMs } : {}),
         attemptStartedAtMs: upstream.attemptStartedAtMs ?? hopStartedAtMs,
+        ...(deadlineAtMs !== undefined ? { deadlineAtMs } : {}),
       };
     } catch (err) {
       if (!(err instanceof UpstreamHttpError)) {

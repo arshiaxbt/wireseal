@@ -23,7 +23,9 @@ import {
   type ObservabilityEventType,
 } from './observability-broadcast.js';
 import { hasUsefulOpenAiDelta, sseFields } from './openai-sse.js';
-import type { QuotaRateLimitInfo } from './quota-do.js';
+import type { AuthenticatedPrincipal } from './auth.js';
+import { releaseQuotaLease, type QuotaRateLimitInfo, type ReleaseQuotaInput } from './quota-do.js';
+import type { RoutedExecutionResult } from './router.js';
 import { getSigningKeyMaterial } from './signing.js';
 import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
 import type { StructuredOutputHeaderStatus } from './structured-output.js';
@@ -683,6 +685,44 @@ export async function reportReceiptPersistence(options: {
   }
   options.onBackgroundWrite(write);
   return 'pending';
+}
+
+/** A disconnect after upstream work consumes quota but never produces a success receipt. */
+export async function settleCancelledInference(
+  env: GatewayBindings,
+  principal: Pick<AuthenticatedPrincipal, 'userId' | 'apiKeyId'>,
+  routed: RoutedExecutionResult,
+  input: Pick<ReleaseQuotaInput, 'leaseId' | 'actualTokens' | 'upstreamRateLimit' | 'nowMs'> & {
+    readonly protocol: 'openai' | 'anthropic' | 'openai-responses';
+    readonly modelRequested?: string;
+    readonly promptTokens: number | null;
+    readonly completionTokens: number | null;
+    readonly ttftMs: number | null;
+    readonly latencyMs: number;
+  },
+): Promise<void> {
+  writeUsageAnalyticsPoint(env.USAGE_AE, {
+    userId: principal.userId,
+    protocol: input.protocol,
+    modelRequested: input.modelRequested ?? routed.requestedModelId,
+    modelServed: routed.servedModelId,
+    upstreamProvider: routed.candidate.route.provider,
+    quotaSource: routed.candidate.quotaSource,
+    stream: routed.upstream.stream,
+    status: 499,
+    promptTokens: input.promptTokens ?? 0,
+    completionTokens: input.completionTokens ?? 0,
+    ttftMs: input.ttftMs ?? 0,
+    latencyMs: input.latencyMs,
+  });
+  await releaseQuotaLease(env, {
+    userId: principal.userId,
+    ...(principal.apiKeyId ? { apiKeyId: principal.apiKeyId } : {}),
+    leaseId: input.leaseId,
+    actualTokens: input.actualTokens,
+    ...(input.upstreamRateLimit ? { upstreamRateLimit: input.upstreamRateLimit } : {}),
+    nowMs: input.nowMs,
+  }).catch(() => {});
 }
 
 export function writeUsageAnalyticsPoint(

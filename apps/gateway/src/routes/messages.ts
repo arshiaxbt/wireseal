@@ -60,7 +60,7 @@ import {
   persistReceiptIfRequested,
   reportReceiptPersistence,
   shouldPersistReceiptForRequest,
-  writeUsageAnalyticsPoint,
+  settleCancelledInference,
 } from '../lib/receipt-stream.js';
 import {
   enforceStructuredOutput,
@@ -879,6 +879,7 @@ export const messagesRoute = new Hono<AppEnv>()
           completion: processedCompletion,
           compatFallbacks,
           schemaRetrySpent: routed.upstream.schemaRetrySpent,
+          deadlineAtMs: routed.deadlineAtMs,
           responseFormat: openAiReq.response_format,
           provider: routed.candidate.route.provider,
           request: { ...openAiReq, zdrRequired: plan.zdrOnly },
@@ -939,6 +940,15 @@ export const messagesRoute = new Hono<AppEnv>()
         promptTokens, completionTokens,
         unmaskedCompletion.usage?.total_tokens, rawBodyText.length + responseBodyText.length,
       );
+
+      if (c.req.raw.signal.aborted) {
+        safeWaitUntil(c, settleCancelledInference(c.env, auth.principal, routed, {
+          protocol: 'anthropic', modelRequested: requestedModelForAudit,
+          leaseId: lease.leaseId, actualTokens, upstreamRateLimit, nowMs: runtime.now(),
+          promptTokens, completionTokens, ttftMs: attemptTtftMs, latencyMs,
+        }));
+        return new Response(null, { status: 499 });
+      }
 
       let signedReceipt;
       try {
@@ -1319,27 +1329,11 @@ export const messagesRoute = new Hono<AppEnv>()
 
         // Client disconnected mid-stream: release quota without signing/persisting truncated 200 receipt
         if (telemetry.aborted) {
-          await releaseQuotaLease(c.env, {
-            userId: auth.principal.userId,
-            ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
-            leaseId: lease.leaseId,
-            actualTokens,
-            ...(streamUpstreamRateLimit ? { upstreamRateLimit: streamUpstreamRateLimit } : {}),
-            nowMs: runtime.now(),
-          }).catch(() => {});
-          writeUsageAnalyticsPoint(c.env.USAGE_AE, {
-            userId: auth.principal.userId,
-            protocol: 'anthropic',
-            modelRequested: requestedModelForAudit,
-            modelServed: routed.servedModelId,
-            upstreamProvider: routed.candidate.route.provider,
-            quotaSource: routed.candidate.quotaSource,
-            stream: true,
-            status: 499,
-            promptTokens: telemetry.promptTokens ?? 0,
-            completionTokens: telemetry.completionTokens ?? 0,
-            ttftMs: telemetry.ttftMs ?? 0,
-            latencyMs: telemetry.latencyMs,
+          await settleCancelledInference(c.env, auth.principal, routed, {
+            protocol: 'anthropic', modelRequested: requestedModelForAudit,
+            leaseId: lease.leaseId, actualTokens, upstreamRateLimit: streamUpstreamRateLimit, nowMs: runtime.now(),
+            promptTokens: telemetry.promptTokens, completionTokens: telemetry.completionTokens,
+            ttftMs: telemetry.ttftMs, latencyMs: telemetry.latencyMs,
           });
           return;
         }

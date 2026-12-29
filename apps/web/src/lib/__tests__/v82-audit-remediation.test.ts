@@ -89,7 +89,7 @@ import GuidesIndexPage from '@/app/guides/page';
 import GuideDetailPage from '@/app/guides/[slug]/page';
 import ModelFamilyHubPage from '@/app/free/[family]/page';
 import { MODEL_FAMILY_HUBS } from '@/app/free/family-catalog';
-import { MULTIMODAL_HUB_LIST } from '@/app/free/modality-hub';
+import { MULTIMODAL_HUB_CONFIGS, MULTIMODAL_HUB_LIST } from '@/app/free/modality-hub';
 import { GET as getLlmsFullTxt } from '@/app/llms-full.txt/route';
 import { GET as getLlmsTxt } from '@/app/llms.txt/route';
 import { renderRouteMarkdown } from '@/lib/markdown-pages';
@@ -629,6 +629,21 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(moondreamSnippets.curlSnippet).toContain('/v1/ocr');
       expect(moondreamSnippets.curlSnippet).toContain('/samples/invoice-sample.png');
       expect(moondreamSnippets.sdkSnippet).toContain('client.ocr.create');
+    });
+
+    it('handles pending image jobs and sends the expected embedding and audio arguments', () => {
+      const hub = MULTIMODAL_HUB_CONFIGS;
+      expect(hub['free-image-api'].sdkTsCode).toContain('"job" in res');
+      expect(hub['free-image-api'].pythonCode).toContain('if res.job');
+      expect(hub['free-embeddings-rerank-api'].pythonCode).toContain('input_data=');
+      expect(hub['free-embeddings-rerank-api'].pythonCode).not.toContain('ranked.data["results"][0]');
+      expect(hub['free-stt-whisper-api'].pythonCode).toContain('content_type="audio/wav"');
+      const image = MEDIA_MODELS.find(m => m.endpoint === '/v1/images/generations')!;
+      const provider = image.routes[0]!.provider;
+      const examples = buildProviderCodeSnippets(PROVIDER_METADATA[provider], {
+        ...getProviderModels(provider), llms: [], media: [image],
+      }, 'https://gateway.test');
+      expect(examples.sdkSnippet).toContain('"job" in res');
     });
 
     it('sets accurate Groq Free daily limits (100 req / 200_000 tok) and dynamic provider denominators in quota calculator, status & observatory', () => {

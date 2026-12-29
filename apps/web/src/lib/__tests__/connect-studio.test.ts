@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/components/app-providers';
 import { ServerDirectoryProvider } from '@/components/server-directory-provider';
 import { McpConnectShowcase } from '@/components/mcp-connect-showcase';
+import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { ConnectGuide } from '@/components/connect-guide';
 import { buildOpenCodeConfig } from '@/lib/opencode-config';
 
@@ -38,6 +39,22 @@ describe('Connect app studio', () => {
     const html = renderStudio(`client=cursor&model=${encodeURIComponent(input)}`);
     expect(html).toContain(expected);
     if (expected.includes(':zdr')) expect(html).toContain('zdr=1');
+  });
+
+  it.each([
+    ['ts-sdk', '/v1/images/generations', '"job" in res'],
+    ['py-sdk', '/v1/images/generations', 'if res.job'],
+    ['py-sdk', '/v1/3d/generations', 'WiresealBinaryResponse'],
+    ['ts-sdk', '/v1/3d/generations', 'res.data.byteLength'],
+    ['ts-sdk', '/v1/videos/generations', '"job" in res'],
+    ['py-sdk', '/v1/videos/generations', 'if res.job'],
+    ['py-sdk', '/v1/audio/transcriptions', 'content_type="audio/wav"'],
+    ['ts-sdk', '/v1/audio/transcriptions', 'contentType: "audio/wav"'],
+  ])('keeps the %s examples compatible with %s', (client, endpoint, expected) => {
+    const model = MEDIA_MODELS.find(m => m.endpoint === endpoint)!;
+    const html = renderStudio(new URLSearchParams({ client, model: model.id }).toString());
+    const code = html.replace(/<[^>]*>/g, '').replaceAll('&quot;', '"');
+    expect(code.includes(expected)).toBe(true);
   });
 
   it('keeps strict SDK flags and reports an explicit search conflict on the initial render', () => {

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
+import { TS_3D_OUTPUT, TS_IMAGE_OUTPUT, TS_VIDEO_OUTPUT } from '@/lib/media-example-output';
 import {
   ALL_MODELS,
   MEDIA_ONLY_PROVIDER_IDS,
@@ -705,13 +707,13 @@ const client = createWiresealClient({
   ${modifierBlock}
 });
 
-const { data, meta } = await client.images.generate({
+const res = await client.images.generate({
   model: "${modelId}",
   prompt: "Minimal obsidian glass prism, studio lighting",
   size: "1024x1024",
   provider: { order: ${providerOrderArray}, allow_fallbacks: true },
 });
-console.log(meta.receiptId, data.data[0]?.url ?? data.data[0]?.b64_json?.slice(0, 40));`;
+${TS_IMAGE_OUTPUT}`;
 
     return {
       endpoint,
@@ -896,12 +898,12 @@ const client = createWiresealClient({
   ${modifierBlock}
 });
 
-const { data, meta } = await client.threeD.generate({
+const res = await client.threeD.generate({
   model: "${modelId}",
   prompt: "Minimal emerald crystal prism",
   provider: { order: ${providerOrderArray}, allow_fallbacks: true },
 });
-console.log(meta.receiptId, data);`;
+${TS_3D_OUTPUT}`;
 
     return {
       endpoint,
@@ -930,12 +932,12 @@ const client = createWiresealClient({
   ${modifierBlock}
 });
 
-const { data, meta } = await client.videos.generate({
+const res = await client.videos.generate({
   model: "${modelId}",
   prompt: "Emerald prism rotating in studio light",
   provider: { order: ${providerOrderArray}, allow_fallbacks: true },
 });
-console.log(meta.receiptId, data);`;
+${TS_VIDEO_OUTPUT}`;
 
     return {
       endpoint,

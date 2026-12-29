@@ -529,13 +529,12 @@ describe('v5.3.1 Web Portal Security, Analytics, OG, i18n, SEO & OpenAPI Fixes',
       expect(disallowIdx).toBeGreaterThan(allowIdx);
     });
 
-    it('fixes /connect TS SDK defaultHeaders + HTTP 202 narrowing and SKILL.md single-arg create + ProviderV3 + MCP tools', () => {
+    it('fixes /connect TS SDK defaultHeaders and SKILL.md single-arg create + ProviderV3 + MCP tools', () => {
       const connectSrc = readFileSync(
         path.join(WEB_ROOT, 'src/components/connect-guide.tsx'),
         'utf8',
       );
       expect(connectSrc).toContain('defaultHeaders: { "X-Provider-Key":');
-      expect(connectSrc).toContain('if (res.status === 202)');
 
       expect(WIRESEAL_SKILL_MARKDOWN).toContain("headers: { 'X-Wireseal-Persist-Receipt': 'true' }");
       expect(WIRESEAL_SKILL_MARKDOWN).not.toContain("  },\n  { headers: { 'X-Wireseal-Persist-Receipt': 'true' } }");

@@ -43,6 +43,23 @@ describe('strict model examples', () => {
   });
 
   it.each([
+    ['/v1/decisions', 'input_text='],
+    ['/v1/embeddings', 'input_data='],
+    ['/v1/images/generations', 'if res.job'],
+    ['/v1/3d/generations', 'WiresealBinaryResponse'],
+    ['/v1/videos/generations', 'if res.job'],
+    ['/v1/audio/transcriptions', 'content_type="audio/wav"'],
+  ])('uses the Python client contract on %s', async (endpoint, expected) => {
+    props = { ...props, endpoint, kind: 'media', hasZdrRoute: true };
+    await probe.render();
+    if (endpoint.endsWith('/generations')) expect(snippet()).toContain('"job" in res');
+    const python = probe.all().find(el => el.props.role === 'tab' &&
+      (el.props.children as unknown[])[0] === 'Python (wireseal)');
+    await act(async () => { python!.props.onClick!(); });
+    expect(snippet()).toContain(expected);
+  });
+
+  it.each([
     '/v1/chat/completions', '/v1/images/generations', '/v1/audio/speech', '/v1/audio/transcriptions',
     '/v1/ocr', '/v1/embeddings', '/v1/rerank', '/v1/3d/generations', '/v1/videos/generations', '/v1/decisions',
   ])('retains the strict policy across the language tabs for %s', async endpoint => {

@@ -1,6 +1,10 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {
+  PY_3D_OUTPUT, PY_IMAGE_OUTPUT, PY_VIDEO_OUTPUT,
+  TS_3D_OUTPUT, TS_IMAGE_OUTPUT, TS_VIDEO_OUTPUT,
+} from '@/lib/media-example-output';
 import { AnimatePresence, motion } from 'motion/react';
 import { SPRING_CONTROL, fadeMotion } from '@/lib/motion';
 import { navigateSnippetTabs } from './code-snippet-tabs';
@@ -175,7 +179,7 @@ console.log(data, meta.receiptId);`;
 client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
 res = client.decisions(
     model="${baseModelId}",
-    input="Customer requests a refund for an order delivered 4 days ago.",
+    input_text="Customer requests a refund for an order delivered 4 days ago.",
     questions={
         "refund_eligible": {
             "type": "noul",
@@ -221,11 +225,7 @@ const res = await client.images.generate({
   size: "1024x1024",
 });
 
-if (res.status === 202) {
-  console.log("Pending image job:", res.job.requestId, res.job.location);
-} else {
-  console.log(res.data.data[0]?.url ?? res.data.data[0]?.b64_json?.slice(0, 48), res.meta.receiptId);
-}`;
+${TS_IMAGE_OUTPUT}`;
     }
     if (tab === 'sdk-py') {
       return `from wireseal import Wireseal
@@ -236,8 +236,7 @@ res = client.images_generate(
     model="${baseModelId}",
     size="1024x1024",${pyZdrArg}
 )
-item = res.data["data"][0]
-print(item.get("url") or item.get("b64_json", "")[:48], res.meta.receipt_id)`;
+${PY_IMAGE_OUTPUT}`;
     }
     return `curl ${fullEndpoint} \\
   -H "Authorization: Bearer ${apiKey}" \\
@@ -317,6 +316,7 @@ client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
 # Sample asset: https://wireseal.dev/samples/speech-sample.wav
 res = client.audio_transcriptions(
     Path("speech-sample.wav"),
+    content_type="audio/wav",
     model="${baseModelId}",${pyZdrArg}
 )
 print(res.data["text"], res.meta.receipt_id)`;
@@ -350,7 +350,7 @@ console.log("Dimensions:", data.data[0]?.embedding.length, meta.receiptId);`;
 client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
 res = client.embeddings(
     model="${baseModelId}",
-    input="Ed25519 verified AI receipts",${pyZdrArg}
+    input_data="Ed25519 verified AI receipts",${pyZdrArg}
 )
 print("Dimensions:", len(res.data["data"][0]["embedding"]), res.meta.receipt_id)`;
     }
@@ -448,22 +448,22 @@ const client = createWiresealClient({
   baseUrl: "${baseUrl}",${tsModLine}
 });
 
-const { data, meta } = await client.threeD.generate({
+const res = await client.threeD.generate({
   model: "${baseModelId}",
   prompt: "Emerald geometric prism artifact with studio lighting",
 });
 
-console.log(data, meta.receiptId);`;
+${TS_3D_OUTPUT}`;
     }
     if (tab === 'sdk-py') {
-      return `from wireseal import Wireseal
+      return `from wireseal import Wireseal, WiresealBinaryResponse
 
 client = Wireseal(api_key="${apiKey}", base_url="${baseUrl}")
 res = client.generate_3d(
     "Emerald geometric prism artifact with studio lighting",
     model="${baseModelId}",${pyZdrArg}
 )
-print(res.data, res.meta.receipt_id)`;
+${PY_3D_OUTPUT}`;
     }
     return `curl ${fullEndpoint} \\
   -H "Authorization: Bearer ${apiKey}" \\
@@ -480,12 +480,12 @@ const client = createWiresealClient({
   baseUrl: "${baseUrl}",${tsModLine}
 });
 
-const { data, meta } = await client.videos.generate({
+const res = await client.videos.generate({
   model: "${baseModelId}",
   prompt: "Emerald geometric prism artifact rotating in soft studio light",
 });
 
-console.log(data, meta.receiptId);`;
+${TS_VIDEO_OUTPUT}`;
     }
     if (tab === 'sdk-py') {
       return `from wireseal import Wireseal
@@ -495,7 +495,7 @@ res = client.generate_video(
     "Emerald geometric prism artifact rotating in soft studio light",
     model="${baseModelId}",${pyZdrArg}
 )
-print(res.data, res.meta.receipt_id)`;
+${PY_VIDEO_OUTPUT}`;
     }
     return `curl ${fullEndpoint} \\
   -H "Authorization: Bearer ${apiKey}" \\

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
+import { PY_IMAGE_OUTPUT, TS_IMAGE_OUTPUT } from '@/lib/media-example-output';
 import { directoryLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import * as React from 'react';
@@ -159,6 +161,7 @@ client = Wireseal(api_key="wsl_live_YOUR_KEY")
 # Sample asset: ${SEO_APP_URL}/samples/speech-sample.wav
 res = client.audio_transcriptions(
     Path("speech-sample.wav"),
+    content_type="audio/wav",
     model="openai/whisper-large-v3-turbo",
     zdr=True,
 )
@@ -265,12 +268,12 @@ print(res.data.get("markdown") or res.data.get("text"), res.meta.receipt_id)`,
 
 const client = createWiresealClient({ apiKey: process.env.WIRESEAL_API_KEY! });
 
-const { data, meta } = await client.images.generate({
+const res = await client.images.generate({
   model: "black-forest-labs/flux-2-dev:zdr", // or "wireseal/image"
   prompt: "Minimal obsidian glass prism on matte slate surface, studio lighting",
   size: "1024x1024",
 });
-console.log(data.data[0]?.url ?? data.data[0]?.b64_json?.slice(0, 40), meta.receiptId);`,
+${TS_IMAGE_OUTPUT}`,
     pythonTitle: 'wireseal (Python SDK · 0 deps)',
     pythonCode: `from wireseal import Wireseal
 
@@ -281,8 +284,7 @@ res = client.images_generate(
     size="1024x1024",
     zdr=True,
 )
-item = res.data["data"][0]
-print(item.get("url") or item.get("b64_json", "")[:40], res.meta.receipt_id)`,
+${PY_IMAGE_OUTPUT}`,
     curlCode: `curl ${SEO_API_URL}/v1/images/generations \\
   -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
   -H "Content-Type: application/json" \\
@@ -344,7 +346,7 @@ client = Wireseal(api_key="wsl_live_YOUR_KEY")
 
 emb = client.embeddings(
     model="wireseal/embed",
-    input="RFC 6962 C2SP Merkle inclusion proof",
+    input_data="RFC 6962 C2SP Merkle inclusion proof",
     zdr=True,
 )
 ranked = client.rerank(
@@ -353,7 +355,7 @@ ranked = client.rerank(
     model="wireseal/rerank",
     zdr=True,
 )
-print(len(emb.data["data"][0]["embedding"]), ranked.data["results"][0])`,
+print(len(emb.data["data"][0]["embedding"]), ranked.data["results"])`,
     curlCode: `curl ${SEO_API_URL}/v1/rerank \\
   -H "Authorization: Bearer wsl_live_YOUR_KEY" \\
   -H "Content-Type: application/json" \\

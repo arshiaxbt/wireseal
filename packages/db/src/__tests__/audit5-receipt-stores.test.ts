@@ -355,6 +355,96 @@ describe('Audit #5 R2 receipt indexes', () => {
     expect((await fresh.getPassiveMetrics24h(since)).model?.observedCalls24h).toBe(3);
   });
 
+  it.each(['acknowledgement', 'handoff'])('recovers the exact receipt when the envelope %s is lost', async failure => {
+    const bucket = new Bucket();
+    const writer = new R2ReceiptStore(bucket);
+    const row = receipt(40, { silentSwapDetected: true });
+    const write = bucket.put.bind(bucket);
+    const spy = vi.spyOn(bucket, 'put').mockImplementation(async (key, value, options) => {
+      if (!key.startsWith('receipts/')) return write(key, value, options);
+      if (failure === 'handoff') {
+        // A second worker may list pending work after the intent but before the envelope.
+        expect(await new R2ReceiptStore(bucket).listUnmerklizedReceipts(1)).toEqual([]);
+      }
+      const result = await write(key, value, options);
+      expect(result).not.toBeNull();
+      throw new Error('lost acknowledgement');
+    });
+    await expect(writer.putReceipt(row, 5)).rejects.toThrow('lost acknowledgement');
+    spy.mockRestore();
+    bucket.resetCounters();
+    const fresh = new R2ReceiptStore(bucket);
+    expect(await fresh.getReceipt(row.receiptId)).toEqual(row);
+    expect((await fresh.listUnmerklizedReceipts(1)).map(r => r.receiptId)).toEqual([row.receiptId]);
+    expect(await fresh.listIncidents(1)).toHaveLength(1);
+    expect((await fresh.getPassiveMetrics24h(since)).model?.observedCalls24h).toBe(1);
+    expect(await fresh.deleteExpiredReceipts(iso(NOW + 5_000))).toBe(1);
+    expect(await fresh.getReceipt(row.receiptId)).toBeNull();
+    expect(bucket.lists.some(({ prefix }) => prefix === 'receipts/')).toBe(false);
+  });
+
+  it.each([0, HOUR])('removes prior metrics and incident indexes after a lost replacement (hour shift=%i)', async delta => {
+    const bucket = new Bucket();
+    const writer = new R2ReceiptStore(bucket);
+    const old = receipt(41, { silentSwapDetected: true });
+    const updated = receipt(41, { issuedAt: iso(Date.parse(old.issuedAt) - delta) });
+    await writer.putReceipt(old, 5);
+    const spy = vi.spyOn(bucket, 'delete').mockRejectedValueOnce(new Error('interrupted'));
+    await expect(writer.putReceipt(updated, 60)).rejects.toThrow('interrupted');
+    spy.mockRestore();
+
+    const fresh = new R2ReceiptStore(bucket);
+    expect((await fresh.listUnmerklizedReceipts(2)).map(r => r.receipt)).toEqual([updated]);
+    expect((await fresh.getPassiveMetrics24h(since)).model?.observedCalls24h).toBe(1);
+    expect(await fresh.listIncidents(50)).toEqual([]);
+    expect(await fresh.deleteExpiredReceipts(iso(NOW + 6_000))).toBe(0);
+    expect(await fresh.getReceipt(updated.receiptId)).toEqual(updated);
+  });
+
+  it('does not acknowledge or persist an envelope if repair intent storage failed', async () => {
+    const bucket = new Bucket();
+    const writer = new R2ReceiptStore(bucket);
+    const row = receipt(42);
+    const write = bucket.put.bind(bucket);
+    vi.spyOn(bucket, 'put').mockImplementation(async (key, value, options) => {
+      if (key.startsWith('meta/receipt-index-') && !key.endsWith('/ready')) throw new Error('no intent');
+      return write(key, value, options);
+    });
+    await expect(writer.putReceipt(row)).rejects.toThrow('no intent');
+    expect(await writer.getReceipt(row.receiptId)).toBeNull();
+  });
+
+  it('retires abandoned intents after the write window without inventing receipts', async () => {
+    const bucket = new Bucket();
+    const writer = new R2ReceiptStore(bucket);
+    const row = receipt(43);
+    const write = bucket.put.bind(bucket);
+    const spy = vi.spyOn(bucket, 'put').mockImplementation(async (key, value, options) => {
+      if (key.startsWith('receipts/')) throw new Error('never committed');
+      return write(key, value, options);
+    });
+    await expect(writer.putReceipt(row)).rejects.toThrow('never committed');
+    spy.mockRestore();
+    const reader = new R2ReceiptStore(bucket);
+    expect(await reader.listUnmerklizedReceipts(1)).toEqual([]);
+    const hasIntent = () => [...bucket.data.keys()].some(key => key.includes(row.receiptId));
+    expect(hasIntent()).toBe(true);
+    vi.setSystemTime(NOW + HOUR);
+    expect(await reader.listUnmerklizedReceipts(1)).toEqual([]);
+    expect(hasIntent()).toBe(false);
+  });
+
+  it('still recovers legacy retry pointers in an already indexed bucket', async () => {
+    const bucket = new Bucket();
+    const row = receipt(44);
+    await bucket.put('meta/receipt-index-v1/ready', '');
+    await bucket.put('meta/receipt-index-v1/' + row.receiptId, '');
+    await bucket.put('receipts/' + row.receiptId + '.json', JSON.stringify({ receipt: row, expiresAt: iso(NOW + HOUR) }));
+    const reader = new R2ReceiptStore(bucket);
+    expect((await reader.listUnmerklizedReceipts(1)).map(r => r.receipt)).toEqual([row]);
+    expect(bucket.lists.some(({ prefix }) => prefix === 'receipts/')).toBe(false);
+  });
+
   it('#36 retries competing hourly updates without double counting a receipt', async () => {
     const bucket = new Bucket();
     const a = new R2ReceiptStore(bucket);

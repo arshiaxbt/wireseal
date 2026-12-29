@@ -78,6 +78,8 @@ export interface R2BucketLike {
 
 interface StoredReceiptEnvelope {
   readonly receipt: WiresealReceipt;
+  /** Identifies the index write that owns this envelope, outside the signed payload. */
+  readonly indexVersion?: string;
   readonly createdAt?: string;
   readonly expiresAt: string;
 }
@@ -101,6 +103,8 @@ type HourIncidents = Record<string, { expiresMs: number; incidents: IncidentReco
 
 const INDEX_META = 'meta/receipt-index-v1/';
 const RECEIPT_INDEX_READY = INDEX_META + 'ready';
+// Readers can encounter the repair pointer before its writer has dispatched the envelope.
+const INDEX_INTENT_GRACE_MS = 5 * 60_000;
 const HOUR_MS = 3_600_000;
 
 function utc(iso: string): string {
@@ -242,7 +246,11 @@ function parseEnvelope(
   const parsed = WiresealReceiptSchema.safeParse(value.receipt);
   if (!parsed.success || !SAFE_RECEIPT_ID_REGEX.test(parsed.data.receiptId) ||
       key !== receiptKey(parsed.data.receiptId)) return null;
-  return { receipt: parsed.data, expiresAt: value.expiresAt, ...(value.createdAt ? { createdAt: value.createdAt } : {}) };
+  return {
+    receipt: parsed.data, expiresAt: value.expiresAt,
+    ...(value.createdAt ? { createdAt: value.createdAt } : {}),
+    ...(typeof value.indexVersion === 'string' ? { indexVersion: value.indexVersion } : {}),
+  };
 }
 
 async function readEnvelope(obj: R2ObjectBodyLike, id: string): Promise<StoredReceiptEnvelope | null> {
@@ -342,24 +350,37 @@ export class R2ReceiptStore implements ReceiptStore {
 
   private async backfillIndexes(expireBefore?: string): Promise<number> {
     let initialized = false;
+    let pendingWrites = false;
     for await (const key of this.listKeys(INDEX_META)) {
       if (key === RECEIPT_INDEX_READY) {
         initialized = true;
         continue;
       }
-      // A failed index write leaves a targeted retry pointer alongside the marker.
-      const id = key.slice(INDEX_META.length);
-      if (!SAFE_RECEIPT_ID_REGEX.test(id)) continue;
+      // Legacy pointers are just the ID. A separate version per write prevents
+      // an older retry from acknowledging a concurrent replacement's intent.
+      const [id, version] = key.slice(INDEX_META.length).split('/');
+      if (!id || !SAFE_RECEIPT_ID_REGEX.test(id)) continue;
       const obj = await this.bucket.get(receiptKey(id));
-      if (obj) {
-        const envelope = await readEnvelope(obj, id);
-        if (!envelope) continue;
-        await this.indexEnvelope(envelope);
+      const envelope = obj ? await readEnvelope(obj, id) : null;
+      if (obj && !envelope) continue;
+      if (version) {
+        const startedAt = Number(version.split('-')[0]);
+        if (envelope?.indexVersion !== version && Date.now() - startedAt < INDEX_INTENT_GRACE_MS) {
+          pendingWrites = true;
+          continue;
+        }
+        const intent = await this.bucket.get(key);
+        if (!intent) continue;
+        const previousHour = await intent.text();
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}$/.test(previousHour)) {
+          await this.removeFromHour(id, previousHour, true);
+        }
       }
+      if (envelope) await this.indexEnvelope(envelope);
       await this.bucket.delete(key);
     }
     if (initialized) {
-      this.ready = true;
+      this.ready = !pendingWrites;
       return 0;
     }
 
@@ -389,9 +410,21 @@ export class R2ReceiptStore implements ReceiptStore {
     deleted += await this.deleteReceiptKeys(expired);
     if (complete) {
       await this.bucket.put(RECEIPT_INDEX_READY, '');
-      this.ready = true;
+      this.ready = !pendingWrites;
     }
     return deleted;
+  }
+
+  private async removeFromHour(id: string, hour: string, includeIncidents: boolean): Promise<void> {
+    const remove = (records?: Record<string, unknown>) => {
+      if (!records || !Object.hasOwn(records, id)) return undefined;
+      delete records[id];
+      return records;
+    };
+    await Promise.all([
+      this.updateJson(`metrics/${hour}.json`, remove),
+      includeIncidents && this.updateJson(`incidents/${hour}.json`, remove),
+    ]);
   }
 
   private async updateHour(envelope: StoredReceiptEnvelope, remove = false): Promise<void> {
@@ -399,16 +432,15 @@ export class R2ReceiptStore implements ReceiptStore {
     const id = receipt.receiptId;
     const hour = hourOf(receipt.issuedAt);
     const incidents = extractIncidentsFromReceipts([receipt]);
+    if (remove) return this.removeFromHour(id, hour, incidents.length > 0);
     await Promise.all([
       this.updateJson<HourMetrics>(`metrics/${hour}.json`, (metrics = {}) => {
-        if (remove) delete metrics[id];
-        else metrics[id] = metricTuple(envelope);
+        metrics[id] = metricTuple(envelope);
         return metrics;
       }),
       incidents.length &&
         this.updateJson<HourIncidents>(`incidents/${hour}.json`, (records = {}) => {
-          if (remove) delete records[id];
-          else records[id] = { expiresMs: Date.parse(expiresAt), incidents };
+          records[id] = { expiresMs: Date.parse(expiresAt), incidents };
           return records;
         }),
     ]);
@@ -476,13 +508,14 @@ export class R2ReceiptStore implements ReceiptStore {
       }
     }
 
-    const envelope: StoredReceiptEnvelope = {
-      receipt: mergedReceipt,
-      createdAt,
-      expiresAt,
-    };
-    await this.writeEnvelope(envelope);
+    const indexVersion = `${Date.now()}-${generateShardId()}`;
+    const envelope: StoredReceiptEnvelope = { receipt: mergedReceipt, indexVersion, createdAt, expiresAt };
+    // Persist the intent before the first ambiguous write. The prior hour is
+    // sufficient to remove obsolete samples, even if the old receipt is gone.
+    const intent = `${INDEX_META}${validated.receiptId}/${indexVersion}`;
+    await this.bucket.put(intent, existing ? hourOf(existing.receipt.issuedAt) : '');
     try {
+      await this.writeEnvelope(envelope);
       if (existing) {
         const obsolete = [expiryKey(existing), statusKey(existing)].filter(
           (key) => key !== expiryKey(envelope) && key !== statusKey(envelope),
@@ -498,9 +531,9 @@ export class R2ReceiptStore implements ReceiptStore {
         }
       }
       await this.indexEnvelope(envelope);
+      await this.bucket.delete(intent);
     } catch (error) {
       this.ready = false;
-      await this.bucket.put(INDEX_META + validated.receiptId, '');
       throw error;
     }
   }

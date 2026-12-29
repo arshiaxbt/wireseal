@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { z } from 'zod';
 import {
+  fetchBoundedText,
+  ProofTierSchema,
+  QuotaSourceSchema,
+  UpstreamProviderIdSchema,
   sha256Hex,
   WIRESEAL_HEADERS,
   type ModelSlugModifiers,
@@ -16,6 +21,11 @@ export const MIN_EDGE_CACHE_TTL_SECONDS = 30;
 export const MAX_EDGE_CACHE_TTL_SECONDS = 3600;
 export const MAX_STREAM_EDGE_CACHE_BYTES = 256 * 1024;
 const FALLBACK_MEMORY_CACHE_MAX_ENTRIES = 256;
+// In addition to entry count, bound the retained UTF-16 response text to at most 8 MiB.
+const FALLBACK_MEMORY_CACHE_MAX_CHARS = 4 * 1024 * 1024;
+const MAX_EDGE_ENTRY_BYTES = 16 * 1024 * 1024;
+const EDGE_READ_TIMEOUT_MS = 250;
+const EDGE_WRITE_TIMEOUT_MS = 1000;
 
 export type EdgeCacheHeaderStatus = 'HIT' | 'MISS' | 'BYPASS';
 
@@ -42,16 +52,42 @@ export interface CachedEdgeResponseEntry {
   readonly expiresAtMs: number;
 }
 
+const cachedMetadata = z.object({
+  bodyText: z.string().min(1),
+  contentType: z.string().max(128).regex(/^application\/(?:[\w.+-]+\+)?json(?:;[ \t]*charset=(?:"utf-8"|utf-8))?$/i),
+  modelServed: z.string().trim().min(1).max(512),
+  upstreamProvider: UpstreamProviderIdSchema,
+  proofTier: ProofTierSchema,
+  quotaSource: QuotaSourceSchema,
+  toolCallSafety: z.enum(['no-tools', 'schema-valid']).optional(),
+  compatFallbacks: z.array(z.enum(['json_schema', 'tool_arguments', 'unsupported_param'])).max(8).optional(),
+  promptTokens: z.number().int().nonnegative().nullable(),
+  completionTokens: z.number().int().nonnegative().nullable(),
+  structuredOutput: z.enum(['native', 'validated', 'repaired']).optional(),
+  cachedAtMs: z.number().int().nonnegative(),
+  expiresAtMs: z.number().int().nonnegative(),
+});
+
 interface MemoryCacheSlot {
   readonly entry: CachedEdgeResponseEntry;
 }
 
 const memoryFallbackCache = new Map<string, MemoryCacheSlot>();
+let memoryBodyChars = 0;
+
+function removeMemoryEntry(url: string): void {
+  const prior = memoryFallbackCache.get(url);
+  if (!prior) return;
+  memoryBodyChars -= prior.entry.bodyText.length;
+  memoryFallbackCache.delete(url);
+}
+
 // Only retain generations while puts are outstanding. Equal timestamps are common.
 const pendingEdgeWrites = new Map<string, symbol>();
 
 export function resetEdgeResponseCacheForTests(): void {
   memoryFallbackCache.clear();
+  memoryBodyChars = 0;
   pendingEdgeWrites.clear();
 }
 
@@ -577,32 +613,46 @@ export async function readEdgeResponseCache(
   cacheUrl: string,
   nowMs: number,
   killedProviders?: ReadonlySet<string>,
+  signal?: AbortSignal,
 ): Promise<CachedEdgeResponseEntry | null> {
+  if (signal?.aborted) return null;
+  let hit: CachedEdgeResponseEntry | null = null;
   const edgeCache = getEdgeCache();
   if (edgeCache) {
     try {
-      const matched = await edgeCache.match(new Request(cacheUrl, { method: 'GET' }));
-      if (matched) {
-        const parsed = (await matched.json()) as CachedEdgeResponseEntry;
-        if (parsed && typeof parsed.bodyText === 'string' && parsed.expiresAtMs > nowMs) {
-          return killedProviders?.has(parsed.upstreamProvider) ? null : parsed;
-        }
+      const { response, rawResponseBody } = await fetchBoundedText(
+        async url => (await edgeCache.match(new Request(url))) ?? new Response(null, { status: 404 }),
+        cacheUrl, { signal }, {
+          timeoutMs: EDGE_READ_TIMEOUT_MS,
+          maxBytes: MAX_EDGE_ENTRY_BYTES,
+          skipBody: response => response.status !== 200,
+        },
+      );
+      if (response.status === 200) {
+        const parsed = cachedMetadata.safeParse(JSON.parse(rawResponseBody));
+        const data = parsed.success ? parsed.data : null;
+        if (data && data.expiresAtMs > nowMs && data.cachedAtMs <= nowMs + 60_000 &&
+            data.expiresAtMs > data.cachedAtMs &&
+            data.expiresAtMs - data.cachedAtMs <= MAX_EDGE_CACHE_TTL_SECONDS * 1000) hit = data;
       }
     } catch {
-      // Fall through to memory cache / miss
+      // A stalled, oversized or malformed entry is a miss.
     }
   }
 
-  const memHit = memoryFallbackCache.get(cacheUrl);
-  if (!memHit) return null;
-  if (memHit.entry.expiresAtMs <= nowMs) {
-    memoryFallbackCache.delete(cacheUrl);
-    return null;
+  if (signal?.aborted) return null;
+  const local = memoryFallbackCache.get(cacheUrl);
+  if (local) {
+    if (local.entry.expiresAtMs <= nowMs || (hit && hit.cachedAtMs > local.entry.cachedAtMs)) {
+      removeMemoryEntry(cacheUrl);
+    } else {
+      // A failed refresh can leave an older response in the edge cache.
+      memoryFallbackCache.delete(cacheUrl);
+      memoryFallbackCache.set(cacheUrl, local);
+      hit = local.entry;
+    }
   }
-  // Refresh LRU order
-  memoryFallbackCache.delete(cacheUrl);
-  memoryFallbackCache.set(cacheUrl, memHit);
-  return killedProviders?.has(memHit.entry.upstreamProvider) ? null : memHit.entry;
+  return hit && !killedProviders?.has(hit.upstreamProvider) ? hit : null;
 }
 
 export async function writeEdgeResponseCache(
@@ -611,49 +661,62 @@ export async function writeEdgeResponseCache(
   ttlSeconds: number,
   nowMs: number,
 ): Promise<void> {
+  if (!Number.isFinite(ttlSeconds) || entry.bodyText.length > MAX_EDGE_ENTRY_BYTES) return;
   const clampedTtl = Math.max(
     MIN_EDGE_CACHE_TTL_SECONDS,
     Math.min(MAX_EDGE_CACHE_TTL_SECONDS, Math.round(ttlSeconds)),
   );
-  const fullEntry: CachedEdgeResponseEntry = {
+  const parsed = cachedMetadata.safeParse({
     ...entry,
     cachedAtMs: nowMs,
     expiresAtMs: nowMs + clampedTtl * 1000,
-  };
+  });
+  if (!parsed.success) return;
+  const fullEntry = parsed.data;
 
   const edgeCache = getEdgeCache();
   if (edgeCache) {
     const generation = Symbol();
     pendingEdgeWrites.set(cacheUrl, generation);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const cacheResponse = new Response(JSON.stringify(fullEntry), {
+      const serialized = JSON.stringify(fullEntry);
+      if (serialized.length > MAX_EDGE_ENTRY_BYTES ||
+          (serialized.length > MAX_EDGE_ENTRY_BYTES / 3 &&
+            new TextEncoder().encode(serialized).length > MAX_EDGE_ENTRY_BYTES)) return;
+      const cacheResponse = new Response(serialized, {
         status: 200,
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': `public, max-age=${clampedTtl}`,
         },
       });
-      await edgeCache.put(new Request(cacheUrl, { method: 'GET' }), cacheResponse);
-      if (pendingEdgeWrites.get(cacheUrl) === generation) {
-        memoryFallbackCache.delete(cacheUrl);
-      }
+      await Promise.race([
+        edgeCache.put(new Request(cacheUrl), cacheResponse),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Cache write timed out.')), EDGE_WRITE_TIMEOUT_MS);
+        }),
+      ]);
+      if (pendingEdgeWrites.get(cacheUrl) === generation) removeMemoryEntry(cacheUrl);
       return;
     } catch {
       if (pendingEdgeWrites.get(cacheUrl) !== generation) return;
     } finally {
+      clearTimeout(timer);
       if (pendingEdgeWrites.get(cacheUrl) === generation) pendingEdgeWrites.delete(cacheUrl);
     }
   } else {
     pendingEdgeWrites.delete(cacheUrl);
   }
 
-  if (memoryFallbackCache.has(cacheUrl)) {
-    memoryFallbackCache.delete(cacheUrl);
-  } else if (memoryFallbackCache.size >= FALLBACK_MEMORY_CACHE_MAX_ENTRIES) {
+  removeMemoryEntry(cacheUrl);
+  if (entry.bodyText.length > FALLBACK_MEMORY_CACHE_MAX_CHARS) return;
+  while (memoryFallbackCache.size >= FALLBACK_MEMORY_CACHE_MAX_ENTRIES ||
+      memoryBodyChars + entry.bodyText.length > FALLBACK_MEMORY_CACHE_MAX_CHARS) {
     const oldest = memoryFallbackCache.keys().next().value;
-    if (oldest !== undefined) {
-      memoryFallbackCache.delete(oldest);
-    }
+    if (oldest === undefined) break;
+    removeMemoryEntry(oldest);
   }
   memoryFallbackCache.set(cacheUrl, { entry: fullEntry });
+  memoryBodyChars += entry.bodyText.length;
 }

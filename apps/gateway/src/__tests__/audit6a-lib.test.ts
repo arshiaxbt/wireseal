@@ -775,3 +775,99 @@ describe('route selection', () => {
     ).rejects.toMatchObject({ status: 401, code: 'user_credential_required' });
   });
 });
+
+describe('response cache boundaries', () => {
+  const url = 'https://cache.wireseal.internal/v1/boundary';
+  const base = {
+    bodyText: '{"value":1}', contentType: 'application/json', modelServed: 'test',
+    upstreamProvider: 'openrouter', proofTier: 'T1-Audited', quotaSource: 'byok',
+    promptTokens: 1, completionTokens: null,
+  } as const;
+  const entry = { ...base, cachedAtMs: 100, expiresAtMs: 60100 };
+  const useEdge = (match: () => Promise<Response>, put = async () => {}) =>
+    vi.stubGlobal('caches', { default: { match, put } });
+
+  it.each([
+    { contentType: 'text/plain' }, { contentType: 'application/json\ninvalid' },
+    { quotaSource: 'other' }, { proofTier: 'other' }, { upstreamProvider: 'retired' },
+    { modelServed: '' }, { promptTokens: '1' }, { completionTokens: -1 }, { completionTokens: 1.5 },
+    { toolCallSafety: 'blocked-undeclared' }, { compatFallbacks: 'not-an-array' },
+    { structuredOutput: 'failed' }, { cachedAtMs: 70000 },
+    { expiresAtMs: 86400000 }, { expiresAtMs: '999999' },
+  ])('treats malformed metadata as a miss %#', async (patch) => {
+    useEdge(async () => Response.json({ ...entry, ...patch }));
+    expect(await readEdgeResponseCache(url, 1000)).toBeNull();
+  });
+
+  it.each([206, 302, 500])('ignores a cache response with status %i', async status => {
+    useEdge(async () => Response.json(entry, { status }));
+    expect(await readEdgeResponseCache(url, 1000)).toBeNull();
+  });
+
+  it.each(['headers', 'body', 'size', 'abort'] as const)('cancels a stalled or oversized cache read at %s', async mode => {
+    vi.useFakeTimers();
+    const match = deferred<Response>();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const signal = new AbortController();
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    const cached = new Response(body, {
+      headers: mode === 'size' ? { 'content-length': '999999999' } : {},
+    });
+    useEdge(() => mode === 'headers' ? match.promise : Promise.resolve(cached));
+    let state = 'waiting';
+    const result = readEdgeResponseCache(url, 1000, undefined, signal.signal).then(hit => {
+      state = hit === null ? 'miss' : 'hit';
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    if (mode === 'abort') signal.abort();
+    await vi.advanceTimersByTimeAsync(mode === 'size' || mode === 'abort' ? 0 : 300);
+    expect(state).toBe('miss');
+    if (mode === 'headers') match.resolve(cached);
+    await result;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('settles a stalled write, prefers the recent fallback over a stale edge hit and respects its TTL', async () => {
+    vi.useFakeTimers();
+    useEdge(async () => Response.json(entry), () => new Promise<void>(() => {}));
+    let written = false;
+    const pending = writeEdgeResponseCache(url, { ...base, bodyText: 'newer' }, 120, 500)
+      .then(() => { written = true; });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(written).toBe(true);
+    await pending;
+    expect((await readEdgeResponseCache(url, 1000))?.bodyText).toBe('newer');
+    expect(await readEdgeResponseCache(url, 130000)).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('evicts the oldest large local entry by total size and accounts for replacement', async () => {
+    vi.stubGlobal('caches', undefined);
+    const large = { ...base, bodyText: 'a'.repeat(1024 * 1024) };
+    for (let i = 0; i < 4; i++) await writeEdgeResponseCache(url + i, large, 60, 100);
+    for (let i = 0; i < 5; i++) await writeEdgeResponseCache(url + 1, large, 60, 200);
+    expect(Boolean(await readEdgeResponseCache(url + 0, 1000))).toBe(true);
+    await writeEdgeResponseCache(url + 4, large, 60, 300);
+    expect(Boolean(await readEdgeResponseCache(url + 2, 1000))).toBe(false);
+    expect(Boolean(await readEdgeResponseCache(url + 1, 1000))).toBe(true);
+    expect(Boolean(await readEdgeResponseCache(url + 0, 1000))).toBe(true);
+    await writeEdgeResponseCache(url + 5, { ...base, bodyText: 'a'.repeat(5 * 1024 * 1024) }, 60, 500);
+    expect(Boolean(await readEdgeResponseCache(url + 5, 1000))).toBe(false);
+    expect(Boolean(await readEdgeResponseCache(url + 0, 1000))).toBe(true);
+  });
+
+  it('applies the same metadata rules before storing a local fallback', async () => {
+    vi.stubGlobal('caches', undefined);
+    await writeEdgeResponseCache(url, { ...base, contentType: 'text/plain' }, 60, 100);
+    expect(await readEdgeResponseCache(url, 1000)).toBeNull();
+  });
+
+  it('never retains a non-finite fallback TTL indefinitely', async () => {
+    vi.stubGlobal('caches', undefined);
+    await writeEdgeResponseCache(url, base, Number.NaN, 0);
+    expect(await readEdgeResponseCache(url, 3600001)).toBeNull();
+  });
+});

@@ -2022,7 +2022,7 @@ async function handleDelegateSubtaskTool(
         : {}),
       normalizedBody: { ...normalizedRequest, ...(revision ? { combo: revision } : {}) },
     });
-    const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders);
+    const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders, c.req.raw.signal);
     const cachedHit =
       rawCachedHit &&
       !(isPinnedRequest && rawCachedHit.modelServed !== canonicalPinnedModelId)

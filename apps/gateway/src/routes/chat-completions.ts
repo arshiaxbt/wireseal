@@ -758,7 +758,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         ...(structured ? { structuredSync: true } : {}),
       },
     });
-    const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders);
+    const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders, c.req.raw.signal);
     const storedStatus = rawCachedHit && 'structuredOutput' in rawCachedHit
       ? rawCachedHit.structuredOutput
       : undefined;

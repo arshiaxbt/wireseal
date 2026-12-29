@@ -1277,7 +1277,7 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
           : {}),
         normalizedBody: cacheNormalizedBody ?? new TextDecoder().decode(requestBytes),
       });
-      const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders);
+      const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders, c.req.raw.signal);
       if (rawCachedHit) {
         const served = mediaChain(preResolved, expectedModalities, allowFallback || neverStop)
           .find((model) => model.id === rawCachedHit.modelServed);

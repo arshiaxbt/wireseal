@@ -798,6 +798,7 @@ export function emitGatewayTelemetryAndObservability(options: {
         quotaSource: options.quotaSource,
         modelId: options.modelServed,
         status: options.status,
+        ...(options.silentSwapDetected ? { silentSwap: true, errorCode: 'silent_swap' } : {}),
         ttftMs: options.ttftMs,
         latencyMs: options.latencyMs,
         completionTokens: options.completionTokens,

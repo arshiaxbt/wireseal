@@ -239,6 +239,7 @@ function buildCooldownExhaustedError(
   minCooldownSeconds: number | null,
   reasons: ReadonlySet<string>,
   context?: {
+    readonly zdrOnly?: boolean;
     readonly exhaustedProviders?: readonly WiresealExhaustedProviderInfo[];
     readonly requiredProviders?: readonly UpstreamProviderId[];
     readonly connectedProviders?: readonly UpstreamProviderId[];
@@ -261,6 +262,15 @@ function buildCooldownExhaustedError(
     suggestedModifiers: [':never-stop'],
   };
 
+  if (context?.zdrOnly) {
+    return new RouteResolutionError({
+      status: 429,
+      code: 'all_provider_routes_rate_limited',
+      message: `Connected ZDR routes for ${subject}${exhaustedSuffix} are cooling down. Retry after ${retryAfter}s.`,
+      retryAfterSeconds: retryAfter,
+      wireseal,
+    });
+  }
   if (hasBalance && !hasNonBalance) {
     return new RouteResolutionError({
       status: 402,
@@ -798,7 +808,7 @@ export async function loadModelStatusMap(
   return out;
 }
 
-function isRouteQuarantined(
+export function isRouteQuarantined(
   status: NormalizedModelStatusEntry | undefined,
   provider: UpstreamProviderId,
 ): boolean {
@@ -1315,7 +1325,7 @@ function expandCandidatesForModel(options: {
 }): {
   readonly candidates: RouteCandidate[];
   readonly skippedQuarantined: boolean;
-  readonly skippedZdr: boolean;
+  readonly connectedZdr: boolean;
   readonly skippedOffline: boolean;
   readonly skippedOfflineConnectedProviders: readonly UpstreamProviderId[];
   readonly skippedOfflineZeroSignupProviders: readonly UpstreamProviderId[];
@@ -1350,7 +1360,7 @@ function expandCandidatesForModel(options: {
 
   const candidates: RouteCandidate[] = [];
   let skippedQuarantined = false;
-  let skippedZdr = false;
+  let connectedZdr = false;
   let skippedOffline = false;
   const skippedOfflineConnectedProviders: UpstreamProviderId[] = [];
   const skippedOfflineZeroSignupProviders: UpstreamProviderId[] = [];
@@ -1376,70 +1386,8 @@ function expandCandidatesForModel(options: {
     return health?.state === 'pruned' && poolLimit(route.provider, health.lastErrorCode) &&
       userCreds.get(route.provider)?.some((cred) => cred.quotaSource !== 'zero-signup-cloud');
   });
-  if (modelPrunedByHealth && !personalQuotaAvailable) {
-    return {
-      candidates,
-      skippedQuarantined: false,
-      skippedZdr: false,
-      skippedOffline: true,
-      skippedOfflineConnectedProviders: model.routes
-        .filter((r) => !restrictProvider || r.provider === restrictProvider)
-        .map((r) => r.provider)
-        .filter(
-          (p, idx, arr) =>
-            arr.indexOf(p) === idx &&
-            (userCreds.get(p) ?? []).some((cred) => cred.quotaSource !== 'zero-signup-cloud'),
-        ),
-      skippedOfflineZeroSignupProviders: model.routes
-        .map((r) => r.provider)
-        .filter(
-          (p, idx, arr) =>
-            arr.indexOf(p) === idx &&
-            ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(p) &&
-            (userCreds.get(p) ?? []).length > 0,
-        ),
-      skippedPruned: true,
-      ...(prunedReason ? { prunedReason } : {}),
-      skippedCooldown: false,
-      skippedProviderFilter: false,
-      skippedCooldownReasons,
-      exhaustedProviders,
-      minCooldownSeconds: null,
-      missingCredential: false,
-    };
-  }
-
-  if (isModelMarkedOffline(model, personalQuotaAvailable ? undefined : status, cachedCatalog, providerOutages, nowMs)) {
-    return {
-      candidates,
-      skippedQuarantined: false,
-      skippedZdr: false,
-      skippedOffline: true,
-      skippedOfflineConnectedProviders: model.routes
-        .filter((r) => !restrictProvider || r.provider === restrictProvider)
-        .map((r) => r.provider)
-        .filter(
-          (p, idx, arr) =>
-            arr.indexOf(p) === idx &&
-            (userCreds.get(p) ?? []).some((cred) => cred.quotaSource !== 'zero-signup-cloud'),
-        ),
-      skippedOfflineZeroSignupProviders: model.routes
-        .map((r) => r.provider)
-        .filter(
-          (p, idx, arr) =>
-            arr.indexOf(p) === idx &&
-            ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(p) &&
-            (userCreds.get(p) ?? []).length > 0,
-        ),
-      skippedPruned: false,
-      skippedCooldown: false,
-      skippedProviderFilter: false,
-      skippedCooldownReasons,
-      exhaustedProviders,
-      minCooldownSeconds: null,
-      missingCredential: false,
-    };
-  }
+  const modelOffline = (modelPrunedByHealth && !personalQuotaAvailable) ||
+    isModelMarkedOffline(model, personalQuotaAvailable ? undefined : status, cachedCatalog, providerOutages, nowMs);
 
   let baseRoutes: readonly UpstreamRoute[] = restrictProvider
     ? model.routes.filter((r) => r.provider === restrictProvider)
@@ -1516,15 +1464,9 @@ function expandCandidatesForModel(options: {
   const proofTier: ProofTier = status?.proofTier ?? 'T1-Audited';
 
   for (const route of sortedRoutes) {
-    if (zdrOnly && route.privacyPolicy !== 'zdr') {
-      skippedZdr = true;
-      continue;
-    }
-
-    if (isRouteQuarantined(status, route.provider)) {
-      skippedQuarantined = true;
-      continue;
-    }
+    if (zdrOnly && route.privacyPolicy !== 'zdr') continue;
+    const connected = (userCreds.get(route.provider)?.length ?? 0) > 0;
+    if (route.privacyPolicy === 'zdr' && connected) connectedZdr = true;
 
     const hasConnectedCredForRoute = (userCreds.get(route.provider) ?? []).some(
       (cred) => cred.quotaSource !== 'zero-signup-cloud',
@@ -1534,7 +1476,7 @@ function expandCandidatesForModel(options: {
       (userCreds.get(route.provider) ?? []).length > 0;
     const recordOfflineConnected = () => {
       if (
-        hasConnectedCredForRoute &&
+        (hasConnectedCredForRoute || (zdrOnly && connected)) &&
         !skippedOfflineConnectedProviders.includes(route.provider)
       ) {
         skippedOfflineConnectedProviders.push(route.provider);
@@ -1547,6 +1489,16 @@ function expandCandidatesForModel(options: {
       }
     };
 
+    if (modelOffline) {
+      skippedOffline = true;
+      skippedPruned = modelPrunedByHealth;
+      recordOfflineConnected();
+      continue;
+    }
+    if (isRouteQuarantined(status, route.provider)) {
+      if (!zdrOnly || connected) skippedQuarantined = true;
+      continue;
+    }
     const routeHealth = healthEntry?.routes[`${route.provider}:${route.upstreamModelId}`];
     const sharedQuotaExhausted = routeHealth?.state === 'pruned' && poolLimit(route.provider, routeHealth.lastErrorCode);
     if ((routeHealth?.state === 'pruned' || modelPrunedByHealth) &&
@@ -1634,7 +1586,7 @@ function expandCandidatesForModel(options: {
   return {
     candidates,
     skippedQuarantined,
-    skippedZdr,
+    connectedZdr,
     skippedOffline,
     skippedOfflineConnectedProviders,
     skippedOfflineZeroSignupProviders,
@@ -1981,7 +1933,7 @@ export async function planRouteExecution(options: {
   // === Branch D: Inline Ordered Auto-Switch Chain (`model1,model2,model3[:zdr][:fast]`) ===
   if (inlineChain) {
     let allCandidates: RouteCandidate[] = [];
-    let anySkippedZdr = false;
+    let connectedZdr = false;
     let anySkippedQuarantined = false;
     let anySkippedCooldown = false;
     let anySkippedProviderFilter = false;
@@ -2032,7 +1984,7 @@ export async function planRouteExecution(options: {
         });
         if (retryAtMs === undefined) {
           for (const provider of res.skippedOfflineConnectedProviders) offlineConnected.add(provider);
-          if (res.skippedZdr) anySkippedZdr = true;
+          if (res.connectedZdr) connectedZdr = true;
           if (res.skippedQuarantined) anySkippedQuarantined = true;
           if (res.skippedProviderFilter) anySkippedProviderFilter = true;
           if (res.skippedCooldown) {
@@ -2084,7 +2036,7 @@ export async function planRouteExecution(options: {
           message: `API key scope does not permit any model in chain "${inlineChain.raw}".`,
         });
       }
-      if (effectiveZdrOnly && (anySkippedZdr || !anyConnectedRouteFound)) {
+      if (effectiveZdrOnly && !connectedZdr) {
         throw new RouteResolutionError({
           status: 422,
           code: 'zdr_route_unavailable',
@@ -2097,7 +2049,7 @@ export async function planRouteExecution(options: {
           },
         });
       }
-      if (anySkippedProviderFilter && !anySkippedCooldown) {
+      if (anySkippedProviderFilter && !anySkippedCooldown && !effectiveZdrOnly) {
         throw new RouteResolutionError({
           status: 422,
           code: 'provider_routing_no_match',
@@ -2115,6 +2067,7 @@ export async function planRouteExecution(options: {
           minCooldownSeconds,
           skippedCooldownReasons,
           {
+            zdrOnly: effectiveZdrOnly,
             exhaustedProviders: chainExhaustedProviders,
             requiredProviders: inlineRequiredProviders,
             connectedProviders,
@@ -2167,7 +2120,7 @@ export async function planRouteExecution(options: {
 
     const comboZdrOnly = effectiveZdrOnly || preset.zdrOnly;
     let allCandidates: RouteCandidate[] = [];
-    let anySkippedZdr = false;
+    let connectedZdr = false;
     let anySkippedQuarantined = false;
     let anySkippedCooldown = false;
     let anySkippedProviderFilter = false;
@@ -2229,7 +2182,7 @@ export async function planRouteExecution(options: {
         });
         if (retryAtMs === undefined) {
           for (const provider of res.skippedOfflineConnectedProviders) offlineConnected.add(provider);
-          if (res.skippedZdr) anySkippedZdr = true;
+          if (res.connectedZdr) connectedZdr = true;
           if (res.skippedQuarantined) anySkippedQuarantined = true;
           if (res.skippedProviderFilter) anySkippedProviderFilter = true;
           if (res.skippedCooldown) {
@@ -2282,7 +2235,7 @@ export async function planRouteExecution(options: {
           message: `API key scope does not permit any model in combo "${preset.slug}".`,
         });
       }
-      if (comboZdrOnly && (anySkippedZdr || !anyConnectedRouteFound)) {
+      if (comboZdrOnly && !connectedZdr) {
         throw new RouteResolutionError({
           status: 422,
           code: 'zdr_route_unavailable',
@@ -2295,7 +2248,7 @@ export async function planRouteExecution(options: {
           },
         });
       }
-      if (anySkippedProviderFilter && !anySkippedCooldown) {
+      if (anySkippedProviderFilter && !anySkippedCooldown && !comboZdrOnly) {
         throw new RouteResolutionError({
           status: 422,
           code: 'provider_routing_no_match',
@@ -2313,6 +2266,7 @@ export async function planRouteExecution(options: {
           minCooldownSeconds,
           skippedCooldownReasons,
           {
+            zdrOnly: comboZdrOnly,
             exhaustedProviders: comboExhaustedProviders,
             requiredProviders: comboRequiredProviders,
             connectedProviders,
@@ -2397,7 +2351,7 @@ export async function planRouteExecution(options: {
       ),
     ];
 
-    let anySkippedZdr = false;
+    let connectedZdr = false;
     let anySkippedQuarantined = false;
     let anySkippedCooldown = false;
     let anySkippedProviderFilter = false;
@@ -2438,7 +2392,7 @@ export async function planRouteExecution(options: {
         });
         if (retryAtMs === undefined) {
           for (const provider of res.skippedOfflineConnectedProviders) offlineConnected.add(provider);
-          if (res.skippedZdr) anySkippedZdr = true;
+          if (res.connectedZdr) connectedZdr = true;
           if (res.skippedQuarantined) anySkippedQuarantined = true;
           if (res.skippedProviderFilter) anySkippedProviderFilter = true;
           if (res.skippedCooldown) {
@@ -2532,7 +2486,7 @@ export async function planRouteExecution(options: {
     }
 
     if (allCandidates.length === 0) {
-      if (effectiveZdrOnly && (anySkippedZdr || !anyConnectedRouteFound)) {
+      if (effectiveZdrOnly && !connectedZdr) {
         throw new RouteResolutionError({
           status: 422,
           code: 'zdr_route_unavailable',
@@ -2545,7 +2499,7 @@ export async function planRouteExecution(options: {
           },
         });
       }
-      if (anySkippedProviderFilter && !anySkippedCooldown) {
+      if (anySkippedProviderFilter && !anySkippedCooldown && !effectiveZdrOnly) {
         throw new RouteResolutionError({
           status: 422,
           code: 'provider_routing_no_match',
@@ -2563,6 +2517,7 @@ export async function planRouteExecution(options: {
           minCooldownSeconds,
           skippedCooldownReasons,
           {
+            zdrOnly: effectiveZdrOnly,
             exhaustedProviders: aliasExhaustedProviders,
             requiredProviders: aliasRequiredProviders,
             connectedProviders,
@@ -2656,6 +2611,9 @@ export async function planRouteExecution(options: {
 
   let fallbackModelIds: string[] = [];
   let anyFallbackSkippedCooldown = false;
+  let connectedZdr = primary.connectedZdr;
+  let zdrQuarantined = primary.skippedQuarantined;
+  const offlineZdrProviders = new Set(primary.skippedOfflineConnectedProviders);
   let fallbackMinCooldownSeconds: number | null = null;
   const fallbackCooldownReasons = new Set<string>();
   const fallbackExhaustedProviders: WiresealExhaustedProviderInfo[] = [];
@@ -2685,6 +2643,11 @@ export async function planRouteExecution(options: {
         nowMs,
         liveSpeedMap,
       });
+      if (effectiveZdrOnly && fb.connectedZdr) {
+        connectedZdr = true;
+        zdrQuarantined ||= fb.skippedQuarantined;
+        for (const provider of fb.skippedOfflineConnectedProviders) offlineZdrProviders.add(provider);
+      }
       if (retryAtMs === undefined && fb.skippedCooldown) {
         anyFallbackSkippedCooldown = true;
         for (const r of fb.skippedCooldownReasons) {
@@ -2826,8 +2789,7 @@ export async function planRouteExecution(options: {
       }
     }
 
-    // An all-ZDR model skips no routes for privacy, even with an empty vault.
-    if (effectiveZdrOnly && (primary.skippedZdr || !pinnedRequiredProviders.some(p => userCreds.has(p)))) {
+    if (effectiveZdrOnly && !connectedZdr) {
       throw new RouteResolutionError({
         status: 422,
         code: 'zdr_route_unavailable',
@@ -2840,7 +2802,7 @@ export async function planRouteExecution(options: {
         },
       });
     }
-    if (primary.skippedProviderFilter && !anyEffectiveCooldown) {
+    if (primary.skippedProviderFilter && !anyEffectiveCooldown && !effectiveZdrOnly) {
       throw new RouteResolutionError({
         status: 422,
         code: 'provider_routing_no_match',
@@ -2864,13 +2826,14 @@ export async function planRouteExecution(options: {
         combinedMinCooldownSeconds,
         combinedCooldownReasons,
         {
+          zdrOnly: effectiveZdrOnly,
           exhaustedProviders: combinedExhausted,
           requiredProviders: pinnedRequiredProviders,
           connectedProviders: effectiveConnectedProviders,
         },
       );
     }
-    if (primary.skippedQuarantined && !primary.missingCredential) {
+    if (effectiveZdrOnly ? zdrQuarantined : primary.skippedQuarantined && !primary.missingCredential) {
       throw new RouteResolutionError({
         status: 503,
         code: 'route_quarantined',
@@ -2884,6 +2847,12 @@ export async function planRouteExecution(options: {
           suggestedModifiers: [':never-stop', ':fallback'],
         },
       });
+    }
+    if (effectiveZdrOnly && offlineZdrProviders.size > 0) {
+      throw buildModelOfflineError(
+        `Model "${targetModel.id}"`, [...offlineZdrProviders], pinnedRequiredProviders,
+        effectiveConnectedProviders, primary.prunedReason,
+      );
     }
     const primaryHealth = healthSnapshot?.models[targetModel.id];
     const modelFullyPruned =
@@ -3214,7 +3183,7 @@ export async function executeRoutedInference(options: {
       }
 
       // V5.0 Session-Sticky Provider Affinity: remember healthy provider for 10 minutes per session
-      if (sessionKey) {
+      if (sessionKey && (upstream.stream || !upstream.silentSwapDetected)) {
         recordSessionStickyProvider(sessionKey, candidate.route.provider, responseObservedAtMs);
       }
 

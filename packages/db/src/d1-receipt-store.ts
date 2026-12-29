@@ -5,6 +5,8 @@ import {
   WiresealReceiptSchema,
   type CompactionWindowSummary24h,
   type HourlyMetricBucket,
+  type IncidentFilter,
+  type ReceiptRouteMetrics,
   type IncidentRecord,
   type MerkleReceiptUpdate,
   type ModelChallengeState,
@@ -158,6 +160,8 @@ interface CompactionAggregateRow {
   readonly model_id: string;
   readonly hour_utc: string | null;
   readonly calls: number;
+  readonly provider: WiresealReceipt['upstreamProvider'];
+  readonly successes: number;
   readonly swaps: number;
   readonly blocked: number;
   readonly checked: number;
@@ -441,7 +445,7 @@ export class D1ReceiptStore implements ReceiptStore {
             .prepare(
               `SELECT receipt_id, receipt_json, merkle_index, merkle_root, issued_at, created_at, expires_at
                FROM receipts
-               WHERE merkle_index IS NULL
+               WHERE merkle_index IS NULL AND upstream_provider <> 'wireseal-sandbox'
                  AND expires_at > ?
                  AND (
                    issued_at > ?
@@ -466,7 +470,7 @@ export class D1ReceiptStore implements ReceiptStore {
             .prepare(
               `SELECT receipt_id, receipt_json, merkle_index, merkle_root, issued_at, created_at, expires_at
                FROM receipts
-               WHERE merkle_index IS NULL AND expires_at > ?
+               WHERE merkle_index IS NULL AND expires_at > ? AND upstream_provider <> 'wireseal-sandbox'
                ORDER BY issued_at ASC, created_at ASC, receipt_id ASC
                LIMIT ?`,
             )
@@ -552,7 +556,22 @@ export class D1ReceiptStore implements ReceiptStore {
     return (await this.getCompactionWindowSummary24h(sinceIso)).hourlyByModel;
   }
 
-  async getCompactionWindowSummary24h(sinceIso: string): Promise<CompactionWindowSummary24h> {
+  async getRouteMetrics24h(sinceIso: string, untilIso: string): Promise<ReceiptRouteMetrics[]> {
+    const rows = await this.aggregateReceipts(sinceIso, untilIso);
+    return rows.map((row) => ({
+      modelId: row.model_id,
+      provider: row.provider,
+      observedCalls24h: row.calls,
+      successCount24h: row.successes,
+      silentSwapCount24h: row.swaps,
+      p50TtftMs: row.median_ttft === null ? null : Number(row.median_ttft.toFixed(1)),
+      p50TokPerSec: row.median_tps === null ? null : Number(row.median_tps.toFixed(1)),
+      lastObservedAt: row.latest_at,
+    }));
+  }
+
+  // Observatory needs provider-specific totals. The compactor also needs model-wide hourly buckets.
+  private async aggregateReceipts(sinceIso: string, routeWindowEnd?: string) {
     const sinceMs = Date.parse(sinceIso);
     const normalizedSince = Number.isFinite(sinceMs) ? new Date(sinceMs).toISOString() : sinceIso;
 
@@ -562,7 +581,8 @@ export class D1ReceiptStore implements ReceiptStore {
     const result = await this.db
       .prepare(
         `WITH samples AS (
-           SELECT model_served AS model_id, receipt_id, issued_at, created_at, rowid AS seq,
+           SELECT model_served AS model_id, ${routeWindowEnd ? 'upstream_provider' : 'NULL'} AS provider,
+                  receipt_id, issued_at, created_at, rowid AS seq,
                   strftime('%Y-%m-%dT%H:00:00Z', issued_at) AS hour_utc,
                   CASE WHEN ttft_ms >= 0 THEN ttft_ms END AS ttft,
                   CASE WHEN completion_tokens > 0 AND latency_ms > 0 THEN
@@ -572,24 +592,27 @@ export class D1ReceiptStore implements ReceiptStore {
                   END AS tok_per_sec,
                   silent_swap_detected, tool_call_safety
            FROM receipts INDEXED BY idx_receipts_issued_at
-           WHERE issued_at >= ? AND expires_at > ?
+           WHERE issued_at >= ? AND expires_at > ? AND upstream_provider <> 'wireseal-sandbox'
+             ${routeWindowEnd ? 'AND issued_at <= ?' : ''}
          ), buckets AS (
-           SELECT model_id, receipt_id, issued_at, created_at, seq,
+           SELECT model_id, provider, receipt_id, issued_at, created_at, seq,
                   CASE WHEN hourly THEN hour_utc END AS hour_utc,
                   ttft, tok_per_sec, silent_swap_detected, tool_call_safety
-           FROM samples CROSS JOIN (SELECT 0 AS hourly UNION ALL SELECT 1)
+           FROM samples CROSS JOIN (SELECT 0 AS hourly ${routeWindowEnd ? '' : 'UNION ALL SELECT 1'})
          ), ranked AS (
            SELECT *,
-                  COUNT(*) OVER (PARTITION BY model_id, hour_utc) AS calls,
+                  COUNT(*) OVER (PARTITION BY model_id, provider, hour_utc) AS calls,
                   COUNT(ttft) OVER bucket AS n_ttft,
                   COUNT(tok_per_sec) OVER bucket AS n_tps,
                   ROW_NUMBER() OVER (bucket ORDER BY ttft NULLS LAST) AS ttft_rank,
                   ROW_NUMBER() OVER (bucket ORDER BY tok_per_sec NULLS LAST) AS tps_rank,
                   ROW_NUMBER() OVER (bucket ORDER BY issued_at DESC, created_at DESC, seq DESC) AS newest
            FROM buckets
-           WINDOW bucket AS (PARTITION BY model_id, hour_utc)
+           WINDOW bucket AS (PARTITION BY model_id, provider, hour_utc)
          ), totals AS (
-           SELECT model_id, hour_utc, MAX(calls) AS calls,
+           SELECT model_id, provider, hour_utc, MAX(calls) AS calls,
+                  COUNT(*) FILTER (WHERE silent_swap_detected = 0 AND
+                    COALESCE(tool_call_safety, '') NOT IN ('blocked-undeclared', 'malformed-json')) AS successes,
                   SUM(silent_swap_detected = 1) AS swaps,
                   COUNT(*) FILTER (WHERE tool_call_safety = 'blocked-undeclared') AS blocked,
                   COUNT(*) FILTER (WHERE tool_call_safety IN ('schema-valid', 'blocked-undeclared', 'malformed-json')) AS checked,
@@ -598,23 +621,28 @@ export class D1ReceiptStore implements ReceiptStore {
                   AVG(tok_per_sec) FILTER (WHERE tps_rank IN ((n_tps + 1) / 2, (n_tps + 2) / 2)) AS median_tps,
                   MAX(receipt_id) FILTER (WHERE newest = 1) AS latest_id,
                   MAX(issued_at) AS latest_at,
-                  ROW_NUMBER() OVER (PARTITION BY model_id ORDER BY hour_utc DESC) AS recency
+                  ROW_NUMBER() OVER (PARTITION BY model_id, provider ORDER BY hour_utc DESC) AS recency
            FROM ranked
-           GROUP BY model_id, hour_utc
+           GROUP BY model_id, provider, hour_utc
          )
          SELECT * FROM totals WHERE hour_utc IS NULL OR recency <= 24
          ORDER BY model_id, hour_utc`,
       )
-      .bind(normalizedSince, new Date().toISOString())
+      .bind(normalizedSince, new Date().toISOString(), ...(routeWindowEnd ? [routeWindowEnd] : []))
       .all<CompactionAggregateRow>();
 
     if (!result.success) throw new Error('D1 compaction summary read failed');
+    return result.results ?? [];
+  }
+
+  async getCompactionWindowSummary24h(sinceIso: string): Promise<CompactionWindowSummary24h> {
+    const rows = await this.aggregateReceipts(sinceIso);
     // Keep the shared aggregator's JS rounding semantics, including midpoint ties.
     const passiveByModel: Record<string, PassiveModelMetrics> = {};
     const hourlyByModel: Record<string, HourlyMetricBucket[]> = Object.create(null);
     const latestByModel: CompactionWindowSummary24h['latestByModel'] = {};
-    for (const row of result.results ?? []) {
-      const okCalls = row.calls - row.swaps;
+    for (const row of rows) {
+      const okCalls = row.successes;
       const p50TtftMs = row.median_ttft === null ? null : Number(row.median_ttft.toFixed(1));
       const p50TokPerSec = row.median_tps === null ? null : Number(row.median_tps.toFixed(1));
       if (row.hour_utc !== null) {
@@ -630,11 +658,11 @@ export class D1ReceiptStore implements ReceiptStore {
       }
       passiveByModel[row.model_id] = {
         observedCalls24h: row.calls,
-        successCount24h: row.calls,
+        successCount24h: okCalls,
         rateLimit429Count24h: 0,
         p50TtftMs,
         p50TokPerSec,
-        modelMatchPct: Number(((okCalls / row.calls) * 100).toFixed(1)),
+        modelMatchPct: Number((((row.calls - row.swaps) / row.calls) * 100).toFixed(1)),
         toolSafetyPct: row.checked ? Number(((row.safe / row.checked) * 100).toFixed(1)) : null,
         silentSwapCount24h: row.swaps,
         toolBlockCount24h: row.blocked,
@@ -645,22 +673,21 @@ export class D1ReceiptStore implements ReceiptStore {
     return { passiveByModel, hourlyByModel, latestByModel };
   }
 
-  async listIncidents(limit = 50, sinceIso?: string): Promise<IncidentRecord[]> {
+  async listIncidents(limit = 50, sinceIso?: string, filter?: IncidentFilter): Promise<IncidentRecord[]> {
     const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 50;
     const nowIso = new Date().toISOString();
     const res = await this.db
       .prepare(
         `SELECT receipt_json, merkle_index, merkle_root
          FROM receipts
-         WHERE expires_at > ? AND issued_at >= ?
-           AND (
-             silent_swap_detected = 1
-             OR tool_call_safety IN ('blocked-undeclared', 'malformed-json')
-           )
+         WHERE expires_at > ? AND issued_at >= ? AND issued_at <= ?
+           AND upstream_provider <> 'wireseal-sandbox'
+           AND (silent_swap_detected = 1
+                ${filter?.silentSwapsOnly ? '' : "OR tool_call_safety IN ('blocked-undeclared', 'malformed-json')"})
          ORDER BY issued_at DESC
          LIMIT ?`,
       )
-      .bind(nowIso, sinceIso ?? '', safeLimit)
+      .bind(nowIso, sinceIso ?? '', filter?.untilIso ?? nowIso, safeLimit)
       .all<ReceiptRow>();
 
     const receipts: WiresealReceipt[] = [];
@@ -674,7 +701,7 @@ export class D1ReceiptStore implements ReceiptStore {
         );
       }
     }
-    return extractIncidentsFromReceipts(receipts, safeLimit);
+    return extractIncidentsFromReceipts(receipts, safeLimit, filter?.silentSwapsOnly);
   }
 
   async putTile(tilePath: string, data: Uint8Array): Promise<void> {
@@ -890,6 +917,14 @@ export class D1ReceiptStore implements ReceiptStore {
     }
 
     return committed;
+  }
+
+  async getLogEntryByReceiptId(receiptId: string): Promise<StoredLogEntry | null> {
+    const row = await this.db.prepare(
+      `SELECT merkle_index, receipt_id, leaf_hash_hex, payload_json, created_at
+       FROM tlog_entries WHERE receipt_id = ?`,
+    ).bind(receiptId).first<LogEntryRow>();
+    return row ? parseLogEntryRow(row) : null;
   }
 
   async getLogEntry(merkleIndex: number): Promise<StoredLogEntry | null> {

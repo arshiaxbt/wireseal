@@ -11,7 +11,7 @@ import {
   resolveModelOrAlias,
   sha256Hex,
   signReceipt,
-  UPSTREAM_PROVIDER_IDS,
+  detectProviderFromKeyPrefix,
   type ModelStatusRecord,
   type ReceiptStore,
   type ToolCallSafety,
@@ -153,15 +153,11 @@ export async function executeLiveProof(
   }
   const { model } = resolved;
 
-  const providerKeys = parsed.upstreamOverride
-    ? { [parsed.upstreamOverride]: providerApiKey }
-    : Object.fromEntries(UPSTREAM_PROVIDER_IDS.map((provider) => [provider, providerApiKey]));
-
-  const route = selectProbeRoute(model, {
-    upstreamOverride: parsed.upstreamOverride,
-    providerKeys,
-    requireConfigured: true,
-  });
+  const detected = detectProviderFromKeyPrefix(providerApiKey);
+  if (detected && parsed.upstreamOverride && detected !== parsed.upstreamOverride) {
+    throw new LiveProofError(400, 'route_unavailable', 'Provider key conflicts with upstreamOverride');
+  }
+  const route = selectProbeRoute(model, { upstreamOverride: parsed.upstreamOverride ?? detected ?? undefined });
   if (!route) {
     throw new LiveProofError(
       400,
@@ -172,6 +168,7 @@ export async function executeLiveProof(
     );
   }
 
+  const providerKeys = { [route.provider]: providerApiKey };
   const probeTrack = resolveAdaptiveProbeTrack(model, route);
   const profile = getModelFingerprintProfile(model.family, probeTrack === 'track-a-logprob');
   const upstreamOrigin = computeUpstreamOrigin(route.provider);

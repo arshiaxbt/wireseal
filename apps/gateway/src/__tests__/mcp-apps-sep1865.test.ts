@@ -22,7 +22,7 @@ import {
   MCP_APP_URIS,
 } from '../lib/mcp-apps.js';
 import { createSignedWiresealReceipt } from '../lib/receipt-stream.js';
-import { MockKVNamespace } from './helpers.js';
+import { MockKVNamespace, seedApiKeyInKv } from './helpers.js';
 
 let testPrivateKeyB64 = '';
 const TEST_KEY_ID = 'ws-sep1865-test-key';
@@ -51,6 +51,7 @@ async function rpcCall(
   path: '/mcp' | '/docs/mcp',
   method: string,
   params?: Record<string, unknown>,
+  apiKey?: string,
 ) {
   const res = await app.request(
     `https://api.wireseal.dev${path}`,
@@ -59,6 +60,7 @@ async function rpcCall(
       headers: {
         'Content-Type': 'application/json',
         'Mcp-Method': method,
+        ...(apiKey ? { Authorization: 'Bearer ' + apiKey } : {}),
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -217,6 +219,11 @@ describe('SEP-1865 MCP Apps (io.modelcontextprotocol/ui) & wireseal_can_run Pref
         expect(html).toContain("'tools/call'");
         expect(html).toContain("'ui/message'");
 
+        if (uri === MCP_APP_URIS.RECEIPT_VERIFIER) {
+          expect(html).toContain('res.merkle.checkpoint_valid === true && res.merkle.inclusion_valid === true');
+          expect(html).not.toContain('receipt.redactActive');
+        }
+
         // Server-specific tool binding embedded cleanly
         expect(html).toContain(expectedToolsByServer[path][uri]!);
 
@@ -238,10 +245,37 @@ describe('SEP-1865 MCP Apps (io.modelcontextprotocol/ui) & wireseal_can_run Pref
     }
   });
 
+  it('accepts bridge messages only from the parent and pins its initialization origin', async () => {
+    const read = await rpcCall(createGatewayApp(), createEnv(), '/mcp', 'resources/read', {
+      uri: MCP_APP_URIS.MODEL_PICKER,
+    });
+    const html = (read.result!.contents as { text: string }[])[0]!.text;
+    const source = html.slice(html.indexOf('function createMcpAppBridge'), html.indexOf('global.WiresealApp ='));
+    const destinations: string[] = [];
+    const parent = { postMessage: (_msg: unknown, origin: string) => destinations.push(origin) };
+    let receive!: (event: unknown) => void;
+    const inputs: unknown[] = [];
+    vm.runInNewContext(source + 'createMcpAppBridge({}, handlers)', {
+      window: { parent, addEventListener: (_: string, handler: typeof receive) => { receive = handler; } },
+      requestAnimationFrame: () => {}, handlers: { onToolInput: (args: unknown) => inputs.push(args) },
+    });
+    const origin = 'https://host.test';
+    const init = { jsonrpc: '2.0', id: 1, result: {} };
+    receive({ source: {}, origin: 'https://unrelated.test', data: init });
+    receive({ source: parent, origin, data: init });
+    await Promise.resolve();
+    const data = { jsonrpc: '2.0', method: 'ui/notifications/tool-input', params: 'accepted' };
+    receive({ source: {}, origin, data });
+    receive({ source: parent, origin: 'https://unrelated.test', data });
+    receive({ source: parent, origin, data });
+    expect(inputs).toEqual(['accepted']);
+    expect(destinations).toEqual(['*', origin]);
+  });
+
   it('binds _meta.ui.resourceUri on all 3 tools and returns both text content and structuredContent on /mcp and /docs/mcp', async () => {
     const receiptStore = new InMemoryReceiptStore();
     const env = createEnv();
-    const app = createGatewayApp({ receiptStore });
+    const app = createGatewayApp({ receiptStore, now: () => Date.parse('2026-12-29T01:00:00Z') });
 
     // Seed a valid Ed25519 receipt and a silent-swap receipt in the public receipt store
     const validReceiptId = generateReceiptId();
@@ -301,6 +335,10 @@ describe('SEP-1865 MCP Apps (io.modelcontextprotocol/ui) & wireseal_can_run Pref
       failoverCount: 0,
     });
     await receiptStore.putReceipt(swapReceipt);
+    await receiptStore.putReceipt({ ...validReceipt, receiptId: generateReceiptId(), upstreamProvider: 'groq' });
+    await receiptStore.putReceipt({ ...swapReceipt, receiptId: generateReceiptId(), issuedAt: '2026-12-28T00:59:59.000Z' });
+    await receiptStore.putReceipt({ ...swapReceipt, receiptId: generateReceiptId(), silentSwapDetected: false,
+      toolCallSafety: 'malformed-json' });
 
     const serverCases: ReadonlyArray<{
       readonly path: '/mcp' | '/docs/mcp';
@@ -331,6 +369,12 @@ describe('SEP-1865 MCP Apps (io.modelcontextprotocol/ui) & wireseal_can_run Pref
         }>;
       }).tools;
 
+      expect(tools.find((t) => t.name === sc.modelTool)).toMatchObject({
+        outputSchema: { properties: { models: { items: { properties: { quantization: {
+          type: ['object', 'null'],
+          properties: { unknownPct: { type: 'number' }, endpointCount: { type: 'integer' } },
+        } } } } } },
+      });
       expect(tools.find((t) => t.name === sc.modelTool)?._meta).toEqual({
         ui: { resourceUri: MCP_APP_URIS.MODEL_PICKER, prefersBorder: true },
       });
@@ -406,14 +450,39 @@ describe('SEP-1865 MCP Apps (io.modelcontextprotocol/ui) & wireseal_can_run Pref
           summary: { total_providers: number; silent_swaps_24h: number };
           providers: Array<{ provider: string; authMode: string; zdr: boolean }>;
           silent_swap_alerts: { total_24h: number; incidents: unknown[] };
+          fastest_routes: unknown[];
         };
       };
       expect(obsPayload.isError).toBe(false);
       expect(JSON.parse(obsPayload.content[0]!.text)).toEqual(obsPayload.structuredContent);
       expect(obsPayload.structuredContent.summary.total_providers).toBe(PROVIDER_LIST.length);
       expect(obsPayload.structuredContent.providers).toHaveLength(PROVIDER_LIST.length);
-      expect(obsPayload.structuredContent.silent_swap_alerts.total_24h).toBeGreaterThanOrEqual(0);
+      expect(obsPayload.structuredContent.fastest_routes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ modelId: validReceipt.modelServed, provider: 'groq', successRatePct: 100 }),
+        expect.objectContaining({ modelId: validReceipt.modelServed, provider: 'openrouter', successRatePct: 33.3 }),
+      ]));
+      expect(obsPayload.structuredContent.silent_swap_alerts).toMatchObject({
+        total_24h: 1, incidents: [{ type: 'silent-swap', receiptId: swapReceipt.receiptId }],
+      });
     }
+  });
+
+  it('refuses partial or duplicate chains and applies the authenticated model scope to recommendations', async () => {
+    const kv = new MockKVNamespace();
+    const env = createEnv({ GATEWAY_KV: kv });
+    const app = createGatewayApp({ fetchImpl: async () => new Response(null, { status: 401 }) });
+    const allowed = ALL_MODELS.find(m => m.routes.some(r => r.privacyPolicy === 'zdr'))!;
+    const denied = ALL_MODELS.find(m => m.id !== allowed.id)!;
+    const key = 'wsl_live_scoped_mcp_fixture';
+    await seedApiKeyInKv(kv, key, { allowedModels: [allowed.id], scopePreset: 'custom', zdrOnly: true });
+    const check = async (model?: string) => (await rpcCall(app, env, '/mcp', 'tools/call', {
+      name: 'wireseal_can_run', arguments: { model },
+    }, key)).result?.structuredContent;
+    expect(await check([allowed.id, 'unknown', denied.id].join(','))).toMatchObject({ statusCodeOnDispatch: 404 });
+    expect(await check([allowed.id, denied.id, allowed.id].join(','))).toMatchObject({ statusCodeOnDispatch: 404 });
+    expect(await check(Array(9).fill(allowed.id).join(','))).toMatchObject({ statusCodeOnDispatch: 422 });
+    expect(await check(denied.id + ':never-stop')).toMatchObject({ eligible: false, statusCodeOnDispatch: 403 });
+    expect(await check()).toMatchObject({ eligible: true, resolvedModel: allowed.id, recommendedSlug: allowed.id + ':zdr' });
   });
 
   it('evaluates wireseal_can_run preflight accurately for normal, :never-stop, :zdr eligible, and fail-closed :zdr 422 conflicts on both /mcp and /docs/mcp', async () => {

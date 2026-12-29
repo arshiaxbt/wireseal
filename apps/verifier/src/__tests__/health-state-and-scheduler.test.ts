@@ -55,6 +55,28 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     expect((await sweep('zero-signup-cloud'))?.consecutiveFailures).toBeGreaterThan(0);
   });
 
+  it('persists personal Kilo structural failures through half-open recovery', () => {
+    const { model, routeKey } = buildZeroSignupProbeTargets().find(t => t.route.provider === 'kilo-gateway')!;
+    const start = Date.now();
+    const nowIso = new Date(start).toISOString();
+    const passiveObservations = parsePassiveTelemetryObservations(JSON.stringify({
+      modelProviders: { [model.id + '::kilo-gateway']: {
+        calls24h: 1, consecutiveFailures: 1, lastErrorCode: 'silent_swap',
+        quotaSource: 'oauth-kilo', lastObservedAt: nowIso,
+      } },
+    }));
+    const options = { models: [model], passiveObservations, probeOutcomes: [], probesExecuted: 0,
+      offlineProviders: new Set<never>(), nowIso };
+    const first = reconcileModelHealthSnapshot({ ...options, previous: null }).snapshot;
+    expect(first.models[model.id]?.routes[routeKey]).toMatchObject({ state: 'pruned', credentialClass: 'personal' });
+    const next = reconcileModelHealthSnapshot({ ...options, previous: parseModelsHealthSnapshot(JSON.stringify(first)),
+      nowIso: new Date(start + 7_200_000).toISOString() }).snapshot;
+    expect(next.models[model.id]?.routes[routeKey]).toMatchObject({ state: 'degraded', credentialClass: 'personal' });
+    const recovered = reconcileModelHealthSnapshot({ ...options, previous: next,
+      nowIso: new Date(start + 9_000_000).toISOString() }).snapshot;
+    expect(recovered.models[model.id]?.routes[routeKey]?.state).toBe('healthy');
+  });
+
   it('preserves stored health on a failed KV read even when the probe batch completes', async () => {
     const kv = createInstrumentedKV();
     const target = buildZeroSignupProbeTargets(ALL_MODELS).find(t => t.route.provider === 'kilo-gateway')!;

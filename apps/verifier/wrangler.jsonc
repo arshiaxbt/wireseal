@@ -53,6 +53,7 @@
   // Operator AI binding omitted per Zero-Operator-AI-Spend policy.
   "env": {
     "staging": {
+      "limits": { "cpu_ms": 1000 },
       "name": "wireseal-verifier-staging",
       "observability": {
         "enabled": true,

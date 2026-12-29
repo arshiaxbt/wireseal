@@ -167,6 +167,7 @@ export interface OpenAiChatCompletionChoice {
     readonly content: string | null;
     readonly reasoning_content?: string | null;
     readonly reasoning?: string | null;
+    readonly reasoning_details?: unknown;
     readonly tool_calls?: readonly NormalizedToolCall[];
     readonly function_call?: NormalizedLegacyFunctionCall | null;
   };

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createGatewayApp } from '../index.js';
 import { resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
 import {
-  AUTHENTICATED_MCP_TOOLS, GATEWAY_MCP_DESCRIPTION, MCP_DISCOVERY_META, MCP_PROTOCOL, MCP_SUPPORTED_PROTOCOLS, PUBLIC_MCP_TOOLS,
+  AUTHENTICATED_MCP_TOOLS, GATEWAY_MCP_DESCRIPTION, MCP_DISCOVERY_META, MCP_PROTOCOL, MCP_STATELESS_PROTOCOL, MCP_SUPPORTED_PROTOCOLS, PUBLIC_MCP_TOOLS,
 } from '@wireseal/shared/discovery';
 import { MCP_SERVER_CARD_SCHEMA_URL } from '../lib/origin.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
@@ -643,7 +643,7 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
     expect(validateJsonSchema(SEP2127_SERVER_CARD_SCHEMA, card).errors).toEqual([]);
     expect(card.name).toBe('dev.wireseal/gateway');
     expect(card.title).toBe('Wireseal Verified Free AI Gateway');
-    expect(card.version).toBe('5.3.0');
+    expect(card.version).toBe('5.3.1');
     expect(card.websiteUrl).toBe('https://wireseal.dev');
     expect(card.documentationUrl).toBe('https://wireseal.dev/guides');
     expect(card.icons).toEqual([
@@ -669,12 +669,10 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
     expect(card.description).toBe(GATEWAY_MCP_DESCRIPTION);
     expect(GATEWAY_MCP_DESCRIPTION.length).toBeLessThanOrEqual(100);
     expect(card._meta).toEqual(MCP_DISCOVERY_META);
-    expect(cardTools.map((tool) => tool.name)).toEqual([
+    expect(cardTools.map((tool) => tool.name).sort()).toEqual([
       ...PUBLIC_MCP_TOOLS,
       ...AUTHENTICATED_MCP_TOOLS,
-      'wireseal_get_live_observatory',
-      'wireseal_can_run',
-    ]);
+    ].sort());
     expect(cardTools[0]?.outputSchema).toMatchObject({
       properties: { models: { items: { properties: {
         routes: { items: { properties: { live_available: { type: 'boolean' } } } },
@@ -746,6 +744,7 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
     };
     expect(getInfoJson.ok).toBe(true);
     expect(getInfoJson.endpoint).toBe('/docs/mcp');
+    expect(getInfoJson).toMatchObject({ protocolVersion: MCP_STATELESS_PROTOCOL });
     expect(getInfoJson.tools.map((t) => t.name)).toEqual([
       'search_docs',
       'get_docs_page',
@@ -868,12 +867,18 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
         };
       };
       expect(pageJson.result.structuredContent.slug).toBe(topic);
+      if (topic === 'mcp') {
+        for (const term of ['wireseal_can_run', 'wireseal_get_live_observatory', 'ui://wireseal/', MCP_STATELESS_PROTOCOL]) {
+          expect(pageJson.result.structuredContent.markdown).toContain(term);
+        }
+      }
       expect(pageJson.result.structuredContent.markdown.length).toBeGreaterThan(80);
       expect(pageJson.result.structuredContent.available_topics).toEqual([...DOCS_TOPICS]);
       expect(JSON.parse(pageJson.result.content[0]!.text)).toEqual(pageJson.result.structuredContent);
     }
 
-    // 6. tools/call: get_endpoint across ALL 8 required endpoints
+    // Exercise get_endpoint across all documented endpoints.
+    expect(DOCUMENTED_ENDPOINTS).toContain('/v1/sandbox');
     for (const endpoint of DOCUMENTED_ENDPOINTS) {
       const epRes = await app.request(
         'https://api.wireseal.dev/docs/mcp',
@@ -926,7 +931,7 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
     expectAllSecurityHeaders(res);
 
     const body = await res.text();
-    expect(body).toContain('Contact: mailto:support@wireseal.dev');
+    expect(body).toContain('Contact: mailto:security@wireseal.dev');
     expect(body).toContain('Contact: https://github.com/arshiaxbt/wireseal/security/advisories/new');
     expect(body).toContain('Expires: 2027-12-25T00:00:00.000Z');
     expect(body).toContain('Preferred-Languages: en, fa');

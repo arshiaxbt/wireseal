@@ -64,6 +64,7 @@ import {
 } from '../lib/mcp-apps.js';
 import {
   CanRunArgsSchema,
+  QUANTIZATION_OUTPUT_SCHEMA,
   executeGetLiveObservatory,
   executeVerifyReceiptLookup,
   executeWiresealCanRun,
@@ -408,7 +409,7 @@ export const MCP_TOOL_DEFINITIONS = [
               p50TtftMs: { type: ['number', 'null'] },
               p50TokPerSec: { type: ['number', 'null'] },
               typicalTokPerSec: { type: 'number' },
-              quantization: { type: ['string', 'null'] },
+              quantization: QUANTIZATION_OUTPUT_SCHEMA,
               providers: { type: 'array', items: { type: 'string' } },
               accessible: { type: 'boolean' },
             },
@@ -1526,7 +1527,7 @@ async function handleListLiveModelsTool(
     }
   }
 
-  const { statusMap, catalogSync, healthSnapshot, isRouteHealthyAndLive, isModelHealthyAndLive } = catalog;
+  const { statusMap, catalogSync, isRouteHealthyAndLive, isModelHealthyAndLive } = catalog;
   const isModelUsableForCaller = (
     model: WiresealModel,
     zdrOnlyFlag: boolean,
@@ -1535,12 +1536,11 @@ async function handleListLiveModelsTool(
     if (!principal) return false;
     if (!isWiresealModelAllowedByPrincipal(principal, model)) return false;
     if (!isModelHealthyAndLive(model, zdrOnlyFlag, restrictProvider)) return false;
-    const healthEntry = healthSnapshot?.models[model.id];
     return model.routes.some((r) => {
       if (restrictProvider && r.provider !== restrictProvider) return false;
       if (zdrOnlyFlag && r.privacyPolicy !== 'zdr') return false;
       if (!connectedProviders.has(r.provider)) return false;
-      return isRouteHealthyAndLive(r, healthEntry);
+      return isRouteHealthyAndLive(r, model.id);
     });
   };
 
@@ -1577,7 +1577,7 @@ async function handleListLiveModelsTool(
         live_available: liveAvailable,
         routes: model.routes.map((route) => ({
           provider: route.provider,
-          live_available: isRouteHealthyAndLive(route, healthSnapshot?.models[model.id]),
+          live_available: isRouteHealthyAndLive(route, model.id),
         })),
         zdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
         contextLength: model.contextLength,
@@ -1726,6 +1726,7 @@ async function handleCanRunTool(
   c: Context<AppEnv>,
   id: JsonRpcId,
   rawArgs: Record<string, unknown>,
+  preAuthenticatedPrincipal?: AuthenticatedPrincipal | null,
 ): Promise<Response> {
   const parsed = CanRunArgsSchema.safeParse(rawArgs);
   if (!parsed.success) {
@@ -1736,7 +1737,7 @@ async function handleCanRunTool(
       200,
     );
   }
-  const decision = await executeWiresealCanRun(c, parsed.data);
+  const decision = await executeWiresealCanRun(c, parsed.data, preAuthenticatedPrincipal);
   return jsonRpcResult(id, mcpToolPayload(decision));
 }
 
@@ -2410,6 +2411,7 @@ async function handleDelegateSubtaskTool(
   }
 
   const isBlockedToolCall = toolInspection.status === 'blocked-undeclared';
+  const isIncident = isBlockedToolCall || toolInspection.status === 'malformed-json' || signedReceipt.silentSwapDetected;
   // Await receipt persistence BEFORE returning receipt_id so an agent immediately chaining
   // wireseal_verify_receipt(receipt_id) never races with background waitUntil!
   try {
@@ -2422,7 +2424,7 @@ async function handleDelegateSubtaskTool(
     console.warn('[wireseal-mcp] non-fatal receipt persistence error:', err);
   }
 
-  if (cacheDecision.active && edgeCacheUrl && !isBlockedToolCall && !routed.upstream.silentSwapDetected) {
+  if (cacheDecision.active && edgeCacheUrl && !isIncident) {
     safeWaitUntil(
       c,
       writeEdgeResponseCache(
@@ -2485,7 +2487,7 @@ async function handleDelegateSubtaskTool(
         upstreamProvider: signedReceipt.upstreamProvider,
         quotaSource: signedReceipt.quotaSource,
         stream: false,
-        status: isBlockedToolCall ? 502 : 200,
+        status: isIncident ? 502 : 200,
         promptTokens: promptTokens ?? 0,
         completionTokens: completionTokens ?? 0,
         ttftMs: latencyMs,
@@ -2493,6 +2495,7 @@ async function handleDelegateSubtaskTool(
         failoverCount: routed.failoverCount,
         zdrEnforced: plan.zdrOnly,
         redactedCount: redactSession?.redactedCount ?? 0,
+        skipLiveObservation: !routed.upstream.stream && routed.upstream.silentSwapDetected,
         silentSwapDetected: signedReceipt.silentSwapDetected === true,
         toolCallBlocked: isBlockedToolCall,
       }),
@@ -2903,9 +2906,9 @@ async function handleReadMcpResource(
   if (uri === 'wireseal://catalog/models') {
     const runtime = c.get('runtime');
     const nowMs = runtime.now();
-    const { isModelHealthyAndLive, isRouteHealthyAndLive, healthSnapshot } = await loadMcpLiveCatalog(c, nowMs);
+    const { isModelHealthyAndLive, isRouteHealthyAndLive } = await loadMcpLiveCatalog(c, nowMs);
     const models = ALL_MODELS.filter((model) => isModelHealthyAndLive(model)).map((model) => {
-      const routes = model.routes.filter((route) => isRouteHealthyAndLive(route, healthSnapshot?.models[model.id]));
+      const routes = model.routes.filter((route) => isRouteHealthyAndLive(route, model.id));
       return {
         id: model.id,
         name: model.name,
@@ -3328,7 +3331,7 @@ async function dispatchSingleJsonRpcInner(
         case 'wireseal_get_live_observatory':
           return handleGetLiveObservatoryTool(c, id, toolArgs);
         case 'wireseal_can_run':
-          return handleCanRunTool(c, id, toolArgs);
+          return handleCanRunTool(c, id, toolArgs, preAuthenticatedPrincipal);
         default:
           return jsonRpcError(id, -32602, `Unknown MCP tool "${name}".`, 200);
       }

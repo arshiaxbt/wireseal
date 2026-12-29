@@ -33,6 +33,7 @@ import { statusRoute } from './routes/status.js';
 import { transparencyRoute } from './routes/transparency.js';
 
 export interface CreateGatewayAppOptions {
+  readonly standalone?: boolean;
   readonly fetchImpl?: typeof globalThis.fetch;
   readonly receiptStore?: ReceiptStore;
   readonly resolveProviderCredential?: ProviderCredentialResolver;
@@ -114,7 +115,7 @@ function buildSecurityTxtBody(origin: string): string {
       : []),
   ];
   return [
-    'Contact: mailto:support@wireseal.dev',
+    'Contact: mailto:security@wireseal.dev',
     'Contact: https://github.com/arshiaxbt/wireseal/security/advisories/new',
     'Expires: 2027-12-25T00:00:00.000Z',
     'Preferred-Languages: en, fa',
@@ -259,7 +260,8 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
   // Apply the single-user key before sandbox rewrites and normally public routes.
   app.use('*', async (c, next) => {
     const path = c.req.path;
-    const protectedPath = path.startsWith('/v1/') || path === '/v1' || path === '/api/models';
+    const protectedPath = path === '/api/models' ||
+      ['/v1', '/mcp', '/docs/mcp'].some((prefix) => path === prefix || path.startsWith(prefix + '/'));
     if (!c.env?.WIRESEAL_SELFHOST_API_KEY || !protectedPath) return next();
     if (!(await verifySelfHostApiKey(c))) {
       return c.json(
@@ -284,7 +286,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     c.set('runtime', runtimeDeps);
     const reqUrl = new URL(c.req.url);
     const reqHost = reqUrl.hostname.toLowerCase();
-    if (reqHost === 'sandbox.wireseal.dev' || reqHost.startsWith('sandbox.')) {
+    if (!options.standalone && !c.env?.WIRESEAL_SELFHOST_API_KEY && reqHost === 'sandbox.wireseal.dev') {
       const p = reqUrl.pathname;
       const sandboxTargetPath =
         p === '/' || p === '/v1' || p === '/v1/'

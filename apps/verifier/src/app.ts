@@ -2,6 +2,7 @@
 import { createReceiptStore } from '@wireseal/db';
 import {
   bytesToBase64Url,
+  GATEWAY_VERSION,
   utf8ToBytes,
   type IncidentRecord,
   type ReceiptStore,
@@ -132,7 +133,7 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
       {
         ok: true,
         service: 'wireseal-verifier',
-        version: '5.3.0',
+        version: GATEWAY_VERSION,
         environment: c.env.ENVIRONMENT ?? 'dev',
         driver: c.env.RECEIPT_STORE_DRIVER ?? 'd1',
         tlogOrigin: c.env.TLOG_ORIGIN ?? DEFAULT_TLOG_ORIGIN,
@@ -360,7 +361,7 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
         {
           service: 'wireseal-verifier',
           environment: c.env?.ENVIRONMENT ?? 'dev',
-          release: '5.3.0',
+          release: GATEWAY_VERSION,
           route: c.req.path,
           tags: {
             path: c.req.path,

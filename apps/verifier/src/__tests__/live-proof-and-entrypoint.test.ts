@@ -357,6 +357,23 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(okRes.receipt.silentSwapDetected).toBe(false);
   });
 
+  it('folds Gemma system parts and removes unsupported nested tool schema fields', async () => {
+    const invoke = createUpstreamInvoker({}, async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.systemInstruction).toBeUndefined();
+      expect(body.contents[0].parts).toEqual([{ text: 'system' }, { text: 'hello' }]);
+      expect(body.tools[0].functionDeclarations[0].parameters).toEqual({ anyOf: [{ type: 'object' }] });
+      return Response.json({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] });
+    }, { 'google-ai-studio': 'test-token' });
+    await invoke.invoke({
+      provider: 'google-ai-studio', upstreamModelId: 'Gemma-4', maxTokens: 10,
+      messages: [{ role: 'system', content: 'system' }, { role: 'user', content: 'hello' }],
+      tools: [{ type: 'function', function: { name: 'probe', parameters: {
+        $schema: 'json', anyOf: [{ type: 'object', additionalProperties: false }],
+      } } }],
+    });
+  });
+
   it('respects upstreamOverride="kilo-gateway" on INTELLECT-4 by switching dynamically to Track B without sending logprobs', async () => {
     const { d1, store } = createTestD1ReceiptStore();
     const keyFixture = await createTestEd25519Fixture('wireseal-kilo-live');
@@ -383,6 +400,12 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
 
     const entrypoint = new VerifierEntrypoint(createMockExecutionContext(), env);
     entrypoint.configureDependenciesForTest({ invoker, store });
+
+    const request = { modelId: 'prime-intellect/intellect-4:free', nonce: 'prefix-scope', providerApiKey: 'kilo_pat_caller_key' };
+    await expect(entrypoint.runLiveProof({ ...request, upstreamOverride: 'openrouter' }))
+      .rejects.toMatchObject({ status: 400 });
+    expect(observedReq).toBeNull();
+    expect((await entrypoint.runLiveProof(request)).telemetry.upstreamProvider).toBe('kilo-gateway');
 
     const res = await entrypoint.runLiveProof({
       modelId: 'prime-intellect/intellect-4:free',
@@ -1053,7 +1076,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     };
     expect(healthJson.ok).toBe(true);
     expect(healthJson.service).toBe('wireseal-verifier');
-    expect(healthJson.version).toBe('5.3.0');
+    expect(healthJson.version).toBe('5.3.1');
 
     const jwksAliasRes = await entry.fetch(new Request('https://verifier.internal/v1/jwks'));
     expect(jwksAliasRes.status).toBe(200);

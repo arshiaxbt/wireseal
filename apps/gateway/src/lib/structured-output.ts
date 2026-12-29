@@ -427,10 +427,9 @@ export async function enforceStructuredOutput(options: {
   }
 
   // The reactive format fallback already spent the retry. Never resubmit the rejected schema.
+  let repairUsage: OpenAiChatCompletion['usage'];
   const failed = () => buildResult(
-    parsedInitial.ok
-      ? replaceCompletionContent(options.completion, JSON.stringify(parsedInitial.value))
-      : options.completion,
+    replaceCompletionContent(options.completion, parsedInitial.ok ? JSON.stringify(parsedInitial.value) : rawText, repairUsage),
     'failed',
   );
   if (retryAlreadySpent) return failed();
@@ -475,6 +474,7 @@ export async function enforceStructuredOutput(options: {
     });
 
     if (!repairedUpstream.stream) {
+      repairUsage = repairedUpstream.completion.usage;
       if (repairedUpstream.compatFallbacks?.includes('json_schema')) {
         compatFallbacks = [...(compatFallbacks ?? []), 'json_schema'];
       }
@@ -532,7 +532,7 @@ export async function enforceStructuredOutput(options: {
             replaceCompletionContent(
               options.completion,
               JSON.stringify(repairedParsed.value),
-              repairedUpstream.completion.usage,
+              repairUsage,
             ),
             'repaired',
           );

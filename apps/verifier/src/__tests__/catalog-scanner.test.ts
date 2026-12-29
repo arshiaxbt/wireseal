@@ -4,6 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 
 interface ScannerModule {
+  diffBlockRunRows(payload: unknown, routes: unknown[]): { paidFlips: unknown[]; retired: unknown[]; liveFreeCount: number };
+  shouldHoldScannerIssue(summary: unknown): boolean;
   loadCurrentCatalog(): Promise<{
     schemaIssues: string[];
     zdrMismatches: unknown[];
@@ -65,6 +67,17 @@ async function loadScanner(): Promise<ScannerModule> {
 }
 
 describe('Free-model catalog scanner discovery & tier filtering', () => {
+  it('does not retire or flag unavailable free BlockRun models and holds incomplete all-clear scans', async () => {
+    const { diffBlockRunRows, shouldHoldScannerIssue } = await loadScanner();
+    const diff = diffBlockRunRows({ data: [{ id: 'm', billing_mode: 'free', available: false }] },
+      [{ upstreamModelId: 'm' }]);
+    expect(diff).toMatchObject({ paidFlips: [], retired: [], liveFreeCount: 0 });
+    const base = { zdrMismatches: [], schemaIssues: [] };
+    expect(shouldHoldScannerIssue({ ...base, totals: { unreachable: 1 } })).toBe(true);
+    expect(shouldHoldScannerIssue({ ...base, totals: { unreachable: 0 } })).toBe(false);
+    expect(shouldHoldScannerIssue({ ...base, totals: { unreachable: 1, paidFlips: 1 } })).toBe(false);
+  });
+
   it('accepts GLM-4.6V-Flash, rejects impossible calendar dates and identifies offending models', async () => {
     const { validReleaseDate, formatMarkdown } = await loadScanner();
     expect(validReleaseDate('2025-12-08')).toBe(true);

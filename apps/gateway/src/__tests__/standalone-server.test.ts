@@ -57,7 +57,7 @@ describe('standalone Node HTTP server', () => {
 
   it('requires the configured key even on public v1 routes and accepts either header', async () => {
     const { origin } = await listen({ WIRESEAL_SELFHOST_API_KEY: `  ${key}  ` });
-    for (const path of ['/v1/models', '/api/models', '/v1/jwks', '/v1/sandbox', '/%761/jwks']) {
+    for (const path of ['/v1/models', '/api/models', '/v1/jwks', '/v1/sandbox', '/%761/jwks', '/mcp', '/mcp/server-card', '/docs/mcp', '/docs/mcp/server-card']) {
       expect((await fetch(origin + path)).status).toBe(401);
     }
     const url = origin + '/v1/jwks';
@@ -95,6 +95,31 @@ describe('standalone Node HTTP server', () => {
       headers: { 'x-provider-key': 'provider-only' },
     });
     expect(res.status).toBe(401);
+  });
+
+  it('rejects malformed hosts and non-origin targets and never rewrites standalone sandbox hosts', async () => {
+    const { port } = await listen();
+    const request = async (target: string, authority: string) => {
+      const socket = connect(port, host);
+      await once(socket, 'connect');
+      socket.write(`GET ${target} HTTP/1.1\r\nHost: ${authority}\r\nConnection: close\r\n\r\n`);
+      const [data] = await once(socket, 'data');
+      socket.destroy();
+      return data.toString();
+    };
+    expect(await request('http://example.test/health', 'localhost')).toContain('400 Bad Request');
+    expect(await request('/health', 'host@other.test')).toContain('400 Bad Request');
+    expect(await request('/health', 'localhost:99999')).toContain('400 Bad Request');
+    const root = await request('/', 'sandbox.wireseal.dev');
+    expect(root).not.toMatch(/x-wireseal-sandbox: true/i);
+  });
+
+  it('allows audio above 12 MiB while retaining the default request cap elsewhere', async () => {
+    const { origin } = await listen({ WIRESEAL_SELFHOST_API_KEY: key });
+    const body = new Uint8Array(12 * 1024 * 1024 + 1);
+    const send = (path: string) => fetch(origin + path, { method: 'POST', body });
+    expect((await send('/v1/chat/completions')).status).toBe(413);
+    expect((await send('/v1/audio/transcriptions?format=json')).status).toBe(401);
   });
 
   async function beginUpload(port: number) {

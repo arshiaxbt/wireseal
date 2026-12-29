@@ -6,6 +6,7 @@ import {
   computeTrustScore,
   challengeVerificationState,
   createEmptyPassiveModelMetrics,
+  hasCatalogModelRows,
   extractLiveBlockRunFreeIds,
   extractLiveKiloGatewayFreeIds,
   extractLiveModelScopeIds,
@@ -569,7 +570,7 @@ async function fetchLightweightLiveCatalogFallback(
               ids: new Set(ids),
               liveChecked: true,
             });
-          } else if (isExplicitEmptyModelList(json)) {
+          } else if (hasCatalogModelRows(json) || isExplicitEmptyModelList(json)) {
             providers.set(target.provider, {
               ids: new Set(),
               liveChecked: true,
@@ -1250,7 +1251,8 @@ export async function runBatchCompaction(
         ? (input, init) => globalThis.fetch(input, init)
         : undefined);
     if (fallbackFetch) {
-      catalog = await fetchLightweightLiveCatalogFallback(options.env, fallbackFetch);
+      const refreshed = await fetchLightweightLiveCatalogFallback(options.env, fallbackFetch);
+      catalog = { ...refreshed, providers: new Map([...catalog.providers, ...refreshed.providers]) };
     }
   }
 

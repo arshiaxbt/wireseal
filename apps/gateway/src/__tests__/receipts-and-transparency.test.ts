@@ -211,6 +211,11 @@ describe('Receipts, JWKS & C2SP Transparency endpoints', () => {
 
     const app = createGatewayApp();
 
+    // Both synchronous cache errors and rejected cache writes must leave the store usable.
+    (globalThis as { caches?: unknown }).caches = { default: {
+      match() { throw new Error('cache offline'); },
+      async put() { throw new Error('cache write failed'); },
+    } };
     // Checkpoint in raw C2SP text/plain
     const cpTextRes = await app.request(
       'http://api.wireseal.dev/v1/transparency/checkpoint',

@@ -644,6 +644,15 @@ export async function peekFirstSseEvent(options: {
       }
       const errEnv = extractHttp200ErrorEnvelope(parsed, options.provider, options.scrubSecrets);
       if (errEnv) throw errEnv;
+      if (options.provider === 'aihorde' && !Array.isArray((parsed as { choices?: unknown } | null)?.choices)) {
+        throw new UpstreamHttpError({
+          provider: options.provider,
+          status: 502,
+          code: 'upstream_invalid_choices',
+          message: 'AI Horde returned a stream event without completion choices',
+          retryAfterSeconds: 15,
+        });
+      }
       return true;
     };
     if (!checkPayload(combinedData) && dataLines.length > 1) {
@@ -1621,6 +1630,16 @@ async function invokeCandidate(
     });
   }
 
+  if (response.status === 202) {
+    await response.body?.cancel().catch(() => {});
+    throw new UpstreamHttpError({
+      provider: options.provider,
+      status: 502,
+      code: 'upstream_job_pending',
+      message: 'Upstream accepted an asynchronous job without a completion',
+      retryAfterSeconds: 15,
+    });
+  }
   const upstreamRequestId = extractUpstreamRequestId(response.headers);
 
   if (options.request.stream) {
@@ -1731,6 +1750,18 @@ async function invokeCandidate(
     throw http200Err;
   }
 
+  if (!Array.isArray(rawJson?.choices) || rawJson.choices.length === 0 ||
+      rawJson.choices.some((choice) => !choice?.message || typeof choice.message !== 'object' ||
+        Array.isArray(choice.message))) {
+    throw new UpstreamHttpError({
+      provider: options.provider,
+      status: 502,
+      code: 'upstream_invalid_choices',
+      message: 'Upstream returned no completion choices',
+      retryAfterSeconds: 15,
+    });
+  }
+
   // Capture exact raw upstream model ID BEFORE normalizing to canonical servedModelId!
   const upstreamModelReturned =
     typeof rawJson.model === 'string' && rawJson.model.trim().length > 0
@@ -1742,7 +1773,7 @@ async function invokeCandidate(
     options.servedModelId,
   );
 
-  const rawChoices = Array.isArray(rawJson.choices) ? rawJson.choices : [];
+  const rawChoices = rawJson.choices;
   const choices = normalizeCompletionToolArguments(rawChoices);
   if (choices !== rawChoices) compatFallbacks.push('tool_arguments');
   const nowSec = Math.floor(options.nowMs / 1000);

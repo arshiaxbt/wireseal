@@ -66,6 +66,7 @@
   // "r2_buckets": [{ "binding": "RECEIPTS_R2", "bucket_name": "wireseal-receipts" }],
   "env": {
     "staging": {
+      "limits": { "cpu_ms": 500 },
       "name": "wireseal-gateway-staging",
       "observability": {
         "enabled": true,

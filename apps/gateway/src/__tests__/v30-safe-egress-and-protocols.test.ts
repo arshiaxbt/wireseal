@@ -11,6 +11,7 @@ import {
   type WiresealReceipt,
 } from '@wireseal/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { getLiveTelemetrySnapshotForTests, resetLiveTelemetryForTests } from '../lib/live-telemetry.js';
 import { createGatewayApp } from '../index.js';
 import {
   KV_CATALOG_LIVE_KEY,
@@ -312,6 +313,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     await ctx3.flushWaitUntil();
 
     // 4. Raw upstream silent model swap -> flagged in receipt & header!
+    resetLiveTelemetryForTests();
     scenario = 'silent-swap';
     const ctx4 = createMockExecutionContext();
     const res4 = await app.request(
@@ -341,6 +343,8 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
       await app.request(`http://api.wireseal.dev/v1/receipts/${swapReceiptId}`, {}, env)
     ).json()) as WiresealReceipt;
     expect(swapRcpt.silentSwapDetected).toBe(true);
+    expect(getLiveTelemetrySnapshotForTests()?.modelProviders['moonshotai/kimi-k3.1-pro::nvidia-nim'])
+      .toMatchObject({ calls24h: 1, successes24h: 0, consecutiveFailures: 1, silentSwapCount24h: 1 });
     expect(swapRcpt.upstreamModelRequested).toBe('moonshotai/kimi-k3.1-pro');
     expect(swapRcpt.upstreamModelReturned).toBe('meta-llama/llama-3-8b-instruct');
 

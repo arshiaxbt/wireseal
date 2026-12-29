@@ -380,6 +380,7 @@ const SHARED_MCP_APP_BRIDGE_JS = `
 
   function createMcpAppBridge(appInfo, handlers){
     var nextId = 1;
+    var hostOrigin = null;
     var pending = new Map();
     var lastW = 0;
     var lastH = 0;
@@ -388,7 +389,7 @@ const SHARED_MCP_APP_BRIDGE_JS = `
     function post(message){
       try {
         if(window.parent && window.parent !== window){
-          window.parent.postMessage(message, '*');
+          window.parent.postMessage(message, hostOrigin || '*');
         }
       } catch(_e) {}
     }
@@ -396,7 +397,7 @@ const SHARED_MCP_APP_BRIDGE_JS = `
     function sendRequest(method, params){
       var id = nextId++;
       return new Promise(function(resolve, reject){
-        pending.set(id, { resolve: resolve, reject: reject });
+        pending.set(id, { method: method, resolve: resolve, reject: reject });
         post({ jsonrpc: '2.0', id: id, method: method, params: params || {} });
       });
     }
@@ -422,11 +423,16 @@ const SHARED_MCP_APP_BRIDGE_JS = `
     }
 
     window.addEventListener('message', function(ev){
-      var msg = ev && ev.data;
+      if(ev.source !== window.parent || window.parent === window) return;
+      if(hostOrigin && ev.origin !== hostOrigin) return;
+      var msg = ev.data;
       if(!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0') return;
       if(Object.prototype.hasOwnProperty.call(msg, 'id') && !msg.method){
         var waiter = pending.get(msg.id);
         if(waiter){
+          if(waiter.method === 'ui/initialize' && !msg.error && msg.result && ev.origin && ev.origin !== 'null'){
+            hostOrigin = ev.origin;
+          }
           pending.delete(msg.id);
           if(msg.error) waiter.reject(msg.error);
           else waiter.resolve(msg.result);
@@ -944,7 +950,7 @@ export function renderReceiptVerifierAppHtml(options: RenderMcpAppOptions = {}):
       return;
     }
     if(res.ok === true){
-      var merkleIncluded = res.merkle && res.merkle.checked === true && res.merkle.inclusion_valid === true;
+      var merkleIncluded = res.merkle && res.merkle.checked === true && res.merkle.checkpoint_valid === true && res.merkle.inclusion_valid === true;
       statusBadgeEl.className = 'ws-badge ws-badge-emerald';
       statusBadgeEl.textContent = merkleIncluded ? 'SEALED · 2/2 STAGES' : 'VERIFIED · MERKLE PENDING';
       return;
@@ -1052,9 +1058,6 @@ export function renderReceiptVerifierAppHtml(options: RenderMcpAppOptions = {}):
       privacyBadges.push(W.el('span', { className: 'ws-badge ws-badge-emerald', text: ':zdr Enforced' }));
     } else {
       privacyBadges.push(W.el('span', { className: 'ws-badge', text: receipt.privacyPolicy || 'Standard' }));
-    }
-    if(receipt.redactActive === true || (typeof receipt.redactedCount === 'number' && receipt.redactedCount > 0)){
-      privacyBadges.push(W.el('span', { className: 'ws-badge ws-badge-sky', text: ':redact Active' }));
     }
     if(receipt.toolCallSafety){
       privacyBadges.push(W.el('span', { className: 'ws-badge', text: 'Tools: ' + receipt.toolCallSafety }));

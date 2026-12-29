@@ -294,7 +294,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
     expect(solRestored?.live_available).toBe(true);
   });
 
-  it('keeps multi-provider models LIVE on healthy routes when 1 provider is offline, and never falsely hides paid-filtered or 401 providers', async () => {
+  it('keeps multi-provider models LIVE on healthy routes when 1 provider is offline, and distinguishes paid-only catalogs from unreachable providers', async () => {
     const kv = new MockKVNamespace();
     const nowMs = Date.parse('2026-12-25T09:10:00.000Z');
 
@@ -323,7 +323,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
         );
       }
       if (url === COARENA_MODELS_API_URL) {
-        // Paid-only non-empty catalog that extracts 0 free IDs -> MUST stay fallback-catalog (NOT provider-offline!)
+        // A paid-only list is authoritative even when zero free IDs remain.
         return new Response(
           JSON.stringify({
             data: [{ id: 'paid/only-model', pricing: { prompt: '0.01', completion: '0.02' } }],
@@ -340,8 +340,9 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
     expect(sync.providers.runcrate.source).toBe('provider-offline');
     expect(sync.providers.runcrate.reason).toBe('empty-catalog');
     expect(sync.providers.openrouter.source).toBe('live-fetch');
-    // Non-empty paid payload & 429 MUST stay fallback-catalog (zero false positives)
-    expect(sync.providers.coarena.source).toBe('fallback-catalog');
+    expect(sync.providers.coarena.source).toBe('live-fetch');
+    expect(sync.providers.coarena.ids.size).toBe(0);
+    expect(isModelLiveAvailable(getModelById('openai/gpt-6.2-sol')!, sync)).toBe(false);
     expect(sync.providers.vaaya.source).toBe('fallback-catalog');
 
     const glm53 = getModelById('z-ai/glm-5.3:free')!;

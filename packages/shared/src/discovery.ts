@@ -3,7 +3,7 @@ import { EXHAUSTED_PROVIDER_KINDS } from './header-constants.js';
 import { MEDIA_MODELS, DECISION_MODELS } from './media-models.js';
 import { ALL_MODELS, MAX_ACTIVE_KEYS_PER_USER, MAX_KEYS_MINTED_PER_HOUR, PROVIDER_LIST } from './models.js';
 
-export const GATEWAY_VERSION = '5.3.0';
+export const GATEWAY_VERSION = '5.3.1';
 export const MCP_PROTOCOL = '2025-03-26';
 export const MCP_STATELESS_PROTOCOL = '2026-07-28';
 export const MCP_SUPPORTED_PROTOCOLS = [
@@ -68,7 +68,12 @@ export const ROUTING_HELP = 'Check routes[].live_available for each provider on 
 export const EXHAUSTION_HELP = `When present, error.wireseal.exhaustedProviders[] contains WiresealExhaustedProviderInfo entries. Optional status is the upstream HTTP status and kind is one of ${EXHAUSTED_PROVIDER_KINDS.join(', ')}.`;
 
 // Keep the two MCP implementations and the public skill in agreement.
-export const PUBLIC_MCP_TOOLS = ['wireseal_list_live_models', 'wireseal_verify_receipt'] as const;
+export const PUBLIC_MCP_TOOLS = [
+  'wireseal_list_live_models',
+  'wireseal_verify_receipt',
+  'wireseal_get_live_observatory',
+  'wireseal_can_run',
+] as const;
 export const AUTHENTICATED_MCP_TOOLS = [
   'wireseal_check_pool_health',
   'wireseal_list_recent_receipts',

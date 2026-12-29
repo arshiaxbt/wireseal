@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   createCompactionWindowAccumulator,
+  createRouteMetricsAccumulator,
   DEFAULT_RECEIPT_TTL_SECONDS,
   extractIncidentsFromReceipts,
   isNewerChallenge,
   WiresealReceiptSchema,
   type CompactionWindowSummary24h,
+  type CompactionWindowSample,
+  type ReceiptRouteMetrics,
   type HourlyMetricBucket,
+  type IncidentFilter,
   type IncidentRecord,
   type MerkleReceiptUpdate,
   type ModelChallengeState,
@@ -90,6 +94,7 @@ type HourMetrics = Record<
     tokensPerSecond: number | null,
     swap: boolean,
     safety: string | null,
+    provider?: string, // Older hourly indexes omit this column and cannot attribute routes.
   ]
 >;
 type HourIncidents = Record<string, { expiresMs: number; incidents: IncidentRecord[] }>;
@@ -131,6 +136,7 @@ function metricTuple({ receipt: r, expiresAt }: StoredReceiptEnvelope): HourMetr
     tps,
     r.silentSwapDetected === true,
     r.toolCallSafety ?? null,
+    r.upstreamProvider,
   ];
 }
 
@@ -624,34 +630,46 @@ export class R2ReceiptStore implements ReceiptStore {
     }
   }
 
-  async getCompactionWindowSummary24h(sinceIso: string): Promise<CompactionWindowSummary24h> {
+  private async *activeSamples(sinceIso: string): AsyncGenerator<CompactionWindowSample> {
     const now = Date.now();
-    const window = createCompactionWindowAccumulator(sinceIso);
     // Release each partition before fetching the next. Exact samples keep the
     // whole-window median correct even when hours have different call volumes.
     for await (const hour of this.readHours<HourMetrics>('metrics/', sinceIso)) {
       for (const receiptId in hour) {
-        const [modelId, issuedAt, expires, ttftMs, tokPerSec, silentSwapDetected, toolCallSafety] =
+        const [modelId, issuedAt, expires, ttftMs, tokPerSec, silentSwapDetected, toolCallSafety, upstreamProvider] =
           hour[receiptId]!;
         if (expires > now) {
-          window.add({
+          yield {
             receiptId,
+            ...(upstreamProvider ? { upstreamProvider } : {}),
             modelId,
             issuedAt,
             ttftMs,
             tokPerSec,
             silentSwapDetected,
             toolCallSafety,
-          });
+          };
         }
       }
     }
+  }
+
+  async getRouteMetrics24h(sinceIso: string, untilIso: string): Promise<ReceiptRouteMetrics[]> {
+    const routes = createRouteMetricsAccumulator(sinceIso, untilIso);
+    for await (const sample of this.activeSamples(sinceIso)) routes.add(sample);
+    return routes.finish();
+  }
+
+  async getCompactionWindowSummary24h(sinceIso: string): Promise<CompactionWindowSummary24h> {
+    const window = createCompactionWindowAccumulator(sinceIso);
+    for await (const sample of this.activeSamples(sinceIso)) window.add(sample);
     return window.finish();
   }
 
   async listIncidents(
     limit = 50,
     sinceIso = new Date(Date.now() - 24 * HOUR_MS).toISOString(),
+    filter?: IncidentFilter,
   ): Promise<IncidentRecord[]> {
     const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 50;
     const now = Date.now();
@@ -661,6 +679,8 @@ export class R2ReceiptStore implements ReceiptStore {
       for (const { expiresMs, incidents } of Object.values(records)) {
         if (expiresMs <= now) continue;
         for (const incident of incidents) {
+          if (filter?.silentSwapsOnly && incident.type !== 'silent-swap') continue;
+          if (filter?.untilIso && incident.createdAt > filter.untilIso) continue;
           if (Date.parse(incident.createdAt) >= since) results.push(incident);
         }
       }
@@ -823,6 +843,12 @@ export class R2ReceiptStore implements ReceiptStore {
       }
     }
     throw new Error('R2 log append contention limit exceeded');
+  }
+
+  async getLogEntryByReceiptId(receiptId: string): Promise<StoredLogEntry | null> {
+    const state = await this.readTreeState();
+    const index = state.receiptIds.indexOf(receiptId);
+    return index < 0 ? null : this.readEntry(state, index);
   }
 
   async getLogEntry(merkleIndex: number): Promise<StoredLogEntry | null> {

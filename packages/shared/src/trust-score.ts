@@ -341,6 +341,7 @@ export const RouteHealthEntrySchema = z
     lastErrorMessage: z.string().min(1).optional(),
     lastLatencyMs: z.number().nonnegative().optional(),
     checkSource: RouteHealthCheckSourceSchema,
+    credentialClass: z.enum(['personal', 'zero-signup']).optional(),
   })
   .strict();
 export type RouteHealthEntry = z.infer<typeof RouteHealthEntrySchema>;

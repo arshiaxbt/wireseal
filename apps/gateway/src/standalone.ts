@@ -10,6 +10,32 @@ import { getSigningKeyMaterial } from './lib/signing.js';
 const SHUTDOWN_TIMEOUT_MS = 8_000;
 const MAX_REQUEST_BODY_BYTES = 12 * 1024 * 1024;
 
+// Only string bindings used by the gateway. Never forward provider API keys from the host.
+const PASSTHROUGH_BINDINGS = [
+  'TLOG_ORIGIN', 'WIRESEAL_ED25519_PREVIOUS_PUBLIC_KEYS_JSON', 'OPENROUTER_BASE_URL',
+  'OPENROUTER_MODELS_URL', 'NVIDIA_NIM_BASE_URL', 'NVIDIA_NIM_MODELS_URL',
+  'GOOGLE_GEMINI_BASE_URL', 'GROQ_BASE_URL', 'KILO_GATEWAY_BASE_URL', 'KILO_GATEWAY_MODELS_URL',
+  'CLOUDFLARE_AI_BASE_URL', 'REQUESTY_BASE_URL', 'REQUESTY_MODELS_URL', 'COHERE_BASE_URL',
+  'VAAYA_BASE_URL', 'VAAYA_MODELS_URL', 'CLOD_BASE_URL', 'CLOD_MODELS_URL',
+  'FREEINFERENCE_BASE_URL', 'FREEINFERENCE_MODELS_URL', 'ORCAROUTER_BASE_URL',
+  'ORCAROUTER_MODELS_URL', 'BAZAARLINK_BASE_URL', 'BAZAARLINK_MODELS_URL',
+  'NOUS_PORTAL_BASE_URL', 'NOUS_PORTAL_MODELS_URL', 'AMD_TOKEN_FACTORY_BASE_URL',
+  'MODELSCOPE_BASE_URL', 'MODELSCOPE_MODELS_URL', 'COARENA_BASE_URL', 'COARENA_MODELS_URL',
+  'KADO_BASE_URL', 'KADO_MODELS_URL', 'AIHORDE_BASE_URL', 'AIHORDE_MODELS_URL',
+  'BLOCKRUN_BASE_URL', 'BLOCKRUN_MODELS_URL', 'MUNITO_BASE_URL', 'MUNITO_MODELS_URL',
+  'TOKENROUTER_BASE_URL', 'DL_NEW_BASE_URL', 'KITANI_BASE_URL', 'KITANI_MODELS_URL',
+  'TOKENHARBOR_BASE_URL', 'ZRO_BASE_URL', 'WATERFALL_BASE_URL', 'WATERFALL_MODELS_URL',
+  'LLMTR_BASE_URL', 'LLMTR_MODELS_URL', 'GONKA_BASE_URL', 'GONKA_MODELS_URL',
+  'RUNCRATE_BASE_URL', 'RUNCRATE_MODELS_URL', 'ROUTEWAY_BASE_URL', 'ROUTEWAY_MODELS_URL',
+  'MERKIUM_BASE_URL', 'OPENTYPHOON_BASE_URL', 'OPENTYPHOON_MODELS_URL', 'PLUGSKY_BASE_URL',
+  'PLUGSKY_MODELS_URL', 'MALIBU_BASE_URL', 'MALIBU_MODELS_URL', 'SYNAP402_BASE_URL',
+  'SYNAP402_MODELS_URL', 'MOONDREAM_BASE_URL', 'MOONDREAM_MODELS_URL', 'INPHERIO_BASE_URL',
+  'INPHERIO_MODELS_URL', 'SILICONFLOW_BASE_URL', 'SILICONFLOW_MODELS_URL', 'LLM_KIWI_BASE_URL',
+  'Z_AI_BASE_URL', 'CLOUDFLARE_OAUTH_CLIENT_SECRET', 'KADO_OAUTH_CLIENT_SECRET',
+  'KILO_OAUTH_TOKEN_URL', 'CLOUDFLARE_OAUTH_TOKEN_URL', 'KADO_OAUTH_TOKEN_URL',
+  'USER_DEFAULT_RPD', 'USER_DEFAULT_TPD', 'CF_ACCOUNT_ID', 'CF_AE_API_TOKEN', 'CF_AE_DATASET',
+] as const satisfies readonly (keyof GatewayBindings)[];
+
 export function buildStandaloneBindings(env: NodeJS.ProcessEnv): GatewayBindings {
   const selfHostKey = env.WIRESEAL_SELFHOST_API_KEY?.trim();
   const signingKey = env.WIRESEAL_ED25519_PRIVATE_KEY?.trim();
@@ -21,6 +47,8 @@ export function buildStandaloneBindings(env: NodeJS.ProcessEnv): GatewayBindings
     env.ALLOW_EPHEMERAL_SIGNING_KEY?.trim() || (signingKey ? undefined : 'true');
 
   return {
+    ...Object.fromEntries(PASSTHROUGH_BINDINGS.flatMap((name) =>
+      env[name] ? [[name, env[name]]] : [])),
     ENVIRONMENT: effectiveEnvironment,
     ...(allowEphemeral ? { ALLOW_EPHEMERAL_SIGNING_KEY: allowEphemeral } : {}),
     RECEIPT_STORE_DRIVER: env.RECEIPT_STORE_DRIVER?.trim() || 'memory',
@@ -80,17 +108,18 @@ function createStandaloneExecutionContext() {
 
 class PayloadTooLargeError extends Error {}
 
-async function readNodeRequestBody(req: http.IncomingMessage): Promise<Uint8Array | undefined> {
+async function readNodeRequestBody(req: http.IncomingMessage, pathname: string): Promise<Uint8Array | undefined> {
   const method = (req.method ?? 'GET').toUpperCase();
   if (method === 'GET' || method === 'HEAD') return undefined;
 
+  const limit = pathname === '/v1/audio/transcriptions' ? 25 * 1024 * 1024 : MAX_REQUEST_BODY_BYTES;
   const chunks: Buffer[] = [];
   let totalBytes = 0;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     totalBytes += buf.byteLength;
-    if (totalBytes > MAX_REQUEST_BODY_BYTES) {
-      throw new PayloadTooLargeError('Request payload exceeds maximum 12 MiB standalone limit.');
+    if (totalBytes > limit) {
+      throw new PayloadTooLargeError(`Request payload exceeds maximum ${limit / 1024 / 1024} MiB standalone limit.`);
     }
     chunks.push(buf);
   }
@@ -129,7 +158,7 @@ export function startStandaloneServer(options?: {
   if (procEnv.WIRESEAL_SELFHOST_API_KEY && (bindings.WIRESEAL_SELFHOST_API_KEY?.length ?? 0) < 16) {
     throw new Error('WIRESEAL_SELFHOST_API_KEY must be at least 16 characters.');
   }
-  const app = createGatewayApp();
+  const app = createGatewayApp({ standalone: true });
   const execCtx = createStandaloneExecutionContext();
   let closing: Promise<void> | undefined;
 
@@ -198,15 +227,25 @@ export function startStandaloneServer(options?: {
     }
 
     try {
-      const fallbackHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : displayHost;
-      const originHost = req.headers.host || `${fallbackHost}:${port}`;
+      const originHost = req.headers.host;
+      if (!req.url?.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\') ||
+          !originHost || !/^(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::\d{1,5})?$/i.test(originHost)) {
+        res.writeHead(400).end();
+        return;
+      }
       const proto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
-      const url = `${proto}://${originHost}${req.url ?? '/'}`;
+      let url: URL;
+      try {
+        url = new URL(`${proto}://${originHost}${req.url}`);
+      } catch {
+        res.writeHead(400).end();
+        return;
+      }
       const controller = new AbortController();
       res.once('close', () => {
         if (!res.writableFinished) controller.abort();
       });
-      const body = await readNodeRequestBody(req);
+      const body = await readNodeRequestBody(req, url.pathname);
       const webReq = new Request(url, {
         method: req.method ?? 'GET',
         signal: controller.signal,

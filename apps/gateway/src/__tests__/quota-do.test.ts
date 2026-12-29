@@ -4,6 +4,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { DurableObjectNamespaceLike } from '../env.js';
 import { createGatewayApp } from '../index.js';
 import {
+  acquireQuotaLease,
+  getUserDailyTelemetry,
+  releaseQuotaLease,
+  releaseQuotaAndRecordCall,
+  setProviderCooldown,
   acquireQuotaWithCooldowns,
   FallbackInMemoryQuotaLimiter,
   getActiveProviderCooldowns,
@@ -408,6 +413,21 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
     expect(getCalls).toBe(2);
     expect(recovered.lease.allowed).toBe(true);
     expect(recovered.activeCooldowns).toEqual([]);
+
+    const release = { userId: input.userId, leaseId: 'missing', actualTokens: 0, nowMs: t0 };
+    for (const invoke of [
+      () => acquireQuotaLease(retryEnv, input),
+      () => getUserDailyTelemetry(retryEnv, input),
+      () => releaseQuotaLease(retryEnv, release),
+      () => releaseQuotaAndRecordCall(retryEnv, {
+        ...release, provider: 'groq', modelId: input.modelId, promptTokens: 1, completionTokens: 1,
+      }),
+      () => setProviderCooldown(retryEnv, { ...input, provider: 'groq', durationSeconds: 30 }),
+    ]) {
+      getCalls = 0;
+      await invoke();
+      expect(getCalls).toBe(2);
+    }
 
     // (b) Both calls throw Network connection lost. -> logs warning and falls back cleanly without 500
     let failGetCalls = 0;

@@ -10,6 +10,7 @@ import type { NormalizedChatRequest, NormalizedMessage } from './upstreams/types
 
 export const WEB_SEARCH_TIMEOUT_MS = 2_500;
 const MAX_WEB_SOURCES = 5;
+const MAX_SEARCH_RESPONSE_BYTES = 1024 * 1024;
 const MAX_QUERY_CHARS = 220;
 export const MAX_WEB_CITATIONS_HEADER_BYTES = 2048;
 const FORGED_NONCE_TOKEN_REGEX = /__WSL_SECRET_[A-Za-z0-9_-]*/g;
@@ -287,10 +288,16 @@ async function fetchSearchResults(
     reader = res.body.getReader();
     const decoder = new TextDecoder();
     let text = '';
+    let bytes = 0;
     while (true) {
       const { done, value } = await reader.read();
       if (controller.signal.aborted) return [];
       if (done) return parse(text + decoder.decode());
+      bytes += value.byteLength;
+      if (bytes > MAX_SEARCH_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => {});
+        return [];
+      }
       text += decoder.decode(value, { stream: true });
     }
   } finally {

@@ -233,6 +233,14 @@ async function attachOptionalRfc9421Headers(
   }
 }
 
+function googleToolSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(googleToolSchema);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => key !== 'additionalProperties' && key !== '$schema')
+    .map(([key, child]) => [key, googleToolSchema(child)]));
+}
+
 async function invokeGoogleAiStudio(
   env: VerifierEnv,
   providerKeys: CallerProviderKeys | undefined,
@@ -269,7 +277,13 @@ async function invokeGoogleAiStudio(
     },
   };
   if (systemParts.length > 0) {
-    payload.systemInstruction = { parts: systemParts };
+    if (/gemma/i.test(request.upstreamModelId)) {
+      const firstUser = contents.find((turn) => turn.role === 'user');
+      if (firstUser) firstUser.parts.unshift(...systemParts);
+      else contents.unshift({ role: 'user', parts: systemParts });
+    } else {
+      payload.systemInstruction = { parts: systemParts };
+    }
   }
   if (request.tools && request.tools.length > 0) {
     payload.tools = [
@@ -277,7 +291,7 @@ async function invokeGoogleAiStudio(
         functionDeclarations: request.tools.map((t) => ({
           name: t.function.name,
           description: t.function.description ?? '',
-          parameters: t.function.parameters,
+          parameters: googleToolSchema(t.function.parameters),
         })),
       },
     ];

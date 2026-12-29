@@ -4,7 +4,7 @@ import {
 } from '@wireseal/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGatewayApp } from '../index.js';
-import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
+import { resetFallbackQuotaLimiterForTests, setProviderCooldown } from '../lib/quota-do.js';
 import { parseProviderRoutingPreferences, planRouteExecution, type RoutePlan } from '../lib/router.js';
 import { createBaseTestEnv, MockKVNamespace, seedApiKeyInKv } from './helpers.js';
 
@@ -62,6 +62,22 @@ function mediaBody(model: WiresealMediaModel) {
 
 describe(':zdr across the shared catalog', () => {
   beforeEach(resetFallbackQuotaLimiterForTests);
+
+  it('classifies a connected cooled ZDR route independently of non-ZDR peers', async () => {
+    const mixed = ALL_MODELS.find(model => model.routes.some(r => r.privacyPolicy === 'zdr') &&
+      model.routes.some(r => r.privacyPolicy !== 'zdr'))!;
+    const provider = mixed.routes.find(r => r.privacyPolicy === 'zdr')!.provider;
+    const other = ALL_MODELS.find(model => model.routes.every(r => r.privacyPolicy !== 'zdr'))!;
+    await setProviderCooldown(options.env, {
+      userId: principal.userId, provider, keyLabel: 'primary', durationSeconds: 60, reason: 'upstream_429', nowMs,
+    });
+    for (const requestedModel of [mixed.id, other.id + ',' + mixed.id, 'wireseal/auto']) {
+      await expect(planRouteExecution({
+        ...options, requestedModel: requestedModel + ':zdr',
+        resolveUserCredentials: async () => credentials.filter(cred => cred.provider === provider),
+      })).rejects.toMatchObject({ status: 429, retryAfterSeconds: 60 });
+    }
+  });
 
   it.each(ALL_MODELS)('plans only ZDR routes for $id across every provider', async model => {
     for (const { id, providerPrefs } of providers) {

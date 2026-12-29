@@ -15,6 +15,18 @@ describe('Standalone & Railway self-hosted WIRESEAL_SELFHOST_API_KEY auth', () =
     expect(bindings.RECEIPT_STORE_DRIVER).toBe('memory');
   });
 
+  it('passes through supported environment bindings without importing operator keys', () => {
+    const settings = {
+      CF_ACCOUNT_ID: 'test-account', CF_AE_API_TOKEN: 'test-token', KADO_OAUTH_CLIENT_SECRET: 'test',
+      USER_DEFAULT_RPD: '25', USER_DEFAULT_TPD: '1024', TLOG_ORIGIN: 'custom/log',
+      WIRESEAL_ED25519_PREVIOUS_PUBLIC_KEYS_JSON: '[]', NVIDIA_NIM_BASE_URL: 'https://proxy.test/v1',
+      OPENROUTER_BASE_URL: 'https://other.test/v1',
+    };
+    const env = buildStandaloneBindings({ ...settings, OPENROUTER_API_KEY: 'forbidden' });
+    expect(env).toMatchObject(settings);
+    expect(env).not.toHaveProperty('OPENROUTER_API_KEY');
+  });
+
   it('authenticates Bearer and x-api-key requests against WIRESEAL_SELFHOST_API_KEY without KV or Postgres', async () => {
     const mockFetch: typeof globalThis.fetch = async () =>
       new Response(

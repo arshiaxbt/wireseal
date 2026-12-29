@@ -108,12 +108,12 @@ print(audio.meta.receipt_id, audio.meta.served_provider)`,
       {
         question: 'Which free Text-to-Speech APIs require no credit card?',
         answer:
-          'Wireseal aggregates recurring zero-card TTS tiers behind POST /v1/audio/speech, including ElevenLabs Free (10K credits/mo), Cartesia Sonic Free (20K credits/mo), Inworld AI (70 min/mo), Fish Audio (8K credits/mo), Google AI Studio Gemini TTS, Cloudflare Workers AI Deepgram Aura-2 (ZDR), Vaaya Kokoro 82M (ZDR), and Groq Orpheus (ZDR).',
+          'Use POST /v1/audio/speech for free speech generation from providers such as ElevenLabs, Cartesia, Cloudflare Workers AI, Vaaya or Groq. Each provider has its own voices and usage limits.',
       },
       {
         question: 'Which free TTS models support Zero Data Retention (ZDR)?',
         answer:
-          'Deepgram Aura-2 (Cloudflare Workers AI), Kokoro 82M (Vaaya AI), and Orpheus v1 (Groq) support fail-closed :zdr routing. Append :zdr (e.g. wireseal/tts:zdr) to reject any non-ZDR TTS route with HTTP 422.',
+          'Try deepgram/aura-2-en:zdr on Cloudflare Workers AI or vaaya/kokoro-82m:zdr on Vaaya. You can also use wireseal/tts:zdr to choose among eligible routes.',
       },
       {
         question: 'Is Wireseal TTS drop-in compatible with OpenAI audio.speech?',
@@ -128,7 +128,7 @@ print(audio.meta.receipt_id, audio.meta.served_provider)`,
     shortTitle: 'Free STT & Whisper API',
     title: 'Free Speech-to-Text & Whisper API — Zero-Card Audio',
     metaDescription:
-      'Free Speech-to-Text & Whisper Large v3 Turbo API via POST /v1/audio/transcriptions: Groq ZDR, Cloudflare Nova-3, Vaaya, Gemini & Scribe v3.',
+      'Transcribe audio with the free Whisper Large v3 Turbo API. Compare Groq, Cloudflare Workers AI and Vaaya routes and choose a ZDR option.',
     headline: 'Free Speech-to-Text (STT) & Whisper API — Zero-Card Pools',
     endpointLabel: 'POST /v1/audio/transcriptions',
     semanticAliases: ['wireseal/stt'],
@@ -175,7 +175,7 @@ curl ${SEO_API_URL}/v1/audio/transcriptions \\
       {
         question: 'How can I run Whisper Large v3 Turbo free without a credit card?',
         answer:
-          'Wireseal routes openai/whisper-large-v3-turbo across 3 independent ZDR zero-card pools — Groq Free (2h/day), Cloudflare Workers AI (10K Neurons/day), and Vaaya AI (30 min/day) — behind OpenAI-compatible POST /v1/audio/transcriptions.',
+          'POST audio to /v1/audio/transcriptions with openai/whisper-large-v3-turbo:zdr to use eligible Cloudflare Workers AI or Vaaya routes. The standard Whisper model also supports Groq.',
       },
       {
         question: 'Which free STT models handle long recordings or multilingual audio?',
@@ -195,7 +195,7 @@ curl ${SEO_API_URL}/v1/audio/transcriptions \\
     shortTitle: 'Free OCR API',
     title: 'Free Document OCR API — Zero-Card Structured Parsing',
     metaDescription:
-      'Free document & layout OCR API via POST /v1/ocr: Moondream 3.1 HIPAA ZDR, Typhoon OCR v1.5 (200 RPM) & Nemotron OCR v2 with :redact & :cache.',
+      'Extract text with POST /v1/ocr. Compare Moondream, Typhoon and Nemotron OCR and choose a zero-card route for document parsing.',
     headline: 'Free Document & Layout OCR API — Zero-Card Providers',
     endpointLabel: 'POST /v1/ocr',
     semanticAliases: ['wireseal/ocr'],
@@ -233,12 +233,12 @@ print(res.data.get("markdown") or res.data.get("text"), res.meta.receipt_id)`,
       {
         question: 'Which free OCR APIs support Zero Data Retention for sensitive documents?',
         answer:
-          'Moondream 3.1 (9B-A2B) routes over two strict ZDR pools — Cloudflare Workers AI (10,000 Neurons/day) and Moondream M87 Labs HIPAA ZDR ($5/mo recurring free credits, zero card). Append :zdr to enforce fail-closed HTTP 422.',
+          'Wireseal lists Cloudflare Workers AI and Moondream for moondream/moondream3.1-9b-a2b:zdr. Check that the selected provider and account meet your document handling requirements.',
       },
       {
         question: 'Can I cache repeated OCR calls or redact PII from OCR prompts?',
         answer:
-          'Yes. POST /v1/ocr supports :redact for RAM-only secret scrubbing and :cache for deterministic Cloudflare Edge caching on non-ZDR workloads, plus MCP tool wireseal_ocr.',
+          'Use :redact to mask recognized text patterns in the request. It cannot remove sensitive content from an image. Using :redact or :zdr bypasses the response cache.',
       },
       {
         question: 'What are the highest-throughput free OCR tiers on Wireseal?',
@@ -293,12 +293,12 @@ ${PY_IMAGE_OUTPUT}`,
       {
         question: 'Which FLUX image models run free without a credit card?',
         answer:
-          'Wireseal serves FLUX.3 Image Klein (NVIDIA NIM), FLUX.2 [dev] (2-pool ZDR across Cloudflare Workers AI + CLōD), FLUX.2 Klein 9B (Cloudflare ZDR), and Apache-2.0 FLUX.2 Klein 4B (Cloudflare ZDR) via POST /v1/images/generations.',
+          'POST /v1/images/generations supports FLUX.3 Image Klein via NVIDIA NIM and FLUX.2 models via Cloudflare Workers AI. FLUX.2 [dev] also has a CLōD route.',
       },
       {
         question: 'How does ZDR work on free image generation?',
         answer:
-          'Cloudflare Workers AI (10,000 Neurons/day) and CLōD (5 free images/day, self-hosted ZDR) both enforce Zero Data Retention. Appending :zdr guarantees requests never route to non-ZDR eval tiers.',
+          'Append :zdr to restrict image generation to routes the catalog marks as eligible. For example, black-forest-labs/flux-2-dev:zdr supports Cloudflare Workers AI and CLōD.',
       },
       {
         question: 'Can coding agents or MCP hosts generate images through Wireseal?',
@@ -368,7 +368,7 @@ print(len(emb.data["data"][0]["embedding"]), ranked.data["results"])`,
       {
         question: 'Which free embedding & reranker models support Zero Data Retention (ZDR)?',
         answer:
-          'ZDR embedding models include Nemotron 3.5 Embed 8B & 1B (OpenRouter ZDR), Qwen3 Embedding 8B (Vaaya ZDR — 1M TPD), and Google EmbeddingGemma 2 (Cloudflare Workers AI ZDR). For ZDR reranking, BAAI BGE Reranker Base v2 runs on Cloudflare Workers AI ZDR.',
+          'For embeddings, use qwen/qwen3-embedding-8b:free:zdr with Vaaya or google/embeddinggemma-2:zdr with Cloudflare Workers AI. For reranking, try baai/bge-reranker-base-v2:zdr on Cloudflare Workers AI.',
       },
       {
         question: 'Does Wireseal support edge caching and secret redaction on RAG endpoints?',

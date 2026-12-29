@@ -718,7 +718,7 @@ auto-commits: true`,
       {
         question: 'Which free model works best as Aider’s weak-model?',
         answer:
-          'qwen/qwen3.8-27b:zdr:fast (on Groq and Cloudflare Workers AI) or google/gemma-4-31b-it:free:zdr give sub-second commit messages and repo-map summaries.',
+          'For short commit messages try qwen/qwen3.8-27b:zdr:fast with Cloudflare Workers AI or Synap402. For google/gemma-4-31b-it:free:zdr, connect CLōD.',
       },
     ] satisfies readonly SeoFaqItem[],
   },
@@ -1131,7 +1131,7 @@ models:
       {
         question: 'How do I stop autocomplete from burning my daily request budget?',
         answer:
-          'Route autocomplete to high-allowance ZDR models like qwen/qwen3.8-27b:zdr:fast on Cloudflare Workers AI (10K Neurons/day) + Groq, and set a per-key RPM/RPD cap on a Scoped Virtual Key.',
+          'For autocomplete, try qwen/qwen3.8-27b:zdr:fast with Cloudflare Workers AI or Synap402. Set a per-key request limit in /keys.',
       },
     ] satisfies readonly SeoFaqItem[],
   },
@@ -1338,7 +1338,7 @@ endpoints:
         default:
           - "wireseal/never-stop:redact"
           - "deepseek/deepseek-v4.1-flash-1214:zdr:never-stop"
-          - "z-ai/glm-5.3:free:zdr"
+          - "z-ai/glm-5.3-flash:zdr"
           - "google/gemini-helium"
         fetch: true
       headers:
@@ -1917,13 +1917,13 @@ console.log(res.choices[0]?.message.content);`,
         stepNumber: 1,
         title: 'Keep OpenRouter Free as Pool #1 via 1-Click OAuth',
         description:
-          'You do not have to abandon OpenRouter. Link OpenRouter Free in /keys with 1-Click OAuth PKCE so Wireseal uses your 50 daily ZDR requests cleanly until 00:00 UTC.',
+          'Link OpenRouter Free in /keys for standard requests. If you require :zdr, connect a separate eligible provider before sending prompts.',
       },
       {
         stepNumber: 2,
         title: 'Add 3–4 high-allowance zero-card pools in /keys (no card required)',
         description:
-          'Stack legitimate recurring pools behind the same wsl_live_ key: Kado (1-Click OAuth, 1,000 RPD / 2M TPD), Cloudflare Workers AI (1-Click OAuth, 10,000 Neurons/day ZDR), Google AI Studio (~250–1,500 RPD LLMs + 10K RPD Decisions), Groq Free (100 RPD/model ZDR), Requesty Free (200 RPD), and Munito EU ZDR (1M TPD on DeepSeek V4.1 Flash).',
+          'Stack legitimate recurring pools behind the same wsl_live_ key: Kado (1-Click OAuth, 1,000 RPD / 2M TPD), Cloudflare Workers AI (1-Click OAuth, 10,000 Neurons/day ZDR), Google AI Studio (~250–1,500 RPD LLMs + 10K RPD Decisions), Groq Free, Requesty Free (200 RPD), and Munito EU ZDR (1M TPD on DeepSeek V4.1 Flash).',
       },
       {
         stepNumber: 3,
@@ -1993,7 +1993,7 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
         modifier: ':zdr',
         title: 'Keep rollover strictly Zero Data Retention',
         detail:
-          'Append :zdr so rollover past OpenRouter only hits ZDR peers (Cloudflare Workers AI, Groq, Munito, TokenRouter, Vaaya, CLōD) and never spills onto training pools.',
+          'For strict requests, append :zdr from the start. Wireseal will skip OpenRouter and consider only eligible routes for the requested model.',
       },
     ] satisfies readonly GuideSafetyTip[],
     faqs: [
@@ -2003,9 +2003,9 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
           'No. You use a single legitimate OpenRouter account via official OAuth 2.1 PKCE, respect OpenRouter’s 50 RPD limit, and route overflow traffic to completely separate providers (such as Cloudflare Workers AI, Groq, Kado, Google AI Studio, and Munito) under your own accounts.',
       },
       {
-        question: 'Can I keep strict Zero Data Retention after OpenRouter hits 50 RPD?',
+        question: 'How do I keep failover within Zero Data Retention routes?',
         answer:
-          'Yes. Connect ZDR zero-card providers like Cloudflare Workers AI, Groq (verify data logging is disabled in Groq Data Controls at https://console.groq.com/settings/data-controls), Munito EU ZDR, TokenRouter, Vaaya, or CLōD and append :zdr:never-stop so failover stays 100% ZDR.',
+          'Connect eligible providers for the models you use, then append :zdr:never-stop. Wireseal applies the same restriction at every step. Groq and OpenRouter are excluded even when you have remaining quota.',
       },
       {
         question: 'Why does Wireseal charge 0% BYOK markup while OpenRouter charges 5%?',
@@ -2103,7 +2103,7 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
         modifier: ':zdr',
         title: 'Fail-closed Zero Data Retention across alternatives',
         detail:
-          'Restricts failover strictly to ZDR zero-card providers (Cloudflare Workers AI, Groq, Munito EU ZDR, TokenRouter, Vaaya, CLōD) and returns HTTP 422 rather than silently spilling to training pools.',
+          'Limits every fallback to an eligible route. If no eligible route exists, the gateway returns HTTP 422.',
       },
       {
         modifier: ':never-stop',
@@ -2801,7 +2801,7 @@ Headers:   Authorization: Bearer wsl_live_YOUR_API_KEY`,
         stepNumber: 1,
         title: 'Connect ZDR zero-card pools and mint a scoped Wireseal key',
         description:
-          'Open /keys, link at least two independent zero-card ZDR providers (such as Groq, Cloudflare Workers AI, OpenRouter Free, or Munito), and mint a scoped Wireseal key. Export it as WIRESEAL_API_KEY in the environment that launches OpenClaw.',
+          'Open /keys and connect providers that support your strict model. For DeepSeek V4.1 Flash 1214, try Munito and TokenRouter. Mint a scoped key and export it as WIRESEAL_API_KEY in the environment where OpenClaw runs.',
       },
       {
         stepNumber: 2,
@@ -3002,7 +3002,7 @@ npx @wireseal/cli init --client pi`,
       "api": "openai-responses",
       "apiKey": "WIRESEAL_API_KEY",
       "models": [
-        { "id": "wireseal/reasoning:zdr", "name": "Wireseal Reasoning", "contextWindow": 128000, "maxTokens": 8192 }
+        { "id": "wireseal/never-stop:zdr", "name": "Wireseal Never-Stop (ZDR)", "contextWindow": 128000, "maxTokens": 8192 }
       ]
     }
   }
@@ -3778,7 +3778,7 @@ Model ID:               wireseal/never-stop`,
         stepNumber: 1,
         title: 'Connect ZDR chat and embedding pools at /keys',
         description:
-          'Link free ZDR providers (such as Cloudflare Workers AI, Groq, OpenRouter Free, NVIDIA NIM, or Google AI Studio) in /keys and mint a scoped Wireseal key for your AnythingLLM workspace.',
+          'Use /models to choose a model with a ZDR route, then connect a matching provider in /keys. Mint a scoped key for your AnythingLLM workspace with ZDR-Only enabled.',
       },
       {
         stepNumber: 2,

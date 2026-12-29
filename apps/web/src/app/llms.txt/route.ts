@@ -155,6 +155,7 @@ export async function GET() {
     `- [Agent card](${appUrl}/.well-known/agent-card.json) and [public skills](${appUrl}/.well-known/agent-skills/index.json). Install with \`npx skills add arshiaxbt/wireseal\`.`,
     `- Catalog: ${totalModels} verified models (${ALL_MODELS.length} LLMs: ${formatCategorySummary()}; ${MEDIA_MODELS.length} Multimodal/Decision: ${formatModalitySummary()}) across ${providerCount} zero-card providers.`,
     `- Semantic Aliases (${SEMANTIC_ALIASES.length + MEDIA_SEMANTIC_ALIASES.length}) & Starter Combos (${STARTER_COMBO_TEMPLATES.length}): \`wireseal/never-stop\`, \`wireseal/auto-code\`, \`wireseal/decision\`, plus up to ${MAX_USER_ROUTING_PRESETS} custom combos (${MAX_COMBO_STEPS} steps each).`,
+    '- Strict routing excludes Groq and OpenRouter. Check the model’s eligible routes before using `:zdr`.',
     '- Pricing: $0.00/mo with 0% BYOK markup (advance notice provided before any fee policy change), Zero-Operator-AI-Spend, zero credit card required.',
     '- Licensing: AGPL-3.0-only server/portal (commercial license available via support@wireseal.dev); Apache-2.0 for @wireseal/sdk, @wireseal/ai-sdk-provider (ProviderV3), @wireseal/cli, Python wireseal, @wireseal/shared, and wireseal-verify CLI.',
     `- Self-Hosting: Multi-arch Docker (\`ghcr.io/arshiaxbt/wireseal:latest\` with optional \`WIRESEAL_SELFHOST_API_KEY\` & dual-stack IPv6 \`HOST=::\`) or Cloudflare Workers + Neon Postgres (${appUrl}/pricing#support).`,

@@ -82,7 +82,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'Which zero-card providers serve DeepSeek V4.1 Flash with Zero Data Retention?',
         answer:
-          'DeepSeek V4.1 Flash 1214 and 1017 run on multiple strict ZDR zero-card pools including Munito EU ZDR (1M TPD), TokenRouter (PaleBlueDot), and Vaaya AI (200K TPD), plus non-ZDR failover on AMD Token Factory (2-day rolling retention, no training). Append :zdr to enforce fail-closed HTTP 422.',
+          'For strict DeepSeek routing, try deepseek/deepseek-v4.1-flash-1214:zdr with Munito or TokenRouter, or the 1017 release with Vaaya or Munito. Wireseal excludes every non-ZDR pool when you use :zdr.',
       },
       {
         question: 'How do I stack DeepSeek free quotas across multiple providers?',
@@ -102,7 +102,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     familyLabel: 'Alibaba Qwen',
     title: 'Free Qwen API — Qwen4 & Qwen3.8 Zero-Card',
     metaDescription:
-      'Run Qwen4 35B-A3B (1M ctx), Qwen3.8 27B (450 tok/s ZDR on Groq & Cloudflare), Qwen3.5 397B & Qwen3 Embeddings free with zero card and Ed25519 receipts.',
+      'Call Qwen4 35B-A3B, Qwen3.8 27B and Qwen3 Embeddings with a free API key. Check compatible providers and enforce ZDR with a model suffix.',
     headline: 'Free Qwen API — Fast ZDR & 1M-Context Zero-Card Pools',
     keywords: [
       'free Qwen API',
@@ -114,9 +114,9 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     matchMedia: (m) => m.id.startsWith('qwen/'),
     faqs: [
       {
-        question: 'Which free Qwen models offer the fastest Zero Data Retention speed?',
+        question: 'How do I request Zero Data Retention with Qwen?',
         answer:
-          'Qwen3.8 27B runs ZDR across Groq Free (~450 tok/s), Cloudflare Workers AI (10,000 Neurons/day), and Synap402 US ZDR (with non-ZDR failover on AMD Token Factory — 2-day rolling retention, no training) — ideal for autocomplete, subagents, and low-latency chat.',
+          'Use qwen/qwen3.8-27b:zdr with Cloudflare Workers AI or Synap402. Groq can serve standard requests for this model. Adding :zdr excludes it even during failover.',
       },
       {
         question: 'Is Qwen4 35B-A3B (1M context) available without a credit card?',
@@ -155,7 +155,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'Does Google AI Studio’s free tier train on prompts?',
         answer:
-          'Yes. Wireseal labels Google AI Studio transparently as upstream-trains. Use :redact to mask secrets in RAM before egress, or append :zdr to route to Zero Data Retention alternatives like Gemma 4 on OpenRouter/Cloudflare ZDR.',
+          'Wireseal classifies the free Google AI Studio route as upstream-trains and excludes it from :zdr. For a strict alternative, choose google/gemma-4-26b-a4b-it:free:zdr with a matching provider, such as Cloudflare Workers AI.',
       },
       {
         question: 'What multimodal Gemini models are included on the same key?',
@@ -170,7 +170,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     familyLabel: 'Z.ai GLM-5',
     title: 'Free GLM-5 API — GLM-5.3 (753B MoE) & Flash Zero-Card',
     metaDescription:
-      'Use Z.ai GLM-5.3 (753B MoE, 1M ctx) & GLM-5.3 Flash free across OpenRouter ZDR, NVIDIA NIM, OrcaRouter, Runcrate & AMD ROCm with :never-stop & 0% markup.',
+      'Compare free GLM-5.3 and GLM-5.3 Flash routes, enforce strict retention on Flash and configure Never-Stop failover with 0% BYOK markup.',
     headline: 'Free GLM-5 API — 753B MoE & Flash Zero-Card Routes',
     keywords: [
       'free GLM API',
@@ -183,12 +183,12 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'Can I call GLM-5.3 (753B MoE) with 1-Click OAuth and Zero Data Retention?',
         answer:
-          'Yes. z-ai/glm-5.3:free connects via 1-Click OpenRouter Free OAuth (ZDR) and stacks Runcrate, Waterfall, and LLMTR behind the same wsl_live_ key with 0% BYOK markup.',
+          'Wireseal supports z-ai/glm-5.3:free through OpenRouter OAuth for standard routing. For strict routing, connect Munito and use z-ai/glm-5.3-flash:zdr. These are different models.',
       },
       {
         question: 'Where does GLM-5.3 Flash run with 1M context for free?',
         answer:
-          'z-ai/glm-5.3-flash routes across 7 zero-card pools — NVIDIA NIM, OrcaRouter (1-Click OAuth), Harvard FreeInference, AMD Token Factory (2-day retention, no training, non-ZDR), Runcrate, Gonka Broker, and Malibu Community Pool.',
+          'See the GLM-5.3 Flash row for current providers. Use :zdr to restrict the request to eligible routes, or :never-stop to opt into model failover.',
       },
       {
         question: 'Is GLM-5.3 good for Claude Code, Cursor, and autonomous SWE?',

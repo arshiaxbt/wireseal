@@ -115,16 +115,7 @@ export default function PrivacyPage() {
         <section className="space-y-1.5 py-5">
           <h2 className="text-sm font-semibold text-foreground">Upstream ZDR vs. Non-ZDR Tiers</h2>
           <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
-            Providers are labeled <span className="font-mono text-verified">ZDR</span> (no training/retention), <span className="font-mono text-foreground">Logs · No Train</span> (may log or route via remote workers without training), or <span className="font-mono text-degraded">Non-ZDR / Trains</span> (may archive or train on free traffic). Pass <code className="font-mono text-foreground">:zdr</code> or <code className="font-mono text-foreground">X-Wireseal-Zdr-Only: true</code> to fail closed (<code className="font-mono text-foreground">HTTP 422</code>) before touching any non-ZDR route. Note for Groq Free: verify that data logging is disabled in your{' '}
-            <a
-              href="https://console.groq.com/settings/data-controls"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-foreground underline underline-offset-4"
-            >
-              Groq Data Controls
-            </a>{' '}
-            settings so upstream ZDR matches your account policy.
+            Providers are labeled <span className="font-mono text-verified">ZDR</span> (no training/retention), <span className="font-mono text-foreground">Logs · No Train</span> (may log or route via remote workers without training), or <span className="font-mono text-degraded">Non-ZDR / Trains</span> (may archive or train on free traffic). Pass <code className="font-mono text-foreground">:zdr</code> or <code className="font-mono text-foreground">X-Wireseal-Zdr-Only: true</code> to fail closed (<code className="font-mono text-foreground">HTTP 422</code>) before touching any non-ZDR route. Wireseal excludes Groq and OpenRouter from strict routing. Connecting a key does not establish retention settings for each upstream endpoint.
           </p>
         </section>
 

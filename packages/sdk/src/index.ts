@@ -842,7 +842,7 @@ const SUFFIX_TO_KEY: Readonly<Record<string, keyof WiresealModelModifiers>> = {
  * Builds a Wireseal model slug with composable trailing routing/privacy modifiers
  * (`:zdr`, `:fast`, `:fallback`, `:never-stop`, `:redact`, `:compact`, `:online`, `:cache`).
  *
- * - Always preserves upstream `:free` suffixes (e.g. `z-ai/glm-5.3:free:zdr:cache`).
+ * - Always preserves upstream `:free` suffixes (e.g. `google/gemma-4-31b-it:free:zdr:fast`).
  * - Deduplicates any trailing Wireseal modifiers already present on `model`.
  * - Passing `false` for a modifier explicitly removes it; omitting / `undefined` preserves it.
  */

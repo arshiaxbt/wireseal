@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { PROVIDER_LIST, ZERO_SIGNUP_CLOUD_PROVIDER_SET } from '@wireseal/shared/models';
 import { proseLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -85,7 +86,7 @@ export default function TermsPage() {
               <strong className="font-medium text-foreground">Zero-Auth Public Endpoints:</strong> Discovery, live catalog, status, observatory, JWKS, C2SP Merkle checkpoints, and documentation MCP (<code className="font-mono text-foreground">/docs/mcp</code>) require no account or API key.
             </li>
             <li>
-              <strong className="font-medium text-foreground">Virtual Keys &amp; Gateway Inference:</strong> Executing inference through <code className="font-mono text-foreground">/v1/*</code> or <code className="font-mono text-foreground">/mcp</code> requires signing in at <Link href="/keys" className="text-foreground underline underline-offset-4">/keys</Link> to mint a Scoped Virtual Key (<code className="font-mono text-foreground">wsl_live_...</code>) for rate-limit and abuse isolation. Zero-signup remote pools (AI Horde, BlockRun, Kilo Gateway) require no upstream provider registration, though routing them through Wireseal&apos;s gateway still uses your <code className="font-mono text-foreground">wsl_live_</code> virtual key (or you may call those upstreams directly).
+              <strong className="font-medium text-foreground">Virtual Keys &amp; Gateway Inference:</strong> Executing inference through <code className="font-mono text-foreground">/v1/*</code> or <code className="font-mono text-foreground">/mcp</code> requires signing in at <Link href="/keys" className="text-foreground underline underline-offset-4">/keys</Link> to mint a Scoped Virtual Key (<code className="font-mono text-foreground">wsl_live_...</code>) for rate-limit and abuse isolation. Zero-signup remote pools ({PROVIDER_LIST.filter(p => ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(p.id)).map(p => p.shortName).join(', ')}) require no upstream provider registration, though routing them through Wireseal&apos;s gateway still uses your <code className="font-mono text-foreground">wsl_live_</code> virtual key (or you may call those upstreams directly).
             </li>
           </ul>
         </section>
@@ -101,15 +102,10 @@ export default function TermsPage() {
             <li><strong className="font-medium text-foreground">Non-ZDR &amp; Ad/Data-Funded Pools</strong> (CoArena, Kado, TokenHarbor, Zro, Kitani, etc.): require explicit opt-in and are strictly excluded under <code className="font-mono text-foreground">:zdr</code>.</li>
             <li><strong className="font-medium text-foreground">Non-Commercial &amp; Regional Restrictions</strong> (NVIDIA NIM, Cohere Trial, ElevenLabs, Cartesia, Fish Audio, AMD Token Factory, ModelScope, SiliconFlow, Google AI Studio, Harvard FreeInference): many free tiers restrict usage to non-commercial evaluation, personal projects, or specific supported regions/countries and export-control jurisdictions. Verify eligibility on the upstream console before production or commercial deployment.</li>
             <li>
-              <strong className="font-medium text-foreground">ZDR Cloud Pools</strong> (Groq, Cloudflare, Vaaya, CLōD, Nous, Munito, TokenRouter, Merkium, Synap402, Moondream): zero-training free tiers under published hard-stop limits. On Groq Free, verify data-logging settings in{' '}
-              <a
-                href="https://console.groq.com/settings/data-controls"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-foreground underline underline-offset-4"
-              >
-                Groq Data Controls
-              </a>.
+              <strong className="font-medium text-foreground">ZDR Cloud Pools</strong>{' '}
+              ({PROVIDER_LIST.filter(p => p.privacyPolicy === 'zdr').map(p => p.shortName).join(', ')}).
+              Eligibility depends on the selected model and route. Wireseal excludes Groq and OpenRouter from{' '}
+              <code className="font-mono text-foreground">:zdr</code> routing. Each provider’s terms still apply.
             </li>
           </ul>
         </section>

@@ -187,7 +187,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       {
         question: 'Can I still use Cloudflare Workers AI free tier through Wireseal?',
         answer:
-          'Yes. Wireseal supports 1-Click Cloudflare OAuth (and BYOK accountId:apiToken) on your own Cloudflare account, giving you 10,000 ZDR Neurons/day stacked alongside other zero-card providers with 0% markup. When stacking Groq Free in ZDR chains, confirm data logging is disabled in Groq Data Controls (https://console.groq.com/settings/data-controls).',
+          'Yes. Connect your own Cloudflare Workers AI account with OAuth or BYOK. Wireseal adds 0% markup. For strict routing, select a model that lists a ZDR route and append :zdr.',
       },
       {
         question: 'Does Wireseal run on Cloudflare Workers too?',

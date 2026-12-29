@@ -7,6 +7,7 @@ import {
   MAX_CREDENTIALS_PER_USER,
   PROVIDER_LIST,
   PROVIDER_METADATA,
+  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type ProviderMetadata,
   type UpstreamProviderId,
   type WiresealModel,
@@ -135,7 +136,7 @@ export function getLiveCatalogStats(): LiveCatalogStats {
   const oauthProviders = PROVIDER_LIST.filter((p) => p.oauthSupported);
   const zdrProviders = PROVIDER_LIST.filter((p) => p.privacyPolicy === 'zdr');
   const zeroSignupProviders = PROVIDER_LIST.filter(
-    (p) => p.id === 'aihorde' || p.id === 'blockrun',
+    (p) => ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(p.id),
   );
 
   return {
@@ -204,12 +205,10 @@ export function getProviderModelCounts(): Readonly<
 }
 
 export function getProviderAccessLabel(provider: ProviderMetadata): string {
-  if (provider.oauthSupported) {
-    return '1-Click OAuth';
+  if (ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(provider.id)) {
+    return provider.oauthSupported ? 'Zero-Signup Cloud / OAuth' : 'Zero-Signup Cloud';
   }
-  if (provider.id === 'aihorde' || provider.id === 'blockrun') {
-    return 'Zero-Signup Cloud';
-  }
+  if (provider.oauthSupported) return '1-Click OAuth';
   return 'Free BYOK (No Card)';
 }
 
@@ -419,7 +418,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
       },
       {
         feature: 'Zero Data Retention (ZDR)',
-        wireseal: `Fail-closed :zdr returns HTTP 422 if zero ZDR routes exist (${LIVE_STATS.zdrProviders.length} ZDR providers; verify Groq Data Controls at https://console.groq.com/settings/data-controls)`,
+        wireseal: `Append :zdr to restrict the request to eligible routes across ${LIVE_STATS.zdrProviders.length} providers. With no eligible route, the gateway returns HTTP 422.`,
         competitor: 'Account-level & per-request ZDR provider filter across eligible endpoints',
       },
       {
@@ -956,7 +955,7 @@ export const GUIDE_PAGES: readonly GuidePageData[] = [
         stepNumber: 1,
         title: 'Get a free key & connect a ZDR pool',
         description:
-          'Open /keys, link a zero-card ZDR provider (such as OpenRouter, Cloudflare Workers AI, or Munito), and mint a Scoped Virtual Key with ZDR-Only + Redact enabled. Export it as WIRESEAL_API_KEY.',
+          'For wireseal/auto-code:zdr, connect Munito or TokenRouter in /keys. Create a scoped key with ZDR-Only and Redact enabled, then export it as WIRESEAL_API_KEY.',
       },
       {
         stepNumber: 2,
@@ -1079,7 +1078,7 @@ OpenAI API Key:            wsl_live_YOUR_SCOPED_KEY
 # Modifiers are independent: :redact scrubs secrets, :zdr enforces retention, :never-stop fails over.
 wireseal/never-stop:zdr:redact
 deepseek/deepseek-v4.1-flash-1214:never-stop:zdr:redact
-z-ai/glm-5.3:free:zdr:redact`,
+z-ai/glm-5.3-flash:zdr:redact`,
       },
       {
         stepNumber: 3,
@@ -1202,7 +1201,7 @@ z-ai/glm-5.3:free:zdr:redact`,
         stepNumber: 1,
         title: 'Stack 3–5 zero-card pools in /keys for high daily throughput',
         description:
-          'Connect OpenRouter Free (1-Click OAuth), Cloudflare Workers AI (10,000 Neurons/day ZDR), Kado (1,000 RPD / 2M TPD via 1-Click OAuth), Groq Free (fast 200K TPD/model ZDR), and Google AI Studio or Munito EU ZDR (1M TPD on DeepSeek V4.1 Flash). Wireseal pools them behind one wsl_live_... key.',
+          'Connect providers in /keys. Cloudflare Workers AI and Munito support strict routing on selected models. For other tasks, you can also connect OpenRouter Free, Kado, Groq or Google AI Studio.',
       },
       {
         stepNumber: 2,
@@ -1296,7 +1295,7 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
         modifier: ':zdr',
         title: 'Fail-closed HTTP 422 for client & private repos',
         detail:
-          'Combine :zdr with :compact and :redact (wireseal/never-stop:zdr:compact:redact) to guarantee zero prompt training or retention across your agent runs.',
+          'For long conversations, combine wireseal/never-stop:zdr:compact:redact to restrict routing, shorten repeated context and mask recognized patterns. Review the selected provider and the types of data your client sends.',
       },
     ],
     faqs: [
@@ -1331,10 +1330,10 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
       'fail-closed ZDR HTTP 422',
       'private free LLM API no logging',
     ],
-    tldr: `Most free AI tiers train on or retain user prompts — and many gateways silently fall back to non-ZDR providers when a private pool rate-limits. Wireseal audits ${LIVE_STATS.zdrProviders.length} truly $0.00 zero-card ZDR providers (out of ${LIVE_STATS.providerCount} total) and enforces fail-closed :zdr routing: if zero ZDR routes are available, Wireseal returns HTTP 422 (zdr_route_unavailable) instead of leaking prompts. Pair :zdr with RAM-only :redact secret scrubbing and verify X-Wireseal-Zdr-Enforced: true inside Ed25519 receipts compacted every 15 min into a C2SP Merkle log.`,
+    tldr: `Use :zdr to limit each request to the routes Wireseal classifies for Zero Data Retention. The catalog lists ${LIVE_STATS.zdrProviders.length} eligible providers. Wireseal excludes Groq and OpenRouter from strict routing. If none can serve your selected model, Wireseal returns HTTP 422. A signed receipt records the gateway’s routing decision. It cannot establish how a third party handled data after delivery.`,
     quickSpecs: [
       {
-        label: 'Verified ZDR Providers',
+        label: 'ZDR-eligible providers',
         value: `${LIVE_STATS.zdrProviders.length} Zero-Card Pools`,
         detail: `Filtered out of ${LIVE_STATS.providerCount} audited providers`,
       },
@@ -1360,7 +1359,7 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
       {
         stepNumber: 1,
         title: 'Connect one or more verified Zero Data Retention (ZDR) free providers',
-        description: `Wireseal classifies every upstream route as zdr, upstream-logs-no-train, or upstream-trains. Connect any of the ${LIVE_STATS.zdrProviders.length} ZDR providers listed below in /keys — such as OpenRouter Free (1-Click OAuth ZDR routes), Cloudflare Workers AI (10,000 Neurons/day ZDR), Groq Free (ensure data logging is disabled in Groq Data Controls at https://console.groq.com/settings/data-controls), Munito EU ZDR (1M TPD on DeepSeek V4.1 Flash), Vaaya AI, CLōD, TokenRouter, Merkium EU Lab, or Synap402 US ZDR.`,
+        description: `Check the route list for your model in /models, then connect a matching provider in /keys. For the DeepSeek example below, use Munito or TokenRouter. Wireseal excludes Groq and OpenRouter from :zdr because a connected account alone does not establish retention settings for each endpoint.`,
       },
       {
         stepNumber: 2,
@@ -1375,19 +1374,19 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
   -d '{
     "model": "deepseek/deepseek-v4.1-flash-1214:zdr:redact:never-stop",
     "messages": [
-      {"role": "user", "content": "Audit token sk_live_demo12345 in auth.ts"}
+      {"role": "user", "content": "Remove the contact address dev@example.org."}
     ]
   }'
-# Response headers confirm zero-retention & scrubbing:
+# Check the routing flag and how many patterns were masked.
 # X-Wireseal-Zdr-Enforced: true
 # X-Wireseal-Redacted-Count: 1
 # X-Wireseal-Receipt-Id: rcpt_...`,
       },
       {
         stepNumber: 3,
-        title: 'Verify zero-retention & digest-only Ed25519 receipts offline',
+        title: 'Verify the gateway’s signed routing record',
         description:
-          'Wireseal never logs or stores raw prompts or completions — persisted receipts store SHA-256 digests, upstream provider ID, served model slug, and ZDR enforcement status for 7 days and compact every 15 minutes into an RFC 6962 C2SP Merkle transparency log.',
+          'A persisted receipt records the requested and served models, selected provider, ZDR flag and request and response digests. Verify the signature first. Once the receipt has been included in a checkpoint, verify its inclusion separately.',
         codeTitle: 'Terminal — Independent cryptographic audit',
         code: `# Verify Ed25519 receipt signature against /.well-known/wireseal-jwks.json
 npx wireseal-verify receipt <RECEIPT_ID>
@@ -1396,16 +1395,11 @@ npx wireseal-verify receipt <RECEIPT_ID>
 npx wireseal-verify log-verify`,
       },
     ],
-    recommendedModelIds: [
-      'deepseek/deepseek-v4.1-flash-1214',
-      'z-ai/glm-5.3:free',
-      'nvidia/nemotron-3-ultra-550b-a55b:free',
-      'deepseek/deepseek-v4.1-flash-1017',
-      'qwen/qwen3.8-27b',
-      'google/gemma-4-31b-it:free',
-      'merkium/charon-1.2',
-      'google/gemma-4-26b-a4b-it:free',
-    ],
+    recommendedModelIds: ALL_MODELS
+      .filter(model => model.routes.some(route => route.privacyPolicy === 'zdr'))
+      .sort((a, b) => a.popularityRank - b.popularityRank)
+      .slice(0, 8)
+      .map(model => model.id),
     showZdrProvidersTable: true,
     safetyTips: [
       {
@@ -1430,7 +1424,7 @@ npx wireseal-verify log-verify`,
         modifier: ':never-stop',
         title: 'ZDR-filtered cross-provider failover',
         detail:
-          'Combining :zdr:never-stop cascades exclusively across your ZDR-eligible pools (for example Munito EU ZDR → TokenRouter → OpenRouter ZDR → Groq → Cloudflare AI) and never drops into non-ZDR fallback tiers.',
+          'With :zdr:never-stop each fallback must still qualify for strict routing. Check the actual provider and model in the response headers or signed receipt.',
       },
     ],
     faqs: [
@@ -1446,7 +1440,7 @@ npx wireseal-verify log-verify`,
       },
       {
         question: 'Which free zero-card providers support Zero Data Retention?',
-        answer: `Wireseal verifies ${LIVE_STATS.zdrProviders.length} zero-card ZDR providers: ${LIVE_STATS.zdrProviders.map((p) => p.name).join(', ')}. Every ZDR route is individually audited in packages/shared and enforced at the edge (for Groq Free, confirm data logging is disabled in Groq Data Controls at https://console.groq.com/settings/data-controls).`,
+        answer: `Wireseal currently lists ${LIVE_STATS.zdrProviders.map(p => p.name).join(', ')} as eligible for :zdr. Each model has its own routes. Check /models before connecting a provider.`,
       },
     ],
   },

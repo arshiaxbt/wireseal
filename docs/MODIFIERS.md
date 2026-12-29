@@ -1,6 +1,6 @@
 # Wireseal Composable Modifiers, Routing & Virtual Aliases
 
-All 8 routing modifiers can be appended to any canonical model slug or virtual alias in **any order** (for example: `wireseal/never-stop:redact:compact:cache` or `openai/gpt-6.2-sol:zdr:fast`).
+All 8 routing modifiers can be appended to any canonical model slug or virtual alias in **any order** (for example: `wireseal/never-stop:redact:compact:cache` or `qwen/qwen3.8-27b:zdr:fast`).
 
 ## Composable Modifiers
 
@@ -8,8 +8,8 @@ All 8 routing modifiers can be appended to any canonical model slug or virtual a
 | :--- | :--- | :--- |
 | `:zdr` | `X-Wireseal-Zdr-Only: true` | **Zero Data Retention (ZDR).** Restricts routing and fallback to routes classified as ZDR by the gateway. Returns `HTTP 422` if no ZDR route is connected or if combined with `:online`. |
 | `:fast` | `X-Wireseal-Sort: latency` for ordering only | Prioritizes fast routes. The modifier also enables pre-first-byte hedging for chat inference. |
-| `:fallback` | `X-Wireseal-Allow-Fallback: true` | Enables cross-provider fallback within the requested model's verified upstream routes on `402`/`429`/`5xx`. |
-| `:never-stop` | `X-Wireseal-Never-Stop: true` | Allows a peer model on a different provider when the requested model exhausts its quota (`402` or `429`). |
+| `:fallback` | `X-Wireseal-Allow-Fallback: true` | Allows fallback to a different model. Without model failover, the gateway can still rotate credentials and providers serving the same pinned model. |
+| `:never-stop` | `X-Wireseal-Never-Stop: true` | Allows eligible peer models when a route is unavailable, rate-limited or fails before a usable response. |
 | `:redact` | `X-Wireseal-Redact: true` | Masks recognized secrets and email addresses in supported text in RAM. By default the gateway restores placeholders in replies. Set `X-Wireseal-Redact-Mode: one-way` to keep them masked. Redaction does not request ZDR. |
 | `:compact` | `X-Wireseal-Compact: true` | Deterministically collapses repetitive stack frames, oversized inline base64/hex blobs, extra blank lines, and long older tool outputs (>4,000 chars) while preserving system prompts and recent turns (`X-Wireseal-Compacted-Chars`). |
 | `:online` | `X-Wireseal-Online: true` | Grounds any LLM with zero-key live web search snippets and dated citations (`X-Wireseal-Web-Search: active`). Fails closed (`HTTP 422`) when `:zdr` is active. |

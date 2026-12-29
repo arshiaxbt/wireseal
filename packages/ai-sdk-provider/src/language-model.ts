@@ -294,6 +294,8 @@ function mapFinishReason(raw: string | null | undefined): LanguageModelV3FinishR
   switch (raw) {
     case 'stop':
       return { unified: 'stop', raw: 'stop' };
+    case 'error':
+      return { unified: 'error', raw };
     case 'length':
       return { unified: 'length', raw: 'length' };
     case 'content_filter':
@@ -307,6 +309,10 @@ function mapFinishReason(raw: string | null | undefined): LanguageModelV3FinishR
     default:
       return { unified: 'other', raw };
   }
+}
+
+function suppressToolCalls(reason: LanguageModelV3FinishReason) {
+  return reason.unified === 'error' || reason.unified === 'length' || reason.unified === 'content-filter';
 }
 
 function emptyUsage(): LanguageModelV3Usage {
@@ -739,7 +745,9 @@ export class WiresealLanguageModel implements LanguageModelV3 {
       });
     }
 
-    for (const [i, tc] of (message.tool_calls ?? []).entries()) {
+    const finishReason = mapFinishReason(choice.finish_reason);
+    const tools = suppressToolCalls(finishReason) ? [] : message.tool_calls ?? [];
+    for (const [i, tc] of tools.entries()) {
       content.push({
         type: 'tool-call',
         toolCallId: tc.id || `call_${i}`,
@@ -749,7 +757,6 @@ export class WiresealLanguageModel implements LanguageModelV3 {
     }
 
     const usage = parseUsage(json.usage);
-    const finishReason = mapFinishReason(choice.finish_reason);
 
     return {
       content,
@@ -814,6 +821,7 @@ export class WiresealLanguageModel implements LanguageModelV3 {
       let metadataSent = false;
       let streamErrored = false;
       let sawChoice = false;
+      let sawTerminal = false;
       let drainBytes = 65_536;
       let drainLines = 64;
       let drainDeadline = 0;
@@ -866,12 +874,14 @@ export class WiresealLanguageModel implements LanguageModelV3 {
 
       const processChunkJson = (payload: string, complete = false): boolean => {
         if (payload === '[DONE]') {
+          sawTerminal = true;
           return true;
         }
 
         if (streamErrored) return false;
         let parsed: Record<string, unknown>;
         if (complete) {
+          sawTerminal = true;
           parsed = parseCompletion(payload, context);
         } else {
           try {
@@ -919,8 +929,10 @@ export class WiresealLanguageModel implements LanguageModelV3 {
         if (!isRecord(choice)) return false;
 
         if (typeof choice.finish_reason === 'string' && choice.finish_reason.length > 0) {
-          finishReason = mapFinishReason(choice.finish_reason);
-          if (choice.finish_reason === 'content_filter') sawChoice = true;
+          sawTerminal = true;
+          // An extra stop frame cannot turn an incomplete call into a runnable tool.
+          if (!suppressToolCalls(finishReason)) finishReason = mapFinishReason(choice.finish_reason);
+          if (choice.finish_reason === 'content_filter' || choice.finish_reason === 'error') sawChoice = true;
         }
 
         const delta = complete ? choice.message : choice.delta;
@@ -1105,7 +1117,13 @@ export class WiresealLanguageModel implements LanguageModelV3 {
         }
         closeActiveReasoning();
         closeActiveText();
-        finalizeToolCalls();
+        if (toolCalls.size && !sawTerminal && !streamErrored) {
+          throw new WiresealProviderError({
+            ...context, message: 'Wireseal stream ended before the tool call was complete.',
+            statusCode: 502, responseBody: '',
+          });
+        }
+        finalizeToolCalls(!suppressToolCalls(finishReason));
       } catch (error) {
         if (cancelled) return;
         closeActiveReasoning();

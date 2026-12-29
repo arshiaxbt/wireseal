@@ -214,6 +214,38 @@ describe('Audit 6B provider streaming', () => {
     expect(body.locked).toBe(false);
   });
 
+  it.each([
+    ['length', 'length'], ['content_filter', 'content-filter'], ['error', 'error'],
+  ])('does not execute a tool after %s in JSON, fallback, or SSE', async (raw, unified) => {
+    const tool = { id: 'tool', function: { name: 'weather', arguments: '{"city":"Paris"}' } };
+    const message = { tool_calls: [tool] };
+    const response = { choices: [{ message, finish_reason: raw }] };
+    const provider = createWiresealProvider({ fetch: async () => Response.json(response) });
+    const result = await provider('m').doGenerate({ prompt: [] });
+    expect.soft(result.finishReason).toEqual({ unified, raw });
+    expect.soft(result.content.some(item => item.type === 'tool-call')).toBe(false);
+    const events = [
+      { delta: message }, { delta: {}, finish_reason: raw }, { delta: {}, finish_reason: 'stop' },
+    ].map(choice => 'data: ' + JSON.stringify({ choices: [choice] }) + '\n\n');
+    for (const reply of [Response.json(response), new Response(events.join('') + 'data: [DONE]\n\n')]) {
+      const parts = await streamResponse(reply);
+      expect.soft(parts.map(p => p.type)).not.toContain('tool-call');
+      expect.soft(parts.map(p => p.type).filter(type => type.startsWith('tool-input-'))).toEqual([
+        'tool-input-start', 'tool-input-delta', 'tool-input-end',
+      ]);
+      expect.soft(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified, raw } });
+    }
+  });
+
+  it('closes partial tool input without emitting a call on an interrupted SSE body', async () => {
+    const choice = { delta: { tool_calls: [{ index: 0, id: 'tool', function: { name: 'weather', arguments: '{' } }] } };
+    const parts = await streamResponse(new Response('data: ' + JSON.stringify({ choices: [choice] }) + '\n\n'));
+    expect(parts.map(part => part.type)).toEqual([
+      'stream-start', 'tool-input-start', 'tool-input-delta', 'tool-input-end', 'error', 'finish',
+    ]);
+    expect(parts.at(-1)).toMatchObject({ finishReason: { unified: 'error' } });
+  });
+
   it('keeps a single tool ID when the upstream ID arrives after the name', async () => {
     const events = [
       { index: 0, function: { name: 'weather', arguments: '{"city":' } },

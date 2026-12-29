@@ -543,6 +543,63 @@ describe('init model and config editing (#3, #7, #8, #10)', () => {
     expect(updated).toContain('model_provider = "wireseal"\nmodel = "wireseal/never-stop"\n' + original);
   });
 
+  it.each([
+    'http_headers = { "X-Team" = "A, B #1", "x-wireseal-zdr-only" = "false" } # keep',
+    '[model_providers.wireseal.http_headers] # keep\n"X-Team" = "A, B #1"\nx-wireseal-zdr-only = "false"',
+    'http_headers."X-Team" = "A, B #1" # keep\nhttp_headers.x-wireseal-zdr-only = "false"',
+  ])('merges managed Codex headers without overwriting user headers (%s)', async headers => {
+    const { files, options } = await sandbox();
+    const file = await files('.codex/config.toml', '[model_providers.wireseal]\n' + headers + '\n');
+    const init = (enabled: boolean) => runInit({
+      ...options, client: 'codex', apiKey: key, zdr: enabled, neverStop: enabled, fetchFn,
+    });
+    expect((await init(true)).ok).toBe(true);
+    const updated = await readFile(file, 'utf8');
+    expect(updated).toContain('"X-Team" = "A, B #1"');
+    expect(updated).toContain('# keep');
+    expect(updated.match(/x-wireseal-zdr-only/gi)).toHaveLength(1);
+    expect(updated.match(/x-wireseal-never-stop/gi)).toHaveLength(1);
+    expect(updated).not.toContain('= "false"');
+    if (!headers.startsWith('http_headers =')) expect(updated).not.toContain('http_headers = {');
+    expect((await init(true)).files[0]?.written).toBe(false);
+    expect((await init(false)).ok).toBe(true);
+    const disabled = await readFile(file, 'utf8');
+    expect(disabled).toContain('"X-Team" = "A, B #1"');
+    expect(disabled).not.toMatch(/x-wireseal-(zdr-only|never-stop)/i);
+  });
+
+  it('updates only root Aider keys, retaining nested model settings, quotes, comments and CRLF', async () => {
+    const { files, options } = await sandbox();
+    const nested = 'extra:\r\n  model: keep\r\n  openai-api-base: untouched\r\n';
+    const file = await files('.aider.conf.yml', nested + '"model": old # note\r\n');
+    const init = () => runInit({ ...options, client: 'aider', apiKey: key, zdr: false, fetchFn });
+    expect((await init()).ok).toBe(true);
+    const result = await readFile(file, 'utf8');
+    expect(result.startsWith(nested + '"model": openai/wireseal/never-stop # note\r\n')).toBe(true);
+    expect(result).not.toMatch(/^model:/m);
+    expect((await init()).files[0]?.written).toBe(false);
+  });
+
+  it('merges a Goose custom provider, preserves unrelated fields and refuses malformed JSON', async () => {
+    const { files, options } = await sandbox();
+    const file = await files('.config/goose/custom_providers/wireseal.json', '{"timeout":30}');
+    const init = () => runInit({ ...options, client: 'goose', apiKey: key, fetchFn });
+    expect((await init()).ok).toBe(true);
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ name: 'wireseal', timeout: 30 });
+    await writeFile(file, '{invalid');
+    expect((await init()).ok).toBe(false);
+    expect(await readFile(file, 'utf8')).toBe('{invalid');
+  });
+
+  it('updates the detected local .crush.json instead of creating a competing project file', async () => {
+    const { root, files, options } = await sandbox();
+    const file = await files('.crush.json', '{"providers":{"other":{}}}');
+    const init = await runInit({ ...options, client: 'crush', apiKey: key, fetchFn });
+    expect(init.files[0]?.filePath).toBe(file);
+    expect(JSON.parse(await readFile(file, 'utf8')).providers).toMatchObject({ other: {}, wireseal: {} });
+    expect(await readdir(root)).not.toContain('crush.json');
+  });
+
   it('edits the existing Continue list item, preserving other models, nested options and comments', async () => {
     const { files, options } = await sandbox();
     const before = 'models: # keep\n  - name: First\n    apiBase: https://other.test\n    apiKey: keep-this\n';

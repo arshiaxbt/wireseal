@@ -38,30 +38,72 @@ function statements(raw: string, newline: string) {
   return result;
 }
 
+// Header values may contain commas, escaped quotes and # inside a TOML string.
+// Refuse an unfamiliar table shape instead of replacing all of its entries.
+function mergeInlineHeaders(raw: string, managed: Record<string, boolean>): string | undefined {
+  const invalid = () => new Error('Expected a string-valued Codex http_headers table.');
+  if (!raw.startsWith('{') || !raw.endsWith('}')) throw invalid();
+  const inner = raw.slice(1, -1).trim();
+  const field = /\s*((?:["']?([\w-]+)["']?)\s*=\s*(?:"(?:\\.|[^"\\])*"|'[^']*'))\s*(?:,|$)/y;
+  const entries: string[] = [];
+  const names = new Set(Object.keys(managed).map(key => key.toLowerCase()));
+  while (field.lastIndex < inner.length) {
+    const match = field.exec(inner);
+    if (!match) throw invalid();
+    if (!names.has(match[2]!.toLowerCase())) entries.push(match[1]!);
+  }
+  for (const [key, enabled] of Object.entries(managed)) {
+    if (enabled) entries.push(JSON.stringify(key) + ' = "true"');
+  }
+  return entries.length ? '{ ' + entries.join(', ') + ' }' : undefined;
+}
+
 export function updateCodexToml(
   raw: string | null,
   model: string,
   provider: Record<string, string | undefined>,
+  managedHeaders: Record<string, boolean>,
 ): string {
   const newline = raw?.includes('\r\n') ? '\r\n' : '\n';
   const root = new Map([['model_provider', '"wireseal"'], ['model', JSON.stringify(model)]]);
   const wireseal = new Map(Object.entries(provider));
+  const headers = new Map(Object.entries(managedHeaders).map(([name, enabled]) =>
+    [name, enabled ? '"true"' : undefined] as const));
   const lines: string[] = [];
   let current: Map<string, string | undefined> | undefined = root;
   let providerStart = -1;
+  let headerStart = -1;
+  let dotted = false;
+  let inline = false;
   for (const { body, comment } of statements(raw ?? '', newline)) {
     if (/^\s*\[/.test(body)) {
       current = undefined;
-      if (/^\s*\[\s*(?:model_providers|"model_providers"|'model_providers')\s*\.\s*(?:wireseal|"wireseal"|'wireseal')\s*\]$/.test(body)) {
+      const section = /^\s*\[\s*["']?model_providers["']?\s*\.\s*["']?wireseal["']?\s*(?:\.\s*["']?(http_headers)["']?\s*)?\]$/.exec(body);
+      if (section?.[1]) {
+        current = headers;
+        headerStart = lines.length + 1;
+      } else if (section) {
         current = wireseal;
         providerStart = lines.length + 1;
       }
     }
-    const assignment = /^(\s*["']?([\w-]+)["']?\s*=\s*)/.exec(body);
+    const dottedHeader = current === wireseal &&
+      /^(\s*["']?http_headers["']?\s*\.\s*["']?([\w-]+)["']?\s*=\s*)/.exec(body);
+    if (dottedHeader) dotted = true;
+    const assignment = dottedHeader || /^(\s*["']?([\w-]+)["']?\s*=\s*)/.exec(body);
     const key = assignment?.[2];
-    if (key && current?.has(key)) {
-      const value = current.get(key);
-      current.delete(key);
+    const target = dottedHeader ? headers : current;
+    const managedKey = target === headers && key
+      ? Object.keys(managedHeaders).find(name => name.toLowerCase() === key.toLowerCase()) : key;
+    if (target === wireseal && key === 'http_headers') {
+      inline = true;
+      const prefix = assignment![1]!;
+      const value = mergeInlineHeaders(body.slice(prefix.length), managedHeaders);
+      if (value) lines.push(prefix + value + comment);
+      else if (comment.trim()) lines.push(comment);
+    } else if (managedKey && target?.has(managedKey)) {
+      const value = target.get(managedKey);
+      target.delete(managedKey);
       if (value !== undefined) lines.push(assignment![1]! + value + comment);
       else if (comment.trim()) lines.push(comment);
     } else {
@@ -71,6 +113,15 @@ export function updateCodexToml(
 
   const missing = (entries: Map<string, string | undefined>) =>
     [...entries].flatMap(([key, value]) => value === undefined ? [] : [key + ' = ' + value]);
+  if (headerStart >= 0) {
+    const additions = missing(headers);
+    lines.splice(headerStart, 0, ...additions);
+    if (providerStart >= headerStart) providerStart += additions.length;
+  } else if (dotted) {
+    for (const [name, value] of headers) wireseal.set('http_headers.' + name, value);
+  } else if (!inline) {
+    wireseal.set('http_headers', mergeInlineHeaders('{}', managedHeaders));
+  }
   if (providerStart < 0) {
     if (lines.at(-1) !== '') lines.push('');
     lines.push('# Wireseal AI Gateway (OpenAI Codex CLI)', '[model_providers.wireseal]', ...missing(wireseal), '');

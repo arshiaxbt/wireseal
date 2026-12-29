@@ -98,6 +98,20 @@ function updateMapping(lines: string[], width: number, updates: Updates): string
   return result;
 }
 
+export function updateAiderSettings(raw: string | null, apiBase: string, key: string, model: string) {
+  const newline = raw?.includes('\r\n') ? '\r\n' : '\n';
+  const lines = raw ? raw.split(/\r?\n/) : ['# Wireseal AI Gateway'];
+  if (lines.at(-1) === '') lines.pop();
+  const first = lines.find(line => significant(line) && line.trim() !== '---');
+  if (first && !field(first)) throw new Error('Expected a YAML mapping in the Aider configuration.');
+  const merged = updateMapping(lines, indent(first ?? ''), {
+    'openai-api-base': scalar(apiBase + '/v1'),
+    'openai-api-key': scalar(key),
+    model: scalar('openai/' + model),
+  });
+  return merged.join(newline) + newline;
+}
+
 export function updateContinueModels(
   raw: string | null,
   apiBase: string,

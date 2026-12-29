@@ -20,7 +20,7 @@ import { parseCompletion } from '../lib/completion.js';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 import { createConfigBackup } from '../lib/backup.js';
 import { updateCodexToml } from '../lib/init-toml.js';
-import { updateContinueModels } from '../lib/init-yaml.js';
+import { updateAiderSettings, updateContinueModels } from '../lib/init-yaml.js';
 import { resolveSavedApiKey } from '../lib/config.js';
 import { runReceiptVerificationWithRetry } from './receipt.js';
 
@@ -573,20 +573,14 @@ export function buildCodexConfigToml(
   neverStop: boolean,
 ): string {
   const effectiveModel = applyZdrSuffix(model, zdrOnly);
-  const customHeaders: string[] = [];
-  if (zdrOnly) {
-    customHeaders.push(`"${HEADER_WIRESEAL_ZDR_ONLY}" = "true"`);
-  }
-  if (neverStop) {
-    customHeaders.push(`"${HEADER_WIRESEAL_NEVER_STOP}" = "true"`);
-  }
-
   return updateCodexToml(existingRaw, effectiveModel, {
     name: '"Wireseal"',
     base_url: JSON.stringify(`${apiBase}/v1`),
     env_key: '"WIRESEAL_API_KEY"',
     wire_api: '"responses"',
-    http_headers: customHeaders.length ? `{ ${customHeaders.join(', ')} }` : undefined,
+  }, {
+    [HEADER_WIRESEAL_ZDR_ONLY]: zdrOnly,
+    [HEADER_WIRESEAL_NEVER_STOP]: neverStop,
   });
 }
 
@@ -634,43 +628,6 @@ function buildZedSettingsConfig(
       },
     },
   };
-}
-
-function buildAiderConfYml(
-  existingRaw: string | null,
-  apiBase: string,
-  apiKey: string,
-  model: string,
-  zdrOnly: boolean,
-): string {
-  const effectiveModel = applyZdrSuffix(model, zdrOnly);
-  const updates: Record<string, string> = {
-    'openai-api-base': `${apiBase}/v1`,
-    'openai-api-key': apiKey,
-    model: `openai/${effectiveModel}`,
-  };
-  const lines = existingRaw !== null ? existingRaw.replace(/\r\n/g, '\n').split('\n') : [];
-  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
-  const remaining = new Set(Object.keys(updates));
-  const merged = lines.map((line) => {
-    const match = /^\s*([a-z0-9-]+)\s*:/.exec(line);
-    if (match?.[1] && Object.prototype.hasOwnProperty.call(updates, match[1])) {
-      const k = match[1];
-      remaining.delete(k);
-      return `${k}: ${updates[k]}`;
-    }
-    return line;
-  });
-  if (remaining.size > 0) {
-    if (merged.length > 0 && merged[merged.length - 1] !== '') merged.push('');
-    if (!existingRaw?.includes('# Wireseal AI Gateway')) {
-      merged.push('# Wireseal AI Gateway');
-    }
-    for (const k of remaining) {
-      merged.push(`${k}: ${updates[k]}`);
-    }
-  }
-  return `${merged.join('\n')}\n`;
 }
 
 function buildWindsurfInstruction(
@@ -1711,16 +1668,18 @@ export async function runInit(options: InitCommandOptions = {}): Promise<InitRes
         updateContinueModels(raw, apiBaseUrl, key, effectiveModel, zdrOnly, neverStop));
     } else if (client === 'aider') {
       await configure(client, path.join(cwd, '.aider.conf.yml'), 0o600, (raw, key) =>
-        buildAiderConfYml(raw, apiBaseUrl, key, effectiveModel, zdrOnly));
+        updateAiderSettings(raw, apiBaseUrl, key, effectiveModel));
     } else if (client === 'goose') {
       await configure(
         client,
         path.join(homeDir, '.config', 'goose', 'custom_providers', 'wireseal.json'),
         0o644,
-        () => json(buildGooseCustomProviderConfig(apiBaseUrl, effectiveModel, zdrOnly)),
+        (raw) => json({ ...jsonObject(raw), ...buildGooseCustomProviderConfig(apiBaseUrl, effectiveModel, zdrOnly) }),
       );
     } else if (client === 'crush') {
-      await configure(client, path.join(cwd, 'crush.json'), 0o644, (raw) =>
+      const local = path.join(cwd, '.crush.json');
+      const target = await pathExists(local) ? local : path.join(cwd, 'crush.json');
+      await configure(client, target, 0o644, (raw) =>
         json(buildCrushConfig(jsonObject(raw), apiBaseUrl, effectiveModel, zdrOnly, neverStop)));
     } else if (client === 'pi') {
       await configure(client, path.join(homeDir, '.pi', 'agent', 'models.json'), 0o644, (raw) =>

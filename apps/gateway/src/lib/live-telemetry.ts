@@ -10,10 +10,15 @@ import {
   type UpstreamProviderId,
 } from '@wireseal/shared';
 import type { GatewayBindings } from '../env.js';
-import { fetchLiveMultiProviderCatalogSync, isModelLiveAvailable } from './catalog-sync.js';
+import {
+  fetchLiveMultiProviderCatalogSync, isProviderOfflineInCatalogOrOutages, isRouteLiveAvailable,
+  readActiveProviderOutages, readModelHealthSnapshot,
+} from './catalog-sync.js';
+import { loadGatewayFlags } from './feature-flags.js';
 
 export const KV_OBSERVATORY_TELEMETRY_KEY = 'observatory:telemetry:v1';
 const OBSERVATORY_KV_TTL_SECONDS = 86_400;
+const WINDOW_MS = OBSERVATORY_KV_TTL_SECONDS * 1000;
 /**
  * Time-gated flush cadence (15 minutes -> at most 96 KV puts/day per warm isolate),
  * keeping KV writes strictly inside Cloudflare Workers Free's 1,000 puts/day cap.
@@ -131,17 +136,49 @@ interface PendingObservation {
 }
 
 // Keep counts and bounded sample reservoirs, including during prolonged KV outages.
-type ObservationBatch = Pick<LiveTelemetryStorePayload, 'providers' | 'modelProviders'>;
+type ObservationBatch = Pick<LiveTelemetryStorePayload, 'providers' | 'modelProviders'> & {
+  startedAtMs?: number;
+};
 let pending: ObservationBatch = { providers: {}, modelProviders: {} };
 let inFlight: ObservationBatch | null = null;
 let lastFlushMs = 0;
+// Retain only the last acknowledged write, separate from mutable pending observations.
+let confirmed: LiveTelemetryStorePayload | null = null;
 let cachedSnapshot: { readonly payload: LiveTelemetryStorePayload; readonly loadedAtMs: number } | null = null;
 let cachedSpeedMap: { readonly map: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore>; readonly loadedAtMs: number } | null = null;
+
+function inWindow(start: number, nowMs: number): boolean {
+  return Number.isFinite(start) && start <= nowMs && nowMs - start < WINDOW_MS;
+}
+
+function latestPersisted(
+  raw: LiveTelemetryStorePayload | null,
+  nowMs: number,
+): LiveTelemetryStorePayload | null {
+  if (confirmed && inWindow(confirmed.windowStartMs, nowMs)) {
+    if (!raw || !inWindow(raw.windowStartMs, nowMs) ||
+      !(Date.parse(raw.updatedAt) >= Date.parse(confirmed.updatedAt))) return confirmed;
+    if (Date.parse(raw.updatedAt) > Date.parse(confirmed.updatedAt)) confirmed = null;
+  }
+  return raw;
+}
+
+function expireWindow(nowMs: number): void {
+  if (confirmed && nowMs - confirmed.windowStartMs >= WINDOW_MS) confirmed = null;
+  if (cachedSnapshot && nowMs - cachedSnapshot.payload.windowStartMs >= WINDOW_MS) {
+    cachedSnapshot = null;
+    cachedSpeedMap = null;
+  }
+  if (pending.startedAtMs !== undefined && nowMs - pending.startedAtMs >= WINDOW_MS) {
+    pending = { providers: {}, modelProviders: {} };
+  }
+}
 
 export function resetLiveTelemetryForTests(): void {
   pending = { providers: {}, modelProviders: {} };
   inFlight = null;
   lastFlushMs = 0;
+  confirmed = null;
   cachedSnapshot = null;
   cachedSpeedMap = null;
 }
@@ -382,16 +419,20 @@ async function loadRollingPayloadFromKv(
   env: GatewayBindings,
   nowMs: number,
 ): Promise<LiveTelemetryStorePayload | null> {
+  expireWindow(nowMs);
   if (cachedSnapshot && nowMs - cachedSnapshot.loadedAtMs < OBSERVATORY_READ_ISOLATE_TTL_MS) {
     return cachedSnapshot.payload;
   }
   if (!env.GATEWAY_KV) return cachedSnapshot?.payload ?? null;
+  const previous = cachedSnapshot;
   try {
-    const raw = await env.GATEWAY_KV.get<LiveTelemetryStorePayload>(KV_OBSERVATORY_TELEMETRY_KEY, 'json');
+    const stored = await env.GATEWAY_KV.get<LiveTelemetryStorePayload>(KV_OBSERVATORY_TELEMETRY_KEY, 'json');
+    // An intervening flush or read has already replaced this request's snapshot.
+    if (cachedSnapshot && cachedSnapshot !== previous) return cachedSnapshot.payload;
+    const raw = latestPersisted(stored, nowMs);
     if (raw && raw.version === 1 && raw.providers && typeof raw.providers === 'object') {
-      // Reset 24h rolling window if stale beyond 24h
       const base: LiveTelemetryStorePayload =
-        nowMs - (raw.windowStartMs ?? 0) > 24 * 60 * 60 * 1000
+        !inWindow(raw.windowStartMs, nowMs)
           ? {
               version: 1,
               updatedAt: new Date(nowMs).toISOString(),
@@ -402,7 +443,9 @@ async function loadRollingPayloadFromKv(
           : cloneRollingPayload(raw, raw.updatedAt ?? new Date(nowMs).toISOString());
 
       // Re-apply any un-flushed isolate observations so KV refresh never clobbers recent traffic
-      if (inFlight) appendBatch(base, inFlight);
+      if (inFlight && inFlight.startedAtMs !== undefined && inWindow(inFlight.startedAtMs, nowMs)) {
+        appendBatch(base, inFlight);
+      }
       appendBatch(base, pending);
 
       cachedSnapshot = { payload: base, loadedAtMs: nowMs };
@@ -423,13 +466,17 @@ export async function getLiveProviderSpeedMap(
   env: GatewayBindings,
   nowMs: number,
 ): Promise<ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null> {
+  expireWindow(nowMs);
   if (cachedSpeedMap && nowMs - cachedSpeedMap.loadedAtMs < OBSERVATORY_READ_ISOLATE_TTL_MS) {
     return cachedSpeedMap.map.size > 0 ? cachedSpeedMap.map : null;
   }
   const payload = await loadRollingPayloadFromKv(env, nowMs);
   if (!payload) return null;
-  const map = buildSpeedMapFromPayload(payload);
-  cachedSpeedMap = { map, loadedAtMs: nowMs };
+  const map = cachedSnapshot?.payload === payload && cachedSpeedMap
+    ? cachedSpeedMap.map : buildSpeedMapFromPayload(payload);
+  if (cachedSnapshot?.payload === payload && (!cachedSpeedMap || cachedSpeedMap.loadedAtMs < nowMs)) {
+    cachedSpeedMap = { map, loadedAtMs: nowMs };
+  }
   return map.size > 0 ? map : null;
 }
 
@@ -439,6 +486,7 @@ export async function getLiveProviderSpeedMap(
 export function getWarmLiveProviderSpeedMapSync(
   nowMs: number,
 ): ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null {
+  expireWindow(nowMs);
   if (
     cachedSpeedMap &&
     nowMs - cachedSpeedMap.loadedAtMs < OBSERVATORY_READ_ISOLATE_TTL_MS * 4 &&
@@ -474,6 +522,8 @@ export function recordLiveProviderObservation(
   },
 ): Promise<void> {
   const nowMs = input.nowMs ?? Date.now();
+  if (input.quotaSource === 'sandbox') return Promise.resolve();
+  expireWindow(nowMs);
   // Local account limits belong to the per-key coordinator. In particular a BYOK
   // credential can share its provider ID with a keyless pool.
   if (input.quotaSource && input.quotaSource !== 'zero-signup-cloud' && !input.silentSwap &&
@@ -527,6 +577,7 @@ export function recordLiveProviderObservation(
     return Promise.resolve();
   }
 
+  pending.startedAtMs ??= nowMs;
   recordObservation(pending, obs);
   const isColdIsolate = lastFlushMs === 0;
   const effectiveFlushIntervalMs = options?.minFlushIntervalMs ?? OBSERVATORY_FLUSH_INTERVAL_MS;
@@ -548,14 +599,14 @@ export function recordLiveProviderObservation(
 
   return (async () => {
     try {
-      const existing = await env.GATEWAY_KV!.get<LiveTelemetryStorePayload>(
-        KV_OBSERVATORY_TELEMETRY_KEY,
-        'json',
+      const existing = latestPersisted(
+        await env.GATEWAY_KV!.get<LiveTelemetryStorePayload>(KV_OBSERVATORY_TELEMETRY_KEY, 'json'),
+        nowMs,
       );
       const isFresh =
         existing &&
         existing.version === 1 &&
-        nowMs - (existing.windowStartMs ?? 0) <= 24 * 60 * 60 * 1000;
+        inWindow(existing.windowStartMs, nowMs);
       const lastGlobalWriteMs =
         isFresh && typeof existing.updatedAt === 'string' ? Date.parse(existing.updatedAt) : NaN;
       const merged: LiveTelemetryStorePayload = isFresh
@@ -570,8 +621,7 @@ export function recordLiveProviderObservation(
 
       appendBatch(merged, batch);
 
-      // Global cross-isolate write gate: never exceed 1 KV put per effectiveFlushIntervalMs
-      // across ALL Cloudflare POP isolates combined (<= 96 puts/day worldwide).
+      // Best-effort cross-isolate debounce. Concurrent KV readers can observe the same old value.
       const withinGlobalDebounce =
         Number.isFinite(lastGlobalWriteMs) &&
         nowMs >= lastGlobalWriteMs &&
@@ -581,10 +631,12 @@ export function recordLiveProviderObservation(
         await env.GATEWAY_KV!.put(KV_OBSERVATORY_TELEMETRY_KEY, JSON.stringify(merged), {
           expirationTtl: OBSERVATORY_KV_TTL_SECONDS,
         });
+        confirmed = cloneRollingPayload(merged, merged.updatedAt);
         inFlight = null;
       } else {
         lastFlushMs = lastGlobalWriteMs;
       }
+      if (pending.startedAtMs !== undefined && pending.startedAtMs - nowMs >= WINDOW_MS) return;
       appendBatch(merged, pending);
       cachedSnapshot = { payload: merged, loadedAtMs: nowMs };
       cachedSpeedMap = { map: buildSpeedMapFromPayload(merged), loadedAtMs: nowMs };
@@ -592,8 +644,10 @@ export function recordLiveProviderObservation(
       // Keep all unacknowledged observations for the next debounced attempt.
     } finally {
       if (inFlight) {
-        appendBatch(batch, pending);
-        pending = batch;
+        if (pending.startedAtMs === undefined || pending.startedAtMs - nowMs < WINDOW_MS) {
+          appendBatch(batch, pending);
+          pending = batch;
+        }
         inFlight = null;
       }
     }
@@ -651,11 +705,20 @@ interface AeSqlRow {
   readonly calls: number;
   readonly successes: number;
   readonly rl429: number;
-  readonly avg_ttft: number;
-  readonly avg_latency: number;
+  readonly avg_latency: number | null;
   readonly p50_ttft?: number;
   readonly p95_ttft?: number;
-  readonly total_completion_tokens?: number;
+}
+
+function analyticsNumber(value: unknown): number | null {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function analyticsCount(value: unknown): number | null {
+  const count = analyticsNumber(value);
+  return Number.isSafeInteger(count) ? count : null;
 }
 
 async function queryCloudflareAnalyticsEngine24h(
@@ -682,14 +745,11 @@ async function queryCloudflareAnalyticsEngine24h(
       SUM(_sample_interval) AS calls,
       SUM(IF(double1 >= 200 AND double1 < 300, _sample_interval, 0)) AS successes,
       SUM(IF(double1 = 429, _sample_interval, 0)) AS rl429,
-      SUM(IF(double1 >= 200 AND double1 < 300 AND double4 > 0, double4 * _sample_interval, 0))
-        / NULLIF(SUM(IF(double1 >= 200 AND double1 < 300 AND double4 > 0, _sample_interval, 0)), 0) AS avg_ttft,
-      SUM(IF(double1 >= 200 AND double1 < 300 AND double5 > 0, double5 * _sample_interval, 0))
-        / NULLIF(SUM(IF(double1 >= 200 AND double1 < 300 AND double5 > 0, _sample_interval, 0)), 0) AS avg_latency,
-      SUM(double3 * _sample_interval) AS total_completion_tokens
+      SUM(IF(double1 >= 200 AND double1 < 300 AND double5 > 0, double5 * _sample_interval, 0)) AS latency_ms,
+      SUM(IF(double1 >= 200 AND double1 < 300 AND double5 > 0, _sample_interval, 0)) AS latency_samples
     FROM ${rawDataset}
     WHERE timestamp >= NOW() - INTERVAL '24' HOUR
-      AND blob4 != ''
+      AND blob4 != '' AND blob5 != 'sandbox'
     GROUP BY provider
   `;
   const ttftQuantilesSql = `
@@ -699,7 +759,7 @@ async function queryCloudflareAnalyticsEngine24h(
       quantileExactWeighted(0.95)(double4, _sample_interval) AS p95_ttft
     FROM ${rawDataset}
     WHERE timestamp >= NOW() - INTERVAL '24' HOUR
-      AND blob4 != ''
+      AND blob4 != '' AND blob5 != 'sandbox'
       AND double1 >= 200 AND double1 < 300
       AND double4 > 0
     GROUP BY provider
@@ -718,55 +778,59 @@ async function queryCloudflareAnalyticsEngine24h(
       signal: AbortSignal.timeout(4_500),
     });
     const [summaryRes, quantilesRes] = await Promise.all([
-      fetchImpl(endpoint, reqInit(summarySql)),
+      fetchImpl(endpoint, reqInit(summarySql)).catch(() => null),
       fetchImpl(endpoint, reqInit(ttftQuantilesSql)).catch(() => null),
     ]);
-    if (summaryRes.status >= 300 && summaryRes.status < 400) {
-      await summaryRes.body?.cancel().catch(() => {});
-      await quantilesRes?.body?.cancel().catch(() => {});
+    if (!summaryRes || (summaryRes.status >= 300 && summaryRes.status < 400) || !summaryRes.ok) {
+      void summaryRes?.body?.cancel().catch(() => {});
+      void quantilesRes?.body?.cancel().catch(() => {});
       return null;
     }
-    if (!summaryRes.ok) {
-      await summaryRes.body?.cancel().catch(() => {});
-      await quantilesRes?.body?.cancel().catch(() => {});
-      return null;
-    }
-    const json = (await summaryRes.json()) as { readonly data?: readonly AeSqlRow[] };
-    if (!Array.isArray(json.data) || json.data.length === 0) {
-      await quantilesRes?.body?.cancel().catch(() => {});
+    const json = (await summaryRes.json().catch(() => null)) as {
+      data?: readonly Record<string, unknown>[];
+    } | null;
+    if (!Array.isArray(json?.data) || json.data.length === 0) {
+      void quantilesRes?.body?.cancel().catch(() => {});
       return null;
     }
 
     const quantilesByProvider = new Map<string, { p50_ttft?: number; p95_ttft?: number }>();
     if (quantilesRes && quantilesRes.status >= 300 && quantilesRes.status < 400) {
-      await quantilesRes.body?.cancel().catch(() => {});
+      void quantilesRes.body?.cancel().catch(() => {});
     } else if (quantilesRes && quantilesRes.ok) {
       try {
         const qJson = (await quantilesRes.json()) as {
           readonly data?: ReadonlyArray<{ provider?: string; p50_ttft?: number; p95_ttft?: number }>;
         };
         for (const qr of qJson.data ?? []) {
-          if (qr.provider) {
-            quantilesByProvider.set(qr.provider, qr);
+          if (typeof qr?.provider === 'string') {
+            quantilesByProvider.set(qr.provider, {
+              p50_ttft: analyticsNumber(qr.p50_ttft) ?? undefined,
+              p95_ttft: analyticsNumber(qr.p95_ttft) ?? undefined,
+            });
           }
         }
       } catch {
-        // Non-fatal; avg_ttft remains available
+        // Keep call counts without inventing latency percentiles.
       }
     } else if (quantilesRes) {
-      await quantilesRes.body?.cancel().catch(() => {});
+      void quantilesRes.body?.cancel().catch(() => {});
     }
 
     const map = new Map<string, AeSqlRow>();
     for (const row of json.data) {
-      if (row.provider) {
-        const q = quantilesByProvider.get(row.provider);
-        map.set(row.provider, {
-          ...row,
-          ...(q?.p50_ttft !== undefined ? { p50_ttft: q.p50_ttft } : {}),
-          ...(q?.p95_ttft !== undefined ? { p95_ttft: q.p95_ttft } : {}),
-        });
-      }
+      if (typeof row?.provider !== 'string' || !Object.hasOwn(PROVIDER_METADATA, row.provider)) continue;
+      const calls = analyticsCount(row.calls);
+      const successes = analyticsCount(row.successes);
+      const rl429 = analyticsCount(row.rl429);
+      if (!calls || successes === null || rl429 === null || successes + rl429 > calls) continue;
+      const samples = analyticsCount(row.latency_samples);
+      const latency = analyticsNumber(row.latency_ms);
+      map.set(row.provider, {
+        provider: row.provider, calls, successes, rl429,
+        avg_latency: samples && latency !== null ? latency / samples : null,
+        ...quantilesByProvider.get(row.provider),
+      });
     }
     return map.size > 0 ? map : null;
   } catch {
@@ -784,12 +848,15 @@ export async function buildObservatorySnapshot(options: {
   const since24hIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
   const untilIso = new Date(nowMs).toISOString();
 
-  const [aeMap, kvPayload, catalogSync, receiptRoutes] = await Promise.all([
+  const [aeMap, kvPayload, catalogSync, receiptRoutes, outages, health, flags] = await Promise.all([
     queryCloudflareAnalyticsEngine24h(env, fetchImpl),
     loadRollingPayloadFromKv(env, nowMs),
     fetchLiveMultiProviderCatalogSync({ env, fetchImpl, nowMs }).catch(() => null),
     receiptStore?.getRouteMetrics24h?.(since24hIso, untilIso)
       .catch((): ReceiptRouteMetrics[] => []) ?? [],
+    readActiveProviderOutages(env, nowMs),
+    readModelHealthSnapshot(env, nowMs),
+    loadGatewayFlags(env, 'anonymous'),
   ]);
 
   const receiptTotals = new Map<string, { calls: number; successes: number; swaps: number; latest: string }>();
@@ -802,18 +869,21 @@ export async function buildObservatorySnapshot(options: {
     receiptTotals.set(route.provider, totals);
   }
 
-  // Count active models per provider from catalog
-  const activeModelsPerProvider = new Map<UpstreamProviderId, number>();
-  for (const m of ALL_MODELS) {
-    const live = catalogSync ? isModelLiveAvailable(m, catalogSync) : true;
-    if (!live) continue;
-    for (const r of m.routes) {
-      activeModelsPerProvider.set(r.provider, (activeModelsPerProvider.get(r.provider) ?? 0) + 1);
-    }
-  }
-  for (const m of MEDIA_MODELS) {
-    for (const r of m.routes) {
-      activeModelsPerProvider.set(r.provider, (activeModelsPerProvider.get(r.provider) ?? 0) + 1);
+  // A model can have multiple routes. Count each available model once per provider.
+  const activeModelsPerProvider = new Map<UpstreamProviderId, Set<string>>();
+  for (const model of [...ALL_MODELS, ...MEDIA_MODELS]) {
+    const status = health?.models[model.id];
+    if (status?.state === 'pruned' || (status && status.totalRoutes > 0 && !status.healthyRoutes)) continue;
+    for (const route of model.routes) {
+      const { provider, upstreamModelId } = route;
+      if (flags.killedProviders.has(provider) ||
+        status?.routes?.[`${provider}:${upstreamModelId}`]?.state === 'pruned' ||
+        isProviderOfflineInCatalogOrOutages(provider, catalogSync, outages, nowMs)) continue;
+      if (catalogSync && 'probeTrack' in route &&
+        !isRouteLiveAvailable(route, catalogSync, outages, nowMs)) continue;
+      const models = activeModelsPerProvider.get(provider) ?? new Set<string>();
+      models.add(model.id);
+      activeModelsPerProvider.set(provider, models);
     }
   }
 
@@ -830,6 +900,7 @@ export async function buildObservatorySnapshot(options: {
   let totalObservedCalls = 0;
   let totalSuccessCalls = 0;
   let total429Calls = 0;
+  let hasComplete429Counts = true;
   let observedProvidersCount = 0;
   const allP50Ttfts: number[] = [];
 
@@ -839,32 +910,18 @@ export async function buildObservatorySnapshot(options: {
     const kv = kvPayload?.providers[pid];
     const receipts = receiptTotals.get(pid);
 
-    const calls = ae ? Math.round(Number(ae.calls) || 0) : kv?.calls24h ?? receipts?.calls ?? 0;
-    const successes = ae ? Math.round(Number(ae.successes) || 0) : kv?.successes24h ?? receipts?.successes ?? 0;
-    const rl429 = ae ? Math.round(Number(ae.rl429) || 0) : kv?.rateLimit429Count24h ?? 0;
+    const calls = ae?.calls ?? kv?.calls24h ?? receipts?.calls ?? 0;
+    const successes = ae?.successes ?? kv?.successes24h ?? receipts?.successes ?? 0;
+    const rl429 = ae?.rl429 ?? kv?.rateLimit429Count24h ?? null;
 
     const p50TtftMs = ae
-      ? Number.isFinite(Number(ae.p50_ttft)) && Number(ae.p50_ttft) > 0
-        ? Math.round(Number(ae.p50_ttft))
-        : Number.isFinite(Number(ae.avg_ttft)) && Number(ae.avg_ttft) > 0
-          ? Math.round(Number(ae.avg_ttft))
-          : null
-      : kv
-        ? computePercentile(kv.ttftSamplesMs, 50)
-        : null;
-
+      ? ae.p50_ttft ? Math.round(ae.p50_ttft) : null
+      : kv ? computePercentile(kv.ttftSamplesMs, 50) : null;
     const p95TtftMs = ae
-      ? Number.isFinite(Number(ae.p95_ttft)) && Number(ae.p95_ttft) > 0
-        ? Math.round(Number(ae.p95_ttft))
-        : null
-      : kv
-        ? computePercentile(kv.ttftSamplesMs, 95)
-        : null;
-
+      ? ae.p95_ttft ? Math.round(ae.p95_ttft) : null
+      : kv ? computePercentile(kv.ttftSamplesMs, 95) : null;
     const avgLatencyMs = ae
-      ? Number.isFinite(Number(ae.avg_latency)) && Number(ae.avg_latency) > 0
-        ? Math.round(Number(ae.avg_latency))
-        : null
+      ? ae.avg_latency ? Math.round(ae.avg_latency) : null
       : kv && kv.calls24h > 0 && kv.totalLatencyMs > 0
         ? Math.round(kv.totalLatencyMs / kv.calls24h)
         : null;
@@ -875,7 +932,8 @@ export async function buildObservatorySnapshot(options: {
       observedProvidersCount++;
       totalObservedCalls += calls;
       totalSuccessCalls += successes;
-      total429Calls += rl429;
+      if (rl429 === null) hasComplete429Counts = false;
+      else total429Calls += rl429;
       if (p50TtftMs !== null) {
         allP50Ttfts.push(p50TtftMs);
       }
@@ -892,10 +950,10 @@ export async function buildObservatorySnapshot(options: {
       name: provMeta.name,
       authMode,
       zdr: provMeta.privacyPolicy === 'zdr',
-      activeModelsCount: activeModelsPerProvider.get(pid) ?? 0,
+      activeModelsCount: activeModelsPerProvider.get(pid)?.size ?? 0,
       observedCalls24h: calls,
       successRatePct: calls > 0 ? Math.round((successes / calls) * 1000) / 10 : null,
-      rateLimit429Pct: calls > 0 ? Math.round((rl429 / calls) * 1000) / 10 : null,
+      rateLimit429Pct: calls > 0 && rl429 !== null ? Math.round((rl429 / calls) * 1000) / 10 : null,
       p50TtftMs,
       p95TtftMs,
       p50TokPerSec,
@@ -997,7 +1055,7 @@ export async function buildObservatorySnapshot(options: {
           ? Math.round((totalSuccessCalls / totalObservedCalls) * 1000) / 10
           : null,
       global_429_rate_pct:
-        totalObservedCalls > 0
+        totalObservedCalls > 0 && hasComplete429Counts
           ? Math.round((total429Calls / totalObservedCalls) * 1000) / 10
           : null,
       median_ttft_ms: computePercentile(allP50Ttfts, 50),

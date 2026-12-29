@@ -16,6 +16,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
+import { PromptPreview } from './prompt-preview';
 import type { ChatModifierFlags } from '@/lib/chat-stream';
 import { useI18n } from '@/lib/i18n/context';
 import { cn } from '@/lib/utils';
@@ -138,6 +139,7 @@ async function processImageFile(file: File): Promise<PendingImageAttachment> {
 
 export interface ChatComposerProps {
   readonly value: string;
+  readonly history?: readonly { readonly content: string }[];
   readonly onChange: (next: string) => void;
   readonly modifiers: ChatModifierFlags;
   readonly onToggleModifier: (key: keyof ChatModifierFlags) => void;
@@ -159,11 +161,13 @@ const MODIFIER_ITEMS: readonly {
   { key: 'neverStop', label: ':never-stop' },
   { key: 'zdr', label: ':zdr' },
   { key: 'redact', label: ':redact' },
+  { key: 'compact', label: ':compact' },
   { key: 'cache', label: ':cache' },
 ];
 
 export function ChatComposer({
   value,
+  history = [],
   onChange,
   modifiers,
   onToggleModifier,
@@ -185,6 +189,13 @@ export function ChatComposer({
   const optionsRef = React.useRef<HTMLDivElement | null>(null);
   const optionsTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const mountedRef = React.useRef(true);
+  const [altHeld, setAltHeld] = React.useState(false);
+  React.useEffect(() => {
+    if (!altHeld) return;
+    const release = () => setAltHeld(false);
+    window.addEventListener('blur', release);
+    return () => window.removeEventListener('blur', release);
+  }, [altHeld]);
   const [dragActive, setDragActive] = React.useState(false);
   const [optionsOpen, setOptionsOpen] = React.useState(false);
   const [attachError, setAttachError] = React.useState<string | null>(null);
@@ -302,6 +313,7 @@ export function ChatComposer({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Alt' && !event.ctrlKey && !event.metaKey && value.trim()) setAltHeld(true);
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       if (!isStreaming && canSend) {
@@ -319,6 +331,7 @@ export function ChatComposer({
     neverStop: t.chat.fallbackToggle,
     zdr: 'ZDR',
     redact: t.extras.chat.modRedact,
+    compact: 'Compact context',
     cache: t.extras.chat.modCache,
     online: t.extras.chat.webSearchLabel,
   };
@@ -498,6 +511,16 @@ export function ChatComposer({
           )}
         </AnimatePresence>
 
+        {value.trim() && (
+          <PromptPreview
+            draft={value}
+            altHeld={altHeld}
+            redact={modifiers.redact}
+            compact={Boolean(modifiers.compact)}
+            history={history}
+          />
+        )}
+
         {/* Unified Hairline Input Frame */}
         <div
           onDragOver={(e) => {
@@ -586,13 +609,8 @@ export function ChatComposer({
                   {visibleModifiers.map((item) => {
                     const active = modifiers[item.key];
                     const isFallback = item.key === 'neverStop';
-                    const humanLabel = isFallback
-                      ? t.chat.fallbackToggle
-                      : item.key === 'zdr'
-                        ? t.extras.chat.modZdr
-                        : item.key === 'redact'
-                          ? t.extras.chat.modRedact
-                          : t.extras.chat.modCache;
+                    const humanLabel =
+                      item.key === 'zdr' ? t.extras.chat.modZdr : activePillNames[item.key];
                     return (
                       <button
                         key={item.key}
@@ -642,6 +660,10 @@ export function ChatComposer({
             onChange={(e) => onChange(e.target.value)}
             onPaste={handlePaste}
             onKeyDown={handleKeyDown}
+            onKeyUp={(event) => {
+              if (event.key === 'Alt') setAltHeld(false);
+            }}
+            onBlur={() => setAltHeld(false)}
             aria-label={t.chat.composerPlaceholder}
             placeholder={t.chat.composerPlaceholder}
             className="max-h-[200px] min-h-[36px] min-w-0 flex-1 resize-none bg-transparent py-[7px] text-sm leading-[22px] text-foreground placeholder:text-muted-foreground placeholder-shown:truncate focus:outline-none"

@@ -177,6 +177,9 @@ export function buildReceiptPermalinkMetadata(
   locale: Locale = 'en',
 ): Metadata {
   const validFormat = isValidReceiptPermalinkId(receiptId);
+  const proofCard = validFormat
+    ? `${getPublicAppUrl().replace(/\/+$/, '')}/api/og/receipt/${encodeURIComponent(receiptId)}`
+    : undefined;
   const displayId = validFormat ? receiptId : 'Invalid Receipt';
   const title = validFormat
     ? `Receipt ${receiptId.slice(0, 18)}… — Verifier`
@@ -203,12 +206,16 @@ export function buildReceiptPermalinkMetadata(
     openGraph: {
       type: 'website',
       url: canonicalPath,
+      images: proofCard
+        ? [{ url: proofCard, width: 1200, height: 630, type: 'image/svg+xml', alt: description }]
+        : undefined,
       siteName: 'Wireseal',
       title: `${title} · Wireseal`,
       description,
     },
     twitter: {
-      card: 'summary',
+      card: 'summary_large_image',
+      images: proofCard ? [proofCard] : undefined,
       site: '@Wireseal',
       creator: '@Wireseal',
       title: `${title} · Wireseal`,

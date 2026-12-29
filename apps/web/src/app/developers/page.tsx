@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { MCP_APPS } from '@/lib/mcp-server-card';
 import { directoryLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -175,7 +176,7 @@ export default function DevelopersPage() {
       {/* Hairline Quick-Nav Strip (crisp 1px seams, zero boxed 4-card grid) */}
       <nav
         aria-label="Developer shortcuts"
-        className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4"
+        className="grid grid-cols-2 gap-px border-y border-border bg-border lg:grid-cols-5"
       >
         <Link href="/keys" className="group bg-background px-3.5 py-3.5">
           <p className="text-sm font-semibold text-foreground group-hover:text-verified">
@@ -207,6 +208,14 @@ export default function DevelopersPage() {
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground">OpenAPI 3.1 typed schemas</p>
         </a>
+        <Link href="/kyoto" className="group col-span-2 bg-background px-3.5 py-3.5 lg:col-span-1">
+          <p className="text-sm font-semibold text-foreground group-hover:text-verified">
+            The Kyoto Test →
+          </p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Replay UTF-8 tool calls byte by byte
+          </p>
+        </Link>
       </nav>
 
       <div className="border-t border-border">
@@ -296,6 +305,19 @@ export default function DevelopersPage() {
               </tbody>
             </table>
           </div>
+        </MinimalDisclosure>
+        <MinimalDisclosure title="MCP Apps" meta={MCP_APPS.specification}>
+          <p>
+            On <code>/mcp</code> and zero-auth <code>/docs/mcp</code>, call{' '}
+            <code>{MCP_APPS.preflight}</code> to check whether a request can run before inference.
+            Chat hosts supporting <code>{MCP_APPS.extension}</code> can display these interactive
+            widgets.
+          </p>
+          <ul className="space-y-1.5 font-mono text-foreground">
+            {MCP_APPS.resources.map((uri) => (
+              <li key={uri}>{uri}</li>
+            ))}
+          </ul>
         </MinimalDisclosure>
         <MinimalDisclosure title="Quickstart &amp; Header Inspection">
           <Link href="/guides" className="inline-flex text-xs text-verified hover:underline">

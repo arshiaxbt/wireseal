@@ -40,6 +40,7 @@ const PUBLIC_CONTENT_EXACT_PATHS = new Set([
   '/developers',
   '/sandbox',
   '/security',
+  '/kyoto',
   '/verify',
   '/status',
   '/providers',

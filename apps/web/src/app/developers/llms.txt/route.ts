@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { MCP_APPS_MARKDOWN } from '@/lib/mcp-server-card';
 import { ACCOUNT_HELP, CATALOG_SUMMARY, EXHAUSTION_HELP, ROUTING_HELP } from '@wireseal/shared/discovery';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 
@@ -38,6 +39,8 @@ export async function GET() {
     `- [Public Ed25519 JWKS](${appUrl}/.well-known/wireseal-jwks.json): Public verification keys for \`X-Wireseal-Signature\`.`,
     `- [C2SP RFC 6962 Merkle Checkpoint](${apiBase}/v1/transparency/checkpoint): Signed 15-minute transparency log checkpoint.`,
     `- [Browser & CLI Verifier](${appUrl}/verify): Offline receipt and inclusion-proof verifier (\`npx wireseal-verify\`).`,
+    `- [The Kyoto Test](${appUrl}/kyoto) replays interleaved SSE tool calls byte by byte with a downloadable Apache-2.0 fixture. No inference or signup required.`,
+    `- ${MCP_APPS_MARKDOWN}`,
     '- [GitHub Monorepo](https://github.com/arshiaxbt/wireseal): Open-source AGPL-3.0 gateway/portal + Apache-2.0 SDKs (`@wireseal/sdk`, `@wireseal/ai-sdk-provider`, `@wireseal/cli`, `wireseal` on PyPI).',
     '',
   ];

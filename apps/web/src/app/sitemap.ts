@@ -47,6 +47,7 @@ const CORE_ROUTES: ReadonlyArray<{
   { path: '/compare', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/guides', changeFrequency: 'weekly', priority: 0.9 },
   { path: '/connect', changeFrequency: 'weekly', priority: 0.85 },
+  { path: '/kyoto', changeFrequency: 'monthly', priority: 0.8 },
   { path: '/verify', changeFrequency: 'daily', priority: 0.85 },
   { path: '/observatory', changeFrequency: 'hourly', priority: 0.9 },
   { path: '/status', changeFrequency: 'hourly', priority: 0.85 },

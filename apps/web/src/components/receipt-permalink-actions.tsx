@@ -1,16 +1,12 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { motion } from 'motion/react';
 import * as React from 'react';
-import { AlertTriangle, CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
+import { Loader2, ShieldCheck } from 'lucide-react';
 import type { WiresealJwks } from '@wireseal/shared/crypto/receipt';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
-import {
-  verifyReceiptInBrowser,
-  verifyReceiptMerkleInclusionInBrowser,
-  type BrowserMerkleVerifyResult,
-} from '@/lib/verify-client';
+import { verifyReceiptProofInBrowser, type BrowserProof } from '@/lib/verify-client';
+import { ReceiptSeal } from './receipt-seal';
 import { getReceiptPermalinkCopy } from '@/lib/receipt-permalink-i18n';
 import type { Locale } from '@/lib/i18n/types';
 import { CopyButton } from './copy-button';
@@ -28,20 +24,8 @@ export interface ReceiptPermalinkActionsProps {
 type BrowserCheckState =
   | { readonly status: 'idle' }
   | { readonly status: 'running' }
-  | {
-      readonly status: 'valid';
-      readonly durationMs: number;
-      readonly kid: string;
-      readonly merkle: BrowserMerkleVerifyResult;
-    }
-  | {
-      readonly status: 'signed-mismatch';
-      readonly durationMs?: number;
-      readonly kid?: string;
-      readonly reason: string;
-      readonly merkle: BrowserMerkleVerifyResult;
-    }
-  | { readonly status: 'invalid'; readonly reason: string };
+  | { readonly status: 'complete'; readonly proof: BrowserProof }
+  | { readonly status: 'error' };
 
 export function ReceiptPermalinkActions({
   receipt,
@@ -58,63 +42,11 @@ export function ReceiptPermalinkActions({
   async function runClientVerification() {
     setCheck({ status: 'running' });
     try {
-      const [sig, merkle] = await Promise.all([
-        verifyReceiptInBrowser(receipt, jwks),
-        verifyReceiptMerkleInclusionInBrowser(receipt, jwks, undefined, apiBaseUrl),
-      ]);
-      if (!sig.ok) {
-        if (sig.signatureValid) {
-          setCheck({
-            status: 'signed-mismatch',
-            durationMs: sig.durationMs,
-            kid: sig.kid,
-            reason: sig.reason,
-            merkle,
-          });
-          return;
-        }
-        setCheck({ status: 'invalid', reason: sig.reason });
-        return;
-      }
-      setCheck({
-        status: 'valid',
-        durationMs: sig.durationMs,
-        kid: sig.kid,
-        merkle,
-      });
+      const proof = await verifyReceiptProofInBrowser(receipt, jwks, apiBaseUrl);
+      setCheck({ status: 'complete', proof });
     } catch {
-      setCheck({ status: 'invalid', reason: copy.browserSigInvalid });
+      setCheck({ status: 'error' });
     }
-  }
-
-  function renderMerkleStatus(merkle: BrowserMerkleVerifyResult) {
-    if (merkle.status === 'verified') {
-      return (
-        <span className="font-mono text-[11px] text-verified">
-          {copy.merkleVerified}{' '}
-          <bdi dir="ltr">
-            (#{merkle.merkleIndex}/{merkle.treeSize})
-          </bdi>
-        </span>
-      );
-    }
-    if (merkle.status === 'pending') {
-      return (
-        <span className="font-mono text-[11px] text-muted-foreground">{copy.merklePendingLag}</span>
-      );
-    }
-    if (merkle.status === 'uncompacted') {
-      return (
-        <span className="font-mono text-[11px] text-muted-foreground">
-          {copy.merklePendingCompaction}
-        </span>
-      );
-    }
-    return (
-      <span className="font-mono text-[11px] text-failed">
-        {merkle.reason || copy.verifyOfflineFailed}
-      </span>
-    );
   }
 
   return (
@@ -154,59 +86,11 @@ export function ReceiptPermalinkActions({
         />
       </div>
 
-      <div role="status" className="min-h-6">
-        <motion.div
-          key={check.status}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.12 }}
-        >
-          {check.status === 'valid' && (
-            <div
-              role="status"
-              className="flex flex-wrap items-center justify-between gap-2 border-s-2 border-verified ps-3 py-1 text-xs"
-            >
-              <span className="inline-flex items-center gap-1.5 font-medium text-verified">
-                <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>{copy.browserSigValid}</span>
-                <bdi dir="ltr" className="font-mono text-[11px] tabular-nums opacity-85">
-                  ({check.durationMs}ms · {check.kid})
-                </bdi>
-              </span>
-              {renderMerkleStatus(check.merkle)}
-            </div>
-          )}
-
-          {check.status === 'signed-mismatch' && (
-            <div role="status" className="space-y-1 border-s-2 border-failed ps-3 py-1 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-medium text-failed">
-                  <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>{copy.browserSigValidModelMismatch}</span>
-                  {check.durationMs !== undefined && check.kid && (
-                    <bdi dir="ltr" className="font-mono text-[11px] text-verified tabular-nums">
-                      ({check.durationMs}ms · {check.kid})
-                    </bdi>
-                  )}
-                </span>
-                {renderMerkleStatus(check.merkle)}
-              </div>
-              <p dir="ltr" className="font-mono text-[11px] text-muted-foreground">
-                {check.reason}
-              </p>
-            </div>
-          )}
-
-          {check.status === 'invalid' && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 border-s-2 border-failed ps-3 py-1 text-xs text-failed"
-            >
-              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-              <span dir="auto">{check.reason}</span>
-            </div>
-          )}
-        </motion.div>
+      <div role="status" aria-busy={check.status === 'running'}>
+        {check.status === 'complete' && <ReceiptSeal proof={check.proof} locale={locale} />}
+        {check.status === 'error' && (
+          <p className="text-xs text-failed">{copy.browserSigInvalid}</p>
+        )}
       </div>
     </div>
   );

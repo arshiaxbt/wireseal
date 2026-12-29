@@ -24,16 +24,11 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { isValidReceiptModelMatch } from '@wireseal/shared/models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { IncidentRecord, QuantizationSummary } from '@wireseal/shared/trust-score';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
-import {
-  verifyReceiptInBrowser,
-  verifyReceiptMerkleInclusionInBrowser,
-  type BrowserMerkleVerifyResult,
-} from '@/lib/verify-client';
+import { verifyReceiptProofInBrowser, type BrowserProof } from '@/lib/verify-client';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { useWireseal } from './app-providers';
 import { trackFunnelEvent } from '@/lib/analytics';
@@ -43,6 +38,7 @@ import {
   buildTrustBadgeMarkdown,
   STATIC_TRUST_BADGES,
 } from '@/lib/trust-badges';
+import { ReceiptSeal, sealState } from './receipt-seal';
 import { CopyButton } from './copy-button';
 import { RoutingSimulator } from './routing-simulator';
 import { EASE_OUT, SPRING_CONTROL, accordionMotion, fadeMotion } from '@/lib/motion';
@@ -54,8 +50,8 @@ import { formatProviderShort } from '@/lib/catalog-utils';
 type AccessFilter = 'all' | 'openrouter-free' | 'free-byok';
 
 interface RowCheckState {
-  readonly status: 'checking' | 'verified' | 'error';
-  readonly durationMs?: number;
+  readonly status: 'checking' | 'complete' | 'error';
+  readonly proof?: BrowserProof;
   readonly receipt?: WiresealReceipt;
   readonly message?: string;
 }
@@ -63,10 +59,8 @@ interface RowCheckState {
 interface ReceiptLookupState {
   readonly status: 'idle' | 'loading' | 'verified' | 'invalid' | 'sample' | 'error';
   readonly receipt?: WiresealReceipt;
-  readonly signatureValid?: boolean;
-  readonly ed25519Ms?: number;
-  readonly kid?: string;
-  readonly merkle?: BrowserMerkleVerifyResult;
+  readonly proof?: BrowserProof;
+  readonly unavailable?: boolean;
   readonly message?: string;
 }
 
@@ -460,6 +454,9 @@ export function VerifyLedger({
   React.useEffect(() => {
     return () => {
       lookupAbortRef.current?.abort();
+      // A remount must restart any URL lookup whose fetch was just aborted.
+      lastHandledReceiptRef.current = null;
+      lastHandledSampleRef.current = false;
     };
   }, []);
 
@@ -476,35 +473,17 @@ export function VerifyLedger({
 
   const verifyReceiptLocally = React.useCallback(
     async (receipt: WiresealReceipt, seq: number, signal?: AbortSignal) => {
-      const [sigCheck, merkleCheck] = await Promise.all([
-        verifyReceiptInBrowser(receipt, directory.jwks),
-        verifyReceiptMerkleInclusionInBrowser(receipt, directory.jwks, undefined, apiBaseUrl),
-      ]);
+      const proof = await verifyReceiptProofInBrowser(receipt, directory.jwks, apiBaseUrl);
       if (signal?.aborted || lookupSeqRef.current !== seq) return;
-
-      if (!sigCheck.ok) {
-        setLookupState({
-          status: 'invalid',
-          receipt,
-          signatureValid: sigCheck.signatureValid,
-          ed25519Ms: sigCheck.durationMs,
-          kid: sigCheck.kid,
-          merkle: merkleCheck,
-          message: sigCheck.reason,
-        });
-        return;
-      }
-
       setLookupState({
-        status: 'verified',
+        status: proof.signature.ok ? 'verified' : 'invalid',
         receipt,
-        ed25519Ms: sigCheck.durationMs,
-        kid: sigCheck.kid,
-        merkle: merkleCheck,
+        proof,
       });
+      if (!proof.signature.ok) return;
       void trackFunnelEvent('wireseal_receipt_verified', {
         source: 'verify-ledger',
-        merkleStatus: merkleCheck.status,
+        merkleStatus: proof.merkle.status,
         zdrEnforced: Boolean(receipt.zdrEnforced),
       });
     },
@@ -525,6 +504,7 @@ export function VerifyLedger({
       try {
         const res = await fetch(`/api/receipts/${encodeURIComponent(targetId)}`, {
           signal: controller.signal,
+          redirect: 'manual',
         });
         if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
         if (!res.ok) {
@@ -540,6 +520,7 @@ export function VerifyLedger({
           if (controller.signal.aborted || lookupSeqRef.current !== seq) return;
           setLookupState({
             status: 'error',
+            unavailable: res.status === 404,
             message: errJson.error ?? `${t.workspace.lookupError} (HTTP ${res.status})`,
           });
           return;
@@ -580,6 +561,7 @@ export function VerifyLedger({
       return;
     }
 
+    lastHandledReceiptRef.current = null;
     if (sampleParam === '1') {
       if (lastHandledSampleRef.current) return;
       lastHandledSampleRef.current = true;
@@ -642,28 +624,17 @@ export function VerifyLedger({
   }
 
   async function handleVerifyRowLocal(modelId: string, receipt: WiresealReceipt) {
-    setRowStates((prev) => ({ ...prev, [modelId]: { status: 'checking' } }));
+    setRowStates((prev) => ({ ...prev, [modelId]: { status: 'checking', receipt } }));
     try {
-      const verified = await verifyReceiptInBrowser(receipt, directory.jwks);
-      if (!verified.ok) {
-        setRowStates((prev) => ({
-          ...prev,
-          [modelId]: { status: 'error', message: verified.reason },
-        }));
-        return;
-      }
+      const proof = await verifyReceiptProofInBrowser(receipt, directory.jwks, apiBaseUrl);
       setRowStates((prev) => ({
         ...prev,
-        [modelId]: {
-          status: 'verified',
-          durationMs: verified.durationMs,
-          receipt,
-        },
+        [modelId]: { status: 'complete', proof, receipt },
       }));
     } catch {
       setRowStates((prev) => ({
         ...prev,
-        [modelId]: { status: 'error', message: 'WebCrypto verification error' },
+        [modelId]: { status: 'error', receipt, message: 'WebCrypto verification error' },
       }));
     }
   }
@@ -758,7 +729,13 @@ export function VerifyLedger({
         <p className={pageSubtitle}>
           {formatMessage(t.verify.subtitleTemplate, {
             models: directory.models.length + MEDIA_MODELS.length,
-          })}
+          })}{' '}
+          <Link
+            href="/kyoto"
+            className="whitespace-nowrap underline underline-offset-4 hover:text-verified"
+          >
+            Test SSE decoding →
+          </Link>
         </p>
       </div>
 
@@ -955,10 +932,14 @@ export function VerifyLedger({
               }
               className="overflow-hidden"
             >
-              <div className="flex items-center gap-2 border-s-2 border-failed ps-3 text-xs text-failed">
-                <AlertTriangle className="size-3.5 shrink-0" />
-                <span>{lookupState.message}</span>
-              </div>
+              {lookupState.unavailable ? (
+                <ReceiptSeal proof={null} locale={locale} />
+              ) : (
+                <div className="flex items-center gap-2 border-s-2 border-failed ps-3 text-xs text-failed">
+                  <AlertTriangle className="size-3.5 shrink-0" />
+                  <span>{lookupState.message}</span>
+                </div>
+              )}
             </motion.div>
           )}
 
@@ -983,70 +964,18 @@ export function VerifyLedger({
               >
                 <div
                   data-receipt-sample={lookupState.status === 'sample' ? 'true' : undefined}
-                  className={cn(
-                    'space-y-3 border-s-2 ps-4 pt-1 text-xs',
-                    lookupState.status === 'invalid'
-                      ? 'border-failed'
-                      : lookupState.status === 'sample'
-                        ? 'border-degraded'
-                        : 'border-verified',
-                  )}
+                  className="space-y-3 pt-1 text-xs"
                 >
+                  {lookupState.proof && <ReceiptSeal proof={lookupState.proof} locale={locale} />}
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    {lookupState.status === 'verified' ? (
-                      <span className="inline-flex items-center gap-1.5 font-medium text-verified">
-                        <CheckCircle2 className="size-3.5" />
-                        Signature valid ({lookupState.ed25519Ms}ms)
-                      </span>
-                    ) : lookupState.status === 'sample' ? (
+                    {lookupState.status === 'sample' && (
                       <span className="inline-flex items-center gap-1.5 font-medium text-degraded">
                         <ShieldCheck className="size-3.5" />
-                        {t.extras.verify.sampleNotice}
-                      </span>
-                    ) : lookupState.signatureValid ? (
-                      <span className="inline-flex flex-wrap items-center gap-1.5 font-medium text-failed">
-                        <AlertTriangle className="size-3.5 shrink-0" />
-                        <span>
-                          {t.proofDrawer.validSignature} · {t.proofDrawer.mismatch}
-                        </span>
-                        {lookupState.ed25519Ms !== undefined && (
-                          <bdi
-                            dir="ltr"
-                            className="font-mono text-[11px] text-verified tabular-nums"
-                          >
-                            ({lookupState.ed25519Ms}ms)
-                          </bdi>
-                        )}
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5 font-medium text-failed">
-                        <AlertTriangle className="size-3.5" />
-                        {lookupState.message}
+                        {t.extras.verify.sampleNotice}· Demo payload · Failover{' '}
+                        {lookupState.receipt.failoverCount ?? 1}x
                       </span>
                     )}
-
                     <div className="flex items-center gap-3">
-                      {lookupState.status === 'sample' ? (
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          Demo payload · Failover {lookupState.receipt.failoverCount ?? 1}x
-                        </span>
-                      ) : lookupState.merkle?.status === 'verified' ? (
-                        <span className="font-mono text-[11px] text-verified">
-                          Merkle #{lookupState.merkle.merkleIndex}/{lookupState.merkle.treeSize}
-                        </span>
-                      ) : lookupState.merkle?.status === 'uncompacted' ? (
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          {t.extras.verify.pendingSync}
-                        </span>
-                      ) : lookupState.merkle?.status === 'pending' ? (
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          Checkpoint pending · retry
-                        </span>
-                      ) : (
-                        <span className="font-mono text-[11px] text-failed">
-                          {t.extras.verify.merkleFailed}
-                        </span>
-                      )}
                       <button
                         type="button"
                         onClick={() =>
@@ -1068,27 +997,15 @@ export function VerifyLedger({
                     <span>
                       Provider: {formatProviderShort(lookupState.receipt.upstreamProvider)}
                     </span>
-                    {(() => {
-                      const matchRes = isValidReceiptModelMatch(lookupState.receipt);
-                      return (
-                        <span
-                          className={
-                            lookupState.receipt.silentSwapDetected || !matchRes.ok
-                              ? 'text-failed'
-                              : 'text-verified'
-                          }
-                        >
-                          {lookupState.receipt.silentSwapDetected
-                            ? 'Swap detected'
-                            : matchRes.ok
-                              ? 'Model matched ✓'
-                              : 'Model mismatch'}
-                        </span>
-                      );
-                    })()}
-                    {(lookupState.receipt.zdrEnforced ||
-                      lookupState.receipt.privacyPolicy === 'zdr') && (
-                      <span className="text-verified">ZDR</span>
+                    {lookupState.proof?.signature.signatureValid && (
+                      <>
+                        {lookupState.proof.signature.modelMatched && <span>Model matched</span>}
+                        {lookupState.receipt.zdrEnforced ? (
+                          <span>ZDR enforced</span>
+                        ) : (
+                          lookupState.receipt.privacyPolicy === 'zdr' && <span>ZDR policy</span>
+                        )}
+                      </>
                     )}
                   </div>
 
@@ -1365,8 +1282,10 @@ export function VerifyLedger({
             className="divide-y divide-border/80"
           >
             {filteredModels.map((entry) => {
-              const check = rowStates[entry.model.id];
-              const receipt = check?.receipt ?? entry.latestReceipt;
+              const receipt = entry.latestReceipt;
+              const row = rowStates[entry.model.id];
+              const check = row?.receipt?.receiptId === receipt?.receiptId ? row : undefined;
+              const fullyVerified = check?.proof && sealState(check.proof).closed;
               const isOnline = entry.liveAvailable && entry.healthState !== 'pruned';
               const hasLiveZdrRoute =
                 isOnline &&
@@ -1378,7 +1297,7 @@ export function VerifyLedger({
               return (
                 <div
                   key={entry.model.id}
-                  className="flex flex-col gap-2.5 px-2 py-3.5 transition-colors hover:bg-surface-hover sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-2.5 px-2 py-3.5 transition-colors hover:bg-surface-hover sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
                 >
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="inline-flex items-center gap-2">
@@ -1427,7 +1346,7 @@ export function VerifyLedger({
                           onClick={() => void handleVerifyRowLocal(entry.model.id, receipt)}
                           className={cn(
                             'inline-flex cursor-pointer items-center gap-1.5 font-medium hover:underline underline-offset-4 instrument-press',
-                            check?.status === 'verified' ? 'text-verified' : 'text-foreground',
+                            fullyVerified ? 'text-verified' : 'text-foreground',
                           )}
                         >
                           <motion.span
@@ -1440,10 +1359,10 @@ export function VerifyLedger({
                                 <Loader2 className="size-3 animate-spin" />
                                 {t.common.loading}
                               </>
-                            ) : check?.status === 'verified' ? (
+                            ) : fullyVerified ? (
                               <>
                                 <CheckCircle2 className="size-3.5" />
-                                {t.common.verified} ({check.durationMs}ms)
+                                {t.common.verified}
                               </>
                             ) : (
                               t.verify.verifyReceipt
@@ -1473,6 +1392,11 @@ export function VerifyLedger({
                       </button>
                     )}
                   </div>
+                  {check?.proof && (
+                    <div role="status" className="min-w-0 basis-full">
+                      <ReceiptSeal proof={check.proof} locale={locale} />
+                    </div>
+                  )}
                 </div>
               );
             })}

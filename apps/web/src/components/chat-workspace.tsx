@@ -52,6 +52,7 @@ import {
 } from '@/lib/chat-db';
 import {
   CHAT_STREAM_INTERRUPTED,
+  CHAT_CONTEXT_LIMIT,
   DEFAULT_CHAT_MODIFIERS,
   generateWiresealImage,
   isVirtualRouterModel,
@@ -1444,7 +1445,7 @@ export function ChatWorkspace() {
 
       // Branch 3: Direct browser streaming chat -> POST /v1/chat/completions
       const wireMessages: ChatRequestMessage[] = [];
-      const historySlice = conversationHistory.slice(-20);
+      const historySlice = conversationHistory.slice(-CHAT_CONTEXT_LIMIT);
       for (let i = 0; i < historySlice.length; i++) {
         const msg = historySlice[i]!;
         const isCurrentLastUser = i === historySlice.length - 1 && msg.role === 'user';
@@ -2626,6 +2627,7 @@ export function ChatWorkspace() {
           key={generation}
           disabled={loadingHistory}
           value={input}
+          history={messages.slice(1 - CHAT_CONTEXT_LIMIT)}
           onChange={setInput}
           modifiers={modifiers}
           onToggleModifier={handleToggleModifier}

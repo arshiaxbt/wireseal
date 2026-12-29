@@ -1,14 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
-  DOCS_MCP_DESCRIPTION, GATEWAY_MCP_DESCRIPTION, GATEWAY_VERSION, MCP_PROTOCOL, MCP_SUPPORTED_PROTOCOLS, MCP_DISCOVERY_META,
+  DOCS_MCP_DESCRIPTION,
+  GATEWAY_MCP_DESCRIPTION,
+  GATEWAY_VERSION,
+  MCP_PROTOCOL,
+  MCP_SUPPORTED_PROTOCOLS,
+  MCP_DISCOVERY_META,
 } from '@wireseal/shared/discovery';
 import type { PublicPortalUrls } from '@/lib/ard-catalog';
+
+export const MCP_APPS = {
+  specification: 'SEP-1865',
+  extension: 'io.modelcontextprotocol/ui',
+  resources: [
+    'ui://wireseal/model-picker',
+    'ui://wireseal/receipt-verifier',
+    'ui://wireseal/live-observatory',
+  ],
+  preflight: 'wireseal_can_run',
+} as const;
+
+export const MCP_APPS_MARKDOWN = `MCP Apps (${MCP_APPS.specification}, ${MCP_APPS.extension}) on \`/mcp\` and zero-auth \`/docs/mcp\` support the \`${MCP_APPS.preflight}\` preflight tool and interactive chat widgets ${MCP_APPS.resources.map((uri) => '`' + uri + '`').join(', ')}.`;
+
+const appsMeta = { 'dev.wireseal/mcp-apps': MCP_APPS };
 
 export function buildMcpServerCard(urls: PublicPortalUrls) {
   const { appUrl, apiBase } = urls;
 
   return {
-    _meta: MCP_DISCOVERY_META,
+    _meta: { ...MCP_DISCOVERY_META, ...appsMeta },
     $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
     name: 'dev.wireseal/gateway',
     title: 'Wireseal Verified Free AI Gateway',
@@ -67,6 +87,7 @@ export function buildMcpServerCard(urls: PublicPortalUrls) {
     servers: [
       {
         name: 'dev.wireseal/gateway',
+        _meta: appsMeta,
         title: 'Wireseal Verified Free AI Gateway (Product MCP)',
         description: GATEWAY_MCP_DESCRIPTION,
         url: `${apiBase}/mcp`,
@@ -88,6 +109,7 @@ export function buildMcpServerCard(urls: PublicPortalUrls) {
       },
       {
         name: 'dev.wireseal/docs',
+        _meta: appsMeta,
         title: 'Wireseal Documentation & Catalog MCP Server',
         description: DOCS_MCP_DESCRIPTION,
         url: `${apiBase}/docs/mcp`,

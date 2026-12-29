@@ -83,6 +83,7 @@ const EXPECTED_CORE_PATHS = [
   '/guides',
   '/connect',
   '/verify',
+  '/kyoto',
   '/status',
   '/about',
   '/contact',

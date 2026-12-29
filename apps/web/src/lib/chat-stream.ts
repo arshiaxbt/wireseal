@@ -12,10 +12,13 @@ export const HEADER_WIRESEAL_WEB_CITATIONS = 'X-Wireseal-Web-Citations';
 export const HEADER_WIRESEAL_COMPAT_FALLBACK = 'X-Wireseal-Compat-Fallback';
 export const CHAT_STREAM_INTERRUPTED = 'Connection interrupted.';
 
+export const CHAT_CONTEXT_LIMIT = 20;
+
 export interface ChatModifierFlags {
   readonly neverStop: boolean;
   readonly zdr: boolean;
   readonly redact: boolean;
+  readonly compact?: boolean;
   readonly online: boolean;
   readonly cache: boolean;
 }
@@ -24,6 +27,7 @@ export const DEFAULT_CHAT_MODIFIERS: ChatModifierFlags = {
   neverStop: false,
   zdr: false,
   redact: false,
+  compact: false,
   online: false,
   cache: false,
 };
@@ -372,6 +376,9 @@ export function buildWiresealChatHeaders(options: {
   }
   if (options.modifiers.redact) {
     headers[WIRESEAL_HEADERS.REDACT] = 'true';
+  }
+  if (options.modifiers.compact) {
+    headers[WIRESEAL_HEADERS.COMPACT] = 'true';
   }
   if (options.modifiers.online && !options.modifiers.zdr) {
     headers[WIRESEAL_HEADERS.ONLINE] = 'true';

@@ -6,6 +6,7 @@ import {
   createEmptyPassiveModelMetrics,
   DEFAULT_V30_RECEIPT_TTL_SECONDS,
   generateReceiptId,
+  LIVE_PROBE_PAUSED_MESSAGE,
   ModelStatusRecordSchema,
   PROVIDER_METADATA,
   resolveModelOrAlias,
@@ -34,7 +35,7 @@ import {
   SINGLE_TOKEN_FINGERPRINT_PROMPTS,
 } from '../probes/baselines.js';
 import { computeSingleTokenJsDivergence } from '../probes/logprob-tracker.js';
-import { resolveAdaptiveProbeTrack, selectProbeRoute } from '../probes/runner.js';
+import { readManualProviderPauses, resolveAdaptiveProbeTrack, selectProbeRoute } from '../probes/runner.js';
 import {
   LiveProofRequestSchema,
   type LiveProofRequest,
@@ -55,7 +56,7 @@ export type LiveProofErrorCode =
   | 'upstream_error';
 
 export class LiveProofError extends Error {
-  readonly status: 400 | 404 | 422 | 502;
+  readonly status: 400 | 404 | 422 | 502 | 503;
   readonly code: LiveProofErrorCode;
 
   constructor(status: LiveProofError['status'], code: LiveProofErrorCode, message: string) {
@@ -177,6 +178,14 @@ export async function executeLiveProof(
     );
   }
 
+  const pauses = await readManualProviderPauses(options.env);
+  if (!pauses || pauses.has(route.provider)) {
+    throw new LiveProofError(
+      zdrOnly ? 422 : 503,
+      zdrOnly ? 'zdr_unavailable' : 'route_unavailable',
+      LIVE_PROBE_PAUSED_MESSAGE,
+    );
+  }
   const providerKeys = { [route.provider]: providerApiKey };
   // A nonce-bound tool response cannot be measured with a single-token logprob anchor.
   const probeTrack = parsed.includeToolCheck && model.supportsTools

@@ -4,6 +4,8 @@ import {
   computeTrustScore,
   fetchBoundedText,
   generateReceiptId,
+  KV_PROVIDER_MANUAL_PAUSES_KEY,
+  LIVE_PROBE_PAUSED_MESSAGE,
   readBoundedText,
   ProbeResultSchema,
   PROVIDER_METADATA,
@@ -27,6 +29,7 @@ import {
   KV_PROVIDER_OUTAGES_KEY,
   parseActiveProviderOutagesV1,
   parseCatalogLiveV2,
+  tryParseProviderOutagesV1,
 } from '../cron/compactor.js';
 import { resolveSigningKeyMaterial, type VerifierSigningKeyMaterial } from '../lib/crypto-keys.js';
 import {
@@ -62,6 +65,28 @@ import {
 } from './health-state.js';
 import { runLogprobTracker } from './logprob-tracker.js';
 import { runToolVerifier } from './tool-verifier.js';
+
+// Check operator pauses once per batch. Automatic outages still need recovery
+// probes, and scheduled pauses should leave measured health unchanged.
+export async function readManualProviderPauses(
+  env: VerifierEnv,
+  nowMs = Date.now(),
+): Promise<ReadonlySet<UpstreamProviderId> | null> {
+  const kv = env.GATEWAY_KV;
+  if (!kv) return new Set();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raw = await Promise.race([
+      kv.get(KV_PROVIDER_MANUAL_PAUSES_KEY, 'text'),
+      new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 1_500); }),
+    ]);
+    return raw === undefined ? null : tryParseProviderOutagesV1(raw, nowMs);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export interface SelectRouteOptions {
   readonly upstreamOverride?: UpstreamProviderId;
@@ -255,6 +280,9 @@ export async function runModelProbe(
       }`,
     );
   }
+
+  const pauses = await readManualProviderPauses(options.env);
+  if (!pauses || pauses.has(route.provider)) throw new Error(LIVE_PROBE_PAUSED_MESSAGE);
 
   const probeTrack = resolveAdaptiveProbeTrack(model, route);
   const invoker =
@@ -1042,9 +1070,10 @@ export async function runZeroSignupHealthSweep(
       return null;
     }
   }
-  const [rawHealthJson, rawCatalogJson, rawOutagesJson, rawObservatoryJson] = await Promise.all([
+  const [rawHealthJson, rawCatalogJson, rawOutagesJson, rawObservatoryJson, pauses] = await Promise.all([
     read(KV_MODELS_HEALTH_KEY), read(KV_CATALOG_LIVE_KEY),
     read(KV_PROVIDER_OUTAGES_KEY), read(KV_OBSERVATORY_TELEMETRY_KEY),
+    readManualProviderPauses(options.env, nowMs),
   ]);
 
   const previousSnapshot = parseModelsHealthSnapshot(rawHealthJson);
@@ -1068,12 +1097,12 @@ export async function runZeroSignupHealthSweep(
   const probeOutcomes: RouteProbeOutcome[] = [];
   let aiHordePollsUsed = 0;
 
-  if (!isTestEnvWithoutMocks) {
+  if (!isTestEnvWithoutMocks && pauses) {
     const allTargets = options.targetsOverride
       ? [...options.targetsOverride]
       : buildZeroSignupProbeTargets(models);
     const batch = selectRotatingProbeBatch({
-      targets: allTargets,
+      targets: allTargets.filter(target => !pauses.has(target.route.provider)),
       previousSnapshot,
       maxProbes: options.maxProbes ?? DEFAULT_ACTIVE_PROBE_CAP,
       maxAiHordeProbes: MAX_AIHORDE_PROBES_PER_TICK,
@@ -1121,7 +1150,7 @@ export async function runZeroSignupHealthSweep(
     models,
   });
 
-  const inputsUnavailable = readFailed || Boolean(rawHealthJson && !previousSnapshot);
+  const inputsUnavailable = pauses === null || readFailed || Boolean(rawHealthJson && !previousSnapshot);
   let kvWrites = 0;
   if (kv && !inputsUnavailable && (probesExecuted > 0 || reconciled.changed)) {
     try {

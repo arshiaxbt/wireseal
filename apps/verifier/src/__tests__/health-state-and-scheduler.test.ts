@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   ALL_MODELS,
+  KV_PROVIDER_MANUAL_PAUSES_KEY,
   getModelById,
   ModelHealthSnapshotV1Schema,
   ModelStatusRecordSchema,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
 } from '@wireseal/shared';
-import { describe, expect, it } from 'vitest';
-import { KV_CATALOG_LIVE_KEY } from '../cron/compactor.js';
+import { describe, expect, it, vi } from 'vitest';
+import { KV_CATALOG_LIVE_KEY, KV_PROVIDER_OUTAGES_KEY } from '../cron/compactor.js';
 import { KV_MODELS_STATUS_KEY } from '../merkle-publisher.js';
 import {
   KV_MODELS_HEALTH_KEY,
@@ -22,6 +23,7 @@ import {
   buildZeroSignupProbeTargets,
   DEFAULT_ACTIVE_PROBE_CAP,
   executeZeroSignupE2EProbe,
+  readManualProviderPauses,
   runZeroSignupHealthSweep,
   selectRotatingProbeBatch,
 } from '../probes/runner.js';
@@ -34,6 +36,59 @@ import {
 } from './test-helpers.js';
 
 describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine', () => {
+  it('distinguishes a missing pause record from a corrupt or stalled binding', async () => {
+    const kv = createInstrumentedKV();
+    const env = { ENVIRONMENT: 'test', GATEWAY_KV: kv };
+    expect(await readManualProviderPauses(env)).toEqual(new Set());
+    for (const raw of ['{', 'null', '{"providers":[]}', '{"providers":{"blockrun":{"expiresAtMs":false}}}']) {
+      await kv.put(KV_PROVIDER_MANUAL_PAUSES_KEY, raw);
+      expect(await readManualProviderPauses(env)).toBeNull();
+    }
+    vi.useFakeTimers();
+    try {
+      kv.get = () => new Promise(() => {});
+      const pending = readManualProviderPauses(env);
+      await vi.advanceTimersByTimeAsync(1_501);
+      expect(await pending).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('respects manual pauses without spending a probe slot or marking a provider unhealthy', async () => {
+    const kv = createInstrumentedKV();
+    const env = { ENVIRONMENT: 'test', GATEWAY_KV: kv };
+    const nowMs = Date.now();
+    const targets = buildZeroSignupProbeTargets();
+    const first = targets.find(t => t.route.provider === 'kilo-gateway')!;
+    const second = targets.find(t => t.route.provider === 'blockrun')!;
+    const invoked: string[] = [];
+    const invoker = {
+      async invoke(req: { provider: string }): Promise<never> {
+        invoked.push(req.provider);
+        throw new Error('test response');
+      },
+    };
+    const pause = { detectedAtMs: nowMs, expiresAtMs: nowMs + 60_000, reason: 'maintenance' };
+    await kv.put(KV_PROVIDER_MANUAL_PAUSES_KEY, JSON.stringify({
+      version: 1, providers: { [first.route.provider]: pause },
+    }));
+    const sweep = (list: typeof targets, time = nowMs) => runZeroSignupHealthSweep({
+      env, models: [first.model, second.model], targetsOverride: list,
+      invoker, maxProbes: 1, nowMs: time,
+    });
+    const result = await sweep([first]);
+    expect(result.probesExecuted).toBe(0);
+    expect(result.newlyPrunedRoutes).toBe(0);
+    expect(result.outageProviders).toEqual(new Set());
+    expect(invoked).toEqual([]);
+    await kv.put(KV_PROVIDER_OUTAGES_KEY, JSON.stringify({ providers: { [second.route.provider]: pause } }));
+    await sweep([first, second]);
+    expect(invoked).toEqual([second.route.provider]);
+    await sweep([first], pause.expiresAtMs);
+    expect(invoked).toEqual([second.route.provider, first.route.provider]);
+  });
+
   it('drops free-form passive diagnostics before published health reconciliation', () => {
     const { model, route, routeKey } = buildZeroSignupProbeTargets()[0]!;
     const nowIso = '2026-03-05T00:00:00.000Z';
@@ -147,8 +202,9 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
       return kv.store.get(key) ?? null;
     };
     expect(await sweep()).toMatchObject({ inputsUnavailable: true, kvWrites: 0, probesExecuted: 1 });
+    // A health read failure still allows probes. Losing the pause list as well must stop dispatch.
     kv.get = () => { throw new Error('KV binding unavailable'); };
-    expect(await sweep()).toMatchObject({ inputsUnavailable: true, kvWrites: 0, probesExecuted: 1 });
+    expect(await sweep()).toMatchObject({ inputsUnavailable: true, kvWrites: 0, probesExecuted: 0 });
     expect(kv.store.get(KV_MODELS_HEALTH_KEY)).toEqual(previous);
   });
 

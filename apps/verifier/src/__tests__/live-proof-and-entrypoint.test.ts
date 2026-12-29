@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   ALL_MODELS,
+  KV_PROVIDER_MANUAL_PAUSES_KEY,
   base64ToBytes,
   bytesToHex,
   canonicalReceiptPayload,
@@ -56,6 +57,41 @@ import {
 } from './test-helpers.js';
 
 describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authenticated HTTP Endpoints', () => {
+  it('withholds pinned challenges during a manual pause, including strict aliases', async () => {
+    const kv = createInstrumentedKV();
+    const now = Date.now();
+    await kv.put(KV_PROVIDER_MANUAL_PAUSES_KEY, JSON.stringify({ providers: {
+      'nous-portal': { reason: 'internal note', detectedAtMs: now, expiresAtMs: now + 60_000 },
+    } }));
+    const { store } = createTestD1ReceiptStore();
+    const invoke = vi.fn(async (req: UpstreamCompletionRequest) =>
+      makeMockResponse({ text: req.nonce, modelServed: req.upstreamModelId }));
+    const env: VerifierEnv = { ENVIRONMENT: 'test', GATEWAY_KV: kv };
+    const entrypoint = new VerifierEntrypoint(createMockExecutionContext(), env);
+    entrypoint.configureDependenciesForTest({ invoker: { invoke }, store });
+    const request = {
+      modelId: 'upstage/solar-mini-4-5-free', nonce: 'paused-route-fixture',
+      providerApiKey: crypto.randomUUID(), upstreamOverride: 'nous-portal' as const,
+    };
+    await expect(entrypoint.runLiveProof(request)).rejects.toMatchObject({
+      status: 503, code: 'route_unavailable',
+    });
+    await expect(entrypoint.runLiveProof({ ...request, modelId: request.modelId + ':zdr:fast' }))
+      .rejects.toMatchObject({ status: 422, code: 'zdr_unavailable' });
+    await expect(runModelProbe({
+      env, modelId: request.modelId, invoker: { invoke }, upstreamOverride: 'nous-portal',
+    })).rejects.toThrow(/paused/i);
+    const read = kv.get;
+    kv.get = async () => { throw new Error('Unavailable'); };
+    await expect(entrypoint.runLiveProof(request)).rejects.toMatchObject({ status: 503 });
+    kv.get = read;
+    expect(invoke).not.toHaveBeenCalled();
+    expect(await store.getTreeSize()).toBe(0);
+    await kv.put(KV_PROVIDER_MANUAL_PAUSES_KEY, JSON.stringify({ providers: {} }));
+    const proof = await entrypoint.runLiveProof({ ...request, includeToolCheck: false });
+    expect(proof.receipt.upstreamProvider).toBe('nous-portal');
+  });
+
   it('enforces a ZDR slug before RPC, HTTP or explicit probe route overrides can dispatch', async () => {
     const { store } = createTestD1ReceiptStore();
     const invoke = vi.fn(async (req: UpstreamCompletionRequest) =>

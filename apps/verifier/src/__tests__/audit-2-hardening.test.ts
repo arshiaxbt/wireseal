@@ -6,6 +6,7 @@ import {
   computeTrustScore,
   getModelById,
   hashLeaf,
+  KV_PROVIDER_MANUAL_PAUSES_KEY,
   ModelStatusRecordSchema,
   signReceipt,
   tilePathFor,
@@ -461,7 +462,8 @@ describe('Codex Audit #2 hardening regressions (verifier)', () => {
     let getCount = 0;
     let putCount = 0;
     const flakyKv: KVNamespaceLike = {
-      async get() {
+      async get(key) {
+        if (key === KV_PROVIDER_MANUAL_PAUSES_KEY) return null;
         getCount++;
         throw new Error('kv transient read error');
       },

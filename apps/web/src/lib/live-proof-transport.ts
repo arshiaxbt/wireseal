@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { WIRESEAL_HEADERS, WiresealReceiptSchema, type QuotaSource, type UpstreamProviderId } from '@wireseal/shared';
+import { LIVE_PROBE_PAUSED_MESSAGE, WIRESEAL_HEADERS, WiresealReceiptSchema, type QuotaSource, type UpstreamProviderId } from '@wireseal/shared';
 import { getCloudflareEnv, readRuntimeEnvVar, type VerifierLiveProofRpcResponse } from './runtime-env';
 
 const ECHOED_API_KEY_PATTERN =
@@ -124,6 +124,11 @@ export async function resolveLiveProofTransport() {
     } catch (err) {
       if (controller.signal.aborted) return interrupted();
       const message = err instanceof Error ? err.message : 'Live verifier challenge failed.';
+      if (binding?.runLiveProof && message === LIVE_PROBE_PAUSED_MESSAGE) {
+        return input.modelId.endsWith(':zdr')
+          ? failure(422, 'zdr_unavailable', message)
+          : failure(503, 'route_unavailable', message);
+      }
       return failure(502, 'upstream_error', scrubSecretFromText(message, input.providerApiKey, internalSecret));
     } finally {
       clearTimeout(timer);

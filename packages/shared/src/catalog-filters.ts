@@ -52,6 +52,8 @@ export const BANNED_PROVIDER_SET: ReadonlySet<string> = new Set<string>(BANNED_P
 
 /** Shared routing state across the gateway, verifier and portal. */
 export const KV_PROVIDER_MANUAL_PAUSES_KEY = 'provider:manual-pause:v1';
+// Legacy Workers RPC preserves the message but can discard custom error properties.
+export const LIVE_PROBE_PAUSED_MESSAGE = 'Live proofs are paused for this provider.';
 
 export function catalogAgeWithin(timestamp: number, nowMs: number, maxAgeMs = 86_400_000): boolean {
   const age = nowMs - timestamp;

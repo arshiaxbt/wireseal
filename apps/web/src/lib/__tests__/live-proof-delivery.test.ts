@@ -135,6 +135,18 @@ describe.each(['rpc', 'http'])('live proof delivery via %s', (mode) => {
   });
 });
 
+it('preserves a paused provider response over RPC even if only the error message survives', async () => {
+  respond = () => { throw new Error('Live proofs are paused for this provider.'); };
+  const ordinary = await single(request({ modelId, nonce }));
+  expect(ordinary.status).toBe(503);
+  expect(await ordinary.json()).toMatchObject({ code: 'route_unavailable' });
+  vault('nous-portal', 'byok');
+  const strict = await batch(request({ modelIds: [mixed], zdrOnly: true }));
+  expect(strict.status).toBe(422);
+  expect(await strict.json()).toMatchObject({ code: 'zdr_unavailable' });
+  expect(history).toHaveLength(2);
+});
+
 it('reserves the cooldown after both bodies are parsed, before the first asynchronous vault lookup', async () => {
   const ready = Promise.withResolvers<void>();
   let count = 0;

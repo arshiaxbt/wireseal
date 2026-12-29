@@ -325,20 +325,30 @@ export function parseActiveProviderOutagesV1(
   rawJson: string | null,
   nowMs: number,
 ): ReadonlySet<UpstreamProviderId> {
-  const active = new Set<UpstreamProviderId>();
-  if (!rawJson) return active;
+  return tryParseProviderOutagesV1(rawJson, nowMs, { skipMalformed: true }) ?? new Set();
+}
 
+/** Distinguish an absent record from an unreadable administrative pause list. */
+export function tryParseProviderOutagesV1(
+  rawJson: string | null,
+  nowMs: number,
+  { skipMalformed = false } = {},
+): ReadonlySet<UpstreamProviderId> | null {
+  const active = new Set<UpstreamProviderId>();
+  if (rawJson === null) return active;
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
   } catch {
-    return active;
+    return null;
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return active;
-  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
 
   const root = parsed as Record<string, unknown>;
+  if (!skipMalformed && 'providers' in root &&
+      (!root.providers || typeof root.providers !== 'object' || Array.isArray(root.providers))) {
+    return null;
+  }
   const sourceMap =
     root.providers && typeof root.providers === 'object' && !Array.isArray(root.providers)
       ? (root.providers as Record<string, unknown>)
@@ -346,11 +356,12 @@ export function parseActiveProviderOutagesV1(
 
   for (const [providerId, value] of Object.entries(sourceMap)) {
     if (!KNOWN_UPSTREAM_PROVIDER_IDS.has(providerId)) continue;
-    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
-    const expiresAtMs = (value as { expiresAtMs?: unknown }).expiresAtMs;
-    if (typeof expiresAtMs === 'number' && Number.isFinite(expiresAtMs) && expiresAtMs > nowMs) {
-      active.add(providerId as UpstreamProviderId);
+    const expiresAtMs = (value as { expiresAtMs?: unknown } | null)?.expiresAtMs;
+    if (typeof expiresAtMs !== 'number' || !Number.isFinite(expiresAtMs)) {
+      if (!skipMalformed) return null;
+      continue;
     }
+    if (expiresAtMs > nowMs) active.add(providerId as UpstreamProviderId);
   }
 
   return active;

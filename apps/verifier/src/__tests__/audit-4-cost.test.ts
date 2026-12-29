@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { KV_PROVIDER_MANUAL_PAUSES_KEY } from '@wireseal/shared';
 import { describe, expect, it } from 'vitest';
 import { KV_CATALOG_LIVE_KEY, KV_PROVIDER_OUTAGES_KEY } from '../cron/compactor.js';
 import { KV_MODELS_HEALTH_KEY } from '../probes/health-state.js';
@@ -74,6 +75,7 @@ describe('Codex Audit #4 Verifier probe-budget & KV-read deduplication', () => {
     expect(summary.probesExecuted).toBe(2);
     expect(getCounts.get(KV_CATALOG_LIVE_KEY)).toBe(1);
     expect(getCounts.get(KV_PROVIDER_OUTAGES_KEY)).toBe(1);
+    expect(getCounts.get(KV_PROVIDER_MANUAL_PAUSES_KEY)).toBe(1);
     expect(getCounts.get(KV_MODELS_HEALTH_KEY)).toBe(1);
   });
 });

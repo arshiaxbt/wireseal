@@ -488,7 +488,7 @@ export async function GET() {
         },
         [WIRESEAL_HEADERS.HEDGED]: {
           description: 'A second eligible request started before the first valid response.',
-          schema: { type: 'boolean' },
+          schema: { type: 'string', enum: ['true', 'false'] },
         },
         [WIRESEAL_HEADERS.HEDGE_DELAY_MS]: {
           description: 'Delay in milliseconds before dispatching the parallel request.',
@@ -847,6 +847,7 @@ export async function GET() {
                 type: 'object',
                 properties: {
                   provider: { type: 'string', enum: providerIdEnum },
+                  model: { type: 'string', description: 'Canonical model ID for the skipped route.' },
                   upstreamModel: { type: 'string' },
                   reason: { type: 'string', examples: ['zdr_excluded', 'killed_by_flag', 'cooldown'] },
                 },
@@ -2613,8 +2614,52 @@ export async function GET() {
                   required: ['model'],
                   properties: {
                     model: { type: 'string', minLength: 1, maxLength: 512 },
-                    messages: { type: 'array', items: { $ref: '#/components/schemas/ChatMessage' } },
+                    messages: {
+                      type: 'array',
+                      minItems: 1,
+                      items: { $ref: '#/components/schemas/ChatMessage' },
+                    },
                     provider: { $ref: '#/components/schemas/ProviderRoutingPreferences' },
+                    tools: {
+                      type: ['array', 'null'],
+                      description: 'Tool definitions used with messages to estimate prompt complexity.',
+                      items: {
+                        type: 'object',
+                        required: ['type'],
+                        properties: { type: { type: 'string', minLength: 1 } },
+                        if: { properties: { type: { const: 'function' } } },
+                        then: { $ref: '#/components/schemas/ToolDefinition', required: ['function'] },
+                      },
+                    },
+                    reasoning_effort: {
+                      type: ['string', 'null'],
+                      examples: ['low', 'medium', 'high'],
+                      description: 'Recognized effort values take precedence over reasoning settings.',
+                    },
+                    reasoning: {
+                      type: ['object', 'null'],
+                      properties: {
+                        effort: { type: ['string', 'null'] },
+                        max_tokens: { type: ['integer', 'null'], minimum: 0 },
+                        enabled: { type: ['boolean', 'null'] },
+                        exclude: { type: ['boolean', 'null'] },
+                      },
+                    },
+                    response_format: {
+                      $ref: '#/components/schemas/ChatCompletionRequest/properties/response_format',
+                      description: 'A JSON schema gives preference to routes with native structured output.',
+                    },
+                    stream: {
+                      type: ['boolean', 'null'],
+                      default: false,
+                      description: 'Streaming disables automatic caching. The explanation always returns JSON.',
+                    },
+                    temperature: {
+                      type: ['number', 'null'],
+                      minimum: 0,
+                      maximum: 2,
+                      description: 'Sampling temperature used to determine automatic cache eligibility.',
+                    },
                   },
                 },
               },

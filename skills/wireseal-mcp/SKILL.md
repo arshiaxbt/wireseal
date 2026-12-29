@@ -27,6 +27,8 @@ Sign in with GitHub, Google, or X OAuth. Email magic links are also available. T
 Use `search_docs`, `get_docs_page` or `get_endpoint` on the separate documentation server. Read catalog, checkpoint and sandbox instructions via `resources/list` and `resources/read` on the product server.
 105 models (57 LLMs and 48 media and decision models) across 45 providers, with 33 guides. Check routes[].live_available for each provider on GET /v1/models. Model availability alone does not establish access to a route. Preview your eligible chat routes and exclusions with authenticated GET /v1/route/explain?model=wireseal/never-stop:fast or POST /v1/route/explain. With :fast, a slow first response can trigger a second eligible request. Both attempts may consume upstream quota. When present, error.wireseal.exhaustedProviders[] contains WiresealExhaustedProviderInfo entries. Optional status is the upstream HTTP status and kind is one of rate_limited, quota_exhausted, timeout, upstream_error.
 
+Use `POST /v1/route/explain` with your chat body to preview `eligibleCandidates`, `skippedCandidates` and any `hedgeDelayMs` without running inference. With `:fast` pre-first-byte hedging, the first valid JSON response or usable SSE event wins. On inference, `X-Wireseal-Hedged: true` confirms a second attempt started and `X-Wireseal-Hedge-Delay-Ms` reports how long the gateway waited to launch it.
+
 Test the sandbox without a secret:
 ```bash
 curl -sS https://api.wireseal.dev/v1/sandbox/chat/completions \

@@ -45,6 +45,7 @@ import {
   type ProviderOutageEntry,
 } from '../lib/catalog-sync.js';
 import { loadUserRoutingPresets } from '../lib/combos.js';
+import { getRequestFlags } from '../lib/feature-flags.js';
 import { maybeTriggerPiggybackCompaction } from '../lib/piggyback-compactor.js';
 import {
   isWiresealModelAllowedByPrincipal,
@@ -185,6 +186,7 @@ function isModelHealthPruned(healthEntry: ModelHealthEntry | undefined): boolean
 }
 
 interface LiveRouteCheckContext {
+  readonly killedProviders: ReadonlySet<UpstreamProviderId>;
   readonly statusMap: ReadonlyMap<string, NormalizedModelStatusEntry>;
   readonly healthSnapshot: ModelHealthSnapshotV1 | null;
   readonly catalogSync: MultiProviderCatalogSyncResult;
@@ -198,6 +200,7 @@ function isLlmRouteLive(
   healthEntry: ModelHealthEntry | undefined,
   ctx: LiveRouteCheckContext,
 ): boolean {
+  if (ctx.killedProviders.has(route.provider)) return false;
   const routeKey = `${route.provider}:${route.upstreamModelId}`;
   const routeHealth = healthEntry?.routes?.[routeKey];
   if (routeHealth?.state === 'pruned') return false;
@@ -269,6 +272,7 @@ function isMediaRouteLive(
   healthEntry: ModelHealthEntry | undefined,
   ctx: LiveRouteCheckContext,
 ): boolean {
+  if (ctx.killedProviders.has(route.provider)) return false;
   const routeKey = `${route.provider}:${route.upstreamModelId}`;
   const routeHealth = healthEntry?.routes?.[routeKey];
   if (routeHealth?.state === 'pruned') return false;
@@ -351,8 +355,9 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     );
   }
 
-  // Only read public Edge Cache on unauthenticated requests!
-  const edgeCache = !isAuthAttempt ? getEdgeCache() : null;
+  // The public cache can outlive a Featureflip snapshot, even when no switch is active yet.
+  const allowPublicCache = !isAuthAttempt && !c.env.FEATUREFLIP_SERVER_KEY?.trim();
+  const edgeCache = allowPublicCache ? getEdgeCache() : null;
   const cacheKey = new Request(c.req.url, { method: 'GET' });
 
   if (edgeCache) {
@@ -429,7 +434,15 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       ? (rawProvider as UpstreamProviderId)
       : undefined;
 
-  const [statusSnapshot, catalogSync, activeOutages, healthSnapshot, userCredsMap, userCombos] = await Promise.all([
+  const [
+    statusSnapshot,
+    catalogSync,
+    activeOutages,
+    healthSnapshot,
+    userCredsMap,
+    userCombos,
+    { killedProviders },
+  ] = await Promise.all([
     loadUnifiedModelStatusSnapshot(c.env, nowMs),
     fetchLiveMultiProviderCatalogSync({
       env: c.env,
@@ -461,6 +474,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           runtimeResolver: runtime.resolveUserCombos,
         })
       : Promise.resolve<readonly UserRoutingPreset[]>([]),
+    getRequestFlags(c, principal?.userId ?? 'anonymous'),
   ]);
 
   maybeTriggerPiggybackCompaction(c, statusSnapshot);
@@ -474,6 +488,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   }
 
   const liveRouteCtx: LiveRouteCheckContext = {
+    killedProviders,
     statusMap,
     healthSnapshot,
     catalogSync,
@@ -995,7 +1010,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': principal ? 'private, no-store' : MODELS_CACHE_CONTROL,
+        'Cache-Control': allowPublicCache ? MODELS_CACHE_CONTROL : 'private, no-store',
         Vary: MODELS_VARY_HEADER,
       },
     },

@@ -1498,7 +1498,7 @@ async function handleListLiveModelsTool(
 
   const [catalog, userCredsMap, userCombos] =
     await Promise.all([
-      loadMcpLiveCatalog(c, nowMs),
+      loadMcpLiveCatalog(c, nowMs, principal?.userId),
       principal
         ? resolveAllUserProviderCredentials({
             principal,
@@ -1580,7 +1580,9 @@ async function handleListLiveModelsTool(
           provider: route.provider,
           live_available: isRouteHealthyAndLive(route, model.id),
         })),
-        zdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
+        zdr: model.routes.some(
+          (r) => r.privacyPolicy === 'zdr' && isRouteHealthyAndLive(r, model.id),
+        ),
         contextLength: model.contextLength,
         supportsTools: model.supportsTools,
         supportsVision: model.supportsVision,
@@ -2334,6 +2336,10 @@ async function handleDelegateSubtaskTool(
   const responseBodyText = JSON.stringify(finalCompletion);
   const responseSha256 = await sha256Hex(responseBodyText);
   const latencyMs = Math.max(0, runtime.now() - startedAtMs);
+  const attemptTtftMs = Math.max(
+    0,
+    runtime.now() - (routed.attemptStartedAtMs ?? routed.upstream.attemptStartedAtMs ?? startedAtMs),
+  );
   const promptTokens = routed.upstream.completion.usage?.prompt_tokens ?? null;
   const completionTokens = routed.upstream.completion.usage?.completion_tokens ?? null;
   const actualTokens =
@@ -2376,7 +2382,7 @@ async function handleDelegateSubtaskTool(
       responseSha256,
       promptTokens,
       completionTokens,
-      ttftMs: latencyMs,
+      ttftMs: attemptTtftMs,
       latencyMs,
       issuedAtIso: new Date(runtime.now()).toISOString(),
       upstreamOrigin: routed.upstream.upstreamOrigin,
@@ -2493,7 +2499,7 @@ async function handleDelegateSubtaskTool(
         status: isIncident ? 502 : 200,
         promptTokens: promptTokens ?? 0,
         completionTokens: completionTokens ?? 0,
-        ttftMs: latencyMs,
+        ttftMs: attemptTtftMs,
         latencyMs,
         failoverCount: routed.failoverCount,
         zdrEnforced: plan.zdrOnly,
@@ -2541,7 +2547,7 @@ async function handleDelegateSubtaskTool(
       route_tier: routed.routeTier ?? null,
       route_reason: routed.routeReason ?? null,
       combo_slug: routed.comboSlug ?? null,
-      ttft_ms: latencyMs,
+      ttft_ms: attemptTtftMs,
       zdr_enforced: plan.zdrOnly,
       never_stop_active: Boolean(routed.neverStop),
       failover_count: routed.failoverCount,
@@ -2885,6 +2891,7 @@ async function handleReadMcpResource(
   c: Context<AppEnv>,
   id: JsonRpcId,
   rawParams: unknown,
+  userId?: string,
 ): Promise<Response> {
   const uri =
     rawParams && typeof rawParams === 'object' && 'uri' in rawParams && typeof (rawParams as { uri?: unknown }).uri === 'string'
@@ -2914,7 +2921,8 @@ async function handleReadMcpResource(
   if (uri === 'wireseal://catalog/models') {
     const runtime = c.get('runtime');
     const nowMs = runtime.now();
-    const { isModelHealthyAndLive, isRouteHealthyAndLive } = await loadMcpLiveCatalog(c, nowMs);
+    const { isModelHealthyAndLive, isRouteHealthyAndLive } =
+      await loadMcpLiveCatalog(c, nowMs, userId);
     const models = ALL_MODELS.filter((model) => isModelHealthyAndLive(model)).map((model) => {
       const routes = model.routes.filter((route) => isRouteHealthyAndLive(route, model.id));
       return {
@@ -3224,7 +3232,7 @@ async function dispatchSingleJsonRpcInner(
     }
 
     case 'resources/read': {
-      return handleReadMcpResource(c, id, params);
+      return handleReadMcpResource(c, id, params, preAuthenticatedPrincipal?.userId);
     }
 
     case 'tools/list': {

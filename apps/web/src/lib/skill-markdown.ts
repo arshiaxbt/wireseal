@@ -16,6 +16,8 @@ const ANONYMOUS_MCP_TOOLS = Array.from(
 const MCP_TOOLS = `- Anonymous tools include ${toolList(ANONYMOUS_MCP_TOOLS)}.
 - Authenticated tools include ${toolList(AUTHENTICATED_MCP_TOOLS)}.`;
 
+const FAST_ROUTING = 'Use `POST /v1/route/explain` with your chat body to preview `eligibleCandidates`, `skippedCandidates` and any `hedgeDelayMs` without running inference. With `:fast` pre-first-byte hedging, the first valid JSON response or usable SSE event wins. On inference, `X-Wireseal-Hedged: true` confirms a second attempt started and `X-Wireseal-Hedge-Delay-Ms` reports how long the gateway waited to launch it.';
+
 export const WIRESEAL_SKILL_NAME = 'wireseal-gateway';
 
 export const WIRESEAL_SKILL_DESCRIPTION =
@@ -138,8 +140,10 @@ ${MCP_TOOLS}
 - \`:compact\` — deterministic prompt compaction
 - \`:cache\` — \`$0\` edge exact-match response caching (always bypasses on streaming, \`:zdr\`, \`:online\`, and active \`:redact\`)
 - \`:online\` — zero-key live web search grounding with dated citations
-- \`:fast\` — lowest time-to-first-token route selection
+- \`:fast\` — prioritize low time to first token and allow a second eligible attempt if the first stalls
 - \`:fallback\` — enable cross-provider fallback chain
+
+${FAST_ROUTING}
 
 ## Offline Cryptographic Verification
 Signed inference responses include \`X-Wireseal-Receipt-Id\`, \`X-Wireseal-Model-Served\`, \`X-Wireseal-Upstream-Provider\`, and \`X-Wireseal-Signature\` (or the \`: wireseal-receipt {...}\` SSE trailer on streams). Include \`X-Wireseal-Persist-Receipt: true\` to request persistence for later lookup via \`GET https://api.wireseal.dev/v1/receipts/<receipt_id>\`, \`npx @wireseal/cli receipt <id>\`, \`client.receipts.verify(<id>)\`, or \`https://wireseal.dev/verify\`.
@@ -215,6 +219,8 @@ ${MCP_TOOLS}
 
 Use \`search_docs\`, \`get_docs_page\` or \`get_endpoint\` on the separate documentation server. Read catalog, checkpoint and sandbox instructions via \`resources/list\` and \`resources/read\` on the product server.
 ${CATALOG_SUMMARY} ${ROUTING_HELP} ${EXHAUSTION_HELP}
+
+${FAST_ROUTING}
 
 Test the sandbox without a secret:
 \`\`\`bash

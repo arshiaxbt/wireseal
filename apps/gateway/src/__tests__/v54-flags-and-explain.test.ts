@@ -2,6 +2,7 @@
 import { createEdgeClient } from '@featureflip/edge';
 import {
   computeTrustScore,
+  getAliasById,
   getModelById,
   sha256Hex,
   type UpstreamProviderId,
@@ -23,6 +24,7 @@ import { loadGatewayFlags } from '../lib/feature-flags.js';
 import { resetLiveTelemetryForTests } from '../lib/live-telemetry.js';
 import { resetFallbackQuotaLimiterForTests, setProviderCooldown } from '../lib/quota-do.js';
 import {
+  isWiresealModelAllowedByPrincipal,
   KV_MODELS_STATUS_KEY,
   planRouteExecution,
   resetModelStatusCacheForTests,
@@ -31,6 +33,7 @@ import {
 import {
   createBaseTestEnv,
   createMockExecutionContext,
+  MockEdgeCache,
   MockKVNamespace,
   seedApiKeyInKv,
 } from './helpers.js';
@@ -233,7 +236,190 @@ async function fixture(...providers: UpstreamProviderId[]) {
   return { kv, env, app, get, fetchImpl, resolveUserCredentials };
 }
 
+it('matches a scoped key shorthand to its canonical model without expanding semantic aliases', async () => {
+  const shorthand = 'deepseek/deepseek-v4.1';
+  const plan = await planRouteExecution({
+    env: createBaseTestEnv(),
+    principal: { ...principal, allowedModels: [shorthand] },
+    requestedModel: shorthand,
+    allowFallback: false,
+    resolveUserCredentials: async () => credentials('munito'),
+  });
+  expect(plan.targetModel.id).toBe(model);
+  const allowed = (entry: string, id: string) =>
+    isWiresealModelAllowedByPrincipal({ ...principal, allowedModels: [entry] }, getModelById(id)!);
+  expect(allowed(shorthand, 'deepseek/deepseek-v4.1-flash-1017')).toBe(false);
+  expect(allowed('deepseek/*', model)).toBe(true);
+  expect(allowed('*', model)).toBe(true);
+  expect(allowed('wireseal/auto', getAliasById('wireseal/auto')!.targetModelId)).toBe(false);
+});
+
+describe('provider kill switches in discovery', () => {
+  it('bypasses the public /v1/models cache and marks disabled chat and media routes offline', async () => {
+    const { app, env } = await fixture('munito');
+    const cache = new MockEdgeCache();
+    vi.stubGlobal('caches', { default: cache });
+    const path = '/v1/models?include_media=true&include_offline=true';
+    const { executionCtx, flushWaitUntil } = createMockExecutionContext();
+    const unflagged = await app.request(
+      path,
+      {},
+      { ...env, FEATUREFLIP_SERVER_KEY: ' ' },
+      executionCtx,
+    );
+    await flushWaitUntil();
+    expect(unflagged.headers.get('cache-control')).toContain('s-maxage=30');
+    expect(cache.putCalls).toBe(1);
+
+    sdk.jsonVariation.mockReturnValue(['munito', 'nvidia-nim']);
+    const res = await app.request(path, {}, env, executionCtx);
+    await flushWaitUntil();
+    const { data } = (await res.json()) as { data: { id: string }[] };
+    expect(data.find((entry) => entry.id === model)).toMatchObject({
+      live_available: true,
+      routes: expect.arrayContaining([
+        expect.objectContaining({ provider: 'munito', live_available: false }),
+        expect.objectContaining({ provider: 'tokenrouter', live_available: true }),
+      ]),
+    });
+    expect(data.find((entry) => entry.id === 'black-forest-labs/flux-3-image-klein')).toMatchObject(
+      {
+        live_available: false,
+        routes: [{ provider: 'nvidia-nim', live_available: false }],
+      },
+    );
+    expect(res.headers.get('cache-control')).toContain('no-store');
+    expect(cache.matchCalls).toBe(1);
+    expect(cache.putCalls).toBe(1);
+
+    const connected = await app.request('/v1/models?provider=munito', { headers }, env);
+    expect(await connected.json()).toMatchObject({ data: [], total_live_models: 0 });
+  });
+
+  it('honors provider switches in MCP preflight, live models and the catalog resource', async () => {
+    const { app, env } = await fixture('munito', 'tokenrouter');
+    sdk.jsonVariation.mockReturnValue(['munito']);
+    const res = await app.request(
+      '/mcp',
+      {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify([
+          {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'wireseal_can_run', arguments: { model, require_zdr: true } },
+          },
+          {
+            jsonrpc: '2.0',
+            id: 2,
+            method: 'tools/call',
+            params: { name: 'wireseal_list_live_models' },
+          },
+          {
+            jsonrpc: '2.0',
+            id: 3,
+            method: 'resources/read',
+            params: { uri: 'wireseal://catalog/models' },
+          },
+        ]),
+      },
+      env,
+    );
+    type Catalog = { models: { id: string; providers: string[] }[] };
+    const [preflight, list, resource] = (await res.json()) as [
+      { result: { structuredContent: unknown } },
+      { result: { structuredContent: Catalog } },
+      { result: { contents: [{ text: string }] } },
+    ];
+    expect(preflight.result.structuredContent).toMatchObject({
+      eligible: true,
+      eligibleProviders: ['tokenrouter'],
+      zdrProviders: ['tokenrouter'],
+    });
+    const listed = list.result.structuredContent.models.find((entry) => entry.id === model);
+    expect(listed).toMatchObject({
+      routes: expect.arrayContaining([
+        { provider: 'munito', live_available: false },
+        { provider: 'tokenrouter', live_available: true },
+      ]),
+    });
+    const catalog = JSON.parse(resource.result.contents[0].text) as Catalog;
+    const entry = catalog.models.find((entry) => entry.id === model);
+    expect(entry?.providers).toContain('tokenrouter');
+    expect(entry?.providers).not.toContain('munito');
+  });
+});
+
 describe('GET and POST /v1/route/explain', () => {
+  const munitoKeys = ['primary', 'backup'].map((keyLabel) => ({
+    provider: 'munito' as const,
+    keyLabel,
+    apiKey: 'private-' + keyLabel,
+    quotaSource: 'byok' as const,
+  }));
+
+  it('only skips a route once all its credentials are cooling down', async () => {
+    const { env, get, resolveUserCredentials } = await fixture('munito');
+    resolveUserCredentials.mockResolvedValue(munitoKeys);
+    const coolDown = (keyLabel: string) =>
+      setProviderCooldown(env, {
+        userId: principal.userId,
+        provider: 'munito',
+        keyLabel,
+        reason: 'upstream_429',
+        durationSeconds: 30,
+        nowMs: Date.now(),
+      });
+    const explain = async () =>
+      (await (await get(model)).json()) as {
+        eligibleCandidates: { provider: string }[];
+        skippedCandidates: { provider: string; reason: string }[];
+      };
+
+    await coolDown('primary');
+    const rescued = await explain();
+    expect(rescued.eligibleCandidates).toMatchObject([{ provider: 'munito' }]);
+    expect(rescued.skippedCandidates.some((r) => r.provider === 'munito')).toBe(false);
+
+    await coolDown('backup');
+    const exhausted = await explain();
+    expect(exhausted.eligibleCandidates).toEqual([]);
+    expect(exhausted.skippedCandidates.filter((r) => r.provider === 'munito')).toMatchObject([
+      { reason: 'cooldown' },
+    ]);
+  });
+
+  it('identifies each skipped model and reports disabled fallback routes once per model', async () => {
+    const { app, env, resolveUserCredentials } = await fixture('munito');
+    const fallback = 'deepseek/deepseek-v4.1-flash-1017';
+    resolveUserCredentials.mockResolvedValue(munitoKeys);
+    const res = await app.request(
+      '/v1/route/explain',
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: model + ',' + fallback,
+          provider: { allow_fallbacks: false },
+        }),
+      },
+      env,
+    );
+    const data = (await res.json()) as {
+      skippedCandidates: { model: string; provider: string; reason: string }[];
+    };
+    expect(data).toMatchObject({ eligibleCandidates: [{ model, provider: 'munito' }] });
+    expect(data.skippedCandidates.filter((c) => c.reason === 'fallbacks_disabled')).toMatchObject([
+      { model: fallback, provider: 'munito' },
+    ]);
+    expect(data.skippedCandidates.filter((c) => c.provider === 'modelscope')).toMatchObject([
+      { model },
+      { model: fallback },
+    ]);
+  });
+
   it('requires chat authentication, inference scope and model access before inspecting credentials', async () => {
     const { app, env, kv, resolveUserCredentials } = await fixture('munito');
     const path = '/v1/route/explain?model=' + model;

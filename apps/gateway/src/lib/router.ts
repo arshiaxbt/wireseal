@@ -665,7 +665,10 @@ export function isWiresealModelAllowedByPrincipal(
   principal: AuthenticatedPrincipal,
   model: WiresealModel,
 ): boolean {
-  return isModelAllowedForPrincipal(principal, model.id, {
+  // Direct lookup resolves fixed shorthands while leaving wildcards and semantic aliases intact.
+  const allowedModels = principal.allowedModels?.map((id) => getModelById(id)?.id ?? id);
+  const scopedPrincipal = allowedModels ? { ...principal, allowedModels } : principal;
+  return isModelAllowedForPrincipal(scopedPrincipal, model.id, {
     isZdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
     isFlagship: model.isFlagship === true,
     isSubagent: model.isSubagent === true,
@@ -1315,7 +1318,7 @@ export type RouteSkipReason =
   | 'missing_byok_key' | 'opt_in_required' | 'available_false'
   | 'provider_filtered' | 'quarantined' | 'fallbacks_disabled';
 
-type ReportSkippedRoute = (route: UpstreamRoute, reason: RouteSkipReason) => void;
+type ReportSkippedRoute = (route: UpstreamRoute, reason: RouteSkipReason, modelId: string) => void;
 
 function expandCandidatesForModel(options: {
   readonly model: WiresealModel;
@@ -1415,7 +1418,7 @@ function expandCandidatesForModel(options: {
     const hadCredsBeforeOnly = baseRoutes.some((r) => (userCreds.get(r.provider)?.length ?? 0) > 0);
     const filtered = baseRoutes.filter((route) => {
       if (onlySet.has(route.provider)) return true;
-      skip?.(route, 'provider_filtered');
+      skip?.(route, 'provider_filtered', model.id);
       return false;
     });
     if (filtered.length === 0 || (filtered.length < baseRoutes.length && hadCredsBeforeOnly)) {
@@ -1431,7 +1434,7 @@ function expandCandidatesForModel(options: {
     );
     const filtered = baseRoutes.filter((route) => {
       if (!ignoreSet.has(route.provider)) return true;
-      skip?.(route, 'provider_filtered');
+      skip?.(route, 'provider_filtered', model.id);
       return false;
     });
     if (filtered.length === 0 || removedCredRoute) {
@@ -1490,7 +1493,7 @@ function expandCandidatesForModel(options: {
 
   for (const route of sortedRoutes) {
     if (zdrOnly && route.privacyPolicy !== 'zdr') {
-      skip?.(route, 'zdr_excluded');
+      skip?.(route, 'zdr_excluded', model.id);
       continue;
     }
     const connected = (userCreds.get(route.provider)?.length ?? 0) > 0;
@@ -1517,21 +1520,21 @@ function expandCandidatesForModel(options: {
     };
 
     if (killedProviders.has(route.provider)) {
-      skip?.(route, 'killed_by_flag');
+      skip?.(route, 'killed_by_flag', model.id);
       skippedOffline = true;
       recordOfflineConnected();
       continue;
     }
     if (route.privacyPolicy === 'zdr' && connected) connectedZdr = true;
     if (modelOffline) {
-      skip?.(route, modelPrunedByHealth ? 'health_pruned' : 'available_false');
+      skip?.(route, modelPrunedByHealth ? 'health_pruned' : 'available_false', model.id);
       skippedOffline = true;
       skippedPruned = modelPrunedByHealth;
       recordOfflineConnected();
       continue;
     }
     if (isRouteQuarantined(status, route.provider)) {
-      skip?.(route, 'quarantined');
+      skip?.(route, 'quarantined', model.id);
       if (!zdrOnly || connected) skippedQuarantined = true;
       continue;
     }
@@ -1539,7 +1542,7 @@ function expandCandidatesForModel(options: {
     const sharedQuotaExhausted = routeHealth?.state === 'pruned' && poolLimit(route.provider, routeHealth.lastErrorCode);
     if ((routeHealth?.state === 'pruned' || modelPrunedByHealth) &&
         !(sharedQuotaExhausted && hasConnectedCredForRoute)) {
-      skip?.(route, 'health_pruned');
+      skip?.(route, 'health_pruned', model.id);
       skippedOffline = true;
       skippedPruned = true;
       recordOfflineConnected();
@@ -1551,14 +1554,14 @@ function expandCandidatesForModel(options: {
 
     const activeOutage = providerOutages?.get(route.provider);
     if (activeOutage && activeOutage.expiresAtMs > nowMs) {
-      skip?.(route, 'available_false');
+      skip?.(route, 'available_false', model.id);
       skippedOffline = true;
       recordOfflineConnected();
       continue;
     }
 
     if (cachedCatalog && !isRouteLiveAvailable(route, cachedCatalog, providerOutages, nowMs)) {
-      skip?.(route, 'available_false');
+      skip?.(route, 'available_false', model.id);
       skippedOffline = true;
       recordOfflineConnected();
       continue;
@@ -1566,8 +1569,8 @@ function expandCandidatesForModel(options: {
 
     const creds = userCreds.get(route.provider);
     if (!creds || creds.length === 0) {
-      skip?.(route, route.complianceGate || ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(route.provider)
-        ? 'opt_in_required' : 'missing_byok_key');
+      const needsOptIn = route.complianceGate || ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(route.provider);
+      skip?.(route, needsOptIn ? 'opt_in_required' : 'missing_byok_key', model.id);
       missingCredential = true;
       continue;
     }
@@ -1575,9 +1578,11 @@ function expandCandidatesForModel(options: {
     const estimatedTtftMs = liveSpeedMapOverride?.get(route.provider)?.p95TtftMs
       ?? routeHealth?.lastLatencyMs ?? status?.v3Record?.passive.p50TtftMs
       ?? status?.legacySnapshot?.medianTtftMs;
+    const candidatesBeforeRoute = candidates.length;
+    let credentialSkipReason: RouteSkipReason | undefined;
     for (const cred of creds) {
       if (sharedQuotaExhausted && cred.quotaSource === 'zero-signup-cloud') {
-        skip?.(route, 'health_pruned');
+        credentialSkipReason ??= 'health_pruned';
         continue;
       }
       const cd = cooldownMap.get(cooldownKey(route.provider, cred.keyLabel));
@@ -1587,7 +1592,7 @@ function expandCandidatesForModel(options: {
         (cd.cooldownUntilMs > (retryAtMs ?? nowMs) ||
           (retryAtMs !== undefined && isBalanceCooldownReason(cd.reason)))
       ) {
-        skip?.(route, 'cooldown');
+        credentialSkipReason = 'cooldown';
         skippedCooldown = true;
         skippedCooldownReasons.push(cd.reason);
         const cdIsBalance = isBalanceCooldownReason(cd.reason);
@@ -1630,6 +1635,9 @@ function expandCandidatesForModel(options: {
         estimatedTtftMs: estimatedTtftMs ?? undefined,
         ...(retryAtMs !== undefined && cooldownApplies ? { queuedCooldown: cd } : {}),
       });
+    }
+    if (candidates.length === candidatesBeforeRoute && credentialSkipReason) {
+      skip?.(route, credentialSkipReason, model.id);
     }
   }
 
@@ -1993,7 +2001,13 @@ export async function planRouteExecution(options: {
   const applyFallbackPreference = (candidates: RouteCandidate[]) => {
     if (!disableFallbacksByPref || candidates.length <= 1) return candidates;
     if (options.dryRun) {
-      for (const candidate of candidates.slice(1)) options.dryRun(candidate.route, 'fallbacks_disabled');
+      // Multiple credentials for the same model route share its route object.
+      const seen = new Set([candidates[0]!.route]);
+      for (const { route, model } of candidates) {
+        if (seen.has(route)) continue;
+        seen.add(route);
+        options.dryRun(route, 'fallbacks_disabled', model.id);
+      }
     }
     return [candidates[0]!];
   };

@@ -121,6 +121,7 @@ export const routeExplainRoute = new Hono<AppEnv>().on(
 
     const skippedCandidates: Array<{
       provider: UpstreamProviderId;
+      model: string;
       upstreamModel: string;
       reason: RouteSkipReason;
     }> = [];
@@ -149,10 +150,11 @@ export const routeExplainRoute = new Hono<AppEnv>().on(
         resolveUserCredentials: runtime.resolveUserCredentials,
         resolveUserCombos: preflight.resolveUserCombos,
         onBackgroundWrite,
-        dryRun: (route, reason) => {
+        dryRun: (route, reason, modelId) => {
           if (featureFlags.killedProviders.has(route.provider)) killed.add(route.provider);
           skippedCandidates.push({
             provider: route.provider,
+            model: modelId,
             upstreamModel: route.upstreamModelId,
             reason,
           });

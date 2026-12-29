@@ -21,7 +21,7 @@ import {
 } from '../lib/router.js';
 import { getSigningKeyMaterial } from '../lib/signing.js';
 import { ClientAbortedError } from '../lib/upstreams/index.js';
-import { createBaseTestEnv, createMockExecutionContext } from './helpers.js';
+import { createBaseTestEnv, createMockExecutionContext, MockAnalyticsEngine } from './helpers.js';
 
 const model = 'deepseek/deepseek-v4.1-flash-1214';
 const principal = {
@@ -294,6 +294,62 @@ describe(':fast before first response', () => {
 });
 
 describe('winning provider headers and signed receipts', () => {
+  const createBindings = () => ({
+    ...env,
+    WIRESEAL_SELFHOST_API_KEY: 'test-self-host-key',
+    USAGE_AE: new MockAnalyticsEngine(),
+  });
+
+  it('reports the winning attempt in MCP output, receipt and telemetry after failover', async () => {
+    const store = new InMemoryReceiptStore();
+    const bindings = createBindings();
+    const app = createGatewayApp({
+      receiptStore: store,
+      resolveUserCredentials: async () => credentials('munito', 'tokenrouter'),
+      fetchImpl: async (input, init) => {
+        if (String(input).includes('munito')) {
+          vi.setSystemTime(Date.now() + 500);
+          return new Response('busy', { status: 429 });
+        }
+        vi.setSystemTime(Date.now() + 35);
+        return completion(init);
+      },
+    });
+    const { executionCtx, flushWaitUntil } = createMockExecutionContext();
+    const res = await app.request(
+      '/mcp',
+      {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ' + bindings.WIRESEAL_SELFHOST_API_KEY,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'wireseal_delegate_subtask', arguments: { model, prompt: 'hello' } },
+        }),
+      },
+      bindings,
+      executionCtx,
+    );
+    const { result } = (await res.json()) as {
+      result: { structuredContent: { receipt_id: string } };
+    };
+    expect(result.structuredContent).toMatchObject({
+      provider: 'tokenrouter',
+      failover_count: 1,
+      ttft_ms: 35,
+    });
+    expect(await store.getReceipt(result.structuredContent.receipt_id)).toMatchObject({
+      ttftMs: 35,
+      latencyMs: 535,
+    });
+    await flushWaitUntil();
+    expect(bindings.USAGE_AE.points).toMatchObject([{ doubles: [200, 3, 1, 35, 535] }]);
+  });
+
   it.each([
     ['/v1/chat/completions', false],
     ['/v1/chat/completions', true],
@@ -315,7 +371,10 @@ describe('winning provider headers and signed receipts', () => {
           started();
           return stalled(init!.signal!);
         }
-        if (!stream) return completion(init);
+        if (!stream) {
+          await new Promise((resolve) => setTimeout(resolve, 35));
+          return completion(init);
+        }
         const frame = {
           id: 'chatcmpl-fast',
           object: 'chat.completion.chunk',
@@ -330,7 +389,7 @@ describe('winning provider headers and signed receipts', () => {
         });
       },
     });
-    const bindings = { ...env, WIRESEAL_SELFHOST_API_KEY: 'test-self-host-key' };
+    const bindings = createBindings();
     const { executionCtx, flushWaitUntil } = createMockExecutionContext();
     const requested = 'deepseek/deepseek-v4.1:zdr:fast';
     const request = app.request(
@@ -352,7 +411,7 @@ describe('winning provider headers and signed receipts', () => {
       executionCtx,
     );
     await firstStarted;
-    await vi.advanceTimersByTimeAsync(2200);
+    await vi.advanceTimersByTimeAsync(stream ? 2200 : 2235);
     const res = await request;
     expect(res.status).toBe(200);
     expect(res.headers.get('X-Wireseal-Hedged')).toBe('true');
@@ -371,6 +430,10 @@ describe('winning provider headers and signed receipts', () => {
       attemptedProviders: ['munito', 'tokenrouter'],
       stream,
     });
+    if (!stream) {
+      expect(receipt).toMatchObject({ ttftMs: 35, latencyMs: 2235 });
+      expect(bindings.USAGE_AE.points).toMatchObject([{ doubles: [200, 3, 1, 35, 2235] }]);
+    }
     expect(await verifyReceipt(receipt!, (await getSigningKeyMaterial(bindings)).publicKey)).toBe(
       true,
     );

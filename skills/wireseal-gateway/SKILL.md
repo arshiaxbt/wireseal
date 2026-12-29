@@ -116,8 +116,10 @@ Use Streamable HTTP at `https://api.wireseal.dev/mcp` or the local stdio bridge 
 - `:compact` — deterministic prompt compaction
 - `:cache` — `$0` edge exact-match response caching (always bypasses on streaming, `:zdr`, `:online`, and active `:redact`)
 - `:online` — zero-key live web search grounding with dated citations
-- `:fast` — lowest time-to-first-token route selection
+- `:fast` — prioritize low time to first token and allow a second eligible attempt if the first stalls
 - `:fallback` — enable cross-provider fallback chain
+
+Use `POST /v1/route/explain` with your chat body to preview `eligibleCandidates`, `skippedCandidates` and any `hedgeDelayMs` without running inference. With `:fast` pre-first-byte hedging, the first valid JSON response or usable SSE event wins. On inference, `X-Wireseal-Hedged: true` confirms a second attempt started and `X-Wireseal-Hedge-Delay-Ms` reports how long the gateway waited to launch it.
 
 ## Offline Cryptographic Verification
 Signed inference responses include `X-Wireseal-Receipt-Id`, `X-Wireseal-Model-Served`, `X-Wireseal-Upstream-Provider`, and `X-Wireseal-Signature` (or the `: wireseal-receipt {...}` SSE trailer on streams). Include `X-Wireseal-Persist-Receipt: true` to request persistence for later lookup via `GET https://api.wireseal.dev/v1/receipts/<receipt_id>`, `npx @wireseal/cli receipt <id>`, `client.receipts.verify(<id>)`, or `https://wireseal.dev/verify`.

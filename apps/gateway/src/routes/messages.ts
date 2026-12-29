@@ -1150,7 +1150,7 @@ export const messagesRoute = new Hono<AppEnv>()
             ...(processedCompletion.choices[0]?.finish_reason
               ? { finishReason: processedCompletion.choices[0].finish_reason }
               : {}),
-            ttftMs: latencyMs,
+            ttftMs: attemptTtftMs,
             latencyMs,
             failoverCount: routed.failoverCount,
             zdrEnforced: plan.zdrOnly,

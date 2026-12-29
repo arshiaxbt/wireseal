@@ -242,6 +242,7 @@ export interface KeysUiStrings {
   readonly networkErrorTest: string;
   readonly networkErrorSave: string;
   readonly saveFailed: string;
+  readonly removeFailed: string;
   readonly savedSlotMsg: string;
   readonly savedQuickMsg: string;
   readonly enabledRemotePoolMsg: string;

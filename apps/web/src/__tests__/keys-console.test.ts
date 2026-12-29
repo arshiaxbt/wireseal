@@ -103,10 +103,78 @@ function submitQuick() {
 }
 
 describe('vault actions', () => {
+  function storedSlot() {
+    return { provider: 'aihorde', id: 'existing', keyLabel: 'primary', credentialType: 'byok' };
+  }
+
+  function removeButton() {
+    return probe.button(getServerMessages('en').common.remove)?.props;
+  }
+
+  it.each([
+    [503, {}],
+    [200, {}],
+    [200, { provider: 'groq', keyLabel: 'primary', removed: true }],
+    [200, { provider: 'aihorde', keyLabel: 'backup', removed: true }],
+    [200, { provider: 'aihorde', keyLabel: 'primary', removed: 'true' }],
+  ] as const)('reports unconfirmed slot removals without discarding the slot %#', async (status, data) => {
+    let reads = 0;
+    fetcher.mockImplementation(async (url, init) => {
+      if (url !== '/api/credentials') return respond(url, init);
+      if (init?.method === 'DELETE') return Response.json(data, { status });
+      reads++;
+      return Response.json({ credentials: [storedSlot()] });
+    });
+    await mount('tab=sources');
+    await act(async () => { removeButton()!.onClick!(); });
+    expect(reads).toBe(1);
+    expect(probe.find('children', ui.removeFailed)?.props.role).toBe('alert');
+    expect(removeButton()?.disabled).toBe(false);
+  });
+
+  it('keeps failures local to the intended slot and never issues an unlabelled delete', async () => {
+    let writes = 0;
+    fetcher.mockImplementation(async (url, init) => {
+      if (url !== '/api/credentials') return respond(url, init);
+      if (init?.method === 'DELETE') {
+        writes++;
+        throw new TypeError('network failure');
+      }
+      return Response.json({ credentials: [storedSlot(), { ...storedSlot(), id: 'legacy', keyLabel: '' }] });
+    });
+    await mount('tab=sources');
+    const remove = getServerMessages('en').common.remove;
+    await act(async () => { probe.find('aria-label', remove + ' primary')!.props.onClick!(); });
+    expect(probe.all().filter((el) => el.props.children === ui.removeFailed).length).toBe(1);
+    await act(async () => { probe.find('aria-label', remove + ' ')!.props.onClick!(); });
+    expect(writes).toBe(1);
+  });
+
+  it.each([true, false])('deduplicates removals and refreshes on confirmed absence (%s)', async (removed) => {
+    const deferred = Promise.withResolvers<Response>();
+    const requests: unknown[] = [];
+    let reads = 0;
+    fetcher.mockImplementation(async (url, init) => {
+      if (url !== '/api/credentials') return respond(url, init);
+      if (init?.method === 'DELETE') {
+        requests.push(JSON.parse(String(init.body)));
+        return deferred.promise;
+      }
+      return Response.json({ credentials: ++reads === 1 ? [storedSlot()] : [] });
+    });
+    await mount('tab=sources');
+    await act(async () => { removeButton()!.onClick!(); removeButton()!.onClick!(); });
+    expect(requests).toEqual([{ provider: 'aihorde', keyLabel: 'primary' }]);
+    expect(removeButton()?.disabled).toBe(true);
+    await act(async () => deferred.resolve(Response.json({ removed, provider: 'aihorde', keyLabel: 'primary' })));
+    expect(reads).toBe(2);
+    expect(Boolean(removeButton())).toBe(false);
+  });
+
   function ledgerRow(provider: string) {
     return probe.all().find((el) => (el.props.providerMeta as { id?: string })?.id === provider)!.props as {
       onInputChange(value: string): void; onKeyLabelChange(value: string): void; onAttestChange(value: boolean): void;
-      onTest(): void; onSave(): void; onRemove(label: string): void;
+      onTest(): void; onSave(): void;
       feedback?: { status: string }; inputValue: string; keyLabelValue: string; attested: boolean; suggestedLabel: string;
     };
   }

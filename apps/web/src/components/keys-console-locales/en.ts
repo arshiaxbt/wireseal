@@ -330,6 +330,7 @@ export const EN_KEYS_UI: KeysUiStrings = {
   networkErrorTest: 'Network error while testing key.',
   networkErrorSave: 'Network error while saving key.',
   saveFailed: 'Failed to save credential.',
+  removeFailed: 'Couldn’t confirm removal. Refresh and check this slot.',
   savedSlotMsg: 'Saved "{label}" encrypted with AES-256-GCM.',
   savedQuickMsg: 'Saved {provider} ({label}).',
   enabledRemotePoolMsg: 'Enabled {provider} remote pool.',

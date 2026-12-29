@@ -330,6 +330,7 @@ export const RU_KEYS_UI: KeysUiStrings = {
   networkErrorTest: 'Сетевая ошибка при проверке ключа.',
   networkErrorSave: 'Сетевая ошибка при сохранении ключа.',
   saveFailed: 'Не удалось сохранить учётные данные.',
+  removeFailed: 'Не удалось подтвердить удаление. Обновите страницу и проверьте этот ключ.',
   savedSlotMsg: '«{label}» сохранён с шифрованием AES-256-GCM.',
   savedQuickMsg: 'Сохранён {provider} ({label}).',
   enabledRemotePoolMsg: 'Удалённый пул {provider} включён.',

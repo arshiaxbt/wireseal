@@ -330,6 +330,7 @@ export const TR_KEYS_UI: KeysUiStrings = {
   networkErrorTest: 'Anahtar test edilirken ağ hatası oluştu.',
   networkErrorSave: 'Anahtar kaydedilirken ağ hatası oluştu.',
   saveFailed: 'Kimlik bilgisi kaydedilemedi.',
+  removeFailed: 'Silme işlemi doğrulanamadı. Sayfayı yenileyip bu anahtarı kontrol edin.',
   savedSlotMsg: '"{label}" AES-256-GCM ile şifrelenerek kaydedildi.',
   savedQuickMsg: '{provider} ({label}) kaydedildi.',
   enabledRemotePoolMsg: '{provider} uzak havuzu etkinleştirildi.',

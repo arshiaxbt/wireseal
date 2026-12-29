@@ -330,6 +330,7 @@ export const ZH_KEYS_UI: KeysUiStrings = {
   networkErrorTest: '测试密钥时发生网络错误。',
   networkErrorSave: '保存密钥时发生网络错误。',
   saveFailed: '保存凭证失败。',
+  removeFailed: '无法确认是否已删除。请刷新页面并检查此密钥。',
   savedSlotMsg: '已加密保存槽位「{label}」。',
   savedQuickMsg: '已保存 {provider} ({label})。',
   enabledRemotePoolMsg: '已启用 {provider} 远程云池。',

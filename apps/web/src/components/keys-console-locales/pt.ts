@@ -330,6 +330,7 @@ export const PT_KEYS_UI: KeysUiStrings = {
   networkErrorTest: 'Erro de rede ao testar a chave.',
   networkErrorSave: 'Erro de rede ao salvar a chave.',
   saveFailed: 'Falha ao salvar credencial.',
+  removeFailed: 'Não foi possível confirmar a remoção. Atualize a página e confira esta chave.',
   savedSlotMsg: '"{label}" salva com criptografia AES-256-GCM.',
   savedQuickMsg: '{provider} ({label}) salvo.',
   enabledRemotePoolMsg: 'Pool remoto {provider} ativado.',

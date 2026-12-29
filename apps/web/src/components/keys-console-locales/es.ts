@@ -330,6 +330,7 @@ export const ES_KEYS_UI: KeysUiStrings = {
   networkErrorTest: 'Error de red al probar.',
   networkErrorSave: 'Error de red al guardar.',
   saveFailed: 'Error al guardar credencial.',
+  removeFailed: 'No se pudo confirmar la eliminación. Actualiza la página y comprueba esta clave.',
   savedSlotMsg: 'Ranura "{label}" guardada con AES-256-GCM.',
   savedQuickMsg: '{provider} ({label}) guardado.',
   enabledRemotePoolMsg: 'Pool remoto {provider} activado.',

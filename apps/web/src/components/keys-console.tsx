@@ -58,7 +58,7 @@ import { trackFunnelEvent } from '@/lib/analytics';
 import { localizePath } from '@/lib/i18n/routing';
 import { WIRESEAL_GITHUB_URL } from '@/lib/social-links';
 import { createSpotlightHandlers } from '@/lib/pointer-spotlight';
-import { canonicalSlotLabel, saveVaultCredential, testVaultCredential } from './keys-console/vault-client';
+import { canonicalSlotLabel, removeVaultCredential, saveVaultCredential, testVaultCredential } from './keys-console/vault-client';
 import { clearChatTabSessionKey, readRoutingPrefs } from '@/lib/routing-prefs';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
 import type { CredentialBalancesPayload } from '@/app/api/credentials/balances/route';
@@ -207,7 +207,7 @@ interface AccountIdentities {
 }
 
 interface VaultAction {
-  kind: 'test' | 'save';
+  kind: 'test' | 'save' | 'remove';
   controller: AbortController;
   edited: boolean;
 }
@@ -803,6 +803,7 @@ export function KeysConsole({
   const [providerInputs, setProviderInputs] = React.useState<Record<string, string>>({});
   const [providerLabels, setProviderLabels] = React.useState<Record<string, string>>({});
   const [providerAttested, setProviderAttested] = React.useState<Record<string, boolean>>({});
+  const [removals, setRemovals] = React.useState<Record<string, 'pending' | 'error'>>({});
   const [providerSaving, setProviderSaving] = React.useState<Record<string, boolean>>({});
   const [providerFeedback, setProviderFeedback] = React.useState<
     Record<string, ProviderTestFeedback>
@@ -997,6 +998,7 @@ export function KeysConsole({
     setProviderLabels({});
     setProviderAttested({});
     setProviderSaving({});
+    setRemovals({});
     setProviderFeedback({});
     setPoolPrefsSaving({});
     setQuickKey('');
@@ -1758,19 +1760,52 @@ export function KeysConsole({
     }
   }
 
-  async function handleRemoveCredential(provider: string, keyLabel?: string) {
-    await fetch('/api/credentials', {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ provider, ...(keyLabel ? { keyLabel } : {}) }),
-    });
-    setProviderFeedback((prev) => {
-      const next = { ...prev };
-      delete next[provider];
-      return next;
-    });
-    await loadConsoleData();
-    invalidateAccountQuotas({ includeBalances: true });
+  async function handleRemoveCredential(slot: StoredCredentialItem) {
+    const { provider, keyLabel, id } = slot;
+    const operationId = `remove:${id}`;
+    const action = beginVaultAction(operationId, 'remove');
+    if (!action) return;
+    const { signal } = action.controller;
+    setRemovals((prev) => ({ ...prev, [id]: 'pending' }));
+    try {
+      const confirmed = await removeVaultCredential(provider, keyLabel, authHeaders(), signal).catch(() => false);
+      if (signal.aborted) return;
+      if (!confirmed) {
+        setRemovals((prev) => ({ ...prev, [id]: 'error' }));
+        return;
+      }
+      setRemovals((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setCredentials((prev) => prev.filter((credential) => credential.id !== id));
+      if (!vaultActions.current.has(provider)) showVaultFeedback(provider, null);
+      invalidateAccountQuotas({ includeBalances: true });
+      await loadConsoleData();
+    } finally {
+      if (vaultActions.current.get(operationId) === action) vaultActions.current.delete(operationId);
+    }
+  }
+
+  function renderRemove(slot: StoredCredentialItem) {
+    const state = removals[slot.id];
+    return (
+      <div className="flex min-w-0 flex-col items-end gap-1 text-end text-[11px]">
+        <button
+          type="button"
+          disabled={state === 'pending'}
+          aria-label={`${t.common.remove} ${slot.keyLabel}`}
+          aria-busy={state === 'pending'}
+          onClick={() => void handleRemoveCredential(slot)}
+          className="inline-flex cursor-pointer items-center gap-1 text-muted-foreground transition-colors hover:text-failed disabled:opacity-50 instrument-press"
+        >
+          {state === 'pending' && <Loader2 className="size-3 motion-safe:animate-spin" aria-hidden="true" />}
+          <span>{t.common.remove}</span>
+        </button>
+        {state === 'error' && <span role="alert" className="text-failed">{ui.removeFailed}</span>}
+      </div>
+    );
   }
 
   async function handleToggleZeroSignupPool(providerId: UpstreamProviderId, enable: boolean) {
@@ -4770,15 +4805,7 @@ export function KeysConsole({
                                             </span>
                                           )}
                                         </div>
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            void handleRemoveCredential(providerId, cred.keyLabel)
-                                          }
-                                          className="shrink-0 cursor-pointer text-[11px] text-muted-foreground transition-colors hover:text-failed instrument-press"
-                                        >
-                                          {t.common.remove}
-                                        </button>
+                                        {renderRemove(cred)}
                                       </motion.div>
                                     );
                                   })}
@@ -5101,18 +5128,7 @@ export function KeysConsole({
                                           {cred.keyHint}
                                         </code>
                                       </div>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          void handleRemoveCredential(
-                                            pool.providerId,
-                                            cred.keyLabel,
-                                          )
-                                        }
-                                        className="shrink-0 cursor-pointer text-[11px] text-muted-foreground hover:text-failed instrument-press"
-                                      >
-                                        {t.common.remove}
-                                      </button>
+                                      {renderRemove(cred)}
                                     </motion.div>
                                   ))}
                                 </AnimatePresence>
@@ -5498,7 +5514,7 @@ export function KeysConsole({
                                                   ui,
                                                 )}
                                                 ui={ui}
-                                                removeLabel={t.common.remove}
+                                                renderRemove={renderRemove}
                                                 reduceMotion={reduceMotion}
                                                 inlineOAuthHref={
                                                   providerMeta.id === 'cloudflare-workers-ai' &&
@@ -5533,12 +5549,6 @@ export function KeysConsole({
                                                 }
                                                 onSave={() =>
                                                   void handleSaveProviderKey(providerMeta.id)
-                                                }
-                                                onRemove={(label) =>
-                                                  void handleRemoveCredential(
-                                                    providerMeta.id,
-                                                    label,
-                                                  )
                                                 }
                                               />
                                             );
@@ -5589,7 +5599,7 @@ export function KeysConsole({
                                     feedback={providerFeedback[providerMeta.id]}
                                     compliance={getComplianceForProvider(providerMeta.id, ui)}
                                     ui={ui}
-                                    removeLabel={t.common.remove}
+                                    renderRemove={renderRemove}
                                     reduceMotion={reduceMotion}
                                     inlineOAuthHref={
                                       providerMeta.id === 'cloudflare-workers-ai' &&
@@ -5618,9 +5628,6 @@ export function KeysConsole({
                                     }
                                     onTest={() => void handleTestProviderKey(providerMeta.id)}
                                     onSave={() => void handleSaveProviderKey(providerMeta.id)}
-                                    onRemove={(label) =>
-                                      void handleRemoveCredential(providerMeta.id, label)
-                                    }
                                   />
                                 );
                               })}
@@ -5672,16 +5679,7 @@ export function KeysConsole({
                                   {cred.keyHint}
                                 </code>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void handleRemoveCredential(cred.provider, cred.keyLabel)
-                                }
-                                className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-failed instrument-press"
-                              >
-                                <Trash2 className="size-3" aria-hidden="true" />
-                                <span>{t.common.remove}</span>
-                              </button>
+                              {renderRemove(cred)}
                             </div>
                           ))}
                         </div>
@@ -5874,7 +5872,7 @@ interface ProviderLedgerRowProps {
   readonly feedback: ProviderTestFeedback | undefined;
   readonly compliance: ComplianceItem | undefined;
   readonly ui: KeysUiStrings;
-  readonly removeLabel: string;
+  readonly renderRemove: (slot: StoredCredentialItem) => React.ReactNode;
   readonly reduceMotion: boolean | null;
   readonly inlineOAuthHref?: string;
   readonly onToggle: () => void;
@@ -5883,7 +5881,6 @@ interface ProviderLedgerRowProps {
   readonly onAttestChange: (checked: boolean) => void;
   readonly onTest: () => void;
   readonly onSave: () => void;
-  readonly onRemove: (keyLabel: string) => void;
 }
 
 function ProviderLedgerRow({
@@ -5902,7 +5899,7 @@ function ProviderLedgerRow({
   feedback,
   compliance,
   ui,
-  removeLabel,
+  renderRemove,
   reduceMotion,
   inlineOAuthHref,
   onToggle,
@@ -5911,7 +5908,6 @@ function ProviderLedgerRow({
   onAttestChange,
   onTest,
   onSave,
-  onRemove,
 }: ProviderLedgerRowProps) {
   const needsCompliance = Boolean(compliance);
   const testing = feedback?.status === 'testing';
@@ -6156,13 +6152,7 @@ function ProviderLedgerRow({
                             {stored.keyHint}
                           </code>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => onRemove(stored.keyLabel)}
-                          className="shrink-0 cursor-pointer text-[11px] text-muted-foreground transition-colors hover:text-failed instrument-press"
-                        >
-                          {removeLabel}
-                        </button>
+                        {renderRemove(stored)}
                       </div>
                     </motion.div>
                   ))}

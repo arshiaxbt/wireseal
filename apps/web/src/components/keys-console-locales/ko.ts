@@ -330,6 +330,7 @@ export const KO_KEYS_UI: KeysUiStrings = {
   networkErrorTest: '키 테스트 중 네트워크 오류가 발생했습니다.',
   networkErrorSave: '키 저장 중 네트워크 오류가 발생했습니다.',
   saveFailed: '자격 증명 저장에 실패했습니다.',
+  removeFailed: '삭제를 확인하지 못했습니다. 새로고침한 후 이 키를 확인하세요.',
   savedSlotMsg: '"{label}" 키를 AES-256-GCM으로 암호화해 저장했습니다.',
   savedQuickMsg: '{provider} ({label}) 저장 완료.',
   enabledRemotePoolMsg: '{provider} 원격 풀이 활성화되었습니다.',

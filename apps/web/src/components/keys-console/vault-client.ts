@@ -38,6 +38,23 @@ export async function testVaultCredential(
   };
 }
 
+export async function removeVaultCredential(
+  provider: string, keyLabel: string, authHeaders: HeadersInit, signal: AbortSignal,
+) {
+  // Omitting keyLabel is the API's explicit remove-all operation.
+  if (!keyLabel?.trim()) return false;
+  const headers = new Headers(authHeaders);
+  headers.set('Content-Type', 'application/json');
+  const { response, rawResponseBody } = await fetchBoundedText(fetch, '/api/credentials', {
+    method: 'DELETE', headers, signal, body: JSON.stringify({ provider, keyLabel }),
+  }, { timeoutMs: 20_000, maxBytes: 16_384 });
+  if (!response.ok) return false;
+  const data = JSON.parse(rawResponseBody);
+  // A retry can legitimately find the same slot already absent.
+  return data?.provider === provider && data.keyLabel === canonicalSlotLabel(keyLabel) &&
+    typeof data.removed === 'boolean';
+}
+
 export async function saveVaultCredential(input: VaultSave, authHeaders?: HeadersInit, signal?: AbortSignal) {
   const headers = new Headers(authHeaders);
   headers.set('Content-Type', 'application/json');

@@ -330,6 +330,7 @@ export const AR_KEYS_UI: KeysUiStrings = {
   networkErrorTest: 'خطأ في الشبكة أثناء فحص المفتاح.',
   networkErrorSave: 'خطأ في الشبكة أثناء حفظ المفتاح.',
   saveFailed: 'تعذّر حفظ بيانات الاعتماد.',
+  removeFailed: 'تعذّر تأكيد الحذف. حدّث الصفحة وتحقّق من هذا المفتاح.',
   savedSlotMsg: 'تم حفظ "{label}" مشفراً بـ AES-256-GCM.',
   savedQuickMsg: 'تم حفظ {provider} ({label}).',
   enabledRemotePoolMsg: 'تم تفعيل المجموعة السحابية لـ {provider}.',

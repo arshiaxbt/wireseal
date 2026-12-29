@@ -330,6 +330,7 @@ export const FA_KEYS_UI: KeysUiStrings = {
   networkErrorTest: 'خطای شبکه هنگام تست.',
   networkErrorSave: 'خطای شبکه هنگام ذخیره.',
   saveFailed: 'ذخیره کلید ناموفق بود.',
+  removeFailed: 'حذف تأیید نشد. صفحه را تازه‌سازی و این کلید را بررسی کنید.',
   savedSlotMsg: 'جایگاه «{label}» با AES-256-GCM ذخیره شد.',
   savedQuickMsg: '{provider} ({label}) ذخیره شد.',
   enabledRemotePoolMsg: 'منبع ابری {provider} فعال شد.',

@@ -330,6 +330,7 @@ export const FR_KEYS_UI: KeysUiStrings = {
   networkErrorTest: 'Erreur réseau lors du test de la clé.',
   networkErrorSave: 'Erreur réseau lors de l’enregistrement de la clé.',
   saveFailed: 'Impossible d’enregistrer l’identifiant.',
+  removeFailed: 'Suppression non confirmée. Actualisez la page et vérifiez cette clé.',
   savedSlotMsg: '« {label} » enregistré et chiffré en AES-256-GCM.',
   savedQuickMsg: '{provider} ({label}) enregistré.',
   enabledRemotePoolMsg: 'Pool distant {provider} activé.',

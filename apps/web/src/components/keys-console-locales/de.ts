@@ -330,6 +330,7 @@ export const DE_KEYS_UI: KeysUiStrings = {
   networkErrorTest: 'Netzwerkfehler beim Testen des Keys.',
   networkErrorSave: 'Netzwerkfehler beim Speichern des Keys.',
   saveFailed: 'Zugangsdaten konnten nicht gespeichert werden.',
+  removeFailed: 'Entfernung unbestätigt. Lade die Seite neu und prüfe diesen Eintrag.',
   savedSlotMsg: '„{label}“ mit AES-256-GCM verschlüsselt gespeichert.',
   savedQuickMsg: '{provider} ({label}) gespeichert.',
   enabledRemotePoolMsg: 'Remote-Pool für {provider} aktiviert.',

@@ -330,6 +330,7 @@ export const JA_KEYS_UI: KeysUiStrings = {
   networkErrorTest: 'キー検証中にネットワークエラーが発生しました。',
   networkErrorSave: 'キー保存中にネットワークエラーが発生しました。',
   saveFailed: '認証情報の保存に失敗しました。',
+  removeFailed: '削除を確認できませんでした。ページを更新して、このキーを確認してください。',
   savedSlotMsg: '「{label}」をAES-256-GCMで暗号化して保存しました。',
   savedQuickMsg: '{provider}（{label}）を保存しました。',
   enabledRemotePoolMsg: '{provider} リモートプールを有効化しました。',

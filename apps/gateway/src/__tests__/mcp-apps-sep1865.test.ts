@@ -12,7 +12,7 @@ import {
   type ModelHealthSnapshotV1,
   type RouteHealthEntry,
 } from '@wireseal/shared';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { GatewayBindings } from '../env.js';
 import { createGatewayApp } from '../index.js';
 import { KV_MODELS_HEALTH_KEY } from '../lib/catalog-sync.js';
@@ -275,6 +275,15 @@ describe('SEP-1865 MCP Apps (io.modelcontextprotocol/ui) & wireseal_can_run Pref
     expect(destinations).toEqual(['*', origin]);
   });
 
+  it('documents the receipt subcommand required by wireseal-verify', async () => {
+    const reply = await rpcCall(createGatewayApp(), createEnv(), '/docs/mcp', 'tools/call', {
+      name: 'get_docs_page', arguments: { topic: 'verification' },
+    });
+    expect(reply.result?.structuredContent).toMatchObject({
+      markdown: expect.stringContaining('npx wireseal-verify receipt rcpt_'),
+    });
+  });
+
   it('binds _meta.ui.resourceUri on all 3 tools and returns both text content and structuredContent on /mcp and /docs/mcp', async () => {
     const receiptStore = new InMemoryReceiptStore();
     const env = createEnv();
@@ -342,6 +351,12 @@ describe('SEP-1865 MCP Apps (io.modelcontextprotocol/ui) & wireseal_can_run Pref
     await receiptStore.putReceipt({ ...swapReceipt, receiptId: generateReceiptId(), issuedAt: '2026-12-28T00:59:59.000Z' });
     await receiptStore.putReceipt({ ...swapReceipt, receiptId: generateReceiptId(), silentSwapDetected: false,
       toolCallSafety: 'malformed-json' });
+
+    const alternateId = generateReceiptId();
+    const wrongRow = vi.spyOn(receiptStore, 'getReceipt');
+    wrongRow.mockResolvedValueOnce(validReceipt);
+    const mismatchedLookup = await app.request(`https://api.wireseal.dev/v1/receipts/${alternateId}`, {}, env);
+    expect(mismatchedLookup.status).toBe(503);
 
     const serverCases: ReadonlyArray<{
       readonly path: '/mcp' | '/docs/mcp';
@@ -427,6 +442,15 @@ describe('SEP-1865 MCP Apps (io.modelcontextprotocol/ui) & wireseal_can_run Pref
       expect(validPayload.structuredContent.model_match_valid).toBe(true);
       expect(validPayload.structuredContent.silent_swap_detected).toBe(false);
       expect(validPayload.structuredContent.key_id).toBe(TEST_KEY_ID);
+
+      wrongRow.mockResolvedValueOnce(validReceipt);
+      const mismatched = await rpcCall(app, env, sc.path, 'tools/call', {
+        name: sc.verifyTool, arguments: { receipt_id: alternateId },
+      });
+      expect(mismatched.result).toMatchObject({
+        isError: true, structuredContent: { receipt_id: alternateId, ok: false, signature_valid: false },
+      });
+      expect(mismatched.result?.structuredContent).not.toHaveProperty('receipt');
 
       const swapVerify = await rpcCall(app, env, sc.path, 'tools/call', {
         name: sc.verifyTool,

@@ -137,7 +137,7 @@ export const TrustScoreBreakdownSchema = z
 export type TrustScoreBreakdown = z.infer<typeof TrustScoreBreakdownSchema>;
 
 const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
-const RECEIPT_ID_REGEX = /^rcpt_[A-Za-z0-9_-]{16,64}$/;
+export const RECEIPT_ID_REGEX = /^rcpt_[A-Za-z0-9_-]{16,64}$/;
 
 /**
  * Immutable signed payload of a Wireseal receipt.

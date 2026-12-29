@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { RECEIPT_ID_REGEX } from '@wireseal/shared';
 import { Hono } from 'hono';
 import {
   cloneMutableResponse,
@@ -8,7 +9,6 @@ import {
   type AppEnv,
 } from '../env.js';
 
-const RECEIPT_ID_REGEX = /^rcpt_[A-Za-z0-9_-]{16,64}$/;
 const RECEIPT_CACHE_CONTROL = 'public, max-age=3600, s-maxage=86400, immutable';
 
 // The edge cache is optional on all public receipt and status reads. Catch
@@ -75,6 +75,16 @@ export const receiptsRoute = new Hono<AppEnv>().get('/v1/receipts/:id', async (c
       },
       404,
     );
+  }
+
+  if (receipt.receiptId !== receiptId) {
+    return c.json({
+      error: {
+        message: 'Receipt store returned an inconsistent receipt ID.',
+        type: 'server_error',
+        code: 'receipt_id_mismatch',
+      },
+    }, 503, { 'Cache-Control': 'no-store' });
   }
 
   const isCompacted = typeof receipt.merkleIndex === 'number';

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { GATEWAY_VERSION } from '@wireseal/shared/discovery';
-import { PROVIDER_LIST } from '@wireseal/shared';
+import { PROVIDER_LIST, RECEIPT_ID_REGEX } from '@wireseal/shared';
 
 export const MCP_APP_EXTENSION_ID = 'io.modelcontextprotocol/ui' as const;
 export const MCP_APP_MIME_TYPE = 'text/html;profile=mcp-app' as const;
@@ -64,7 +64,7 @@ export const MCP_APP_RESOURCE_DEFINITIONS = [
     name: 'wireseal-receipt-verifier',
     title: 'Wireseal Cryptographic Receipt Verifier',
     description:
-      'Interactive Swiss two-stage receipt verification card inspecting Ed25519 signature validity, RFC 6962 C2SP Merkle inclusion proof, silent model swap detection, and offline verify commands.',
+      'Interactive Swiss two-stage receipt verification card inspecting Ed25519 signature validity, RFC 6962 C2SP Merkle inclusion proof, silent model swap detection, and CLI verification commands.',
     mimeType: MCP_APP_MIME_TYPE,
     _meta: MCP_APP_RESOURCE_META,
   },
@@ -351,6 +351,15 @@ const SHARED_MCP_APP_BRIDGE_JS = `
   }
 
   function extractToolPayload(params){
+    var payload = readToolData(params);
+    // Keep typed failure details (e.g. silent swaps), never a success in a failed envelope.
+    if(params && (params.isError === true || (params.result && params.result.isError === true))){
+      return payload && payload.ok === false ? payload : null;
+    }
+    return payload;
+  }
+
+  function readToolData(params){
     if(!params || typeof params !== 'object') return null;
     if(params.structuredContent && typeof params.structuredContent === 'object'){
       return params.structuredContent;
@@ -490,7 +499,9 @@ const SHARED_MCP_APP_BRIDGE_JS = `
     return {
       callTool: function(name, args){
         return sendRequest('tools/call', { name: name, arguments: args || {} }).then(function(res){
-          return extractToolPayload(res) || res;
+          var payload = extractToolPayload(res);
+          if(!payload && res && res.isError === true) throw new Error('Tool call failed.');
+          return payload || res;
         });
       },
       sendMessage: function(text){
@@ -944,36 +955,83 @@ export function renderReceiptVerifierAppHtml(options: RenderMcpAppOptions = {}):
   var actionsEl = document.getElementById('ws-header-actions');
   var statusBadgeEl = document.getElementById('ws-seal-status');
 
+  var receiptPattern = ${RECEIPT_ID_REGEX};
+  var generation = 0;
+  var awaitingHost = true;
+
+  function resetLookup(id, fromHost){
+    generation++;
+    awaitingHost = fromHost;
+    state.inputId = id;
+    state.result = null;
+    state.loading = false;
+    state.error = null;
+  }
+
+  function acceptResult(payload){
+    state.loading = false;
+    var id = payload && payload.receipt_id;
+    if(typeof id !== 'string' || !receiptPattern.test(id) ||
+       (state.inputId && state.inputId !== id) || (payload.receipt && payload.receipt.receiptId !== id)){
+      state.error = 'Verification response did not match the requested receipt.';
+    } else if(!payload.receipt || typeof payload.ok !== 'boolean'){
+      state.error = payload.ok === false && Array.isArray(payload.errors) && payload.errors.length
+        ? payload.errors.join(' ') : 'Incomplete receipt verification response.';
+    } else {
+      state.inputId = id;
+      state.result = payload;
+    }
+    render();
+  }
+
   function verifyById(receiptId){
-    var clean = String(receiptId || '').trim();
-    if(!clean){
-      W.toast('Enter a rcpt_... receipt ID');
+    resetLookup(receiptId.trim(), false);
+    var request = generation;
+    if(!receiptPattern.test(state.inputId)){
+      state.error = 'Enter a valid rcpt_... receipt ID.';
+      render();
+      inputEl.focus();
       return;
     }
-    state.inputId = clean;
     state.loading = true;
-    state.error = null;
     render();
-    bridge.callTool(cfg.toolName, { receipt_id: clean }).then(function(payload){
-      state.loading = false;
-      if(payload && typeof payload === 'object'){
-        state.result = payload;
-      }
-      render();
+    bridge.callTool(cfg.toolName, { receipt_id: state.inputId }).then(function(payload){
+      if(request === generation) acceptResult(payload);
     }).catch(function(err){
+      if(request !== generation) return;
       state.loading = false;
       state.error = (err && err.message) ? String(err.message) : 'Verification call failed.';
       render();
     });
   }
 
+  // Keep the live input attached while replacing the result and status.
+  var inputEl = W.el('input', {
+    className: 'ws-input ws-mono',
+    type: 'text',
+    placeholder: 'rcpt_01JXYZ... (paste Wireseal receipt ID to inspect)',
+    attrs: { 'aria-label': 'Receipt ID' },
+    onInput: function(ev){
+      resetLookup(ev.target.value, false);
+      render();
+    }
+  });
+  var verifyBtn = W.el('button', { className: 'ws-btn ws-btn-primary', type: 'submit' });
+  var lookupBar = W.el('form', { className: 'ws-row' }, [
+    W.el('div', { attrs: { style: 'flex:1;min-width:190px' } }, [inputEl]),
+    verifyBtn
+  ]);
+  lookupBar.addEventListener('submit', function(ev){
+    ev.preventDefault();
+    if(!state.loading) verifyById(inputEl.value);
+  });
+  var resultArea = W.el('div', { attrs: { style: 'display:contents' } });
+  bodyEl.replaceChildren(lookupBar, resultArea);
+  statusBadgeEl.setAttribute('role', 'status');
   var reverifyBtn = W.el('button', {
     className: 'ws-btn',
     text: 'Re-verify',
-    onClick: function(){
-      var id = (state.result && state.result.receipt_id) || state.inputId;
-      if(id) verifyById(id);
-    }
+    onClick: function(){ verifyById(inputEl.value); }
   });
   actionsEl.appendChild(reverifyBtn);
 
@@ -984,20 +1042,41 @@ export function renderReceiptVerifierAppHtml(options: RenderMcpAppOptions = {}):
     ];
   }
 
+  function merkleStatus(res){
+    if(res.merkle && res.merkle.checked === true &&
+       res.merkle.checkpoint_valid === true && res.merkle.inclusion_valid === true &&
+       Number.isSafeInteger(res.merkle.index) && res.merkle.index >= 0 &&
+       res.merkle.index === res.receipt.merkleIndex) return 'included';
+    if(res.merkle && res.merkle.checked === false && res.receipt.merkleIndex == null &&
+       res.merkle.index == null && res.merkle.checkpoint_valid === null &&
+       res.merkle.inclusion_valid === null) return 'pending';
+    return 'failed';
+  }
+
+  function swapDetected(res){
+    return res.silent_swap_detected === true || res.receipt.silentSwapDetected === true;
+  }
+
+  function verified(res){
+    return res.ok === true && res.signature_valid === true && res.model_match_valid === true &&
+      res.silent_swap_detected === false && !swapDetected(res) && merkleStatus(res) !== 'failed' &&
+      Array.isArray(res.errors) && res.errors.length === 0;
+  }
+
   function updateHeaderBadge(){
     var res = state.result;
     if(!res){
       statusBadgeEl.className = 'ws-badge';
-      statusBadgeEl.textContent = 'Awaiting Receipt';
+      statusBadgeEl.textContent = state.loading ? 'Verifying...' : 'Awaiting Receipt';
       return;
     }
-    if(res.silent_swap_detected === true){
+    if(swapDetected(res)){
       statusBadgeEl.className = 'ws-badge ws-badge-crimson';
       statusBadgeEl.textContent = 'SILENT SWAP DETECTED';
       return;
     }
-    if(res.ok === true){
-      var merkleIncluded = res.merkle && res.merkle.checked === true && res.merkle.checkpoint_valid === true && res.merkle.inclusion_valid === true;
+    if(verified(res)){
+      var merkleIncluded = merkleStatus(res) === 'included';
       statusBadgeEl.className = 'ws-badge ws-badge-emerald';
       statusBadgeEl.textContent = merkleIncluded ? 'SEALED · 2/2 STAGES' : 'VERIFIED · MERKLE PENDING';
       return;
@@ -1008,30 +1087,14 @@ export function renderReceiptVerifierAppHtml(options: RenderMcpAppOptions = {}):
 
   function render(){
     updateHeaderBadge();
-    reverifyBtn.disabled = state.loading || !((state.result && state.result.receipt_id) || state.inputId);
+    reverifyBtn.disabled = state.loading || !receiptPattern.test(state.inputId.trim());
+    if(inputEl.value !== state.inputId) inputEl.value = state.inputId;
+    verifyBtn.textContent = state.loading ? 'Verifying...' : 'Verify Receipt';
+    verifyBtn.disabled = state.loading;
 
-    var inputEl = W.el('input', {
-      className: 'ws-input ws-mono',
-      type: 'text',
-      placeholder: 'rcpt_01JXYZ... (paste Wireseal receipt ID to inspect)',
-      value: state.inputId || (state.result && state.result.receipt_id) || '',
-      attrs: { 'aria-label': 'Receipt ID' },
-      onInput: function(ev){ state.inputId = ev.target.value; }
-    });
-    var verifyBtn = W.el('button', {
-      className: 'ws-btn ws-btn-primary',
-      text: state.loading ? 'Verifying...' : 'Verify Receipt',
-      disabled: state.loading,
-      onClick: function(){ verifyById(inputEl.value); }
-    });
-    var lookupBar = W.el('div', { className: 'ws-row' }, [
-      W.el('div', { attrs: { style: 'flex:1;min-width:190px' } }, [inputEl]),
-      verifyBtn
-    ]);
-
-    var children = [lookupBar];
+    var children = [];
     if(state.error){
-      children.push(W.el('div', { className: 'ws-alert-banner' }, [
+      children.push(W.el('div', { className: 'ws-alert-banner', attrs: { role: 'alert' } }, [
         W.el('div', { className: 'ws-alert-title', text: 'Verification Error' }),
         W.el('div', { text: state.error })
       ]));
@@ -1043,16 +1106,16 @@ export function renderReceiptVerifierAppHtml(options: RenderMcpAppOptions = {}):
         className: 'ws-empty',
         text: 'The Seal Closes Twice: Stage 1 verifies the Ed25519 signature against active JWKS; Stage 2 verifies RFC 6962 C2SP Merkle tree inclusion.'
       }));
-      bodyEl.replaceChildren.apply(bodyEl, children);
+      resultArea.replaceChildren.apply(resultArea, children);
       bridge.notifySize();
       return;
     }
 
-    var receipt = (res.receipt && typeof res.receipt === 'object') ? res.receipt : {};
+    var receipt = res.receipt;
     var merkle = (res.merkle && typeof res.merkle === 'object') ? res.merkle : {};
-    var receiptId = res.receipt_id || receipt.receiptId || state.inputId || '';
+    var receiptId = res.receipt_id;
 
-    if(res.silent_swap_detected === true){
+    if(swapDetected(res)){
       children.push(W.el('div', { className: 'ws-alert-banner', attrs: { role: 'alert' } }, [
         W.el('div', { className: 'ws-alert-title', text: 'SILENT SWAP DETECTED' }),
         W.el('div', {
@@ -1080,8 +1143,8 @@ export function renderReceiptVerifierAppHtml(options: RenderMcpAppOptions = {}):
       )
     ]);
 
-    var merkleChecked = merkle.checked === true;
-    var merkleOk = merkleChecked && merkle.checkpoint_valid === true && merkle.inclusion_valid === true;
+    var merkleChecked = merkleStatus(res) !== 'pending';
+    var merkleOk = merkleStatus(res) === 'included';
     var merkleBadgeClass = merkleOk ? 'ws-badge-emerald' : (merkleChecked ? 'ws-badge-crimson' : 'ws-badge-amber');
     var merkleBadgeText = merkleOk ? 'INCLUDED' : (merkleChecked ? 'FAILED' : 'PENDING COMPACTION');
     var stage2Card = W.el('section', { className: 'ws-card' }, [
@@ -1099,7 +1162,7 @@ export function renderReceiptVerifierAppHtml(options: RenderMcpAppOptions = {}):
 
     children.push(W.el('div', { className: 'ws-grid-2' }, [stage1Card, stage2Card]));
 
-    var modelMatchOk = res.model_match_valid === true && res.silent_swap_detected !== true;
+    var modelMatchOk = res.model_match_valid === true && !swapDetected(res);
     var privacyBadges = [];
     if(receipt.zdrEnforced === true){
       privacyBadges.push(W.el('span', { className: 'ws-badge ws-badge-emerald', text: ':zdr Enforced' }));
@@ -1143,13 +1206,13 @@ export function renderReceiptVerifierAppHtml(options: RenderMcpAppOptions = {}):
     }
 
     if(receiptId){
-      var verifyCmd = 'npx wireseal-verify ' + receiptId + ' --gateway ' + cfg.gatewayOrigin;
+      var verifyCmd = 'npx wireseal-verify receipt ' + receiptId + ' --gateway ' + cfg.gatewayOrigin;
       var permalink = cfg.webOrigin + '/verify/' + encodeURIComponent(receiptId);
       children.push(W.el('div', { className: 'ws-row' }, [
         W.el('button', {
           className: 'ws-btn ws-mono',
           text: 'Copy npx wireseal-verify',
-          onClick: function(){ W.copy(verifyCmd, 'Copied offline verify CLI command'); }
+          onClick: function(){ W.copy(verifyCmd, 'Copied verification command'); }
         }),
         W.el('button', {
           className: 'ws-btn',
@@ -1160,9 +1223,10 @@ export function renderReceiptVerifierAppHtml(options: RenderMcpAppOptions = {}):
           className: 'ws-btn ws-btn-primary',
           text: 'Cite in chat',
           onClick: function(){
-            bridge.sendMessage('Receipt ' + receiptId + ' verification status: ok=' + Boolean(res.ok) +
-              ', signature_valid=' + Boolean(res.signature_valid) +
-              ', silent_swap_detected=' + Boolean(res.silent_swap_detected) +
+            bridge.sendMessage('Receipt ' + receiptId + ' verification status: ok=' + verified(res) +
+              ', signature_valid=' + (res.signature_valid === true) +
+              ', merkle=' + merkleStatus(res) +
+              ', silent_swap_detected=' + swapDetected(res) +
               ' (' + permalink + ').').then(
               function(){ W.toast('Sent receipt summary to chat'); },
               function(){ W.copy(permalink, 'Copied permalink'); }
@@ -1172,7 +1236,7 @@ export function renderReceiptVerifierAppHtml(options: RenderMcpAppOptions = {}):
       ]));
     }
 
-    bodyEl.replaceChildren.apply(bodyEl, children);
+    resultArea.replaceChildren.apply(resultArea, children);
     bridge.notifySize();
   }
 
@@ -1181,17 +1245,15 @@ export function renderReceiptVerifierAppHtml(options: RenderMcpAppOptions = {}):
     {
       onToolInput: function(params){
         if(params && params.arguments && typeof params.arguments.receipt_id === 'string'){
-          state.inputId = params.arguments.receipt_id;
+          resetLookup(params.arguments.receipt_id.trim(), true);
           render();
         }
       },
       onToolResult: function(payload){
-        if(payload && typeof payload === 'object'){
-          state.result = payload;
-          if(typeof payload.receipt_id === 'string') state.inputId = payload.receipt_id;
-          state.error = null;
-          render();
-        }
+        if(!awaitingHost) return;
+        if(payload && state.inputId && payload.receipt_id && payload.receipt_id !== state.inputId) return;
+        awaitingHost = false;
+        acceptResult(payload);
       }
     }
   );

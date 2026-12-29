@@ -417,7 +417,7 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       '',
       '## CLI Verification (`wireseal-verify`)',
       '```bash',
-      'npx wireseal-verify rcpt_01JXYZ... --gateway https://api.wireseal.dev',
+      'npx wireseal-verify receipt rcpt_01JXYZ... --gateway https://api.wireseal.dev',
       '```',
       '',
       '## What Gets Verified',

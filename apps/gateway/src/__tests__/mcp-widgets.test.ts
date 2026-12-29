@@ -2,7 +2,7 @@
 import vm from 'node:vm';
 import { ALL_MODELS, SEMANTIC_ALIASES } from '@wireseal/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderModelPickerAppHtml } from '../lib/mcp-apps.js';
+import { renderModelPickerAppHtml, renderReceiptVerifierAppHtml } from '../lib/mcp-apps.js';
 
 class Element {
   children: Element[] = [];
@@ -11,15 +11,18 @@ class Element {
   style = {};
   classList = { add() {}, remove() {} };
   attrs: Record<string, string> = {};
-  listeners: Record<string, () => void> = {};
+  value = '';
+  type = '';
+  listeners: Record<string, (event: { target: Element; preventDefault?: () => void }) => void> = {};
   focus() {}
   select() {}
   setAttribute(name: string, value: string) { this.attrs[name] = value; }
-  addEventListener(name: string, handler: () => void) { this.listeners[name] = handler; }
+  addEventListener(name: string, handler: (event: { target: Element; preventDefault?: () => void }) => void) { this.listeners[name] = handler; }
   appendChild(child: Element) { this.children.push(child); }
   removeChild(child: Element) { this.children = this.children.filter((c) => c !== child); }
   replaceChildren(...children: Element[]) { this.children = children; }
-  click() { if (!this.disabled) this.listeners.click?.(); }
+  click() { if (!this.disabled) this.listeners.click?.({ target: this }); }
+  input(value: string) { this.value = value; this.listeners.input?.({ target: this }); }
   all(): Element[] { return [this, ...this.children.flatMap((c) => c.all())]; }
 }
 
@@ -29,9 +32,9 @@ interface HostMessage {
   params: { content?: unknown; arguments?: unknown };
 }
 
-function widget(input: Record<string, unknown> = {}) {
+function widget(input: Record<string, unknown> = {}, html = renderModelPickerAppHtml()) {
   const elements = new Map(
-    ['ws-app-body', 'ws-header-actions', 'ws-picker-count', 'ws-toast'].map((id) => [id, new Element()]),
+    ['ws-app-body', 'ws-header-actions', 'ws-picker-count', 'ws-seal-status', 'ws-toast'].map((id) => [id, new Element()]),
   );
   const body = elements.get('ws-app-body')!;
   const actions = elements.get('ws-header-actions')!;
@@ -42,7 +45,6 @@ function widget(input: Record<string, unknown> = {}) {
     source: parent, origin: 'https://host.test', data: { jsonrpc: '2.0', ...data },
   });
   const clipboard = vi.fn(async (_text: string) => {});
-  const html = renderModelPickerAppHtml();
   vm.runInNewContext(html.slice(html.indexOf('<script>') + 8, html.indexOf('</script>')), {
     window: { parent, addEventListener: (_: string, handler: typeof receive) => { receive = handler; } },
     navigator: { clipboard: { writeText: clipboard } },
@@ -57,7 +59,7 @@ function widget(input: Record<string, unknown> = {}) {
   const result = (data: unknown) => host({
     method: 'ui/notifications/tool-result', params: { structuredContent: data },
   });
-  result({
+  if (html.includes('id="ws-picker-count"')) result({
     models: [
       { id: 'test/mixed', name: 'Mixed', category: 'coding', zdr: true },
       { id: 'test/standard', name: 'Standard', category: 'coding', zdr: false },
@@ -68,9 +70,12 @@ function widget(input: Record<string, unknown> = {}) {
   const click = (label: string) => {
     const button = find(label);
     if (!button) throw new Error('Missing button ' + label);
-    button.click();
+    if (button.type === 'submit' && !button.disabled) {
+      body.all().find((el) => el.listeners.submit)?.listeners.submit?.({ target: button, preventDefault() {} });
+    } else button.click();
   };
-  return { sent, host, clipboard, result, find, click, toast: elements.get('ws-toast')! };
+  const field = () => body.all().find((el) => el.attrs['aria-label'] === 'Receipt ID')!;
+  return { sent, host, clipboard, result, find, click, field, seal: elements.get('ws-seal-status')!, toast: elements.get('ws-toast')! };
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -187,5 +192,142 @@ describe('executing the shipped MCP model picker', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(app.find('Refresh Error')).toBeDefined();
     expect(app.find('Mixed')).toBeDefined();
+  });
+});
+
+describe('executing the shipped MCP receipt verifier', () => {
+  const id = 'rcpt_abcdefghijklmnop';
+  const other = 'rcpt_abcdefghijklmnop2';
+  const verified = (receiptId = id) => ({
+    ok: true, receipt_id: receiptId, receipt: { receiptId, merkleIndex: 0 },
+    signature_valid: true, model_match_valid: true, silent_swap_detected: false,
+    merkle: { checked: true, checkpoint_valid: true, inclusion_valid: true, index: 0 },
+    errors: [],
+  });
+  const verifier = () => widget({ receipt_id: id }, renderReceiptVerifierAppHtml());
+
+  it('copies the installed CLI command, distinguishes pending inclusion and cites both checks', () => {
+    const app = verifier();
+    app.result({
+      ...verified(), receipt: { receiptId: id },
+      merkle: { checked: false, checkpoint_valid: null, inclusion_valid: null, index: null },
+    });
+    expect(app.seal.textContent).toBe('VERIFIED · MERKLE PENDING');
+    app.click('Copy npx wireseal-verify');
+    expect(app.clipboard).toHaveBeenCalledWith('npx wireseal-verify receipt ' + id + ' --gateway https://api.wireseal.dev');
+    app.click('Cite in chat');
+    expect(app.sent.at(-1)?.params.content).toMatchObject([{ text: expect.stringContaining('merkle=pending') }]);
+  });
+
+  it.each([
+    { signature_valid: false },
+    { model_match_valid: false },
+    { silent_swap_detected: true },
+    { receipt: { receiptId: id, silentSwapDetected: true } },
+    { merkle: { checked: true, checkpoint_valid: true, inclusion_valid: false } },
+    { merkle: { checked: false } },
+    { errors: ['Incomplete verification'] },
+    { merkle: null },
+    { receipt: null },
+  ])('does not trust ok over inconsistent check results (%#)', (changes) => {
+    const app = verifier();
+    app.result({ ...verified(), ...changes });
+    expect(app.seal.textContent).not.toMatch(/SEALED|VERIFIED/);
+    if (app.find('Cite in chat')) {
+      app.click('Cite in chat');
+      expect(app.sent.at(-1)?.params.content).toMatchObject([{ text: expect.stringContaining('ok=false') }]);
+    }
+  });
+
+  it('rejects mismatched host IDs or a nested receipt for another lookup', () => {
+    for (const payload of [verified(other), { ...verified(), receipt: { receiptId: other } }]) {
+      const app = verifier();
+      app.result(payload);
+      expect(app.seal.textContent).not.toMatch(/SEALED|VERIFIED/);
+      expect(app.find('Copy Permalink')).toBeUndefined();
+      expect(app.field().value).toBe(id);
+    }
+  });
+
+  it('discards the previous verdict when editing without replacing the input or accepting a late host result', async () => {
+    const app = verifier();
+    app.result(verified());
+    expect(app.seal.textContent).toBe('SEALED · 2/2 STAGES');
+    const field = app.field();
+    field.input(other);
+    expect(app.field()).toBe(field);
+    expect(app.seal.textContent).toBe('Awaiting Receipt');
+    expect(app.find('Copy Permalink')).toBeUndefined();
+    app.result(verified());
+    app.click('Re-verify');
+    const request = app.sent.at(-1)!;
+    expect(request.params.arguments).toEqual({ receipt_id: other });
+    app.host({ id: request.id, error: { code: -32603, message: 'unavailable' } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.seal.textContent).not.toMatch(/SEALED|VERIFIED/);
+    expect(app.find('Verification Error')).toBeDefined();
+    expect(app.field().value).toBe(other);
+  });
+
+  it('invalidates an old in-flight lookup even on returning to the same ID', async () => {
+    const app = verifier();
+    app.result(verified());
+    app.click('Re-verify');
+    expect(app.seal.textContent).not.toMatch(/SEALED|VERIFIED/);
+    const before = app.sent.at(-1)!;
+    app.field().input(other);
+    app.field().input(id);
+    app.click('Verify Receipt');
+    const after = app.sent.at(-1)!;
+    app.host({ id: after.id, result: { structuredContent: verified() } });
+    await vi.advanceTimersByTimeAsync(0);
+    app.host({ id: before.id, error: { code: -32603, message: 'stale' } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.seal.textContent).toBe('SEALED · 2/2 STAGES');
+    expect(app.find('Verification Error')).toBeUndefined();
+  });
+
+  it('rejects a malformed local ID before calling the host and a malformed reply before showing actions', async () => {
+    const app = verifier();
+    app.field().input('rcpt_short');
+    app.click('Verify Receipt');
+    expect(app.sent.some((msg) => msg.method === 'tools/call')).toBe(false);
+    app.field().input(id);
+    app.click('Verify Receipt');
+    app.host({ id: app.sent.at(-1)!.id, result: { structuredContent: { ok: true } } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.find('Verification Error')).toBeDefined();
+    expect(app.find('Copy Permalink')).toBeUndefined();
+  });
+
+  it('does not consume the next result slot with a delayed previous host reply', () => {
+    const app = verifier();
+    app.host({ method: 'ui/notifications/tool-input', params: { arguments: { receipt_id: other } } });
+    app.result(verified());
+    app.result(verified(other));
+    expect(app.seal.textContent).toBe('SEALED · 2/2 STAGES');
+    expect(app.field().value).toBe(other);
+    expect(app.find('Verification Error')).toBeUndefined();
+  });
+
+  it('honors an explicit tool error on host notification and direct retry', async () => {
+    const app = verifier();
+    const failure = { isError: true, structuredContent: verified() };
+    app.host({ method: 'ui/notifications/tool-result', params: failure });
+    expect(app.seal.textContent).not.toMatch(/SEALED|VERIFIED/);
+    app.click('Verify Receipt');
+    app.host({ id: app.sent.at(-1)!.id, result: failure });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.seal.textContent).not.toMatch(/SEALED|VERIFIED/);
+  });
+
+  it('clears results on new host input and preserves a useful missing receipt error', () => {
+    const app = verifier();
+    app.result(verified());
+    app.host({ method: 'ui/notifications/tool-input', params: { arguments: { receipt_id: other } } });
+    expect(app.seal.textContent).toBe('Awaiting Receipt');
+    app.result({ receipt_id: other, ok: false, errors: ['Receipt not found'] });
+    expect(app.find('Receipt not found')).toBeDefined();
+    expect(app.find('INVALID')).toBeUndefined();
   });
 });

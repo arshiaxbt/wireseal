@@ -84,6 +84,16 @@ test('release jobs use the resolved commit, including the reusable Docker build'
   assert.ok(docker.includes('value=${{ env.RELEASE_TAG }}'));
 });
 
+test('release verification and publishing install from the lockfile without a restored package cache', () => {
+  for (const job of ['verify', 'publish-npm']) {
+    const body = release.split('\n  ' + job + ':\n')[1].split(/\n  [a-z-]+:\n/)[0];
+    const setup = body.split('uses: actions/setup-node@')[1].split('\n      - ')[0];
+    assert.match(setup, /^\s+package-manager-cache: false$/m, job);
+    assert.doesNotMatch(body, /uses: actions\/cache|^\s+cache: (?!false$)/m, job);
+    assert.match(body, /pnpm install --frozen-lockfile/, job);
+  }
+});
+
 test('community summary counts attempts, flags incomplete setup and warns on empty schedules', (t) => {
   const dir = scratch(t);
   function run(gateway, groq, extra = {}) {

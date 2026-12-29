@@ -80,6 +80,8 @@ jobs:
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
+          # setup-node v5 otherwise restores pnpm based on package.json.
+          package-manager-cache: false
 
       - name: Setup Python 3.12
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -126,6 +128,7 @@ jobs:
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
+          package-manager-cache: false
           registry-url: 'https://registry.npmjs.org'
 
       - name: Install and build publishable workspace packages

@@ -58,6 +58,7 @@ import { trackFunnelEvent } from '@/lib/analytics';
 import { localizePath } from '@/lib/i18n/routing';
 import { WIRESEAL_GITHUB_URL } from '@/lib/social-links';
 import { createSpotlightHandlers } from '@/lib/pointer-spotlight';
+import { canonicalSlotLabel, saveVaultCredential, testVaultCredential } from './keys-console/vault-client';
 import { clearChatTabSessionKey, readRoutingPrefs } from '@/lib/routing-prefs';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
 import type { CredentialBalancesPayload } from '@/app/api/credentials/balances/route';
@@ -203,6 +204,12 @@ interface AccountIdentities {
   readonly googleLinked: boolean;
   readonly twitterLinked: boolean;
   readonly oauthProviders: readonly string[];
+}
+
+interface VaultAction {
+  kind: 'test' | 'save';
+  controller: AbortController;
+  edited: boolean;
 }
 
 interface ProviderTestFeedback {
@@ -960,6 +967,7 @@ export function KeysConsole({
   const keyRevision = React.useRef(0);
   const pingRef = React.useRef<AbortController | null>(null);
   const activeAccount = React.useRef<string | null>(null);
+  const vaultActions = React.useRef(new Map<string, VaultAction>());
   const previousAccount = React.useRef(effectiveQuotaUserId);
   const resetPing = React.useCallback(() => {
     pingRef.current?.abort();
@@ -983,8 +991,20 @@ export function KeysConsole({
     setEditingKey(null);
     setEnvImportOpen(false);
     setCreateBarOpen(false);
+    setHordePersonalKeyOpen(false);
+    setOauthBackupOpen({});
     setProviderInputs({});
+    setProviderLabels({});
+    setProviderAttested({});
+    setProviderSaving({});
+    setProviderFeedback({});
+    setPoolPrefsSaving({});
     setQuickKey('');
+    setQuickManualProvider('');
+    setQuickAttested(false);
+    setQuickFeedback(null);
+    setQuickTesting(false);
+    setQuickSaving(false);
     setLinkInlineFeedback(null);
     setRevealedKey(null);
     setLastMintedKey(null);
@@ -1004,6 +1024,8 @@ export function KeysConsole({
     }
     return () => {
       activeAccount.current = null;
+      for (const { controller } of vaultActions.current.values()) controller.abort();
+      vaultActions.current.clear();
       refreshRef.current?.abort();
       pingRef.current?.abort();
     };
@@ -1606,127 +1628,133 @@ export function KeysConsole({
     }
   }
 
-  async function handleTestProviderKey(provider: UpstreamProviderId) {
-    const rawKey = (providerInputs[provider] ?? '').trim();
-    if (!rawKey) return;
+  function beginVaultAction(id: string, kind: VaultAction['kind']) {
+    if (!effectiveQuotaUserId || activeAccount.current !== effectiveQuotaUserId ||
+        vaultActions.current.has(id)) return null;
+    const action: VaultAction = { kind, controller: new AbortController(), edited: false };
+    vaultActions.current.set(id, action);
+    return action;
+  }
 
-    setProviderFeedback((prev) => ({
-      ...prev,
-      [provider]: { status: 'testing', message: ui.testingEndpoint },
-    }));
+  function showVaultFeedback(id: string, feedback: ProviderTestFeedback | null) {
+    if (id === 'quick') setQuickFeedback(feedback);
+    else setProviderFeedback((prev) => {
+      const next = { ...prev };
+      if (feedback) next[id] = feedback;
+      else delete next[id];
+      return next;
+    });
+  }
 
-    try {
-      const res = await fetch('/api/credentials/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ provider, apiKey: rawKey }),
-      });
-      const json = (await res.json()) as {
-        valid?: boolean;
-        warning?: 'rate_limited';
-        detail?: string;
-        error?: string;
-      };
-      if (json.valid) {
-        setProviderFeedback((prev) => ({
-          ...prev,
-          [provider]: {
-            status: json.warning === 'rate_limited' ? 'warning' : 'valid',
-            message: json.detail ?? ui.keyAuthenticated,
-          },
-        }));
-      } else {
-        setProviderFeedback((prev) => ({
-          ...prev,
-          [provider]: {
-            status: 'error',
-            message: json.error ?? formatMessage(ui.validationFailed, { status: res.status }),
-          },
-        }));
+  // A test only describes the exact input it checked. A write may already have
+  // committed, so let it finish and preserve edits made while it was pending.
+  function editVaultForm(id: string) {
+    const action = vaultActions.current.get(id);
+    if (action) {
+      action.edited = true;
+      if (action.kind === 'test') {
+        action.controller.abort();
+        vaultActions.current.delete(id);
+        if (id === 'quick') setQuickTesting(false);
       }
+    }
+    showVaultFeedback(id, null);
+  }
+
+  function editProviderInput(id: string, value: string) {
+    editVaultForm(id);
+    setProviderInputs((prev) => ({ ...prev, [id]: value }));
+  }
+  function editProviderLabel(id: string, label: string) {
+    editVaultForm(id);
+    setProviderLabels((prev) => ({ ...prev, [id]: label }));
+  }
+
+  async function handleTestProviderKey(provider: UpstreamProviderId, quick = false) {
+    const rawKey = (quick ? quickKey : providerInputs[provider] ?? '').trim();
+    if (!rawKey) return;
+    const id = quick ? 'quick' : provider;
+    const action = beginVaultAction(id, 'test');
+    if (!action) return;
+    const { signal } = action.controller;
+    if (quick) setQuickTesting(true);
+    showVaultFeedback(id, { status: 'testing', message: ui.testingEndpoint });
+    try {
+      const result = await testVaultCredential(provider, rawKey, authHeaders(), signal);
+      if (signal.aborted) return;
+      showVaultFeedback(id, result.valid ? {
+        status: result.limited ? 'warning' : 'valid',
+        message: result.detail || ui.keyAuthenticated,
+      } : {
+        status: 'error',
+        message: result.error || formatMessage(ui.validationFailed, { status: result.status }),
+      });
     } catch {
-      setProviderFeedback((prev) => ({
-        ...prev,
-        [provider]: {
-          status: 'error',
-          message: ui.networkErrorTest,
-        },
-      }));
+      if (!signal.aborted) showVaultFeedback(id, { status: 'error', message: ui.networkErrorTest });
+    } finally {
+      if (vaultActions.current.get(id) === action) {
+        vaultActions.current.delete(id);
+        if (quick) setQuickTesting(false);
+      }
     }
   }
 
-  async function handleSaveProviderKey(
-    provider: UpstreamProviderId,
-    options?: {
-      readonly secretOverride?: string;
-      readonly credentialType?: StoredCredentialType;
-      readonly complianceOverride?: boolean;
-    },
-  ) {
-    const rawKey = (options?.secretOverride ?? providerInputs[provider] ?? '').trim();
-    if (!rawKey) return;
-
-    const existingList = credsByProvider.get(provider) ?? [];
-    const explicitLabel = providerLabels[provider]?.trim();
-    const effectiveLabel = explicitLabel || suggestNextKeyLabel(existingList);
-    const attested = options?.complianceOverride ?? Boolean(providerAttested[provider]);
-    const credType: StoredCredentialType = options?.credentialType ?? 'byok';
-
-    setProviderSaving((prev) => ({ ...prev, [provider]: true }));
+  async function handleSaveProviderKey(provider: UpstreamProviderId, quick = false) {
+    const apiKey = (quick ? quickKey : providerInputs[provider] ?? '').trim();
+    if (!apiKey) return;
+    const id = quick ? 'quick' : provider;
+    const complianceAccepted = quick ? quickAttested : Boolean(providerAttested[provider]);
+    if (getComplianceForProvider(provider, ui) && !complianceAccepted) {
+      showVaultFeedback(id, { status: 'error', message: ui.confirmComplianceFirst });
+      return;
+    }
+    const action = beginVaultAction(id, 'save');
+    if (!action) return;
+    const { signal } = action.controller;
+    const existing = credsByProvider.get(provider) ?? [];
+    const explicit = quick ? '' : providerLabels[provider]?.trim();
+    const keyLabel = explicit || suggestNextKeyLabel(existing);
+    const createOnly = !explicit || !existing.some((slot) => slot.keyLabel === canonicalSlotLabel(keyLabel));
+    if (quick) setQuickSaving(true);
+    else setProviderSaving((prev) => ({ ...prev, [provider]: true }));
+    showVaultFeedback(id, null);
     try {
-      const res = await fetch('/api/credentials', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({
-          provider,
-          keyLabel: effectiveLabel,
-          createOnly: !explicitLabel,
-          credentialType: credType,
-          apiKey: rawKey,
-          secret: rawKey,
-          complianceAttested: attested,
-          complianceAccepted: attested,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        setProviderFeedback((prev) => ({
-          ...prev,
-          [provider]: {
-            status: 'error',
-            message: data.error ?? ui.saveFailed,
-          },
-        }));
+      const result = await saveVaultCredential({
+        provider, keyLabel, apiKey, createOnly, complianceAccepted,
+      }, authHeaders(), signal);
+      if (signal.aborted) return;
+      if (!result.saved) {
+        if (!action.edited) showVaultFeedback(id, { status: 'error', message: result.error || ui.saveFailed });
         return;
       }
-
-      setProviderInputs((prev) => ({ ...prev, [provider]: '' }));
-      setProviderLabels((prev) => ({ ...prev, [provider]: '' }));
-      setProviderAttested((prev) => ({ ...prev, [provider]: false }));
-      setProviderFeedback((prev) => ({
-        ...prev,
-        [provider]: {
+      if (!action.edited) {
+        if (quick) {
+          setQuickKey('');
+          setQuickManualProvider('');
+          setQuickAttested(false);
+        } else {
+          setProviderInputs((prev) => ({ ...prev, [provider]: '' }));
+          setProviderLabels((prev) => ({ ...prev, [provider]: '' }));
+          setProviderAttested((prev) => ({ ...prev, [provider]: false }));
+        }
+        showVaultFeedback(id, {
           status: 'valid',
-          message:
-            credType === 'zero-signup-cloud'
-              ? formatMessage(ui.enabledRemotePoolMsg, {
-                  provider: PROVIDER_METADATA[provider].shortName,
-                })
-              : formatMessage(ui.savedSlotMsg, { label: effectiveLabel }),
-        },
-      }));
-      await loadConsoleData();
-      invalidateAccountQuotas({ includeBalances: true });
-      if (provider === 'openrouter') {
-        void loadBalances();
+          message: formatMessage(quick ? ui.savedQuickMsg : ui.savedSlotMsg, {
+            provider: PROVIDER_METADATA[provider].name, label: canonicalSlotLabel(keyLabel),
+          }),
+        });
       }
+      invalidateAccountQuotas({ includeBalances: true });
+      await loadConsoleData();
+      if (!signal.aborted && provider === 'openrouter') void loadBalances();
     } catch {
-      setProviderFeedback((prev) => ({
-        ...prev,
-        [provider]: { status: 'error', message: ui.networkErrorSave },
-      }));
+      if (!signal.aborted && !action.edited) showVaultFeedback(id, { status: 'error', message: ui.networkErrorSave });
     } finally {
-      setProviderSaving((prev) => ({ ...prev, [provider]: false }));
+      if (vaultActions.current.get(id) === action) {
+        vaultActions.current.delete(id);
+        if (quick) setQuickSaving(false);
+        else setProviderSaving((prev) => ({ ...prev, [provider]: false }));
+      }
     }
   }
 
@@ -1847,108 +1875,9 @@ export function KeysConsole({
     ? getComplianceForProvider(quickEffectiveProvider, ui)
     : undefined;
 
-  async function handleQuickTestKey() {
-    const trimmed = quickKey.trim();
-    if (!trimmed || !quickEffectiveProvider) return;
-    setQuickTesting(true);
-    setQuickFeedback({ status: 'testing', message: ui.testingEndpoint });
-    try {
-      const res = await fetch('/api/credentials/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ provider: quickEffectiveProvider, apiKey: trimmed }),
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        valid?: boolean;
-        warning?: 'rate_limited';
-        detail?: string;
-        error?: string;
-      };
-      if (json.valid) {
-        setQuickFeedback({
-          status: json.warning === 'rate_limited' ? 'warning' : 'valid',
-          message: json.detail ?? ui.keyAuthenticated,
-        });
-      } else {
-        setQuickFeedback({
-          status: 'error',
-          message: json.error ?? formatMessage(ui.validationFailed, { status: res.status }),
-        });
-      }
-    } catch {
-      setQuickFeedback({ status: 'error', message: ui.networkErrorTest });
-    } finally {
-      setQuickTesting(false);
-    }
-  }
-
-  async function handleQuickSaveKey(event: React.FormEvent) {
+  function handleQuickSaveKey(event: React.FormEvent) {
     event.preventDefault();
-    const trimmed = quickKey.trim();
-    if (!trimmed || !quickEffectiveProvider) return;
-    if (quickCompliance && !quickAttested) {
-      setQuickFeedback({
-        status: 'error',
-        message: ui.confirmComplianceFirst,
-      });
-      return;
-    }
-
-    const existingList = credsByProvider.get(quickEffectiveProvider) ?? [];
-    const effectiveLabel = suggestNextKeyLabel(existingList);
-    const isZeroSignup =
-      (quickEffectiveProvider === 'aihorde' && trimmed === '0000000000') ||
-      ((quickEffectiveProvider === 'blockrun' || quickEffectiveProvider === 'kilo-gateway') &&
-        trimmed.toLowerCase() === 'keyless');
-
-    setQuickSaving(true);
-    setQuickFeedback(null);
-    try {
-      const res = await fetch('/api/credentials', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({
-          provider: quickEffectiveProvider,
-          keyLabel: effectiveLabel,
-          createOnly: true,
-          credentialType: isZeroSignup ? 'zero-signup-cloud' : 'byok',
-          apiKey: trimmed,
-          secret: trimmed,
-          complianceAttested: Boolean(quickAttested),
-          complianceAccepted: Boolean(quickAttested),
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        setQuickFeedback({
-          status: 'error',
-          message: data.error ?? ui.saveFailed,
-        });
-        return;
-      }
-
-      const savedProvider = quickEffectiveProvider;
-      const savedMeta = PROVIDER_METADATA[savedProvider];
-      setQuickKey('');
-      setQuickManualProvider('');
-      setQuickAttested(false);
-      setQuickFeedback({
-        status: 'valid',
-        message: formatMessage(ui.savedQuickMsg, {
-          provider: savedMeta.name,
-          label: effectiveLabel,
-        }),
-      });
-      await loadConsoleData();
-      invalidateAccountQuotas({ includeBalances: true });
-      if (savedProvider === 'openrouter') {
-        void loadBalances();
-      }
-    } catch {
-      setQuickFeedback({ status: 'error', message: ui.networkErrorSave });
-    } finally {
-      setQuickSaving(false);
-    }
+    if (quickEffectiveProvider) return handleSaveProviderKey(quickEffectiveProvider, true);
   }
 
   async function handleLinkSocial(provider: 'github' | 'google' | 'twitter') {
@@ -4499,12 +4428,11 @@ export function KeysConsole({
                           value={quickKey}
                           onChange={(e) => {
                             const val = e.target.value;
+                            editVaultForm('quick');
                             setQuickKey(val);
-                            setQuickFeedback(null);
                             const auto = detectProviderFromKeyPrefix(val);
-                            if (auto && auto !== quickEffectiveProvider) {
-                              setQuickAttested(false);
-                            }
+                            if (auto) setQuickManualProvider('');
+                            if ((auto ?? quickManualProvider) !== quickEffectiveProvider) setQuickAttested(false);
                           }}
                           placeholder={ui.quickPasteHint}
                           aria-label={t.keys.quickAddTitle}
@@ -4514,10 +4442,11 @@ export function KeysConsole({
                         <select
                           aria-label={t.keys.quickAddSelectProvider}
                           value={quickEffectiveProvider}
+                          disabled={Boolean(quickDetectedProvider)}
                           onChange={(e) => {
+                            editVaultForm('quick');
                             setQuickManualProvider(e.target.value as UpstreamProviderId | '');
                             setQuickAttested(false);
-                            setQuickFeedback(null);
                           }}
                           className="h-9 w-48 shrink-0 border-b border-border bg-background px-1 text-xs text-foreground focus:border-foreground focus:outline-none"
                         >
@@ -4531,7 +4460,7 @@ export function KeysConsole({
 
                         <button
                           type="button"
-                          onClick={() => void handleQuickTestKey()}
+                          onClick={() => quickEffectiveProvider && void handleTestProviderKey(quickEffectiveProvider, true)}
                           disabled={
                             !quickKey.trim() ||
                             !quickEffectiveProvider ||
@@ -4644,6 +4573,7 @@ export function KeysConsole({
                             className="overflow-hidden"
                           >
                             <div
+                              role={quickFeedback.status === 'error' ? 'alert' : 'status'}
                               className={cn(
                                 'border-s-2 ps-3 text-xs',
                                 quickFeedback.status === 'valid'
@@ -4903,10 +4833,7 @@ export function KeysConsole({
                                           dir="ltr"
                                           value={labelVal}
                                           onChange={(e) =>
-                                            setProviderLabels((prev) => ({
-                                              ...prev,
-                                              [providerId]: e.target.value,
-                                            }))
+                                            editProviderLabel(providerId, e.target.value)
                                           }
                                           placeholder={suggestedLabel}
                                           aria-label={`${meta.name} key label`}
@@ -4917,10 +4844,7 @@ export function KeysConsole({
                                           dir="ltr"
                                           value={inputVal}
                                           onChange={(e) =>
-                                            setProviderInputs((prev) => ({
-                                              ...prev,
-                                              [providerId]: e.target.value,
-                                            }))
+                                            editProviderInput(providerId, e.target.value)
                                           }
                                           placeholder={meta.keyPrefixHint}
                                           aria-label={`${meta.name} backup API key`}
@@ -4951,7 +4875,7 @@ export function KeysConsole({
                                         {feedback && (
                                           <motion.div
                                             key={feedback.message}
-                                            role="status"
+                                            role={feedback.status === 'error' ? 'alert' : 'status'}
                                             {...fadeMotion(reduceMotion)}
                                             className={cn(
                                               'text-[11px]',
@@ -5096,6 +5020,8 @@ export function KeysConsole({
                         const feedback = providerFeedback[pool.providerId];
                         const modelCount = modelCountsByProvider.get(pool.providerId) ?? 0;
                         const personalVal = providerInputs[pool.providerId] ?? '';
+                        const personalGate = getComplianceForProvider(pool.providerId, ui);
+                        const personalAttested = Boolean(providerAttested[pool.providerId]);
 
                         return (
                           <div
@@ -5193,53 +5119,65 @@ export function KeysConsole({
                               </div>
 
                               {/* Optional personal AI Horde API key input */}
-                              <Accordion
-                                id="horde-key"
-                                open={Boolean(pool.supportsPersonalKey && hordePersonalKeyOpen)}
-                              >
-                                <form
-                                  onSubmit={(e) => {
-                                    e.preventDefault();
-                                    if (personalVal.trim() && !saving) {
-                                      void handleSaveProviderKey(pool.providerId, {
-                                        secretOverride: personalVal.trim(),
-                                        credentialType: 'byok',
-                                        complianceOverride: true,
-                                      });
-                                    }
-                                  }}
-                                  className="flex flex-wrap items-center gap-2 border-t border-dashed border-border pt-2.5"
+                              {pool.supportsPersonalKey && (
+                                <Accordion
+                                  id="horde-key"
+                                  open={hordePersonalKeyOpen}
                                 >
-                                  <input
-                                    type="password"
-                                    dir="ltr"
-                                    autoFocus
-                                    value={personalVal}
-                                    onChange={(e) =>
-                                      setProviderInputs((prev) => ({
-                                        ...prev,
-                                        [pool.providerId]: e.target.value,
-                                      }))
-                                    }
-                                    placeholder={pool.personalKeyPlaceholder}
-                                    aria-label="Personal AI Horde API key"
-                                    className="h-8 min-w-44 flex-1 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
-                                  />
-                                  <button
-                                    type="submit"
-                                    disabled={!personalVal.trim() || saving}
-                                    className="cursor-pointer text-xs font-semibold text-verified hover:underline underline-offset-4 disabled:opacity-45 instrument-press"
+                                  <form
+                                    id="horde-key-form"
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      if (personalVal.trim() && !saving) {
+                                        void handleSaveProviderKey(pool.providerId);
+                                      }
+                                    }}
+                                    className="flex flex-wrap items-center gap-2 border-t border-dashed border-border pt-2.5"
                                   >
-                                    {saving ? ui.savingBtn : ui.saveBtn}
-                                  </button>
-                                </form>
-                              </Accordion>
+                                    <input
+                                      type="password"
+                                      dir="ltr"
+                                      autoFocus
+                                      value={personalVal}
+                                      onChange={(e) =>
+                                        editProviderInput(pool.providerId, e.target.value)
+                                      }
+                                      placeholder={pool.personalKeyPlaceholder}
+                                      aria-label={ui.usePersonalHordeKey}
+                                      className="h-8 min-w-44 flex-1 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
+                                    />
+                                    <button
+                                      type="submit"
+                                      disabled={!personalVal.trim() || saving || Boolean(personalGate && !personalAttested)}
+                                      className="cursor-pointer text-xs font-semibold text-verified hover:underline underline-offset-4 disabled:opacity-45 instrument-press"
+                                    >
+                                      {saving ? ui.savingBtn : ui.saveBtn}
+                                    </button>
+                                    {personalGate && (
+                                      <label className="flex w-full items-start gap-2 text-[11px] text-muted-foreground">
+                                        <input
+                                          id="horde-key-consent"
+                                          type="checkbox"
+                                          checked={personalAttested}
+                                          disabled={saving}
+                                          onChange={(e) => {
+                                            const checked = e.target.checked;
+                                            setProviderAttested((prev) => ({ ...prev, [pool.providerId]: checked }));
+                                          }}
+                                          className="mt-0.5 size-3.5 shrink-0 accent-current"
+                                        />
+                                        {personalGate.checkbox}
+                                      </label>
+                                    )}
+                                  </form>
+                                </Accordion>
+                              )}
 
                               <AnimatePresence initial={false}>
                                 {feedback && (
                                   <motion.div
                                     key={feedback.message}
-                                    role="status"
+                                    role={feedback.status === 'error' ? 'alert' : 'status'}
                                     {...fadeMotion(reduceMotion)}
                                     className={cn(
                                       'border-s-2 ps-2.5 text-[11px]',
@@ -5292,11 +5230,10 @@ export function KeysConsole({
                                   aria-controls="horde-key"
                                   disabled={saving}
                                   onClick={() => {
-                                    if (hordePersonalKeyOpen)
-                                      setProviderInputs((prev) => ({
-                                        ...prev,
-                                        [pool.providerId]: '',
-                                      }));
+                                    if (hordePersonalKeyOpen) {
+                                      editProviderInput(pool.providerId, '');
+                                      setProviderAttested((prev) => ({ ...prev, [pool.providerId]: false }));
+                                    }
                                     setHordePersonalKeyOpen((v) => !v);
                                   }}
                                   className="cursor-pointer text-[11px] font-medium text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
@@ -5580,16 +5517,10 @@ export function KeysConsole({
                                                   )
                                                 }
                                                 onInputChange={(val) =>
-                                                  setProviderInputs((prev) => ({
-                                                    ...prev,
-                                                    [providerMeta.id]: val,
-                                                  }))
+                                                  editProviderInput(providerMeta.id, val)
                                                 }
                                                 onKeyLabelChange={(val) =>
-                                                  setProviderLabels((prev) => ({
-                                                    ...prev,
-                                                    [providerMeta.id]: val,
-                                                  }))
+                                                  editProviderLabel(providerMeta.id, val)
                                                 }
                                                 onAttestChange={(checked) =>
                                                   setProviderAttested((prev) => ({
@@ -5674,16 +5605,10 @@ export function KeysConsole({
                                       )
                                     }
                                     onInputChange={(val) =>
-                                      setProviderInputs((prev) => ({
-                                        ...prev,
-                                        [providerMeta.id]: val,
-                                      }))
+                                      editProviderInput(providerMeta.id, val)
                                     }
                                     onKeyLabelChange={(val) =>
-                                      setProviderLabels((prev) => ({
-                                        ...prev,
-                                        [providerMeta.id]: val,
-                                      }))
+                                      editProviderLabel(providerMeta.id, val)
                                     }
                                     onAttestChange={(checked) =>
                                       setProviderAttested((prev) => ({
@@ -6358,6 +6283,7 @@ function ProviderLedgerRow({
                       className="overflow-hidden"
                     >
                       <div
+                        role={feedback.status === 'error' ? 'alert' : 'status'}
                         className={cn(
                           'border-s-2 ps-2.5 text-[11px]',
                           feedback.status === 'valid'

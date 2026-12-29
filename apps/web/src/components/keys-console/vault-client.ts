@@ -10,6 +10,34 @@ interface VaultSave {
   complianceAccepted: boolean;
 }
 
+export function canonicalSlotLabel(label: string) {
+  return label.trim().toLowerCase().replace(/\s+/g, '-');
+}
+
+export async function testVaultCredential(
+  provider: UpstreamProviderId, apiKey: string, authHeaders: HeadersInit, signal: AbortSignal,
+) {
+  const headers = new Headers(authHeaders);
+  headers.set('Content-Type', 'application/json');
+  const { response, rawResponseBody } = await fetchBoundedText(fetch, '/api/credentials/test', {
+    method: 'POST', headers, signal, body: JSON.stringify({ provider, apiKey }),
+  }, { timeoutMs: 12_000, maxBytes: 16_384, readErrorBody: true });
+
+  let result: { valid?: unknown; warning?: unknown; detail?: unknown; error?: unknown } | null = null;
+  try {
+    result = JSON.parse(rawResponseBody);
+  } catch {
+    // Malformed replies cannot validate a credential.
+  }
+  return {
+    status: response.status,
+    valid: response.ok && result?.valid === true,
+    limited: result?.warning === 'rate_limited',
+    detail: typeof result?.detail === 'string' ? result.detail : undefined,
+    error: typeof result?.error === 'string' ? result.error : undefined,
+  };
+}
+
 export async function saveVaultCredential(input: VaultSave, authHeaders?: HeadersInit, signal?: AbortSignal) {
   const headers = new Headers(authHeaders);
   headers.set('Content-Type', 'application/json');
@@ -27,7 +55,7 @@ export async function saveVaultCredential(input: VaultSave, authHeaders?: Header
   } catch {
     // An empty or malformed reply cannot confirm a write.
   }
-  const expectedLabel = input.keyLabel.trim().toLowerCase().replace(/\s+/g, '-');
+  const expectedLabel = canonicalSlotLabel(input.keyLabel);
   const saved = response.ok && data?.saved === true &&
     data.credential?.provider === input.provider && data.credential.keyLabel === expectedLabel;
   return { saved, error: !response.ok && typeof data?.error === 'string' ? data.error : undefined };

@@ -22,7 +22,7 @@ function elements(node: ReactNode): ReactElement<ProbeProps>[] {
 // Exercise real state, effects and callbacks without a DOM dependency or mounting child widgets.
 export function componentProbe(render: () => ReactNode) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const doc = Object.assign(new EventTarget(), { getElementById: () => null, activeElement: null });
+  const doc = Object.assign(new EventTarget(), { getElementById: () => null, querySelector: () => null, activeElement: null });
   vi.stubGlobal('document', doc);
   vi.stubGlobal('window', Object.assign(new EventTarget(), {
     document: doc, HTMLIFrameElement: class {}, setTimeout, clearTimeout, setInterval, clearInterval,

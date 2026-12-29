@@ -103,6 +103,169 @@ function submitQuick() {
 }
 
 describe('vault actions', () => {
+  function ledgerRow(provider: string) {
+    return probe.all().find((el) => (el.props.providerMeta as { id?: string })?.id === provider)!.props as {
+      onInputChange(value: string): void; onKeyLabelChange(value: string): void; onAttestChange(value: boolean): void;
+      onTest(): void; onSave(): void; onRemove(label: string): void;
+      feedback?: { status: string }; inputValue: string; keyLabelValue: string; attested: boolean; suggestedLabel: string;
+    };
+  }
+
+  it('requires a valid result for the visible row and resets its status after editing', async () => {
+    let code = 500;
+    fetcher.mockImplementation(async (url, init) => url.endsWith('/test')
+      ? Response.json({ valid: true }, { status: code }) : respond(url, init));
+    await mount('tab=sources&provider=groq');
+    const row = () => ledgerRow('groq');
+    await act(async () => row().onInputChange(crypto.randomUUID()));
+    await act(async () => row().onTest());
+    expect(row().feedback?.status).toBe('error');
+    code = 200;
+    await act(async () => row().onTest());
+    expect(row().feedback?.status).toBe('valid');
+    await act(async () => row().onInputChange(crypto.randomUUID()));
+    expect(Boolean(row().feedback)).toBe(false);
+  });
+
+  it('protects the suggested backup slot even if chosen using the plus button', async () => {
+    const attempts: boolean[] = [];
+    fetcher.mockImplementation(async (url, init) => {
+      if (url !== '/api/credentials') return respond(url, init);
+      if (init?.method !== 'POST') return Response.json({ credentials: [{
+        provider: 'groq', id: 'existing', keyLabel: 'primary', credentialType: 'byok',
+      }] });
+      attempts.push(JSON.parse(String(init.body)).createOnly);
+      return Response.json({});
+    });
+    await mount('tab=sources&provider=groq');
+    const row = () => ledgerRow('groq');
+    await act(async () => {
+      row().onInputChange(crypto.randomUUID());
+      row().onKeyLabelChange(row().suggestedLabel);
+    });
+    await act(async () => row().onSave());
+    expect(attempts).toEqual([true]);
+    expect(Boolean(row().inputValue)).toBe(true);
+    expect(row().feedback?.status).toBe('error');
+    await act(async () => row().onKeyLabelChange('Primary'));
+    await act(async () => row().onSave());
+    expect(attempts).toEqual([true, false]);
+  });
+
+  it('requires explicit consent before saving a personal volunteer pool key', async () => {
+    const attempts: boolean[] = [];
+    fetcher.mockImplementation(async (url, init) => {
+      if (url !== '/api/credentials' || init?.method !== 'POST') return respond(url, init);
+      attempts.push(JSON.parse(String(init.body)).complianceAccepted);
+      return Response.json({});
+    });
+    await mount('tab=sources');
+    await act(async () => { probe.find('aria-controls', 'horde-key')!.props.onClick!(); });
+    const form = () => probe.find('id', 'horde-key-form')!.props;
+    await act(async () => {
+      const field = probe.all().find((el) => el.props.type === 'password' && el.props.autoFocus);
+      field!.props.onChange!({ target: { value: crypto.randomUUID() } });
+    });
+    await act(async () => { form().onSubmit!({ preventDefault() {} }); });
+    expect(attempts).toEqual([]);
+    const check = probe.find('id', 'horde-key-consent')!.props.onChange! as unknown as
+      (event: { target: { checked: boolean } }) => void;
+    await act(async () => check({ target: { checked: true } }));
+    await act(async () => { form().onSubmit!({ preventDefault() {} }); });
+    expect(attempts).toEqual([true]);
+  });
+
+  it('resets consent and slot label when changing the account', async () => {
+    await mount('tab=sources&provider=groq');
+    const row = () => ledgerRow('groq');
+    await act(async () => {
+      row().onKeyLabelChange('backup');
+      row().onAttestChange(true);
+    });
+    state.session = { user: { id: 'b' } };
+    await probe.render();
+    expect(row().attested).toBe(false);
+    expect(row().keyLabelValue).toBe('');
+  });
+
+  it.each([
+    [200, {}],
+    [200, { saved: true, credential: { provider: 'kado', keyLabel: 'primary' } }],
+    [200, { saved: true, credential: { provider: 'groq', keyLabel: 'backup-3' } }],
+    [503, { saved: true, credential: { provider: 'groq', keyLabel: 'primary' } }],
+  ] as const)('keeps unsaved input when the server does not confirm the intended slot %#', async (status, data) => {
+    fetcher.mockImplementation(async (url, init) => url === '/api/credentials' && init?.method === 'POST'
+      ? Response.json(data, { status }) : respond(url, init));
+    await fillQuick();
+    await act(async () => { await submitQuick(); });
+    expect(Boolean(probe.find('placeholder', ui.quickPasteHint)?.props.value)).toBe(true);
+    expect(probe.find('children', ui.saveFailed)?.props.role).toBe('alert');
+  });
+
+  it.each([
+    [500, true],
+    [200, 'false'],
+    [200, null],
+  ] as const)('requires both a successful HTTP response and a real boolean validation %#', async (status, valid) => {
+    fetcher.mockImplementation(async (url, init) => url.endsWith('/test')
+      ? Response.json({ valid }, { status }) : respond(url, init));
+    await fillQuick();
+    await act(async () => { probe.button(ui.testBtn)!.props.onClick!(); });
+    expect(Boolean(probe.find('children', ui.keyAuthenticated))).toBe(false);
+    expect(Boolean(probe.find('role', 'alert'))).toBe(true);
+  });
+
+  it('cancels a stale test when the key changes', async () => {
+    const pending = Promise.withResolvers<Response>();
+    let signal: AbortSignal | undefined;
+    fetcher.mockImplementation((url, init) => {
+      if (!url.endsWith('/test')) return respond(url, init);
+      signal = init?.signal ?? undefined;
+      return pending.promise;
+    });
+    await fillQuick();
+    await act(async () => { probe.button(ui.testBtn)!.props.onClick!(); });
+    await act(async () => {
+      probe.find('placeholder', ui.quickPasteHint)!.props.onChange!({ target: { value: crypto.randomUUID() } });
+    });
+    await act(async () => pending.resolve(Response.json({ valid: true })));
+    expect(Boolean(probe.find('children', ui.keyAuthenticated))).toBe(false);
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('submits once and never clears new input when a previous save finishes', async () => {
+    const pending = Promise.withResolvers<Response>();
+    let saves = 0;
+    fetcher.mockImplementation((url, init) => {
+      if (url !== '/api/credentials' || init?.method !== 'POST') return respond(url, init);
+      saves++;
+      return pending.promise;
+    });
+    await fillQuick();
+    const next = crypto.randomUUID();
+    await act(async () => { void submitQuick(); void submitQuick(); });
+    await act(async () => {
+      probe.find('placeholder', ui.quickPasteHint)!.props.onChange!({ target: { value: next } });
+    });
+    await act(async () => pending.resolve(Response.json({
+      saved: true, credential: { provider: 'groq', keyLabel: 'primary' },
+    })));
+    expect(saves).toBe(1);
+    expect(probe.find('placeholder', ui.quickPasteHint)?.props.value === next).toBe(true);
+  });
+
+  it('drops the selected provider and previous test when the account changes', async () => {
+    const pending = Promise.withResolvers<Response>();
+    fetcher.mockImplementation((url, init) => url.endsWith('/test') ? pending.promise : respond(url, init));
+    await fillQuick();
+    await act(async () => { probe.button(ui.testBtn)!.props.onClick!(); });
+    state.session = { user: { id: 'b' } };
+    await probe.render();
+    await act(async () => pending.resolve(Response.json({ valid: true })));
+    expect(probe.find('aria-label', getServerMessages('en').keys.quickAddSelectProvider)?.props.value).toBe('');
+    expect(Boolean(probe.find('children', ui.keyAuthenticated))).toBe(false);
+  });
+
   it('only creates a new slot when using a suggested label', async () => {
     const attempts: unknown[] = [];
     fetcher.mockImplementation(async (url, init) => {

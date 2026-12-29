@@ -521,7 +521,7 @@ export function ModelDetailSnippets({
   const reduced = useReducedMotion();
   const [activeTab, setActiveTab] = React.useState<SnippetTab>('sdk-ts');
   const [neverStopEnabled, setNeverStopEnabled] = React.useState(false);
-  const zdrEnabled = hasZdrRoute && zdrOnly;
+  const zdrBlocked = zdrOnly && !hasZdrRoute;
 
   const effectiveOrigin = (apiBaseUrl || initialApiBaseUrl).replace(/\/+$/, '');
   const baseUrl = `${effectiveOrigin}/v1`;
@@ -531,7 +531,7 @@ export function ModelDetailSnippets({
   if (kind === 'llm' && neverStopEnabled) {
     modifiers.push('never-stop');
   }
-  if (zdrEnabled && hasZdrRoute) {
+  if (zdrOnly) {
     modifiers.push('zdr');
   }
   const effectiveModelId = modifiers.length > 0 ? `${modelId}:${modifiers.join(':')}` : modelId;
@@ -555,6 +555,7 @@ export function ModelDetailSnippets({
   const installCmd = INSTALL_COMMANDS[resolvedTab];
 
   const snippet = React.useMemo(() => {
+    if (zdrBlocked) return null;
     if (kind === 'llm') {
       return buildLlmSnippet(
         resolvedTab,
@@ -563,7 +564,7 @@ export function ModelDetailSnippets({
         baseUrl,
         apiKey,
         neverStopEnabled,
-        zdrEnabled && hasZdrRoute,
+        zdrOnly,
         neverStopEnabled ? neverStopPeers : [],
       );
     }
@@ -574,7 +575,7 @@ export function ModelDetailSnippets({
       endpoint,
       effectiveOrigin,
       apiKey,
-      zdrEnabled && hasZdrRoute,
+      zdrOnly,
       defaultVoice,
     );
   }, [
@@ -584,13 +585,13 @@ export function ModelDetailSnippets({
     effectiveModelId,
     effectiveOrigin,
     endpoint,
-    hasZdrRoute,
     kind,
     modelId,
     neverStopEnabled,
     neverStopPeers,
     resolvedTab,
-    zdrEnabled,
+    zdrBlocked,
+    zdrOnly,
   ]);
 
   return (
@@ -601,17 +602,15 @@ export function ModelDetailSnippets({
             Quick-Start API Snippets
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Drop-in authenticated request to{' '}
-            <code dir="ltr" className="font-mono text-foreground">
+            <code dir="ltr" className="font-mono">
               POST {effectiveOrigin}
               {endpoint}
-            </code>{' '}
-            with automatic Ed25519 receipt signing.
+            </code>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {kind === 'llm' && (
+          {kind === 'llm' && !zdrBlocked && (
             <button
               type="button"
               onClick={() => setNeverStopEnabled((prev) => !prev)}
@@ -627,14 +626,14 @@ export function ModelDetailSnippets({
               <span>:never-stop</span>
             </button>
           )}
-          {hasZdrRoute && (
+          {(hasZdrRoute || zdrOnly) && (
             <button
               type="button"
               onClick={() => setZdrOnly((prev) => !prev)}
-              aria-pressed={zdrEnabled}
+              aria-pressed={zdrOnly}
               className={cn(
                 'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 instrument-press',
-                zdrEnabled
+                zdrOnly
                   ? 'border-verified-border bg-verified-bg text-verified'
                   : 'border-border bg-transparent text-muted-foreground hover:border-border-strong hover:text-foreground',
               )}
@@ -646,88 +645,94 @@ export function ModelDetailSnippets({
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-border bg-inset">
-        <div className="flex items-center justify-between gap-3 border-b border-border px-4">
-          <div
-            role="tablist"
-            aria-label="API code snippet language"
-            className="no-scrollbar flex items-center gap-5 overflow-x-auto"
-          >
-            {tabs.map((tab) => {
-              const active = resolvedTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  tabIndex={active ? 0 : -1}
-                  onKeyDown={navigateSnippetTabs}
-                  id={`${id}-${tab.id}`}
-                  aria-controls={id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={cn(
-                    'relative shrink-0 cursor-pointer whitespace-nowrap py-3 text-xs font-medium transition-colors duration-150',
-                    active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {tab.label}
-                  {active && (
-                    <motion.span
-                      layoutId={id}
-                      transition={SPRING_CONTROL}
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
-                    />
-                  )}
-                </button>
-              );
-            })}
+      {snippet === null ? (
+        <p role="status" className="text-sm text-secondary-foreground">
+          This model has no available ZDR route. Choose a different model to keep strict routing.
+        </p>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-border bg-inset">
+          <div className="flex items-center justify-between gap-3 border-b border-border px-4">
+            <div
+              role="tablist"
+              aria-label="API code snippet language"
+              className="no-scrollbar flex items-center gap-5 overflow-x-auto"
+            >
+              {tabs.map((tab) => {
+                const active = resolvedTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    tabIndex={active ? 0 : -1}
+                    onKeyDown={navigateSnippetTabs}
+                    id={`${id}-${tab.id}`}
+                    aria-controls={id}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={cn(
+                      'relative shrink-0 cursor-pointer whitespace-nowrap py-3 text-xs font-medium transition-colors duration-150',
+                      active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {tab.label}
+                    {active && (
+                      <motion.span
+                        layoutId={id}
+                        transition={SPRING_CONTROL}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <CopyButton value={snippet} />
           </div>
 
-          <CopyButton value={snippet} />
-        </div>
-
-        <AnimatePresence initial={false} mode="wait">
-          {installCmd && (
-            <motion.div
-              key={installCmd}
-              {...fadeMotion(reduced)}
-              dir="ltr"
-              className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-surface/60 px-4 py-1.5 font-mono text-[11px]"
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0 text-muted-foreground">Install:</span>
-                <code className="truncate text-foreground">{installCmd}</code>
-              </div>
-              <CopyButton value={installCmd} />
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        <div
-          id={id}
-          role="tabpanel"
-          aria-labelledby={`${id}-${resolvedTab}`}
-          tabIndex={0}
-          aria-label={`${effectiveModelId} code snippet`}
-          className="overflow-x-auto p-4"
-        >
           <AnimatePresence initial={false} mode="wait">
-            <motion.pre
-              {...fadeMotion(reduced)}
-              key={`${resolvedTab}:${effectiveModelId}`}
-              dir="ltr"
-              data-clarity-mask="true"
-              className="font-mono text-[12px] leading-relaxed text-secondary-foreground"
-            >
-              <code>
-                <HighlightedCode code={snippet} />
-              </code>
-            </motion.pre>
+            {installCmd && (
+              <motion.div
+                key={installCmd}
+                {...fadeMotion(reduced)}
+                dir="ltr"
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-surface/60 px-4 py-1.5 font-mono text-[11px]"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="shrink-0 text-muted-foreground">Install:</span>
+                  <code className="truncate text-foreground">{installCmd}</code>
+                </div>
+                <CopyButton value={installCmd} />
+              </motion.div>
+            )}
           </AnimatePresence>
+
+          <div
+            id={id}
+            role="tabpanel"
+            aria-labelledby={`${id}-${resolvedTab}`}
+            tabIndex={0}
+            aria-label={`${effectiveModelId} code snippet`}
+            className="overflow-x-auto p-4"
+          >
+            <AnimatePresence initial={false} mode="wait">
+              <motion.pre
+                {...fadeMotion(reduced)}
+                key={`${resolvedTab}:${effectiveModelId}`}
+                dir="ltr"
+                data-clarity-mask="true"
+                className="font-mono text-[12px] leading-relaxed text-secondary-foreground"
+              >
+                <code>
+                  <HighlightedCode code={snippet} />
+                </code>
+              </motion.pre>
+            </AnimatePresence>
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }

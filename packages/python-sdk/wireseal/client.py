@@ -979,7 +979,14 @@ class WiresealStream(Iterator[dict[str, Any]]):
                         sock = getattr(getattr(fp, "raw", None), "_sock", None)
                         if sock is not None:
                             sock.settimeout(min(sock.gettimeout() or remaining, remaining))
-                    chunk = next(chunks, None)
+                    try:
+                        chunk = next(chunks, None)
+                    except Exception:
+                        if self._closed:  # A concurrent close interrupted the transport read.
+                            return
+                        raise
+                    if self._closed:
+                        return
                     if chunk is None:
                         yield from decoder.feed(b"", final=True)
                         break
@@ -1006,7 +1013,10 @@ class WiresealStream(Iterator[dict[str, Any]]):
     def __next__(self) -> dict[str, Any]:
         if self._closed:
             raise StopIteration
-        return next(self._iterator)
+        item = next(self._iterator)
+        if self._closed:
+            raise StopIteration
+        return item
 
     def __enter__(self) -> WiresealStream:
         return self

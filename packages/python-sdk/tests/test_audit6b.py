@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Audit 6B regressions for both Python transports."""
 
+import asyncio
 import io
 import json
 import os
 import sys
+import threading
 import time
 import unittest
 from datetime import datetime, timezone
@@ -123,6 +125,68 @@ class TestReceipts(unittest.IsolatedAsyncioTestCase):
 
 
 class TestStreams(unittest.IsolatedAsyncioTestCase):
+    async def test_aclose_discards_an_in_flight_httpx_read_before_decoding(self):
+        for failure in (False, True):
+            started = asyncio.Event()
+            resume = asyncio.Event()
+
+            async def chunks():
+                started.set()
+                await resume.wait()
+                if failure:
+                    raise ConnectionError("read interrupted by close")
+                yield TRAILER + b'data: {"model":"late"}\r\r'
+
+            reply = SimpleNamespace(aiter_bytes=chunks, aclose=AsyncMock())
+            stream = AsyncWiresealStream(httpx_response=reply, meta=WiresealMeta())
+            read = asyncio.create_task(anext(stream, None))
+            await asyncio.wait_for(started.wait(), 2)
+            await stream.aclose()
+            resume.set()
+            with self.subTest(failure=failure):
+                self.assertIsNone(await asyncio.wait_for(read, 2))
+                self.assertIsNone(stream.receipt)
+                self.assertIsNone(stream.meta.served_model)
+                reply.aclose.assert_awaited_once()
+
+    async def test_aclose_discards_an_in_flight_thread_read_before_decoding(self):
+        started = threading.Event()
+        resume = threading.Event()
+
+        def read1(_):
+            started.set()
+            if not resume.wait(2):
+                raise TimeoutError("close did not release reader")
+            return TRAILER + b'data: {"model":"late"}\r\r'
+
+        raw = SimpleNamespace(read1=read1, close=Mock(side_effect=resume.set))
+        meta = WiresealMeta()
+        stream = AsyncWiresealStream(sync_stream=WiresealStream(raw, meta), meta=meta)
+        read = asyncio.create_task(anext(stream, None))
+        self.assertTrue(await asyncio.to_thread(started.wait, 2))
+        await stream.aclose()
+        self.assertIsNone(await asyncio.wait_for(read, 2))
+        self.assertIsNone(stream.receipt)
+        self.assertIsNone(stream.meta.served_model)
+        raw.close.assert_called_once()
+
+    async def test_cancelling_a_pending_reader_still_propagates_cancellation(self):
+        started = asyncio.Event()
+
+        async def chunks():
+            started.set()
+            await asyncio.Event().wait()
+            yield b""
+
+        reply = SimpleNamespace(aiter_bytes=chunks, aclose=AsyncMock())
+        stream = AsyncWiresealStream(httpx_response=reply, meta=WiresealMeta())
+        read = asyncio.create_task(anext(stream))
+        await asyncio.wait_for(started.wait(), 2)
+        read.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await read
+        reply.aclose.assert_awaited_once()
+
     async def test_close_discards_buffered_chunks_and_retains_anthropic_served_model(self):
         first = {"type": "message_start", "message": {"model": " actual "}}
         data = b"data: " + json.dumps(first).encode() + b'\n\ndata: {"type":"message_stop"}\n\n'

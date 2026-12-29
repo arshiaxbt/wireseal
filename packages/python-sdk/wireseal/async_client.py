@@ -96,7 +96,7 @@ class AsyncWiresealStream(AsyncIterator[dict[str, Any]]):
             try:
                 while True:
                     item = await asyncio.to_thread(_next_or_sentinel, self._sync_stream)
-                    if item is sentinel:
+                    if self._closed or item is sentinel:
                         break
                     self.meta = self._sync_stream.meta
                     yield item
@@ -110,13 +110,22 @@ class AsyncWiresealStream(AsyncIterator[dict[str, Any]]):
             try:
                 chunks = self._httpx_response.aiter_bytes()
                 while not decoder.done:
-                    if decoder.error is None:
-                        chunk = await anext(chunks, None)
-                    else:
-                        remaining = decoder.drain_remaining
-                        if not remaining:
-                            break
-                        chunk = await asyncio.wait_for(anext(chunks, None), remaining)
+                    try:
+                        if decoder.error is None:
+                            chunk = await anext(chunks, None)
+                        else:
+                            remaining = decoder.drain_remaining
+                            if not remaining:
+                                break
+                            chunk = await asyncio.wait_for(anext(chunks, None), remaining)
+                    except Exception:
+                        if self._closed:
+                            return
+                        raise
+                    # Closing the response can wake an outstanding read with
+                    # one buffered chunk. It cannot update metadata after close.
+                    if self._closed:
+                        return
                     if chunk is None:
                         for event in decoder.feed(b"", final=True):
                             yield event
@@ -149,7 +158,10 @@ class AsyncWiresealStream(AsyncIterator[dict[str, Any]]):
     async def __anext__(self) -> dict[str, Any]:
         if self._closed:
             raise StopAsyncIteration
-        return await self._aiter.__anext__()
+        item = await self._aiter.__anext__()
+        if self._closed:
+            raise StopAsyncIteration
+        return item
 
     async def __aenter__(self) -> AsyncWiresealStream:
         return self

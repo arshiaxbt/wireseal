@@ -16,6 +16,7 @@ import {
   type MediaModality,
   type MediaUpstreamRoute,
   type QuotaSource,
+  type ProviderRoutingPreferences,
   type UpstreamProviderId,
   type WiresealErrorCode,
   type WiresealErrorContext,
@@ -95,7 +96,6 @@ import {
   isRouteQuarantined,
   loadUnifiedModelStatusMap,
   parseProviderRoutingPreferences,
-  type ParsedProviderRoutingPreferences,
 } from '../lib/router.js';
 
 const DEFAULT_MEDIA_TIMEOUT_MS = 45_000;
@@ -774,10 +774,10 @@ function inferExplicitMediaProvider(options: {
 function mediaProviderAllowed(
   provider: UpstreamProviderId,
   pin?: string,
-  prefs?: ParsedProviderRoutingPreferences,
+  prefs?: ProviderRoutingPreferences,
 ): boolean {
   return (!pin || provider === pin) &&
-    (!prefs?.hasExplicitOnly || Boolean(prefs.only?.includes(provider))) &&
+    (!prefs?.only || prefs.only.includes(provider)) &&
     !prefs?.ignore?.includes(provider);
 }
 
@@ -788,7 +788,7 @@ async function readJsonMediaBody(
       readonly ok: true;
       readonly text: string;
       readonly parsed: Record<string, unknown>;
-      readonly providerPrefs: ParsedProviderRoutingPreferences | undefined;
+      readonly providerPrefs: ProviderRoutingPreferences | undefined;
     }
   | { readonly ok: false; readonly response: Response }
 > {
@@ -863,7 +863,7 @@ export async function buildMediaCandidates(options: {
   readonly userId: string;
   readonly zdrOnly: boolean;
   readonly allowFallback: boolean;
-  readonly providerPrefs?: ParsedProviderRoutingPreferences;
+  readonly providerPrefs?: ProviderRoutingPreferences;
   readonly preloadedCooldowns?: readonly CooldownRecord[];
   readonly killedProviders?: ReadonlySet<UpstreamProviderId>;
 }): Promise<
@@ -1177,7 +1177,7 @@ interface MediaPipelineOptions {
   readonly requestedModel: string;
   readonly expectedModalities: readonly MediaModality[];
   readonly requestBytes: Uint8Array;
-  readonly providerPrefs: ParsedProviderRoutingPreferences | undefined;
+  readonly providerPrefs: ProviderRoutingPreferences | undefined;
   readonly cacheEligible?: boolean;
   readonly temperature?: number;
   readonly embeddingEncoding?: 'float' | 'base64';

@@ -640,7 +640,7 @@ export function parseCachedLlmReply(entry: CachedEdgeResponseEntry | null, optio
   const route = model?.routes.find(item => item.provider === entry.upstreamProvider);
   if (!model || !route) return null;
   const prefs = options.providerPrefs;
-  if ((prefs?.only?.length && !prefs.only.includes(route.provider)) || prefs?.ignore?.includes(route.provider)) return null;
+  if ((prefs?.only && !prefs.only.includes(route.provider)) || prefs?.ignore?.includes(route.provider)) return null;
 
   try {
     const body: unknown = JSON.parse(entry.bodyText);

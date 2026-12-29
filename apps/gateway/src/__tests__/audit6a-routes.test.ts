@@ -17,7 +17,7 @@ import { resetAuthCachesForTests } from '../lib/auth.js';
 import * as observability from '../lib/observability-broadcast.js';
 import { KV_MODELS_HEALTH_KEY, recordProviderMaintenanceOutage, resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
 import { resetUserCombosCacheForTests } from '../lib/combos.js';
-import { resetEdgeResponseCacheForTests } from '../lib/edge-cache.js';
+import { parseCachedLlmReply, resetEdgeResponseCacheForTests } from '../lib/edge-cache.js';
 import { createReceiptHashingStream } from '../lib/receipt-stream.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
 import { resetModelStatusCacheForTests, resetSessionAffinityCacheForTests } from '../lib/router.js';
@@ -223,6 +223,71 @@ describe('Request-wide fallback policy', () => {
     expect(res.status).toBe(200);
     await flush();
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Explicit provider allowlists', () => {
+  it.each([[], [42], [' '], null, true, ' ', ','].map((only) => ({ only })))(
+    'does not broaden an empty or malformed allowlist (%#)', async (provider) => {
+      const { post, fetchImpl } = await setup({ fetchImpl: async () => completion(primary, 'unexpected') });
+      const res = await post('/v1/chat/completions', { ...chat, provider });
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ error: { code: 'provider_routing_no_match' } });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not replace an explicitly blank header with a body default', async () => {
+    const { post, fetchImpl } = await setup({ fetchImpl: async () => completion(primary, 'unexpected') });
+    const res = await post('/v1/responses', { model: primary, input: 'hi', provider: { only: ['openrouter'] } },
+      { [H.PROVIDER_ONLY]: '' });
+    expect(res.status).toBe(422);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('keeps strict retention on an empty allowlist', async () => {
+    const { post, fetchImpl } = await setup({}, ['vaaya']);
+    const res = await post('/v1/messages', {
+      ...chat, model: 'google/gemma-4-26b-a4b-it:free:zdr', max_tokens: 80, provider: { only: [] },
+    });
+    expect(res.status).toBe(422);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('applies empty lists before media dispatch', async () => {
+    const { post, fetchImpl } = await setup();
+    const res = await post('/v1/decisions', { ...decision, provider: { only: [] } });
+    expect(res.status).toBe(400);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('rejects a blank provider in MCP delegation', async () => {
+    const { call, fetchImpl } = await setup({ fetchImpl: async () => completion(primary, 'unexpected') });
+    const result = await call('wireseal_delegate_subtask', {
+      prompt: 'hi', model: primary, provider: { only: ['  '] },
+    });
+    expect(result.isError).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('accepts a normalized nonempty intersection', async () => {
+    const { post, fetchImpl } = await setup({ fetchImpl: async () => completion(primary, 'ok') });
+    const res = await post('/v1/chat/completions', { ...chat, provider: { only: ['openrouter', 'unknown'] } },
+      { [H.PROVIDER_ONLY]: 'OpenRouter, groq' });
+    expect(res.status).toBe(200);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it('cannot replay a cached answer outside an empty allowlist', async () => {
+    const entry = {
+      bodyText: await completion(primary, 'ok').text(), contentType: 'application/json',
+      upstreamProvider: 'openrouter', modelServed: primary, proofTier: 'T1-Audited' as const,
+      quotaSource: 'byok' as const, promptTokens: 3, completionTokens: 2,
+      cachedAtMs: now, expiresAtMs: now + 60_000,
+    };
+    const options = { protocol: 'chat' as const, pinnedModel: primary };
+    expect(parseCachedLlmReply(entry, options)).not.toBeNull();
+    expect(parseCachedLlmReply(entry, { ...options, providerPrefs: { only: [] } })).toBeNull();
   });
 });
 

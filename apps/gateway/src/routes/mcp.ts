@@ -741,7 +741,7 @@ export const MCP_TOOL_DEFINITIONS = [
             only: {
               type: 'array',
               items: { type: 'string', description: 'Canonical upstream provider ID.' },
-              description: 'Allowlist of upstream providers eligible to serve this request.',
+              description: 'Restrict routing to these providers. Omit for no restriction. An empty list permits no routes.',
             },
             sort: {
               type: 'string',

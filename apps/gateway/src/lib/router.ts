@@ -570,10 +570,6 @@ export function recordSessionStickyProvider(
   });
 }
 
-export interface ParsedProviderRoutingPreferences extends ProviderRoutingPreferences {
-  readonly hasExplicitOnly?: boolean;
-}
-
 function parseProviderListInput(raw: unknown): {
   readonly present: boolean;
   readonly providers: readonly UpstreamProviderId[];
@@ -622,7 +618,7 @@ function parseProviderListInput(raw: unknown): {
 export function parseProviderRoutingPreferences(
   bodyProvider: unknown,
   headers: Headers,
-): ParsedProviderRoutingPreferences | undefined {
+): ProviderRoutingPreferences | undefined {
   const obj =
     bodyProvider && typeof bodyProvider === 'object' && !Array.isArray(bodyProvider)
       ? (bodyProvider as Record<string, unknown>)
@@ -644,20 +640,15 @@ export function parseProviderRoutingPreferences(
   ]);
   const ignore = ignoreSet.size > 0 ? Array.from(ignoreSet) : undefined;
 
-  const bodyOnly = parseProviderListInput(obj?.only);
-  const headerOnly = parseProviderListInput(headers.get(WIRESEAL_HEADERS.PROVIDER_ONLY));
-  let only: readonly UpstreamProviderId[] | undefined;
-  let hasExplicitOnly = false;
-  if (bodyOnly.present && headerOnly.present) {
-    hasExplicitOnly = true;
-    const headerSet = new Set(headerOnly.providers);
-    only = bodyOnly.providers.filter((p) => headerSet.has(p));
-  } else if (bodyOnly.present) {
-    hasExplicitOnly = true;
-    only = bodyOnly.providers;
-  } else if (headerOnly.present) {
-    hasExplicitOnly = true;
-    only = headerOnly.providers;
+  // Absence permits all providers. An explicit allowlist with no valid entries
+  // permits none, including when a second transport supplies a nonempty list.
+  const onlyHeader = headers.get(WIRESEAL_HEADERS.PROVIDER_ONLY);
+  const bodyOnly = obj?.only === undefined ? undefined : parseProviderListInput(obj.only).providers;
+  const headerOnly = onlyHeader === null ? undefined : parseProviderListInput(onlyHeader).providers;
+  let only = bodyOnly ?? headerOnly;
+  if (bodyOnly && headerOnly) {
+    const allowed = new Set(headerOnly);
+    only = bodyOnly.filter((provider) => allowed.has(provider));
   }
 
   const rawSort =
@@ -677,7 +668,7 @@ export function parseProviderRoutingPreferences(
   if (
     !order &&
     !ignore &&
-    !hasExplicitOnly &&
+    only === undefined &&
     !sort &&
     allowFallbacks === undefined
   ) {
@@ -688,7 +679,6 @@ export function parseProviderRoutingPreferences(
     ...(order && order.length > 0 ? { order } : {}),
     ...(ignore && ignore.length > 0 ? { ignore } : {}),
     ...(only !== undefined ? { only } : {}),
-    ...(hasExplicitOnly ? { hasExplicitOnly: true } : {}),
     ...(sort ? { sort } : {}),
     ...(allowFallbacks !== undefined ? { allow_fallbacks: allowFallbacks } : {}),
   };
@@ -1391,7 +1381,7 @@ function expandCandidatesForModel(options: {
   readonly cooldownMap: ReadonlyMap<string, CooldownRecord>;
   readonly preferredProvider: UpstreamProviderId | undefined;
   readonly restrictProvider?: UpstreamProviderId;
-  readonly providerPrefs?: ParsedProviderRoutingPreferences;
+  readonly providerPrefs?: ProviderRoutingPreferences;
   readonly stickyProvider?: LlmUpstreamProviderId;
   readonly preferNativeJsonSchema?: boolean;
   readonly zdrOnly: boolean;
@@ -1472,8 +1462,8 @@ function expandCandidatesForModel(options: {
     ? model.routes.filter((r) => r.provider === restrictProvider)
     : model.routes;
 
-  if (providerPrefs?.hasExplicitOnly) {
-    const onlySet = new Set<UpstreamProviderId>(providerPrefs.only ?? []);
+  if (providerPrefs?.only) {
+    const onlySet = new Set(providerPrefs.only);
     const hadCredsBeforeOnly = baseRoutes.some((r) => (userCreds.get(r.provider)?.length ?? 0) > 0);
     const filtered = baseRoutes.filter((route) => {
       if (onlySet.has(route.provider)) return true;
@@ -1763,7 +1753,7 @@ export async function planRouteExecution(options: {
   readonly fetchImpl?: typeof globalThis.fetch;
   readonly nowMs?: number;
   readonly complexityInput?: PromptComplexityInput;
-  readonly providerPrefs?: ParsedProviderRoutingPreferences;
+  readonly providerPrefs?: ProviderRoutingPreferences;
   readonly sessionKey?: string;
   readonly preferNativeJsonSchema?: boolean;
   readonly quotaInput?: Omit<AcquireQuotaInput, 'modelId'> & { readonly modelId?: string };
@@ -2687,7 +2677,7 @@ export async function planRouteExecution(options: {
   const targetProviderSet = new Set<UpstreamProviderId>(targetModel.routes.map((r) => r.provider));
   const pinnedEligibleRoutes = targetModel.routes.filter((r) => {
     if (effectiveZdrOnly && r.privacyPolicy !== 'zdr') return false;
-    if (providerPrefs?.hasExplicitOnly && !(providerPrefs.only ?? []).includes(r.provider)) return false;
+    if (providerPrefs?.only && !providerPrefs.only.includes(r.provider)) return false;
     if (providerPrefs?.ignore && providerPrefs.ignore.includes(r.provider)) return false;
     return true;
   });

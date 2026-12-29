@@ -42,6 +42,7 @@ import {
   detectProviderFromKeyPrefix,
   MAX_CREDENTIALS_PER_USER,
   MEDIA_ONLY_PROVIDER_IDS,
+  parseDisabledZeroSignupPools,
   parseModelSlugModifiers,
   PROVIDER_LIST,
   PROVIDER_METADATA,
@@ -58,7 +59,10 @@ import { trackFunnelEvent } from '@/lib/analytics';
 import { localizePath } from '@/lib/i18n/routing';
 import { WIRESEAL_GITHUB_URL } from '@/lib/social-links';
 import { createSpotlightHandlers } from '@/lib/pointer-spotlight';
-import { canonicalSlotLabel, removeVaultCredential, saveVaultCredential, testVaultCredential } from './keys-console/vault-client';
+import {
+  canonicalSlotLabel, readAccountJson, removeVaultCredential, saveVaultCredential, testVaultCredential,
+  updatePoolPreferences,
+} from './keys-console/vault-client';
 import { clearChatTabSessionKey, readRoutingPrefs } from '@/lib/routing-prefs';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
 import type { CredentialBalancesPayload } from '@/app/api/credentials/balances/route';
@@ -207,7 +211,7 @@ interface AccountIdentities {
 }
 
 interface VaultAction {
-  kind: 'test' | 'save' | 'remove';
+  kind: 'test' | 'save' | 'remove' | 'pools';
   controller: AbortController;
   edited: boolean;
 }
@@ -795,11 +799,15 @@ export function KeysConsole({
   const [oauthBackupOpen, setOauthBackupOpen] = React.useState<Record<string, boolean>>({});
   const [hordePersonalKeyOpen, setHordePersonalKeyOpen] = React.useState(false);
   const [credentials, setCredentials] = React.useState<StoredCredentialItem[]>([]);
-  const [poolReady, setPoolReady] = React.useState(false);
+  const [vaultReady, setVaultReady] = React.useState(false);
+  const [poolStatus, setPoolStatus] = React.useState<'loading' | 'ready' | 'failed'>('loading');
+  const poolReady = poolStatus === 'ready';
+  const poolVersion = React.useRef(0);
   const [disabledZeroSignupPools, setDisabledZeroSignupPools] = React.useState<
     UpstreamProviderId[]
   >([]);
-  const [poolPrefsSaving, setPoolPrefsSaving] = React.useState<Record<string, boolean>>({});
+  const [poolPrefsSaving, setPoolPrefsSaving] = React.useState<UpstreamProviderId | null>(null);
+  const poolActionsDisabled = !poolReady || poolPrefsSaving !== null;
   const [providerInputs, setProviderInputs] = React.useState<Record<string, string>>({});
   const [providerLabels, setProviderLabels] = React.useState<Record<string, string>>({});
   const [providerAttested, setProviderAttested] = React.useState<Record<string, boolean>>({});
@@ -883,13 +891,14 @@ export function KeysConsole({
     const out: UpstreamProviderId[] = [];
     for (const provider of PROVIDER_LIST) {
       const list = credsByProvider.get(provider.id) ?? [];
-      const hasValid = list.some((c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs);
+      const hasValid = list.some((c) => c.credentialType !== 'zero-signup-cloud' &&
+        (!c.expiresAt || Date.parse(c.expiresAt) > nowMs));
       const isDefaultEnabledZeroSignup =
-        ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(provider.id) && !disabledZeroSignupSet.has(provider.id);
+        poolReady && ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(provider.id) && !disabledZeroSignupSet.has(provider.id);
       if (hasValid || isDefaultEnabledZeroSignup) out.push(provider.id);
     }
     return out;
-  }, [credsByProvider, disabledZeroSignupSet, nowMs]);
+  }, [credsByProvider, disabledZeroSignupSet, nowMs, poolReady]);
 
   const activeConnectedProviderCount = activeConnectedProviderIds.length;
 
@@ -905,7 +914,7 @@ export function KeysConsole({
 
   const poolAdvice = React.useMemo(
     () =>
-      poolReady
+      poolReady && vaultReady
         ? computeSmartPoolAdvice(activeConnectedProviderIds, {
             models: directory.models,
             offlineProviders: directory.offlineProviders,
@@ -914,6 +923,7 @@ export function KeysConsole({
         : null,
     [
       poolReady,
+      vaultReady,
       activeConnectedProviderIds,
       directory.models,
       directory.offlineProviders,
@@ -985,7 +995,9 @@ export function KeysConsole({
     setHasLoadedKeys(false);
     setCredentials([]);
     setDisabledZeroSignupPools([]);
-    setPoolReady(false);
+    setVaultReady(false);
+    setPoolStatus('loading');
+    poolVersion.current++;
     setTelemetry(null);
     setIdentities(null);
     setBalances({});
@@ -1000,7 +1012,7 @@ export function KeysConsole({
     setProviderSaving({});
     setRemovals({});
     setProviderFeedback({});
-    setPoolPrefsSaving({});
+    setPoolPrefsSaving(null);
     setQuickKey('');
     setQuickManualProvider('');
     setQuickAttested(false);
@@ -1043,6 +1055,20 @@ export function KeysConsole({
     setConsoleTab('keys');
   }, [effectiveQuotaUserId, resetPing, setLastMintedKey]);
 
+  const loadPoolSettings = React.useCallback(async () => {
+    const signal = refreshRef.current?.signal;
+    if (!signal || signal.aborted || vaultActions.current.has('pools')) return;
+    const version = ++poolVersion.current;
+    setPoolStatus((state) => state === 'failed' ? 'loading' : state);
+    const prefs = await readAccountJson<{ disabledZeroSignupPools?: unknown }>(
+      '/api/account/pool-preferences', authHeaders(), signal,
+    );
+    if (signal.aborted || version !== poolVersion.current) return;
+    const disabled = parseDisabledZeroSignupPools(prefs?.disabledZeroSignupPools);
+    if (disabled) setDisabledZeroSignupPools(disabled);
+    setPoolStatus(disabled ? 'ready' : 'failed');
+  }, [authHeaders]);
+
   const loadConsoleData = React.useCallback(async () => {
     if (!effectiveQuotaUserId || activeAccount.current !== effectiveQuotaUserId) return;
     refreshRef.current?.abort();
@@ -1051,22 +1077,17 @@ export function KeysConsole({
     const { signal } = controller;
     const revision = keyRevision.current;
 
-    async function read<T>(path: string): Promise<T | null> {
-      try {
-        const res = await fetch(path, { headers: authHeaders(), signal, redirect: 'manual', cache: 'no-store' });
-        return res.ok ? (await res.json()) as T : null;
-      } catch {
-        return null;
-      }
+    function read<T>(path: string) {
+      return readAccountJson<T>(path, authHeaders(), signal);
     }
 
     // Only the key list gates first-key creation. Each auxiliary panel can fail independently.
     setLoadingKeys(true);
     const listing = read<{ keys: ApiKeyItem[]; mode?: string }>('/api/keys');
-    void Promise.all([
-      read<{ credentials: StoredCredentialItem[]; oauthAvailability?: Partial<OAuthAvailability> }>('/api/credentials'),
-      read<{ disabledZeroSignupPools?: readonly UpstreamProviderId[] }>('/api/account/pool-preferences'),
-    ]).then(([data, prefs]) => {
+    void loadPoolSettings();
+    void read<{ credentials: StoredCredentialItem[]; oauthAvailability?: Partial<OAuthAvailability> }>(
+      '/api/credentials',
+    ).then((data) => {
       if (signal.aborted) return;
       if (Array.isArray(data?.credentials)) setCredentials(data.credentials);
       if (data?.oauthAvailability) {
@@ -1079,10 +1100,7 @@ export function KeysConsole({
           kado: Boolean(data.oauthAvailability.kado),
         });
       }
-      if (Array.isArray(prefs?.disabledZeroSignupPools)) {
-        setDisabledZeroSignupPools([...prefs.disabledZeroSignupPools]);
-      }
-      setPoolReady(Array.isArray(data?.credentials) && Array.isArray(prefs?.disabledZeroSignupPools));
+      setVaultReady(Array.isArray(data?.credentials));
     });
     void read<AccountTelemetryPayload>('/api/keys/telemetry?days=7').then((data) => {
       if (!signal.aborted && data) setTelemetry(data);
@@ -1145,7 +1163,7 @@ export function KeysConsole({
         setHasLoadedKeys(true);
       }
     }
-  }, [authHeaders, autoKeyParam, effectiveQuotaUserId, requestedZdrOnly, revealFirstKey, t.getKeyModal.errNetworkMint]);
+  }, [authHeaders, autoKeyParam, effectiveQuotaUserId, loadPoolSettings, requestedZdrOnly, revealFirstKey, t.getKeyModal.errNetworkMint]);
 
   React.useEffect(() => {
     void loadConsoleData();
@@ -1809,53 +1827,47 @@ export function KeysConsole({
   }
 
   async function handleToggleZeroSignupPool(providerId: UpstreamProviderId, enable: boolean) {
-    setPoolPrefsSaving((prev) => ({ ...prev, [providerId]: true }));
-    const nextDisabled = enable
+    if (poolActionsDisabled) return;
+    // PUT replaces all settings. Never issue concurrent writes with different stale snapshots.
+    const action = beginVaultAction('pools', 'pools');
+    if (!action) return;
+    const { signal } = action.controller;
+    poolVersion.current++;
+    setPoolPrefsSaving(providerId);
+    const disabled = enable
       ? disabledZeroSignupPools.filter((id) => id !== providerId)
-      : Array.from(new Set<UpstreamProviderId>([...disabledZeroSignupPools, providerId]));
+      : [...new Set([...disabledZeroSignupPools, providerId])];
     try {
-      const res = await fetch('/api/account/pool-preferences', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ disabledZeroSignupPools: nextDisabled }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          disabledZeroSignupPools?: readonly UpstreamProviderId[];
-        };
-        setDisabledZeroSignupPools(
-          Array.isArray(data.disabledZeroSignupPools)
-            ? [...data.disabledZeroSignupPools]
-            : nextDisabled,
-        );
-        invalidateAccountQuotas();
-        setProviderFeedback((prev) => ({
-          ...prev,
-          [providerId]: {
-            status: 'valid',
-            message: enable
-              ? `${PROVIDER_METADATA[providerId].shortName} enabled for standard requests.`
-              : `${PROVIDER_METADATA[providerId].shortName} disabled.`,
-          },
-        }));
-      } else {
-        const err = (await res.json().catch(() => ({}))) as { error?: string };
-        setProviderFeedback((prev) => ({
-          ...prev,
-          [providerId]: {
-            status: 'error',
-            message: err.error ?? 'Failed to update pool preference.',
-          },
-        }));
+      const confirmed = await updatePoolPreferences(disabled, authHeaders(), signal).catch(() => null);
+      if (signal.aborted) return;
+      if (!confirmed) {
+        setPoolStatus('failed');
+        return;
       }
-    } catch {
-      setProviderFeedback((prev) => ({
-        ...prev,
-        [providerId]: { status: 'error', message: ui.networkErrorSave },
-      }));
+      setDisabledZeroSignupPools(confirmed);
+      invalidateAccountQuotas();
     } finally {
-      setPoolPrefsSaving((prev) => ({ ...prev, [providerId]: false }));
+      if (vaultActions.current.get('pools') === action) {
+        vaultActions.current.delete('pools');
+        setPoolPrefsSaving(null);
+      }
     }
+  }
+
+  function poolSwitchProps(provider: UpstreamProviderId) {
+    return {
+      role: poolReady ? 'switch' : undefined,
+      'aria-checked': poolReady ? !disabledZeroSignupSet.has(provider) : undefined,
+      'aria-label': `${PROVIDER_METADATA[provider].shortName} · ${ui.remoteCloudTitle}`,
+      'aria-busy': poolStatus === 'loading' || poolPrefsSaving === provider,
+      disabled: poolActionsDisabled,
+    };
+  }
+
+  function poolButtonLabel(provider: UpstreamProviderId) {
+    if (!poolReady) return poolStatus === 'loading' ? t.common.loading : ui.poolUnknown;
+    if (poolPrefsSaving === provider) return ui.poolUpdatingBtn;
+    return disabledZeroSignupSet.has(provider) ? ui.poolEnableBtn : ui.poolDisableBtn;
   }
 
   const hasActiveOAuthBalanceTarget = React.useMemo(() => {
@@ -4304,11 +4316,11 @@ export function KeysConsole({
                             if (ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(focusedProviderMeta.id)) {
                               const poolId = focusedProviderMeta.id;
                               const isDisabled = disabledZeroSignupSet.has(poolId);
-                              const toggling = Boolean(poolPrefsSaving[poolId]);
+                              const toggling = poolPrefsSaving === poolId;
                               return (
                                 <button
                                   type="button"
-                                  disabled={toggling}
+                                  {...poolSwitchProps(poolId)}
                                   onClick={() =>
                                     void handleToggleZeroSignupPool(poolId, isDisabled)
                                   }
@@ -4325,11 +4337,7 @@ export function KeysConsole({
                                     <Cloud className="size-3" aria-hidden="true" />
                                   )}
                                   <span>
-                                    {toggling
-                                      ? ui.poolUpdatingBtn
-                                      : !isDisabled
-                                        ? ui.poolDisableBtn
-                                        : ui.poolEnableBtn}
+                                    {poolButtonLabel(poolId)}
                                   </span>
                                 </button>
                               );
@@ -4646,9 +4654,10 @@ export function KeysConsole({
                         const providerId = card.providerId;
                         const meta = PROVIDER_METADATA[providerId];
                         const storedList = credsByProvider.get(providerId) ?? [];
-                        const isConnected = storedList.length > 0;
+                        const isConnected = storedList.some((c) => c.credentialType !== 'zero-signup-cloud');
                         const hasActiveSlot = storedList.some(
-                          (c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs,
+                          (c) => c.credentialType !== 'zero-signup-cloud' &&
+                            (!c.expiresAt || Date.parse(c.expiresAt) > nowMs),
                         );
                         const backupOpen = Boolean(oauthBackupOpen[providerId]);
                         const feedback = providerFeedback[providerId];
@@ -4666,9 +4675,7 @@ export function KeysConsole({
                         const isKiloKeylessDisabled =
                           isKiloKeylessPool && disabledZeroSignupSet.has('kilo-gateway');
                         const isKiloKeylessActive =
-                          isKiloKeylessPool && !isConnected && !isKiloKeylessDisabled;
-                        const togglingKiloPool =
-                          isKiloKeylessPool && Boolean(poolPrefsSaving['kilo-gateway']);
+                          poolReady && isKiloKeylessPool && !isConnected && !isKiloKeylessDisabled;
 
                         return (
                           <div
@@ -4717,7 +4724,7 @@ export function KeysConsole({
                                 <div className="flex shrink-0 items-center gap-1.5">
                                   {isKiloKeylessPool &&
                                     !isConnected &&
-                                    (isKiloKeylessActive ? (
+                                    poolReady && (isKiloKeylessActive ? (
                                       <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
                                         <CheckCircle2 className="size-2.5" aria-hidden="true" />
                                         {ui.poolEnabledByDefault}
@@ -4982,7 +4989,7 @@ export function KeysConsole({
                                 {isKiloKeylessPool && !isConnected && (
                                   <button
                                     type="button"
-                                    disabled={togglingKiloPool}
+                                    {...poolSwitchProps('kilo-gateway')}
                                     onClick={() =>
                                       void handleToggleZeroSignupPool(
                                         'kilo-gateway',
@@ -4991,11 +4998,7 @@ export function KeysConsole({
                                     }
                                     className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground hover:underline underline-offset-4 disabled:opacity-40 instrument-press"
                                   >
-                                    {togglingKiloPool
-                                      ? ui.poolUpdatingBtn
-                                      : isKiloKeylessDisabled
-                                        ? ui.poolEnableBtn
-                                        : ui.poolDisableBtn}
+                                    {poolButtonLabel('kilo-gateway')}
                                   </button>
                                 )}
                               </div>
@@ -5036,14 +5039,29 @@ export function KeysConsole({
                       </div>
                     </div>
 
+                    {poolStatus === 'failed' && (
+                      <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-failed">
+                        {ui.poolSettingsError}
+                        <button
+                          type="button"
+                          className="cursor-pointer underline underline-offset-4 instrument-press"
+                          onClick={() => void loadPoolSettings()}
+                        >
+                          {ui.reloadPools}
+                        </button>
+                      </div>
+                    )}
+
                     <div className="grid gap-3.5 md:grid-cols-2">
                       {ZERO_SIGNUP_REMOTE_POOLS.map((pool) => {
                         const meta = PROVIDER_METADATA[pool.providerId];
                         const storedList = credsByProvider.get(pool.providerId) ?? [];
                         const isDisabled = disabledZeroSignupSet.has(pool.providerId);
-                        const isEnabled = storedList.length > 0 || !isDisabled;
+                        const hasPersonalKey = storedList.some((slot) => slot.credentialType !== 'zero-signup-cloud' &&
+                          (!slot.expiresAt || Date.parse(slot.expiresAt) > nowMs));
+                        const isEnabled = hasPersonalKey || (poolReady && !isDisabled);
                         const saving = Boolean(providerSaving[pool.providerId]);
-                        const togglingPool = Boolean(poolPrefsSaving[pool.providerId]);
+                        const togglingPool = poolPrefsSaving === pool.providerId;
                         const feedback = providerFeedback[pool.providerId];
                         const modelCount = modelCountsByProvider.get(pool.providerId) ?? 0;
                         const personalVal = providerInputs[pool.providerId] ?? '';
@@ -5084,12 +5102,12 @@ export function KeysConsole({
                                     {modelCount === 1 ? ui.modelSingular : ui.modelPlural}
                                   </span>
                                 </div>
-                                {storedList.length > 0 ? (
+                                {hasPersonalKey ? (
                                   <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
                                     <CheckCircle2 className="size-2.5" aria-hidden="true" />
                                     {ui.poolPersonalKeyActive}
                                   </span>
-                                ) : isEnabled ? (
+                                ) : !poolReady ? null : isEnabled ? (
                                   <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-verified-border bg-verified-bg px-2 py-0.5 text-[10px] font-medium text-verified">
                                     <CheckCircle2 className="size-2.5" aria-hidden="true" />
                                     {ui.poolEnabledByDefault}
@@ -5214,7 +5232,7 @@ export function KeysConsole({
                               <button
                                 type="button"
                                 data-provider-connect={pool.providerId}
-                                disabled={togglingPool}
+                                {...poolSwitchProps(pool.providerId)}
                                 onClick={() =>
                                   void handleToggleZeroSignupPool(pool.providerId, isDisabled)
                                 }
@@ -5231,11 +5249,7 @@ export function KeysConsole({
                                   <Cloud className="size-3" />
                                 )}
                                 <span>
-                                  {togglingPool
-                                    ? ui.poolUpdatingBtn
-                                    : !isDisabled
-                                      ? ui.poolDisableBtn
-                                      : ui.poolEnableBtn}
+                                  {poolButtonLabel(pool.providerId)}
                                 </span>
                               </button>
 

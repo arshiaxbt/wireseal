@@ -103,6 +103,106 @@ function submitQuick() {
 }
 
 describe('vault actions', () => {
+  function poolBadge(label: string) {
+    return probe.all().some(({ props }) => props.children === label ||
+      (Array.isArray(props.children) && props.children.includes(label)));
+  }
+
+  function poolButton(id: string) {
+    return probe.find('data-provider-connect', id)!.props;
+  }
+
+  it('names each pool switch and announces its current setting', async () => {
+    await mount('tab=sources');
+    expect(poolButton('blockrun').role).toBe('switch');
+    expect(String(poolButton('blockrun')['aria-label'])).toContain('BlockRun');
+    expect(poolButton('blockrun')['aria-checked']).toBe(true);
+    expect(poolButton('aihorde')['aria-label'] === poolButton('blockrun')['aria-label']).toBe(false);
+  });
+
+  it('does not advertise or edit default pools before the opt-outs have loaded', async () => {
+    const pending = Promise.withResolvers<Response>();
+    let writes = 0;
+    fetcher.mockImplementation(async (url, init) => {
+      if (!url.endsWith('pool-preferences')) return respond(url, init);
+      if (init?.method !== 'PUT') return pending.promise;
+      writes++;
+      return Response.json({ disabledZeroSignupPools: ['blockrun'] });
+    });
+    await mount('tab=sources');
+    expect(poolBadge(ui.poolEnabledByDefault)).toBe(false);
+    expect(poolButton('blockrun').disabled).toBe(true);
+    await act(async () => { poolButton('blockrun').onClick!(); });
+    expect(writes).toBe(0);
+    await act(async () => pending.resolve(Response.json({ disabledZeroSignupPools: ['aihorde'] })));
+    expect(poolButton('blockrun').disabled).toBe(false);
+  });
+
+  it('serializes whole-list writes, including rapid changes to different switches', async () => {
+    const pending = Promise.withResolvers<Response>();
+    const writes: unknown[] = [];
+    fetcher.mockImplementation(async (url, init) => {
+      if (!url.endsWith('pool-preferences')) return respond(url, init);
+      if (init?.method !== 'PUT') return Response.json({ disabledZeroSignupPools: ['kilo-gateway'] });
+      const { disabledZeroSignupPools } = JSON.parse(String(init.body));
+      writes.push(disabledZeroSignupPools.sort());
+      return writes.length === 1 ? pending.promise : Response.json({ disabledZeroSignupPools });
+    });
+    await mount('tab=sources');
+    await act(async () => { poolButton('blockrun').onClick!(); poolButton('aihorde').onClick!(); });
+    expect(writes).toEqual([['blockrun', 'kilo-gateway']]);
+    expect(poolButton('aihorde').disabled).toBe(true);
+    await act(async () => pending.resolve(Response.json({ disabledZeroSignupPools: ['blockrun', 'kilo-gateway'] })));
+    await act(async () => { poolButton('aihorde').onClick!(); });
+    expect(writes).toEqual([['blockrun', 'kilo-gateway'], ['aihorde', 'blockrun', 'kilo-gateway']]);
+  });
+
+  it.each([() => Response.json({}), () => Response.json({ disabledZeroSignupPools: [] }),
+    () => new Response(null, { status: 503 })])(
+    'does not assume success for an unconfirmed pool update and lets the user reload %#', async (reply) => {
+      let reads = 0;
+      fetcher.mockImplementation(async (url, init) => {
+        if (!url.endsWith('pool-preferences')) return respond(url, init);
+        if (init?.method === 'PUT') return reply();
+        reads++;
+        return Response.json({ disabledZeroSignupPools: ['aihorde'] });
+      });
+      await mount('tab=sources');
+      await act(async () => { poolButton('blockrun').onClick!(); });
+      expect(poolButton('blockrun').disabled).toBe(true);
+      expect(Boolean(probe.find('role', 'alert'))).toBe(true);
+      await act(async () => { probe.button(ui.reloadPools)!.props.onClick!(); });
+      expect(reads).toBe(2);
+      expect(poolButton('blockrun').disabled).toBe(false);
+    },
+  );
+
+  it('never applies an old account’s late pool response to the next account', async () => {
+    const pending = Promise.withResolvers<Response>();
+    fetcher.mockImplementation((url, init) => url.endsWith('pool-preferences') && init?.method === 'PUT'
+      ? pending.promise : respond(url, init));
+    await mount('tab=sources');
+    await act(async () => { poolButton('blockrun').onClick!(); });
+    state.session = { user: { id: 'b' } };
+    await probe.render();
+    await act(async () => pending.resolve(Response.json({ disabledZeroSignupPools: ['blockrun'] })));
+    expect(poolBadge(ui.poolDisabled)).toBe(false);
+    expect(poolButton('blockrun').disabled).toBe(false);
+  });
+
+  it('does not count stored anonymous slots as personal keys', async () => {
+    fetcher.mockImplementation(async (url, init) => {
+      if (url.endsWith('pool-preferences')) return Response.json({ disabledZeroSignupPools: ['aihorde'] });
+      if (url === '/api/credentials') return Response.json({ credentials: [{
+        ...storedSlot(), credentialType: 'zero-signup-cloud',
+      }] });
+      return respond(url, init);
+    });
+    await mount('tab=sources');
+    expect(poolBadge(ui.poolPersonalKeyActive)).toBe(false);
+    expect(poolBadge(ui.poolDisabled)).toBe(true);
+  });
+
   function storedSlot() {
     return { provider: 'aihorde', id: 'existing', keyLabel: 'primary', credentialType: 'byok' };
   }

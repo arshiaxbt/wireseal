@@ -276,6 +276,9 @@ export interface KeysUiStrings {
   readonly poolEnableBtn: string;
   readonly poolDisableBtn: string;
   readonly poolUpdatingBtn: string;
+  readonly poolSettingsError: string;
+  readonly reloadPools: string;
+  readonly poolUnknown: string;
   readonly poolOAuthUpgrade: string;
   readonly multiKeyRotation: string;
   readonly cfTokenPlaceholder: string;

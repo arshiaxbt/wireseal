@@ -59,16 +59,34 @@ export interface VerifyRfc9421Result {
   readonly coveredComponents?: readonly string[];
 }
 
+const SF_KEY = /^[a-z*][a-z0-9._*-]*$/;
+
 function escapeSfString(value: string): string {
+  if (/[^\x20-\x7e]/.test(value)) {
+    throw new Error('RFC 9421 string parameters require printable ASCII.');
+  }
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
 function unescapeSfString(raw: string): string | null {
   const trimmed = raw.trim();
-  if (!trimmed.startsWith('"') || !trimmed.endsWith('"') || trimmed.length < 2) {
+  if (!/^"(?:[\x20-\x21\x23-\x5b\x5d-\x7e]|\\["\\])*"$/.test(trimmed)) {
     return null;
   }
   return trimmed.slice(1, -1).replace(/\\(["\\])/g, '$1');
+}
+
+// Read the single-signature profile emitted below. Keep the serialized input
+// intact for verification, including semicolons and escapes inside strings.
+function readParameters(raw: string): Map<string, string> | null {
+  const params = new Map<string, string>();
+  const parameter = /; *([a-z*][a-z0-9._*-]*)(?:=("(?:[^"\\]|\\["\\])*"|[^;"]+))?(?=;|$)/y;
+  while (parameter.lastIndex < raw.length) {
+    const match = parameter.exec(raw);
+    if (!match || params.has(match[1]!)) return null;
+    params.set(match[1]!, match[2] ?? '?1');
+  }
+  return params;
 }
 
 function normalizeAuthority(url: URL): string {
@@ -112,7 +130,7 @@ function resolveCoveredComponentValue(
     case '@authority':
       return normalizeAuthority(url);
     case '@method':
-      return method.toUpperCase();
+      return method;
     case '@path':
       return url.pathname || '/';
     case '@target-uri':
@@ -124,7 +142,7 @@ function resolveCoveredComponentValue(
     default: {
       if (component.startsWith('@')) return null;
       const val = getHeaderCaseInsensitive(headers, component);
-      return val !== null ? val.trim().replace(/\s+/g, ' ') : null;
+      return val !== null ? val.trim() : null;
     }
   }
 }
@@ -166,8 +184,9 @@ export async function signRfc9421Request(
   options: SignRfc9421RequestOptions,
 ): Promise<Rfc9421SignedHeaders> {
   const url = options.url instanceof URL ? options.url : new URL(options.url);
-  const method = (options.method ?? 'POST').toUpperCase();
+  const method = options.method ?? 'POST';
   const label = options.label?.trim() || DEFAULT_RFC9421_LABEL;
+  if (!SF_KEY.test(label)) throw new Error('Invalid RFC 9421 signature label.');
   const tag = options.tag?.trim() || DEFAULT_RFC9421_TAG;
   const keyId = options.keyId.trim();
   if (!keyId) {
@@ -230,7 +249,7 @@ export async function verifyRfc9421RequestSignature(
 ): Promise<VerifyRfc9421Result> {
   try {
     const url = options.url instanceof URL ? options.url : new URL(options.url);
-    const method = (options.method ?? 'POST').toUpperCase();
+    const method = options.method ?? 'POST';
     const sigInputRaw = getHeaderCaseInsensitive(options.headers, 'signature-input')?.trim();
     const sigRaw = getHeaderCaseInsensitive(options.headers, 'signature')?.trim();
     const sigAgentRaw = getHeaderCaseInsensitive(options.headers, 'signature-agent')?.trim();
@@ -247,8 +266,8 @@ export async function verifyRfc9421RequestSignature(
       return { valid: false, reason: 'signature_agent_mismatch', signatureAgent: parsedAgent };
     }
 
-    const inputMatch = /^([a-z0-9_-]+)=(\(([^)]*)\)(;.*)?)$/i.exec(sigInputRaw);
-    if (!inputMatch) {
+    const inputMatch = /^([^=]+)=(\(([^)]*)\)(;.*)?)$/.exec(sigInputRaw);
+    if (!inputMatch || !SF_KEY.test(inputMatch[1]!)) {
       return { valid: false, reason: 'invalid_signature_input' };
     }
     const label = inputMatch[1]!;
@@ -266,12 +285,8 @@ export async function verifyRfc9421RequestSignature(
       return { valid: false, reason: 'missing_required_components' };
     }
 
-    const paramMap = new Map<string, string>();
-    for (const segment of paramsRaw.split(';').filter(Boolean)) {
-      const eqIdx = segment.indexOf('=');
-      if (eqIdx === -1) continue;
-      paramMap.set(segment.slice(0, eqIdx).trim().toLowerCase(), segment.slice(eqIdx + 1).trim());
-    }
+    const paramMap = readParameters(paramsRaw);
+    if (!paramMap) return { valid: false, reason: 'invalid_signature_input' };
 
     const alg = unescapeSfString(paramMap.get('alg') ?? '');
     if (alg !== 'ed25519') {
@@ -297,11 +312,11 @@ export async function verifyRfc9421RequestSignature(
       return { valid: false, reason: 'signature_expired_or_not_yet_valid', created, expires };
     }
 
-    const sigMatch = new RegExp(`^${label}=:([A-Za-z0-9+/=]+):$`).exec(sigRaw);
-    if (!sigMatch) {
+    const sigMatch = /^([^=]+)=:([A-Za-z0-9+/=]+):$/.exec(sigRaw);
+    if (!sigMatch || sigMatch[1] !== label) {
       return { valid: false, reason: 'invalid_signature_header' };
     }
-    const sigBytes = base64ToBytes(sigMatch[1]!);
+    const sigBytes = base64ToBytes(sigMatch[2]!);
     if (sigBytes.byteLength !== 64) {
       return { valid: false, reason: 'invalid_signature_length' };
     }

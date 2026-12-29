@@ -2,6 +2,7 @@
 import { exportPrivatePkcs8Base64, generateEd25519KeyPair } from '@wireseal/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  buildRfc9421SignatureBase,
   signRfc9421Request,
   verifyRfc9421RequestSignature,
   WIRESEAL_SIGNATURE_AGENT_URL,
@@ -80,6 +81,61 @@ describe('RFC 9421 Ed25519 outbound HTTP Message Signatures', () => {
     });
     expect(wrongKey.valid).toBe(false);
     expect(wrongKey.reason).toBe('ed25519_verification_failed');
+  });
+
+  it.each(['sig1', 'agent.v2', '*probe'])('round-trips structured fields with label %s', async label => {
+    const pair = await generateEd25519KeyPair(true);
+    const url = 'https://example.test:8443/chat';
+    const keyId = 'outbound; region="east"; path=one\\two';
+    const created = 1766700100;
+    const signed = await signRfc9421Request({
+      url, label, keyId, created, privateKey: pair.privateKey, tag: 'probe; round=1',
+    });
+    const headers = new Headers({
+      'Signature-Agent': signed['Signature-Agent'],
+      'Signature-Input': signed['Signature-Input'],
+      Signature: signed.Signature,
+    });
+    const options = {
+      url,
+      headers,
+      publicKey: pair.publicKey,
+      expectedKeyId: keyId,
+      nowSeconds: created + 5,
+    };
+    const verified = await verifyRfc9421RequestSignature(options);
+    expect(verified).toMatchObject({ valid: true, keyId, label });
+    headers.set('Signature', signed.Signature.replace(label, 'other'));
+    expect(await verifyRfc9421RequestSignature(options)).toMatchObject({
+      valid: false, reason: 'invalid_signature_header',
+    });
+    headers.set('Signature-Input', signed['Signature-Input'] + ';created=1');
+    expect(await verifyRfc9421RequestSignature(options)).toMatchObject({
+      valid: false, reason: 'invalid_signature_input',
+    });
+  });
+
+  it('preserves the case of extension methods and whitespace within a field value', () => {
+    const signatureParamsValue = '("@method" "example-field")';
+    const base = buildRfc9421SignatureBase({
+      coveredComponents: ['@method', 'example-field'],
+      signatureParamsValue,
+      url: new URL('https://example.test/'),
+      method: 'SearchItems',
+      headers: { 'Example-Field': '  a  b  ' },
+    });
+    expect(base).toBe([
+      '"@method": SearchItems',
+      '"example-field": a  b',
+      `"@signature-params": ${signatureParamsValue}`,
+    ].join('\n'));
+  });
+
+  it('rejects inputs that cannot be represented in the supported structured fields', async () => {
+    const pair = await generateEd25519KeyPair(true);
+    const options = { url: 'https://example.test/', keyId: 'fixture', privateKey: pair.privateKey };
+    await expect(signRfc9421Request({ ...options, label: 'two words' })).rejects.toThrow(/label/i);
+    await expect(signRfc9421Request({ ...options, keyId: '東京' })).rejects.toThrow(/ASCII/);
   });
 
   it('supports optional @method and @path coverage in addition to @authority and signature-agent', async () => {

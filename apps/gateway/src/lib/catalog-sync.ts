@@ -14,6 +14,7 @@ import {
   extractLiveRuncrateFreeIds,
   ModelHealthSnapshotV1Schema,
   PROVIDER_LIST,
+  QuantizationSummarySchema,
   type ModelHealthSnapshotV1,
   type QuantizationSummary,
   type UpstreamRoute,
@@ -204,23 +205,18 @@ interface LegacyCachedCatalogRecord {
   readonly fetchedAtMs: number;
 }
 
+interface CachedProviderCatalog {
+  readonly ids: readonly string[];
+  readonly source: CatalogSyncSource;
+  readonly syncedAt: string | null;
+  readonly reason?: string;
+}
+
 export interface ConsolidatedCatalogCacheV2 {
   readonly version: 2;
   readonly syncedAt: string | null;
   readonly fetchedAtMs: number;
-  readonly providers: Readonly<
-    Partial<
-      Record<
-        SyncedCatalogProviderId,
-        {
-          readonly ids: readonly string[];
-          readonly source: CatalogSyncSource;
-          readonly syncedAt: string | null;
-          readonly reason?: string;
-        }
-      >
-    >
-  >;
+  readonly providers: Readonly<Partial<Record<SyncedCatalogProviderId, CachedProviderCatalog>>>;
   readonly quantization: Readonly<Record<string, QuantizationSummary>>;
 }
 
@@ -262,6 +258,7 @@ export interface FetchLiveCatalogOptions {
 }
 
 interface MemoryConsolidatedEntry {
+  readonly expiresAtMs: number;
   readonly raw: ConsolidatedCatalogCacheV2;
   readonly memoryResult: MultiProviderCatalogSyncResult;
   readonly kvResult: MultiProviderCatalogSyncResult;
@@ -288,7 +285,7 @@ let memoryManualPausesEntry: MemoryProviderOutagesEntry | null = null;
 let memoryModelHealthEntry: { readonly fetchedAtMs: number; readonly snapshot: ModelHealthSnapshotV1 } | null = null;
 const memorySingleProviderCaches = new Map<
   SyncedCatalogProviderId,
-  LegacyCachedCatalogRecord & { readonly idSet: ReadonlySet<string> }
+  LegacyCachedCatalogRecord & { readonly idSet: ReadonlySet<string>; readonly offlineReason?: string }
 >();
 
 export function resetCatalogSyncCacheForTests(): void {
@@ -1079,17 +1076,75 @@ function buildMultiProviderResultFromSets(
   };
 }
 
-function buildMemoryConsolidatedEntry(cache: ConsolidatedCatalogCacheV2): MemoryConsolidatedEntry {
+function catalogAgeWithin(fetchedAtMs: number, nowMs: number, ttlMs: number): boolean {
+  const age = nowMs - fetchedAtMs;
+  // Tolerate small differences across isolates, but never pin a future-dated cache.
+  return age >= -60_000 && age < ttlMs;
+}
+
+function isIdList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(id => typeof id === 'string' && id.trim().length > 0);
+}
+
+function buildMemoryConsolidatedEntry(
+  input: ConsolidatedCatalogCacheV2,
+  nowMs = input.fetchedAtMs,
+): MemoryConsolidatedEntry {
   const preBuiltSets = {} as Record<SyncedCatalogProviderId, ReadonlySet<string>>;
+  const providers: Partial<Record<SyncedCatalogProviderId, CachedProviderCatalog>> = {};
+  let expiresAtMs = input.fetchedAtMs + CATALOG_SYNC_MAX_STALE_MS;
   for (const provider of SYNCED_CATALOG_PROVIDERS) {
-    preBuiltSets[provider] = new Set(cache.providers?.[provider]?.ids ?? []);
+    const row = input.providers[provider];
+    const ids = row?.source === 'provider-offline' ? [] : row?.ids;
+    // Keep an explicit empty/paid-only inventory distinct from an unreadable provider record.
+    if (row && isIdList(ids) && ['provider-offline', 'live-fetch', 'kv-cache', 'memory-cache'].includes(row.source)) {
+      const observedAt = row.syncedAt == null ? input.fetchedAtMs :
+        typeof row.syncedAt === 'string' ? Date.parse(row.syncedAt) : NaN;
+      if (catalogAgeWithin(observedAt, nowMs, CATALOG_SYNC_MAX_STALE_MS)) {
+        expiresAtMs = Math.min(expiresAtMs, observedAt + CATALOG_SYNC_MAX_STALE_MS);
+        providers[provider] = {
+          ids, source: row.source, syncedAt: row.syncedAt ?? new Date(observedAt).toISOString(),
+          ...(typeof row.reason === 'string' ? { reason: row.reason } : {}),
+        };
+      }
+    }
+    preBuiltSets[provider] = new Set(providers[provider]?.ids ?? []);
   }
+
+  const quantization: Record<string, QuantizationSummary> = Object.create(null);
+  if (input.quantization && typeof input.quantization === 'object' && !Array.isArray(input.quantization)) {
+    for (const [id, value] of Object.entries(input.quantization)) {
+      const parsed = QuantizationSummarySchema.safeParse(value);
+      if (parsed.success) quantization[id] = parsed.data;
+    }
+  }
+  const cache: ConsolidatedCatalogCacheV2 = {
+    version: 2, fetchedAtMs: input.fetchedAtMs, providers, quantization,
+    syncedAt: typeof input.syncedAt === 'string' && Number.isFinite(Date.parse(input.syncedAt)) ? input.syncedAt : null,
+  };
   return {
-    raw: cache,
+    raw: cache, expiresAtMs,
     memoryResult: buildMultiProviderResultFromSets(cache, preBuiltSets, 'memory-cache'),
     kvResult: buildMultiProviderResultFromSets(cache, preBuiltSets, 'kv-cache'),
     liveResult: buildMultiProviderResultFromSets(cache, preBuiltSets),
   };
+}
+
+function currentCatalog(nowMs: number): MemoryConsolidatedEntry | null {
+  const entry = memoryConsolidatedEntry;
+  if (!entry || !catalogAgeWithin(entry.raw.fetchedAtMs, nowMs, CATALOG_SYNC_MAX_STALE_MS)) return null;
+  if (nowMs < entry.expiresAtMs) return entry;
+  // Partial refreshes can carry older provider observations. Rebuild only at their expiry.
+  memoryConsolidatedEntry = buildMemoryConsolidatedEntry(entry.raw, nowMs);
+  return memoryConsolidatedEntry;
+}
+
+function adoptCatalog(cache: ConsolidatedCatalogCacheV2, nowMs: number): MemoryConsolidatedEntry {
+  if (memoryConsolidatedEntry && memoryConsolidatedEntry.raw.fetchedAtMs > cache.fetchedAtMs) {
+    return memoryConsolidatedEntry;
+  }
+  memoryConsolidatedEntry = buildMemoryConsolidatedEntry(cache, nowMs);
+  return memoryConsolidatedEntry;
 }
 
 function isUsableConsolidatedCache(
@@ -1101,14 +1156,14 @@ function isUsableConsolidatedCache(
   return (
     obj.version === 2 &&
     typeof obj.fetchedAtMs === 'number' &&
-    nowMs - obj.fetchedAtMs < CATALOG_SYNC_MAX_STALE_MS &&
+    catalogAgeWithin(obj.fetchedAtMs, nowMs, CATALOG_SYNC_MAX_STALE_MS) &&
     Boolean(obj.providers) &&
-    typeof obj.providers === 'object'
+    typeof obj.providers === 'object' && !Array.isArray(obj.providers)
   );
 }
 
 function isFreshConsolidatedCache(cache: ConsolidatedCatalogCacheV2, nowMs: number): boolean {
-  return nowMs - cache.fetchedAtMs < CATALOG_SYNC_TTL_MS;
+  return catalogAgeWithin(cache.fetchedAtMs, nowMs, CATALOG_SYNC_TTL_MS);
 }
 
 /**
@@ -1119,24 +1174,20 @@ export async function readCachedCatalogSyncV2(
   env: GatewayBindings,
   nowMs = Date.now(),
 ): Promise<MultiProviderCatalogSyncResult | null> {
-  if (memoryConsolidatedEntry && isFreshConsolidatedCache(memoryConsolidatedEntry.raw, nowMs)) {
-    return memoryConsolidatedEntry.memoryResult;
-  }
+  const memory = currentCatalog(nowMs);
+  if (memory && isFreshConsolidatedCache(memory.raw, nowMs)) return memory.memoryResult;
   try {
     const cached = await env.GATEWAY_KV?.get<ConsolidatedCatalogCacheV2>(KV_CATALOG_LIVE_KEY, 'json');
     if (
       isUsableConsolidatedCache(cached, nowMs) &&
       (!memoryConsolidatedEntry || cached.fetchedAtMs > memoryConsolidatedEntry.raw.fetchedAtMs)
     ) {
-      memoryConsolidatedEntry = buildMemoryConsolidatedEntry(cached);
-      return memoryConsolidatedEntry.kvResult;
+      return adoptCatalog(cached, nowMs).kvResult;
     }
   } catch {
     // Non-fatal KV error
   }
-  return memoryConsolidatedEntry && isUsableConsolidatedCache(memoryConsolidatedEntry.raw, nowMs)
-    ? memoryConsolidatedEntry.memoryResult
-    : null;
+  return currentCatalog(nowMs)?.memoryResult ?? null;
 }
 
 async function fetchSingleProviderLive(
@@ -1292,9 +1343,7 @@ async function runDeduplicatedLiveMultiRefresh(
   }
 
   if (nowMs < nextRetryAllowedAtMs) {
-    return memoryConsolidatedEntry && isUsableConsolidatedCache(memoryConsolidatedEntry.raw, nowMs)
-      ? memoryConsolidatedEntry.memoryResult
-      : coldCatalogFallback();
+    return currentCatalog(nowMs)?.memoryResult ?? coldCatalogFallback();
   }
 
   const observedAtMs = nowMs;
@@ -1302,7 +1351,6 @@ async function runDeduplicatedLiveMultiRefresh(
   const refreshPromise = (async (): Promise<MultiProviderCatalogSyncResult> => {
     // Recheck shared KV before the provider loop so stale isolates adopt a fresh snapshot immediately
     // and retain the prior stale KV snapshot to avoid wiping valid provider IDs on cold partial refreshes.
-    let staleKvFallback: ConsolidatedCatalogCacheV2 | null = null;
     if (options.env.GATEWAY_KV) {
       try {
         const freshKv = await options.env.GATEWAY_KV.get<ConsolidatedCatalogCacheV2>(
@@ -1311,11 +1359,10 @@ async function runDeduplicatedLiveMultiRefresh(
         );
         if (isUsableConsolidatedCache(freshKv, nowMs)) {
           if (isFreshConsolidatedCache(freshKv, nowMs)) {
-            memoryConsolidatedEntry = buildMemoryConsolidatedEntry(freshKv);
             nextRetryAllowedAtMs = 0;
-            return memoryConsolidatedEntry.kvResult;
+            return adoptCatalog(freshKv, nowMs).kvResult;
           }
-          staleKvFallback = freshKv;
+          adoptCatalog(freshKv, nowMs);
         }
       } catch {
         // Non-fatal KV read error — proceed to live refresh
@@ -1338,26 +1385,16 @@ async function runDeduplicatedLiveMultiRefresh(
       fetchedEntries.push(...batchRes);
     }
 
-    const providerCacheMap = {} as Record<
-      SyncedCatalogProviderId,
-      {
-        readonly ids: readonly string[];
-        readonly source: CatalogSyncSource;
-        readonly syncedAt: string | null;
-        readonly reason?: string;
-      }
-    >;
+    const providerCacheMap: Partial<Record<SyncedCatalogProviderId, CachedProviderCatalog>> = {};
     let anyLive = false;
     let openrouterIds: string[] = [];
     const recoveredProviders: SyncedCatalogProviderId[] = [];
 
     for (const { provider, raw } of fetchedEntries) {
       // A partial refresh must not reopen previously filtered routes or wipe valid cached IDs on cold isolates.
-      const previous =
-        memoryConsolidatedEntry?.raw.providers[provider] ?? staleKvFallback?.providers?.[provider];
-      const previousIsUsable = Boolean(
-        previous?.syncedAt && nowMs - Date.parse(previous.syncedAt) < CATALOG_SYNC_MAX_STALE_MS,
-      );
+      const previous = memoryConsolidatedEntry?.raw.providers[provider];
+      const previousIsUsable = previous?.syncedAt &&
+        catalogAgeWithin(Date.parse(previous.syncedAt), nowMs, CATALOG_SYNC_MAX_STALE_MS);
       if (raw.source === 'fallback-catalog' && previousIsUsable && previous) {
         providerCacheMap[provider] =
           previous.source === 'provider-offline'
@@ -1412,13 +1449,17 @@ async function runDeduplicatedLiveMultiRefresh(
       quantization,
     };
 
+    // Another request may have adopted a newer KV snapshot during the network fan-out.
+    if (memoryConsolidatedEntry && memoryConsolidatedEntry.raw.fetchedAtMs > observedAtMs) {
+      return memoryConsolidatedEntry.memoryResult;
+    }
     const entry = buildMemoryConsolidatedEntry(record);
 
     if (anyLive) {
       nextRetryAllowedAtMs = 0;
       memoryConsolidatedEntry = entry;
 
-      // Single consolidated KV write (24h KV TTL + 10m logical SWR freshness!)
+      // Single consolidated KV write (24h KV TTL + 10m logical SWR freshness)
       if (options.env.GATEWAY_KV) {
         const kvWrite = options.env.GATEWAY_KV
           .put(KV_CATALOG_LIVE_KEY, JSON.stringify(record), {
@@ -1492,24 +1533,24 @@ export async function fetchLiveProviderCatalogIds(
   const nowMs = options.nowMs ?? Date.now();
   const spec = PROVIDER_SYNC_SPECS[provider];
 
-  if (
-    memoryConsolidatedEntry &&
-    nowMs - memoryConsolidatedEntry.raw.fetchedAtMs < CATALOG_SYNC_MAX_STALE_MS
-  ) {
-    if (!isFreshConsolidatedCache(memoryConsolidatedEntry.raw, nowMs)) {
+  const memory = currentCatalog(nowMs);
+  if (memory) {
+    if (!isFreshConsolidatedCache(memory.raw, nowMs)) {
       scheduleBackgroundMultiRefresh(options, nowMs);
     }
-    return memoryConsolidatedEntry.memoryResult.providers[provider];
+    return memory.memoryResult.providers[provider];
   }
 
   const singleMem = memorySingleProviderCaches.get(provider);
-  if (singleMem && nowMs - singleMem.fetchedAtMs < CATALOG_SYNC_TTL_MS) {
-    return {
-      provider,
-      ids: singleMem.idSet,
-      source: 'memory-cache',
-      syncedAt: singleMem.syncedAt,
-    };
+  const cached: ProviderCatalogSyncResult | null = singleMem ? {
+    provider,
+    ids: singleMem.idSet,
+    source: singleMem.offlineReason ? 'provider-offline' : 'memory-cache',
+    syncedAt: singleMem.syncedAt,
+    ...(singleMem.offlineReason ? { reason: singleMem.offlineReason } : {}),
+  } : null;
+  if (singleMem && cached && catalogAgeWithin(singleMem.fetchedAtMs, nowMs, CATALOG_SYNC_TTL_MS)) {
+    return cached;
   }
 
   if (options.env.GATEWAY_KV) {
@@ -1519,11 +1560,11 @@ export async function fetchLiveProviderCatalogIds(
         'json',
       );
       if (isUsableConsolidatedCache(consolidatedKv, nowMs)) {
-        memoryConsolidatedEntry = buildMemoryConsolidatedEntry(consolidatedKv);
-        if (!isFreshConsolidatedCache(consolidatedKv, nowMs)) {
+        const entry = adoptCatalog(consolidatedKv, nowMs);
+        if (!isFreshConsolidatedCache(entry.raw, nowMs)) {
           scheduleBackgroundMultiRefresh(options, nowMs);
         }
-        return memoryConsolidatedEntry.kvResult.providers[provider];
+        return entry.kvResult.providers[provider];
       }
 
       // Backward-compatible read fallback for legacy per-provider KV keys
@@ -1533,9 +1574,9 @@ export async function fetchLiveProviderCatalogIds(
       );
       if (
         legacyKv &&
-        Array.isArray(legacyKv.ids) &&
+        isIdList(legacyKv.ids) &&
         typeof legacyKv.fetchedAtMs === 'number' &&
-        nowMs - legacyKv.fetchedAtMs < CATALOG_SYNC_TTL_MS
+        catalogAgeWithin(legacyKv.fetchedAtMs, nowMs, CATALOG_SYNC_TTL_MS)
       ) {
         const idSet = new Set(legacyKv.ids);
         memorySingleProviderCaches.set(provider, { ...legacyKv, idSet });
@@ -1552,13 +1593,15 @@ export async function fetchLiveProviderCatalogIds(
   }
 
   const live = await fetchSingleProviderLive(provider, options, nowMs);
-  if (live.source === 'fallback-catalog' && singleMem &&
-      nowMs - singleMem.fetchedAtMs < CATALOG_SYNC_MAX_STALE_MS) {
-    return { provider, ids: singleMem.idSet, source: 'memory-cache', syncedAt: singleMem.syncedAt };
+  if (live.source === 'fallback-catalog' && singleMem && cached &&
+      catalogAgeWithin(singleMem.fetchedAtMs, nowMs, CATALOG_SYNC_MAX_STALE_MS)) {
+    return cached;
   }
   const idSet = new Set(live.ids);
-  if (live.source === 'live-fetch' && live.syncedAt) {
+  if ((live.source === 'live-fetch' || live.source === 'provider-offline') && live.syncedAt &&
+      (memorySingleProviderCaches.get(provider)?.fetchedAtMs ?? 0) <= nowMs) {
     memorySingleProviderCaches.set(provider, {
+      ...(live.source === 'provider-offline' ? { offlineReason: live.reason ?? 'offline' } : {}),
       ids: live.ids,
       syncedAt: live.syncedAt,
       fetchedAtMs: nowMs,
@@ -1586,14 +1629,12 @@ export async function fetchLiveMultiProviderCatalogSync(
 ): Promise<MultiProviderCatalogSyncResult> {
   const nowMs = options.nowMs ?? Date.now();
 
-  if (
-    memoryConsolidatedEntry &&
-    nowMs - memoryConsolidatedEntry.raw.fetchedAtMs < CATALOG_SYNC_MAX_STALE_MS
-  ) {
-    if (!isFreshConsolidatedCache(memoryConsolidatedEntry.raw, nowMs)) {
+  const memory = currentCatalog(nowMs);
+  if (memory) {
+    if (!isFreshConsolidatedCache(memory.raw, nowMs)) {
       scheduleBackgroundMultiRefresh(options, nowMs);
     }
-    return memoryConsolidatedEntry.memoryResult;
+    return memory.memoryResult;
   }
 
   if (options.env.GATEWAY_KV) {
@@ -1603,11 +1644,11 @@ export async function fetchLiveMultiProviderCatalogSync(
         'json',
       );
       if (isUsableConsolidatedCache(cachedKv, nowMs)) {
-        memoryConsolidatedEntry = buildMemoryConsolidatedEntry(cachedKv);
-        if (!isFreshConsolidatedCache(cachedKv, nowMs)) {
+        const entry = adoptCatalog(cachedKv, nowMs);
+        if (!isFreshConsolidatedCache(entry.raw, nowMs)) {
           scheduleBackgroundMultiRefresh(options, nowMs);
         }
-        return memoryConsolidatedEntry.kvResult;
+        return entry.kvResult;
       }
     } catch {
       // Ignore KV read errors and proceed to live fetch

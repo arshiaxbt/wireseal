@@ -4,26 +4,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { AlertTriangle, Home, RotateCcw } from 'lucide-react';
-
-const RSC_CONNECTION_CLOSED_RE = /^Connection closed\.?$/i;
-const DB_OR_SERVER_STACK_RE = /(?:neon|postgres|drizzle|pg-core|database|sql|@wireseal\/db)/i;
-
-function shouldSuppressClientTelemetry(
-  error: Error,
-  documentHidden: boolean,
-  pageUnloading: boolean,
-): boolean {
-  const stack = typeof error.stack === 'string' ? error.stack : '';
-  if (DB_OR_SERVER_STACK_RE.test(stack)) return false;
-  const msg = (error.message || '').trim();
-  if ((error.name === '' || error.name === 'Error') && RSC_CONNECTION_CLOSED_RE.test(msg)) {
-    return true;
-  }
-  if ((documentHidden || pageUnloading) && error.name === 'AbortError') {
-    return true;
-  }
-  return false;
-}
+import { useReportBoundaryError } from '@/hooks/use-report-boundary-error';
 
 export default function GlobalRouteError({
   error,
@@ -32,52 +13,7 @@ export default function GlobalRouteError({
   readonly error: Error & { digest?: string };
   readonly reset: () => void;
 }) {
-  const reportedRef = React.useRef<string | null>(null);
-  const unloadingRef = React.useRef(false);
-
-  React.useEffect(() => {
-    const markUnloading = () => {
-      unloadingRef.current = true;
-    };
-    window.addEventListener('pagehide', markUnloading);
-    window.addEventListener('beforeunload', markUnloading);
-    return () => {
-      window.removeEventListener('pagehide', markUnloading);
-      window.removeEventListener('beforeunload', markUnloading);
-    };
-  }, []);
-
-  React.useEffect(() => {
-    console.error('[Wireseal Error Boundary]', error);
-    const key = `${error.name}:${error.message}:${error.digest ?? ''}`;
-    if (reportedRef.current === key) return;
-    reportedRef.current = key;
-
-    const documentHidden =
-      typeof document !== 'undefined' && document.visibilityState === 'hidden';
-    const pageUnloading = unloadingRef.current;
-    if (shouldSuppressClientTelemetry(error, documentHidden, pageUnloading)) {
-      return;
-    }
-
-    void fetch('/api/telemetry/error', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      keepalive: true,
-      body: JSON.stringify({
-        name: error.name || 'Error',
-        message: error.message || 'Uncaught route error',
-        stack: typeof error.stack === 'string' ? error.stack.slice(0, 3_500) : undefined,
-        digest: error.digest,
-        route: typeof window !== 'undefined' ? window.location.pathname : undefined,
-        source: 'route-error-boundary',
-        documentHidden,
-        pageUnloading,
-      }),
-    }).catch(() => {
-      // Fire-and-forget telemetry never blocks UI recovery
-    });
-  }, [error]);
+  useReportBoundaryError(error, 'route-error-boundary');
 
   return (
     <div className="mx-auto flex min-h-[70dvh] w-full max-w-lg flex-col items-center justify-center p-6 text-center">
@@ -91,18 +27,8 @@ export default function GlobalRouteError({
             Something went wrong
           </h1>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            An unexpected runtime error occurred while rendering this view. Your keys and session
-            remain safe.
+            This page couldn’t load. Try again or return to Models.
           </p>
-          {error.message && (
-            <p
-              dir="ltr"
-              className="mt-2 truncate rounded-lg border border-border bg-inset px-3 py-1.5 font-mono text-[11px] text-failed"
-              title={error.message}
-            >
-              {error.message}
-            </p>
-          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-2 pt-1">

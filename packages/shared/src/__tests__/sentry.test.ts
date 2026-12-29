@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildSentryEnvelope,
   captureSentryException,
+  diagnosticBundleStack,
+  diagnosticErrorName,
   parseSentryDsn,
   redactSentryString,
   SENTRY_CAPTURE_TIMEOUT_MS,
@@ -350,5 +352,30 @@ describe('captureSentryException', () => {
     expect(ok).toBe(false);
     expect(seenRedirect).toBe('manual');
     expect(bodyCancelled).toBe(true);
+  });
+});
+
+describe('minimal browser diagnostics', () => {
+  it('limits names to known classes and preserves DOM errors', () => {
+    expect(diagnosticErrorName('NotFoundError')).toBe('NotFoundError');
+    expect(diagnosticErrorName('fixture-input')).toBe('Error');
+    expect(diagnosticErrorName(['TypeError'])).toBe('Error');
+    expect(diagnosticErrorName(new TypeError().name)).toBe('TypeError');
+  });
+
+  it('retains stack order and valid chunk positions only, even after a second pass', () => {
+    const stack = [
+      'Error: fixture-input',
+      '  at render (https://example.test/_next/static/chunks/123456ab.js?request=a:26:12)',
+      'render@https://example.test/_next/static/chunks/483-12345abc.js:37:56',
+      '  at /home/fixture-input/worker.js:1:2',
+      '  at /_next/static/chunks/fixture-input.js:10:20',
+      '  at /_next/static/chunks/1234abcd.js:9999999999999999999999:10',
+    ].join('\n');
+    const minimal = diagnosticBundleStack(stack);
+    expect(minimal).toBe('at /_next/static/chunks/123456ab.js:26:12\nat /_next/static/chunks/483-12345abc.js:37:56');
+    expect(diagnosticBundleStack(minimal)).toBe(minimal);
+    expect(diagnosticBundleStack(null)).toBe('');
+    expect(diagnosticBundleStack((minimal + '\n').repeat(50)).length).toBeLessThan(3_500);
   });
 });

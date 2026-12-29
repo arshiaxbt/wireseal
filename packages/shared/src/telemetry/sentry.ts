@@ -336,15 +336,18 @@ function parseStackFrames(stack: string | undefined): SentryStackFrame[] {
 }
 
 const STANDARD_ERROR_TYPES = new Set([
-  'AbortError', 'AggregateError', 'EvalError', 'RangeError', 'ReferenceError',
+  'AbortError', 'AggregateError', 'EvalError', 'NotFoundError', 'RangeError', 'ReferenceError',
   'SyntaxError', 'TimeoutError', 'TypeError', 'URIError',
 ]);
+
+export function diagnosticErrorName(name: unknown): string {
+  return typeof name === 'string' && STANDARD_ERROR_TYPES.has(name) ? name : 'Error';
+}
 
 /** Use a fixed vocabulary for operational logs, including arbitrary thrown values. */
 export function diagnosticErrorType(error: unknown): string {
   try {
-    const name = error instanceof Error ? error.name : undefined;
-    if (name && STANDARD_ERROR_TYPES.has(name)) return name;
+    return diagnosticErrorName(error instanceof Error ? error.name : undefined);
   } catch {
     // A nonstandard exception may have a throwing name getter.
   }
@@ -358,6 +361,21 @@ function bundleFilename(filename: string | undefined): string {
   if (chunk) return chunk[0];
   const worker = path.match(/(?:^|\/)((?:worker|index)\.m?js)$/);
   return worker?.[1] ?? '<bundle>';
+}
+
+/** Keep generated browser bundle positions in stack order, without hosts, paths or function names. */
+export function diagnosticBundleStack(stack: unknown): string {
+  if (typeof stack !== 'string') return '';
+  const lines: string[] = [];
+  for (const raw of stack.slice(0, 16_384).split('\n')) {
+    const frame = parseSingleStackLine(raw.trim());
+    if (!frame || !Number.isSafeInteger(frame.lineno) || !Number.isSafeInteger(frame.colno)) continue;
+    const file = bundleFilename(frame.filename);
+    if (!file.startsWith('/_next/')) continue;
+    lines.push(`at ${file}:${frame.lineno}:${frame.colno}`);
+    if (lines.length === 20) break;
+  }
+  return lines.join('\n');
 }
 
 function normalizeException(error: unknown, omitDetails = false): {

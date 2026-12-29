@@ -39,7 +39,8 @@ vi.mock('@/lib/admin-controls', async (importOriginal) => ({
   readAdminRuntimeControlsWithStatus: async () => mockAdminControls.current,
 }));
 
-vi.mock('@wireseal/shared/telemetry/sentry', () => ({
+vi.mock('@wireseal/shared/telemetry/sentry', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@wireseal/shared/telemetry/sentry')>(),
   captureSentryException: mockCaptureSentry,
 }));
 

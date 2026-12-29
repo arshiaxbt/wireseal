@@ -68,6 +68,7 @@ describe('instrumentation onRequestError Next.js protocol probe filter', () => {
         environment: 'production',
         release: '5.4.0',
         route: '/keys/page',
+        omitExceptionDetails: true,
         tags: {
           method: 'GET',
           routerKind: 'App Router',
@@ -76,4 +77,13 @@ describe('instrumentation onRequestError Next.js protocol probe filter', () => {
       },
     );
   });
+});
+
+it('does not use the incoming path or an arbitrary request method as fallback metadata', async () => {
+  mockCaptureSentryException.mockClear();
+  await onRequestError(new Error('example'), { ...SAMPLE_REQUEST, path: '/verify/example', method: 'EXAMPLE' }, {});
+  expect(mockCaptureSentryException).toHaveBeenCalledWith(
+    expect.any(String), expect.any(Error),
+    expect.objectContaining({ route: 'unknown', omitExceptionDetails: true, tags: expect.objectContaining({ method: 'other' }) }),
+  );
 });

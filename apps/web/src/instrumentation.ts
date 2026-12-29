@@ -106,9 +106,10 @@ export async function onRequestError(
       service: 'wireseal-web',
       environment,
       release: '5.4.0',
-      route: context.routePath || request.path,
+      route: context.routePath || 'unknown',
+      omitExceptionDetails: true,
       tags: {
-        method: request.method,
+        method: /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(request.method) ? request.method : 'other',
         routerKind: context.routerKind ?? 'app',
         routeType: context.routeType ?? 'unknown',
       },

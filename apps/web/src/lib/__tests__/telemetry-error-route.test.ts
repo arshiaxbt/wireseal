@@ -8,7 +8,8 @@ const { mockCaptureSentryException, mockReadRuntimeEnvVar } = vi.hoisted(() => (
   ),
 }));
 
-vi.mock('@wireseal/shared/telemetry/sentry', () => ({
+vi.mock('@wireseal/shared/telemetry/sentry', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@wireseal/shared/telemetry/sentry')>(),
   captureSentryException: mockCaptureSentryException,
 }));
 
@@ -59,8 +60,65 @@ describe('POST /api/telemetry/error external translation DOM noise filter', () =
     expect(mockCaptureSentryException).toHaveBeenCalledTimes(1);
     expect(mockCaptureSentryException).toHaveBeenCalledWith(
       'https://public@o1.ingest.sentry.io/1',
-      expect.objectContaining({ name, message }),
-      expect.objectContaining({ service: 'wireseal-web', route: '/models' }),
+      expect.objectContaining({ name, message: '' }),
+      expect.objectContaining({ service: 'wireseal-web', route: '/models', omitExceptionDetails: true }),
     );
+  });
+});
+
+describe('minimal browser diagnostics', () => {
+  beforeEach(() => { mockCaptureSentryException.mockClear(); });
+
+  it('sanitizes older clients again at the route before forwarding to Sentry', async () => {
+    const input = {
+      name: 'custom-input', message: 'custom-input', route: '/ar/verify/custom-input?q=example',
+      source: 'custom-input', digest: 'custom-input',
+      stack: 'at custom-input (https://example.test/_next/static/chunks/123456ab.js:19:7)\nat /custom-input:1:2',
+    };
+    expect((await report(input, '198.51.100.3')).status).toBe(204);
+    expect(mockCaptureSentryException).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ name: 'Error', message: '', stack: 'at /_next/static/chunks/123456ab.js:19:7' }),
+      expect.objectContaining({ route: '/verify', tags: { source: 'error-boundary' }, omitExceptionDetails: true }),
+    );
+  });
+
+  it('keeps the approved source and numeric digest, drops unknown routes and avoids server frames', async () => {
+    await report({ name: 'Error', route: '/unknown', source: 'global-error-boundary', digest: '13846' }, '198.51.100.4');
+    expect(mockCaptureSentryException).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ stack: '' }),
+      expect.objectContaining({ route: undefined, tags: { source: 'global-error-boundary', digest: '13846' } }),
+    );
+  });
+
+  it.each([{}, { source: 'unused' }])('drops empty events', async (input) => {
+    expect((await report(input, '198.51.100.5')).status).toBe(204);
+    expect(mockCaptureSentryException).not.toHaveBeenCalled();
+  });
+
+  it.each(['abort', 'timeout', 'oversize'] as const)('ends %s with a released reader even when cancel stalls', async (reason) => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn(() => new Promise<void>(() => {}));
+      const controller = new AbortController();
+      const body = new ReadableStream<Uint8Array>({
+        start(stream) { if (reason === 'oversize') stream.enqueue(new Uint8Array(8_193)); },
+        cancel,
+      });
+      const request = new Request('https://example.test/api/telemetry/error', {
+        method: 'POST', signal: controller.signal, body, duplex: 'half',
+      } as RequestInit);
+      const pending = POST(request);
+      if (reason === 'abort') controller.abort();
+      let status: number | undefined;
+      void pending.then((r) => { status = r.status; });
+      await vi.advanceTimersByTimeAsync(reason === 'timeout' ? 5_000 : 1);
+      expect(status).toBe(reason === 'oversize' ? 413 : 204);
+      expect(body.locked).toBe(false);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(mockCaptureSentryException).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
   });
 });

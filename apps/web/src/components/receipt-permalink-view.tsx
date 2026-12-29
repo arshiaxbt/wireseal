@@ -4,14 +4,7 @@ import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import Link from 'next/link';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Clock } from 'lucide-react';
 import { isValidReceiptModelMatch } from '@wireseal/shared/models';
-import {
-  canonicalReceiptPayload,
-  verifyReceipt,
-  type Ed25519PublicJwk,
-  type WiresealJwks,
-} from '@wireseal/shared/crypto/receipt';
-import { verifyEd25519Pure } from '@wireseal/shared/crypto/ed25519-verify';
-import type { WiresealReceipt } from '@wireseal/shared/headers';
+import { verifySignatureServerSide } from '@/lib/receipt-signature';
 import { fetchPublicJwks, findReceiptById } from '@/lib/wireseal-data';
 import { getPublicApiBaseUrl } from '@/lib/public-env';
 import {
@@ -23,65 +16,8 @@ import { getReceiptPermalinkCopy } from '@/lib/receipt-permalink-i18n';
 import { formatProviderShort } from '@/lib/catalog-utils';
 import { localizePath } from '@/lib/i18n/routing';
 import type { Locale } from '@/lib/i18n/types';
-import { WiresealLogo } from './wireseal-logo';
+import { ReceiptSeal } from './receipt-seal';
 import { ReceiptPermalinkActions } from './receipt-permalink-actions';
-
-function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
-  const padded = input.replace(/-/g, '+').replace(/_/g, '/');
-  const padLen = (4 - (padded.length % 4)) % 4;
-  const binary = atob(padded + '='.repeat(padLen));
-  const out = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let i = 0; i < binary.length; i++) {
-    out[i] = binary.charCodeAt(i);
-  }
-  return out;
-}
-
-async function verifySignatureServerSide(
-  receipt: WiresealReceipt,
-  jwks: WiresealJwks,
-): Promise<{ readonly status: 'valid' | 'invalid' | 'missing-key'; readonly kid?: string }> {
-  const matching = jwks.keys.filter((k) => k.kid === receipt.keyId);
-  const candidates: readonly Ed25519PublicJwk[] = matching.length > 0 ? matching : jwks.keys;
-  if (candidates.length === 0) {
-    return { status: 'missing-key' };
-  }
-
-  const { signature, merkleIndex: _idx, merkleRoot: _root, ...core } = receipt;
-  let sigBytes: Uint8Array<ArrayBuffer>;
-  try {
-    sigBytes = base64UrlToBytes(signature);
-  } catch {
-    return { status: 'invalid' };
-  }
-  const messageBytes = new TextEncoder().encode(canonicalReceiptPayload(core));
-
-  for (const jwk of candidates) {
-    try {
-      const publicKey = await globalThis.crypto.subtle.importKey(
-        'jwk',
-        { kty: 'OKP', crv: 'Ed25519', x: jwk.x, ext: true },
-        { name: 'Ed25519' },
-        true,
-        ['verify'],
-      );
-      if (await verifyReceipt(receipt, publicKey)) {
-        return { status: 'valid', kid: jwk.kid };
-      }
-    } catch {
-      try {
-        const rawKey = base64UrlToBytes(jwk.x);
-        if (await verifyEd25519Pure(sigBytes, messageBytes, rawKey)) {
-          return { status: 'valid', kid: jwk.kid };
-        }
-      } catch {
-        // Try next candidate JWK
-      }
-    }
-  }
-
-  return { status: 'invalid' };
-}
 
 function StatusRow({
   label,
@@ -208,6 +144,7 @@ export async function ReceiptPermalinkView({
           </p>
         </header>
 
+        <ReceiptSeal proof={null} locale={locale} />
         <div className="flex flex-wrap items-center gap-4 text-xs">
           <Link
             href={verifyHref}
@@ -256,9 +193,6 @@ export async function ReceiptPermalinkView({
       <header className="space-y-1.5 border-b border-border pb-5">
         <div className="flex items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
-            <div className="mt-0.5 shrink-0">
-              <WiresealLogo size={24} />
-            </div>
             <div className="min-w-0 space-y-1">
               <h1 dir="ltr" className={`${pageTitle} break-all font-mono`}>
                 {receipt.modelServed}
@@ -292,6 +226,7 @@ export async function ReceiptPermalinkView({
         </div>
 
         <ReceiptPermalinkActions
+          key={`${receipt.receiptId}:${receipt.signature}:${receipt.merkleIndex}`}
           receipt={receipt}
           permalinkUrl={permalinkUrl}
           badgeMarkdown={badgeMarkdown}
@@ -348,17 +283,21 @@ export async function ReceiptPermalinkView({
               {receipt.modelRequested} → {receipt.modelServed}
             </bdi>
           }
-          tone={modelFailed ? 'failed' : 'verified'}
+          tone={modelFailed ? 'failed' : sigCheck.status === 'valid' ? 'verified' : 'neutral'}
         />
 
         <StatusRow
           label={copy.merkleLabel}
           value={isCompacted ? copy.merkleCompacted : copy.merklePending}
           detail={isCompacted ? <bdi dir="ltr">leaf #{receipt.merkleIndex}</bdi> : undefined}
-          tone={isCompacted ? 'verified' : 'neutral'}
+          tone="neutral"
         />
 
-        <StatusRow label={copy.zdrLabel} value={zdrStatus.label} tone={zdrStatus.tone} />
+        <StatusRow
+          label={copy.zdrLabel}
+          value={zdrStatus.label}
+          tone={sigCheck.status === 'valid' ? zdrStatus.tone : 'neutral'}
+        />
       </dl>
 
       {/* Collapsible Technical Proof Details */}

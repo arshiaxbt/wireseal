@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { MCP_APPS_MARKDOWN } from '@/lib/mcp-server-card';
 import { ACCOUNT_HELP, CATALOG_SUMMARY, EXHAUSTION_HELP, ROUTING_HELP } from '@wireseal/shared/discovery';
 import {
   ALL_MODELS,
@@ -153,6 +154,8 @@ ${ROUTING_HELP} ${EXHAUSTION_HELP}
 ## Base URLs & Authentication
 - **OpenAI-Compatible Base URL:** \`${API_URL}/v1\` (\`Authorization: Bearer wsl_live_...\`)
 - **Anthropic Messages API (Claude Code):** \`${API_URL}/v1/messages\` (\`x-api-key: wsl_live_...\`, \`anthropic-version: 2023-06-01\`)
+- [The Kyoto Test](${APP_URL}/kyoto) includes an Apache-2.0 SSE fixture for local testing.
+- ${MCP_APPS_MARKDOWN}
 - **Streamable HTTP MCP Endpoint:** \`${API_URL}/mcp\` (OAuth 2.1 PKCE + Bearer)
 - **Agent Authentication Spec:** ${APP_URL}/auth.md
 - **Self-Serve Key Generation:** ${APP_URL}/keys (Scoped Virtual Keys, expiry \`1..365d\`, \`1..120 RPM\`, model allowlists, auto-modifiers)
@@ -272,6 +275,16 @@ export function renderRouteMarkdown(rawPath: string): {
 
   if (normalized === '/') {
     return { status: 200, markdown: renderHomeMarkdown() };
+  }
+  if (normalized === '/kyoto') {
+    return {
+      status: 200,
+      markdown: `# The Kyoto Test
+
+Can your AI client keep 京都 and Zürich apart when every UTF-8 byte arrives separately?
+
+[Replay the test](${APP_URL}/kyoto) locally with no signup or inference. Choose whole SSE frames or split UTF-8 bytes and CRLF boundaries. Compare indexed weather calls against a naive decoder and isolate a first-frame HTTP 429 after a keepalive. Download kyoto.json (Apache-2.0) with exact byte chunks, expected calls and a separate error case. The page includes a Node.js reproduction command.`,
+    };
   }
   if (normalized === '/developers' || normalized === '/docs') {
     return { status: 200, markdown: renderDevelopersMarkdown() };
@@ -579,6 +592,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
 - **Direct Browser Streaming:** Streams directly from your browser to \`${API_URL}/v1/chat/completions\` using your own \`wsl_live_\` key (Zero-Operator-AI-Spend).
 - **Local-Only History:** Threads, messages, and image attachments are stored solely in browser IndexedDB (\`wireseal_chat_v1\`).
 - **Composable Modifiers:** Toggle \`:never-stop\`, \`:zdr\`, \`:redact\`, \`:online\`, and \`:cache\` inline (\`:zdr\` and \`:online\` are strictly mutually exclusive).
+- **See what leaves:** Hold Alt in a nonempty composer or use the preview button to estimate redactions and compact savings locally.
 - **Cryptographic Verification:** Every assistant turn includes a clickable Ed25519 receipt badge linking directly to Proof Drawer inspection and \`${APP_URL}/verify\`.
 
 - **Canonical URL:** ${APP_URL}/chat
@@ -623,7 +637,9 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
 - **X (Twitter):** ${WIRESEAL_X_URL}
 - **LinkedIn:** ${WIRESEAL_LINKEDIN_URL}
 - **Model Catalog:** ${totalModels} verified free models (${ALL_MODELS.length} LLMs + ${MEDIA_MODELS.length} Multimodal & Decision models) across ${PROVIDER_LIST.length} recurring zero-card providers.
-- **Included at $0.00 (Dec 2026 Policy):** OpenAI Chat/Responses, Anthropic \`/v1/messages\`, Calibrated Decisions (\`/v1/decisions\`), Streamable HTTP MCP (\`/mcp\`), Ed25519 receipts + 15-minute C2SP Merkle compaction, Scoped Virtual Keys, and all 8 modifiers (\`:zdr\`, \`:redact\`, \`:compact\`, \`:cache\`, \`:online\`, \`:never-stop\`, \`:fast\`, \`:fallback\`).
+- ${MCP_APPS_MARKDOWN}
+- [The Kyoto Test](${APP_URL}/kyoto) includes an Apache-2.0 fixture for offline SSE replay.
+- **Included at $0.00:** OpenAI Chat/Responses, Anthropic \`/v1/messages\`, Calibrated Decisions (\`/v1/decisions\`), Streamable HTTP MCP (\`/mcp\`), Ed25519 receipts + 15-minute C2SP Merkle compaction, Scoped Virtual Keys, and all 8 modifiers (\`:zdr\`, \`:redact\`, \`:compact\`, \`:cache\`, \`:online\`, \`:never-stop\`, \`:fast\`, \`:fallback\`).
 - **Comparison Note:** OpenRouter charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) as of Dec 2026 and $4 per 1,000 search results for \`:online\`; Wireseal provides \`:online\` at $0.00 on your connected pools.
 - **Commercial AGPL-3.0 License & Hosting Support:** Commercial licensing or Enterprise SLA via \`support@wireseal.dev\`. Optional crypto support for hosting (ETH / USDC): \`0xarshia.eth\` (\`0xcd0b67a61e5e8f4616c19e421e929813b6d947df\`). See ${APP_URL}/pricing#support.
 - **Get Started:** ${APP_URL}/keys`,
@@ -650,7 +666,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
       },
       '/verify': {
         title: 'Wireseal Ed25519 Receipt & C2SP Merkle Verifier',
-        summary: `Verify Ed25519 cryptographic receipts and RFC 6962 C2SP Merkle tile inclusion proofs offline against ${API_URL}/.well-known/wireseal-jwks.json and ${API_URL}/v1/transparency/checkpoint.`,
+        summary: `Verify Ed25519 cryptographic receipts and RFC 6962 C2SP Merkle tile inclusion proofs offline against ${API_URL}/.well-known/wireseal-jwks.json and ${API_URL}/v1/transparency/checkpoint. Inspect each sibling hash and compare the computed root with the signed checkpoint. [The Kyoto Test](${APP_URL}/kyoto) exercises byte-level SSE decoding.`,
       },
       '/status': {
         title: 'Wireseal Live Model Registry & Uptime Telemetry',

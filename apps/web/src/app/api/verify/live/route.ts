@@ -13,6 +13,7 @@ import {
   decryptUserProviderCredentialForModel,
   resolveCredentialActor,
 } from '@/lib/credentials-store';
+import { checkCookieMutationCsrf } from '@/lib/csrf';
 import {
   getCloudflareEnv,
   readRuntimeEnvVar,
@@ -293,7 +294,22 @@ export async function POST(request: Request) {
 
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const headerProviderKey = request.headers.get(WIRESEAL_HEADERS.PROVIDER_KEY)?.trim() || '';
+  const authHeader = (
+    request.headers.get('authorization') ??
+    reqHeaders.get('authorization') ??
+    ''
+  ).trim();
+  const hasExplicitApiAuth = Boolean(headerProviderKey) || /^Bearer\s+wsl_/i.test(authHeader);
+  if (!hasExplicitApiAuth) {
+    const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+    if (csrfError) return csrfError;
+  }
+
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
   const isSignedInActor = Boolean(actor && !actor.isDemo);
 
   const rateLimitKey = isSignedInActor
@@ -318,7 +334,6 @@ export async function POST(request: Request) {
   let providerApiKey: string | null = null;
   let targetProvider: UpstreamProviderId | undefined = parsed.data.upstreamOverride;
 
-  const headerProviderKey = request.headers.get(WIRESEAL_HEADERS.PROVIDER_KEY)?.trim() || '';
   if (targetProvider && !allowedProviders.has(targetProvider)) {
     return NextResponse.json(
       {

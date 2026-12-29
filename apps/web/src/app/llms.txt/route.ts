@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { MCP_APPS_MARKDOWN } from '@/lib/mcp-server-card';
 import { ACCOUNT_HELP, EXHAUSTION_HELP, GATEWAY_VERSION, ROUTING_HELP } from '@wireseal/shared/discovery';
 import {
   ALL_MODELS,
@@ -81,6 +82,8 @@ export async function GET() {
     `- [Connect Guide, SDKs & MCP](${appUrl}/connect): Drop-in configuration for @wireseal/sdk, Python wireseal, Claude Code, Cursor, Cline, OpenCode, and Streamable HTTP MCP.`,
     `- [Scoped Virtual Keys & Usage Analytics](${appUrl}/keys): Self-serve key minting (expiry, 1..120 RPM, allowlists, auto-modifiers), 24h/7d/30d analytics, and ${MAX_CREDENTIALS_PER_USER}-slot AES-256-GCM BYOK vault.`,
     `- [Ed25519 & C2SP Merkle Verifier](${appUrl}/verify): Offline browser WebCrypto receipt verifier, Merkle inclusion proof checker, and silent-swap drift telemetry.`,
+    `- [The Kyoto Test](${appUrl}/kyoto) replays interleaved SSE tool calls byte by byte with a downloadable Apache-2.0 fixture. No inference or signup required.`,
+    `- ${MCP_APPS_MARKDOWN}`,
     `- [Live Telemetry Observatory](${appUrl}/observatory) compares speed, TTFT, uptime and 429 rates alongside model identity matches and silent swaps from saved receipts.`,
     `- [Live Model Status & Uptime](${appUrl}/status): Real-time availability, 24h uptime sparklines, p50 TTFT, and quantization status.`,
     '',

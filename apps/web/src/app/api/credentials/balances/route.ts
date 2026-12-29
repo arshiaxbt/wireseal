@@ -27,6 +27,7 @@ export interface CredentialBalancesPayload {
 }
 
 const BALANCE_TIMEOUT_MS = 3_000;
+const CLOUDFLARE_ACCOUNT_ID_RE = /^[a-f0-9]{32}$/i;
 const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
 
 function withPrivateCacheHeaders<T extends Response>(response: T): T {
@@ -79,6 +80,7 @@ async function fetchOpenRouterBalance(apiKey: string): Promise<ProviderBalanceSu
   try {
     const res = await fetch('https://openrouter.ai/api/v1/key', {
       method: 'GET',
+      redirect: 'manual',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'HTTP-Referer': 'https://wireseal.dev',
@@ -87,6 +89,16 @@ async function fetchOpenRouterBalance(apiKey: string): Promise<ProviderBalanceSu
       },
       signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS),
     });
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      return {
+        ok: false,
+        isFreeTier: true,
+        limitRemaining: null,
+        usageDaily: null,
+        label: 'Redirect blocked',
+      };
+    }
     if (!res.ok) {
       return {
         ok: false,
@@ -131,9 +143,14 @@ async function fetchOpenRouterBalance(apiKey: string): Promise<ProviderBalanceSu
 async function fetchElevenLabsBalance(apiKey: string): Promise<ProviderBalanceSummary> {
   try {
     const res = await fetch('https://api.elevenlabs.io/v1/user/subscription', {
+      redirect: 'manual',
       headers: { 'xi-api-key': apiKey, Accept: 'application/json' },
       signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS),
     });
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Redirect blocked' };
+    }
     if (!res.ok) {
       return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: `HTTP ${res.status}` };
     }
@@ -157,9 +174,14 @@ async function fetchAiHordeBalance(apiKey: string): Promise<ProviderBalanceSumma
   try {
     const effectiveKey = apiKey === 'zero-signup-cloud' || !apiKey ? '0000000000' : apiKey;
     const res = await fetch('https://stablehorde.net/api/v2/find_user', {
+      redirect: 'manual',
       headers: { apikey: effectiveKey, Accept: 'application/json' },
       signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS),
     });
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Redirect blocked' };
+    }
     if (!res.ok) {
       return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: `HTTP ${res.status}` };
     }
@@ -186,6 +208,7 @@ async function fetchBearerProbeBalance(
   try {
     const normalizedToken = token.replace(/^Bearer\s+/i, '').trim();
     const res = await fetch(endpoint, {
+      redirect: 'manual',
       headers: {
         Authorization: `Bearer ${normalizedToken}`,
         Accept: 'application/json',
@@ -193,6 +216,10 @@ async function fetchBearerProbeBalance(
       },
       signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS),
     });
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Redirect blocked' };
+    }
     if (!res.ok) {
       return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: `HTTP ${res.status}` };
     }
@@ -227,19 +254,27 @@ async function fetchBearerProbeBalance(
 async function fetchCloudflareNeuronsStatus(rawKey: string): Promise<ProviderBalanceSummary> {
   const { token, accountId: oauthAcc } = unwrapOAuthAccessToken(rawKey);
   const parsed = parseCloudflareByokCredential(rawKey);
-  const accountId = oauthAcc || parsed?.accountId;
+  const accountId = (oauthAcc || parsed?.accountId)?.trim();
   const apiToken = parsed?.apiToken || token;
   if (!accountId || !apiToken) {
     return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Missing Account ID' };
+  }
+  if (!CLOUDFLARE_ACCOUNT_ID_RE.test(accountId)) {
+    return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Invalid Account ID' };
   }
   try {
     const res = await fetch(
       `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/models/search?per_page=1`,
       {
+        redirect: 'manual',
         headers: { Authorization: `Bearer ${apiToken}`, Accept: 'application/json' },
         signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS),
       },
     );
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Redirect blocked' };
+    }
     if (!res.ok) {
       return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: `HTTP ${res.status}` };
     }
@@ -272,7 +307,10 @@ export async function GET(request: Request) {
 async function handleGet(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
 
   if (!actor) {
     return NextResponse.json(

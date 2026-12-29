@@ -108,7 +108,10 @@ export async function GET(request: Request) {
 async function handleGet(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
-  const actor = await resolveCredentialActor(reqHeaders, { requestUrl });
+  const actor = await resolveCredentialActor(reqHeaders, {
+    requestUrl,
+    disableCookieCache: true,
+  });
 
   if (!actor) {
     return NextResponse.json(

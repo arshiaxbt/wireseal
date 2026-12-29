@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { MCP_APPS_MARKDOWN } from '@/lib/mcp-server-card';
 import { ACCOUNT_HELP, EXHAUSTION_HELP, GATEWAY_VERSION, ROUTING_HELP } from '@wireseal/shared/discovery';
 import {
   ALL_MODELS,
@@ -83,6 +84,8 @@ export async function GET() {
     `- [Scoped Virtual Keys, Usage Analytics & BYOK Vault](${appUrl}/keys): Mint Scoped Virtual Keys (\`expiresInDays\`, \`rateLimitMax\` 1..120 RPM, \`scopePreset\` \`all|zdr|fast|flagship|custom\`, \`allowedModels\` allowlist, per-key auto-\`:redact\`/\`:compact\`/\`:cache\`), inspect 7d/30d Usage Analytics (daily charts, per-key & per-model breakdown, zero-PII recent logs), connect 1-Click OAuth (${PROVIDER_LIST.filter((p) => p.oauthSupported).map((p) => p.name).join(', ')}), enable zero-signup cloud pools (AI Horde, BlockRun, Kilo Gateway), store up to ${MAX_CREDENTIALS_PER_USER} AES-256-GCM BYOK slots across ${providerCount} zero-card providers, and save up to ${MAX_USER_ROUTING_PRESETS} reusable failover combos (${MAX_COMBO_STEPS} steps each).`,
     `- [Connect Guide & Official SDKs](${appUrl}/connect): Ready-to-paste setup snippets for Official TypeScript SDK (\`@wireseal/sdk\`), Native Vercel AI SDK Provider (\`@wireseal/ai-sdk-provider\` & \`@wireseal/sdk/ai-sdk\`), Official Python SDK (\`wireseal\` + \`AsyncWireseal\`), OpenAI Python/JS SDKs, Anthropic SDKs, Claude Code, Codex CLI, Cursor, Windsurf, Zed, Continue, Aider, Cline, Roo Code, Kilo Code, OpenWebUI, n8n, Streamable HTTP MCP, composable modifiers reference, granular \`provider\` routing, cURL, and the \`wireseal init\` CLI.`,
     `- [Authenticity Center & Browser Verifier](${appUrl}/verify): Client-side WebCrypto Ed25519 signature verifier and RFC 6962 C2SP Merkle inclusion proof checker, live silent-swap and tool-hijack drift radar, failover simulator, and public JWKS inspector.`,
+    `- [The Kyoto Test](${appUrl}/kyoto) replays interleaved SSE tool calls byte by byte with a downloadable Apache-2.0 fixture. No inference or signup required.`,
+    `- ${MCP_APPS_MARKDOWN}`,
     `- [Live Free LLM Registry & Status](${appUrl}/status): Continuous availability telemetry, 24-hour uptime sparklines, p50 time-to-first-token (TTFT), active quantization audit status, provider ZDR posture, and per-provider free-tier limits.`,
     `- [Concise AI Summary (llms.txt)](${appUrl}/llms.txt): Compact high-level overview of Wireseal V5.0 designed for rapid single-pass ingestion by AI assistants and search crawlers.`,
     `- [OpenAPI 3.1 Specification](${appUrl}/openapi.json): Complete OpenAPI 3.1 (v${GATEWAY_VERSION}) JSON schema covering chat completions, Anthropic messages, OpenAI responses, MCP, Calibrated Decisions (/v1/decisions), all 8 media/RAG routes, Scoped Keys, Multi-Day Telemetry, receipts, status, incidents, and C2SP checkpoints.`,

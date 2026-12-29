@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { MCP_APPS_MARKDOWN } from '@/lib/mcp-server-card';
 import { ACCOUNT_HELP, CATALOG, EXHAUSTION_HELP, GATEWAY_VERSION, ROUTING_HELP } from '@wireseal/shared/discovery';
 import {
   ALL_MODELS,
@@ -33,6 +34,8 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v${GATEWAY_VERSION})
 - **Custom Failover Combos:** Up to ${MAX_USER_ROUTING_PRESETS} saved \`wireseal/combo/<slug>\` chains (${MAX_COMBO_STEPS} steps each)
 - **Included Features ($0.00):**
   - OpenAI Chat Completions (\`/v1/chat/completions\`), Responses (\`/v1/responses\`), Anthropic Messages (\`/v1/messages\`), Calibrated Decisions (\`/v1/decisions\`), Multimodal routes, and Streamable HTTP MCP (\`/mcp\`)
+  - ${MCP_APPS_MARKDOWN}
+  - [The Kyoto Test](https://wireseal.dev/kyoto) includes an Apache-2.0 fixture for offline SSE replay.
   - Per-response Ed25519 cryptographic receipts (100% signed; persisted to D1 on incidents, 1% default sampling, or \`X-Wireseal-Persist-Receipt: true\`) + RFC 6962 C2SP Merkle compactor (15-minute cadence, up to 500 persisted receipts per batch)
   - All 8 composable modifiers: \`:zdr\`, \`:fast\`, \`:fallback\`, \`:never-stop\`, \`:redact\`, \`:compact\`, \`:online\` (live web search included at $0.00 vs $4 per 1,000 search results on OpenRouter), \`:cache\` ($0 edge exact-match caching)
   - 24h / 7d / 30d Usage Analytics Dashboard (zero prompt logging)

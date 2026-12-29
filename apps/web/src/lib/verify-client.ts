@@ -5,6 +5,7 @@ import { isValidReceiptModelMatch } from '@wireseal/shared/models';
 import {
   buildInclusionProofFromTiles,
   hashLeaf,
+  hashNode,
   verifyCheckpoint,
   verifyInclusionProof,
 } from '@wireseal/shared/crypto/merkle';
@@ -134,18 +135,18 @@ async function verifyEd25519WithJwk(
   signatureBytes: Uint8Array<ArrayBuffer>,
   messageBytes: Uint8Array<ArrayBuffer>,
   jwk: Ed25519PublicJwk,
-): Promise<boolean> {
+): Promise<{ valid: boolean; ed25519Ms: number; engine: 'WebCrypto' | 'JS' } | null> {
   if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519' || !jwk.x) {
-    return false;
+    return null;
   }
   let rawPublicKey: Uint8Array<ArrayBuffer>;
   try {
     rawPublicKey = base64UrlToBytes(jwk.x);
   } catch {
-    return false;
+    return null;
   }
   if (rawPublicKey.byteLength !== 32) {
-    return false;
+    return null;
   }
 
   const subtle = typeof globalThis.crypto !== 'undefined' ? globalThis.crypto.subtle : undefined;
@@ -169,14 +170,23 @@ async function verifyEd25519WithJwk(
 
     if (publicKey) {
       try {
-        return await subtle.verify(ED25519_ALGORITHM, publicKey, signatureBytes, messageBytes);
+        const start = performance.now();
+        const valid = await subtle.verify(
+          ED25519_ALGORITHM,
+          publicKey,
+          signatureBytes,
+          messageBytes,
+        );
+        return { valid, ed25519Ms: performance.now() - start, engine: 'WebCrypto' };
       } catch {
         // Fall through to pure-JS RFC 8032 verification
       }
     }
   }
 
-  return verifyEd25519Pure(signatureBytes, messageBytes, rawPublicKey);
+  const start = performance.now();
+  const valid = await verifyEd25519Pure(signatureBytes, messageBytes, rawPublicKey);
+  return { valid, ed25519Ms: performance.now() - start, engine: 'JS' };
 }
 
 function canonicalizeValue(value: unknown): unknown {
@@ -380,7 +390,11 @@ function canonicalReceiptPayload(payload: WiresealReceiptPayload): string {
   return JSON.stringify(canonicalizeValue(payload));
 }
 
-export type BrowserVerifyResult =
+export type BrowserVerifyResult = {
+  /** Time inside the signature operation only. Excludes key lookup and import. */
+  readonly ed25519Ms?: number;
+  readonly engine?: 'WebCrypto' | 'JS';
+} & (
   | {
       readonly ok: true;
       readonly signatureValid: true;
@@ -396,7 +410,8 @@ export type BrowserVerifyResult =
       readonly modelMatched: boolean;
       readonly durationMs?: number;
       readonly kid?: string;
-    };
+    }
+);
 
 export type BrowserMerkleVerifyResult =
   | {
@@ -406,6 +421,7 @@ export type BrowserMerkleVerifyResult =
       readonly treeSize: number;
       readonly rootHashB64: string;
       readonly proofDepth: number;
+      readonly path: Awaited<ReturnType<typeof traceMerklePath>>;
       readonly checkpointOrigin: string;
       readonly durationMs: number;
     }
@@ -416,6 +432,7 @@ export type BrowserMerkleVerifyResult =
     }
   | {
       readonly status: 'pending';
+      readonly rootHashB64: string;
       readonly leafHashB64: string;
       readonly merkleIndex: number;
       readonly treeSize: number;
@@ -499,7 +516,7 @@ async function fetchClientJwksMemoized(forceRefresh = false): Promise<readonly E
   if (forceRefresh) {
     cachedClientJwks = null;
   }
-  const promise = fetch('/api/jwks')
+  const promise = fetch('/api/jwks', { redirect: 'manual' })
     .then(async (res) => {
       if (!res.ok) return [] as readonly Ed25519PublicJwk[];
       const fetched = (await res.json()) as WiresealJwks;
@@ -643,6 +660,7 @@ export async function verifyReceiptInBrowser(
       return {
         ok: false,
         code: 'missingJwk',
+        kid: receiptToVerify.keyId,
         reason: `No public Ed25519 JWK found for kid "${receiptToVerify.keyId}".`,
         signatureValid: false,
         modelMatched: isValidReceiptModelMatch(receiptToVerify).ok,
@@ -650,9 +668,13 @@ export async function verifyReceiptInBrowser(
     }
 
     let verifiedJwk: Ed25519PublicJwk | undefined;
+    let timing: Pick<BrowserVerifyResult, 'ed25519Ms' | 'engine'> = {};
     for (const candidate of candidates) {
       try {
-        if (await verifyEd25519WithJwk(signatureBytes, messageBytes, candidate)) {
+        const result = await verifyEd25519WithJwk(signatureBytes, messageBytes, candidate);
+        if (!result) continue;
+        timing = { ed25519Ms: result.ed25519Ms, engine: result.engine };
+        if (result.valid) {
           verifiedJwk = candidate;
           break;
         }
@@ -670,6 +692,7 @@ export async function verifyReceiptInBrowser(
         signatureValid: true,
         modelMatched: true,
         durationMs,
+        ...timing,
         kid: verifiedJwk.kid,
       };
     }
@@ -680,6 +703,7 @@ export async function verifyReceiptInBrowser(
         signatureValid: true,
         modelMatched: false,
         durationMs,
+        ...timing,
         kid: verifiedJwk.kid,
         reason: `Signed incident receipt: upstream silent swap detected (requested ${receiptToVerify.upstreamModelRequested ?? receiptToVerify.modelRequested}, returned ${receiptToVerify.upstreamModelReturned ?? receiptToVerify.modelServed}).`,
       };
@@ -691,6 +715,7 @@ export async function verifyReceiptInBrowser(
         signatureValid: true,
         modelMatched: false,
         durationMs,
+        ...timing,
         kid: verifiedJwk.kid,
         reason:
           modelCheck.reason ??
@@ -700,6 +725,8 @@ export async function verifyReceiptInBrowser(
     if (!modelCheck.ok) {
       return {
         ok: false,
+        ...timing,
+        kid: receiptToVerify.keyId,
         code: 'mismatch',
         signatureValid: false,
         modelMatched: false,
@@ -710,6 +737,8 @@ export async function verifyReceiptInBrowser(
     }
     return {
       ok: false,
+      ...timing,
+      kid: receiptToVerify.keyId,
       code: 'invalidSignature',
       signatureValid: false,
       modelMatched: true,
@@ -754,6 +783,54 @@ function bytesToHex(bytes: Uint8Array): string {
   return hex;
 }
 
+// Only trace paths accepted by the shared RFC 6962 verifier. On an uneven
+// right edge, an unpaired node advances a level without consuming a sibling.
+export async function traceMerklePath(
+  leaf: Uint8Array,
+  index: number,
+  treeSize: number,
+  proof: readonly Uint8Array[],
+) {
+  let hash = leaf;
+  let position = index;
+  let last = treeSize - 1;
+  let level = 0;
+  const steps = [];
+  for (const sibling of proof) {
+    while (position > 0 && position === last && position % 2 === 0) {
+      position /= 2;
+      last /= 2;
+      level++;
+    }
+    const left = position % 2 === 1;
+    hash = left ? await hashNode(sibling, hash) : await hashNode(hash, sibling);
+    steps.push({
+      level,
+      side: left ? 'L' : 'R',
+      sibling: bytesToBase64(sibling),
+      parent: bytesToBase64(hash),
+    });
+    position = Math.floor(position / 2);
+    last = Math.floor(last / 2);
+    level++;
+  }
+  return { steps, computedRoot: bytesToBase64(hash) };
+}
+
+export async function verifyReceiptProofInBrowser(
+  receipt: WiresealReceipt,
+  jwks: WiresealJwks,
+  apiBaseUrl: string,
+) {
+  const [signature, merkle] = await Promise.all([
+    verifyReceiptInBrowser(receipt, jwks),
+    verifyReceiptMerkleInclusionInBrowser(receipt, jwks, undefined, apiBaseUrl),
+  ]);
+  return { signature, merkle };
+}
+
+export type BrowserProof = Awaited<ReturnType<typeof verifyReceiptProofInBrowser>>;
+
 export async function verifyReceiptMerkleInclusionInBrowser(
   receiptToVerify: WiresealReceipt,
   hydratedJwks: WiresealJwks,
@@ -783,7 +860,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
     //    when the public /v1/transparency/checkpoint edge cache lags behind a freshly minted proof).
     const suppliedProof = supplied?.merkleProof;
     if (suppliedProof && suppliedProof.checkpointNote && candidates.length > 0) {
-      const origin = suppliedProof.origin || 'wireseal.dev/transparency/v1';
+      const origin = 'wireseal.dev/transparency/v1';
       let verifiedSuppliedCp: Awaited<ReturnType<typeof verifyCheckpoint>> | null = null;
       for (const jwk of candidates) {
         try {
@@ -801,6 +878,8 @@ export async function verifyReceiptMerkleInclusionInBrowser(
         verifiedSuppliedCp &&
         verifiedSuppliedCp.valid &&
         verifiedSuppliedCp.treeSize !== undefined &&
+        suppliedProof.treeSize === verifiedSuppliedCp.treeSize &&
+        (!suppliedProof.origin || suppliedProof.origin === verifiedSuppliedCp.origin) &&
         verifiedSuppliedCp.rootHash &&
         verifiedSuppliedCp.origin &&
         (!suppliedProof.leafHashHex ||
@@ -833,6 +912,12 @@ export async function verifyReceiptMerkleInclusionInBrowser(
               treeSize: verifiedSuppliedCp.treeSize,
               rootHashB64: cpRootB64,
               proofDepth: proofBytes.length,
+              path: await traceMerklePath(
+                leafHash,
+                suppliedProof.index,
+                verifiedSuppliedCp.treeSize,
+                proofBytes,
+              ),
               checkpointOrigin: verifiedSuppliedCp.origin,
               durationMs,
             };
@@ -852,6 +937,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
     const apiBase = (apiBaseUrlOverride || getPublicApiBaseUrl()).replace(/\/+$/, '');
     const checkpointRes = await fetch(`${apiBase}/v1/transparency/checkpoint`, {
       method: 'GET',
+      redirect: 'manual',
       headers: { Accept: 'text/plain' },
     });
     if (!checkpointRes.ok) {
@@ -909,6 +995,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
     if (merkleIndex >= verifiedCp.treeSize) {
       return {
         status: 'pending',
+        rootHashB64: bytesToBase64(verifiedCp.rootHash),
         leafHashB64,
         merkleIndex,
         treeSize: verifiedCp.treeSize,
@@ -919,6 +1006,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
     const tileFetcher = async (tilePath: string): Promise<Uint8Array | null> => {
       const tileRes = await fetch(`${apiBase}/v1/transparency/${tilePath}`, {
         method: 'GET',
+        redirect: 'manual',
       });
       if (tileRes.status === 404) return null;
       if (!tileRes.ok) {
@@ -957,6 +1045,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
       treeSize: verifiedCp.treeSize,
       rootHashB64: bytesToBase64(verifiedCp.rootHash),
       proofDepth: proof.length,
+      path: await traceMerklePath(leafHash, merkleIndex, verifiedCp.treeSize, proof),
       checkpointOrigin: verifiedCp.origin,
       durationMs,
     };

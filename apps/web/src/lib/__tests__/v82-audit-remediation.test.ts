@@ -905,7 +905,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       }
     });
 
-    it('aligns README wireseal-verify version, llms-full.txt 5.2.1, and OG_IMAGE_URL /og-image.png?v=51', async () => {
+    it('aligns README wireseal-verify version, llms-full.txt 5.2.1, and OG_IMAGE_URL /og-image.png?v=53', async () => {
       const verifyCliPkg = JSON.parse(
         readFileSync(resolve(REPO_ROOT, 'packages/verify-cli/package.json'), 'utf8'),
       ) as { version: string };
@@ -921,7 +921,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       const llmsFull = await llmsFullRes.text();
       expect(llmsFull).toContain('v5.2.1');
 
-      expect(OG_IMAGE_URL).toBe('/og-image.png?v=51');
+      expect(OG_IMAGE_URL).toBe('/og-image.png?v=53');
 
       const ogPng = readFileSync(resolve(WEB_ROOT, 'public/og-image.png'));
       expect(ogPng.byteLength).toBeGreaterThan(1000);

@@ -20,7 +20,9 @@ import {
 } from 'lucide-react';
 import { getNeverStopChainForModel, MAX_COMBO_STEPS } from '@wireseal/shared/models';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
-import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
+import { useAccountQuotas } from '@/hooks/use-account-quotas';
+import { foldChainPools, liveChainRoutes } from '@/lib/chain-pools';
+import { toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
@@ -82,9 +84,13 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     `${chainIds.join(',')}:${zdrOnly}`,
   );
   const [quickChainsOpen, setQuickChainsOpen] = React.useState(false);
+  const titleRef = React.useRef<HTMLHeadingElement>(null);
+  const [foldPinned, setFoldPinned] = React.useState(false);
+  const [foldHeld, setFoldHeld] = React.useState(false);
+  const folded = foldPinned || foldHeld;
   const wasOpenRef = React.useRef(false);
 
-  useDialogFocusTrap(drawerRef, open && mounted);
+  useDialogFocusTrap(drawerRef, open && mounted, { initialFocusRef: titleRef });
 
   React.useEffect(() => {
     setMounted(true);
@@ -101,12 +107,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   );
 
   const entryHasLiveZdr = React.useCallback(
-    (entry: EnrichedModelEntry) =>
-      entry.model.routes.some(
-        (r) =>
-          r.privacyPolicy === 'zdr' &&
-          evaluateRouteHealth(r, { offlineProviders: offlineProviderSet }).live,
-      ),
+    (entry: EnrichedModelEntry) => liveChainRoutes(entry, offlineProviderSet, true).length > 0,
     [offlineProviderSet],
   );
 
@@ -191,6 +192,8 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     const justOpened = open && !wasOpenRef.current;
     wasOpenRef.current = open;
     if (!justOpened) return;
+    setFoldPinned(false);
+    setFoldHeld(false);
     setZdrFilteredNotice(0);
     setQuickChainsOpen(false);
     const validInitial = initialModelIds.filter((id) => {
@@ -237,13 +240,41 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
       if (paletteOpen || keyModalOpen || proofTargetOpen || calculatorOpen) return;
+      if (
+        (e.key === ' ' || e.code === 'Space') &&
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey
+      ) {
+        if (
+          e.target instanceof Element &&
+          e.target.closest(
+            'input,textarea,button,select,summary,a[href],[contenteditable],[role="button"],[role="textbox"]',
+          )
+        )
+          return;
+        e.preventDefault();
+        if (!e.repeat) setFoldHeld(true);
+      }
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
       }
     }
+    const release = () => setFoldHeld(false);
+    function onKeyUp(e: KeyboardEvent) {
+      if (e.key === ' ' || e.code === 'Space') release();
+    }
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', release);
+    };
   }, [open, onClose, paletteOpen, keyModalOpen, proofTargetOpen, calculatorOpen]);
 
   const chainEntries = React.useMemo(
@@ -272,13 +303,8 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   const uniqueProvidersInChain = React.useMemo(() => {
     const set = new Set<string>();
     for (const entry of chainEntries) {
-      for (const route of entry.model.routes) {
-        if (
-          evaluateRouteHealth(route, { offlineProviders: offlineProviderSet }).live &&
-          (!zdrOnly || route.privacyPolicy === 'zdr')
-        ) {
-          set.add(formatProviderShort(route.provider));
-        }
+      for (const route of liveChainRoutes(entry, offlineProviderSet, zdrOnly)) {
+        set.add(formatProviderShort(route.provider));
       }
     }
     return Array.from(set);
@@ -363,7 +389,12 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <GitBranch className="size-4 text-verified" aria-hidden="true" />
-                  <h2 id="chain-drawer-title" className="text-sm font-semibold tracking-tight">
+                  <h2
+                    ref={titleRef}
+                    tabIndex={-1}
+                    id="chain-drawer-title"
+                    className="text-sm font-semibold tracking-tight outline-none"
+                  >
                     {t.home.autoSwitchChain} ({chainEntries.length}/{MAX_COMBO_STEPS})
                   </h2>
                 </div>
@@ -385,10 +416,24 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
             <div className="flex-1 space-y-5 overflow-y-auto p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
               {/* Ordered Step Ladder (Execution Order First) */}
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-muted-foreground">
-                    {t.extras.chainDrawer.executionOrder}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="me-auto text-[11px] font-medium text-muted-foreground">
+                    {folded ? 'Upstream providers' : t.extras.chainDrawer.executionOrder}
                   </span>
+                  <button
+                    type="button"
+                    title="Fold by Pool (Hold Space)"
+                    aria-label="Fold pools"
+                    aria-pressed={folded}
+                    aria-controls="chain-steps"
+                    onClick={() => setFoldPinned((prev) => !prev)}
+                    className="instrument-press inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border px-2.5 text-[11px] text-secondary-foreground hover:text-foreground aria-pressed:border-verified-border aria-pressed:bg-verified-bg aria-pressed:text-verified"
+                  >
+                    Fold pools
+                    <kbd className="hidden border-s border-current/20 ps-1.5 font-mono text-[10px] sm:inline">
+                      Hold Space
+                    </kbd>
+                  </button>
                   <button
                     type="button"
                     aria-pressed={zdrOnly}
@@ -476,21 +521,34 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                   </div>
                 )}
 
-                <div className="relative divide-y divide-border/70 border-y border-border">
+                <div
+                  id="chain-steps"
+                  className="relative divide-y divide-border/70 border-y border-border"
+                >
                   <AnimatePresence mode="popLayout" initial={false}>
-                    {chainEntries.map((entry, idx) => {
+                    {folded ? (
+                      <motion.div
+                        key="folded-pools"
+                        initial={
+                          reduceMotion ? false : { opacity: 0, transform: 'translateY(6px)' }
+                        }
+                        animate={{ opacity: 1, transform: 'translateY(0px)' }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: reduceMotion ? 0 : 0.16, ease: EASE_OUT }}
+                      >
+                        <FoldedPools
+                          entries={chainEntries}
+                          offlineProviders={offlineProviderSet}
+                          zdrOnly={zdrOnly}
+                        />
+                      </motion.div>
+                    ) : chainEntries.map((entry, idx) => {
                       const hasZdr = entryHasLiveZdr(entry);
                       const roleLabel = idx === 0 ? 'Primary' : 'Fallback';
                       const stepNumber = String(idx + 1).padStart(2, '0');
                       const pools = Array.from(
                         new Set(
-                          entry.model.routes
-                            .filter(
-                              (r) =>
-                                evaluateRouteHealth(r, { offlineProviders: offlineProviderSet })
-                                  .live &&
-                                (!zdrOnly || r.privacyPolicy === 'zdr'),
-                            )
+                          liveChainRoutes(entry, offlineProviderSet, zdrOnly)
                             .map((r) => formatProviderShort(r.provider)),
                         ),
                       );
@@ -744,7 +802,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                         {t.extras.chainDrawer.instantModelId}
                       </div>
                       <div className="text-[11px] text-muted-foreground">
-                        Pools:{' '}
+                        Providers:{' '}
                         <span className="text-foreground">
                           {uniqueProvidersInChain.length > 0
                             ? uniqueProvidersInChain.join(' · ')
@@ -827,5 +885,73 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
       )}
     </AnimatePresence>,
     document.body,
+  );
+}
+
+function FoldedPools({
+  entries,
+  offlineProviders,
+  zdrOnly,
+}: {
+  readonly entries: readonly EnrichedModelEntry[];
+  readonly offlineProviders: ReturnType<typeof toOfflineProviderSet>;
+  readonly zdrOnly: boolean;
+}) {
+  const { snapshot, nowMs, hydrated } = useAccountQuotas();
+  const { modelCount, providers, poolCount, zdrPools, singleProvider } = foldChainPools(
+    entries,
+    offlineProviders,
+    zdrOnly,
+    snapshot,
+    nowMs,
+  );
+
+  if (!hydrated)
+    return (
+      <p role="status" className="py-4 text-xs text-muted-foreground">
+        Checking quota pools…
+      </p>
+    );
+  return (
+    <div className="space-y-2 py-3 text-xs">
+      <p dir="ltr" role="status" className="font-mono leading-relaxed tabular-nums">
+        {modelCount} model{modelCount === 1 ? '' : 's'} → {providers.length} provider
+        {providers.length === 1 ? '' : 's'} → {poolCount} independent pool
+        {poolCount === 1 ? '' : 's'} · {zdrPools} ZDR-capable
+      </p>
+      {singleProvider && (
+        <p className="flex items-center gap-1.5 text-degraded">
+          <AlertTriangle className="size-3.5 shrink-0" />
+          Single point of failure · {formatProviderShort(singleProvider)} is the only{' '}
+          {providers.length > 1 ? 'ready' : 'live'} provider.
+        </p>
+      )}
+      <ul className="divide-y divide-border">
+        {providers.map((provider) => (
+          <li key={provider.id} className="flex items-baseline justify-between gap-3 py-2.5">
+            <div className="min-w-0">
+              <strong className="font-medium">{formatProviderShort(provider.id)}</strong>
+              {provider.zdr && (
+                <span className="ms-2 font-mono text-[10px] text-verified">ZDR</span>
+              )}
+              <p className="mt-1 wrap-anywhere text-[11px] text-secondary-foreground">
+                {provider.models.join(' · ')}
+              </p>
+            </div>
+            <span className="shrink-0 font-mono text-[11px] tabular-nums">
+              {provider.pools
+                ? `${provider.pools} pool${provider.pools === 1 ? '' : 's'}`
+                : provider.state === 'needs-setup'
+                  ? 'Needs setup'
+                  : provider.state}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-[11px] text-muted-foreground">
+        {poolCount === 0 && 'No ready pools. '}Each ready key slot or enabled free cloud pool counts
+        once per provider. Upstream accounts may share limits.
+      </p>
+    </div>
   );
 }

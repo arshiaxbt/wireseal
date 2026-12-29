@@ -21,6 +21,7 @@ import {
   readRuntimeEnvVar,
   resolveCredentialActor,
 } from '@/lib/credentials-store';
+import { checkCookieMutationCsrf } from '@/lib/csrf';
 
 const TestCredentialSchema = z
   .object({
@@ -932,6 +933,9 @@ export async function POST(request: Request) {
 async function handlePost(request: Request) {
   const requestUrl = new URL(request.url);
   const reqHeaders = await headers();
+  const csrfError = await checkCookieMutationCsrf(request, reqHeaders, requestUrl);
+  if (csrfError) return csrfError;
+
   const actor = await resolveCredentialActor(reqHeaders, {
     requestUrl,
     disableCookieCache: true,

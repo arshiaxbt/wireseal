@@ -154,6 +154,29 @@ describe('vault actions', () => {
     } } });
   }
 
+  it.each([
+    { summary: { ok: false, label: 'Timed out' }, status: 'unavailable', label: ui.poolUnknown },
+    { summary: { ok: true, catalogOnly: true, label: 'Catalog' }, status: 'catalog', label: 'Catalog reachable' },
+    { summary: { ok: true, label: '0/50 :free · UTC', freeModelDailyRequests: {
+      limit: 50, used: 50, remaining: 0, observedAtMs: Date.now(),
+    } }, status: 'exhausted', label: '0/50 :free · UTC' },
+  ])('keeps refresh available without a green quota badge when $status', async ({ summary, status, label }) => {
+    serveBalances(Promise.resolve(Response.json({ balances: { openrouter: {
+      ...summary, isFreeTier: true, limitRemaining: null, usageDaily: null,
+    } } })));
+    await mount('tab=sources');
+    await act(async () => { await invalidateAccountQuotas(); });
+    const badge = probe.find('data-balance-status', status);
+    expect(badge).toBeDefined();
+    expect(badge!.props.className).not.toContain('text-verified');
+    expect(poolBadge(label)).toBe(true);
+    await act(async () => {
+      probe.find('aria-label', getServerMessages('en').keys.refreshBalances)!.props.onClick!();
+    });
+    expect(poolBadge('New balance')).toBe(true);
+    expect(probe.find('data-balance-status', status)).toBeUndefined();
+  });
+
   it('shares the quota panel balance read and refreshes the same snapshot on demand', async () => {
     const reads = serveBalances(Promise.resolve(balanceReply('Initial balance')));
     await mount('tab=sources');

@@ -370,6 +370,7 @@ export const AR_KEYS_UI: KeysUiStrings = {
   poolSettingsError: 'تعذّر التأكد من المجموعات المفعّلة.',
   reloadPools: 'إعادة تحميل إعدادات المجموعات',
   poolUnknown: 'غير متاح',
+  catalogReachable: 'الكتالوج متاح',
   poolOAuthUpgrade: 'ترقية OAuth بنقرة واحدة',
   multiKeyRotation: 'تدوير متعدد المفاتيح ({count} {unit})',
   cfTokenPlaceholder: 'توكن Cloudflare API (أو accountId:apiToken)',

@@ -8,7 +8,9 @@ import { getAllGuidePageBySlug } from '@/app/guides/guides-catalog';
 import { getComparePageBySlug } from '@/lib/seo-guides-data';
 import { computeProviderQuotaStatus, createEmptyAccountQuotaSnapshot } from '@/lib/model-quota';
 
-const { rows } = vi.hoisted(() => ({ rows: vi.fn() }));
+const { rows, resolveSlot } = vi.hoisted(() => ({
+  rows: vi.fn(), resolveSlot: vi.fn(async () => String(crypto.randomUUID())),
+}));
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('@wireseal/db', async (original) => ({
   ...await original<typeof import('@wireseal/db')>(),
@@ -18,7 +20,7 @@ vi.mock('@/lib/credentials-store', () => ({
   resolveCredentialActor: async () => ({ isDemo: false, userId: crypto.randomUUID() }),
   getVaultMasterKey: async () => crypto.randomUUID(),
   readRuntimeEnvVar: async () => 'test',
-  resolveBalanceCredential: async () => crypto.randomUUID(),
+  resolveBalanceCredential: resolveSlot,
   normalizeKeyLabel: (value: string) => value,
 }));
 afterEach(() => {
@@ -134,6 +136,35 @@ describe('credential probes', () => {
     controller.abort();
     await pending;
     expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each(['kilo-gateway', 'bazaarlink', 'orcarouter', 'cartesia'] as const)(
+    'reports %s catalog reachability without treating arbitrary list metadata as credits', async provider => {
+      const result = await balances(Response.json({ data: [], credits: 12, remaining: 100 }), provider);
+      expect(result[provider]).toMatchObject({ ok: true, catalogOnly: true, limitRemaining: null, usageDaily: null });
+      const quota = computeProviderQuotaStatus(provider, {
+        ...createEmptyAccountQuotaSnapshot(0), signedIn: true, balances: result,
+        credentialCounts: { [provider]: 1 }, credentialModes: { [provider]: 'byok' },
+      }, Date.now());
+      expect(quota.source).not.toBe('live-balance');
+      expect(quota.balanceLabel).not.toBe(result[provider].label);
+    },
+  );
+
+  it.each([{}, { data: [], error: { message: 'denied' } }, { success: false, data: [] }])(
+    'never reports a 200 error or malformed catalog as active (%#)', async payload => {
+      const result = await balances(Response.json(payload), 'cartesia');
+      expect(result.cartesia).toMatchObject({ ok: false, limitRemaining: null });
+    },
+  );
+
+  it.each([true, false])('does not present a Workers AI model search as unspent neurons (success=%s)', async success => {
+    resolveSlot.mockResolvedValueOnce(crypto.randomUUID().replaceAll('-', '') + ':' + crypto.randomUUID());
+    const result = await balances(Response.json({ success, result: [] }), 'cloudflare-workers-ai');
+    const cf = result['cloudflare-workers-ai'];
+    expect(cf).toMatchObject({ ok: success, limitRemaining: null });
+    expect(cf.label).not.toContain('10,000');
+    if (success) expect(cf.catalogOnly).toBe(true);
   });
 
   it('never invents a full ElevenLabs quota on a malformed 200', async () => {

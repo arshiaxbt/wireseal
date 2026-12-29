@@ -370,6 +370,7 @@ export const KO_KEYS_UI: KeysUiStrings = {
   poolSettingsError: '사용 중인 풀을 확인하지 못했습니다.',
   reloadPools: '풀 설정 다시 불러오기',
   poolUnknown: '확인 불가',
+  catalogReachable: '카탈로그 연결 가능',
   poolOAuthUpgrade: '원클릭 OAuth로 전환',
   multiKeyRotation: '다중 키 로테이션 ({count} {unit})',
   cfTokenPlaceholder: 'Cloudflare API 토큰 (또는 accountId:apiToken)',

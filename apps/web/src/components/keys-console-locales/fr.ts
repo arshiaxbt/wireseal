@@ -370,6 +370,7 @@ export const FR_KEYS_UI: KeysUiStrings = {
   poolSettingsError: 'Impossible de confirmer les groupes actifs.',
   reloadPools: 'Recharger les paramètres des groupes',
   poolUnknown: 'Indisponible',
+  catalogReachable: 'Catalogue accessible',
   poolOAuthUpgrade: 'Passer à OAuth 1 clic',
   multiKeyRotation: 'Rotation multi-clés ({count} {unit})',
   cfTokenPlaceholder: 'Jeton API Cloudflare (ou accountId:apiToken)',

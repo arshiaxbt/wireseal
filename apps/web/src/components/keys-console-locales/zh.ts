@@ -370,6 +370,7 @@ export const ZH_KEYS_UI: KeysUiStrings = {
   poolSettingsError: '无法确认哪些资源池已启用。',
   reloadPools: '重新加载资源池设置',
   poolUnknown: '暂不可用',
+  catalogReachable: '目录可访问',
   poolOAuthUpgrade: '一键 OAuth 升级',
   multiKeyRotation: '多密钥轮换（{count} 个槽位）',
   cfTokenPlaceholder: 'Cloudflare API Token（或 accountId:apiToken）',

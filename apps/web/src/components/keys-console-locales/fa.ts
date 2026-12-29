@@ -370,6 +370,7 @@ export const FA_KEYS_UI: KeysUiStrings = {
   poolSettingsError: 'تأیید گروه‌های فعال ممکن نبود.',
   reloadPools: 'بارگیری دوباره تنظیمات گروه‌ها',
   poolUnknown: 'در دسترس نیست',
+  catalogReachable: 'فهرست در دسترس است',
   poolOAuthUpgrade: 'ارتقا با OAuth یک‌کلیکی',
   multiKeyRotation: 'چرخش چندکلیده ({count} {unit})',
   cfTokenPlaceholder: 'توکن API کلودفلر (یا accountId:apiToken)',

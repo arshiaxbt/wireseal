@@ -370,6 +370,7 @@ export const RU_KEYS_UI: KeysUiStrings = {
   poolSettingsError: 'Не удалось проверить, какие пулы включены.',
   reloadPools: 'Обновить настройки пулов',
   poolUnknown: 'Недоступно',
+  catalogReachable: 'Каталог доступен',
   poolOAuthUpgrade: 'Перейти на OAuth в 1 клик',
   multiKeyRotation: 'Ротация ключей ({count} {unit})',
   cfTokenPlaceholder: 'API-токен Cloudflare (или accountId:apiToken)',

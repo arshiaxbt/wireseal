@@ -370,6 +370,7 @@ export const JA_KEYS_UI: KeysUiStrings = {
   poolSettingsError: '有効なプールを確認できませんでした。',
   reloadPools: 'プール設定を再読み込み',
   poolUnknown: '確認できません',
+  catalogReachable: 'カタログに接続可能',
   poolOAuthUpgrade: 'ワンクリックOAuthへ切替',
   multiKeyRotation: '複数キーローテーション（{count} {unit}）',
   cfTokenPlaceholder: 'Cloudflare API Token（または accountId:apiToken）',

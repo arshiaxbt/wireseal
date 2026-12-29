@@ -15,6 +15,7 @@ import {
 
 export interface ProviderBalanceSummary {
   readonly ok: boolean;
+  readonly catalogOnly?: true;
   readonly isFreeTier: boolean;
   readonly limitRemaining: number | null;
   readonly usageDaily: number | null;
@@ -185,10 +186,18 @@ async function fetchAiHordeBalance(apiKey: string, signal: AbortSignal): Promise
   }
 }
 
-async function fetchBearerProbeBalance(
+// A model or voices listing proves only that the catalog responded. It cannot
+// establish account entitlement, remaining units or whether inference will work.
+function catalogReachable(): ProviderBalanceSummary {
+  return {
+    ok: true, catalogOnly: true, isFreeTier: true,
+    limitRemaining: null, usageDaily: null, label: 'Catalog reachable',
+  };
+}
+
+async function fetchCatalogStatus(
   endpoint: string,
   token: string,
-  fallbackLabel: string,
   signal: AbortSignal,
   extraHeaders?: Record<string, string>,
 ): Promise<ProviderBalanceSummary> {
@@ -208,38 +217,15 @@ async function fetchBearerProbeBalance(
     if (!res.ok) {
       return unavailable(`HTTP ${res.status}`);
     }
-    const json = JSON.parse(rawResponseBody) as {
-      balance?: number;
-      credits?: number;
-      remaining?: number;
-      data?: { limit_remaining?: number; credits?: number; balance?: number };
-    };
-    if (!json || typeof json !== 'object') {
-      return unavailable();
-    }
-    const rem =
-      typeof json.data?.limit_remaining === 'number'
-        ? json.data.limit_remaining
-        : typeof json.balance === 'number'
-          ? json.balance
-          : typeof json.credits === 'number'
-            ? json.credits
-            : typeof json.remaining === 'number'
-              ? json.remaining
-              : null;
-    return {
-      ok: true,
-      isFreeTier: true,
-      limitRemaining: rem,
-      usageDaily: null,
-      label: rem !== null ? `${fallbackLabel} · ${rem.toLocaleString()} rem` : `${fallbackLabel} Active`,
-    };
+    const json = JSON.parse(rawResponseBody);
+    if (!Array.isArray(json?.data) || json.error || json.success === false) return unavailable();
+    return catalogReachable();
   } catch (error) {
     return balanceFailure(error);
   }
 }
 
-async function fetchCloudflareNeuronsStatus(rawKey: string, signal: AbortSignal): Promise<ProviderBalanceSummary> {
+async function fetchCloudflareCatalogStatus(rawKey: string, signal: AbortSignal): Promise<ProviderBalanceSummary> {
   const { token, accountId: oauthAcc } = unwrapOAuthAccessToken(rawKey);
   const parsed = parseCloudflareByokCredential(rawKey);
   const accountId = (oauthAcc || parsed?.accountId)?.trim();
@@ -251,14 +237,14 @@ async function fetchCloudflareNeuronsStatus(rawKey: string, signal: AbortSignal)
     return unavailable('Invalid Account ID');
   }
   try {
-    const { response: res } = await fetchBoundedText(
+    const { response: res, rawResponseBody } = await fetchBoundedText(
       fetch,
       `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/models/search?per_page=1`,
       {
         headers: { Authorization: `Bearer ${apiToken}`, Accept: 'application/json' },
         signal,
       },
-      { timeoutMs: BALANCE_TIMEOUT_MS, maxBytes: 0 },
+      BALANCE_FETCH,
     );
     if (res.status >= 300 && res.status < 400) {
       return unavailable('Redirect blocked');
@@ -266,13 +252,9 @@ async function fetchCloudflareNeuronsStatus(rawKey: string, signal: AbortSignal)
     if (!res.ok) {
       return unavailable(`HTTP ${res.status}`);
     }
-    return {
-      ok: true,
-      isFreeTier: true,
-      limitRemaining: 10_000,
-      usageDaily: null,
-      label: '10,000 Neurons/day Active',
-    };
+    const json = JSON.parse(rawResponseBody);
+    if (json?.success !== true || !Array.isArray(json.result)) return unavailable();
+    return catalogReachable();
   } catch (error) {
     return balanceFailure(error);
   }
@@ -364,37 +346,33 @@ async function handleGet(request: Request) {
           summary = await fetchAiHordeBalance(token, request.signal);
           break;
         case 'cloudflare-workers-ai':
-          summary = await fetchCloudflareNeuronsStatus(effectiveRaw, request.signal);
+          summary = await fetchCloudflareCatalogStatus(effectiveRaw, request.signal);
           break;
         case 'kilo-gateway':
-          summary = await fetchBearerProbeBalance(
+          summary = await fetchCatalogStatus(
             'https://ai-gateway.kilo.ai/api/v1/models',
             token,
-            'Kilo Free',
             request.signal,
           );
           break;
         case 'bazaarlink':
-          summary = await fetchBearerProbeBalance(
+          summary = await fetchCatalogStatus(
             'https://api.bazaarlink.ai/v1/models',
             token,
-            'BazaarLink Free',
             request.signal,
           );
           break;
         case 'orcarouter':
-          summary = await fetchBearerProbeBalance(
+          summary = await fetchCatalogStatus(
             'https://api.orcarouter.ai/v1/models',
             token,
-            'OrcaRouter Free',
             request.signal,
           );
           break;
         case 'cartesia':
-          summary = await fetchBearerProbeBalance(
+          summary = await fetchCatalogStatus(
             'https://api.cartesia.ai/voices',
             token,
-            'Cartesia 20K cr/mo',
             request.signal,
             { 'Cartesia-Version': '2026-08-14' },
           );

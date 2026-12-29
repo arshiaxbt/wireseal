@@ -328,7 +328,8 @@ export function computeProviderQuotaStatus(
 
   const reported = snapshot.balances[provider];
   const daily = provider === 'openrouter' ? currentDailyCounter(reported, nowMs) : null;
-  const balance = reported?.freeModelDailyRequests && !daily ? undefined : reported;
+  const balance = reported?.catalogOnly || (reported?.freeModelDailyRequests && !daily)
+    ? undefined : reported;
   const effectiveDailyLimit = daily?.limit ?? baseLimit;
 
   // 2. Live upstream rate-limit header snapshot (freshest non-expired observation)

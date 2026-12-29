@@ -370,6 +370,7 @@ export const EN_KEYS_UI: KeysUiStrings = {
   poolSettingsError: 'Couldn’t confirm which pools are enabled.',
   reloadPools: 'Reload pool settings',
   poolUnknown: 'Unavailable',
+  catalogReachable: 'Catalog reachable',
   poolOAuthUpgrade: '1-Click OAuth upgrade',
   multiKeyRotation: 'Multi-key rotation ({count} {unit})',
   cfTokenPlaceholder: 'Cloudflare API Token (or accountId:apiToken)',

@@ -55,6 +55,8 @@ export function parseBalances(raw: unknown, snapshot: AccountQuotaSnapshot) {
     const value = (raw as Record<string, ProviderBalanceSummary>)[provider];
     if (!value || typeof value.label !== 'string' || typeof value.ok !== 'boolean' ||
         typeof value.isFreeTier !== 'boolean' ||
+        (value.catalogOnly !== undefined && (value.catalogOnly !== true || !value.ok ||
+          value.limitRemaining !== null || value.usageDaily !== null || value.freeModelDailyRequests)) ||
         (value.limitRemaining !== null && !Number.isFinite(value.limitRemaining)) ||
         (value.usageDaily !== null && !Number.isFinite(value.usageDaily))) return null;
     if (value.freeModelDailyRequests && !currentDailyCounter(value, Date.now())) continue;

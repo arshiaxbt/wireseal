@@ -646,7 +646,7 @@ describe('Web OWASP Hardening & OG Cache-Buster', () => {
           })),
         })),
       });
-      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ success: true }), { status: 200 }));
+      fetchMock.mockResolvedValueOnce(Response.json({ success: true, result: [] }));
       const okRes = await getBalances(new Request('https://wireseal.dev/api/credentials/balances'));
       expect(okRes.status).toBe(200);
       const okBody = (await okRes.json()) as {
@@ -657,7 +657,7 @@ describe('Web OWASP Hardening & OG Cache-Buster', () => {
         'https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/models/search?per_page=1',
       );
       expect((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.redirect).toBe('manual');
-      expect(okBody.balances['cloudflare-workers-ai']?.ok).toBe(true);
+      expect(okBody.balances['cloudflare-workers-ai']).toMatchObject({ ok: true, catalogOnly: true, limitRemaining: null });
     });
 
     it('L-3: uses canonical resolveBaseUrl instead of request.url.origin in link-email/verify catch fallback', async () => {

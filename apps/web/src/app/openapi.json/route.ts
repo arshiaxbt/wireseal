@@ -1611,11 +1611,12 @@ export async function GET() {
         },
         ProviderBalanceSummary: {
           type: 'object',
-          description: 'Live free-tier quota and remaining allowance summary for a connected provider.',
+          description: 'Result of a balance or catalog check for a connected provider.',
           required: ['ok', 'isFreeTier', 'label'],
           properties: {
-            ok: { type: 'boolean', description: 'Whether the live provider balance check succeeded.' },
-            isFreeTier: { type: 'boolean', description: 'Provider tier indicator. OpenRouter reports payment history separately from its free-model allowance.' },
+            ok: { type: 'boolean', description: 'Whether the provider check succeeded.' },
+            catalogOnly: { type: 'boolean', description: 'True for a successful model or voice listing. No account tier, remaining allowance or inference access was established.' },
+            isFreeTier: { type: 'boolean', description: 'Ignore when ok is false or catalogOnly is true. OpenRouter reports payment history separately from its free-model allowance.' },
             limitRemaining: { type: ['number', 'null'], description: 'Remaining provider units. For OpenRouter this is the per-key USD spending cap remaining.' },
             usageDaily: { type: ['number', 'null'], description: 'Daily usage in provider units. OpenRouter reports USD.' },
             freeModelDailyRequests: {
@@ -1634,12 +1635,12 @@ export async function GET() {
         },
         CredentialBalancesResponse: {
           type: 'object',
-          description: 'Live provider free-tier balance summaries keyed by upstream provider ID.',
+          description: 'Balance or catalog checks keyed by upstream provider ID.',
           required: ['balances'],
           properties: {
             balances: {
               type: 'object',
-              description: 'Map of upstream provider ID to live free-tier balance summary.',
+              description: 'Map of upstream provider ID to balance or catalog check.',
               additionalProperties: { $ref: '#/components/schemas/ProviderBalanceSummary' },
             },
           },
@@ -3141,13 +3142,13 @@ export async function GET() {
         get: {
           tags: ['Account & Keys'],
           summary:
-            'Fetch live connected provider free-tier quota status for the authenticated user (RAM-only decrypt, Cache-Control: no-store)',
+            'Check connected provider balances or catalog reachability',
           description:
-            'Decrypts connected provider credentials strictly in volatile RAM to query live upstream free-tier remaining allowances without persisting plaintext.',
+            'Uses credentials in memory to query provider balances or listings. Catalog-only checks return no remaining units.',
           security: [{ SessionCookieAuth: [] }],
           responses: {
             '200': {
-              description: 'Live free-tier quota status keyed by upstream provider ID.',
+              description: 'Balance and catalog status keyed by upstream provider ID.',
               content: {
                 'application/json': {
                   schema: { $ref: '#/components/schemas/CredentialBalancesResponse' },

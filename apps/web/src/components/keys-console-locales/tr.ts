@@ -370,6 +370,7 @@ export const TR_KEYS_UI: KeysUiStrings = {
   poolSettingsError: 'Hangi havuzların etkin olduğu doğrulanamadı.',
   reloadPools: 'Havuz ayarlarını yeniden yükle',
   poolUnknown: 'Kullanılamıyor',
+  catalogReachable: 'Kataloğa erişilebiliyor',
   poolOAuthUpgrade: 'Tek Tık OAuth yükseltmesi',
   multiKeyRotation: 'Çoklu anahtar rotasyonu ({count} {unit})',
   cfTokenPlaceholder: 'Cloudflare API Token (veya accountId:apiToken)',

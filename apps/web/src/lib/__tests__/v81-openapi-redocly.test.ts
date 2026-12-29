@@ -408,6 +408,9 @@ describe('V8.1 OpenAPI 3.1 Redocly Compliance & Ora.ai 100% API Readiness', () =
     }
 
     const spec = (await getRes.json()) as OpenApiDocument;
+    expect(spec.components.schemas.ProviderBalanceSummary?.properties).toMatchObject({
+      catalogOnly: { type: 'boolean', description: expect.stringContaining('listing') },
+    });
     const expectedPortalPaths = [
       '/api/keys',
       '/api/keys/telemetry',

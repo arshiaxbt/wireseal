@@ -106,6 +106,15 @@ describe('account quota and balance transport', () => {
     expect(fetcher.mock.calls.every(([, init]) => init?.redirect === 'manual')).toBe(true);
   });
 
+  it('rejects a catalog-only probe with contradictory remaining units', async () => {
+    fetcher.mockResolvedValueOnce(quotas('cartesia'))
+      .mockResolvedValueOnce(Response.json({ balances: { cartesia: { ...openrouter, catalogOnly: true } } }));
+    await reload();
+    await fetchBalancesLazily();
+    expect(state().cachedBalances).toBeNull();
+    expect(state().snapshot.balances).toEqual({});
+  });
+
   it('does not cache malformed or unrelated balance rows as a successful refresh', async () => {
     fetcher.mockResolvedValueOnce(quotas())
       .mockResolvedValueOnce(Response.json({ balances: { openrouter: { label: {} }, aihorde: openrouter } }))

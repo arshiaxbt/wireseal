@@ -4640,6 +4640,11 @@ export function KeysConsole({
                         const observed = balances?.[providerId];
                         const liveBalance = observed?.freeModelDailyRequests &&
                           !currentDailyCounter(observed, nowMs) ? null : observed;
+                        const balanceStatus = !liveBalance?.ok ? 'unavailable'
+                          : liveBalance.catalogOnly ? 'catalog'
+                          : liveBalance.freeModelDailyRequests?.remaining === 0 ||
+                            (providerId === 'elevenlabs' && liveBalance.limitRemaining === 0)
+                            ? 'exhausted' : 'reported';
                         const compliance = getComplianceForProvider(providerId, ui);
                         const attested = Boolean(providerAttested[providerId]);
 
@@ -4708,8 +4713,18 @@ export function KeysConsole({
                                     ))}
                                   <PrivacyPolicyPill policy={meta.privacyPolicy} />
                                   {isConnected && liveBalance && (
-                                    <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px] text-verified">
-                                      <span dir="ltr">{liveBalance.label}</span>
+                                    <span
+                                      data-balance-status={balanceStatus}
+                                      className={cn(
+                                        'inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px]',
+                                        balanceStatus === 'reported' ? 'text-verified'
+                                          : balanceStatus === 'catalog' ? 'text-muted-foreground' : 'text-degraded',
+                                      )}
+                                    >
+                                      <span dir="auto">
+                                        {balanceStatus === 'unavailable' ? ui.poolUnknown
+                                          : balanceStatus === 'catalog' ? ui.catalogReachable : liveBalance.label}
+                                      </span>
                                       <button
                                         type="button"
                                         onClick={() => void loadBalances()}

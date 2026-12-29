@@ -509,11 +509,11 @@ describe('OAuth refresh compare-and-swap', () => {
     const selected: boolean[] = [];
     vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
       selected.push(new Headers(init?.headers).get('authorization') === 'Bearer ' + (expired ? backup : primary));
-      return Response.json({});
+      return Response.json({ data: [] });
     });
     const data = await (await balances()).json();
     expect(selected).toEqual([true]);
-    expect(data.balances[provider]?.ok).toBe(true);
+    expect(data.balances[provider]).toMatchObject({ ok: true, catalogOnly: true, limitRemaining: null });
   });
 
   it('skips legacy anonymous pool entries when probing personal balances', async () => {

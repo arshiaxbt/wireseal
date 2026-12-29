@@ -140,7 +140,11 @@ export interface UsageDashboardProps {
   readonly locale: Locale;
   readonly connectedProviderCount: number;
   readonly connectGuideHref: string;
+  /** Feedback for the user-initiated test, independent of telemetry availability. */
+  readonly children?: React.ReactNode;
   readonly pinging: boolean;
+  readonly pingDisabled?: boolean;
+  readonly pingLabel?: string;
   readonly refreshSignal?: number;
   readonly onRunTestPing: () => void;
   readonly onOpenSources: () => void;
@@ -571,7 +575,10 @@ export function UsageDashboard({
   locale,
   connectedProviderCount,
   connectGuideHref,
+  children,
   pinging,
+  pingDisabled = false,
+  pingLabel = ui.usageEmptyRunPingBtn,
   refreshSignal = 0,
   onRunTestPing,
   onOpenSources,
@@ -870,6 +877,7 @@ export function UsageDashboard({
     return (
       <div className="space-y-6" aria-busy={loading}>
         {header}
+        {children}
         {!loadError && <p role="status" className="text-sm text-muted-foreground">{t.common.loading}</p>}
       </div>
     );
@@ -1042,6 +1050,7 @@ export function UsageDashboard({
         </div>
       </section>
 
+      {hasActivity && children}
       {/* Clean Empty State when 0 requests in window */}
       {!hasActivity ? (
         <motion.section
@@ -1072,7 +1081,7 @@ export function UsageDashboard({
                 <button
                   type="button"
                   onClick={onRunTestPing}
-                  disabled={pinging}
+                  disabled={pinging || pingDisabled}
                   className="cta-glint inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
                 >
                   {pinging ? (
@@ -1080,7 +1089,7 @@ export function UsageDashboard({
                   ) : (
                     <Radio className="size-3.5" aria-hidden="true" />
                   )}
-                  <span>{ui.usageEmptyRunPingBtn}</span>
+                  <span>{pinging ? ui.testingBtn : pingLabel}</span>
                 </button>
               ) : (
                 <button
@@ -1101,6 +1110,7 @@ export function UsageDashboard({
                 <ArrowRight className="size-3.5 rtl:rotate-180" aria-hidden="true" />
               </Link>
             </div>
+            {children}
           </div>
         </motion.section>
       ) : (

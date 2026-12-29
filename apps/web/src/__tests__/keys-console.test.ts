@@ -61,7 +61,7 @@ async function respond(url: string, init?: RequestInit) {
         zdrOnly: body.zdrOnly, scopePreset: body.scopePreset,
       });
     }
-    return Response.json({ connected: true, modelServed: 'test-model', receiptId: 'sample' });
+    return Response.json({ connected: true, modelServed: 'test-model', receiptId: 'sample', zdrEnforced: !!body.zdrOnly });
   }
   if (url === '/api/keys') return Response.json({ mode: 'demo', keys: [keyRow] });
   if (url === '/api/keys/consume-reveal') return Response.json({ key: crypto.randomUUID() });
@@ -662,6 +662,137 @@ describe('First key and test request', () => {
     expect(ping?.signal?.aborted).toBe(true);
     await act(async () => pending.resolve(Response.json({ connected: true, receiptId: 'stale' })));
     expect(probe.find('children', ui.verifyReceipt)).toBeUndefined();
+  });
+
+  it('does not send an account test while key settings are still loading', async () => {
+    const pending = Promise.withResolvers<Response>();
+    fetcher.mockImplementation((url, init) =>
+      url === '/api/keys' && !init?.method ? pending.promise : respond(url, init));
+    await mount();
+    const button = probe.button(ui.usageEmptyRunPingBtn)!;
+    expect(button.props.disabled).toBe(true);
+    await act(async () => { button.props.onClick!(); });
+    expect(requests).toHaveLength(0);
+    await act(async () => pending.resolve(Response.json({ keys: [keyRow] })));
+    expect(probe.button(ui.usageEmptyRunPingBtn)?.props.disabled).toBe(false);
+  });
+
+  it.each(['unavailable', 'missing', 'invalid row', 'invalid enabled', 'invalid date'])(
+    'offers a safe reload before testing an unknown policy (%s)', async mode => {
+      let first = true;
+      fetcher.mockImplementation(async (url, init) => {
+        if (url === '/api/keys' && !init?.method && first) {
+          first = false;
+          if (mode === 'unavailable') return new Response(null, { status: 503 });
+          if (mode === 'missing') return Response.json({});
+          if (mode === 'invalid enabled') return Response.json({ keys: [{ ...keyRow, enabled: 'false' }] });
+          if (mode === 'invalid date') return Response.json({ keys: [{ ...keyRow, expiresAt: 'invalid' }] });
+          return Response.json({ keys: [null] });
+        }
+        return respond(url, init);
+      });
+      await mount();
+      expect(probe.find('children', getServerMessages('en').keys.noActiveKeys)).toBeUndefined();
+      expect(probe.button('Reload keys')).toBeDefined();
+      await act(async () => { probe.button('Reload keys')!.props.onClick!(); });
+      expect(requests).toHaveLength(0);
+      await act(async () => { probe.button(ui.usageEmptyRunPingBtn)!.props.onClick!(); });
+      expect(requests[0]).toEqual({ action: 'ping', keyId: keyRow.id });
+    },
+  );
+
+  it('labels the account test explicitly if no key is active', async () => {
+    fetcher.mockImplementation(async (url, init) =>
+      url === '/api/keys' && !init?.method
+        ? Response.json({ keys: [{ ...keyRow, enabled: false }] })
+        : respond(url, init));
+    await mount('zdr=1');
+    const button = probe.button('Test account routing');
+    expect(button).toBeDefined();
+    await act(async () => { button!.props.onClick!(); });
+    expect(requests[0]).toEqual({ action: 'ping', zdrOnly: true });
+  });
+
+  it('shows the test result in Usage while delayed telemetry refreshes', async () => {
+    await mount('tab=usage');
+    const run = probe.all().find(el => typeof el.props.onRunTestPing === 'function')!.props.onRunTestPing;
+    await act(async () => { (run as () => void)(); });
+    expect(probe.find('children', ui.verifyReceipt)).toBeDefined();
+    expect(probe.find('href', '/verify?receipt=sample')).toBeDefined();
+    expect(probe.find('role', 'status')).toBeDefined();
+  });
+
+  it('reports the live test error in Usage and recovers on retry', async () => {
+    let fail = true;
+    fetcher.mockImplementation(async (url, init) => {
+      if (init?.body && JSON.parse(String(init.body)).action === 'ping' && fail) {
+        fail = false;
+        return Response.json({ connected: false, error: 'Provider paused' }, { status: 503 });
+      }
+      return respond(url, init);
+    });
+    await mount('tab=usage');
+    const run = () => (probe.all().find(el => typeof el.props.onRunTestPing === 'function')!.props.onRunTestPing as () => void)();
+    await act(async () => { run(); });
+    expect(probe.find('children', 'Provider paused')).toBeDefined();
+    await act(async () => { run(); });
+    expect(probe.find('children', 'Provider paused')).toBeUndefined();
+    expect(probe.find('children', ui.verifyReceipt)).toBeDefined();
+  });
+
+  it('keeps a single status and verification link on the reveal banner', async () => {
+    await mount('auto_key=1');
+    await act(async () => { probe.button(ui.testBtn)!.props.onClick!(); });
+    expect(probe.all().filter(el => el.props.href === '/verify?receipt=sample')).toHaveLength(1);
+    expect(probe.button(ui.usageEmptyRunPingBtn)).toBeUndefined();
+  });
+
+  it('clears a completed result when requested privacy changes', async () => {
+    await mount();
+    await act(async () => { probe.button(ui.usageEmptyRunPingBtn)!.props.onClick!(); });
+    expect(probe.find('children', ui.verifyReceipt)).toBeDefined();
+    await mount('zdr=1');
+    expect(probe.find('children', ui.verifyReceipt)).toBeUndefined();
+  });
+
+  it.each(['redirect', 'unconfirmed privacy', 'invalid error', 'invalid provider'])(
+    'reports a failed check for a malformed gateway response (%s)', async mode => {
+      fetcher.mockImplementation(async (url, init) => {
+        if (init?.body && JSON.parse(String(init.body)).action === 'ping') {
+          if (mode === 'redirect') return new Response(null, { status: 307 });
+          if (mode === 'invalid error') return Response.json({ error: { code: 'unavailable' } }, { status: 503 });
+          const upstreamProvider = mode === 'invalid provider' ? {} : 'groq';
+          return Response.json({ connected: true, receiptId: 'sample', upstreamProvider, zdrEnforced: mode !== 'unconfirmed privacy' });
+        }
+        return respond(url, init);
+      });
+      await mount('zdr=1');
+      await act(async () => { probe.button(ui.usageEmptyRunPingBtn)!.props.onClick!(); });
+      expect(probe.find('children', ui.verifyReceipt)).toBeUndefined();
+      expect(probe.button(ui.usageEmptyRunPingBtn)?.props.disabled).toBe(false);
+      expect(probe.all().some(el => el.props.className === 'text-failed' && typeof el.props.children === 'string')).toBe(true);
+    },
+  );
+
+  it('ends a stalled key test on the client and releases the unread response', async () => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn();
+      fetcher.mockImplementation(async (url, init) => {
+        if (init?.body && JSON.parse(String(init.body)).action === 'ping') {
+          return new Response(new ReadableStream({ cancel }));
+        }
+        return respond(url, init);
+      });
+      await mount();
+      await act(async () => { probe.button(ui.usageEmptyRunPingBtn)!.props.onClick!(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(probe.button(ui.usageEmptyRunPingBtn)?.props.disabled).toBe(false);
+      expect(probe.find('children', ui.errPingNetwork)).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('retains a successful account test when a refresh fails and ignores paused keys', async () => {

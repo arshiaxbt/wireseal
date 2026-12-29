@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { act } from 'react';
+import { act, createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UsageDashboard, type UsageTelemetryPayload } from '@/components/usage-dashboard';
 import { EN_KEYS_UI as ui } from '@/components/keys-console-locales/en';
@@ -39,6 +39,30 @@ afterEach(async () => {
 });
 
 describe('usage telemetry windows', () => {
+  it('uses the parent action label and disabled state before key selection resolves', async () => {
+    await probe.unmount();
+    probe = componentProbe(() => UsageDashboard({
+      keys: [], authHeaders: () => ({}), connectedProviderCount: 1, initialTelemetry: snapshot(7, 0),
+      connectGuideHref: '/connect', onOpenSources() {}, onRunTestPing() {},
+      pinging: false, pingDisabled: true, pingLabel: 'Checking keys', locale: 'en', ui,
+    }));
+    await probe.render();
+    expect(probe.button('Checking keys')?.props.disabled).toBe(true);
+  });
+
+  it.each([0, 3, null])('keeps one test result visible across usage states (%s)', async (requests) => {
+    await probe.unmount();
+    fetcher.mockResolvedValue(new Response(null, { status: 503 }));
+    probe = componentProbe(() => UsageDashboard({
+      keys: [], authHeaders: () => ({}), connectedProviderCount: 1,
+      initialTelemetry: requests == null ? null : snapshot(7, requests),
+      connectGuideHref: '/connect', onOpenSources() {}, onRunTestPing() {},
+      pinging: false, locale: 'en', ui, children: createElement('span', null, 'Test result'),
+    }));
+    await probe.render();
+    expect(probe.all().filter(el => el.props.children === 'Test result')).toHaveLength(1);
+  });
+
   it('hydrates a matching initial window once', async () => {
     await probe.render();
     expect(count()).toBe(7);

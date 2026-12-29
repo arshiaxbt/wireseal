@@ -120,6 +120,9 @@ export interface KeysUiStrings {
   readonly usageEmptyBody: string;
   readonly usageEmptyNoSourcesBody: string;
   readonly usageEmptyRunPingBtn: string;
+  readonly testAccountRouting: string;
+  readonly reloadKeys: string;
+  readonly keysUnavailable: string;
   readonly usageEmptyConnectSourceBtn: string;
   readonly usageEmptyOpenConnectBtn: string;
   readonly usagePreviewNotice: string;

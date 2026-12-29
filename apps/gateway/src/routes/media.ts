@@ -66,7 +66,12 @@ import {
 } from '../lib/quota-do.js';
 import { recordLiveTelemetryFailure } from '../lib/live-telemetry.js';
 import { assertSafeMediaInputUrl } from '../lib/upstreams/google-gemini.js';
-import { SecurityPolicyError } from '../lib/upstreams/types.js';
+import {
+  fetchUpstreamHeaders,
+  MAX_UPSTREAM_RESPONSE_BYTES,
+  parseRetryAfterSeconds,
+  SecurityPolicyError,
+} from '../lib/upstreams/types.js';
 import {
   buildWiresealHeaders,
   createSignedWiresealReceipt,
@@ -85,7 +90,6 @@ import {
 } from '../lib/redact-shield.js';
 import { SigningKeyUnavailableError } from '../lib/signing.js';
 import { isNeverStopHeaderEnabled, isRouteQuarantined, loadUnifiedModelStatusMap } from '../lib/router.js';
-import { fetchUpstreamHeaders, parseRetryAfterSeconds } from '../lib/upstreams/types.js';
 
 const DEFAULT_MEDIA_TIMEOUT_MS = 45_000;
 const CARTESIA_API_VERSION = '2026-08-14';
@@ -389,12 +393,6 @@ function wrapPcm16MonoAsWav(pcm: Uint8Array, sampleRate = 24000): Uint8Array {
   return wav;
 }
 
-function scrubSecret(text: string, secret: string): string {
-  const trimmed = secret.trim();
-  if (!trimmed || trimmed.length < 6) return text;
-  return text.split(trimmed).join('[REDACTED]');
-}
-
 function parseSizeDimensions(size?: string): { width: number; height: number } {
   if (typeof size === 'string') {
     const m = /^(\d{3,4})x(\d{3,4})$/i.exec(size.trim());
@@ -450,6 +448,45 @@ function mediaEvidence(value: unknown, provider: UpstreamProviderId): MediaEvide
   return { returnedModel: model?.trim(), promptTokens, completionTokens, totalTokens };
 }
 
+/** Stop upstream buffering before the adapters call json(), text() or arrayBuffer(). */
+function boundedMediaResponse(response: Response, candidate: MediaCandidate, signal: AbortSignal): Response {
+  const provider = candidate.route.provider;
+  if (response.status >= 300 && response.status < 400) {
+    throw new MediaUpstreamError({
+      provider, status: 502, code: 'upstream_redirect_blocked',
+      message: `Upstream redirect blocked (HTTP ${response.status})`,
+    });
+  }
+  // Body diagnostics can contain echoed requests or credentials. All adapters use the
+  // same status, retry headers and stable error codes without reading an error body.
+  if (!response.ok) {
+    throw new MediaUpstreamError({
+      provider,
+      status: response.status,
+      code: response.status === 402 ? 'upstream_payment_required'
+        : response.status === 429 ? 'upstream_rate_limited' : 'upstream_http_error',
+      message: `Upstream ${provider} returned HTTP ${response.status}.`,
+      retryAfterSeconds: parseRetryAfterSeconds(response.headers.get('retry-after')),
+    });
+  }
+  if (!response.body) return response;
+  const binary = ['image', 'audio-tts', 'audio-s2s', '3d', 'video'].includes(candidate.model.modality);
+  const maxBytes = binary ? MAX_MEDIA_UPLOAD_BYTES : MAX_UPSTREAM_RESPONSE_BYTES;
+  const oversized = () => new MediaUpstreamError({
+    provider, status: 502, code: 'upstream_response_too_large', message: 'Upstream media response too large.',
+  });
+  if (Number(response.headers.get('content-length')) > maxBytes) throw oversized();
+  let total = 0;
+  const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      total += chunk.byteLength;
+      if (total > maxBytes) throw oversized();
+      controller.enqueue(chunk);
+    },
+  }), { signal });
+  return new Response(body, response);
+}
+
 async function invokeMediaCandidate(
   { c, invoker, validateJson, embeddingEncoding }: MediaPipelineOptions,
   candidate: MediaCandidate,
@@ -469,14 +506,7 @@ async function invokeMediaCandidate(
     signal.throwIfAborted();
     response = await fetchUpstreamHeaders(c.get('runtime').fetchImpl, url, { ...init, redirect: 'manual', signal });
     signal.throwIfAborted();
-    if (response.status >= 300 && response.status < 400) {
-      throw new Error(`Upstream redirect blocked (HTTP ${response.status})`);
-    }
-    if (response.body) {
-      // Cancel the reader on abort even for transports that only watch the signal until headers.
-      const body = response.body.pipeThrough(new TransformStream(), { signal });
-      response = new Response(body, response);
-    }
+    response = boundedMediaResponse(response, candidate, signal);
     return response;
   };
   try {
@@ -1576,7 +1606,7 @@ async function executeMediaCandidates(
             ? invalidMediaOutput(candidate.route.provider, 'Invalid upstream JSON response.')
             : new MediaUpstreamError({
               status: 502,
-              message: err instanceof Error ? err.message : 'Upstream media call failed.',
+              message: 'Upstream media call failed.',
               provider: candidate.route.provider,
             });
       lastError = mediaErr;
@@ -1713,29 +1743,6 @@ async function executeMediaCandidates(
   );
 }
 
-async function assertUpstreamOk(
-  res: Response,
-  provider: UpstreamProviderId,
-  apiKey: string,
-): Promise<void> {
-  if (res.ok) return;
-  const rawErr = await res.text().catch(() => '');
-  const cleanErr = scrubSecret(rawErr, apiKey).slice(0, 320);
-  const rawRetryAfter = res.headers.get('retry-after');
-  throw new MediaUpstreamError({
-    status: res.status,
-    provider,
-    code:
-      res.status === 402
-        ? 'upstream_payment_required'
-        : res.status === 429
-          ? 'upstream_rate_limited'
-          : 'upstream_http_error',
-    message: cleanErr || `Upstream ${provider} returned HTTP ${res.status}.`,
-    retryAfterSeconds: parseRetryAfterSeconds(rawRetryAfter),
-  });
-}
-
 export const mediaRoute = new Hono<AppEnv>();
 
 // ============================================================================
@@ -1822,7 +1829,6 @@ mediaRoute.post('/v1/images/generations', async (c) => {
           body: JSON.stringify(nimBody),
         });
         if (res.status === 202) return pendingNvidiaJob(res, endpoint);
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await readJson(res)) as {
           artifacts?: Array<{ base64?: string }>;
           image?: string;
@@ -1875,7 +1881,6 @@ mediaRoute.post('/v1/images/generations', async (c) => {
           },
           body: JSON.stringify(cfBody),
         });
-        await assertUpstreamOk(res, provider, cf.apiToken);
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         let b64 = '';
         if (ct.includes('application/json')) {
@@ -1922,7 +1927,6 @@ mediaRoute.post('/v1/images/generations', async (c) => {
           },
           body: JSON.stringify(clodBody),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         if (ct.includes('application/json')) {
           const json = (await readJson(res)) as {
@@ -2042,7 +2046,6 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
             model_id: upstreamModelId,
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
@@ -2076,7 +2079,6 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
               : {}),
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
@@ -2100,7 +2102,6 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
             modelId: upstreamModelId,
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await readJson(res)) as { audioContent?: string };
         const audioBytes = json.audioContent ? base64ToUint8(json.audioContent) : new Uint8Array();
         return {
@@ -2131,7 +2132,6 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
             },
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await readJson(res)) as {
           candidates?: Array<{
             content?: { parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }> };
@@ -2177,7 +2177,6 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
               : {}),
           }),
         });
-        await assertUpstreamOk(res, provider, cf.apiToken);
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         if (ct.includes('application/json')) {
           const json = (await readJson(res)) as {
@@ -2220,7 +2219,6 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
             response_format: responseFormat,
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
@@ -2258,7 +2256,6 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
           },
           body: JSON.stringify(fishBody),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const fallbackCt =
           format === 'wav' ? 'audio/wav' : format === 'opus' ? 'audio/opus' : 'audio/mpeg';
         return {
@@ -2290,7 +2287,6 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
             ...(typeof parsed.speed === 'number' ? { speed: parsed.speed } : {}),
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
@@ -2424,7 +2420,6 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
             ],
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await readJson(res)) as {
           candidates?: Array<{
             content?: { parts?: Array<{ text?: string }> };
@@ -2468,7 +2463,6 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
             body: outbound,
           },
         );
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await readJson(res)) as Record<string, unknown> & {
           text?: string;
           language_code?: string;
@@ -2507,7 +2501,6 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
           },
           body: outbound,
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await readJson(res)) as Record<string, unknown> & {
           text?: string;
           language?: string;
@@ -2554,7 +2547,6 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
             body: outbound,
           },
         );
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
@@ -2600,7 +2592,6 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
                 return rawCopy.buffer;
               })(),
             });
-        await assertUpstreamOk(res, provider, cf.apiToken);
         const json = (await readJson(res)) as {
           text?: string;
           result?: {
@@ -2657,7 +2648,6 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
             body: outbound,
           },
         );
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
@@ -2791,7 +2781,6 @@ mediaRoute.post('/v1/embeddings', async (c) => {
               ...(taskType ? { taskType } : {}),
             }),
           });
-          await assertUpstreamOk(res, provider, candidate.apiKey);
           const json = (await readJson(res)) as { embedding?: { values?: number[] } };
           const values = Array.isArray(json.embedding?.values) ? json.embedding!.values! : [];
           const normalized = JSON.stringify({
@@ -2824,7 +2813,6 @@ mediaRoute.post('/v1/embeddings', async (c) => {
             })),
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await readJson(res)) as {
           embeddings?: Array<{ values?: number[] }>;
         };
@@ -2876,7 +2864,6 @@ mediaRoute.post('/v1/embeddings', async (c) => {
           },
           body: JSON.stringify(cohereBody),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await readJson(res)) as {
           id?: string;
           embeddings?: number[][] | { float?: number[][] };
@@ -2947,7 +2934,6 @@ mediaRoute.post('/v1/embeddings', async (c) => {
           headers,
           body: JSON.stringify(embedBody),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
@@ -2981,7 +2967,6 @@ mediaRoute.post('/v1/embeddings', async (c) => {
           },
           body: JSON.stringify({ text: textInputs }),
         });
-        await assertUpstreamOk(res, provider, cf.apiToken);
         const json = (await readJson(res)) as { result?: { data?: number[][] } };
         const vectors = json.result?.data ?? [];
         const normalized = JSON.stringify({
@@ -3090,7 +3075,6 @@ mediaRoute.post('/v1/rerank', async (c) => {
             top_n: topN,
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await readJson(res)) as {
           id?: string;
           results?: Array<{ index: number; relevance_score: number }>;
@@ -3131,7 +3115,6 @@ mediaRoute.post('/v1/rerank', async (c) => {
             top_n: topN,
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await readJson(res)) as {
           id?: string;
           results?: Array<{
@@ -3176,7 +3159,6 @@ mediaRoute.post('/v1/rerank', async (c) => {
             truncate: 'END',
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await readJson(res)) as { rankings?: Array<{ index: number; logit: number }> };
         const results = (json.rankings ?? []).slice(0, topN).map((r) => ({
           index: r.index,
@@ -3218,7 +3200,6 @@ mediaRoute.post('/v1/rerank', async (c) => {
             top_k: topN,
           }),
         });
-        await assertUpstreamOk(res, provider, cf.apiToken);
         const json = (await readJson(res)) as {
           result?: { response?: Array<{ id: number; score: number }> };
           response?: Array<{ id: number; score: number }>;
@@ -3331,7 +3312,6 @@ mediaRoute.post('/v1/ocr', async (c) => {
             input: [{ type: 'image_url', url: imageUrl }],
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const raw = (await readJson(res)) as {
           text?: string;
           text_detections?: Array<{
@@ -3409,7 +3389,6 @@ mediaRoute.post('/v1/ocr', async (c) => {
             prompt: ocrPrompt,
           }),
         });
-        await assertUpstreamOk(res, provider, cf.apiToken);
         const json = (await readJson(res)) as {
           result?: { description?: string; response?: string; text?: string };
           description?: string;
@@ -3472,7 +3451,6 @@ mediaRoute.post('/v1/ocr', async (c) => {
             temperature: 0,
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await readJson(res)) as {
           choices?: Array<{
             message?: {
@@ -3592,7 +3570,6 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
           },
           body: JSON.stringify(trellisBody),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
@@ -3681,7 +3658,6 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
           }),
         });
         if (res.status === 202) return pendingNvidiaJob(res, endpoint);
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
@@ -3713,7 +3689,6 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
               : {}),
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
@@ -3905,7 +3880,6 @@ mediaRoute.post('/v1/decisions', async (c) => {
             questions: normalizeDecisionQuestionsForProvider(sanitizedQuestions, 'google'),
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         const rawJson = (await readJson(res)) as unknown;
         const json =
           rawJson && typeof rawJson === 'object' && !Array.isArray(rawJson)
@@ -3943,7 +3917,6 @@ mediaRoute.post('/v1/decisions', async (c) => {
             questions: normalizeDecisionQuestionsForProvider(sanitizedQuestions, 'standard'),
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
@@ -3970,7 +3943,6 @@ mediaRoute.post('/v1/decisions', async (c) => {
             questions: normalizeDecisionQuestionsForProvider(sanitizedQuestions, 'standard'),
           }),
         });
-        await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
@@ -4009,7 +3981,6 @@ mediaRoute.post('/v1/decisions', async (c) => {
             questions: normalizeDecisionQuestionsForProvider(sanitizedQuestions, 'standard'),
           }),
         });
-        await assertUpstreamOk(res, provider, cf.apiToken);
         const json = (await readJson(res)) as {
           result?: Record<string, unknown>;
           answers?: unknown;

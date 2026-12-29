@@ -252,6 +252,87 @@ describe('Audit 6A media execution and receipt ownership', () => {
     expect(quota.release).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['declared', 'chunked'])('limits a %s media response before emitting a receipt', async kind => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const started = gate();
+    const { post, used, trackLeases, fetchImpl } = await setup({
+      fetchImpl: async () => {
+        started.open();
+        const chunk = new Uint8Array(1024 * 1024);
+        return new Response(new ReadableStream({
+          start(controller) {
+            if (kind === 'chunked') {
+              for (let i = 0; i < 17; i++) controller.enqueue(chunk);
+            }
+          },
+          cancel,
+        }), { headers: kind === 'declared' ? { 'Content-Length': String(32 * 1024 * 1024) } : {} });
+      },
+    });
+    const quota = trackLeases();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = post('/v1/decisions', decision);
+    await started.wait;
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await Promise.race([pending, Promise.resolve(null)]);
+    expect(result?.status).toBe(502);
+    expect(await result?.json()).toMatchObject({ error: { code: 'upstream_response_too_large' } });
+    expect(cancel).toHaveBeenCalledTimes(fetchImpl.mock.calls.length);
+    expect(used).not.toHaveBeenCalled();
+    expect(quota.release).toHaveBeenCalledOnce();
+  });
+
+  it.each(['http', 'transport'])('keeps %s error text out of media responses and provider reasons', async kind => {
+    const marker = 'private-example-phrase';
+    const { post } = await setup({
+      fetchImpl: async () => {
+        if (kind === 'transport') throw new Error(marker);
+        return Response.json({ error: { message: marker } }, { status: 503 });
+      },
+    });
+    const res = await post('/v1/decisions', decision);
+    expect(res.status).toBe(kind === 'http' ? 503 : 502);
+    expect(await res.text()).not.toContain(marker);
+  });
+
+  it('honors throttling headers without buffering or waiting for the error body', async () => {
+    const started = gate();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const { post } = await setup({
+      fetchImpl: async () => {
+        started.open();
+        return new Response(new ReadableStream({ cancel }), { status: 429, headers: { 'Retry-After': '60' } });
+      },
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = post('/v1/decisions', decision);
+    await started.wait;
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await Promise.race([pending, Promise.resolve(null)]);
+    expect(result?.status).toBe(429);
+    expect(result?.headers.get('Retry-After')).toBe('60');
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('does not await a stalled successful body cancellation after a disconnect', async () => {
+    const started = gate();
+    const client = new AbortController();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const { post, trackLeases } = await setup({
+      fetchImpl: async () => new Response(new ReadableStream({ pull: () => started.open(), cancel })),
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const quota = trackLeases();
+    const pending = post('/v1/decisions', decision, {}, client.signal);
+    await started.wait;
+    await vi.advanceTimersByTimeAsync(1);
+    client.abort();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await Promise.race([pending, Promise.resolve('waiting')])).toMatchObject({ status: 499 });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(quota.release).toHaveBeenCalledOnce();
+  });
+
   it('#3 cancels a blocked redirect without reading the body', async () => {
     const cancel = vi.fn();
     const { post, fetchImpl } = await setup({

@@ -32,6 +32,7 @@ import {
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type QuotaSource,
   type UpstreamProviderId,
+  type WiresealMediaModel,
 } from '@wireseal/shared';
 import type { Context } from 'hono';
 import {
@@ -452,6 +453,18 @@ export function isModelAllowedForPrincipal(
     ...(principal.scopePreset === 'zdr' ? { zdrOnly: true } : {}),
   };
   return isModelAllowedForApiKeyMetadata(metadata, canonicalModelId, opts);
+}
+
+export function isMediaModelAllowedByPrincipal(
+  principal: AuthenticatedPrincipal,
+  model: WiresealMediaModel,
+): boolean {
+  return isModelAllowedForPrincipal(principal, model.id, {
+    isZdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
+    isFlagship: false,
+    isSubagent: false,
+    category: model.modality,
+  });
 }
 
 function openPostgresDb(env: GatewayBindings) {
@@ -1713,7 +1726,7 @@ async function refreshVaultSlots(
   return [...saved.values()];
 }
 
-function resolveStatelessQuotaSource(
+export function resolveStatelessQuotaSource(
   targetProvider: UpstreamProviderId,
   statelessProviderKey: string,
   statelessProviderAuth: StatelessProviderAuth | undefined,

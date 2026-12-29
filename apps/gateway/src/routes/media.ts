@@ -6,6 +6,7 @@ import { Buffer } from 'node:buffer';
 import {
   detectProviderFromKeyPrefix,
   generateReceiptId,
+  getMediaModelById,
   MEDIA_MODELS,
   parseCloudflareByokCredential,
   parseModelSlugModifiers,
@@ -27,9 +28,10 @@ import {
   authenticateRequest,
   hasInferenceScope,
   incrementApiKeyUsageAsync,
-  isModelAllowedForPrincipal,
+  isMediaModelAllowedByPrincipal,
   parseHeaderZdrOnly,
   resolveAllUserProviderCredentials,
+  resolveStatelessQuotaSource,
   type AuthenticatedPrincipal,
   type ResolvedProviderCredential,
 } from '../lib/auth.js';
@@ -759,7 +761,7 @@ function inferExplicitMediaProvider(options: {
   readonly resolvedModel: WiresealMediaModel;
 }): UpstreamProviderId | null {
   const { explicitKey, explicitProviderRaw, resolvedModel } = options;
-  if (explicitProviderRaw && explicitProviderRaw in PROVIDER_METADATA) {
+  if (explicitProviderRaw && Object.hasOwn(PROVIDER_METADATA, explicitProviderRaw)) {
     return explicitProviderRaw as UpstreamProviderId;
   }
 
@@ -815,6 +817,21 @@ async function readJsonMediaBody(
   }
 }
 
+function mediaChain(
+  resolved: NonNullable<ReturnType<typeof resolveMediaModelOrAlias>>,
+  expectedModalities: readonly MediaModality[],
+  allowFallback: boolean,
+): WiresealMediaModel[] {
+  const models = new Map([[resolved.model.id, resolved.model]]);
+  const fallbacks = resolved.alias
+    ? resolved.alias.fallbackModelIds.map(getMediaModelById)
+    : allowFallback ? MEDIA_MODELS : [];
+  for (const model of fallbacks) {
+    if (model && expectedModalities.includes(model.modality)) models.set(model.id, model);
+  }
+  return [...models.values()];
+}
+
 export async function buildMediaCandidates(options: {
   readonly c: Context<AppEnv>;
   readonly principal: AuthenticatedPrincipal;
@@ -862,16 +879,8 @@ export async function buildMediaCandidates(options: {
     };
   }
 
-  const isMediaModelAllowed = (model: WiresealMediaModel): boolean =>
-    isModelAllowedForPrincipal(principal, model.id, {
-      isZdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
-      isFlagship: false,
-      isSubagent: false,
-      category: model.modality,
-    });
-
   // Scoped Virtual Key enforcement on pinned media models
-  if (!resolved.alias && !isMediaModelAllowed(resolved.model)) {
+  if (!resolved.alias && !isMediaModelAllowedByPrincipal(principal, resolved.model)) {
     return {
       ok: false,
       status: 403,
@@ -885,26 +894,8 @@ export async function buildMediaCandidates(options: {
   const explicitKey = c.req.header(WIRESEAL_HEADERS.PROVIDER_KEY)?.trim() || '';
   const explicitProviderRaw = c.req.header('x-wireseal-provider')?.trim().toLowerCase() || '';
 
-  const candidateModelsRaw: WiresealMediaModel[] = [resolved.model];
-  if (resolved.alias) {
-    for (const fbId of resolved.alias.fallbackModelIds) {
-      const fb = MEDIA_MODELS.find((m) => m.id === fbId);
-      if (fb && expectedModalities.includes(fb.modality) && !candidateModelsRaw.some((m) => m.id === fb.id)) {
-        candidateModelsRaw.push(fb);
-      }
-    }
-  } else if (allowFallback) {
-    for (const sibling of MEDIA_MODELS) {
-      if (
-        expectedModalities.includes(sibling.modality) &&
-        !candidateModelsRaw.some((m) => m.id === sibling.id)
-      ) {
-        candidateModelsRaw.push(sibling);
-      }
-    }
-  }
-
-  const targetModels = candidateModelsRaw.filter(isMediaModelAllowed);
+  const targetModels = mediaChain(resolved, expectedModalities, allowFallback)
+    .filter((model) => isMediaModelAllowedByPrincipal(principal, model));
   if (targetModels.length === 0) {
     return {
       ok: false,
@@ -920,16 +911,30 @@ export async function buildMediaCandidates(options: {
     ...new Set(
       targetModels.flatMap((m) =>
         m.routes
-          .filter((r) => !zdrOnly || r.privacyPolicy === 'zdr')
+          .filter((r) => (!zdrOnly || r.privacyPolicy === 'zdr') &&
+            (!explicitProviderRaw || r.provider === explicitProviderRaw))
           .map((r) => r.provider),
       ),
     ),
   ];
-  const candidateProviderAllowlist = new Set<UpstreamProviderId>(
-    explicitProviderRaw && !resolved.alias
-      ? requiredProviders.filter((p) => p === explicitProviderRaw)
-      : requiredProviders,
-  );
+  if (requiredProviders.length === 0) {
+    if (zdrOnly) {
+      return {
+        ok: false,
+        status: 422,
+        code: 'zdr_route_unavailable',
+        message: `No Zero-Data-Retention (ZDR) media route is available for "${resolved.model.id}".`,
+        wireseal: { code: 'zdr_route_unavailable', requiredProviders, connectedProviders: [], suggestedModifiers: [] },
+      };
+    }
+    return {
+      ok: false,
+      status: 400,
+      code: 'invalid_media_provider',
+      message: 'The requested provider does not serve this media model or its allowed fallbacks.',
+    };
+  }
+  const candidateProviderAllowlist = new Set(requiredProviders);
 
   if (explicitKey) {
     const inferred = inferExplicitMediaProvider({
@@ -939,7 +944,12 @@ export async function buildMediaCandidates(options: {
     });
     if (inferred) {
       credsByProvider.set(inferred, [
-        { provider: inferred, keyLabel: 'header', apiKey: explicitKey, quotaSource: 'byok' },
+        {
+          provider: inferred,
+          keyLabel: 'header',
+          apiKey: explicitKey,
+          quotaSource: resolveStatelessQuotaSource(inferred, explicitKey, principal.statelessProviderAuth),
+        },
       ]);
     }
   } else {
@@ -953,9 +963,7 @@ export async function buildMediaCandidates(options: {
       nowMs,
       fetchImpl: runtime.fetchImpl,
       skipOAuthRefresh: killedProviders,
-      ...(candidateProviderAllowlist.size > 0
-        ? { candidateProviders: candidateProviderAllowlist }
-        : {}),
+      candidateProviders: candidateProviderAllowlist,
       onBackgroundWrite: (p) => safeWaitUntil(c, p),
       runtimeResolver: runtime.resolveProviderCredential,
       runtimeListResolver: runtime.resolveUserCredentials,
@@ -992,7 +1000,7 @@ export async function buildMediaCandidates(options: {
     const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
     for (const route of sortedRoutes) {
       if (zdrOnly && route.privacyPolicy !== 'zdr') continue;
-      if (explicitProviderRaw && route.provider !== explicitProviderRaw && !resolved.alias) continue;
+      if (!candidateProviderAllowlist.has(route.provider)) continue;
       const creds = credsByProvider.get(route.provider);
       if (!creds || creds.length === 0) continue;
 
@@ -1167,12 +1175,7 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
   // Enforce scoped virtual key BEFORE checking edge cache so disallowed keys never read cache!
   const preResolved = resolveMediaModelOrAlias(parsedSlug.baseModelId);
   if (preResolved) {
-    const allowedPrimary = isModelAllowedForPrincipal(principal, preResolved.model.id, {
-      isZdr: preResolved.model.routes.some((r) => r.privacyPolicy === 'zdr'),
-      isFlagship: false,
-      isSubagent: false,
-      category: preResolved.model.modality,
-    });
+    const allowedPrimary = isMediaModelAllowedByPrincipal(principal, preResolved.model);
     if (!preResolved.alias && !allowedPrimary) {
       return c.json(
         {
@@ -1261,7 +1264,6 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
       : { active: false, bypass: false, ttlSeconds: 300, emitHeader: false };
 
     const explicitProviderPref = c.req.header('x-wireseal-provider')?.trim().toLowerCase() || undefined;
-    const isPinnedMediaRequest = Boolean(preResolved && !preResolved.alias && !allowFallback && !neverStop);
     let cachedHit: CachedEdgeResponseEntry | null = null;
     let edgeCacheUrl: string | null = null;
     if (cacheDecision.active && preResolved && expectedModalities.includes(preResolved.model.modality)) {
@@ -1269,7 +1271,10 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
         userId: principal.userId,
         endpoint: c.req.path,
         canonicalModel: preResolved.model.id,
-        ...(explicitProviderPref ? { providerPrefs: { only: [explicitProviderPref] } } : {}),
+        providerPrefs: explicitProviderPref || principal.statelessProviderKey ? {
+          ...(explicitProviderPref ? { only: [explicitProviderPref] } : {}),
+          ...(principal.statelessProviderKey ? { auth: principal.statelessProviderAuth ?? 'byok' } : {}),
+        } : undefined,
         scopeKey: buildPrincipalCacheScopeKey(principal),
         routingPosture: {
           allowFallback,
@@ -1282,34 +1287,19 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
         normalizedBody: cacheNormalizedBody ?? new TextDecoder().decode(requestBytes),
       });
       const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders);
-      cachedHit =
-        rawCachedHit &&
-        (() => {
-          if (validateJson && !validJsonBody(
-            rawCachedHit.bodyText,
-            (value) => validateJson(value, rawCachedHit.upstreamProvider),
-          )) {
-            return false;
-          }
-          if (isPinnedMediaRequest && rawCachedHit.modelServed !== preResolved.model.id) {
-            return false;
-          }
-          if (explicitProviderPref && rawCachedHit.upstreamProvider !== explicitProviderPref) {
-            return false;
-          }
-          const hitMedia = resolveMediaModelOrAlias(rawCachedHit.modelServed);
-          if (hitMedia) {
-            return isModelAllowedForPrincipal(principal, hitMedia.model.id, {
-              isZdr: hitMedia.model.routes.some((r) => r.privacyPolicy === 'zdr'),
-              isFlagship: false,
-              isSubagent: false,
-              category: hitMedia.model.modality,
-            });
-          }
-          return true;
-        })()
-          ? rawCachedHit
-          : null;
+      if (rawCachedHit) {
+        const served = mediaChain(preResolved, expectedModalities, allowFallback || neverStop)
+          .find((model) => model.id === rawCachedHit.modelServed);
+        if (
+          served &&
+          (!explicitProviderPref || rawCachedHit.upstreamProvider === explicitProviderPref) &&
+          served.routes.some((route) => route.provider === rawCachedHit.upstreamProvider) &&
+          isMediaModelAllowedByPrincipal(principal, served) &&
+          (!validateJson || validJsonBody(rawCachedHit.bodyText, (value) => validateJson(value, rawCachedHit.upstreamProvider)))
+        ) {
+          cachedHit = rawCachedHit;
+        }
+      }
     }
 
     let output: MediaUpstreamOutput;

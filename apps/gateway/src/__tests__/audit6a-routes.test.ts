@@ -1310,3 +1310,89 @@ describe('Media evidence and quota reconciliation', () => {
     expect(res.headers.has(H.SILENT_SWAP)).toBe(false);
   });
 });
+
+describe('media alias constraints and cache provenance', () => {
+  const embedding = { input: 'foo', model: 'wireseal/embed' };
+  const nvidia = { 'X-Wireseal-Provider': 'NVIDIA-NIM' };
+  const vector = { data: [{ embedding: [1] }] };
+
+  it.each([
+    ['/v1/embeddings', embedding, vector],
+    ['/v1/decisions', decision, answers],
+  ] as const)('uses the requested provider on %s including on a warm cache', async (path, body, result) => {
+    const { post, fetchImpl, flush } = await setup({
+      fetchImpl: async () => Response.json(result),
+    }, ['openrouter', 'nvidia-nim']);
+    for (const cacheStatus of ['MISS', 'HIT']) {
+      const res = await post(path, body, { ...nvidia, ...cached });
+      expect(res.status).toBe(200);
+      expect(res.headers.get(H.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
+      expect(res.headers.get(H.CACHE)).toBe(cacheStatus);
+      await flush();
+    }
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it('does not use an unrelated connected provider for an unavailable media pin', async () => {
+    const { post, fetchImpl } = await setup({ fetchImpl: async () => Response.json(vector) });
+    const res = await post('/v1/embeddings', embedding, nvidia);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({
+      error: { code: 'missing_provider_credential', wireseal: { requiredProviders: ['nvidia-nim'] } },
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('keeps strict no-retention and the provider restriction together through Never-Stop', async () => {
+    const { post, fetchImpl } = await setup({ fetchImpl: async () => Response.json(vector) }, ['openrouter', 'vaaya']);
+    const res = await post('/v1/embeddings', { ...embedding, model: 'wireseal/embed:never-stop:zdr' },
+      { 'X-Wireseal-Provider': 'openrouter' });
+    expect(res.status).toBe(422);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each(['unknown-provider', 'elevenlabs'])('rejects %s outside the requested media chain before lookup', async (id) => {
+    const resolveUserCredentials = vi.fn(async () => []);
+    const { post, fetchImpl } = await setup({ resolveUserCredentials });
+    const res = await post('/v1/embeddings', embedding, { 'X-Wireseal-Provider': id });
+    expect(res.status).toBe(400);
+    expect(resolveUserCredentials).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('attributes the stateless authentication mode consistently across media cache entries', async () => {
+    const { post, fetchImpl, flush, store } = await setup({ fetchImpl: async () => Response.json(vector) });
+    const headers = {
+      ...cached, ...sync, 'X-Wireseal-Provider': 'openrouter', [H.PROVIDER_KEY]: crypto.randomUUID(),
+    };
+    for (const [mode, state] of [['byok', 'MISS'], ['oauth-openrouter', 'MISS'], ['oauth-openrouter', 'HIT']] as const) {
+      const res = await post('/v1/embeddings', embedding, { ...headers, 'X-Wireseal-Provider-Auth': mode });
+      await flush();
+      expect(res.status).toBe(200);
+      expect(res.headers.get(H.CACHE)).toBe(state);
+      expect((await store.getReceipt(res.headers.get(H.RECEIPT_ID)!))?.quotaSource).toBe(mode);
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['model-retired', 'openrouter'],
+    ['perplexity/pplx-decider-v1.3:free', 'openrouter'],
+    ['nvidia/nemotron-3.5-embed-8b:free', 'elevenlabs'],
+  ])('skips stale cache rows outside the current model and provider chain (%s, %s)', async (modelServed, upstreamProvider) => {
+    const { post, fetchImpl } = await setup({ fetchImpl: async () => Response.json(vector) });
+    vi.stubGlobal('caches', { default: {
+      match: async () => Response.json({
+        bodyText: JSON.stringify({ data: [{ embedding: [2] }] }), modelServed, upstreamProvider,
+        contentType: 'application/json', quotaSource: 'byok', proofTier: 'T1-Audited',
+        promptTokens: 1, completionTokens: 0, cachedAtMs: now, expiresAtMs: now + 60_000,
+      }),
+      put: async () => {},
+    } });
+    const res = await post('/v1/embeddings', embedding, cached);
+    expect(res.status).toBe(200);
+    expect(res.headers.get(H.CACHE)).toBe('MISS');
+    expect(await res.json()).toMatchObject(vector);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+});

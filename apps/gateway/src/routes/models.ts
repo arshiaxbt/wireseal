@@ -32,7 +32,7 @@ import { readPublicCache, writePublicCache } from './receipts.js';
 import {
   authenticateRequest,
   hasAuthHeader,
-  isModelAllowedForPrincipal,
+  isMediaModelAllowedByPrincipal,
   resolveAllUserProviderCredentials,
   type AuthenticatedPrincipal,
 } from '../lib/auth.js';
@@ -269,18 +269,6 @@ function isModelAccessibleForUser(
     if (zdrOnly && r.privacyPolicy !== 'zdr') return false;
     if (!connectedProviders.has(r.provider)) return false;
     return isLlmRouteLive(r, model.id, ctx);
-  });
-}
-
-function isMediaModelAllowedByPrincipal(
-  principal: AuthenticatedPrincipal,
-  model: WiresealMediaModel,
-): boolean {
-  return isModelAllowedForPrincipal(principal, model.id, {
-    isZdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
-    isFlagship: false,
-    isSubagent: false,
-    category: model.modality,
   });
 }
 

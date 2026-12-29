@@ -765,10 +765,22 @@ function prefersJson(acceptHeader) {
   return true;
 }
 
-function originForbidsCaching(cacheControl) {
-  if (!cacheControl) return false;
-  const lower = cacheControl.toLowerCase();
-  return lower.includes("no-store") || lower.includes("private");
+// This worker has no cached-response revalidation path. A zero lifetime
+// bypasses it. Explicit shared-cache lifetime takes precedence over max-age.
+function cacheLifetimeLimit(cacheControl) {
+  if (!cacheControl) return Infinity;
+  let shared;
+  let general;
+  for (const directive of cacheControl.toLowerCase().split(",")) {
+    const [name, raw] = directive.split("=", 2).map(s => s.trim());
+    if (name === "no-store" || name === "private" || name === "no-cache") return 0;
+    if (name !== "s-maxage" && name !== "max-age") continue;
+    const value = Number(raw?.replace(/^"|"$/g, ""));
+    if (!Number.isSafeInteger(value) || value < 0) return 0;
+    if (name === "s-maxage") shared = Math.min(shared ?? Infinity, value);
+    else general = Math.min(general ?? Infinity, value);
+  }
+  return shared ?? general ?? Infinity;
 }
 
 function prefersMarkdown(acceptHeader, bot = false) {
@@ -824,6 +836,12 @@ function isCacheablePublicGet(request, url) {
 
   const h = request.headers;
   if (
+    h.has("range") ||
+    h.has("if-match") ||
+    h.has("if-none-match") ||
+    h.has("if-modified-since") ||
+    h.has("if-unmodified-since") ||
+    cacheLifetimeLimit(h.get("cache-control")) === 0 ||
     h.has("rsc") ||
     h.has("next-router-state-tree") ||
     h.has("next-router-prefetch") ||
@@ -915,7 +933,7 @@ function buildStrictHtmlCsp(nonce, env) {
 
 function applyNonceCspToHtmlResponse(response, headers, pathname = "/", isPreStagedStaticHtml = false, env = undefined) {
   const ct = (headers.get("content-type") || "").toLowerCase();
-  if (!ct.includes("text/html")) {
+  if (!ct.includes("text/html") || response.body === null) {
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
@@ -1257,31 +1275,32 @@ export default {
         ? sanitizeInboundRequest(request, url, cleanRequestUrl.href)
         : safeRequest;
     const resp = await innerWorker.fetch(originFetchRequest, env, ctx);
-    const rawBuf = await resp.arrayBuffer();
     const headers = new Headers(resp.headers);
-    const ct = headers.get("content-type") || "";
-    const bodyBuf = resp.status === 200 ? patchNoModuleDefer(rawBuf, ct) : rawBuf;
     ensureHtmlAgentAndSecurityHeaders(headers, url.pathname);
+    if (resp.status !== 200 || resp.body === null) {
+      // Preserve 204/205/304 null bodies and stream redirects/errors directly.
+      headers.set("X-Wireseal-Edge-Cache", "MISS");
+      return applyNonceCspToHtmlResponse(resp, headers, url.pathname, false, env);
+    }
 
+    const ct = headers.get("content-type") || "";
     const originCc = headers.get("cache-control") || "";
-    const isAllowlistedPublicHtml =
-      ct.toLowerCase().includes("text/html") &&
-      (CACHEABLE_EXACT_HTML.has(url.pathname) ||
-        url.pathname.startsWith("/models/") ||
-        url.pathname.startsWith("/providers/") ||
-        url.pathname.startsWith("/compare/") ||
-        url.pathname.startsWith("/guides/") ||
-        url.pathname.startsWith("/free/"));
-    const formatMatches = responseMatchesCacheFormat(url.pathname, fmt, ct);
+    const ttlSeconds = Math.min(resolveEdgeTtlSeconds(url.pathname), cacheLifetimeLimit(originCc));
+    const variesByIdentity = (headers.get("vary") || "").toLowerCase().split(",")
+      .some(name => ["*", "cookie", "authorization"].includes(name.trim()));
     const canEdgeCache =
-      resp.status === 200 &&
-      formatMatches &&
+      ttlSeconds > 0 &&
+      !variesByIdentity &&
       !headers.has("set-cookie") &&
-      (isAllowlistedPublicHtml || !originForbidsCaching(originCc));
+      responseMatchesCacheFormat(url.pathname, fmt, ct);
+    if (!canEdgeCache && !ct.toLowerCase().includes("text/html")) {
+      headers.set("X-Wireseal-Edge-Cache", "MISS");
+      return applyNonceCspToHtmlResponse(resp, headers, url.pathname, false, env);
+    }
 
+    const bodyBuf = patchNoModuleDefer(await resp.arrayBuffer(), ct);
     if (canEdgeCache) {
-      const ttlSeconds = resolveEdgeTtlSeconds(url.pathname);
-      const cacheStoreCc = \`public, s-maxage=\${ttlSeconds}, max-age=60, stale-while-revalidate=3600\`;
+      const cacheStoreCc = \`public, s-maxage=\${ttlSeconds}, max-age=\${Math.min(60, ttlSeconds)}\`;
       if (!headers.has("vary")) {
         headers.set("Vary", "Accept, User-Agent");
       }
@@ -1300,7 +1319,7 @@ export default {
       // For HTML, prevent unversioned outer CDN/browser caching across deploys so new BUILD_ID chunks never 404.
       headers.set(
         "Cache-Control",
-        isAllowlistedPublicHtml ? "public, max-age=0, s-maxage=0, must-revalidate" : cacheStoreCc,
+        ct.toLowerCase().includes("text/html") ? "public, max-age=0, s-maxage=0, must-revalidate" : originCc || cacheStoreCc,
       );
     }
     headers.delete("content-length");

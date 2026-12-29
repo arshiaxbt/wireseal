@@ -106,3 +106,68 @@ describe('Markdown negotiation at the proxy and edge', () => {
     expect(renderRouteMarkdown('/verify/invalid').status).toBe(404);
   });
 });
+
+describe('edge response semantics', () => {
+  const url = 'https://wireseal.dev/guides';
+  it.each([204, 205, 304])('preserves a %i response without manufacturing a body', async status => {
+    const { result, put } = await viaEdge(new Request(url), () => new Response(null, {
+      status, headers: { 'content-type': 'text/html', etag: '"guide-v1"' },
+    }));
+    expect(result.status).toBe(status);
+    expect(result.body).toBeNull();
+    expect(result.headers.get('etag')).toBe('"guide-v1"');
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['cache-control', 'private'],
+    ['cache-control', 'public, no-store'],
+    ['cache-control', 'no-cache, must-revalidate'],
+    ['cache-control', 'public, max-age=60, s-maxage=0'],
+    ['cache-control', 'public, max-age=0, must-revalidate'],
+    ['vary', '*'],
+    ['vary', 'Accept, Cookie'],
+    ['vary', 'Authorization'],
+  ] as const)('does not publicly cache HTML with %s set to %s', async (name, value) => {
+    const headers = { [name]: value };
+    const { result, put } = await viaEdge(new Request(url), () => new Response('guide', {
+      headers: { 'content-type': 'text/html', ...headers },
+    }));
+    expect(put).not.toHaveBeenCalled();
+    expect(result.headers.get('cache-control')).toBe(new Headers(headers).get('cache-control'));
+    expect(await result.text()).toBe('guide');
+  });
+
+  it.each([
+    ['cache-control', 'no-store'],
+    ['cache-control', 'no-cache'],
+    ['cache-control', 'max-age=0'],
+    ['if-none-match', '"guide-v2"'],
+    ['if-modified-since', 'Thu, 01 Jan 1970 00:00:00 GMT'],
+    ['range', 'bytes=10-20'],
+  ])('passes %s through to the origin instead of reusing the generic HTML entry', async (name, value) => {
+    const origin = vi.fn(() => new Response('fresh', { headers: { 'content-type': 'text/html' } }));
+    const { match, put, result } = await viaEdge(new Request(url, { headers: { [name]: value } }), origin);
+    expect(match).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+    expect(origin).toHaveBeenCalledOnce();
+    expect(await result.text()).toBe('fresh');
+  });
+
+  it('caps shared cache lifetimes at the selected origin directive', async () => {
+    for (const [control, ttl] of [['public, max-age=7', 7], ['max-age=0, s-maxage=13', 13]] as const) {
+      const { put } = await viaEdge(new Request(url), () => new Response('fresh', {
+        headers: { 'content-type': 'text/html', 'cache-control': control },
+      }));
+      expect(put.mock.calls[0]?.[1].headers.get('cache-control')).toContain('s-maxage=' + ttl + ',');
+    }
+  });
+
+  it('keeps the existing cache path for ordinary public HTML', async () => {
+    const { result, put } = await viaEdge(new Request(url), () => new Response('public', {
+      headers: { 'content-type': 'text/html', 'cache-control': 'public, max-age=0, s-maxage=300' },
+    }));
+    expect(put).toHaveBeenCalledOnce();
+    expect(await result.text()).toBe('public');
+  });
+});

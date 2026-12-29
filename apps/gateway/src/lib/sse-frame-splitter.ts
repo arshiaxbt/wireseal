@@ -5,13 +5,14 @@ export interface SseFrameChunk {
   readonly delimiter: string;
 }
 
-const SSE_FRAME_DELIMITER_RE = /\r?\n\r?\n/g;
+// A CRLF is one line ending, never two. Disallow backtracking to CR + LF.
+const SSE_FRAME_DELIMITER_RE = /(?:\r\n|\r(?!\n)|\n){2}/g;
 const DELIMITER_LOOKBACK_CHARS = 3;
 
 /**
- * Incremental O(N) SSE frame splitter equivalent to repeatedly running
- * `/\r?\n\r?\n/.exec(buffer)` while avoiding quadratic rescanning of large
- * fragmented frames. Preserves exact original delimiters for receipt hashing.
+ * Split SSE in linear time. Receipt hashing needs byte-exact delimiters.
+ * Parsers that re-emit events can normalize line endings and deliver a final
+ * CR immediately, before the next byte disambiguates it from a split CRLF.
  *
  * Invariant: buffered incomplete text always equals `parts.join('') + tail`
  * with `tail.length <= 3`.
@@ -19,10 +20,19 @@ const DELIMITER_LOOKBACK_CHARS = 3;
 export class IncrementalSseFrameSplitter {
   private readonly parts: string[] = [];
   private tail = '';
+  private trailingCr = false;
+
+  constructor(private readonly mode: 'preserve' | 'normalize' = 'preserve') {}
 
   push(chunk: string): SseFrameChunk[] {
     if (chunk.length === 0) {
       return [];
+    }
+
+    if (this.mode === 'normalize') {
+      if (this.trailingCr && chunk.startsWith('\n')) chunk = chunk.slice(1);
+      this.trailingCr = chunk.endsWith('\r');
+      if (chunk.includes('\r')) chunk = chunk.replace(/\r\n?/g, '\n');
     }
 
     const combined = this.tail + chunk;
@@ -32,6 +42,7 @@ export class IncrementalSseFrameSplitter {
     let pos = 0;
     let match: RegExpExecArray | null;
     while ((match = SSE_FRAME_DELIMITER_RE.exec(combined)) !== null) {
+      if (SSE_FRAME_DELIMITER_RE.lastIndex === combined.length && match[0].endsWith('\r')) break;
       const before = combined.slice(pos, match.index);
       const frame = this.parts.length > 0 ? this.parts.join('') + before : before;
       this.parts.length = 0;
@@ -52,6 +63,7 @@ export class IncrementalSseFrameSplitter {
   }
 
   flush(): string {
+    this.trailingCr = false;
     if (this.parts.length === 0 && this.tail.length === 0) {
       return '';
     }
@@ -62,6 +74,7 @@ export class IncrementalSseFrameSplitter {
   }
 
   clear(): void {
+    this.trailingCr = false;
     this.parts.length = 0;
     this.tail = '';
   }

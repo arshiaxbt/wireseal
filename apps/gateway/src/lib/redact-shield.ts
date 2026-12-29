@@ -1123,7 +1123,7 @@ export function createUnmaskingOpenAiSseStream(
     return state;
   }
 
-  const frameSplitter = new IncrementalSseFrameSplitter();
+  const frameSplitter = new IncrementalSseFrameSplitter('normalize');
   let lastMeta: { id: string; created: number; model: string } = {
     id: 'chatcmpl_unmask',
     created: Math.floor(Date.now() / 1000),

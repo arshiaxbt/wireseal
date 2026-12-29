@@ -552,7 +552,7 @@ export async function peekFirstSseEvent(options: {
   const decoder = new TextDecoder();
   const bufferedChunks: Uint8Array[] = [];
   let bufferedBytes = 0;
-  const splitter = new IncrementalSseFrameSplitter();
+  const splitter = new IncrementalSseFrameSplitter('normalize');
   let diagnostic = '';
   let streamEnded = false;
   let timedOut = false;
@@ -699,7 +699,7 @@ export async function peekFirstSseEvent(options: {
       if (verifiedFirstDataFrame) break;
       if (bufferedBytes >= MAX_SSE_PEEK_BYTES) {
         // A large tool delta can span more than the peek window. Heartbeats alone cannot win a hedge.
-        if (/(?:^|\n)\s*data:/.test(splitter.flush())) break;
+        if (/(?:^|[\r\n])\s*data:/.test(splitter.flush())) break;
         throw new UpstreamHttpError({
           status: 502,
           provider: options.provider,

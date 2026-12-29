@@ -5,7 +5,7 @@ export function sseFields(frame: string) {
   const dataLines: string[] = [];
   const fields: string[] = [];
   let event = '';
-  for (const line of frame.split(/\r?\n/)) {
+  for (const line of frame.split(/\r\n?|\n/)) {
     const trimmed = line.trim();
     if (trimmed.startsWith('data:') || trimmed === 'data') {
       dataLines.push(trimmed.slice(5).trimStart());
@@ -56,7 +56,7 @@ export function translateOpenAiSse<T>(
   finalize: (controller: Controller, sawDone: boolean) => void,
 ): ReadableStream<Uint8Array> {
   const decoder = new TextDecoder();
-  const splitter = new IncrementalSseFrameSplitter();
+  const splitter = new IncrementalSseFrameSplitter('normalize');
   let finished = false;
 
   function processFrame(frame: string, controller: Controller) {

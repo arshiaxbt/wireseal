@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { setImmediate } from 'node:timers/promises';
 import { sha256Hex } from '@wireseal/shared';
 import { describe, expect, it } from 'vitest';
+import { IncrementalSseFrameSplitter } from '../lib/sse-frame-splitter.js';
 import { createReceiptHashingStream } from '../lib/receipt-stream.js';
 import { createSafeEgressOpenAiSseStream } from '../lib/tool-safety.js';
 import { peekFirstSseEvent } from '../lib/upstreams/openai-compat.js';
@@ -61,6 +63,54 @@ async function invariant(input: string | Uint8Array, interrupt = false) {
   }
   return control;
 }
+
+describe('SSE line endings', () => {
+  const separators = ['\n\n', '\r\r', '\r\n\r\n', '\n\r', '\r\r\n', '\r\n\r', '\n\r\n', '\r\n\n'];
+
+  it.each(separators)('retains the exact %j delimiter across every two-part split', delimiter => {
+    const raw = 'event: message\r\ndata: 1' + delimiter + 'data: 2';
+    for (let i = 1; i < raw.length; i++) {
+      const splitter = new IncrementalSseFrameSplitter();
+      const frames = [...splitter.push(raw.slice(0, i)), ...splitter.push(raw.slice(i))];
+      expect(frames).toEqual([{ frame: 'event: message\r\ndata: 1', delimiter }]);
+      expect(splitter.flush()).toBe('data: 2');
+    }
+  });
+
+  it('counts CR-only events and usage without changing signed bytes', async () => {
+    const wire = (welcome + data({ usage: { prompt_tokens: 3, completion_tokens: 2 } }) + done).replaceAll('\n', '\r');
+    const { readable, telemetryPromise } = createReceiptHashingStream({ source: chunks(wire, 0), startedAtMs: 1, now: () => 3 });
+    expect(await new Response(readable).text()).toBe(wire);
+    expect(await telemetryPromise).toMatchObject({
+      responseSha256: await sha256Hex(wire), promptTokens: 3, completionTokens: 2, ttftMs: 2,
+    });
+  });
+
+  it('validates CR-only tool deltas and errors identically to LF', async () => {
+    const first = welcome + tool('lookup', '{"city":"Zü');
+    const end = tool(undefined, 'rich"}') + done;
+    for (const payload of [first + end, welcome + 'event: error\ndata: {"code":429}\n\n' + done]) {
+      expect(await invariant(payload.replaceAll('\n', '\r'))).toEqual(await invariant(payload));
+    }
+  });
+
+  it('releases the first event immediately on a CR-only blank line even when no further bytes arrive', async () => {
+    let finish!: () => void;
+    const source = new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(encoder.encode(welcome.replaceAll('\n', '\r'))); finish = () => c.close(); },
+    });
+    const waiting = peek(source);
+    await setImmediate();
+    const replay = await Promise.race([waiting, Promise.resolve(null)]);
+    if (!replay) {
+      // Let the test close the source before reporting a failed early dispatch.
+      finish();
+      await waiting.catch(() => {});
+    }
+    expect(replay).not.toBeNull();
+    await replay?.cancel();
+  });
+});
 
 describe('SSE replay and tool safety independent of byte chunking', () => {
   it('replays exact UTF-8 bytes and preserves usage and receipt digests across CRLF splits', async () => {

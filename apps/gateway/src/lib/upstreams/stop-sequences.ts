@@ -100,7 +100,7 @@ export function applyStopSequencesToSseStream(
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
-  const splitter = new IncrementalSseFrameSplitter();
+  const splitter = new IncrementalSseFrameSplitter('normalize');
   const states = new Map<number, ChoiceState>();
   let frames: SseFrameChunk[] = [];
   let cursor = 0;

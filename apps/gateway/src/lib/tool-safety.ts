@@ -609,7 +609,7 @@ export function createSafeEgressOpenAiSseStream(options: {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
 
-  const frameSplitter = new IncrementalSseFrameSplitter();
+  const frameSplitter = new IncrementalSseFrameSplitter('normalize');
   let upstreamModelReturned: string | null = null;
   let midStreamErrorStatus: number | undefined;
   let midStreamErrorCode: string | undefined;

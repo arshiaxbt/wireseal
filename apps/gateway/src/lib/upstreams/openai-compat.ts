@@ -6,7 +6,7 @@ import {
   type LlmUpstreamProviderId,
   type UpstreamProviderId,
 } from '@wireseal/shared';
-import { sseFields } from '../openai-sse.js';
+import { hasUsefulOpenAiDelta, openAiEvents, validStreamChoices } from '../openai-sse.js';
 import { IncrementalSseFrameSplitter } from '../sse-frame-splitter.js';
 import { parseRateLimitHeaders, type RateLimitHints } from '../rate-limit-headers.js';
 import {
@@ -523,14 +523,9 @@ export function extractHttp200ErrorEnvelope(
 const MAX_SSE_PEEK_BYTES = 64 * 1024;
 
 /**
- * Peeks the first non-comment SSE event frame from an upstream HTTP 200 stream BEFORE
- * resolving `stream: true`:
- * - Transparently skips leading SSE keepalive comments (e.g. `: OPENROUTER PROCESSING\n\n`).
- * - If the stream closes immediately with zero `data:` events or frame 1 is `data: [DONE]`,
- *   throws `UpstreamHttpError` (`upstream_empty_sse_stream`) so `:never-stop` / failover triggers!
- * - If frame 1 contains `{"error": ...}` or `event: error`, throws the mapped `UpstreamHttpError`
- *   (`402` balance / `429` rate-limit / `502` error) so route/model failover triggers cleanly!
- * - Otherwise replays the peeked bytes, optionally repairing complete buffered tool calls.
+ * Keep the attempt provisional through keepalives, role-only deltas and metadata.
+ * A useful delta or explicit finish wins. Errors and empty streams can still fail
+ * over, and the winner replays every original byte, including its preamble.
  */
 export async function peekFirstSseEvent(options: {
   readonly stream: ReadableStream<Uint8Array>;
@@ -607,84 +602,35 @@ export async function peekFirstSseEvent(options: {
     }
   }
 
-  const inspectSingleSseFrame = (frameText: string): 'comment' | 'valid' => {
-    const { dataLines, event } = sseFields(frameText);
-    const eventType = event.toLowerCase();
-    if (dataLines.length === 0) {
-      if (eventType === 'error') {
+  const inspectSingleSseFrame = (frameText: string): boolean => {
+    for (const { data, payload } of openAiEvents(frameText)) {
+      if (!payload) {
+        if (!data) continue;
+        const empty = data === '[DONE]';
         throw new UpstreamHttpError({
           status: 502,
           provider: options.provider,
-          message: `Upstream ${options.provider} returned SSE error event on frame 1`,
+          message: empty ? 'Upstream returned an empty stream.' : 'Upstream returned invalid JSON in a stream event.',
+          code: empty ? 'upstream_empty_sse_stream' : 'upstream_invalid_sse_event',
           retryAfterSeconds: 15,
-          code: 'upstream_200_sse_error_event',
         });
       }
-      return 'comment';
-    }
-
-    const combinedData = dataLines.join('\n').trim();
-    if (!combinedData || combinedData === '[DONE]') {
-      throw new UpstreamHttpError({
-        status: 502,
-        provider: options.provider,
-        message: `Upstream ${options.provider} returned empty SSE stream ([DONE] on frame 1)`,
-        retryAfterSeconds: 15,
-        code: 'upstream_empty_sse_stream',
-      });
-    }
-
-    const checkPayload = (candidate: string): boolean => {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(candidate);
-      } catch {
-        return false;
-      }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
-      const errorPayload = 'type' in parsed && parsed.type === 'error' && !('error' in parsed)
-        ? { error: parsed }
-        : parsed;
-      const errEnv = extractHttp200ErrorEnvelope(errorPayload, options.provider, options.scrubSecrets);
-      if (errEnv) throw errEnv;
-      if (options.provider === 'aihorde' && !Array.isArray((parsed as { choices?: unknown } | null)?.choices)) {
+      const error = extractHttp200ErrorEnvelope(payload, options.provider, options.scrubSecrets);
+      if (error) throw error;
+      const choices = payload.choices;
+      if (!validStreamChoices(choices) || (options.provider === 'aihorde' && !Array.isArray(choices))) {
         throw new UpstreamHttpError({
           provider: options.provider,
           status: 502,
           code: 'upstream_invalid_choices',
-          message: 'AI Horde returned a stream event without completion choices',
+          message: 'Upstream sent invalid stream choices.',
           retryAfterSeconds: 15,
         });
       }
-      return true;
-    };
-    let valid = checkPayload(combinedData);
-    if (!valid && dataLines.length > 1) {
-      // Compatibility with independent JSON events missing their separating blank line.
-      for (const line of dataLines) valid = checkPayload(line) || valid;
+      if (hasUsefulOpenAiDelta(choices) ||
+          (Array.isArray(choices) && choices.some(choice => choice.finish_reason))) return true;
     }
-
-    if (eventType === 'error') {
-      throw new UpstreamHttpError({
-        status: 502,
-        provider: options.provider,
-        message: options.scrubSecrets(combinedData).slice(0, 300) ||
-          `Upstream ${options.provider} returned SSE error event`,
-        retryAfterSeconds: 15,
-        code: 'upstream_200_sse_error_event',
-      });
-    }
-
-    if (!valid) {
-      throw new UpstreamHttpError({
-        status: 502,
-        provider: options.provider,
-        message: 'Upstream returned invalid JSON in the first stream event.',
-        code: 'upstream_invalid_sse_event',
-        retryAfterSeconds: 15,
-      });
-    }
-    return 'valid';
+    return false;
   };
 
   try {
@@ -749,8 +695,7 @@ export async function peekFirstSseEvent(options: {
             throw rawErr;
           }
         }
-        const trailingVerdict = inspectSingleSseFrame(trailing);
-        if (trailingVerdict === 'comment') {
+        if (!inspectSingleSseFrame(trailing)) {
           throw new UpstreamHttpError({
             status: 502,
             provider: options.provider,
@@ -768,7 +713,7 @@ export async function peekFirstSseEvent(options: {
         const text = decoder.decode(value, { stream: true });
         if (options.onToolArgumentsRepaired && bufferedBytes <= MAX_SSE_PEEK_BYTES) diagnostic += text;
         for (const { frame } of splitter.push(text)) {
-          if (inspectSingleSseFrame(frame) === 'valid') {
+          if (inspectSingleSseFrame(frame)) {
             verifiedFirstDataFrame = true;
             break;
           }

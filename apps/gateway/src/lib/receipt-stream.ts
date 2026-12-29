@@ -22,7 +22,7 @@ import {
   type GenAiOperationName,
   type ObservabilityEventType,
 } from './observability-broadcast.js';
-import { sseFields } from './openai-sse.js';
+import { hasUsefulOpenAiDelta, sseFields } from './openai-sse.js';
 import type { QuotaRateLimitInfo } from './quota-do.js';
 import { getSigningKeyMaterial } from './signing.js';
 import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
@@ -306,36 +306,7 @@ export function createReceiptHashingStream(options: {
       return false;
     }
 
-    if (!Array.isArray(parsed.choices)) return false;
-    for (const rawChoice of parsed.choices) {
-      if (!rawChoice || typeof rawChoice !== 'object') continue;
-      const choice = rawChoice as Record<string, unknown>;
-      const delta = choice.delta as Record<string, unknown> | undefined;
-      if (!delta) continue;
-      if (typeof delta.content === 'string' && delta.content.length > 0) return true;
-      if (typeof delta.reasoning_content === 'string' && delta.reasoning_content.length > 0) return true;
-      if (typeof delta.reasoning === 'string' && delta.reasoning.length > 0) return true;
-      if (typeof delta.refusal === 'string' && delta.refusal.length > 0) return true;
-      if (Array.isArray(delta.tool_calls)) {
-        for (const rawTc of delta.tool_calls) {
-          const tc = rawTc as { function?: { name?: unknown; arguments?: unknown } } | null;
-          if (
-            (typeof tc?.function?.name === 'string' && tc.function.name.length > 0) ||
-            (typeof tc?.function?.arguments === 'string' && tc.function.arguments.length > 0)
-          ) {
-            return true;
-          }
-        }
-      }
-      const fc = delta.function_call as { name?: unknown; arguments?: unknown } | undefined;
-      if (
-        (typeof fc?.name === 'string' && fc.name.length > 0) ||
-        (typeof fc?.arguments === 'string' && fc.arguments.length > 0)
-      ) {
-        return true;
-      }
-    }
-    return false;
+    return hasUsefulOpenAiDelta(parsed.choices);
   }
 
   function inspectSseFrame(frame: string): boolean {

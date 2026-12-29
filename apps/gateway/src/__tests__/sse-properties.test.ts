@@ -265,3 +265,59 @@ describe('Gateway-owned stream metadata and errors', () => {
     expect(text).toContain('"content":"ok"');
   });
 });
+
+describe('SSE preamble and choice structure', () => {
+  const role = delta({ role: 'assistant', content: '' });
+  const preamble = data({}) + data({ choices: [], usage: { prompt_tokens: 4 } }) + role;
+
+  it.each([
+    [role + done, 502],
+    [preamble, 502],
+    [role + data({ error: { code: 429 } }), 429],
+    [role + 'event: error\n' + data({ code: 402 }), 402],
+    [role.trimEnd() + '\n' + done, 502],
+    [role.trimEnd() + '\n' + data({ error: { code: 429 } }), 429],
+  ] as const)('rejects unfinished preambles before serving a response %#', async (input, status) => {
+    for (const seed of [-1, 0, ...seeds.slice(1, 3)]) {
+      const source = chunks(input, seed);
+      await expect(peek(source)).rejects.toMatchObject({ status });
+      expect(source.locked).toBe(false);
+    }
+  });
+
+  it.each([
+    delta({ content: 'hello' }),
+    delta({ reasoning: 'examining' }),
+    delta({ reasoning_details: [{ type: 'reasoning.text', text: 'thinking' }] }),
+    delta({ refusal: 'unable' }),
+    tool('lookup', '{}'),
+    legacy('lookup', '{}'),
+    data({ choices: [{ finish_reason: 'content_filter', delta: null }] }),
+    data({ choices: [{ finish_reason: 'stop', delta: {} }] }),
+  ])('replays all metadata when a valid delta or terminal choice follows %#', async (first) => {
+    const body = preamble + first + done;
+    expect(await new Response(await peek(chunks(body, 0))).text()).toBe(body);
+  });
+
+  it.each([
+    { choices: {} }, { choices: [null] }, { choices: [[]] }, { choices: [{ index: '0', delta: { content: 'bad' } }] },
+    { choices: [{ index: -1, delta: { content: 'bad' } }] }, { choices: [{ index: 0.1, delta: { content: 'bad' } }] },
+    { choices: [{ delta: 'bad' }] }, { choices: [{ delta: [] }] },
+    { choices: [{ finish_reason: 4 }] }, { choices: [{ delta: { content: false } }] },
+  ])('stops malformed choices both before and after the first useful event %#', async (payload) => {
+    const bad = data(payload);
+    const mid = await invariant(welcome + bad + delta({ content: 'late' }) + done);
+    expect(mid.report).toMatchObject({ midStreamErrorStatus: 502, midStreamErrorCode: 'upstream_invalid_choices' });
+    expect(mid.text).not.toContain('late');
+    expect(mid.text).not.toContain('bad');
+    await expect(peek(chunks(bad + welcome + done, 0)))
+      .rejects.toMatchObject({ status: 502, code: 'upstream_invalid_choices' });
+  });
+
+  it('keeps the first productive event valid when a later error has no separator', async () => {
+    const wire = role + delta({ content: 'hi' }).trimEnd() + '\n' + data({ error: { code: 429 } });
+    const result = await invariant(wire);
+    expect(result.text).toContain('"content":"hi"');
+    expect(result.report.midStreamErrorStatus).toBe(429);
+  });
+});

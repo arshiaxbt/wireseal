@@ -9,7 +9,7 @@ import {
   type WiresealErrorContext,
 } from '@wireseal/shared';
 import { normalizeToolArguments } from './json-compat.js';
-import { openAiEvents } from './openai-sse.js';
+import { openAiEvents, validStreamChoices } from './openai-sse.js';
 import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
 import { validateAgainstJsonSchema } from './structured-output.js';
 import { normalizeOpenAiUsage, type NormalizedChatRequest, type OpenAiChatCompletion } from './upstreams/types.js';
@@ -882,6 +882,9 @@ export function createSafeEgressOpenAiSseStream(options: {
       upstreamModelReturned = parsed.model.trim();
     }
     if (parsed.error) return upstreamError(controller, parsed);
+    if (!validStreamChoices(parsed.choices)) {
+      return fail(controller, 'upstream_invalid_choices', 'Upstream sent invalid stream choices.');
+    }
     if (parsed.usage != null) {
       const usage = normalizeOpenAiUsage(parsed.usage);
       parsed.usage = usage;
@@ -889,8 +892,7 @@ export function createSafeEgressOpenAiSseStream(options: {
     }
     if (!Array.isArray(parsed.choices)) return;
     for (const [pos, choice] of parsed.choices.entries()) {
-      if (!choice || typeof choice !== 'object') continue;
-      const index = typeof choice.index === 'number' ? choice.index : pos;
+      const index = choice.index ?? pos;
       const delta = choice.delta;
       if (choice.stop_sequence && choice.finish_reason === 'stop') {
         discardStoppedCalls(index);

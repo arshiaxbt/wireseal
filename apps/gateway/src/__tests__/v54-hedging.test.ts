@@ -154,7 +154,12 @@ describe(':fast before first response', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it('waits for the first valid SSE event, cancels the stalled reader and replays the winner once', async () => {
+  it.each([
+    ': processing\n\n',
+    'data: {"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}\n\n',
+    'data: {"choices":[],"usage":{"prompt_tokens":35}}\n\n',
+    'data: {"type":"ping"}\n\n',
+  ])('does not let a stalled SSE preamble win the race %#', async (preamble) => {
     const cancel = vi.fn();
     const signals: AbortSignal[] = [];
     const chunk =
@@ -167,7 +172,7 @@ describe(':fast before first response', () => {
           signals.length === 1
             ? new ReadableStream<Uint8Array>({
                 start(c) {
-                  c.enqueue(new TextEncoder().encode(': processing\n\n'));
+                  c.enqueue(new TextEncoder().encode(preamble));
                 },
                 cancel,
               })

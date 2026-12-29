@@ -890,7 +890,7 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
     expect(swrA.openrouter.ids).toBe(swrB.openrouter.ids);
     expect(fetchCalls).toBe(fetchCallsBeforeSwr);
 
-    // Release background refresh and verify deduplication (all 6 synced providers fetched once, not twice!)
+    // Release the refresh and check that each provider was fetched once.
     releaseSlowRefresh();
     await Promise.all(bgSwr);
     expect(fetchCalls - fetchCallsBeforeSwr).toBe(SYNCED_CATALOG_PROVIDERS.length);
@@ -921,10 +921,15 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
       fetchImpl: mockCatalogFetch,
       now: () => nowMs,
     });
-    const staleStatusRes = await app.request('http://api.wireseal.dev/v1/status', {}, env);
+    const staleContext = createMockExecutionContext();
+    const staleStatusRes = await app.request(
+      'http://api.wireseal.dev/v1/status', {}, env, staleContext.executionCtx,
+    );
     expect(staleStatusRes.status).toBe(200);
     const staleStatusJson = (await staleStatusRes.json()) as { source: string };
     expect(staleStatusJson.source).toBe('live-fallback');
+    // Keep this request's background catalog recovery reads out of the next cache measurement.
+    await staleContext.flushWaitUntil();
 
     // 4. Fresh /v1/status and /v1/incidents hit 15s isolate cache (0 extra KV/D1 reads on 2nd call!)
     resetStatusRouteCacheForTests();

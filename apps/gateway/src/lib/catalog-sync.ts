@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   ALL_MODELS,
+  fetchBoundedText,
   hasCatalogModelRows,
   isBlockRunFreeRow,
   extractLiveBlockRunFreeIds,
@@ -1157,16 +1158,19 @@ async function fetchSingleProviderLive(
     if (provider === 'aihorde') {
       reqHeaders['Client-Agent'] = 'wireseal:1.0:https://wireseal.dev';
     }
-    const response = await options.fetchImpl(endpoint, {
-      method: 'GET',
-      headers: reqHeaders,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(CATALOG_SYNC_TIMEOUT_MS),
-    });
-
+    const { response, rawResponseBody } = await fetchBoundedText(
+      options.fetchImpl, endpoint, { method: 'GET', headers: reqHeaders },
+      {
+        timeoutMs: CATALOG_SYNC_TIMEOUT_MS,
+        maxBytes: 4 * 1024 * 1024,
+        skipBody: res => detectExplicitCatalogOutage(res) !== null,
+      },
+    );
+    if (response.status >= 300 && response.status < 400) {
+      return { ids: [], source: 'fallback-catalog', syncedAt: null };
+    }
     const outageReason = detectExplicitCatalogOutage(response);
     if (outageReason) {
-      await response.body?.cancel().catch(() => {});
       return {
         ids: [],
         source: 'provider-offline',
@@ -1176,11 +1180,10 @@ async function fetchSingleProviderLive(
     }
 
     if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
       return { ids: [], source: 'fallback-catalog', syncedAt: null };
     }
 
-    const json = (await response.json()) as unknown;
+    const json: unknown = JSON.parse(rawResponseBody);
     const ids = spec.extractIds(json);
     if (ids.length === 0 && !hasCatalogModelRows(json)) {
       if (isExplicitEmptyModelList(json)) {
@@ -1254,22 +1257,14 @@ async function fetchOpenRouterEndpointsQuantization(options: {
         for (const slug of candidateSlugs) {
           const url = `${baseModelsUrl}/${slug}/endpoints`;
           try {
-            const res = await options.fetchImpl(url, {
-              method: 'GET',
-              headers: { Accept: 'application/json' },
-              redirect: 'manual',
-              signal: AbortSignal.timeout(ENDPOINTS_FETCH_TIMEOUT_MS),
-            });
-            if (res.status >= 300 && res.status < 400) {
-              await res.body?.cancel().catch(() => {});
-              return;
-            }
-            if (!res.ok) {
-              await res.body?.cancel().catch(() => {});
-              if (res.status === 404) continue;
-              return;
-            }
-            const json = (await res.json()) as unknown;
+            const { response: res, rawResponseBody } = await fetchBoundedText(
+              options.fetchImpl, url, { method: 'GET', headers: { Accept: 'application/json' } },
+              { timeoutMs: ENDPOINTS_FETCH_TIMEOUT_MS, maxBytes: 512 * 1024 },
+            );
+            if (res.status >= 300 && res.status < 400) return;
+            if (res.status === 404) continue;
+            if (!res.ok) return;
+            const json: unknown = JSON.parse(rawResponseBody);
             const summary = extractOpenRouterQuantizationSummary(json, options.syncedAtIso);
             if (summary) {
               results[target.modelId] = summary;
@@ -1305,7 +1300,7 @@ async function runDeduplicatedLiveMultiRefresh(
   const observedAtMs = nowMs;
   refreshObservedAtMs = observedAtMs;
   const refreshPromise = (async (): Promise<MultiProviderCatalogSyncResult> => {
-    // Recheck shared KV before starting the 27-provider loop so stale isolates adopt a fresh snapshot immediately
+    // Recheck shared KV before the provider loop so stale isolates adopt a fresh snapshot immediately
     // and retain the prior stale KV snapshot to avoid wiping valid provider IDs on cold partial refreshes.
     let staleKvFallback: ConsolidatedCatalogCacheV2 | null = null;
     if (options.env.GATEWAY_KV) {
@@ -1327,7 +1322,7 @@ async function runDeduplicatedLiveMultiRefresh(
       }
     }
 
-    // Bounded concurrency batches (<= 5 in flight) to stay safely under Cloudflare Worker limits
+    // Keep batches bounded so catalog responses can be released before starting the next batch.
     const fetchedEntries: Array<{
       readonly provider: SyncedCatalogProviderId;
       readonly raw: Awaited<ReturnType<typeof fetchSingleProviderLive>>;

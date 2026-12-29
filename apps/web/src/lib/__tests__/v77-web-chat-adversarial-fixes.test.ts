@@ -83,8 +83,8 @@ describe('V7.7 Adversarial Cross-Review Fixes (B1, B3, B4-web, B5, B6, B7, B10, 
     it('routes Mint chat key through Turnstile-backed openKeyModal instead of unguarded POST /api/keys', () => {
       expect(workspaceSrc).not.toContain("fetch('/api/keys'");
       expect(workspaceSrc).toContain('function handleOpenMintKeyModal()');
-      expect(workspaceSrc).toContain(
-        'openKeyModal(isVirtualRouterModel(selectedModelId) ? undefined : selectedModelId)',
+      expect(workspaceSrc).toMatch(
+        /openKeyModal\(isVirtualRouterModel\(selectedModelId\) \? undefined : selectedModelId, \{\s*requireZdr: modifiers\.zdr,/,
       );
       // Visible alert banner rendered outside keyPopoverOpen when popover is closed
       expect(workspaceSrc).toContain('!keyPopoverOpen && (keyError || isProviderKeyMistake)');

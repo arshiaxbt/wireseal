@@ -189,7 +189,7 @@ export const ja: Messages = {
     modelIdLabel: 'モデルID',
     openConnectLink: '/connect を開く →',
     errCreateKey: '現在APIキーを作成できませんでした。',
-    errNetworkMint: 'APIキー発行中にネットワークエラーが発生しました。',
+    errNetworkMint: '作成を確認できませんでした。再試行の前にキー一覧をご確認ください。',
     byokHint: '無料の {provider} キーを接続するとこのモデルが利用可能になります。',
     keyName: '{model} 用キー',
     downloadEnv: '.envをダウンロード',

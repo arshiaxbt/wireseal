@@ -10,6 +10,7 @@ const chat = vi.hoisted(() => ({
   params: new URLSearchParams(),
   owner: null as string | null, pending: false, initial: '',
   stream: vi.fn(), image: vi.fn(), clear: vi.fn(), ocr: vi.fn(),
+  openKeyModal: vi.fn(),
 }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => chat.params }));
 vi.mock('@/components/app-providers', async () => {
@@ -23,7 +24,7 @@ vi.mock('@/components/app-providers', async () => {
           if (next === null) chat.clear();
           setCurrent(next);
         },
-        modelCount: 0, zdrOnly: false,
+        modelCount: 0, zdrOnly: false, openKeyModal: chat.openKeyModal,
       };
     },
   };
@@ -90,6 +91,14 @@ it('does not send or remember an upstream key in the Wireseal field, and preserv
   expect(chat.stream.mock.calls.length).toBe(0);
   expect(composer().value).toBe('keep my draft');
   expect(storage.setItem.mock.calls.length).toBe(0);
+});
+
+it('keeps a strict selection when the user requests a key from chat', async () => {
+  chat.params.set('model', 'wireseal/auto-code:ZDR:fast');
+  chat.initial = '';
+  await probe.render();
+  await act(async () => { probe.button(en.chat.getFreeKey)!.props.onClick!(); });
+  expect(chat.openKeyModal.mock.calls[0]?.[1]).toEqual({ requireZdr: true });
 });
 
 it('does not silently restore a key the user erased from the input', async () => {

@@ -189,7 +189,7 @@ export const ko: Messages = {
     modelIdLabel: '모델 ID',
     openConnectLink: '/connect 열기 →',
     errCreateKey: '지금 API 키를 생성할 수 없습니다.',
-    errNetworkMint: 'API 키 발급 중 네트워크 오류가 발생했습니다.',
+    errNetworkMint: '생성 여부를 확인할 수 없습니다. 재시도하기 전에 키 목록을 확인하세요.',
     byokHint: '무료 {provider} 키를 연결하면 이 모델을 사용할 수 있습니다.',
     keyName: '{model} 키',
     downloadEnv: '.env 다운로드',

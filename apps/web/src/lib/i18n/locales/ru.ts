@@ -189,7 +189,7 @@ export const ru: Messages = {
     modelIdLabel: 'ID модели',
     openConnectLink: 'Открыть /connect →',
     errCreateKey: 'Не удалось создать API-ключ прямо сейчас.',
-    errNetworkMint: 'Сетевая ошибка при выпуске API-ключа.',
+    errNetworkMint: 'Не удалось подтвердить создание. Проверьте ключи перед повторной попыткой.',
     byokHint: 'Подключите бесплатный ключ {provider}, чтобы открыть эту модель.',
     keyName: 'Ключ {model}',
     downloadEnv: 'Скачать .env',

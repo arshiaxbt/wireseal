@@ -188,7 +188,7 @@ export const zh: Messages = {
     modelIdLabel: '模型 ID',
     openConnectLink: '打开 /connect →',
     errCreateKey: '暂时无法创建 API 密钥。',
-    errNetworkMint: '生成 API 密钥时发生网络错误。',
+    errNetworkMint: '无法确认是否已创建。请先查看密钥列表再重试。',
     byokHint: '连接你的免费 {provider} 密钥即可调用此模型。',
     keyName: '{model} 密钥',
     downloadEnv: '下载 .env 文件',

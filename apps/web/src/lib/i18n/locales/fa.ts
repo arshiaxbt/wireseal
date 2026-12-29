@@ -189,7 +189,7 @@ export const fa: Messages = {
     modelIdLabel: 'شناسه مدل',
     openConnectLink: 'باز کردن \u200e/connect\u200e ←',
     errCreateKey: 'در حال حاضر امکان ساخت کلید API وجود ندارد.',
-    errNetworkMint: 'خطای شبکه هنگام ساخت کلید API.',
+    errNetworkMint: 'ساخت کلید تأیید نشد. پیش از تلاش دوباره، کلیدهای خود را بررسی کنید.',
     byokHint: 'برای استفاده از این مدل، کلید رایگان {provider} خود را متصل کنید.',
     keyName: 'کلید {model}',
     downloadEnv: 'دانلود فایل \u200e.env',

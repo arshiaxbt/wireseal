@@ -60,8 +60,9 @@ type LocalVerifyState =
     };
 
 export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
-  const { proofTarget, closeProof, directory, apiBaseUrl, onReceiptMinted, zdrOnly } =
+  const { proofTarget, closeProof, directory, apiBaseUrl, onReceiptMinted, zdrOnly: preferredZdr } =
     useWireseal();
+  const zdrOnly = Boolean(preferredZdr || proofTarget?.requireZdr);
   const { isRtl, locale, dir, t } = useI18n();
   const copy = t.proofDrawer;
   const privacyLabels = {
@@ -128,7 +129,7 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
       proofAbortRef.current?.abort();
       proofAbortRef.current = null;
     };
-  }, [selectedModelId, overrideId, expectedReceiptId]);
+  }, [selectedModelId, overrideId, expectedReceiptId, zdrOnly]);
 
   const runBrowserEd25519Verify = React.useCallback(
     async (

@@ -23,9 +23,8 @@ import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
 import { trackFunnelEvent } from '@/lib/analytics';
-import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { getLiveModelRoutes, toOfflineProviderSet } from '@/lib/live-availability';
-import { useWireseal } from './app-providers';
+import { useWireseal, type KeyModalTarget } from './app-providers';
 import { CopyButton } from './copy-button';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { TurnstileWidget } from './turnstile-widget';
@@ -59,7 +58,7 @@ export function GetKeyModal({ onPresenceChange }: OverlayProps = {}) {
     <OverlayPresence onPresenceChange={onPresenceChange}>
       {keyModalModel && (
         <GetKeyModalDialog
-          key="get-key-modal"
+          key={keyModalModel.model.id}
           entry={keyModalModel}
           onClose={closeKeyModal}
           reduceMotion={reduceMotion}
@@ -74,22 +73,24 @@ function GetKeyModalDialog({
   onClose,
   reduceMotion,
 }: {
-  readonly entry: EnrichedModelEntry;
+  readonly entry: KeyModalTarget;
   readonly onClose: () => void;
   readonly reduceMotion: boolean | null;
 }) {
-  const { data: session } = useSession();
+  const { data: session, isPending: sessionPending } = useSession();
   const { t, dir, locale } = useI18n();
   const copy = t.getKeyModal;
   const {
     apiBaseUrl,
     turnstileSiteKey,
     setLastMintedKey,
-    zdrOnly,
+    zdrOnly: preferredZdr,
     setZdrOnly,
     directory,
     lastMintedKey,
   } = useWireseal();
+  const zdrOnly = Boolean(preferredZdr || entry.requireZdr);
+  const mintRef = React.useRef<AbortController | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
 
   useDialogFocusTrap(dialogRef, true);
@@ -107,64 +108,65 @@ function GetKeyModalDialog({
   const [turnstileToken, setTurnstileToken] = React.useState('');
   const [turnstileNonce, setTurnstileNonce] = React.useState(0);
 
-  const isSignedIn = Boolean(session?.user);
+  const owner = session?.user?.id ?? null;
+  const previousOwner = React.useRef(owner);
+  const isSignedIn = Boolean(owner);
   const baseUrl = `${apiBaseUrl}/v1`;
   const hasTurnstileSiteKey = Boolean(
     (turnstileSiteKey || process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim(),
   );
 
   React.useEffect(() => {
+    if (previousOwner.current && owner !== previousOwner.current) setLastMintedKey(null);
+    previousOwner.current = owner;
     setMintedKey(null);
+    setCreating(false);
     setMintIntent(false);
+    setTurnstileToken('');
     setError(null);
-    if (!isSignedIn) {
-      setExistingKeys([]);
-      setCredentials([]);
-      return;
-    }
+    setExistingKeys([]);
+    setCredentials([]);
+    setDisabledZeroSignupPools([]);
+    setLoadingKeys(Boolean(owner));
+    if (!owner) return;
 
-    let cancelled = false;
-    setLoadingKeys(true);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      controller.abort();
+      setLoadingKeys(false);
+    }, 8_000);
+    const read = async <T,>(url: string, apply: (data: T) => void) => {
+      try {
+        const res = await fetch(url, { signal: controller.signal, redirect: 'manual', cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json() as T;
+        if (!controller.signal.aborted) apply(data);
+      } catch {
+        // Each panel loads independently so unavailable preferences cannot hide existing keys.
+      }
+    };
     void Promise.all([
-      fetch('/api/keys').then(async (res) =>
-        res.ok ? ((await res.json()) as { keys?: ModalKeySummary[] }) : { keys: [] },
-      ),
-      fetch('/api/credentials').then(async (res) =>
-        res.ok
-          ? ((await res.json()) as { credentials?: ModalCredentialSummary[] })
-          : { credentials: [] },
-      ),
-      fetch('/api/account/pool-preferences')
-        .then(async (res) =>
-          res.ok
-            ? ((await res.json()) as { disabledZeroSignupPools?: UpstreamProviderId[] })
-            : { disabledZeroSignupPools: [] },
-        )
-        .catch(() => ({ disabledZeroSignupPools: [] })),
-    ])
-      .then(([keysData, credsData, prefsData]) => {
-        if (cancelled) return;
-        if (Array.isArray(keysData.keys)) {
-          setExistingKeys(keysData.keys);
-        }
-        if (Array.isArray(credsData.credentials)) {
-          setCredentials(credsData.credentials);
-        }
-        if (Array.isArray(prefsData.disabledZeroSignupPools)) {
-          setDisabledZeroSignupPools(prefsData.disabledZeroSignupPools);
-        }
-      })
-      .catch(() => {
-        // Ignore silent load errors
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingKeys(false);
-      });
+      read<{ keys?: ModalKeySummary[] }>('/api/keys', ({ keys }) => {
+        if (Array.isArray(keys)) setExistingKeys(keys);
+      }),
+      read<{ credentials?: ModalCredentialSummary[] }>('/api/credentials', ({ credentials }) => {
+        if (Array.isArray(credentials)) setCredentials(credentials);
+      }),
+      read<{ disabledZeroSignupPools?: UpstreamProviderId[] }>('/api/account/pool-preferences', (prefs) => {
+        if (Array.isArray(prefs.disabledZeroSignupPools)) setDisabledZeroSignupPools(prefs.disabledZeroSignupPools);
+      }),
+    ]).finally(() => {
+      clearTimeout(timeout);
+      if (!controller.signal.aborted) setLoadingKeys(false);
+    });
 
     return () => {
-      cancelled = true;
+      clearTimeout(timeout);
+      controller.abort();
+      mintRef.current?.abort();
+      mintRef.current = null;
     };
-  }, [entry.model.id, isSignedIn]);
+  }, [entry.model.id, owner, setLastMintedKey]);
 
   const { model } = entry;
   const ctxLabel = formatContextLength(model.contextLength);
@@ -308,16 +310,39 @@ function GetKeyModalDialog({
     URL.revokeObjectURL(url);
   }
 
+  const mintDisabled = !isSignedIn || Boolean(sessionPending) || loadingKeys || creating ||
+    zdrBlockedOnModel || (hasTurnstileSiteKey && shouldMountTurnstile && !turnstileToken);
+
   async function handleInstantMint() {
+    if (mintRef.current || mintDisabled) return;
     if (hasTurnstileSiteKey && !shouldMountTurnstile) {
       setMintIntent(true);
       return;
     }
+    const controller = new AbortController();
+    mintRef.current = controller;
     setCreating(true);
     setError(null);
+
+    const finish = () => {
+      if (mintRef.current !== controller) return;
+      mintRef.current = null;
+      setCreating(false);
+      setTurnstileToken('');
+      setTurnstileNonce((n) => n + 1);
+    };
+    const timeout = setTimeout(() => {
+      controller.abort();
+      setError('errNetworkMint');
+      finish();
+    }, 20_000);
+    const clearTimer = () => clearTimeout(timeout);
+    controller.signal.addEventListener('abort', clearTimer, { once: true });
     try {
       const res = await fetch('/api/keys', {
         method: 'POST',
+        redirect: 'manual',
+        signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'create',
@@ -326,37 +351,36 @@ function GetKeyModalDialog({
           ...(turnstileToken ? { turnstileToken } : {}),
         }),
       });
+      const created = (await res.json().catch(() => null)) as
+        (Partial<ModalKeySummary> & { code?: string; plaintextKey?: string; zdrOnly?: boolean }) | null;
+      if (controller.signal.aborted) return;
       if (!res.ok) {
-        const data = (await res.json().catch(() => null)) as { code?: string } | null;
-        if (data?.code === 'max_active_keys_reached') setError('errKeyLimit');
+        if (created?.code === 'max_active_keys_reached') setError('errKeyLimit');
         else if (res.status === 429) setError('errRateLimit');
         else if (res.status === 401) setError('errAuth');
         else if (res.status === 403) setError('errChallenge');
         else setError('errCreateKey');
         return;
       }
-      const created = (await res.json()) as {
-        id: string;
-        name: string;
-        start: string;
-        plaintextKey: string;
-      };
-      setMintedKey(created.plaintextKey);
+      if (!created || typeof created.id !== 'string' || !created.id ||
+          typeof created.name !== 'string' || typeof created.start !== 'string' ||
+          typeof created.plaintextKey !== 'string' || !created.plaintextKey.trim() ||
+          (zdrOnly && created.zdrOnly !== true)) {
+        setError('errCreateKey');
+        return;
+      }
+      const { id, name, start, plaintextKey } = created;
+      setMintedKey(plaintextKey);
       setMintIntent(false);
-      setLastMintedKey(created.plaintextKey);
-      void trackFunnelEvent('wireseal_key_minted', {
-        source: 'get-key-modal',
-        zdrOnly: Boolean(zdrOnly),
-      });
-      setExistingKeys((prev) => [
-        { id: created.id, name: created.name, start: created.start },
-        ...prev,
-      ]);
+      setLastMintedKey(plaintextKey);
+      setExistingKeys((prev) => [{ id, name, start }, ...prev]);
+      void trackFunnelEvent('wireseal_key_minted', { source: 'get-key-modal', zdrOnly });
     } catch {
-      setError('errNetworkMint');
+      if (!controller.signal.aborted) setError('errNetworkMint');
     } finally {
-      setCreating(false);
-      setTurnstileNonce((n) => n + 1);
+      clearTimer();
+      controller.signal.removeEventListener('abort', clearTimer);
+      finish();
     }
   }
 
@@ -502,7 +526,7 @@ function GetKeyModalDialog({
                     <button
                       type="button"
                       onClick={() => void handleInstantMint()}
-                      disabled={creating}
+                      disabled={mintDisabled}
                       className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 instrument-press"
                     >
                       {creating ? (
@@ -649,13 +673,16 @@ function GetKeyModalDialog({
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => setZdrOnly(false)}
-                  className="cursor-pointer rounded-md border border-border-strong bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
-                >
-                  {copy.zdrRelaxBtn}
-                </button>
+                {!entry.requireZdr && (
+                  <button
+                    type="button"
+                    disabled={creating}
+                    onClick={() => setZdrOnly(false)}
+                    className="cursor-pointer rounded-md border border-border-strong bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+                  >
+                    {copy.zdrRelaxBtn}
+                  </button>
+                )}
                 <Link
                   href={localizePath('/models?zdr=1', locale)}
                   onClick={onClose}
@@ -748,6 +775,7 @@ function GetKeyModalDialog({
               <input
                 type="checkbox"
                 checked={zdrOnly}
+                disabled={entry.requireZdr || creating}
                 onChange={(e) => setZdrOnly(e.target.checked)}
                 className="size-3.5 shrink-0 rounded border-border accent-emerald-600"
               />

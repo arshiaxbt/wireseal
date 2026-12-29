@@ -189,7 +189,7 @@ export const tr: Messages = {
     modelIdLabel: 'Model Kimliği',
     openConnectLink: '/connect sayfasını aç →',
     errCreateKey: 'API anahtarı şu anda oluşturulamadı.',
-    errNetworkMint: 'API anahtarı oluşturulurken ağ hatası oluştu.',
+    errNetworkMint: 'Oluşturma doğrulanamadı. Tekrar denemeden önce anahtarlarınızı kontrol edin.',
     byokHint: 'Bu modeli açmak için ücretsiz {provider} anahtarınızı bağlayın.',
     keyName: '{model} Anahtarı',
     downloadEnv: '.env İndir',

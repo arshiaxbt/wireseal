@@ -1123,7 +1123,9 @@ export function ChatWorkspace() {
   function handleOpenMintKeyModal() {
     setKeyError(null);
     setKeyPopoverOpen(false);
-    openKeyModal(isVirtualRouterModel(selectedModelId) ? undefined : selectedModelId);
+    openKeyModal(isVirtualRouterModel(selectedModelId) ? undefined : selectedModelId, {
+      requireZdr: modifiers.zdr,
+    });
   }
 
   const switchPickerScope = React.useCallback((nextScope: 'usable' | 'all') => {

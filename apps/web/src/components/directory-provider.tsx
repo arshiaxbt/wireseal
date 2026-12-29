@@ -8,6 +8,7 @@ import {
   OPTIONAL_BYOK_MODELS,
   PROVIDER_LIST,
   SEMANTIC_ALIASES,
+  parseModelSlugModifiers,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type UpstreamProviderId,
   type WiresealModel,
@@ -17,6 +18,7 @@ import {
   resolveMediaModelOrAlias,
   type WiresealMediaModel,
 } from '@wireseal/shared/media-models';
+import { getLiveModelRoutes } from '@/lib/model-availability';
 import { feedModelId, readLiveModelFeed } from '@/lib/live-model-feed';
 import type { PassiveModelMetrics } from '@wireseal/shared';
 import type { QuotaSource, WiresealReceipt } from '@wireseal/shared/headers';
@@ -28,6 +30,7 @@ import type {
 import {
   DirectorySliceContext,
   useWiresealCore,
+  type KeyModalTarget,
   type ProofDrawerTarget,
   type ResolvedDirectorySlice,
 } from './app-providers';
@@ -212,32 +215,6 @@ function applyMintedReceiptToEntry(
     latestReceiptAt: minted.issuedAt,
     latestReceipt: minted,
   };
-}
-
-const KNOWN_MODEL_MODIFIER_SUFFIXES = [
-  ':never-stop',
-  ':fallback',
-  ':zdr',
-  ':redact',
-  ':compact',
-  ':online',
-  ':cache',
-  ':fast',
-] as const;
-
-function stripModelModifiers(modelId: string): string {
-  let current = modelId.trim();
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const suffix of KNOWN_MODEL_MODIFIER_SUFFIXES) {
-      if (current.endsWith(suffix) && current.length > suffix.length) {
-        current = current.slice(0, -suffix.length);
-        changed = true;
-      }
-    }
-  }
-  return current;
 }
 
 const KNOWN_PROVIDER_ID_SET = new Set<string>(PROVIDER_LIST.map((p) => p.id));
@@ -613,7 +590,7 @@ export function DirectoryProvider({
     (modelId?: string, overrideReceipt?: WiresealReceipt): EnrichedModelEntry | undefined => {
       const explicitId = modelId?.trim();
       const targetId = explicitId || core.activeModelId;
-      const strippedId = stripModelModifiers(targetId);
+      const strippedId = parseModelSlugModifiers(targetId).baseModelId;
 
       const findInCatalog = (candidate: string): EnrichedModelEntry | undefined => {
         const llm =
@@ -642,20 +619,21 @@ export function DirectoryProvider({
     [directory.models, core.activeModelId, offlineProviderSet],
   );
 
-  const keyModalModel = React.useMemo<EnrichedModelEntry | null>(() => {
-    if (!core.keyModalRequest) return null;
-    if (!core.keyModalRequest.modelId) {
-      const oauthFlagship =
-        directory.models.find(
-          (m) =>
-            m.liveAvailable !== false &&
-            m.healthState !== 'pruned' &&
-            m.model.accessMode === 'openrouter-free',
-        ) ?? directory.models.find((m) => m.liveAvailable !== false && m.healthState !== 'pruned');
-      if (oauthFlagship) return oauthFlagship;
+  const keyModalModel = React.useMemo<KeyModalTarget | null>(() => {
+    const request = core.keyModalRequest;
+    if (!request) return null;
+    const requireZdr = request.requireZdr || parseModelSlugModifiers(request.modelId ?? '').modifiers.zdr;
+    let entry: EnrichedModelEntry | undefined;
+    if (!request.modelId) {
+      const strict = requireZdr || core.zdrOnly;
+      const eligible = (model: EnrichedModelEntry) => getLiveModelRoutes(model, offlineProviderSet, strict);
+      entry = directory.models.find(m => m.model.accessMode === 'openrouter-free' &&
+        eligible(m).some(r => r.provider === 'openrouter')) ??
+        directory.models.find(m => eligible(m).length > 0);
     }
-    return resolveEntry(core.keyModalRequest.modelId) ?? null;
-  }, [core.keyModalRequest, directory.models, resolveEntry]);
+    entry ??= resolveEntry(request.modelId);
+    return entry && requireZdr ? { ...entry, requireZdr } : entry ?? null;
+  }, [core.keyModalRequest, core.zdrOnly, directory.models, offlineProviderSet, resolveEntry]);
 
   const proofTarget = React.useMemo<ProofDrawerTarget | null>(() => {
     if (!core.proofTargetRequest) return null;
@@ -666,6 +644,8 @@ export function DirectoryProvider({
     if (!found) return null;
     return {
       modelEntry: found,
+      requireZdr: parseModelSlugModifiers(core.proofTargetRequest.modelId).modifiers.zdr ||
+        core.proofTargetRequest.overrideReceipt?.zdrEnforced === true,
       ...(core.proofTargetRequest.overrideReceipt
         ? { overrideReceipt: core.proofTargetRequest.overrideReceipt }
         : {}),

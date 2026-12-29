@@ -189,7 +189,7 @@ export const ar: Messages = {
     modelIdLabel: 'معرّف النموذج',
     openConnectLink: 'افتح /connect ←',
     errCreateKey: 'تعذّر إنشاء مفتاح API حالياً.',
-    errNetworkMint: 'حدث خطأ في الشبكة أثناء إنشاء مفتاح API.',
+    errNetworkMint: 'تعذّر تأكيد الإنشاء. راجع مفاتيحك قبل المحاولة مجددًا.',
     byokHint: 'اربط مفتاح {provider} المجاني لفتح هذا النموذج.',
     keyName: 'مفتاح {model}',
     downloadEnv: 'تنزيل .env',

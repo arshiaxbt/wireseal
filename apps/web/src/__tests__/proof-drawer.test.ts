@@ -77,6 +77,16 @@ it('drops the ZDR badge on a route-specific outage without losing the standard o
   expect(probe.button(copy.runLive)).toBeDefined();
 });
 
+it('keeps strict intent on the proof request when global ZDR is off', async () => {
+  state.proofTarget = { ...target(), requireZdr: true };
+  await probe.render();
+  fetchProof.mockImplementationOnce(async () =>
+    respond({ receipt: liveProofReceipt(model.id + ':zdr', 'nous-portal') }));
+  await run();
+  expect(requestAt().zdrOnly).toBe(true);
+  expect(state.minted.mock.calls.length).toBe(1);
+});
+
 it('uses the calibrated challenge by default and sends explicit custom prompts only', async () => {
   await run();
   expect(requestAt().prompt).toBeUndefined();

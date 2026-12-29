@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { act, type ReactElement } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ALL_MODELS } from '@wireseal/shared/models';
+import { GetKeyModal } from '@/components/get-key-modal';
+import { en } from '@/lib/i18n/locales/en';
+import { componentProbe } from './component-probe';
+
+const state = vi.hoisted(() => ({
+  owner: '', pending: false, site: '', strict: false, blocked: false,
+  save: vi.fn(), event: vi.fn(), setZdrOnly: vi.fn(),
+}));
+const model = ALL_MODELS.find(m => m.id === 'upstage/solar-mini-4-5-free')!;
+vi.mock('@/components/app-providers', () => ({
+  useWireseal: () => ({
+    apiBaseUrl: 'https://gateway.test', setLastMintedKey: state.save, turnstileSiteKey: state.site,
+    directory: { offlineProviders: [] }, zdrOnly: false, setZdrOnly: state.setZdrOnly,
+    keyModalModel: {
+      model, liveAvailable: true, requireZdr: state.strict,
+      offlineRouteKeys: state.blocked
+        ? model.routes.filter(r => r.privacyPolicy === 'zdr').map(r => r.provider + ':' + r.upstreamModelId)
+        : [],
+    },
+  }),
+}));
+vi.mock('@/lib/auth-client', () => ({
+  useSession: () => ({ data: state.owner ? { user: { id: state.owner } } : null, isPending: state.pending }),
+}));
+vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: state.event }));
+vi.mock('@/lib/use-dialog-focus-trap', () => ({ useDialogFocusTrap: () => {} }));
+
+const request = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
+const create = vi.fn<() => Promise<Response>>();
+const reply = (strict = false) => Response.json({
+  id: crypto.randomUUID(), name: 'local', start: 'test', plaintextKey: crypto.randomUUID(), zdrOnly: strict,
+}, { status: 201 });
+let probe: ReturnType<typeof componentProbe>;
+const submit = () => probe.all().find(({ type, props }) =>
+  type === 'button' && Array.isArray(props.children) &&
+  props.children.some(c => c === en.getKeyModal.createKeyBtn || c === en.getKeyModal.mintAnotherBtn))!;
+const click = () => act(async () => { submit().props.onClick!(); });
+const posts = () => request.mock.calls.filter(([, options]) => options?.method === 'POST');
+const reveal = () => probe.all().some(({ type, props }) => type === 'code' && props['data-clarity-mask'] === 'true');
+
+beforeEach(() => {
+  state.owner = crypto.randomUUID();
+  state.strict = false;
+  state.blocked = false;
+  state.pending = false;
+  state.site = '';
+  request.mockImplementation(async (_url, init) => init?.method === 'POST' ? create()
+    : Response.json({ keys: [], credentials: [], disabledZeroSignupPools: [] }));
+  vi.stubGlobal('fetch', request);
+  probe = componentProbe(() => {
+    const child = GetKeyModal().props.children as ReactElement;
+    const dialog = child.type as (props: unknown) => ReactElement;
+    return dialog(child.props);
+  });
+});
+
+afterEach(async () => {
+  await probe.unmount();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.resetAllMocks();
+});
+
+it('carries a strict handoff through creation and blocks it when the live pool disappears', async () => {
+  state.strict = true;
+  state.blocked = true;
+  await probe.render();
+  expect(submit().props.disabled).toBe(true);
+  await click();
+  expect(posts().length).toBe(0);
+  state.blocked = false;
+  create.mockResolvedValueOnce(reply(true));
+  await probe.render();
+  await click();
+  expect(JSON.parse(String(posts()[0]?.[1]?.body)).zdrOnly).toBe(true);
+  expect(posts()[0]?.[1]?.redirect).toBe('manual');
+  expect(reveal()).toBe(true);
+  expect(state.event.mock.calls.length).toBe(1);
+});
+
+it('prevents a repeated submit even before the next render', async () => {
+  const pending = Promise.withResolvers<Response>();
+  create.mockReturnValue(pending.promise);
+  await probe.render();
+  const handler = submit().props.onClick!;
+  await act(async () => { handler(); handler(); });
+  expect(posts().length).toBe(1);
+  await act(async () => { pending.resolve(reply()); });
+  expect(state.save.mock.calls.length).toBe(1);
+});
+
+it('does not send an incomplete challenge or let a stale session submit', async () => {
+  state.site = 'configured';
+  await probe.render();
+  expect(submit().props.disabled).toBe(true);
+  await click();
+  state.site = '';
+  state.pending = true;
+  await probe.render();
+  if (submit()) await click();
+  expect(posts().length).toBe(0);
+});
+
+it('discards late results after a session change and clears an earlier reveal', async () => {
+  const pending = Promise.withResolvers<Response>();
+  create.mockResolvedValueOnce(reply()).mockReturnValueOnce(pending.promise);
+  await probe.render();
+  await click();
+  expect(reveal()).toBe(true);
+  await click();
+  state.owner = crypto.randomUUID();
+  await probe.render();
+  expect(reveal()).toBe(false);
+  await act(async () => { pending.resolve(reply()); });
+  expect(state.save.mock.calls.filter(([value]) => !!value).length).toBe(1);
+  expect(reveal()).toBe(false);
+  expect(state.event.mock.calls.length).toBe(1);
+});
+
+it.each(['empty', 'wrong scope'])('requires a valid mint response (%s)', async mode => {
+  state.strict = true;
+  create.mockResolvedValueOnce(mode === 'empty' ? Response.json({}) : reply(false));
+  await probe.render();
+  await click();
+  expect(state.save.mock.calls.length).toBe(0);
+  expect(state.event.mock.calls.length).toBe(0);
+  expect(reveal()).toBe(false);
+});
+
+it('unblocks a stalled account read without letting late results overwrite a new key', async () => {
+  vi.useFakeTimers();
+  const pending = Promise.withResolvers<Response>();
+  request.mockReturnValueOnce(pending.promise);
+  await probe.render();
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(submit().props.disabled).toBe(false);
+  create.mockResolvedValueOnce(reply());
+  await click();
+  await act(async () => { pending.resolve(Response.json({ keys: [] })); });
+  expect(reveal()).toBe(true);
+});
+
+it('ends an ambiguous stalled mint locally without an automatic second submission', async () => {
+  vi.useFakeTimers();
+  const pending = Promise.withResolvers<Response>();
+  create.mockReturnValueOnce(pending.promise);
+  await probe.render();
+  await click();
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(submit().props.disabled).toBe(false);
+  expect(posts().length).toBe(1);
+  await act(async () => { pending.resolve(reply()); });
+  expect(state.save.mock.calls.length).toBe(0);
+});
+
+it('aborts on unmount and never publishes a late result', async () => {
+  const pending = Promise.withResolvers<Response>();
+  create.mockReturnValue(pending.promise);
+  await probe.render();
+  await click();
+  await probe.unmount();
+  await act(async () => { pending.resolve(reply()); });
+  expect(posts()[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(state.save.mock.calls.length).toBe(0);
+});

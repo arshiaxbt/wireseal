@@ -9,7 +9,7 @@ import { componentProbe } from './component-probe';
 const state = vi.hoisted(() => ({
   mintedReceiptsByModel: {},
   activeModelId: 'wireseal/auto-code',
-  keyModalRequest: null as { modelId: string } | null,
+  keyModalRequest: null as { modelId: string; requireZdr?: boolean } | null,
   proofTargetRequest: null as { modelId: string } | null,
 }));
 vi.mock('@/components/app-providers', async () => ({
@@ -89,4 +89,23 @@ it('stops showing a loading state when a fresh server snapshot supersedes a requ
   expect(feed.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
   expect(directory().isLiveLoading).toBe(false);
   expect(directory().directory.source).toBe('kv-snapshot');
+});
+
+it('resolves uppercase routing suffixes and preserves strict intent on both overlays', async () => {
+  feed.mockResolvedValue(Response.json(payload));
+  state.keyModalRequest = { modelId: model.id + ':ZDR:fast' };
+  state.proofTargetRequest = { modelId: model.id + ':FAST:ZDR:REDACT' };
+  await probe.render();
+  expect(directory().keyModalModel?.model.id).toBe(model.id);
+  expect(directory().keyModalModel?.requireZdr).toBe(true);
+  expect(directory().proofTarget?.modelEntry.model.id).toBe(model.id);
+  expect(directory().proofTarget?.requireZdr).toBe(true);
+});
+
+it('picks a live ZDR-capable pool for strict setup without a pinned model', async () => {
+  feed.mockResolvedValue(Response.json(payload));
+  state.keyModalRequest = { modelId: '', requireZdr: true };
+  await probe.render();
+  expect(directory().keyModalModel?.requireZdr).toBe(true);
+  expect(directory().keyModalModel?.model.routes.some(r => r.privacyPolicy === 'zdr')).toBe(true);
 });

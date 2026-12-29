@@ -189,7 +189,7 @@ export const en: Messages = {
     modelIdLabel: 'Model ID',
     openConnectLink: 'Open /connect →',
     errCreateKey: 'Could not create API key right now.',
-    errNetworkMint: 'Network error while minting API key.',
+    errNetworkMint: 'Couldn’t confirm creation. Check Keys before trying again.',
     byokHint: 'Connect your free {provider} key to unlock this model.',
     keyName: '{model} Key',
     downloadEnv: 'Download .env',

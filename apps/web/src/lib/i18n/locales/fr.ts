@@ -189,7 +189,7 @@ export const fr: Messages = {
     modelIdLabel: 'ID du modèle',
     openConnectLink: 'Ouvrir /connect →',
     errCreateKey: 'Impossible de créer une clé API pour le moment.',
-    errNetworkMint: 'Erreur réseau lors de la création de la clé API.',
+    errNetworkMint: 'Création non confirmée. Vérifiez vos clés avant de réessayer.',
     byokHint: 'Connectez votre clé {provider} gratuite pour débloquer ce modèle.',
     keyName: 'Clé {model}',
     downloadEnv: 'Télécharger .env',

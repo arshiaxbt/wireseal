@@ -189,7 +189,7 @@ export const de: Messages = {
     modelIdLabel: 'Modell-ID',
     openConnectLink: '/connect öffnen →',
     errCreateKey: 'API-Key konnte gerade nicht erstellt werden.',
-    errNetworkMint: 'Netzwerkfehler beim Erstellen des API-Keys.',
+    errNetworkMint: 'Die Erstellung konnte nicht bestätigt werden. Prüfe vor einem neuen Versuch deine Schlüssel.',
     byokHint: 'Verbinde deinen kostenlosen {provider}-Key, um dieses Modell freizuschalten.',
     keyName: '{model}-Key',
     downloadEnv: '.env herunterladen',

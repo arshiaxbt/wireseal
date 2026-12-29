@@ -22,13 +22,18 @@ export type ThemeMode = 'dark' | 'light';
 
 export interface ProofDrawerTarget {
   readonly modelEntry: EnrichedModelEntry;
+  readonly requireZdr?: boolean;
   readonly overrideReceipt?: WiresealReceipt;
   readonly expectedReceiptId?: string;
 }
 
 export interface KeyModalRequest {
   readonly modelId?: string;
+  readonly requireZdr?: boolean;
 }
+
+export type KeyModalTarget = EnrichedModelEntry & { readonly requireZdr?: boolean };
+type OpenKeyModal = (modelId?: string, options?: Pick<KeyModalRequest, 'requireZdr'>) => void;
 
 export interface ProofTargetRequest {
   readonly modelId: string;
@@ -38,7 +43,7 @@ export interface ProofTargetRequest {
 
 export interface ResolvedDirectorySlice {
   readonly directory: WiresealDirectoryPayload;
-  readonly keyModalModel: EnrichedModelEntry | null;
+  readonly keyModalModel: KeyModalTarget | null;
   readonly proofTarget: ProofDrawerTarget | null;
   readonly liveModelsCount?: number;
 }
@@ -78,7 +83,7 @@ interface WiresealCoreContextValue {
   readonly activeModelId: string;
   readonly setActiveModelId: React.Dispatch<React.SetStateAction<string>>;
   readonly keyModalRequest: KeyModalRequest | null;
-  readonly openKeyModal: (modelId?: string) => void;
+  readonly openKeyModal: OpenKeyModal;
   readonly closeKeyModal: () => void;
   readonly proofTargetRequest: ProofTargetRequest | null;
   readonly openProofForModel: (
@@ -119,9 +124,9 @@ export interface WiresealContextValue {
   readonly setZdrOnly: React.Dispatch<React.SetStateAction<boolean>>;
   readonly activeModelId: string;
   readonly setActiveModelId: React.Dispatch<React.SetStateAction<string>>;
-  readonly keyModalModel: EnrichedModelEntry | null;
+  readonly keyModalModel: KeyModalTarget | null;
   readonly keyModalOpen: boolean;
-  readonly openKeyModal: (modelId?: string) => void;
+  readonly openKeyModal: OpenKeyModal;
   readonly closeKeyModal: () => void;
   readonly proofTarget: ProofDrawerTarget | null;
   readonly proofTargetOpen: boolean;
@@ -357,8 +362,8 @@ export function AppProviders({
     [themePreference, setThemePreference],
   );
 
-  const openKeyModal = React.useCallback((modelId?: string) => {
-    setKeyModalRequest({ ...(modelId ? { modelId } : {}) });
+  const openKeyModal = React.useCallback<OpenKeyModal>((modelId, options) => {
+    setKeyModalRequest({ ...options, ...(modelId ? { modelId } : {}) });
   }, []);
 
   const closeKeyModal = React.useCallback(() => {

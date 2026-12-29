@@ -2346,8 +2346,9 @@ export function ConnectGuide() {
   const keysHandoffHref = `/keys?${primaryProviderId ? `provider=${encodeURIComponent(primaryProviderId)}&` : ''}${modelQuery}`;
 
   function openSelectedKeyModal() {
-    if (zdrEnforcedInSnippet && !zdrOnly) setZdrOnly(true);
-    openKeyModal(selectedEntry?.model.id ?? selectedMediaModel?.id ?? selectedAlias?.targetModelId);
+    openKeyModal(selectedEntry?.model.id ?? selectedMediaModel?.id ?? selectedAlias?.targetModelId, {
+      requireZdr: zdrEnforcedInSnippet,
+    });
   }
 
   React.useEffect(() => {

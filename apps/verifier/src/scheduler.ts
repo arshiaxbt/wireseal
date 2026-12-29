@@ -157,6 +157,9 @@ export async function runScheduledTask(
     ...(!healthSweep.inputsUnavailable && healthSweep.outageProviders
       ? { preloadedOutageProviders: healthSweep.outageProviders }
       : {}),
+    ...(!healthSweep.inputsUnavailable && healthSweep.manualPauses
+      ? { preloadedManualPauses: healthSweep.manualPauses }
+      : {}),
   });
 
   return {

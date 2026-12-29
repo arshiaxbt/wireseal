@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  ALL_MODELS,
+  KV_PROVIDER_MANUAL_PAUSES_KEY,
   bytesToBase64,
   bytesToHex,
   computeMerkleRoot,
@@ -152,6 +154,46 @@ function published({ env }: Fixture) {
 }
 
 describe('scheduled work with degraded KV', () => {
+  it.each(['scheduled', 'direct'])('reflects provider pauses in %s status without pruning health', async mode => {
+    const options = await fixture();
+    const kv = options.env.GATEWAY_KV;
+    const solo = ALL_MODELS.find(m => m.routes.length === 1)!;
+    const multi = ALL_MODELS.find(m => new Set(m.routes.map(r => r.provider)).size > 1 &&
+      m.routes.every(r => r.provider !== solo.routes[0]!.provider))!;
+    const primary = [...multi.routes].sort((a, b) => a.priority - b.priority)[0]!;
+    const pause = { expiresAtMs: NOW + 60_000 };
+    kv.store.set(KV_PROVIDER_MANUAL_PAUSES_KEY, JSON.stringify({
+      providers: { [solo.routes[0]!.provider]: pause, [primary.provider]: pause },
+    }));
+    const read = vi.spyOn(kv, 'get');
+    const publish = async (nowMs: number) => {
+      if (mode === 'scheduled') await runScheduledTask({ ...options, nowMs, cron: CRON_COMPACT_BATCH });
+      else await runBatchCompaction({ ...options, nowMs });
+      return JSON.parse(kv.store.get(KV_MODELS_STATUS_KEY)!);
+    };
+    const during = await publish(NOW);
+    expect(read.mock.calls.filter(([key]) => key === KV_PROVIDER_MANUAL_PAUSES_KEY)).toHaveLength(1);
+    expect(during[solo.id]).toMatchObject({ liveAvailable: false, verificationState: 'offline' });
+    expect(during[multi.id].activeProvider).not.toBe(primary.provider);
+    expect(during[multi.id].liveAvailable).toBe(true);
+    const after = await publish(pause.expiresAtMs);
+    expect(after[solo.id].liveAvailable).toBe(true);
+    expect(after[multi.id].activeProvider).toBe(primary.provider);
+  });
+
+  it.each(['scheduled', 'direct'])('retains the prior %s status when pauses cannot be confirmed', async mode => {
+    const options = await fixture();
+    await prove(options, NOW);
+    const kv = options.env.GATEWAY_KV;
+    const status = kv.store.get(KV_MODELS_STATUS_KEY);
+    kv.store.set(KV_PROVIDER_MANUAL_PAUSES_KEY, '{');
+    const result = mode === 'scheduled'
+      ? await runScheduledTask({ ...options, cron: CRON_COMPACT_BATCH })
+      : await runBatchCompaction(options);
+    expect(result.modelsPublished).toBe(0);
+    expect(kv.store.get(KV_MODELS_STATUS_KEY)).toBe(status);
+  });
+
   it('finishes a scheduled checkpoint even when every KV read stalls', async () => {
     const options = await fixture();
     const kv = options.env.GATEWAY_KV;

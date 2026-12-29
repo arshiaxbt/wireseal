@@ -19,6 +19,7 @@ import {
   extractLiveRequestyFreeIds,
   extractLiveRuncrateFreeIds,
   isNewerChallenge,
+  KV_PROVIDER_MANUAL_PAUSES_KEY,
   ModelStatusRecordSchema,
   QuantizationSummarySchema,
   resolveModelOrAlias,
@@ -157,6 +158,7 @@ export interface RunBatchCompactionOptions {
   readonly preloadedHealthSnapshot?: ModelHealthSnapshotV1 | null;
   readonly preloadedCatalog?: ParsedCatalogLiveV2;
   readonly preloadedOutageProviders?: ReadonlySet<UpstreamProviderId>;
+  readonly preloadedManualPauses?: ReadonlySet<UpstreamProviderId>;
 }
 
 interface ParsedProviderCatalogEntry {
@@ -573,14 +575,17 @@ async function fetchLightweightLiveCatalogFallback(
 function resolveModelCatalogState(
   model: WiresealModel,
   catalog: ParsedCatalogLiveV2,
+  excluded: ReadonlySet<UpstreamProviderId>,
   healthEntry?: ModelHealthEntry,
 ): {
   readonly liveAvailable: boolean;
   readonly activeProvider: UpstreamProviderId;
   readonly quantization: QuantizationSummary | null;
 } {
-  const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
-  const fallbackProvider = sortedRoutes[0]?.provider ?? 'openrouter';
+  const byPriority = [...model.routes].sort((a, b) => a.priority - b.priority);
+  const fallbackProvider = byPriority[0]?.provider ?? 'openrouter';
+  // As in the gateway, a paused route does not count as a checked catalog.
+  const sortedRoutes = byPriority.filter(route => !excluded.has(route.provider));
 
   // Resolve quantization by canonical model ID or any upstream route ID
   let quantization: QuantizationSummary | null = catalog.quantizations.get(model.id) ?? null;
@@ -1142,6 +1147,7 @@ export async function runBatchCompaction(
     existingStatusMeta,
     rawCatalogJson,
     rawProviderOutagesJson,
+    rawManualPausesJson,
     existingQuarantineJson,
     rawHealthSnapshotJson,
   ] = await Promise.all([
@@ -1167,6 +1173,9 @@ export async function runBatchCompaction(
       : null,
     options.preloadedOutageProviders === undefined
       ? readKvText(options.env.GATEWAY_KV, KV_PROVIDER_OUTAGES_KEY)
+      : null,
+    options.preloadedManualPauses === undefined
+      ? readKvText(options.env.GATEWAY_KV, KV_PROVIDER_MANUAL_PAUSES_KEY)
       : null,
     readKvText(options.env.GATEWAY_KV, KV_QUARANTINE_INCIDENTS_KEY),
     options.preloadedHealthSnapshot === undefined
@@ -1232,23 +1241,13 @@ export async function runBatchCompaction(
       ? options.preloadedHealthSnapshot
       : parseModelsHealthSnapshot(rawHealthSnapshotJson ?? null);
 
-  // Merge active unexpired passive maintenance outages (`provider:outage:v1`) into catalog providers
-  const activeOutageProviders =
-    options.preloadedOutageProviders ??
-    parseActiveProviderOutagesV1(rawProviderOutagesJson ?? null, nowMs);
-  if (activeOutageProviders.size > 0) {
-    const mergedProviders = new Map(catalog.providers);
-    for (const outageProvider of activeOutageProviders) {
-      mergedProviders.set(outageProvider, {
-        ids: new Set(),
-        liveChecked: true,
-      });
-    }
-    catalog = {
-      ...catalog,
-      providers: mergedProviders,
-    };
-  }
+  // Pauses affect availability but must not be interpreted as measured failures.
+  const manualPauses = options.preloadedManualPauses ??
+    (rawManualPausesJson === undefined ? null : tryParseProviderOutagesV1(rawManualPausesJson, nowMs));
+  const excluded = new Set(
+    options.preloadedOutageProviders ?? parseActiveProviderOutagesV1(rawProviderOutagesJson ?? null, nowMs),
+  );
+  for (const provider of manualPauses ?? []) excluded.add(provider);
 
   const records: Record<string, ModelStatusRecord> = {};
   const stateCounts: Record<VerificationState, number> = {
@@ -1262,6 +1261,7 @@ export async function runBatchCompaction(
   const availabilityUnknown =
     rawCatalogJson === undefined ||
     rawProviderOutagesJson === undefined ||
+    manualPauses === null ||
     rawHealthSnapshotJson === undefined ||
     (rawHealthSnapshotJson !== null && !healthSnapshot);
   const challenges = await loadCompactionChallenges(
@@ -1277,6 +1277,7 @@ export async function runBatchCompaction(
     const { liveAvailable, activeProvider, quantization } = resolveModelCatalogState(
       model,
       catalog,
+      excluded,
       healthSnapshot?.models[model.id],
     );
     const passive = passiveByModel[model.id] ?? createEmptyPassiveModelMetrics();

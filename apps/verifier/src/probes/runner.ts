@@ -1034,6 +1034,7 @@ export interface ZeroSignupHealthSweepSummary {
   readonly kvWrites: number;
   readonly catalog?: ReturnType<typeof parseCatalogLiveV2>;
   readonly outageProviders?: ReadonlySet<UpstreamProviderId>;
+  readonly manualPauses?: ReadonlySet<UpstreamProviderId>;
 }
 
 /**
@@ -1160,5 +1161,6 @@ export async function runZeroSignupHealthSweep(
     kvWrites,
     catalog: parsedCatalog,
     outageProviders: rawOutageProviders,
+    ...(pauses ? { manualPauses: pauses } : {}),
   };
 }

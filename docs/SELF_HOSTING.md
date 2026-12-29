@@ -38,7 +38,9 @@ curl -fsS -H "x-api-key: $WIRESEAL_SELFHOST_API_KEY" http://127.0.0.1:8787/v1/jw
 - The image binds `HOST=::` for IPv6 and IPv4. On Railway, keep this bind for Private Networking. Match the service domain target port to the injected `PORT` (normally **8080**). Local Docker defaults to **8787**. When overriding `PORT` with `docker run`, update the container side of `-p` too.
 - Use `/health` for liveness and `/ready` for readiness. Readiness returns 503 when the signer is unavailable or shutdown is underway. It makes no upstream requests. On SIGTERM or SIGINT the Node server stops listening and allows up to eight seconds for active requests and background work to finish.
 
-By default, the gateway signs with an ephemeral Ed25519 key and stores receipts in memory. Restarting loses both.
+The standalone gateway signs replies with an ephemeral Ed25519 key by default. It keeps selected receipts in memory. Restarting discards those records and the ephemeral key. Pinning the key preserves the signing identity across restarts. It does not preserve the records.
+
+The default sample rate for ordinary receipts is 1%. Set `RECEIPT_PERSIST_SAMPLE_RATE` between `0` and `1` to change it. For a specific call, send `X-Wireseal-Persist-Receipt: true` and check for `confirmed` in `X-Wireseal-Receipt-Persistence` or the final SSE receipt event. A signed reply marked `skipped` has no stored copy to look up. Save the [full receipt and trusted public keys](CRYPTOGRAPHY.md) before restarting if you need to verify it later.
 
 ### Pinning a Persistent Ed25519 Signing Key + Postgres Vault
 

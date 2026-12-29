@@ -198,7 +198,7 @@ export const esPages: LocalizedPagesCopy = {
       'Combina varios pools gratuitos bajo una sola clave wsl_live_ con 0% comisión BYOK (hasta {maxCreds} ranuras cifradas AES-256-GCM en /keys) y añade :never-stop o usa wireseal/never-stop. Si un proveedor devuelve 402 o 429, Wireseal conmuta automáticamente al siguiente pool saludable.',
     faq3Q: '¿Qué APIs de LLM gratis admiten Cero Retención de Datos (ZDR)?',
     faq3ATemplate:
-      'Wireseal aplica enrutamiento ZDR estricto (sin entrenamiento ni retención de prompts) entre proveedores elegibles como {zdrNames}. Con :zdr, si no existe una ruta ZDR activa devuelve HTTP 422 sin degradar jamás a pools que entrenan.',
+      'Entre los proveedores compatibles están {zdrNames}. Añade :zdr o activa ZDR-Only en tu clave. Si no hay una ruta compatible, Wireseal devuelve HTTP 422. Puedes combinar :zdr con :redact.',
     faq4Q: '¿Puedo usar estas APIs gratis con OpenAI SDK, Claude Code, Cursor y MCP?',
     faq4ATemplate:
       'Sí. Wireseal expone OpenAI Chat ({apiUrl}/v1/chat/completions), OpenAI Responses ({apiUrl}/v1/responses), Anthropic Messages nativo ({apiUrl}/v1/messages), Streamable HTTP MCP ({apiUrl}/mcp) y endpoints multimodales tras una sola clave wsl_live_ gratuita.',
@@ -235,7 +235,7 @@ export const esPages: LocalizedPagesCopy = {
       'Wireseal nunca revende tokens ni cobra recargos BYOK. Cada petición usa tus sesiones OAuth en 1 clic, claves BYOK cifradas AES-256-GCM o pools remotos sin registro (AI Horde, BlockRun, Kilo Gateway).',
     verifyTitle: 'Verificación Criptográfica',
     verifyBodyBeforeLink:
-      'Las respuestas emiten recibos Ed25519 solo con resúmenes hash (cero texto plano de prompts) compactados cada 15 min en un registro Merkle RFC 6962 C2SP verificable en ',
+      'Los recibos Ed25519 contienen hashes en lugar del texto de la solicitud. Solo los recibos guardados pueden incluirse en el registro Merkle C2SP. Verifica tu recibo en ',
     verifyBodyBetween: ' o sin conexión con ',
     licenseTitle: 'Licencia Open-Core',
     licenseBodyBeforeAgpl: 'La pasarela, el verificador y el portal web usan ',

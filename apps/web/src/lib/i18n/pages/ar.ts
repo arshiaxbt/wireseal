@@ -199,7 +199,7 @@ export const arPages: LocalizedPagesCopy = {
       'ادمج عدة مجموعات بدون بطاقة خلف مفتاح Wireseal wsl_live_ واحد بعمولة 0% BYOK (حتى {maxCreds} خانات مشفرة بـ AES-256-GCM في /keys) وأضف :never-stop أو استدعِ wireseal/never-stop. عندما يُرجع أحد المزودين HTTP 402 أو 429، يبدّل Wireseal تلقائياً إلى مزود سليم آخر، بينما يقلّص :compact مخرجات الأخطاء المتكررة، ويخدم :cache الطلبات الحتمية المتكررة من Cloudflare Edge Cache دون استهلاك حصة المزود ($0).',
     faq3Q: 'أي واجهات LLM API مجانية تدعم عدم الاحتفاظ بالبيانات (ZDR)؟',
     faq3ATemplate:
-      'يوجّه Wireseal طلبات عدم الاحتفاظ بالبيانات (ZDR — دون تدريب ودون حفظ المُحفِّزات) بآلية التوقف الآمن عبر المزودين المؤهلين ومنهم {zdrNames}. يؤدي إلحاق :zdr (أو تفعيل ZDR فقط على مفتاح محدود الصلاحية) إلى إرجاع HTTP 422 (zdr_route_unavailable) عند غياب مسار ZDR، ويتكامل مع تنقيح الأسرار في RAM فقط عبر :redact وإيصالات Ed25519 المضغوطة كل 15 دقيقة في سجل C2SP Merkle.',
+      'من المزوّدين المؤهلين {zdrNames}. أضف ‎:zdr أو فعّل ZDR-Only على مفتاحك. إذا لم يتوفر مسار مؤهل، يُرجع Wireseal الخطأ HTTP 422. يمكنك الجمع بين ‎:zdr و‎:redact.',
     faq4Q: 'هل يمكنني استخدام واجهات AI API المجانية مع OpenAI SDK وAnthropic Claude Code وCursor وMCP؟',
     faq4ATemplate:
       'نعم. يوفّر Wireseal واجهة OpenAI Chat Completions ({apiUrl}/v1/chat/completions)، وOpenAI Responses ({apiUrl}/v1/responses)، وAnthropic Messages الأصلية ({apiUrl}/v1/messages لـ Claude Code)، وخادم Streamable HTTP MCP ({apiUrl}/mcp)، ونقطة القرارات المعايرة (/v1/decisions)، ونقاط الوسائط المتعددة خلف مفتاح wsl_live_ واحد بتكلفة $0.00 و0% عمولة BYOK وحماية Anti-StealC لاستدعاءات الأدوات.',
@@ -236,7 +236,7 @@ export const arPages: LocalizedPagesCopy = {
       'لا يعيد Wireseal بيع التوكنات أبداً ولا يفرض أي رسوم إضافية على BYOK. يعمل كل طلب على جلسات OAuth بنقرة واحدة الخاصة بك، أو مفاتيح BYOK المشفرة بـ AES-256-GCM، أو المجموعات السحابية عن بُعد بدون تسجيل (AI Horde وBlockRun وKilo Gateway).',
     verifyTitle: 'التحقق التشفيري',
     verifyBodyBeforeLink:
-      'تُصدر الاستجابات إيصالات Ed25519 بالبصمات الرقمية فقط (دون نص المُحفِّز الأصلي)، وتُضغط كل 15 دقيقة في سجل RFC 6962 C2SP Merkle قابل للتحقق في ',
+      'تحتوي إيصالات Ed25519 على بصمات رقمية بدلًا من نص الطلب. يمكن إدراج الإيصالات المحفوظة فقط في سجل Merkle وفق C2SP. تحقّق من الإيصال عبر ',
     verifyBodyBetween: ' أو دون اتصال عبر ',
     licenseTitle: 'ترخيص مفتوح النواة (Open-Core)',
     licenseBodyBeforeAgpl: 'البوابة والمدقق وبوابة الويب مرخصة بموجب ',

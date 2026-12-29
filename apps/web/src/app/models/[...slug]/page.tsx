@@ -29,6 +29,7 @@ import {
   getMediaModelById,
   MEDIA_MODELS,
   MEDIA_SEMANTIC_ALIASES,
+  type MediaSemanticAlias,
   type MediaModality,
   type WiresealMediaModel,
 } from '@wireseal/shared/media-models';
@@ -39,6 +40,7 @@ import {
   resolveModelFromSlugSegments,
   type ResolvedCatalogModel,
 } from '@/lib/model-slugs';
+import { MODEL_RECEIPT_GUIDE } from '@/lib/receipt-copy';
 import { zdrBadgeLabel } from '@/lib/model-availability';
 import {
   evaluateLlmModelAvailability,
@@ -230,25 +232,26 @@ function buildModelFaqs(
   resolved: ResolvedCatalogModel,
   apiBaseUrl: string,
   neverStopChainIds: readonly string[],
+  mediaAlias: MediaSemanticAlias | null,
 ): readonly FaqItem[] {
   const uniqueProviders = Array.from(new Set(resolved.model.routes.map((r) => r.provider)));
   const providerDetails = uniqueProviders.map((id) => PROVIDER_METADATA[id]).filter(Boolean);
   const providerNames = providerDetails.map((p) => p.name).join(', ');
-  const hasZdr = resolved.model.routes.some((r) => r.privacyPolicy === 'zdr');
+  const privacy = zdrBadgeLabel(resolved.model)
+    ? 'a configured Zero-Data-Retention route (append :zdr to require it)'
+    : 'upstream free-tier retention terms';
 
   if (resolved.kind === 'llm') {
     const { model } = resolved;
     const ctx = formatContextLength(model.contextLength);
     const maxOut = formatContextLength(model.maxOutputTokens);
     const directOAuth = getModelDirectOAuthStart(model);
-    const hasZeroSignup = model.routes.some((r) =>
-      ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider),
-    );
-    const accessSummary = directOAuth
-      ? `1-click ${directOAuth.providerName} OAuth (zero credit card, $0.00 recurring)`
-      : hasZeroSignup
-        ? `1-click zero-signup remote cloud (${providerNames}) or your own zero-card BYOK key in /keys`
-        : `your own zero-card free recurring BYOK API key (${providerNames}) encrypted in the Wireseal AES-256-GCM vault or passed statelessly via X-Provider-Key`;
+    const noSignupNames = providerDetails.filter(p => ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(p.id)).map(p => p.name);
+    const accessSummary = noSignupNames.length
+      ? `Use ${noSignupNames.join(', ')} without a separate provider login.`
+      : directOAuth
+        ? `Connect ${directOAuth.providerName} with OAuth.`
+        : `Add a provider key (${providerNames}) in /keys or pass it via X-Provider-Key.`;
 
     const limitsSummary = providerDetails
       .map((p) => `${p.name}: ${p.freeLimits}`)
@@ -256,21 +259,21 @@ function buildModelFaqs(
 
     const peerSummary =
       neverStopChainIds.length > 1
-        ? `Appending :never-stop (${model.id}:never-stop) or sending X-Wireseal-Never-Stop: true activates deterministic 4-model distinct-provider failover on HTTP 402/429 through ${neverStopChainIds.slice(1).join(', ')}.`
-        : 'You can pass wireseal/never-stop for an 8-model cross-provider flagship cascade on HTTP 402/429.';
+        ? `Append :never-stop to let Wireseal try eligible peers on a 402 or 429. Configured peers include ${neverStopChainIds.slice(1).join(', ')}.`
+        : 'Use wireseal/never-stop to allow routing across eligible models.';
 
     return [
       {
         question: `How do I use ${model.name} (${model.id}) free without a credit card via Wireseal?`,
-        answer: `Create a wsl_live_ key at /keys using ${accessSummary}. Then point any OpenAI SDK, Anthropic SDK, Claude Code, Cursor, or cURL client to ${apiBaseUrl}/v1 with model "${model.id}". Wireseal enforces 100% Zero-Operator-AI-Spend and 0% BYOK markup (with advance notice before any policy change).`,
+        answer: `Create a Wireseal key at /keys. ${accessSummary} Use model "${model.id}" with the OpenAI base URL ${apiBaseUrl}/v1. For Claude Code, set ANTHROPIC_BASE_URL=${apiBaseUrl} without /v1. Native Anthropic clients append /v1/messages. Wireseal charges 0% BYOK markup.`,
       },
       {
         question: `What are ${model.name}'s specifications, context window, and upstream provider limits?`,
-        answer: `${model.name} (${[model.releasedAt, model.license].filter(Boolean).join(', ')}) offers a ${ctx} context window (${model.contextLength.toLocaleString('en-US')} tokens), ${maxOut} max output, ~${model.typicalTokPerSec} tok/s throughput, ${formatModalitiesLabel(model)} support, and ${hasZdr ? 'a configured Zero-Data-Retention (ZDR) route' : 'upstream free-tier retention policies'}. Configured zero-card routes: ${limitsSummary}.`,
+        answer: `${model.name} (${[model.releasedAt, model.license].filter(Boolean).join(', ')}) offers a ${ctx} context window (${model.contextLength.toLocaleString('en-US')} tokens), ${maxOut} max output, ~${model.typicalTokPerSec} tok/s throughput, ${formatModalitiesLabel(model)} support, and ${privacy}. Configured zero-card routes: ${limitsSummary}.`,
       },
       {
         question: `How does Wireseal verify ${model.name} responses with Ed25519 receipts and Never-Stop failover?`,
-        answer: `Every gateway response seals requested model, served model, upstream provider, token counts, and SHA-256 request/response digests under a canonical Ed25519 signature compacted every 15 minutes into an RFC 6962 C2SP tlog-tiles Merkle log verifiable offline via npx wireseal-verify. Bare requests enforce strict Zero-Silent-Fallback; ${peerSummary}`,
+        answer: `${MODEL_RECEIPT_GUIDE} ${peerSummary}`,
       },
     ];
   }
@@ -283,14 +286,11 @@ function buildModelFaqs(
       : `your own zero-card free recurring BYOK API key on ${providerNames} stored with AES-256-GCM encryption in /keys or sent statelessly via X-Provider-Key`;
 
   const limitsSummary = providerDetails.map((p) => `${p.name}: ${p.freeLimits}`).join('; ');
-  const matchingAlias = MEDIA_SEMANTIC_ALIASES.find(
-    (a) =>
-      a.modality === model.modality &&
-      (a.targetModelId === model.id || a.fallbackModelIds.includes(model.id)),
-  );
-  const aliasNote = matchingAlias
-    ? `For automatic cross-provider failover across ${modLabel}, you can also call semantic alias "${matchingAlias.id}".`
-    : 'Multi-provider failover and fail-closed :zdr routing are enforced transparently at the edge.';
+  const aliasNote = mediaAlias?.fallbackModelIds.length
+    ? `Request ${mediaAlias.id} to allow eligible alternatives in its configured chain.`
+    : mediaAlias
+      ? `${mediaAlias.id} has no alternate model in its configured chain.`
+      : 'Use the exact model ID to select this model.';
 
   return [
     {
@@ -299,11 +299,11 @@ function buildModelFaqs(
     },
     {
       question: `What are ${model.name}'s specifications, capabilities, and free provider limits?`,
-      answer: `${model.name} (${model.releasedAt}, ${model.license}) is a ${modLabel} model rated ${model.powerScore}/100 with spec "${model.specLabel}", latency/allowance "${model.speedLabel}", and ${hasZdr ? 'Zero-Data-Retention (ZDR) routing' : 'upstream free-tier retention terms'}. Configured zero-card routes: ${limitsSummary}.`,
+      answer: `${model.name} (${model.releasedAt}, ${model.license}) is a ${modLabel} model rated ${model.powerScore}/100 with spec "${model.specLabel}", latency/allowance "${model.speedLabel}", and ${privacy}. Configured zero-card routes: ${limitsSummary}.`,
     },
     {
       question: `How does Wireseal verify ${model.name} responses with Ed25519 receipts and failover?`,
-      answer: `Every ${model.endpoint} call returns canonical X-Wireseal-* verification headers and an Ed25519 signed receipt binding the exact requested and served model slug plus SHA-256 digests, compacted into an RFC 6962 C2SP Merkle transparency log verifiable offline via npx wireseal-verify or at /verify. ${aliasNote}`,
+      answer: `${MODEL_RECEIPT_GUIDE} ${aliasNote}`,
     },
   ];
 }
@@ -332,8 +332,8 @@ function buildModelJsonLd(
             ? 'Function / tool calling with Anti-StealC firewall'
             : 'Text completion',
           `Zero-card upstream providers: ${providerNames.join(', ')}`,
-          'Per-response Ed25519 cryptographic receipts & RFC 6962 C2SP Merkle log',
-          'Deterministic :never-stop 4-model cross-provider failover',
+          'Ed25519 receipts and an RFC 6962 C2SP Merkle log for stored receipts',
+          'Opt-in :never-stop failover across eligible peers',
         ]
       : [
           `Modality: ${MODALITY_DISPLAY[resolved.model.modality].label}`,
@@ -341,7 +341,7 @@ function buildModelJsonLd(
           `Spec: ${resolved.model.specLabel} (${resolved.model.speedLabel})`,
           `Power Score: ${resolved.model.powerScore}/100`,
           `Zero-card upstream providers: ${providerNames.join(', ')}`,
-          'Per-response Ed25519 cryptographic receipts & RFC 6962 C2SP Merkle log',
+          'Ed25519 receipts and an RFC 6962 C2SP Merkle log for stored receipts',
         ];
 
   const applicationSubCategory =
@@ -581,7 +581,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
         .filter((m): m is WiresealMediaModel => Boolean(m))
     : [];
 
-  const faqs = buildModelFaqs(resolved, jsonLdApiUrl, neverStopChainIds);
+  const faqs = buildModelFaqs(resolved, jsonLdApiUrl, neverStopChainIds, mediaAlias);
   const jsonLd = buildModelJsonLd(
     resolved,
     jsonLdAppUrl,
@@ -944,7 +944,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                 <code dir="ltr" className="font-mono text-foreground">
                   X-Wireseal-Never-Stop: true
                 </code>{' '}
-                to fail over across distinct upstream providers on HTTP 402/429 without silent swaps.
+                to try eligible peers on HTTP 402 or 429.
               </p>
             </div>
             <CopyButton
@@ -1027,7 +1027,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                 <code dir="ltr" className="font-mono text-foreground">
                   POST {mediaAlias.endpoint}
                 </code>{' '}
-                for automatic zero-card failover.
+                to allow failover to eligible models.
               </p>
             </div>
             <CopyButton value={mediaAlias.id} label="Copy Alias" copiedLabel="Copied" />

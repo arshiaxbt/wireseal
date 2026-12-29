@@ -360,7 +360,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
       'OpenRouter 50 RPD free limit',
       'free OpenRouter alternative',
     ],
-    verdictSummary: `Wireseal is an open-source, $0.00 recurring AI gateway ($0.00 with 0% BYOK markup; advance notice provided before any fee policy change) stacking ${LIVE_STATS.providerCount} truly free zero-card providers (${LIVE_STATS.totalModels} verified models), including OpenRouter Free via 1-Click OAuth PKCE. OpenRouter’s base free tier allows 50 requests per UTC day and charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) (plus $4 per 1,000 search results for :online), whereas Wireseal adds cross-provider :never-stop failover, Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose OpenRouter if you want prepaid credit billing for hundreds of paid proprietary models under one invoice; choose Wireseal to stack $0.00 recurring pools at 0% markup with cryptographic authenticity.`,
+    verdictSummary: `Wireseal is an open-source, $0.00 recurring AI gateway ($0.00 with 0% BYOK markup; advance notice provided before any fee policy change) stacking ${LIVE_STATS.providerCount} truly free zero-card providers (${LIVE_STATS.totalModels} verified models), including OpenRouter Free via 1-Click OAuth PKCE. OpenRouter’s base free tier allows 50 requests per UTC day and charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) (plus $4 per 1,000 search results for :online), whereas Wireseal adds cross-provider :never-stop failover, Ed25519 receipts and a C2SP Merkle log for stored receipts, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose OpenRouter if you want prepaid credit billing for hundreds of paid proprietary models under one invoice; choose Wireseal to stack $0.00 recurring pools at 0% markup with cryptographic authenticity.`,
     tldrStats: [
       {
         label: 'BYOK Markup Fee',
@@ -440,7 +440,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     whenChooseWireseal: [
       `You want truly $0.00 recurring AI capacity without a credit card by stacking ${LIVE_STATS.providerCount} providers (OpenRouter, Groq, Google AI Studio, Cloudflare Workers AI, NVIDIA NIM, Kado, Munito, and more) behind a single wsl_live_ key.`,
       'You refuse to pay a 5% BYOK fee above $25,000/mo in list-price inference on your own upstream provider credentials or hit OpenRouter’s 50 RPD free wall mid-session.',
-      'You need cryptographic proof against silent quantization or model swaps via Ed25519 signed receipts and 15-minute RFC 6962 C2SP Merkle compaction.',
+      'You want to compare the requested and reported models on a signed receipt and check inclusion in the transparency log.',
       'You want reversible RAM-only secret scrubbing (:redact), prompt compaction (:compact), $0 edge caching (:cache), and fail-closed :zdr (HTTP 422) out of the box.',
       'You want native Anthropic /v1/messages for Claude Code, Streamable HTTP MCP (/mcp), and an open-source Cloudflare Workers deployment.',
     ],
@@ -783,7 +783,7 @@ Model:    wireseal/never-stop:compact:redact
       'Portkey vs Wireseal',
       'cryptographically verified AI gateway',
     ],
-    verdictSummary: `Portkey is an enterprise AI gateway and observability platform known for its lightweight open-source core plus commercial SOC 2/HIPAA SaaS offering, prompt management UI, and guardrails marketplace. Wireseal is a cryptographically verified open-source AI gateway built on Cloudflare Workers that unites ${LIVE_STATS.providerCount} truly $0.00 recurring zero-card providers (${LIVE_STATS.totalModels} verified models) — $0.00 with 0% BYOK markup (advance notice provided before any fee policy change) — sealing every response with Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), Anti-StealC tool validation, and RAM-only :redact secret scrubbing. Choose Portkey for commercial enterprise SaaS compliance contracts and prompt-ops governance; choose Wireseal for cryptographic authenticity, zero-card free-tier stacking, and $0 edge self-hosting.`,
+    verdictSummary: `Portkey is an enterprise AI gateway and observability platform known for its lightweight open-source core plus commercial SOC 2/HIPAA SaaS offering, prompt management UI, and guardrails marketplace. Wireseal is a cryptographically verified open-source AI gateway built on Cloudflare Workers that unites ${LIVE_STATS.providerCount} truly $0.00 recurring zero-card providers (${LIVE_STATS.totalModels} verified models) — $0.00 with 0% BYOK markup (advance notice provided before any fee policy change) — offering Ed25519 receipts and a C2SP Merkle log for stored receipts, fail-closed :zdr (HTTP 422), Anti-StealC tool validation, and RAM-only :redact secret scrubbing. Choose Portkey for commercial enterprise SaaS compliance contracts and prompt-ops governance; choose Wireseal for cryptographic authenticity, zero-card free-tier stacking, and $0 edge self-hosting.`,
     tldrStats: [
       {
         label: 'Authenticity Proofs',
@@ -853,7 +853,7 @@ Model:    wireseal/never-stop:compact:redact
       },
     ],
     whenChooseWireseal: [
-      'You need independently verifiable proof that an upstream provider served the exact unquantized model requested (Ed25519 receipts + 15 min RFC 6962 C2SP Merkle log).',
+      'You want the gateway’s signed record of the route, provider and content digests. A receipt cannot identify the weights running on the provider’s hardware.',
       `You want turnkey access to ${LIVE_STATS.providerCount} audited $0.00 recurring zero-card providers with 1-Click OAuth and deterministic :never-stop failover.`,
       'You want zero-cost built-in :redact secret scrubbing, :compact context compaction, :cache edge caching, and fail-closed :zdr (HTTP 422) without SaaS seat/request tiers.',
       'You want native Anthropic /v1/messages for Claude Code and Streamable HTTP MCP out of the box.',
@@ -1032,7 +1032,7 @@ claude --model "wireseal/auto-code:redact:zdr"`,
       'Cursor OpenAI Base URL free',
       'wireseal/never-stop:zdr:redact Cursor',
     ],
-    tldr: `Point Cursor IDE’s OpenAI Base URL to ${SEO_API_URL}/v1 with a $0.00 Wireseal Scoped Virtual Key to unlock ${LIVE_STATS.totalModels} verified models across ${LIVE_STATS.providerCount} zero-card providers at 0% BYOK markup. Using model slug wireseal/never-stop:zdr:redact combines independent modifiers: :never-stop enables multi-provider failover on HTTP 429, :redact runs RAM-only secret scrubbing (it does NOT imply Zero Data Retention), and :zdr explicitly enforces fail-closed Zero Data Retention (HTTP 422) for private repos — all sealed with Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log.`,
+    tldr: `Point Cursor IDE’s OpenAI Base URL to ${SEO_API_URL}/v1 with a $0.00 Wireseal Scoped Virtual Key to unlock ${LIVE_STATS.totalModels} verified models across ${LIVE_STATS.providerCount} zero-card providers at 0% BYOK markup. Using model slug wireseal/never-stop:zdr:redact combines independent modifiers: :never-stop enables multi-provider failover on HTTP 429, :redact runs RAM-only secret scrubbing (it does NOT imply Zero Data Retention), and :zdr explicitly enforces fail-closed Zero Data Retention (HTTP 422) for private repos — with Ed25519 receipts and a C2SP Merkle log for stored receipts.`,
     quickSpecs: [
       {
         label: 'OpenAI Base URL',
@@ -1170,7 +1170,7 @@ z-ai/glm-5.3-flash:zdr:redact`,
       'Cline free models',
       'OpenCode MCP free API',
     ],
-    tldr: `Autonomous coding agents like Cline, OpenCode, Roo Code, and Aider burn through single-provider free limits in minutes. Pointing them at Wireseal (${SEO_API_URL}/v1) stacks ${LIVE_STATS.providerCount} zero-card recurring providers (${LIVE_STATS.totalModels} verified models) at $0.00 and 0% BYOK markup, pairs :compact context compaction with :never-stop failover to stretch daily token budgets, adds Streamable HTTP MCP (${SEO_API_URL}/mcp), and seals every reply with Ed25519 receipts compacted every 15 min into a C2SP Merkle log.`,
+    tldr: `Autonomous coding agents like Cline, OpenCode, Roo Code, and Aider burn through single-provider free limits in minutes. Pointing them at Wireseal (${SEO_API_URL}/v1) stacks ${LIVE_STATS.providerCount} zero-card recurring providers (${LIVE_STATS.totalModels} verified models) at $0.00 and 0% BYOK markup, pairs :compact context compaction with :never-stop failover to stretch daily token budgets, adds Streamable HTTP MCP (${SEO_API_URL}/mcp), and provides Ed25519 receipts and a C2SP Merkle log for stored receipts.`,
     quickSpecs: [
       {
         label: 'OpenAI Compatible URL',
@@ -1261,7 +1261,7 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
         stepNumber: 4,
         title: 'Verify compaction savings and receipt headers',
         description:
-          'Every response returns X-Wireseal-Compacted-Chars, X-Wireseal-Compacted-Ratio, X-Wireseal-Cache-Read-Tokens, and X-Wireseal-Receipt-Id so you can verify exact quota savings and model authenticity.',
+          'When present, inspect X-Wireseal-Compacted-Chars, X-Wireseal-Compacted-Ratio and X-Wireseal-Cache-Read-Tokens for compaction and cache usage. Keep X-Wireseal-Receipt-Id for verification.',
       },
     ],
     recommendedModelIds: [

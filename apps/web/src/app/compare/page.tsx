@@ -40,7 +40,7 @@ const COMPARE_INDEX_FAQS: readonly SeoFaqItem[] = [
   {
     question: 'What makes Wireseal different from other AI gateways?',
     answer:
-      'Wireseal is an open-source edge gateway built specifically for recurring zero-card free-tier stacking at 0% BYOK markup, signing every response with Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, plus fail-closed :zdr (HTTP 422) and RAM-only :redact secret scrubbing.',
+      'Wireseal is an open-source edge gateway built specifically for recurring zero-card free-tier stacking at 0% BYOK markup, offering Ed25519 receipts and a C2SP Merkle log for stored receipts, plus fail-closed :zdr (HTTP 422) and RAM-only :redact secret scrubbing.',
   },
   {
     question: 'When should I choose a competitor instead of Wireseal?',

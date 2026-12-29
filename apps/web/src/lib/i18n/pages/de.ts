@@ -199,7 +199,7 @@ export const dePages: LocalizedPagesCopy = {
       'Bündle mehrere Zero-Card-Pools hinter einem Wireseal wsl_live_-Key mit 0 % BYOK-Aufschlag (bis zu {maxCreds} AES-256-GCM-verschlüsselte Slots unter /keys) und hänge :never-stop an oder nutze wireseal/never-stop. Liefert ein Upstream HTTP 402 oder 429, wechselt Wireseal automatisch auf einen gesunden Anbieter, während :compact wiederholte Stacktraces kürzt und :cache deterministische Wiederholungen aus dem Cloudflare Edge Cache ohne Upstream-Kontingent ausliefert.',
     faq3Q: 'Welche kostenlosen LLM-APIs unterstützen Zero Data Retention (ZDR)?',
     faq3ATemplate:
-      'Wireseal routet Fail-Closed Zero Data Retention (kein Training, keine Prompt-Speicherung) über qualifizierte kostenlose ZDR-Anbieter, darunter {zdrNames}. Das Anhängen von :zdr (oder Aktivieren von Nur-ZDR auf einem Scoped Virtual Key) liefert HTTP 422 (zdr_route_unavailable), falls keine ZDR-Route verfügbar ist, und kombiniert sich mit RAM-only :redact-Geheimnisbereinigung sowie Ed25519-Belegen im 15-Min.-C2SP-Merkle-Log.',
+      'Zu den geeigneten Anbietern gehören {zdrNames}. Hänge :zdr an oder aktiviere ZDR-Only für deinen Schlüssel. Ist keine passende Route verfügbar, gibt Wireseal HTTP 422 zurück. Du kannst :zdr mit :redact kombinieren.',
     faq4Q: 'Kann ich kostenlose KI-APIs mit OpenAI SDK, Anthropic Claude Code, Cursor und MCP nutzen?',
     faq4ATemplate:
       'Ja. Wireseal bietet OpenAI Chat Completions ({apiUrl}/v1/chat/completions), OpenAI Responses ({apiUrl}/v1/responses), native Anthropic Messages ({apiUrl}/v1/messages für Claude Code), Streamable HTTP MCP ({apiUrl}/mcp), Calibrated Decisions (/v1/decisions) und multimodale Endpoints hinter einem einzigen $0.00 wsl_live_-Key mit 0 % BYOK-Aufschlag und Anti-StealC-Tool-Call-Schutz.',
@@ -236,7 +236,7 @@ export const dePages: LocalizedPagesCopy = {
       'Wireseal verkauft keine Tokens weiter und erhebt keinen BYOK-Aufschlag. Jede Anfrage läuft über deine eigenen 1-Klick-OAuth-Sitzungen, AES-256-GCM-verschlüsselte BYOK-Keys oder Zero-Signup-Remote-Cloud-Pools (AI Horde, BlockRun, Kilo Gateway).',
     verifyTitle: 'Kryptografische Verifizierung',
     verifyBodyBeforeLink:
-      'Antworten erzeugen reine Digest-Ed25519-Belege (kein Prompt-Klartext), die alle 15 Min. in ein RFC 6962 C2SP-Merkle-Log kompaktiert werden — überprüfbar unter ',
+      'Ed25519-Belege enthalten Hashwerte anstelle des Prompt-Texts. Nur gespeicherte Belege kommen für das C2SP-Merkle-Log infrage. Prüfe deinen Beleg unter ',
     verifyBodyBetween: ' oder offline via ',
     licenseTitle: 'Open-Core-Lizenzierung',
     licenseBodyBeforeAgpl: 'Gateway, Verifier und Web-Portal stehen unter ',

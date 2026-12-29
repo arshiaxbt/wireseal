@@ -88,6 +88,74 @@ describe('catalog policy in public examples', () => {
   });
 });
 
+describe('catalog claims and machine parity', () => {
+  const pageFor = async (id: string) => {
+    const page = await ModelDetailPage({ params: Promise.resolve({ slug: modelIdToSlugSegments(id) }) });
+    return renderToStaticMarkup(React.createElement(AppProviders, { children: page }));
+  };
+
+  it('lists media aliases with their actual endpoints in the model directory and locale mirrors', async () => {
+    const index = await (await modelIndex()).text();
+    const full = await (await llmsFull()).text();
+    for (const prefix of ['', '/fa']) {
+      const markdown = renderRouteMarkdown(prefix + '/models').markdown;
+      for (const alias of MEDIA_SEMANTIC_ALIASES) {
+        const mapping = `\`${alias.id}\` -> \`${alias.targetModelId}\``;
+        expect.soft(index.includes(mapping), alias.id).toBe(true);
+        for (const text of [full, markdown]) {
+          const line = text.split('\n').find(row => row.includes(mapping));
+          expect.soft(line?.includes('POST ' + alias.endpoint), prefix + alias.id).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('separates persistence from signature and inclusion on model detail pages and their mirrors', async () => {
+    for (const model of [ALL_MODELS[0]!, MEDIA_MODELS[0]!]) {
+      const html = await pageFor(model.id);
+      for (const text of [html, renderRouteMarkdown(getModelPageHref(model.id)).markdown]) {
+        expect.soft(text.includes('X-Wireseal-Persist-Receipt: true'), model.id).toBe(true);
+        expect.soft(text.includes('X-Wireseal-Receipt-Persistence'), model.id).toBe(true);
+        expect.soft(text.includes('inclusion proof'), model.id).toBe(true);
+      }
+    }
+  });
+
+  it('explains the different API base paths for native Anthropic and OpenAI clients', async () => {
+    const html = await pageFor(ALL_MODELS[0]!.id);
+    const base = html.match(/ANTHROPIC_BASE_URL=(https?:\/\/[^\s/]+) without \/v1/)?.[1];
+    expect(base).toBeDefined();
+    expect(html.includes(`OpenAI base URL ${base}/v1`)).toBe(true);
+    expect(JSON.stringify(ALL_COMPARE_PAGES).includes('OpenAI or Anthropic SDK from localhost:8080/v1')).toBe(false);
+  });
+
+  it('does not promise an alternate model for a single-target media alias', async () => {
+    const alias = MEDIA_SEMANTIC_ALIASES.find(a => !a.fallbackModelIds.length)!;
+    const html = await pageFor(alias.targetModelId);
+    expect(html.includes('automatic cross-provider failover')).toBe(false);
+    expect(html.includes('no alternate model')).toBe(true);
+    const unaliased = MEDIA_MODELS.find(m => !MEDIA_SEMANTIC_ALIASES.some(a =>
+      a.targetModelId === m.id || a.fallbackModelIds.includes(m.id)))!;
+    expect((await pageFor(unaliased.id)).includes('Multi-provider failover and fail-closed')).toBe(false);
+  });
+
+  it('limits receipt claims to gateway observations across comparison and guide copy', () => {
+    const pages = JSON.stringify([ALL_COMPARE_PAGES, ALL_GUIDE_PAGES]);
+    expect(pages.match(/exact unquantized|proof against silent|never silently swapped|proofs to detect silent|receipts compacted every/gi)).toBeNull();
+  });
+
+  it.each(SUPPORTED_LOCALES)('describes log eligibility in the About copy (%s)', locale => {
+    const { about, freeAiApi } = getServerPagesCopy(locale);
+    const message = about.verifyBodyBeforeLink;
+    expect(freeAiApi.faq3ATemplate).toContain('{zdrNames}');
+    expect(freeAiApi.faq3ATemplate).toContain('422');
+    expect(freeAiApi.faq3ATemplate).not.toMatch(/15|۱۵|١٥/);
+    expect(message).toContain('Ed25519');
+    expect(message).toContain('C2SP');
+    expect(message).not.toMatch(/15|۱۵|١٥/);
+  });
+});
+
 describe('per-route privacy in generated model listings', () => {
   const mixed = [...ALL_MODELS, ...MEDIA_MODELS].filter(model =>
     model.routes.some(r => r.privacyPolicy === 'zdr') && model.routes.some(r => r.privacyPolicy !== 'zdr'));

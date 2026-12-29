@@ -199,7 +199,7 @@ export const jaPages: LocalizedPagesCopy = {
       '複数のクレカ不要プールを1つのWireseal wsl_live_キー配下にBYOK手数料0%で集約し（/keysのAES-256-GCM暗号化Vaultに最大{maxCreds}スロット）、モデル名に :never-stop を付与するか wireseal/never-stop を指定します。上流がHTTP 402や429を返すと別の正常プロバイダーへ自動フェイルオーバーし、:compact で冗長なスタックトレースを圧縮、:cache で決定論的な重複プロンプトを上流クォータ消費ゼロのCloudflare Edge Cacheから返却できます。',
     faq3Q: 'ゼロデータ保持（ZDR）に対応した無料LLM APIはありますか？',
     faq3ATemplate:
-      'Wiresealは{zdrNames}を含むZDR対応無料プロバイダー間で、フェイルクローズなゼロデータ保持（学習なし・プロンプト非保存）ルーティングを提供します。:zdr を付与（またはスコープ付き仮想キーでZDR-Onlyを有効化）すると、ZDRルートが存在しない場合はHTTP 422 (zdr_route_unavailable) を返して安全に停止します。RAM完結の :redact シークレットマスキングや、15分ごとにC2SP MerkleログへコンパクションされるEd25519レシートとも併用できます。',
+      '対象プロバイダーには {zdrNames} があります。:zdr を付けるか、キーの ZDR-Only を有効にしてください。条件を満たす経路がない場合、Wireseal は HTTP 422 を返します。:redact との併用も可能です。',
     faq4Q: 'OpenAI SDK、Anthropic Claude Code、Cursor、MCPで無料AI APIを使えますか？',
     faq4ATemplate:
       'はい。Wiresealは1つの$0.00 wsl_live_キー（BYOK手数料0%、Anti-StealCツール保護付き）でOpenAI Chat Completions ({apiUrl}/v1/chat/completions)、OpenAI Responses ({apiUrl}/v1/responses)、ネイティブAnthropic Messages (Claude Code向け {apiUrl}/v1/messages)、Streamable HTTP MCP ({apiUrl}/mcp)、Calibrated Decisions (/v1/decisions)、各種マルチモーダルエンドポイントを提供しています。',
@@ -238,7 +238,7 @@ export const jaPages: LocalizedPagesCopy = {
       'Wiresealはトークンの転売やBYOKへの上乗せ課金を一切行いません。すべてのリクエストはユーザー自身のワンクリックOAuthセッション、AES-256-GCM暗号化BYOKキー、または登録不要リモートクラウドプール（AI Horde、BlockRun、Kilo Gateway）で実行されます。',
     verifyTitle: '暗号学的検証',
     verifyBodyBeforeLink:
-      '各レスポンスはプロンプト平文を含まないダイジェストのみのEd25519レシートを発行し、15分ごとにRFC 6962 C2SP Merkleログへコンパクションされます。検証は ',
+      'Ed25519 レシートにはプロンプトの本文の代わりにハッシュ値が含まれます。C2SP Merkle ログへの記録対象は保存済みのレシートに限られます。検証には ',
     verifyBodyBetween: ' またはオフラインCLIの ',
     licenseTitle: 'オープンコア ライセンス',
     licenseBodyBeforeAgpl: 'ゲートウェイ・Verifier・Webポータルは ',

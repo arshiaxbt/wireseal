@@ -199,7 +199,7 @@ export const koPages: LocalizedPagesCopy = {
       'BYOK 수수료 0%로 여러 카드 불필요 풀을 하나의 Wireseal wsl_live_ 키 아래에 연결하고(/keys의 AES-256-GCM 암호화 볼트에 최대 {maxCreds}개 슬롯) :never-stop 을 붙이거나 wireseal/never-stop 을 호출하세요. 한 업스트림이 HTTP 402 또는 429를 반환하면 정상 프로바이더로 자동 페일오버하며, :compact 로 중복 스택 트레이스를 압축하고 :cache 로 결정론적 반복 요청을 업스트림 할당량 소모 $0의 Cloudflare Edge Cache에서 응답합니다.',
     faq3Q: '제로 데이터 보존(ZDR)을 지원하는 무료 LLM API가 있나요?',
     faq3ATemplate:
-      'Wireseal은 {zdrNames} 등 ZDR 지원 무료 프로바이더에서 학습 및 프롬프트 저장을 차단하는 fail-closed ZDR 라우팅을 제공합니다. :zdr 을 붙이거나 스코프 가상 키에서 ZDR-Only를 켜면 ZDR 경로가 없을 때 HTTP 422(zdr_route_unavailable)를 반환하며, RAM 전용 :redact 시크릿 마스킹 및 15분마다 C2SP Merkle 로그로 컴팩션되는 Ed25519 영수증과 함께 동작합니다.',
+      '지원 제공업체에는 {zdrNames} 등이 있습니다. :zdr을 붙이거나 키에서 ZDR-Only를 켜세요. 적합한 경로가 없으면 Wireseal은 HTTP 422를 반환합니다. :redact와 함께 사용할 수 있습니다.',
     faq4Q: 'OpenAI SDK, Anthropic Claude Code, Cursor, MCP에서 무료 AI API를 쓸 수 있나요?',
     faq4ATemplate:
       '네. Wireseal은 $0.00 wsl_live_ 키 하나(BYOK 수수료 0%, Anti-StealC 도구 호출 보호 포함)로 OpenAI Chat Completions({apiUrl}/v1/chat/completions), OpenAI Responses({apiUrl}/v1/responses), 네이티브 Anthropic Messages(Claude Code용 {apiUrl}/v1/messages), Streamable HTTP MCP({apiUrl}/mcp), Calibrated Decisions(/v1/decisions) 및 멀티모달 엔드포인트를 모두 제공합니다.',
@@ -238,7 +238,7 @@ export const koPages: LocalizedPagesCopy = {
       'Wireseal은 토큰을 재판매하거나 BYOK 수수료를 붙이지 않습니다. 모든 요청은 사용자의 원클릭 OAuth 세션, AES-256-GCM 암호화 BYOK 키, 또는 가입 불필요 원격 클라우드 풀(AI Horde, BlockRun, Kilo Gateway)에서 실행됩니다.',
     verifyTitle: '암호화 검증',
     verifyBodyBeforeLink:
-      '각 응답은 프롬프트 평문 없이 다이제스트만 포함한 Ed25519 영수증을 발급하며, 15분마다 RFC 6962 C2SP Merkle 로그로 컴팩션됩니다. 검증은 ',
+      'Ed25519 영수증에는 프롬프트 원문 대신 해시값이 담깁니다. 저장된 영수증만 C2SP Merkle 로그에 포함될 수 있습니다. 검증은 ',
     verifyBodyBetween: ' 또는 오프라인 CLI ',
     licenseTitle: '오픈코어 라이선스',
     licenseBodyBeforeAgpl: '게이트웨이, Verifier, 웹 포털은 ',

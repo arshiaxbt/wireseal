@@ -199,7 +199,7 @@ export const frPages: LocalizedPagesCopy = {
       'Cumulez plusieurs pools sans carte derrière une clé Wireseal wsl_live_ à 0 % de frais BYOK (jusqu’à {maxCreds} emplacements chiffrés AES-256-GCM dans /keys) et ajoutez :never-stop ou appelez wireseal/never-stop. Lorsqu’un fournisseur renvoie HTTP 402 ou 429, Wireseal bascule vers un autre fournisseur sain, tandis que :compact réduit les traces répétitives et :cache sert les requêtes identiques depuis Cloudflare Edge Cache sans consommer de quota.',
     faq3Q: 'Quelles APIs LLM gratuites prennent en charge Zero Data Retention (ZDR) ?',
     faq3ATemplate:
-      'Wireseal assure un routage Zero Data Retention fail-closed (aucun entraînement, aucune conservation des prompts) sur les fournisseurs ZDR gratuits éligibles dont {zdrNames}. L’ajout de :zdr (ou l’option ZDR uniquement sur une clé virtuelle) renvoie HTTP 422 (zdr_route_unavailable) si aucune route ZDR n’existe, et se combine avec le masquage RAM :redact et les reçus Ed25519 compactés toutes les 15 min dans un journal Merkle C2SP.',
+      'Les fournisseurs compatibles incluent {zdrNames}. Ajoutez :zdr ou activez ZDR-Only sur votre clé. Si aucune route compatible n’est disponible, Wireseal renvoie HTTP 422. Vous pouvez combiner :zdr et :redact.',
     faq4Q: 'Puis-je utiliser ces APIs IA gratuites avec OpenAI SDK, Anthropic Claude Code, Cursor et MCP ?',
     faq4ATemplate:
       'Oui. Wireseal expose OpenAI Chat Completions ({apiUrl}/v1/chat/completions), OpenAI Responses ({apiUrl}/v1/responses), Anthropic Messages natif ({apiUrl}/v1/messages pour Claude Code), MCP Streamable HTTP ({apiUrl}/mcp), Calibrated Decisions (/v1/decisions) et les endpoints multimodaux derrière une seule clé wsl_live_ à $0.00, 0 % BYOK et protection d’outils Anti-StealC.',
@@ -236,7 +236,7 @@ export const frPages: LocalizedPagesCopy = {
       'Wireseal ne revend jamais de tokens et n’ajoute aucune commission BYOK. Chaque requête utilise vos propres sessions OAuth 1 clic, vos clés BYOK chiffrées en AES-256-GCM ou des pools cloud sans inscription (AI Horde, BlockRun, Kilo Gateway).',
     verifyTitle: 'Vérification cryptographique',
     verifyBodyBeforeLink:
-      'Les réponses émettent des reçus Ed25519 basés uniquement sur des empreintes (aucun prompt en clair), compactés toutes les 15 min dans un journal Merkle C2SP RFC 6962 vérifiable sur ',
+      'Les reçus Ed25519 contiennent des empreintes à la place du texte de la requête. Seuls les reçus enregistrés peuvent figurer dans le journal Merkle C2SP. Vérifiez un reçu sur ',
     verifyBodyBetween: ' ou hors ligne via ',
     licenseTitle: 'Licences Open Core',
     licenseBodyBeforeAgpl: 'La passerelle, le vérificateur et le portail web sont sous ',

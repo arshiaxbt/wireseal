@@ -199,7 +199,7 @@ export const enPages: LocalizedPagesCopy = {
       'Stack multiple zero-card pools behind one Wireseal wsl_live_ key at 0% BYOK markup (up to {maxCreds} AES-256-GCM encrypted slots in /keys) and append :never-stop or call wireseal/never-stop. When one upstream returns HTTP 402 or 429, Wireseal fails over to another healthy provider, while :compact shrinks repetitive stack traces and :cache serves deterministic repeat prompts from Cloudflare Edge Cache at $0 upstream quota.',
     faq3Q: 'Which free LLM APIs support Zero Data Retention (ZDR)?',
     faq3ATemplate:
-      'Wireseal routes fail-closed Zero Data Retention (no training, no prompt retention) across eligible ZDR free providers including {zdrNames}. Appending :zdr (or toggling ZDR-Only on a Scoped Virtual Key) returns HTTP 422 (zdr_route_unavailable) if no ZDR route exists, and pairs with RAM-only :redact secret scrubbing and Ed25519 receipts compacted every 15 min into a C2SP Merkle log.',
+      'Eligible providers include {zdrNames}. Append :zdr or enable ZDR-Only on your key. If no eligible route is available, Wireseal returns HTTP 422 (zdr_route_unavailable). You can combine :zdr with :redact.',
     faq4Q: 'Can I use free AI APIs with OpenAI SDK, Anthropic Claude Code, Cursor, and MCP?',
     faq4ATemplate:
       'Yes. Wireseal exposes OpenAI Chat Completions ({apiUrl}/v1/chat/completions), OpenAI Responses ({apiUrl}/v1/responses), native Anthropic Messages ({apiUrl}/v1/messages for Claude Code), Streamable HTTP MCP ({apiUrl}/mcp), Calibrated Decisions (/v1/decisions), and multimodal endpoints behind a single $0.00 wsl_live_ key with 0% BYOK markup and Anti-StealC tool-call safety.',
@@ -236,7 +236,7 @@ export const enPages: LocalizedPagesCopy = {
       'Wireseal never resells tokens or adds a BYOK surcharge. Every request runs on your own 1-Click OAuth sessions, AES-256-GCM encrypted BYOK keys, or zero-signup remote cloud pools (AI Horde, BlockRun, Kilo Gateway).',
     verifyTitle: 'Cryptographic Verification',
     verifyBodyBeforeLink:
-      'Responses emit digest-only Ed25519 receipts (zero prompt plaintext) compacted every 15 min into an RFC 6962 C2SP Merkle log verifiable in ',
+      'Ed25519 receipts contain digests in place of prompt text. Only stored receipts can enter the C2SP Merkle log. Verify a receipt at ',
     verifyBodyBetween: ' or offline via ',
     licenseTitle: 'Open-Core Licensing',
     licenseBodyBeforeAgpl: 'Gateway, verifier, and web portal are ',

@@ -146,7 +146,7 @@ const EXTENDED_COMPARE_PAGES: readonly CompareEntry[] = [
     whenChooseWireseal: [
       'You want instant access to audited recurring zero-card free pools with 1-Click OAuth and zero manual fallback YAML.',
       'You want zero prompt storage plus fail-closed :zdr (HTTP 422), RAM-only :redact secret scrubbing, and :compact context trimming.',
-      'You need cryptographic proof against silent model swaps via Ed25519 signatures and RFC 6962 C2SP Merkle logs.',
+      'You want a signed comparison of requested and reported model IDs and a separate inclusion proof for logged receipts.',
       'You want native Anthropic /v1/messages for Claude Code and Streamable HTTP MCP out of the box.',
     ],
     whenChooseCompetitor: [
@@ -216,7 +216,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       'zero card Next.js AI gateway',
     ],
     verdictSummary:
-      'Vercel AI Gateway gives Vercel-hosted projects OIDC authentication and unified paid credit billing across commercial labs with zero markup on list token rates. Wireseal focuses on verified $0.00 recurring zero-card free pools ($0.00 with 0% BYOK markup; advance notice provided before any fee policy change), ships a first-class @wireseal/ai-sdk-provider for Vercel AI SDK, and adds Ed25519 receipts compacted every 15 min into a C2SP Merkle log, fail-closed :zdr (HTTP 422), RAM-only :redact, and :compact.',
+      'Vercel AI Gateway gives Vercel-hosted projects OIDC authentication and unified paid credit billing across commercial labs with zero markup on list token rates. Wireseal focuses on verified $0.00 recurring zero-card free pools ($0.00 with 0% BYOK markup; advance notice provided before any fee policy change), ships a first-class @wireseal/ai-sdk-provider for Vercel AI SDK, and adds Ed25519 receipts and a C2SP Merkle log for stored receipts, fail-closed :zdr (HTTP 422), RAM-only :redact, and :compact.',
     tldrStats: [
       {
         label: 'Recurring $0 Free Pools',
@@ -667,7 +667,7 @@ Model ID:      wireseal/never-stop:compact:redact
     whenChooseWireseal: [
       'You want instant $0 edge routing without paying for or securing a Go + MySQL + Redis VPS.',
       'You want curated, audited zero-card free pools with 1-Click OAuth and zero-operator-spend compliance.',
-      'You need cryptographic proof (Ed25519 + C2SP Merkle log) that a relay never silently swapped your model for a weaker quant.',
+      'You need a signed record of the provider and model ID the gateway observed. Quantization still depends on what the upstream reports.',
       'You want built-in :redact secret scrubbing, :compact compaction, fail-closed :zdr, and Streamable HTTP MCP.',
     ],
     whenChooseCompetitor: [
@@ -795,7 +795,7 @@ const res = await client.chat.completions.create({
     ] satisfies readonly ComparisonRow[],
     whenChooseWireseal: [
       'You want instant $0.00 recurring free AI capacity without hosting containers or hunting down working free-tier endpoints.',
-      'You need cryptographic Ed25519 receipts and RFC 6962 C2SP Merkle inclusion proofs to detect silent quantization or model swaps.',
+      'You need Ed25519 receipts to audit route changes and inclusion proofs for entries in the C2SP Merkle log.',
       'You want zero-config :redact secret scrubbing, :compact log trimming, and fail-closed :zdr (HTTP 422) via model slug modifiers.',
     ],
     whenChooseCompetitor: [
@@ -804,7 +804,7 @@ const res = await client.chat.completions.create({
     ],
     migrationTitle: 'Moving from Self-Hosted Bifrost to Zero-Ops Wireseal Edge',
     migrationNote:
-      'Point any OpenAI or Anthropic SDK from localhost:8080/v1 to https://api.wireseal.dev/v1 to gain curated zero-card pools and signed receipts.',
+      'Set the OpenAI SDK base URL to https://api.wireseal.dev/v1. For the Anthropic SDK, use https://api.wireseal.dev so the client can append /v1/messages.',
     migrationBeforeLabel: 'Before (Self-hosted Bifrost Go proxy)',
     migrationBeforeCode: `import OpenAI from "openai";
 

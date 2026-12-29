@@ -14,7 +14,8 @@ import {
   PROVIDER_METADATA,
   SEMANTIC_ALIASES,
 } from '@wireseal/shared/models';
-import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { MODEL_RECEIPT_GUIDE } from '@/lib/receipt-copy';
+import { DECISION_MODELS, MEDIA_MODELS, MEDIA_SEMANTIC_ALIASES } from '@wireseal/shared/media-models';
 import { formatModelPrivacyTag } from '@/lib/model-availability';
 import { getModelPageHref, resolveModelFromSlugSegments } from '@/lib/model-slugs';
 import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
@@ -127,7 +128,7 @@ export function renderHomeMarkdown(): string {
 ## Core Capabilities
 - **100% Zero-Card Free Ecosystem:** ${PROVIDER_LIST.length} recurring free-tier providers (no credit cards, no expiring starter-credit traps, 0% BYOK markup, Zero-Operator-AI-Spend).
 - **Drop-In API Compatibility:** OpenAI Chat Completions (\`${API_URL}/v1/chat/completions\`), Responses (\`${API_URL}/v1/responses\`), Anthropic Messages (\`${API_URL}/v1/messages\`), Calibrated Decisions (\`${API_URL}/v1/decisions\`), Multimodal routes, Streamable HTTP MCP (\`${API_URL}/mcp\`, including \`wireseal_can_run\` preflight), and Zero-Auth Docs MCP (\`${API_URL}/docs/mcp\`).
-- **Cryptographic Authenticity:** Every completion carries an Ed25519 receipt (\`X-Wireseal-Receipt-Id\`, \`X-Wireseal-Signature\` on non-streaming JSON or \`: wireseal-receipt\` SSE trailer on streams; persisted to D1 on incidents, 1% default sample, or \`X-Wireseal-Persist-Receipt: true\`) compacted every 15 minutes into an RFC 6962 C2SP \`tlog-tiles\` Merkle transparency log (\`${APP_URL}/verify\`).
+- **Cryptographic Authenticity:** Every completion carries an Ed25519 receipt (\`X-Wireseal-Receipt-Id\`, \`X-Wireseal-Signature\` on non-streaming JSON or \`: wireseal-receipt\` SSE trailer on streams; persisted to D1 on incidents, 1% default sample, or \`X-Wireseal-Persist-Receipt: true\`). Stored receipts are eligible for the RFC 6962 C2SP \`tlog-tiles\` Merkle transparency log (\`${APP_URL}/verify\`).
 - **Composable Modifiers:** Append \`:never-stop\`, \`:zdr\`, \`:redact\`, \`:compact\`, \`:cache\` (bypassed on \`:zdr\`/\`:redact\`/\`:online\`/streams), \`:online\`, \`:fast\`, or \`:fallback\` to any model ID.
 - **Official Zero-Dependency SDKs (Apache-2.0):** TypeScript \`@wireseal/sdk\` + \`@wireseal/ai-sdk-provider\` (\`ProviderV3\`), \`@wireseal/cli\`, Python \`wireseal\`, and offline verifier CLI \`wireseal-verify\`.
 
@@ -396,6 +397,9 @@ ${PROVIDER_LIST.slice(0, 20).map((p) => `- [${p.name}](${APP_URL}/providers/${p.
 ## Semantic Aliases
 ${SEMANTIC_ALIASES.map((a) => `- \`${a.id}\` -> \`${a.targetModelId}\`: ${a.description}`).join('\n')}
 
+## Multimodal & Decision Aliases
+${MEDIA_SEMANTIC_ALIASES.map(a => `- \`${a.id}\` -> \`${a.targetModelId}\` (POST ${a.endpoint})`).join('\n')}
+
 ## Verified LLMs (${ALL_MODELS.length})
 ${ALL_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`${m.id}\` · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${formatModelPrivacyTag(m)} · routes: ${m.routes.map((r) => r.provider).join(', ')}`).join('\n')}
 
@@ -420,6 +424,7 @@ ${MEDIA_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`
 
 > ${m.bestFor} · Context: ${m.contextLength.toLocaleString()} tokens · Typical Speed: ~${m.typicalTokPerSec} tok/s · Privacy: ${formatModelPrivacyTag(m)} · Released: ${m.releasedAt}
 
+- **Receipt verification:** ${MODEL_RECEIPT_GUIDE}
 - **Canonical Page:** ${APP_URL}${getModelPageHref(m.id)}
 - **OpenAI Endpoint:** \`POST ${API_URL}/v1/chat/completions\`
 - **Anthropic Endpoint:** \`POST ${API_URL}/v1/messages\`
@@ -434,6 +439,7 @@ ${MEDIA_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`
 
 > Modality: ${m.modality} · Spec: ${m.specLabel} · Speed: ${m.speedLabel} · Privacy: ${formatModelPrivacyTag(m)} · Released: ${m.releasedAt}
 
+- **Receipt verification:** ${MODEL_RECEIPT_GUIDE}
 - **Canonical Page:** ${APP_URL}${getModelPageHref(m.id)}
 - **Endpoint:** \`POST ${API_URL}${m.endpoint}\`
 - **Zero-Card Routes (${m.routes.length}):** ${m.routes.map((r) => `[\`${r.provider}\`](${APP_URL}/providers/${r.provider})`).join(', ')}`,

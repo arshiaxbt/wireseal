@@ -198,7 +198,7 @@ export const faPages: LocalizedPagesCopy = {
       'چند استخر رایگان بدون کارت را زیر یک کلید wsl_live_ با ۰٪ کارمزد BYOK (تا {maxCreds} اسلات رمزنگاری‌شده AES-256-GCM در /keys) ترکیب کنید و پسوند :never-stop یا مدل wireseal/never-stop را صدا بزنید. هرگاه یک سرویس‌دهنده خطای 402 یا 429 برگرداند، Wireseal خودکار به مسیر سالم بعدی سوییچ می‌کند.',
     faq3Q: 'کدام APIهای رایگان LLM از عدم ذخیره داده (ZDR) پشتیبانی می‌کنند؟',
     faq3ATemplate:
-      'Wireseal مسیریابی سخت‌گیرانه ZDR (بدون آموزش و بدون ذخیره پرامپت) را روی سرویس‌دهنده‌های واجد شرایط از جمله {zdrNames} اجرا می‌کند. با افزودن :zdr، اگر مسیر ZDR موجود نباشد با خطای شفاف HTTP 422 متوقف می‌شود و هرگز به استخرهای آموزشی منتقل نمی‌شود.',
+      'ارائه‌دهندگان واجد شرایط شامل {zdrNames} هستند. پسوند ‎:zdr را اضافه کنید یا حالت ZDR-Only را برای کلیدتان فعال کنید. اگر مسیر واجد شرایطی در دسترس نباشد، Wireseal خطای HTTP 422 را برمی‌گرداند. می‌توانید ‎:zdr را با ‎:redact ترکیب کنید.',
     faq4Q: 'آیا می‌توان از این APIهای رایگان در OpenAI SDK، Claude Code، Cursor و MCP استفاده کرد؟',
     faq4ATemplate:
       'بله. Wireseal اندپوینت‌های OpenAI Chat ({apiUrl}/v1/chat/completions)، OpenAI Responses ({apiUrl}/v1/responses)، Anthropic Messages ({apiUrl}/v1/messages برای Claude Code)، سرور MCP ({apiUrl}/mcp) و اندپوینت‌های چندرسانه‌ای را پشت یک کلید رایگان wsl_live_ ارائه می‌دهد.',
@@ -235,8 +235,8 @@ export const faPages: LocalizedPagesCopy = {
       'Wireseal هرگز توکن بازفروش نمی‌کند و کارمزد BYOK نمی‌گیرد. همه درخواست‌ها روی نشست‌های OAuth یک‌کلیکی، کلیدهای رمزنگاری‌شده AES-256-GCM خودتان یا استخرهای ابری بدون ثبت‌نام (AI Horde، BlockRun، Kilo Gateway) اجرا می‌شوند.',
     verifyTitle: 'راستی‌آزمایی رمزنگاری',
     verifyBodyBeforeLink:
-      'پاسخ‌ها رسیدهای صرفاً مبتنی بر هش Ed25519 (بدون متن پرامپت) تولید می‌کنند که هر ۱۵ دقیقه در لاگ مرکل RFC 6962 C2SP ثبت شده و در ',
-    verifyBodyBetween: ' یا به‌صورت آفلاین با ',
+      'رسیدهای Ed25519 به‌جای متن درخواست، هش آن را دارند. فقط رسیدهای ذخیره‌شده می‌توانند در گزارش مرکل C2SP ثبت شوند. بررسی آنلاین در ',
+    verifyBodyBetween: ' یا بررسی آفلاین با ',
     licenseTitle: 'لایسنس متن‌باز (Open-Core)',
     licenseBodyBeforeAgpl: 'درگاه، سرویس راستی‌آزمایی و پنل وب با لایسنس ',
     licenseBodyBetween: ' و SDKها (@wireseal/sdk، پایتون wireseal) و CLI با لایسنس ',

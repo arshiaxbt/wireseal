@@ -199,7 +199,7 @@ export const trPages: LocalizedPagesCopy = {
       'Tek bir Wireseal wsl_live_ anahtarı arkasında %0 BYOK komisyonuyla birden fazla kartsız havuz bağlayın (/keys içinde {maxCreds} adede kadar AES-256-GCM şifreli yuva) ve :never-stop ekleyin ya da wireseal/never-stop çağırın. Bir sağlayıcı HTTP 402 veya 429 döndürdüğünde Wireseal sağlıklı başka bir sağlayıcıya geçer; :compact yinelenen yığın izlerini küçültür ve :cache deterministik tekrarlı istemleri Cloudflare Edge Cache üzerinden $0 sağlayıcı kotasıyla yanıtlar.',
     faq3Q: 'Hangi ücretsiz LLM API’leri Sıfır Veri Saklama (ZDR) destekler?',
     faq3ATemplate:
-      'Wireseal; {zdrNames} dahil uygun ZDR ücretsiz sağlayıcıları üzerinden güvenli duruşlu Sıfır Veri Saklama (eğitim yok, istem saklama yok) yönlendirmesi yapar. :zdr eklemek (veya Kapsamlı Sanal Anahtarda Yalnızca ZDR’yi açmak), ZDR rotası yoksa HTTP 422 (zdr_route_unavailable) döndürür ve yalnızca RAM’de çalışan :redact sır maskeleme ile 15 dakikada bir C2SP Merkle günlüğüne sıkıştırılan Ed25519 makbuzlarıyla birlikte çalışır.',
+      'Uygun sağlayıcılar arasında {zdrNames} bulunur. :zdr ekleyin veya anahtarınızda ZDR-Only seçeneğini etkinleştirin. Uygun rota yoksa Wireseal HTTP 422 döndürür. :zdr ile :redact birlikte kullanılabilir.',
     faq4Q: 'Ücretsiz AI API’leri OpenAI SDK, Anthropic Claude Code, Cursor ve MCP ile kullanabilir miyim?',
     faq4ATemplate:
       'Evet. Wireseal; OpenAI Chat Completions ({apiUrl}/v1/chat/completions), OpenAI Responses ({apiUrl}/v1/responses), yerleşik Anthropic Messages (Claude Code için {apiUrl}/v1/messages), Streamable HTTP MCP ({apiUrl}/mcp), Kalibreli Kararlar (/v1/decisions) ve çok modlu uç noktaları tek bir $0.00 wsl_live_ anahtarı, %0 BYOK komisyonu ve Anti-StealC araç çağrısı güvenliğiyle sunar.',
@@ -236,8 +236,8 @@ export const trPages: LocalizedPagesCopy = {
       'Wireseal asla token satışı yapmaz veya BYOK ek ücreti almaz. Her istek kendi Tek Tık OAuth oturumlarınız, AES-256-GCM şifreli BYOK anahtarlarınız veya kayıtsız uzak bulut havuzları (AI Horde, BlockRun, Kilo Gateway) üzerinden çalışır.',
     verifyTitle: 'Kriptografik Doğrulama',
     verifyBodyBeforeLink:
-      'Yanıtlar yalnızca özet içeren Ed25519 makbuzları üretir (düz metin istem saklanmaz); her 15 dakikada bir RFC 6962 C2SP Merkle günlüğüne sıkıştırılır ve ',
-    verifyBodyBetween: ' sayfasında veya çevrimdışı olarak şu araçla doğrulanabilir: ',
+      'Ed25519 makbuzları istem metni yerine özet değerleri içerir. Yalnızca kaydedilmiş makbuzlar C2SP Merkle günlüğüne eklenebilir. Çevrimiçi doğrulama için ',
+    verifyBodyBetween: ' veya çevrimdışı doğrulama için ',
     licenseTitle: 'Açık Çekirdek Lisanslama',
     licenseBodyBeforeAgpl: 'Ağ geçidi, doğrulayıcı ve web portalı ',
     licenseBodyBetween: ' lisanslıdır; SDK’lar (@wireseal/sdk, Python wireseal) ve CLI ise ',

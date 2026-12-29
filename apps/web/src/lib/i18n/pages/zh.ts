@@ -196,7 +196,7 @@ export const zhPages: LocalizedPagesCopy = {
       '在 /keys 中将多个免费池挂载到同一把 wsl_live_ 密钥下（最多 {maxCreds} 个 AES-256-GCM 加密槽位，0% 加价），并在模型后追加 :never-stop 或直接调用 wireseal/never-stop。单家返回 402/429 时网关会自动切换至下一个健康通道。',
     faq3Q: '哪些免费 LLM API 支持零数据保留 (ZDR)？',
     faq3ATemplate:
-      'Wireseal 在 {zdrNames} 等符合 ZDR 标准的免费渠道间执行严格不降级路由。启用 :zdr 后，如无可用 ZDR 路由将直接返回 HTTP 422，绝不静默降级到训练池。',
+      '符合条件的提供商包括 {zdrNames}。请添加 :zdr 后缀，或为密钥启用 ZDR-Only。如果没有符合条件的路由，Wireseal 会返回 HTTP 422。:zdr 可与 :redact 一起使用。',
     faq4Q: '能否在 OpenAI SDK、Claude Code、Cursor 与 MCP 中使用这些免费 API？',
     faq4ATemplate:
       '完全可以。Wireseal 提供 OpenAI Chat ({apiUrl}/v1/chat/completions)、OpenAI Responses ({apiUrl}/v1/responses)、原生 Anthropic Messages ({apiUrl}/v1/messages)、Streamable HTTP MCP ({apiUrl}/mcp) 与多模态接口，一把免费密钥全打通。',
@@ -233,7 +233,7 @@ export const zhPages: LocalizedPagesCopy = {
       'Wireseal 从不转售 Token，也不收取 BYOK 抽成。所有请求均通过你的一键 OAuth 会话、AES-256-GCM 加密 BYOK 密钥或免注册远程云池（AI Horde、BlockRun、Kilo Gateway）执行。',
     verifyTitle: '密码学真实性验证',
     verifyBodyBeforeLink:
-      '每次响应都会签发仅含摘要的 Ed25519 回执（零明文留存），每 15 分钟归档至 RFC 6962 C2SP 默克尔日志，可在 ',
+      'Ed25519 回执用摘要代替提示词原文。只有已保存的回执才可能写入 C2SP Merkle 日志。请访问 ',
     verifyBodyBetween: ' 或离线使用 ',
     licenseTitle: '开源核心许可',
     licenseBodyBeforeAgpl: '网关、验证器与 Web 门户采用 ',

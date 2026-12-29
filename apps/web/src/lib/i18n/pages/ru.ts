@@ -199,7 +199,7 @@ export const ruPages: LocalizedPagesCopy = {
       'Объедините несколько пулов без карты за одним ключом Wireseal wsl_live_ с 0% наценки BYOK (до {maxCreds} зашифрованных слотов AES-256-GCM в /keys) и добавьте :never-stop или используйте wireseal/never-stop. Когда один провайдер возвращает HTTP 402 или 429, Wireseal переключается на другой доступный пул, :compact сокращает повторяющиеся стектрейсы, а :cache отдаёт повторяющиеся детерминированные запросы из Cloudflare Edge Cache без расхода квоты провайдера.',
     faq3Q: 'Какие бесплатные LLM API поддерживают Zero Data Retention (ZDR)?',
     faq3ATemplate:
-      'Wireseal обеспечивает строгую fail-closed маршрутизацию Zero Data Retention (без обучения и без хранения промптов) по совместимым бесплатным ZDR-провайдерам, включая {zdrNames}. Модификатор :zdr (или режим Только ZDR на ключе с ограничениями) возвращает HTTP 422 (zdr_route_unavailable), если ZDR-маршрута нет, и сочетается с очисткой секретов :redact только в RAM и квитанциями Ed25519, упаковываемыми каждые 15 мин в журнал C2SP Merkle.',
+      'Среди подходящих провайдеров — {zdrNames}. Добавьте :zdr или включите ZDR-Only для ключа. Если подходящих маршрутов нет, Wireseal вернёт HTTP 422. Суффикс :zdr можно сочетать с :redact.',
     faq4Q: 'Можно ли использовать бесплатные ИИ API с OpenAI SDK, Anthropic Claude Code, Cursor и MCP?',
     faq4ATemplate:
       'Да. Wireseal предоставляет OpenAI Chat Completions ({apiUrl}/v1/chat/completions), OpenAI Responses ({apiUrl}/v1/responses), нативный Anthropic Messages ({apiUrl}/v1/messages для Claude Code), Streamable HTTP MCP ({apiUrl}/mcp), Calibrated Decisions (/v1/decisions) и мультимодальные эндпоинты за одним ключом wsl_live_ за $0.00 с 0% наценки BYOK и защитой вызовов инструментов Anti-StealC.',
@@ -236,7 +236,7 @@ export const ruPages: LocalizedPagesCopy = {
       'Wireseal не перепродаёт токены и не добавляет наценку на BYOK. Каждый запрос выполняется через ваши сессии OAuth в 1 клик, зашифрованные AES-256-GCM BYOK-ключи или удалённые облачные пулы без регистрации (AI Horde, BlockRun, Kilo Gateway).',
     verifyTitle: 'Криптографическая проверка',
     verifyBodyBeforeLink:
-      'Ответы сопровождаются квитанциями Ed25519 только с хеш-дайджестами (без текста промптов), которые каждые 15 мин упаковываются в журнал RFC 6962 C2SP Merkle, проверяемый в ',
+      'Квитанции Ed25519 содержат хеши вместо текста запроса. В журнал Merkle C2SP могут попасть только сохранённые квитанции. Проверьте квитанцию на странице ',
     verifyBodyBetween: ' или офлайн через ',
     licenseTitle: 'Лицензирование Open-Core',
     licenseBodyBeforeAgpl: 'Шлюз, верификатор и веб-портал распространяются под ',

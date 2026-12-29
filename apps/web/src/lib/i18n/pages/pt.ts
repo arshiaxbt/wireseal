@@ -199,7 +199,7 @@ export const ptPages: LocalizedPagesCopy = {
       'Combine vários pools sem cartão atrás de uma única chave Wireseal wsl_live_ com 0% de taxa BYOK (até {maxCreds} slots criptografados com AES-256-GCM em /keys) e adicione :never-stop ou chame wireseal/never-stop. Quando um upstream retorna HTTP 402 ou 429, o Wireseal faz failover para outro provedor saudável, enquanto :compact reduz stack traces repetitivos e :cache serve prompts determinísticos repetidos do Cloudflare Edge Cache sem gastar cota do upstream.',
     faq3Q: 'Quais APIs gratuitas de LLM oferecem Retenção Zero de Dados (ZDR)?',
     faq3ATemplate:
-      'O Wireseal aplica roteamento fail-closed de Retenção Zero de Dados (sem treino, sem armazenamento de prompts) nos provedores gratuitos ZDR elegíveis, incluindo {zdrNames}. Adicionar :zdr (ou ativar Apenas ZDR em uma chave virtual com escopo) retorna HTTP 422 (zdr_route_unavailable) se não houver rota ZDR disponível, combinando-se com o mascaramento de segredos :redact somente em RAM e recibos Ed25519 compactados a cada 15 min em um log C2SP Merkle.',
+      'Os provedores compatíveis incluem {zdrNames}. Adicione :zdr ou ative ZDR-Only na sua chave. Se não houver uma rota compatível, o Wireseal retorna HTTP 422. Você pode combinar :zdr com :redact.',
     faq4Q: 'Posso usar APIs de IA gratuitas com OpenAI SDK, Anthropic Claude Code, Cursor e MCP?',
     faq4ATemplate:
       'Sim. O Wireseal expõe OpenAI Chat Completions ({apiUrl}/v1/chat/completions), OpenAI Responses ({apiUrl}/v1/responses), Anthropic Messages nativo ({apiUrl}/v1/messages para Claude Code), Streamable HTTP MCP ({apiUrl}/mcp), Calibrated Decisions (/v1/decisions) e endpoints multimodais atrás de uma única chave wsl_live_ de $0.00 com 0% de taxa BYOK e proteção Anti-StealC contra chamadas indevidas de ferramentas.',
@@ -236,7 +236,7 @@ export const ptPages: LocalizedPagesCopy = {
       'O Wireseal nunca revende tokens nem cobra sobrecarga em BYOK. Toda requisição roda nas suas próprias sessões OAuth em 1 clique, chaves BYOK criptografadas com AES-256-GCM ou pools remotos na nuvem sem cadastro (AI Horde, BlockRun, Kilo Gateway).',
     verifyTitle: 'Verificação criptográfica',
     verifyBodyBeforeLink:
-      'As respostas emitem recibos Ed25519 baseados apenas em digests (zero texto de prompt), compactados a cada 15 min em um log RFC 6962 C2SP Merkle verificável em ',
+      'Os recibos Ed25519 contêm hashes em vez do texto da solicitação. Apenas os recibos salvos podem entrar no registro Merkle C2SP. Verifique o recibo em ',
     verifyBodyBetween: ' ou offline via ',
     licenseTitle: 'Licenciamento Open-Core',
     licenseBodyBeforeAgpl: 'Gateway, verificador e portal web são ',

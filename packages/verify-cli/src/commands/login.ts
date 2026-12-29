@@ -31,7 +31,7 @@ export interface LoginResult {
   readonly error: string | null;
 }
 
-function tryOpenBrowser(url: string): Promise<boolean> {
+export function tryOpenBrowser(url: string): Promise<boolean> {
   return new Promise((resolve) => {
     try {
       const cmd =

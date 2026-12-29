@@ -25,6 +25,11 @@ import {
   runMcpBridge as _runMcpBridge,
   formatRunSessionReport as _formatRunSessionReport,
   SUPPORTED_RUN_CLIENTS as _SUPPORTED_RUN_CLIENTS,
+  runAudit as _runAudit,
+  formatAuditResult as _formatAuditResult,
+  runMigrate as _runMigrate,
+  formatMigrateResult as _formatMigrateResult,
+  SUPPORTED_MIGRATE_SOURCES as _SUPPORTED_MIGRATE_SOURCES,
   runModels as _runModels,
   runProbe as _runProbe,
   runReceiptVerification as _runReceiptVerification,
@@ -35,6 +40,8 @@ import {
 import { completionUsage, generateCompletion } from './completion.js';
 import { formatDoctorResult, runDoctor } from './doctor.js';
 import type {
+  AuditCommandOptions,
+  AuditResult,
   ChatCommandOptions,
   ChatReplOptions,
   ChatReplResult,
@@ -55,6 +62,8 @@ import type {
   LogVerifyResult,
   McpBridgeOptions,
   McpBridgeResult,
+  MigrateCommandOptions,
+  MigrateResult,
   ModelsCommandOptions,
   ModelsResult,
   ProbeCommandOptions,
@@ -71,6 +80,12 @@ import type {
 } from './types.js';
 
 export type {
+  AuditCheckItem,
+  AuditCheckStatus,
+  AuditCommandOptions,
+  AuditReceiptSummary,
+  AuditResult,
+  AuditSummaryCounts,
   ChatCommandOptions,
   ChatMessage,
   ChatReplOptions,
@@ -106,6 +121,11 @@ export type {
   LogVerifyResult,
   McpBridgeOptions,
   McpBridgeResult,
+  MigrateChangeEntry,
+  MigrateCommandOptions,
+  MigrateFileResult,
+  MigrateResult,
+  MigrateSource,
   ModelsCommandOptions,
   ModelsResult,
   ProbeCommandOptions,
@@ -237,3 +257,10 @@ export const formatLogVerifyResult: (result: LogVerifyResult, noColor?: boolean)
   _formatLogVerifyResult;
 export const runProbe: (options: ProbeCommandOptions) => Promise<ProbeResult> = _runProbe;
 export const runDiffAudit: (options: DiffCommandOptions) => Promise<DiffResult> = _runDiffAudit;
+export const runAudit: (options: AuditCommandOptions) => Promise<AuditResult> = _runAudit;
+export const formatAuditResult: (result: AuditResult, noColor?: boolean) => string =
+  _formatAuditResult;
+export const SUPPORTED_MIGRATE_SOURCES = _SUPPORTED_MIGRATE_SOURCES;
+export const runMigrate: (options: MigrateCommandOptions) => Promise<MigrateResult> = _runMigrate;
+export const formatMigrateResult: (result: MigrateResult, noColor?: boolean) => string =
+  _formatMigrateResult;

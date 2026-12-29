@@ -9,15 +9,20 @@ import { isCliMainModule } from '../cli.js';
 import {
   CLI_VERSION,
   DEFAULT_STATE_FILE,
+  formatAuditResult,
   formatChatCitations,
   formatChatResult,
   formatChatTurnFooter,
   formatLogVerifyResult,
+  formatMigrateResult,
   formatReceiptResult,
   HEADER_WIRESEAL_WEB_CITATIONS,
   parseWebCitationsHeader,
+  runAudit,
   runCli,
+  runMigrate,
   runReceiptVerificationWithRetry,
+  SUPPORTED_MIGRATE_SOURCES,
 } from '../index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -102,6 +107,11 @@ describe('@wireseal/cli wrapper', () => {
     expect(typeof formatReceiptResult).toBe('function');
     expect(typeof formatLogVerifyResult).toBe('function');
     expect(typeof runReceiptVerificationWithRetry).toBe('function');
+    expect(typeof runAudit).toBe('function');
+    expect(typeof formatAuditResult).toBe('function');
+    expect(typeof runMigrate).toBe('function');
+    expect(typeof formatMigrateResult).toBe('function');
+    expect(SUPPORTED_MIGRATE_SOURCES).toEqual(['openrouter', 'litellm']);
 
     const encoded = Buffer.from(
       JSON.stringify([

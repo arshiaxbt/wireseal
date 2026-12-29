@@ -105,6 +105,37 @@ export {
   type DoctorResult,
 } from './commands/doctor.js';
 export {
+  runAudit,
+  formatAuditResult,
+  validateAuditBaseUrl,
+  isBlockedAuditHost,
+  createSsrfSafeFetch,
+  detectModelSwap,
+  DEFAULT_AUDIT_TIMEOUT_MS,
+  type AuditCheckStatus,
+  type AuditCheckItem,
+  type AuditCommandOptions,
+  type AuditDnsLookupFn,
+  type AuditSummaryCounts,
+  type AuditReceiptSummary,
+  type AuditResult,
+  type AuditUrlValidation,
+} from './commands/audit.js';
+export {
+  runMigrate,
+  formatMigrateResult,
+  isSupportedMigrateSource,
+  buildTargetModelSlug,
+  redactSecretsInText,
+  SUPPORTED_MIGRATE_SOURCES,
+  WIRESEAL_MIGRATE_BASE_URL,
+  type MigrateSource,
+  type MigrateCommandOptions,
+  type MigrateChangeEntry,
+  type MigrateFileResult,
+  type MigrateResult,
+} from './commands/migrate.js';
+export {
   runReceiptVerification,
   runReceiptVerificationWithRetry,
   formatReceiptResult,

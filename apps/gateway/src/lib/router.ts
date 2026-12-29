@@ -1800,7 +1800,8 @@ export async function planRouteExecution(options: {
       parsedSlug.modifiers.fallback ||
       Boolean(inlineChain?.modifiers.fallback));
   const fast = parsedSlug.modifiers.fast || Boolean(inlineChain?.modifiers.fast);
-  const preferFast = !hasExplicitProviderOrder && providerPrefs?.sort !== 'zdr' && fast;
+  // A requested sort already ranked eligible routes. :fast still enables hedging.
+  const preferFast = !hasExplicitProviderOrder && !providerPrefs?.sort && fast;
 
   const isComboAttempt =
     !inlineChain &&
@@ -1894,6 +1895,10 @@ export async function planRouteExecution(options: {
   const onlyProviders = providerPrefs?.only && new Set(providerPrefs.only);
   const providerAllowed = (id: UpstreamProviderId) =>
     (!onlyProviders || onlyProviders.has(id)) && !ignoredProviders.has(id);
+  const skipOAuthRefresh = options.dryRun || onlyProviders?.size === 0 ? true
+    : onlyProviders
+      ? new Set(UPSTREAM_PROVIDER_IDS.filter(id => !providerAllowed(id) || killedProviders.has(id)))
+      : killedProviders;
 
   const settled = await Promise.allSettled([
     loadUnifiedModelStatusMap(options.env, nowMs),
@@ -1906,7 +1911,7 @@ export async function planRouteExecution(options: {
       fetchImpl: options.fetchImpl,
       defaultStatelessProvider,
       skipVaultLookup,
-      skipOAuthRefresh: options.dryRun ? true : killedProviders,
+      skipOAuthRefresh,
       ...(pinnedCandidateProviders ? { candidateProviders: pinnedCandidateProviders } : {}),
       ignoredProviders,
       onBackgroundWrite: options.onBackgroundWrite,
@@ -2882,7 +2887,8 @@ export async function planRouteExecution(options: {
         nowMs,
         fetchImpl: options.fetchImpl,
         skipVaultLookup,
-        skipOAuthRefresh: killedProviders,
+        // This lookup populates diagnostic metadata only.
+        skipOAuthRefresh: true,
         ignoredProviders,
         onBackgroundWrite: options.onBackgroundWrite,
         runtimeResolver: options.resolveProviderCredential,

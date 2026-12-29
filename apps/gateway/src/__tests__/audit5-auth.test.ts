@@ -7,6 +7,7 @@ import {
   authenticateRequest, incrementApiKeyUsageAsync, getInvalidApiKeyIsolateCacheSizeForTests,
   invalidateEncryptedCredsIsolateCache, resetAuthCachesForTests, resolveAllUserProviderCredentials,
 } from '../lib/auth.js';
+import { planRouteExecution } from '../lib/router.js';
 import { QuotaCoordinatorDO } from '../lib/quota-do.js';
 import { createBaseTestEnv, createSqliteDoState, MockKVNamespace } from './helpers.js';
 import type { GatewayBindings } from '../env.js';
@@ -238,6 +239,43 @@ async function resolve(fetchImpl: typeof fetch, onBackgroundWrite?: (p: Promise<
 }
 
 describe('Gateway vault', () => {
+  it.each([
+    ['wireseal/auto', ['openrouter']],
+    ['z-ai/glm-5.3:free', ['openrouter']],
+    ['wireseal/auto', []],
+  ] as const)('skips refresh of an excluded vault slot for %s (%#)', async (requestedModel, only) => {
+    await saveSlot('old', Date.now() - 1000);
+    const refresh = vi.fn(async () => rotated());
+    const code = await planRouteExecution({
+      env, principal, requestedModel, allowFallback: false, providerPrefs: { only },
+      fetchImpl: refresh,
+    }).then(() => null, (error) => error.code);
+    expect(['provider_routing_no_match', 'user_credential_required']).toContain(code);
+    expect(refresh.mock.calls.length).toBe(0);
+    expect(sql.mock.calls.length).toBe(0);
+  });
+
+  it('still renews an eligible slot selected by an allowlist', async () => {
+    await saveSlot('old', Date.now() - 1000);
+    const refresh = vi.fn(async () => rotated());
+    const plan = await planRouteExecution({
+      env, principal, requestedModel: 'wireseal/auto', allowFallback: false,
+      providerPrefs: { only: [provider] }, fetchImpl: refresh,
+    });
+    expect(plan.candidates[0]?.route.provider).toBe(provider);
+    expect(refresh.mock.calls.length).toBe(1);
+  });
+
+  it('does not renew an unrelated provider to describe an unconnected pinned model', async () => {
+    await saveSlot('old', Date.now() - 1000);
+    const refresh = vi.fn(async () => rotated());
+    const code = await planRouteExecution({
+      env, principal, requestedModel: 'z-ai/glm-5.3:free', allowFallback: false, fetchImpl: refresh,
+    }).then(() => null, (error) => error.code);
+    expect(code).toBe('user_credential_required');
+    expect(refresh.mock.calls.length).toBe(0);
+  });
+
   it.each(['headers', 'body'])('releases the vault lease after stalled OAuth %s', async phase => {
     await saveSlot('old', Date.now() - 1000);
     const started = gate();

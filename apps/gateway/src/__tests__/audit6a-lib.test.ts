@@ -34,6 +34,7 @@ import { resetFallbackQuotaLimiterForTests, setProviderCooldown } from '../lib/q
 import { createUnmaskingOpenAiSseStream, redactTextInMemory } from '../lib/redact-shield.js';
 import { executeRoutedInference, planRouteExecution, resetModelStatusCacheForTests } from '../lib/router.js';
 import { extractSearchQueryFromMessages, performLiveWebSearch } from '../lib/web-search.js';
+import * as telemetry from '../lib/live-telemetry.js';
 import { createBaseTestEnv, createSseStream, MockEdgeCache, MockKVNamespace } from './helpers.js';
 
 const findObservabilityConfigs = vi.hoisted(() => vi.fn());
@@ -654,6 +655,27 @@ describe('route selection', () => {
       status: 503, code: 'model_offline', wireseal: { requiredProviders: ['vaaya'] },
     });
   });
+
+  it.each([primary, `${primary},${second}`, 'wireseal/combo/week'])(
+    'preserves explicit throughput order under :fast on %s', async (model) => {
+      const metrics = { observedCalls: 9, successRate: 1, rateLimit429Rate: 0, p95TtftMs: null };
+      vi.spyOn(telemetry, 'getLiveProviderSpeedMap').mockResolvedValue(new Map([
+        ['openrouter', { ...metrics, provider: 'openrouter', p50TtftMs: 100, p50TokPerSec: 10, compositeRankMs: 100 }],
+        ['runcrate', { ...metrics, provider: 'runcrate', p50TtftMs: 900, p50TokPerSec: 100, compositeRankMs: 900 }],
+      ] as const));
+      const firstRoute = async (sort?: 'latency' | 'throughput') => {
+        const plan = await planRouteExecution({
+          ...planOptions, requestedModel: model + ':fast', env: createBaseTestEnv(),
+          providerPrefs: { sort }, resolveUserCredentials: async () => [openrouter, runcrate],
+        });
+        expect(plan.fast).toBe(true);
+        return plan.candidates[0]?.route.provider;
+      };
+      expect(await firstRoute()).toBe('openrouter');
+      expect(await firstRoute('latency')).toBe('openrouter');
+      expect(await firstRoute('throughput')).toBe('runcrate');
+    },
+  );
 
   async function queuedPlan(requestedModel: string) {
     const env = createBaseTestEnv();

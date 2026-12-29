@@ -7,6 +7,7 @@ import {
   constantTimeEqual,
   decryptSecret,
   encryptSecret,
+  parseModelSlugModifiers,
   resolveModelOrAlias,
   utf8ToBytes,
   type EncryptedEnvelope,
@@ -331,17 +332,18 @@ export async function verifyPkceStateCookie(input: {
       }
     }
 
+    const returnModel = sanitizeReturnModel(
+      typeof parsed.returnModel === 'string' ? parsed.returnModel : null,
+    );
     return {
       ok: true,
       codeVerifier: parsed.codeVerifier,
       cookieUserId,
-      returnModel: sanitizeReturnModel(
-        typeof parsed.returnModel === 'string' ? parsed.returnModel : null,
-      ),
+      returnModel,
       returnTo: sanitizeOAuthReturnTo(
         typeof parsed.returnTo === 'string' ? parsed.returnTo : null,
       ),
-      zdrOnly: Boolean(parsed.zdrOnly),
+      zdrOnly: Boolean(parsed.zdrOnly) || parseModelSlugModifiers(returnModel ?? '').modifiers.zdr,
     };
   } catch {
     return { ok: false, reason: 'state_mismatch' };
@@ -388,7 +390,7 @@ export function redirectToKeys(
  * Redirects back to a validated same-origin relative path (such as `/oauth/authorize?...`)
  * after 1-click OpenRouter OAuth sign-in, preserving session cookies.
  */
-export function redirectToValidatedPath(
+function redirectToValidatedPath(
   requestUrl: URL,
   validatedRelativePath: string,
   options?: {
@@ -409,4 +411,21 @@ export function redirectToValidatedPath(
     }
   }
   return response;
+}
+
+export function redirectAfterProviderLogin(
+  requestUrl: URL,
+  provider: OAuthPkceProvider,
+  verified: Extract<VerifyPkceCookieResult, { ok: true }>,
+  provisioned: { readonly setCookies: readonly string[]; readonly autoKeyMinted: boolean },
+): NextResponse {
+  const options = { clearPkceCookie: true, extraSetCookies: provisioned.setCookies };
+  if (verified.returnTo) {
+    return redirectToValidatedPath(requestUrl, verified.returnTo, options);
+  }
+  const params: Record<string, string> = { connected: provider };
+  if (provisioned.autoKeyMinted) params.auto_key = '1';
+  if (verified.returnModel) params.model = verified.returnModel;
+  if (verified.zdrOnly) params.zdr = '1';
+  return redirectToKeys(requestUrl, params, options);
 }

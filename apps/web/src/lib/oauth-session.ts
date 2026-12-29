@@ -18,7 +18,11 @@ import {
 } from '@wireseal/db';
 import { sql } from 'drizzle-orm';
 import { readAdminPausedUsers } from './admin-controls';
-import { checkDemoKeyMintQuota, mintFirstApiKeyInNeon, recordDemoKeyMint } from './api-key-limits';
+import {
+  checkDemoKeyMintQuota,
+  mintFirstApiKeyIfNoKeysEverInNeon,
+  recordDemoKeyMint,
+} from './api-key-limits';
 import { getAuth } from './auth';
 import {
   DEMO_SESSION_COOKIE_NAME,
@@ -620,7 +624,9 @@ async function maybeAutoMintFirstApiKey(
   zdrOnly: boolean,
 ): Promise<string | null> {
   const now = new Date();
-  const serializedMetadata = zdrOnly ? serializeApiKeyMetadata({ zdrOnly: true }) : null;
+  const serializedMetadata = zdrOnly
+    ? serializeApiKeyMetadata({ zdrOnly: true, scopePreset: 'zdr' })
+    : null;
 
   if (!actor.isDemo) {
     if (!databaseUrl) {
@@ -634,7 +640,7 @@ async function maybeAutoMintFirstApiKey(
     const visibleStart = plaintextKey.slice(0, 15);
     const keyId = randomId('key_', 10);
 
-    const minted = await mintFirstApiKeyInNeon(db, {
+    const minted = await mintFirstApiKeyIfNoKeysEverInNeon(db, {
       id: keyId,
       name: 'Default Key',
       start: visibleStart,
@@ -650,9 +656,7 @@ async function maybeAutoMintFirstApiKey(
   const demoStore = getDemoKeysStore();
   const existingDemoKeys = demoStore.get(actor.userId) ?? [];
   if (
-    existingDemoKeys.some(
-      (key) => key.enabled && (!key.expiresAt || Date.parse(key.expiresAt) > now.getTime()),
-    ) ||
+    existingDemoKeys.length > 0 ||
     !checkDemoKeyMintQuota(actor.userId, existingDemoKeys, now.getTime()).ok
   ) {
     return null;
@@ -700,6 +704,7 @@ export interface CompleteOAuthLoginInput {
   readonly cookieUserId: string | null;
   readonly currentActor: CredentialActor | null;
   readonly returnModel: string | null;
+  readonly returnTo?: string | null;
   readonly zdrOnly?: boolean;
   readonly resolveIdentity: () => Promise<ExternalOAuthIdentity>;
 }
@@ -828,11 +833,10 @@ export async function completeOAuthLoginAndProvision(
 
   let autoKeyMinted = false;
   try {
-    const newPlaintextKey = await maybeAutoMintFirstApiKey(
-      actor,
-      databaseUrl,
-      Boolean(input.zdrOnly),
-    );
+    // MCP consent resumes away from /keys and mints a scoped key on exchange.
+    const newPlaintextKey = input.returnTo
+      ? null
+      : await maybeAutoMintFirstApiKey(actor, databaseUrl, Boolean(input.zdrOnly));
     if (newPlaintextKey) {
       const sealedReveal = await sealNewKeyRevealCookie({
         userId: actor.userId,

@@ -199,8 +199,9 @@ describe('MCP authorization and single-use storage', () => {
   });
 });
 
-async function beginFlow(path = '') {
+async function beginFlow(path = '', query = '') {
   const url = new URL('/api/oauth/openrouter/start', origin);
+  url.search = query;
   if (path) url.searchParams.set('return_to', path);
   const response = await start(new Request(url));
   expect(response.status).toBe(303);
@@ -210,6 +211,26 @@ async function beginFlow(path = '') {
 }
 
 describe('Provider login', () => {
+  it.each([
+    ['wireseal/auto:ZDR:fast', '', true],
+    ['wireseal/auto', '&zdr=1', true],
+    ['wireseal/auto:fast', '', false],
+  ] as const)('carries routing intent through signup and back to Keys for %s%s', async (model, query, strict) => {
+    getSession.mockResolvedValue(null);
+    const { state, cookie } = await beginFlow('', 'model=' + encodeURIComponent(model) + query);
+    vi.stubGlobal('fetch', async () => Response.json({ key: crypto.randomUUID(), user_id: 8675 }));
+    const response = await callback(new Request(`${origin}/api/oauth/openrouter/callback?state=${state}&code=ok`, {
+      headers: { cookie },
+    }));
+    const target = new URL(response.headers.get('location')!);
+    expect(target.pathname).toBe('/keys');
+    expect(target.searchParams.get('auto_key')).toBe('1');
+    expect(target.searchParams.get('model')).toBe(model);
+    const [row] = await store.db.select({ metadata: apikey.metadata }).from(apikey);
+    expect(Boolean(JSON.parse(row?.metadata ?? '{}').zdrOnly)).toBe(strict);
+    expect(target.searchParams.get('zdr')).toBe(strict ? '1' : null);
+  });
+
   it('#23 keeps simultaneous PKCE flows independent and never clears an unrelated cookie', async () => {
     const [a, b] = await Promise.all([beginFlow(), beginFlow()]);
     expect(a.name).not.toBe(b.name);
@@ -245,6 +266,8 @@ describe('Provider login', () => {
       headers: { cookie },
     }));
     const target = signedIn.headers.get('location')!;
+    // The consent page cannot reveal a default key. MCP mints its own on exchange.
+    expect(await store.db.select({ id: apikey.id }).from(apikey)).toHaveLength(0);
     expect(target).toMatch(/^https:\/\/wireseal\.dev\/api\/oauth\/mcp\/authorize\?req=[\w-]{32}$/);
     const response = await resume(new Request(target));
     expect(response.headers.get('location')).toBe(origin + path);

@@ -7,7 +7,7 @@ import {
 } from '@/lib/credentials-store';
 import {
   redirectToKeys,
-  redirectToValidatedPath,
+  redirectAfterProviderLogin,
   verifyPkceStateCookie,
 } from '@/lib/oauth-pkce';
 import {
@@ -222,6 +222,7 @@ export async function GET(request: Request) {
     cookieUserId: verified.cookieUserId,
     currentActor,
     returnModel: verified.returnModel,
+    returnTo: verified.returnTo,
     zdrOnly: verified.zdrOnly,
     resolveIdentity: () => resolveKiloIdentity(accessToken, refreshToken, rawSubject),
   });
@@ -238,23 +239,5 @@ export async function GET(request: Request) {
     await clearGatewayCredentialCooldown(provisioned.actor.userId, 'kilo-gateway', 'primary');
   }
 
-  if (verified.returnTo) {
-    return redirectToValidatedPath(requestUrl, verified.returnTo, {
-      clearPkceCookie: true,
-      extraSetCookies: provisioned.setCookies,
-    });
-  }
-
-  const redirectParams: Record<string, string> = { connected: 'kilo-gateway' };
-  if (provisioned.autoKeyMinted) {
-    redirectParams.auto_key = '1';
-  }
-  if (verified.returnModel) {
-    redirectParams.model = verified.returnModel;
-  }
-
-  return redirectToKeys(requestUrl, redirectParams, {
-    clearPkceCookie: true,
-    extraSetCookies: provisioned.setCookies,
-  });
+  return redirectAfterProviderLogin(requestUrl, 'kilo-gateway', verified, provisioned);
 }

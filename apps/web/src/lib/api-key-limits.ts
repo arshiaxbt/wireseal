@@ -174,10 +174,6 @@ async function insertKeyIfAllowed(
   return rows.length === 1 && rows[0]?.id === key.id;
 }
 
-export function mintFirstApiKeyInNeon(db: NeonHttpDb, key: NewKey): Promise<boolean> {
-  return insertKeyIfAllowed(db, key, 1);
-}
-
 /**
  * Atomically mints a user's initial API key ONLY when zero apikey rows (active, paused,
  * or revoked) have ever been created for that user. Prevents re-minting after revocation.

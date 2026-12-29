@@ -7,7 +7,7 @@ import {
 } from '@/lib/credentials-store';
 import {
   redirectToKeys,
-  redirectToValidatedPath,
+  redirectAfterProviderLogin,
   verifyPkceStateCookie,
 } from '@/lib/oauth-pkce';
 import {
@@ -128,6 +128,7 @@ export async function GET(request: Request) {
     cookieUserId: verified.cookieUserId,
     currentActor,
     returnModel: verified.returnModel,
+    returnTo: verified.returnTo,
     zdrOnly: verified.zdrOnly,
     resolveIdentity: () => resolveOrcaRouterIdentity(exchangedKey, exchangeUserId),
   });
@@ -144,23 +145,5 @@ export async function GET(request: Request) {
     await clearGatewayCredentialCooldown(provisioned.actor.userId, 'orcarouter', 'primary');
   }
 
-  if (verified.returnTo) {
-    return redirectToValidatedPath(requestUrl, verified.returnTo, {
-      clearPkceCookie: true,
-      extraSetCookies: provisioned.setCookies,
-    });
-  }
-
-  const redirectParams: Record<string, string> = { connected: 'orcarouter' };
-  if (provisioned.autoKeyMinted) {
-    redirectParams.auto_key = '1';
-  }
-  if (verified.returnModel) {
-    redirectParams.model = verified.returnModel;
-  }
-
-  return redirectToKeys(requestUrl, redirectParams, {
-    clearPkceCookie: true,
-    extraSetCookies: provisioned.setCookies,
-  });
+  return redirectAfterProviderLogin(requestUrl, 'orcarouter', verified, provisioned);
 }

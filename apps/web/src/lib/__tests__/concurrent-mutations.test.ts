@@ -265,6 +265,17 @@ describe('API key quotas', () => {
 });
 
 describe('OAuth identity ownership', () => {
+  it.each(['revoked', 'paused', 'expired'])('does not replace the last key when linking a source after it was %s', async (state) => {
+    const now = new Date();
+    await seedKeys(1, {
+      createdAt: new Date(now.getTime() - 3_600_000),
+      ...(state === 'expired' ? { expiresAt: now } : { enabled: false }),
+      ...(state === 'revoked' ? { revokedAt: now } : {}),
+    });
+    expect(await link()).toMatchObject({ ok: true, autoKeyMinted: false });
+    expect(await store.db.select({ id: apikey.id }).from(apikey)).toHaveLength(1);
+  });
+
   it('serializes competing login callbacks and issues at most one default key for the persisted owner', async () => {
     const results = await Promise.all([oauth(), oauth(), oauth()]);
     expect(results.every((result) => result.ok)).toBe(true);

@@ -425,6 +425,15 @@ describe('Milestone 4: Health Pruning, Default-On Zero-Signup Pools, Error Conte
     const pingDisabledJson = (await pingDisabledRes.json()) as { code?: string };
     expect(pingDisabledJson.code).toBe('no_connected_providers');
 
+    mockListUserCredentials.mockResolvedValueOnce([{
+      provider: 'aihorde', credentialType: 'zero-signup-cloud', keyLabel: 'primary',
+    }]);
+    const oldAnonymousSlot = await postKeys(new Request('https://wireseal.dev/api/keys', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'ping' }),
+    }));
+    expect((await oldAnonymousSlot.json()).code).toBe('no_connected_providers');
+
     // Re-enable zero-signup pools and verify ping proceeds to Gateway with an ephemeral KV key
     await putPoolPrefs(
       new Request('https://wireseal.dev/api/account/pool-preferences', {

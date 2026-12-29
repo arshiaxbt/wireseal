@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
 import { parseDisabledZeroSignupPools, type UpstreamProviderId } from '@wireseal/shared/models';
-import { readRuntimeEnvVar, type CredentialActor } from './credentials-store';
+import type { CredentialActor } from './credentials-store';
 import { resolveWithTimeout } from './resolve-with-timeout';
-import { getCloudflareEnv, getGatewayServiceBinding, type CloudflareKvBinding } from './runtime-env';
+import { getCloudflareEnv, getGatewayServiceBinding, readRuntimeEnvVar, type CloudflareKvBinding } from './runtime-env';
 import { getPublicApiBaseUrl } from './utils';
 
 const POOL_PREFS_KV_PREFIX = 'prefs:pools:v1:';

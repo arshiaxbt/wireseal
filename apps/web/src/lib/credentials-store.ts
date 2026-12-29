@@ -34,6 +34,8 @@ import {
   readRuntimeEnvVar,
 } from './runtime-env';
 
+import { readPoolPreferences } from './pool-preferences';
+
 export { readRuntimeEnvVar };
 
 // Keep the fence separate from cached key data. Even re-enabling a key
@@ -1302,12 +1304,18 @@ type VaultSelection = { row: VaultRow; apiKey: string };
 
 async function selectVaultCredential(
   db: NeonHttpDb, userId: string, rows: VaultRow[], masterKey: string, allowRefresh: boolean,
+  enabledPool?: (provider: UpstreamProviderId) => Promise<boolean>,
 ): Promise<VaultSelection | null> {
   const pending: VaultCandidate[] = [];
   for (const row of rows) {
     const slot = await inspectVaultRow(row, masterKey, userId);
     if (!slot) continue;
-    if (!slot.oauth) return { row, apiKey: slot.apiKey };
+    if (!slot.oauth) {
+      const provider = row.provider as UpstreamProviderId;
+      if (enabledPool && credentialQuotaSource(provider, slot.apiKey) === 'zero-signup-cloud' &&
+          !(await enabledPool(provider))) continue;
+      return { row, apiKey: slot.apiKey };
+    }
     const now = Date.now();
     if (allowRefresh && slot.oauth.refreshToken && now >= slot.oauth.expiresAtMs - OAUTH_REFRESH_SKEW_MS) {
       pending.push(slot);
@@ -1420,7 +1428,7 @@ async function selectVaultCredential(
     });
     const winners = candidates.flatMap(({ row }) => current.filter((r) =>
       r.provider === row.provider && r.keyLabel === row.keyLabel && !attempted.has(r.iv)));
-    return selectVaultCredential(db, userId, winners, masterKey, false);
+    return selectVaultCredential(db, userId, winners, masterKey, false, enabledPool);
   } catch {
     return null;
   }
@@ -1499,7 +1507,12 @@ export async function decryptUserProviderCredentialForModel(
     for (const row of matchingRows) candidates.add(row);
   }
 
-  const resolved = await selectVaultCredential(db, actor.userId, [...candidates], masterKey, true);
+  let poolPreferences: ReturnType<typeof readPoolPreferences> | undefined;
+  const resolved = await selectVaultCredential(db, actor.userId, [...candidates], masterKey, true, async (id) => {
+    poolPreferences ??= readPoolPreferences(actor);
+    const disabled = await poolPreferences;
+    return disabled !== null && !disabled.includes(id);
+  });
   if (!resolved) return null;
   const provider = resolved.row.provider as UpstreamProviderId;
   return {

@@ -1848,6 +1848,8 @@ export async function resolveAllUserProviderCredentials(options: {
   const fetchImpl: typeof globalThis.fetch =
     options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   const byProvider = new Map<UpstreamProviderId, ResolvedProviderCredential[]>();
+  let poolPreferences: Promise<UserPoolPreferences> | undefined;
+  const readPools = () => poolPreferences ??= loadUserPoolPreferences({ userId: principal.userId, env, nowMs });
 
   const pushUnique = (cred: ResolvedProviderCredential) => {
     const list = byProvider.get(cred.provider) ?? [];
@@ -1941,6 +1943,11 @@ export async function resolveAllUserProviderCredentials(options: {
       for (const slot of slots) {
         if (!slot) continue;
         const { oauth } = slot;
+        const provider = slot.row.provider as UpstreamProviderId;
+        // A saved anonymous marker must obey opt-outs just like a default slot.
+        // Exclude it before it can suppress renewal of a personal OAuth backup.
+        if (!oauth && credentialQuotaSource(provider, slot.secret) === 'zero-signup-cloud' &&
+            (await readPools()).disabledZeroSignupPools.includes(provider)) continue;
         const skipRefresh = options.skipOAuthRefresh === true ||
           options.skipOAuthRefresh?.has(slot.row.provider as UpstreamProviderId);
         if (!skipRefresh && oauth?.refreshToken && nowMs >= oauth.expiresAtMs - OAUTH_REFRESH_SKEW_MS) {
@@ -1973,6 +1980,8 @@ export async function resolveAllUserProviderCredentials(options: {
       const current = refresh.length ? Math.max(nowMs, Date.now()) : nowMs;
       for (const slot of selected) {
         const cred = usableCredential(slot, current);
+        if (cred?.quotaSource === 'zero-signup-cloud' &&
+            (await readPools()).disabledZeroSignupPools.includes(cred.provider)) continue;
         if (cred) pushUnique(cred);
       }
     } finally {
@@ -2011,11 +2020,7 @@ export async function resolveAllUserProviderCredentials(options: {
     });
 
     if (candidateZeroSignup.length > 0) {
-      const prefs = await loadUserPoolPreferences({
-        userId: principal.userId,
-        env,
-        nowMs,
-      });
+      const prefs = await readPools();
       const disabledSet = new Set<UpstreamProviderId>(prefs.disabledZeroSignupPools);
       for (const pid of candidateZeroSignup) {
         if (disabledSet.has(pid)) continue;

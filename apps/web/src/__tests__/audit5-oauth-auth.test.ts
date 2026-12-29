@@ -489,6 +489,16 @@ describe('Vault versions and revocation', () => {
     expect(saved.status).toBe(400);
   });
 
+  it('does not use a disabled saved anonymous pool in place of a personal live proof key', async () => {
+    const opts = { actor, provider, credentialType: 'byok', complianceGate: null } as const;
+    expect((await upsertEncryptedCredential({ ...opts, keyLabel: 'primary', secret: 'keyless' })).ok).toBe(true);
+    expect((await lookup())?.quotaSource).toBe('zero-signup-cloud');
+    cache.set(`prefs:pools:v1:${actor.userId}`, JSON.stringify({ disabledZeroSignupPools: [provider] }));
+    expect((await lookup()) === null).toBe(true);
+    expect((await upsertEncryptedCredential({ ...opts, keyLabel: 'backup', secret: crypto.randomUUID() })).ok).toBe(true);
+    expect((await lookup())?.quotaSource).toBe('byok');
+  });
+
   it('classifies existing personal keys by their actual use when requesting a proof', async () => {
     const result = await upsertEncryptedCredential({
       actor, provider, keyLabel: 'primary', credentialType: 'zero-signup-cloud', complianceGate: null,

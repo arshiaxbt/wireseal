@@ -74,6 +74,25 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
     },
   );
 
+  it.each([true, false])('applies opt-outs to saved anonymous slots without dropping personal backups (disabled=%s)', async (disabled) => {
+    const kv = new MockKVNamespace();
+    const masterKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+    const env = createBaseTestEnv({ GATEWAY_KV: kv, WIRESEAL_BYOK_MASTER_KEY: masterKey });
+    const label = `${principal.userId}:kilo-gateway`;
+    const common = { provider: 'kilo-gateway', credentialType: 'byok', expiresAt: null, createdAtMs: Date.now() };
+    kv.seed(KV_ENCRYPTED_CREDS_PREFIX + principal.userId, { version: 1, rows: [
+      { ...common, keyLabel: 'primary', ...await encryptSecret('keyless', masterKey, label) },
+      { ...common, keyLabel: 'backup', ...await encryptSecret(crypto.randomUUID(), masterKey, label + ':backup') },
+    ] });
+    kv.seed(preferenceKey, { disabledZeroSignupPools: disabled ? ['kilo-gateway'] : [] });
+    const routes = await resolveAllUserProviderCredentials({
+      principal, env, candidateProviders: new Set(['kilo-gateway']),
+    });
+    expect(routes.get('kilo-gateway')?.map((row) => row.quotaSource)).toEqual(
+      disabled ? ['byok'] : ['zero-signup-cloud', 'byok'],
+    );
+  });
+
   it('bounds preference reads, preserves explicit BYOK and recovers after KV resumes', async () => {
     const kv = new MockKVNamespace();
     const env = createBaseTestEnv({ GATEWAY_KV: kv });

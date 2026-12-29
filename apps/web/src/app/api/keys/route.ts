@@ -555,6 +555,7 @@ async function handlePost(request: Request) {
           .filter(
             (c) =>
               !isRetiredProvider(c.provider) &&
+              c.credentialType !== 'zero-signup-cloud' &&
               (!c.expiresAt || Date.parse(c.expiresAt) > Date.now()),
           )
           .map((c) => c.provider),

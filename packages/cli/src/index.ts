@@ -116,6 +116,7 @@ export type {
   RunCommandOptions,
   RunCommandResult,
   RunPreparedEnvironment,
+  RunPricingSummary,
   RunSessionReport,
   RunSpawnFn,
   RunSpawnOutcome,
@@ -137,7 +138,7 @@ export const DEFAULT_STATE_FILE: string = _DEFAULT_STATE_FILE;
 export const HEADER_WIRESEAL_WEB_CITATIONS: string = _HEADER_WIRESEAL_WEB_CITATIONS;
 export { runDoctor };
 
-const doctorUsage = 'wireseal doctor [--api <url>] [--json]';
+const doctorUsage = 'wireseal doctor [--api <url>] [--api-key <key> | --key <key>] [--json]';
 
 export async function runCli(argv: readonly string[], io?: CliIo): Promise<number> {
   const { command, flags, positionals } = parseArgs(argv);

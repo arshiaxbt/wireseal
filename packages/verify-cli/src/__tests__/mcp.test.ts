@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { runCli } from '../cli.js';
 import { resolveMcpApiKey, runMcpBridge } from '../commands/mcp.js';
@@ -214,5 +214,121 @@ describe('wireseal mcp stdio JSON-RPC 2.0 bridge', () => {
     const emptyErr = JSON.parse(stdoutLines[1]!) as { id: null; error: { code: number } };
     expect(emptyErr.id).toBeNull();
     expect(emptyErr.error.code).toBe(-32600);
+  });
+
+  it('tracks cancellation per request ID in JSON-RPC batches without aborting non-cancelled siblings, and aborts when all batch IDs are cancelled (Astra P2-11)', async () => {
+    // 1. Partial batch cancellation: cancel id=1 while id=2 completes and delivers its response
+    const stdoutPartial: string[] = [];
+    const inputPartial = new PassThrough();
+    let batchSignal: AbortSignal | undefined;
+    let batchStarted!: () => void;
+    const batchStartedPromise = new Promise<void>((resolve) => {
+      batchStarted = resolve;
+    });
+    let releaseBatch!: () => void;
+    const releaseBatchPromise = new Promise<void>((resolve) => {
+      releaseBatch = resolve;
+    });
+    let cancelReceived!: () => void;
+    const cancelReceivedPromise = new Promise<void>((resolve) => {
+      cancelReceived = resolve;
+    });
+
+    const partialBridge = runMcpBridge({
+      gatewayUrl: 'https://api.wireseal.dev',
+      input: inputPartial,
+      stdout: (line) => stdoutPartial.push(line),
+      stderr: () => {},
+      fetchFn: async (_url, init) => {
+        const parsed = JSON.parse(String(init?.body ?? ''));
+        if (!Array.isArray(parsed) && parsed.method === 'notifications/cancelled') {
+          cancelReceived();
+          return new Response(null, { status: 202 });
+        }
+        batchSignal = init?.signal ?? undefined;
+        batchStarted();
+        await releaseBatchPromise;
+        return Response.json([
+          { jsonrpc: '2.0', id: 1, result: { method: 'tools/call', cancelledButReturned: true } },
+          { jsonrpc: '2.0', id: 2, result: { method: 'tools/list', ok: true } },
+        ]);
+      },
+    });
+
+    inputPartial.write(
+      `${JSON.stringify([
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'slow' } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      ])}\n`,
+    );
+    await batchStartedPromise;
+    inputPartial.end(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'notifications/cancelled',
+        params: { requestId: 1 },
+      })}\n`,
+    );
+    await cancelReceivedPromise;
+    // Shared transport MUST NOT be aborted because id=2 is still pending!
+    expect(batchSignal?.aborted).toBe(false);
+    releaseBatch();
+
+    const partialResult = await partialBridge;
+    expect(partialResult).toMatchObject({ ok: true, messagesProcessed: 2, errorsCount: 0 });
+    expect(stdoutPartial).toHaveLength(1);
+    expect(JSON.parse(stdoutPartial[0]!)).toEqual([
+      { jsonrpc: '2.0', id: 2, result: { method: 'tools/list', ok: true } },
+    ]);
+
+    // 2. Full batch cancellation: cancelling ALL outstanding IDs in the batch aborts the shared transport
+    const stdoutFull: string[] = [];
+    const inputFull = new PassThrough();
+    let fullSignal: AbortSignal | undefined;
+    let fullBatchStarted!: () => void;
+    const fullBatchStartedPromise = new Promise<void>((resolve) => {
+      fullBatchStarted = resolve;
+    });
+
+    const fullBridge = runMcpBridge({
+      gatewayUrl: 'https://api.wireseal.dev',
+      input: inputFull,
+      stdout: (line) => stdoutFull.push(line),
+      stderr: () => {},
+      fetchFn: async (_url, init) => {
+        const parsed = JSON.parse(String(init?.body ?? ''));
+        if (!Array.isArray(parsed) && parsed.method === 'notifications/cancelled') {
+          return new Response(null, { status: 202 });
+        }
+        fullSignal = init?.signal ?? undefined;
+        fullBatchStarted();
+        return await new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), {
+            once: true,
+          });
+        });
+      },
+    });
+
+    inputFull.write(
+      `${JSON.stringify([
+        { jsonrpc: '2.0', id: 'a', method: 'tools/call' },
+        { jsonrpc: '2.0', id: 'b', method: 'tools/list' },
+      ])}\n`,
+    );
+    await fullBatchStartedPromise;
+    inputFull.write(
+      `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'a' } })}\n`,
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    expect(fullSignal?.aborted).toBe(false);
+    inputFull.end(
+      `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'b' } })}\n`,
+    );
+
+    const fullResult = await fullBridge;
+    expect(fullSignal?.aborted).toBe(true);
+    expect(fullResult).toMatchObject({ ok: true, messagesProcessed: 3, errorsCount: 0 });
+    expect(stdoutFull).toEqual([]);
   });
 });

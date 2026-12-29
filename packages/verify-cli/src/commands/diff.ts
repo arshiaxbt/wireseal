@@ -73,6 +73,8 @@ export const SUPPORTED_DIFF_PROVIDERS = [
   'moondream',
   'inpherio',
   'siliconflow',
+  'llm-kiwi',
+  'z-ai',
   'openai',
   'deepseek',
 ] as const;
@@ -268,6 +270,10 @@ function getOfficialEndpoint(
       return 'https://inpherio.co.uk/v1/chat/completions';
     case 'siliconflow':
       return 'https://api.siliconflow.cn/v1/chat/completions';
+    case 'llm-kiwi':
+      return 'https://api.llm.kiwi/v1/chat/completions';
+    case 'z-ai':
+      return 'https://api.z.ai/api/paas/v4/chat/completions';
     case 'openai':
       return 'https://api.openai.com/v1/chat/completions';
     case 'deepseek':

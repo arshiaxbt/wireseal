@@ -503,4 +503,28 @@ describe('wireseal CLI v4 subcommands & expanded init targets', () => {
     expect(formatted).toContain('42');
     expect(formatted).toContain('List-Price Equiv.');
   });
+
+  it('ships 100% self-contained .d.ts files in packages/verify-cli/dist with zero @wireseal/shared or zod imports', async () => {
+    const distDir = path.resolve(__dirname, '../../dist');
+    if (!existsSync(distDir)) return;
+    const collectDts = async (dir: string): Promise<string[]> => {
+      const entries = await fs.readdir(dir, { withFileTypes: true });
+      const files: string[] = [];
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) files.push(...(await collectDts(full)));
+        else if (entry.name.endsWith('.d.ts')) files.push(full);
+      }
+      return files;
+    };
+    const dtsFiles = await collectDts(distDir);
+    expect(dtsFiles.length).toBeGreaterThan(0);
+    for (const dtsPath of dtsFiles) {
+      const content = await fs.readFile(dtsPath, 'utf8');
+      expect(content, dtsPath).not.toMatch(/from\s+['"]@wireseal\//);
+      expect(content, dtsPath).not.toMatch(/from\s+['"]zod/);
+      expect(content, dtsPath).not.toContain('@wireseal/shared');
+      expect(content, dtsPath).not.toContain("from 'zod'");
+    }
+  });
 });

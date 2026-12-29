@@ -108,7 +108,7 @@ Options:
   --fast, --fallback     Add fast or fallback routing modifiers during init
   --no-stream            Disable SSE streaming and wait for full chat completion
   --no-think             Hide dim reasoning/thinking tokens during streaming chat
-  --modality NAME        Filter models by modality (chat, image, audio-tts, audio-stt, embedding, rerank, ocr, 3d, video, decision)
+  --modality NAME        Filter models by modality (chat, image, audio-tts, audio-stt, embeddings, rerank, ocr, 3d, video, decision)
   --window RANGE         Usage window for usage (${SUPPORTED_USAGE_WINDOWS.join(' | ')}, default: 24h)
   --provider NAME        Upstream provider ID (cooldowns clear / diff)
   --no-open              Do not launch browser during login

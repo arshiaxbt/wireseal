@@ -118,6 +118,7 @@ describe('parseWiresealHeaders', () => {
       'X-Wireseal-Tool-Safety': 'schema-valid',
       'X-Wireseal-Silent-Swap': 'false',
       'X-Wireseal-Receipt-Persisted': 'true',
+      'X-Wireseal-Receipt-Persistence': 'confirmed',
       'X-Wireseal-Mapped-From': 'wireseal/auto',
     });
 
@@ -153,6 +154,7 @@ describe('parseWiresealHeaders', () => {
       toolSafety: 'schema-valid',
       silentSwap: false,
       receiptPersisted: true,
+      receiptPersistence: 'confirmed',
       mappedFrom: 'wireseal/auto',
       redactMode: 'one-way',
     });
@@ -573,6 +575,69 @@ describe('Wireseal client', () => {
     expect(meta.signature).toBe('sig_resp_stream');
 
     await expect(client.receipts.get('   ')).rejects.toThrow('receiptId must be a non-empty string');
+  });
+
+  it('raises typed WiresealError protocol error when a streaming request receives 200 application/json bare JSON instead of SSE (Astra Gap 10)', async () => {
+    const bareCompletion = {
+      id: 'chatcmpl_bare_1',
+      object: 'chat.completion',
+      created: 1700000000,
+      model: 'openai/gpt-6.2-sol',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'Non-SSE JSON' }, finish_reason: 'stop' }],
+    };
+
+    const mockFetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () =>
+      new Response(JSON.stringify(bareCompletion), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'X-Wireseal-Receipt-Id': 'rcpt_bare_json_1',
+          'X-Wireseal-Receipt-Persistence': 'confirmed',
+        },
+      }),
+    );
+
+    const client = createWiresealClient({ apiKey: 'wsl_live_bare', fetch: mockFetch });
+    const stream = await client.chat.completions.create({
+      model: 'openai/gpt-6.2-sol',
+      messages: [{ role: 'user', content: 'Hello' }],
+      stream: true,
+    });
+
+    const caught: unknown = await stream.toArray().catch((err: unknown) => err);
+    expect(caught).toBeInstanceOf(WiresealError);
+    expect(caught).toMatchObject({
+      name: 'WiresealError',
+      status: 502,
+      code: 'stream_protocol_error',
+      type: 'protocol_error',
+      isRetryable: false,
+      body: bareCompletion,
+      meta: {
+        receiptId: 'rcpt_bare_json_1',
+        receiptPersistence: 'confirmed',
+      },
+    });
+
+    // Bare JSON error envelope on HTTP 200 still surfaces the specific gateway error
+    const errFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({ error: { code: 'rate_limit_exceeded', message: 'Upstream busy' } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const errClient = createWiresealClient({ apiKey: 'wsl_live_bare_err', fetch: errFetch });
+    const errStream = await errClient.responses.create({
+      model: 'openai/gpt-6.2-sol',
+      input: 'Hello',
+      stream: true,
+    });
+    await expect(errStream.toArray()).rejects.toMatchObject({
+      name: 'WiresealError',
+      status: 429,
+      code: 'rate_limit_exceeded',
+      message: 'Upstream busy',
+    });
   });
 });
 

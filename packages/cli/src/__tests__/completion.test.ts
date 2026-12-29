@@ -90,9 +90,10 @@ describe.each(['bash', 'zsh', 'fish'])('%s completions', (shell) => {
 
     expect(complete('')).toEqual(expect.arrayContaining(['diff', 'completion', 'log-verify', 'doctor']));
     const doctor = complete('doctor', '--');
-    expect(doctor).toEqual(expect.arrayContaining(['--api', '--json']));
-    expect(doctor).not.toContain('--api-key');
-    expect(doctor).not.toContain('--key');
+    expect(doctor).toEqual(expect.arrayContaining(['--api', '--api-key', '--key', '--json']));
+    const modalities = complete('models', '--modality', '');
+    expect(modalities).toContain('embeddings');
+    expect(modalities).not.toContain('embedding');
     expect(complete('completion', '')).toEqual(expect.arrayContaining(['bash', 'fish', 'zsh']));
     expect(complete('completion', 'bash', '')).not.toContain('fish');
     expect(complete('cooldowns', '')).toContain('clear');

@@ -6,7 +6,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   estimateListPriceEquivalent,
-  type ListPriceEquivalentSummary,
   type ListPriceModelUsageEntry,
 } from '@wireseal/shared';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
@@ -49,6 +48,17 @@ export interface RunTelemetrySnapshot {
   readonly byModel: ReadonlyMap<string, { readonly promptTokens: number; readonly completionTokens: number }>;
 }
 
+export interface RunPricingSummary {
+  readonly estimatedUsd: number;
+  readonly hasKnownPricing: boolean;
+  readonly totalTokens: number;
+  readonly pricedTokens: number;
+  readonly unpricedTokens: number;
+  readonly coveragePct: number | null;
+  readonly unpricedModels: readonly string[];
+  readonly methodology: 'list-price-equivalent';
+}
+
 export interface RunSessionReport {
   readonly client: RunClientTarget;
   readonly sessionId: string;
@@ -63,7 +73,7 @@ export interface RunSessionReport {
   readonly failoversDelta: number | null;
   readonly promptTokensDelta: number | null;
   readonly completionTokensDelta: number | null;
-  readonly pricing: ListPriceEquivalentSummary | null;
+  readonly pricing: RunPricingSummary | null;
 }
 
 export interface RunCommandOptions {
@@ -364,7 +374,7 @@ async function fetchTelemetrySnapshot(
 function buildPricingDelta(
   before: RunTelemetrySnapshot,
   after: RunTelemetrySnapshot,
-): ListPriceEquivalentSummary | null {
+): RunPricingSummary | null {
   const entries: ListPriceModelUsageEntry[] = [];
   for (const [modelId, afterCounts] of after.byModel.entries()) {
     const prev = before.byModel.get(modelId) ?? { promptTokens: 0, completionTokens: 0 };

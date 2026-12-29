@@ -70,6 +70,8 @@ interface Job {
   body: string;
   batch: boolean;
   ids: RpcId[];
+  pendingIds: Set<RpcId>;
+  cancelledIds: Set<RpcId>;
   initializeId?: RpcId;
   cancellation: boolean;
   controller: AbortController;
@@ -111,22 +113,40 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
   let session: Session = {};
   let messagesProcessed = 0;
   let errorsCount = 0;
-  const requests = new Map<RpcId, AbortController>();
+  const requests = new Map<RpcId, Job>();
   const queue: Job[] = [];
   const active = new Set<Promise<void>>();
   let initializing = false;
 
+  function hasUncancelledPending(job: Job, pendingSet: ReadonlySet<RpcId> = job.pendingIds): boolean {
+    for (const id of pendingSet) {
+      if (!job.cancelledIds.has(id)) return true;
+    }
+    return false;
+  }
+
+  function cancelRequest(id: RpcId): void {
+    const target = requests.get(id);
+    if (!target) return;
+    requests.delete(id);
+    target.cancelledIds.add(id);
+    if (!hasUncancelledPending(target)) {
+      target.controller.abort();
+    }
+  }
+
   function fail(ids: RpcId[], batch: boolean, message: string, code = -32000) {
+    if (!ids.length) return;
     errorsCount++;
     stderr('[wireseal-mcp] ' + message);
     const errors = ids.map((id) => rpcError(id, code, message));
-    if (errors.length) stdout(JSON.stringify(batch ? errors : errors[0]));
+    stdout(JSON.stringify(batch ? errors : errors[0]));
   }
 
   async function forward(job: Job) {
     const { signal } = job.controller;
-    if (signal.aborted) return;
-    if (job.initializeId !== undefined) session = {};
+    if (signal.aborted || (job.ids.length > 0 && !hasUncancelledPending(job))) return;
+    if (job.initializeId !== undefined && !job.cancelledIds.has(job.initializeId)) session = {};
     const sent = session;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -136,7 +156,6 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
     if (sent.id) headers['MCP-Session-Id'] = sent.id;
     if (sent.version) headers['MCP-Protocol-Version'] = sent.version;
 
-    let pending = new Set(job.ids);
     try {
       const response = await fetchFn(endpoint, {
         method: 'POST', headers, body: job.body, signal, redirect: 'manual',
@@ -164,23 +183,41 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
         const items = batch ? value : [value];
         if (!items.length) throw new Error('Empty JSON-RPC batch');
         // Validate the entire frame before forwarding it or consuming any IDs.
-        const remaining = new Set(pending);
+        const remaining = new Set(job.pendingIds);
         const messages = items.map((item) => validateMessage(item, remaining, stream));
-        if (!stream && remaining.size) throw new Error('Missing JSON-RPC batch response');
+        if (!stream && hasUncancelledPending(job, remaining)) {
+          throw new Error('Missing JSON-RPC batch response');
+        }
+        const deliverable: RpcObject[] = [];
         for (const msg of messages) {
+          const isResponse = !('method' in msg) && rpcId(msg.id);
+          const isCancelled = isResponse && job.cancelledIds.has(msg.id as RpcId);
+          if (isResponse && requests.get(msg.id as RpcId) === job) {
+            requests.delete(msg.id as RpcId);
+          }
           if ('error' in msg) {
-            errorsCount++;
+            if (!isCancelled) errorsCount++;
             if (session === sent && sessionError(msg.error)) session = {};
-          } else if (job.initializeId !== undefined && msg.id === job.initializeId && object(msg.result)) {
+          } else if (
+            !isCancelled &&
+            job.initializeId !== undefined &&
+            msg.id === job.initializeId &&
+            object(msg.result)
+          ) {
             const version = msg.result.protocolVersion;
             session = {
               id: response.headers.get('MCP-Session-Id')?.trim() || undefined,
               version: typeof version === 'string' ? version.trim() : undefined,
             };
           }
+          if (!isCancelled) {
+            deliverable.push(msg);
+          }
         }
-        pending = remaining;
-        stdout(JSON.stringify(value));
+        job.pendingIds = remaining;
+        if (deliverable.length > 0) {
+          stdout(JSON.stringify(batch ? deliverable : deliverable[0]));
+        }
       };
 
       if (response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
@@ -188,17 +225,24 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
         for await (const data of readSseData(response.body, signal)) {
           if (!data.trim()) continue;
           emit(JSON.parse(data), true);
-          if (!pending.size) break;
+          if (!hasUncancelledPending(job)) {
+            if (job.pendingIds.size > 0) job.controller.abort();
+            break;
+          }
         }
-        if (pending.size) throw new Error('MCP stream ended without a matching response');
+        if (hasUncancelledPending(job)) {
+          throw new Error('MCP stream ended without a matching response');
+        }
       } else {
         emit(await response.json(), false);
       }
     } catch (err) {
-      if (signal.aborted) return;
+      if (signal.aborted && !hasUncancelledPending(job)) return;
+      const uncancelled = [...job.pendingIds].filter((id) => !job.cancelledIds.has(id));
+      if (!uncancelled.length) return;
       const message = err instanceof SyntaxError ? 'Gateway returned invalid JSON'
         : err instanceof Error ? err.message : String(err);
-      fail([...pending], job.batch, message);
+      fail(uncancelled, job.batch, message);
     }
   }
 
@@ -207,11 +251,11 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
       // Reserve a transport slot for cancellation even at full concurrency.
       if (active.size >= MAX_IN_FLIGHT - (queue[0]!.cancellation ? 0 : 1)) return;
       const job = queue.shift()!;
-      initializing = job.initializeId !== undefined;
+      initializing = job.initializeId !== undefined && !job.cancelledIds.has(job.initializeId);
       const task = forward(job).finally(() => {
         active.delete(task);
         for (const id of job.ids) {
-          if (requests.get(id) === job.controller) requests.delete(id);
+          if (requests.get(id) === job) requests.delete(id);
         }
         if (job.initializeId !== undefined) initializing = false;
         dispatch();
@@ -238,26 +282,41 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
       fail([null], false, 'Invalid Request: expected an object or nonempty batch.', -32600);
       continue;
     }
-    const job: Job = { body, batch, ids: [], controller: new AbortController(), cancellation: false };
+    const ids: RpcId[] = [];
+    const cancellations: RpcId[] = [];
+    let initializeId: RpcId | undefined;
     for (const item of items) {
       if (item.method === 'notifications/cancelled' && object(item.params) && rpcId(item.params.requestId)) {
-        requests.get(item.params.requestId)?.abort();
-        job.cancellation = true;
+        cancellations.push(item.params.requestId);
       }
       if (typeof item.method === 'string' && rpcId(item.id)) {
-        job.ids.push(item.id);
-        if (item.method === 'initialize') job.initializeId = item.id;
+        ids.push(item.id);
+        if (item.method === 'initialize') initializeId = item.id;
       }
     }
-    if (new Set(job.ids).size !== job.ids.length || job.ids.some((id) => requests.has(id))) {
-      fail(job.ids, batch, 'Duplicate outstanding JSON-RPC ID.', -32600);
+    if (new Set(ids).size !== ids.length || ids.some((id) => requests.has(id))) {
+      errorsCount++;
+      stderr('[wireseal-mcp] Duplicate outstanding JSON-RPC ID.');
+      const errors = ids.map((id) => rpcError(id, -32600, 'Duplicate outstanding JSON-RPC ID.'));
+      if (errors.length) stdout(JSON.stringify(batch ? errors : errors[0]));
       continue;
     }
+    const job: Job = {
+      body,
+      batch,
+      ids,
+      pendingIds: new Set(ids),
+      cancelledIds: new Set(),
+      initializeId,
+      controller: new AbortController(),
+      cancellation: cancellations.length > 0,
+    };
     if (queue.length >= MAX_QUEUED + (job.cancellation ? MAX_IN_FLIGHT : 0)) {
       fail(job.ids, batch, 'MCP bridge queue full.');
       continue;
     }
-    for (const id of job.ids) requests.set(id, job.controller);
+    for (const id of job.ids) requests.set(id, job);
+    for (const cancelledId of cancellations) cancelRequest(cancelledId);
     if (job.cancellation) queue.unshift(job);
     else queue.push(job);
     dispatch();

@@ -595,6 +595,8 @@ export type DiffProvider =
   | 'moondream'
   | 'inpherio'
   | 'siliconflow'
+  | 'llm-kiwi'
+  | 'z-ai'
   | 'openai'
   | 'deepseek';
 

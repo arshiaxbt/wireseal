@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Standalone public TypeScript interfaces exported by `wireseal-verify` so published
- * `.d.ts` declarations never reference private/workspace `@wireseal/shared` imports.
+ * `.d.ts` declarations never reference workspace or dev-only dependency imports.
  */
 export interface WiresealEd25519PublicJwk {
   readonly kty: 'OKP';
@@ -72,7 +72,9 @@ export type WiresealLlmProviderId =
   | 'synap402'
   | 'moondream'
   | 'inpherio'
-  | 'siliconflow';
+  | 'siliconflow'
+  | 'llm-kiwi'
+  | 'z-ai';
 
 export interface WiresealVerifiedReceipt {
   readonly version: '1';

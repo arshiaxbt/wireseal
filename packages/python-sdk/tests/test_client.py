@@ -196,13 +196,37 @@ def _make_handler(state: _MockGatewayState) -> type[BaseHTTPRequestHandler]:
                         self.wfile.write(sse)
                         return
 
+                    if parsed.get("model") == "trigger/bare-json-stream":
+                        bare = json.dumps(
+                            {
+                                "id": "chatcmpl_py_bare",
+                                "object": "chat.completion",
+                                "choices": [
+                                    {
+                                        "index": 0,
+                                        "message": {"role": "assistant", "content": "Bare JSON"},
+                                        "finish_reason": "stop",
+                                    }
+                                ],
+                            }
+                        ).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("X-Wireseal-Receipt-Id", "rcpt_py_bare_1")
+                        self.send_header("X-Wireseal-Receipt-Persistence", "confirmed")
+                        self.send_header("Content-Length", str(len(bare)))
+                        self.end_headers()
+                        self.wfile.write(bare)
+                        return
+
                     sse = (
                         'data: {"id":"chatcmpl_py_s1","object":"chat.completion.chunk",'
                         '"choices":[{"index":0,"delta":{"content":"Wire"},"finish_reason":null}]}\r\n\r\n'
                         'data: {"id":"chatcmpl_py_s1","object":"chat.completion.chunk",'
                         '"choices":[{"index":0,"delta":{"content":"seal"},"finish_reason":"stop"}]}\n\n'
                         ': wireseal-receipt {"id":"rcpt_pystream12345678","kid":"k1",'
-                        '"sig":"sig_py_stream_final","sha256":"deadbeef","toolCallSafety":"schema-valid"}\n\n'
+                        '"sig":"sig_py_stream_final","sha256":"deadbeef","toolCallSafety":"schema-valid",'
+                        '"persistence":"confirmed","persisted":true}\n\n'
                         "data: [DONE]\n\n"
                     ).encode("utf-8")
                     self.send_response(200)
@@ -421,13 +445,26 @@ class TestBuildModelId(unittest.TestCase):
 
 
 class TestParseWiresealHeaders(unittest.TestCase):
-    def test_optional_compat_fallback(self) -> None:
+    def test_optional_compat_fallback_and_receipt_persistence(self) -> None:
         header = "X-Wireseal-Compat-Fallback"
+        persistence_header = "X-Wireseal-Receipt-Persistence"
         self.assertEqual(wireseal.WIRESEAL_HEADERS["COMPAT_FALLBACK"], header)
-        meta = parse_wireseal_headers({"x-WIRESEAL-compat-Fallback": "  json_schema, tool_arguments  "})
+        self.assertEqual(wireseal.WIRESEAL_HEADERS["RECEIPT_PERSISTENCE"], persistence_header)
+        meta = parse_wireseal_headers({
+            "x-WIRESEAL-compat-Fallback": "  json_schema, tool_arguments  ",
+            "x-WIRESEAL-receipt-Persistence": "  confirmed  ",
+        })
         self.assertEqual(meta.compat_fallback, "json_schema, tool_arguments")
+        self.assertEqual(meta.receipt_persistence, "confirmed")
+        repeated = parse_wireseal_headers([
+            ("X-Wireseal-Compat-Fallback", "json_schema"),
+            ("x-wireseal-compat-fallback", "tool_arguments"),
+        ])
+        self.assertEqual(repeated.compat_fallback, "json_schema, tool_arguments")
         self.assertIsNone(parse_wireseal_headers([(header, "  ")]).compat_fallback)
+        self.assertIsNone(parse_wireseal_headers([(persistence_header, "  ")]).receipt_persistence)
         self.assertIsNone(parse_wireseal_headers({}).compat_fallback)
+        self.assertIsNone(parse_wireseal_headers({}).receipt_persistence)
 
     def test_parses_all_fields_case_insensitively(self) -> None:
         meta = parse_wireseal_headers(
@@ -1509,6 +1546,86 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
             self.assertEqual(abare_ctx.exception.code, "proxy_200_err")
 
         asyncio.run(verify_async_edge_cases())
+
+    def test_bare_json_200_on_streaming_request_raises_protocol_error_sync_and_async(self) -> None:
+        # 1. Sync client receiving HTTP 200 application/json non-SSE body on stream=True
+        client = Wireseal(api_key="wsl_live_py_bare", base_url=self.base_url)
+        stream = client.chat_completions(
+            model="trigger/bare-json-stream",
+            messages=[{"role": "user", "content": "Stream"}],
+            stream=True,
+        )
+        assert isinstance(stream, WiresealStream)
+        with self.assertRaises(WiresealError) as sync_err:
+            list(stream)
+        self.assertEqual(sync_err.exception.status_code, 502)
+        self.assertEqual(sync_err.exception.code, "stream_protocol_error")
+        self.assertEqual(sync_err.exception.error_type, "protocol_error")
+        self.assertFalse(sync_err.exception.is_retryable)
+        self.assertEqual(sync_err.exception.meta.receipt_id, "rcpt_py_bare_1")
+        self.assertEqual(sync_err.exception.meta.receipt_persistence, "confirmed")
+        self.assertEqual(sync_err.exception.body["id"], "chatcmpl_py_bare")
+
+        # 2. SSE trailer persistence field updates stream.meta.receipt_persistence & receipt_persisted
+        ok_stream = client.chat_completions(
+            model="openai/gpt-6.2-sol",
+            messages=[{"role": "user", "content": "Stream"}],
+            stream=True,
+        )
+        assert isinstance(ok_stream, WiresealStream)
+        self.assertEqual(len(list(ok_stream)), 2)
+        self.assertEqual(ok_stream.meta.receipt_persistence, "confirmed")
+        self.assertIs(ok_stream.meta.receipt_persisted, True)
+
+        # 3. AsyncWireseal (both stdlib-thread and httpx byte stream) raises identical protocol error
+        async def run_async_bare() -> None:
+            async with AsyncWireseal(
+                api_key="wsl_live_py_bare",
+                base_url=self.base_url,
+                prefer_httpx=False,
+            ) as thread_client:
+                astream = await thread_client.chat_completions(
+                    model="trigger/bare-json-stream",
+                    messages=[{"role": "user", "content": "Stream"}],
+                    stream=True,
+                )
+                assert isinstance(astream, AsyncWiresealStream)
+                with self.assertRaises(WiresealError) as thread_err:
+                    async for _ in astream:
+                        pass
+                self.assertEqual(thread_err.exception.status_code, 502)
+                self.assertEqual(thread_err.exception.code, "stream_protocol_error")
+                self.assertFalse(thread_err.exception.is_retryable)
+                self.assertEqual(thread_err.exception.meta.receipt_persistence, "confirmed")
+
+            class FakeJsonResponse:
+                status_code = 200
+                headers = {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "X-Wireseal-Receipt-Id": "rcpt_httpx_bare",
+                    "X-Wireseal-Receipt-Persistence": "pending",
+                }
+
+                async def aiter_bytes(self) -> Any:
+                    yield b'{"id":"chatcmpl_httpx_bare","choices":[{"message":{"content":"nope"}}]}'
+
+                async def aclose(self) -> None:
+                    return None
+
+            httpx_stream = AsyncWiresealStream(
+                httpx_response=FakeJsonResponse(),
+                meta=parse_wireseal_headers(FakeJsonResponse.headers),
+            )
+            with self.assertRaises(WiresealError) as httpx_err:
+                async for _ in httpx_stream:
+                    pass
+            self.assertEqual(httpx_err.exception.status_code, 502)
+            self.assertEqual(httpx_err.exception.code, "stream_protocol_error")
+            self.assertFalse(httpx_err.exception.is_retryable)
+            self.assertEqual(httpx_err.exception.meta.receipt_id, "rcpt_httpx_bare")
+            self.assertEqual(httpx_err.exception.meta.receipt_persistence, "pending")
+
+        asyncio.run(run_async_bare())
 
 
 if __name__ == "__main__":

@@ -73,6 +73,9 @@ export interface WiresealProviderMetadata {
   readonly webCitations: WiresealWebCitation[];
   readonly toolSafety: string | null;
   readonly silentSwap: boolean;
+  readonly receiptPersistence: string | null;
+  readonly receiptPersisted: boolean | null;
+  readonly compatFallback: string | null;
   readonly [key: string]: JSONValue | undefined;
 }
 

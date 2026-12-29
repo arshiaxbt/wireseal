@@ -767,6 +767,8 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       'https://api.moondream.ai/v1/chat/completions',
       'https://inpherio.co.uk/v1/chat/completions',
       'https://api.siliconflow.cn/v1/chat/completions',
+      'https://api.llm.kiwi/v1/chat/completions',
+      'https://api.z.ai/api/paas/v4/chat/completions',
     ]);
 
     const mockFetch: FetchLike = async (input, init) => {
@@ -1129,6 +1131,20 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         'https://api.siliconflow.cn/v1/chat/completions',
         'PaddlePaddle/PaddleOCR-VL-1.5',
       ],
+      [
+        'minimax/minimax-m3',
+        'llm-kiwi',
+        'kiwi-local-key',
+        'https://api.llm.kiwi/v1/chat/completions',
+        'minimax-m3',
+      ],
+      [
+        'z-ai/glm-4.7-flash',
+        'z-ai',
+        'zai-local-key',
+        'https://api.z.ai/api/paas/v4/chat/completions',
+        'GLM-4.7-Flash',
+      ],
     ];
 
     for (const [model, provider, key] of cases) {
@@ -1152,7 +1168,7 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       expect(code).toBe(0);
     }
 
-    expect(officialCalls).toHaveLength(39);
+    expect(officialCalls).toHaveLength(41);
     cases.forEach(([_model, provider, key, expectedUrl, expectedModel], idx) => {
       const call = officialCalls[idx]!;
       expect(call.url).toBe(expectedUrl);
@@ -1183,7 +1199,6 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       'opencode-zen',
       'pollinations-byop',
       'sambanova',
-      'z-ai',
       'tripo3d',
       'assemblyai',
       'jina',

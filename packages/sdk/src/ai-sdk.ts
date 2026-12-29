@@ -21,10 +21,10 @@ export {
 };
 
 /**
- * Deprecation notice pointing callers to the native Vercel AI SDK v2 provider.
+ * Deprecation notice pointing callers to the native Vercel AI SDK v6 (`ProviderV3`) provider.
  */
 export const WIRESEAL_AI_SDK_DEPRECATION_NOTICE =
-  '@wireseal/sdk/ai-sdk is deprecated; migrate to @wireseal/ai-sdk-provider for native Vercel AI SDK v2 (ProviderV2 / LanguageModelV2) support with concurrency-safe providerMetadata.wireseal.';
+  '@wireseal/sdk/ai-sdk is deprecated; migrate to @wireseal/ai-sdk-provider (2.x) for native Vercel AI SDK v6 (ProviderV3 / LanguageModelV3 / EmbeddingModelV3 / ImageModelV3) support with concurrency-safe providerMetadata.wireseal.';
 
 export const WIRESEAL_CLIENT_REQUEST_ID_HEADER = 'X-Wireseal-Request-Id';
 
@@ -61,8 +61,8 @@ export interface CreateWiresealAiSdkOptions {
 }
 
 /**
- * @deprecated Migrate to `@wireseal/ai-sdk-provider` (`createWiresealProvider`) for native
- * Vercel AI SDK v2 `LanguageModelV2` support with per-call `providerMetadata.wireseal`.
+ * @deprecated Migrate to `@wireseal/ai-sdk-provider` (`createWiresealProvider`, 2.x) for native
+ * Vercel AI SDK v6 `LanguageModelV3` / `ProviderV3` support with per-call `providerMetadata.wireseal`.
  *
  * Drop-in configuration + custom `fetch` wrapper compatible with `@ai-sdk/openai-compatible`.
  */
@@ -142,8 +142,8 @@ function resolveRequestUrlAndMethod(
 }
 
 /**
- * @deprecated Migrate to `@wireseal/ai-sdk-provider` (`createWiresealProvider`) for native
- * Vercel AI SDK v2 `LanguageModelV2` support with concurrency-safe `providerMetadata.wireseal`.
+ * @deprecated Migrate to `@wireseal/ai-sdk-provider` (`createWiresealProvider`, 2.x) for native
+ * Vercel AI SDK v6 `LanguageModelV3` / `ProviderV3` support with concurrency-safe `providerMetadata.wireseal`.
  *
  * Creates a drop-in configuration + custom `fetch` wrapper for `@ai-sdk/openai-compatible`
  * that injects Wireseal V5.0 headers and captures request-scoped response metadata without

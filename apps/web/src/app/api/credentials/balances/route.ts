@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { BALANCE_PROVIDERS } from '@/lib/credential-balances';
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { parseCloudflareByokCredential } from '@wireseal/shared';
@@ -47,17 +48,6 @@ function withPrivateCacheHeaders<T extends Response>(response: T): T {
   response.headers.set('Vary', tokens.join(', '));
   return response;
 }
-
-const BALANCE_PROVIDERS = [
-  'openrouter',
-  'kilo-gateway',
-  'bazaarlink',
-  'orcarouter',
-  'elevenlabs',
-  'cartesia',
-  'aihorde',
-  'cloudflare-workers-ai',
-] as const;
 
 function unwrapOAuthAccessToken(rawKey: string): { readonly token: string; readonly accountId?: string } {
   const trimmed = rawKey.trim();

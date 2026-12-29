@@ -60,12 +60,13 @@ import { localizePath } from '@/lib/i18n/routing';
 import { WIRESEAL_GITHUB_URL } from '@/lib/social-links';
 import { createSpotlightHandlers } from '@/lib/pointer-spotlight';
 import {
-  canonicalSlotLabel, readAccountJson, removeVaultCredential, saveVaultCredential, testVaultCredential,
+  canonicalSlotLabel, removeVaultCredential, saveVaultCredential, testVaultCredential,
   updatePoolPreferences,
 } from './keys-console/vault-client';
+import { readAccountJson } from '@/lib/account-json';
 import { clearChatTabSessionKey, readRoutingPrefs } from '@/lib/routing-prefs';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
-import type { CredentialBalancesPayload } from '@/app/api/credentials/balances/route';
+import { BALANCE_PROVIDERS } from '@/lib/credential-balances';
 import { useWireseal } from './app-providers';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { CopyButton } from './copy-button';
@@ -77,6 +78,7 @@ import {
   invalidateAccountQuotas,
   resetAccountQuotas,
   syncAccountQuotaSessionUser,
+  useAccountBalances,
 } from '@/hooks/use-account-quotas';
 import { ObservabilityPanel } from './keys-console/observability-panel';
 import {
@@ -817,10 +819,6 @@ export function KeysConsole({
     Record<string, ProviderTestFeedback>
   >({});
 
-  // Live OAuth Provider Balances (OpenRouter Free)
-  const [balances, setBalances] = React.useState<CredentialBalancesPayload['balances']>({});
-  const [balancesLoading, setBalancesLoading] = React.useState(false);
-
   // Quick Add Any Key (Auto-Detect)
   const [quickKey, setQuickKey] = React.useState('');
   const [quickManualProvider, setQuickManualProvider] = React.useState<UpstreamProviderId | ''>('');
@@ -1000,7 +998,6 @@ export function KeysConsole({
     poolVersion.current++;
     setTelemetry(null);
     setIdentities(null);
-    setBalances({});
     setEditingKey(null);
     setEnvImportOpen(false);
     setCreateBarOpen(false);
@@ -1766,7 +1763,6 @@ export function KeysConsole({
       }
       invalidateAccountQuotas({ includeBalances: true });
       await loadConsoleData();
-      if (!signal.aborted && provider === 'openrouter') void loadBalances();
     } catch {
       if (!signal.aborted && !action.edited) showVaultFeedback(id, { status: 'error', message: ui.networkErrorSave });
     } finally {
@@ -1870,47 +1866,13 @@ export function KeysConsole({
     return disabledZeroSignupSet.has(provider) ? ui.poolEnableBtn : ui.poolDisableBtn;
   }
 
-  const hasActiveOAuthBalanceTarget = React.useMemo(() => {
-    const balanceProviders = [
-      'openrouter',
-      'kilo-gateway',
-      'bazaarlink',
-      'orcarouter',
-      'elevenlabs',
-      'cartesia',
-      'aihorde',
-      'cloudflare-workers-ai',
-      'inpherio',
-      'siliconflow',
-    ] as const;
-    return balanceProviders.some((pid) =>
-      (credsByProvider.get(pid) ?? []).some((c) => !c.expiresAt || Date.parse(c.expiresAt) > nowMs),
-    );
-  }, [credsByProvider, nowMs]);
-
-  const loadBalances = React.useCallback(async () => {
-    if (!isAuthenticated || demoSignedIn || !hasActiveOAuthBalanceTarget) return;
-    setBalancesLoading(true);
-    try {
-      const res = await fetch('/api/credentials/balances', { headers: authHeaders() });
-      if (res.ok) {
-        const data = (await res.json()) as CredentialBalancesPayload;
-        setBalances(data.balances ?? {});
-      }
-    } catch {
-      // Non-fatal balance check error
-    } finally {
-      setBalancesLoading(false);
-    }
-  }, [authHeaders, demoSignedIn, hasActiveOAuthBalanceTarget, isAuthenticated]);
-
-  React.useEffect(() => {
-    if (isAuthenticated && !demoSignedIn && hasActiveOAuthBalanceTarget) {
-      void loadBalances();
-    } else {
-      setBalances({});
-    }
-  }, [demoSignedIn, hasActiveOAuthBalanceTarget, isAuthenticated, loadBalances]);
+  const hasActiveOAuthBalanceTarget = BALANCE_PROVIDERS.some((id) =>
+    (credsByProvider.get(id) ?? []).some((slot) => slot.credentialType !== 'zero-signup-cloud' &&
+      (!slot.expiresAt || Date.parse(slot.expiresAt) > nowMs)),
+  );
+  const { balances, loading: balancesLoading, refresh: loadBalances } = useAccountBalances(
+    consoleTab === 'sources' && !demoSignedIn && hasActiveOAuthBalanceTarget ? effectiveQuotaUserId : null,
+  );
 
   const quickDetectedProvider = React.useMemo(
     () => detectProviderFromKeyPrefix(quickKey),
@@ -4667,7 +4629,7 @@ export function KeysConsole({
                         const labelVal = providerLabels[providerId] ?? '';
                         const suggestedLabel = suggestNextKeyLabel(storedList);
                         const modelCount = modelCountsByProvider.get(providerId) ?? 0;
-                        const liveBalance = balances[providerId] ?? null;
+                        const liveBalance = balances?.[providerId] ?? null;
                         const compliance = getComplianceForProvider(providerId, ui);
                         const attested = Boolean(providerAttested[providerId]);
 
@@ -5748,7 +5710,6 @@ export function KeysConsole({
               if (activeAccount.current !== effectiveQuotaUserId) return;
               await loadConsoleData();
               if (activeAccount.current !== effectiveQuotaUserId) return;
-              await loadBalances();
               invalidateAccountQuotas({ includeBalances: true });
             }}
           />

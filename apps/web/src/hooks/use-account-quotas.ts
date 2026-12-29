@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import * as React from 'react';
+import { readAccountJson } from '@/lib/account-json';
+import {
+  BALANCE_PROVIDERS, balanceTargetsChanged, hasPersonalBalance, parseBalances,
+} from '@/lib/credential-balances';
 import type { CredentialBalancesPayload, ProviderBalanceSummary } from '@/app/api/credentials/balances/route';
 import {
   createEmptyAccountQuotaSnapshot,
@@ -38,6 +42,8 @@ let store: QuotaStoreState = {
 
 let quotaEpoch = 0;
 let balanceEpoch = 0;
+let quotaRequest: AbortController | null = null;
+let balanceRequest: AbortController | null = null;
 let inFlightQuotaFetch: Promise<void> | null = null;
 let inFlightQuotaEpoch = -1;
 let inFlightBalanceFetch: Promise<void> | null = null;
@@ -196,14 +202,29 @@ export function mergeActiveCooldownOverlays(
   return merged;
 }
 
+function cancelBalanceFetch() {
+  balanceEpoch++;
+  balanceRequest?.abort();
+  balanceRequest = null;
+  inFlightBalanceFetch = null;
+}
+
+function clearBalances() {
+  cancelBalanceFetch();
+  store = {
+    ...store,
+    cachedBalances: null,
+    cachedBalancesAt: 0,
+    snapshot: { ...store.snapshot, balances: {} },
+  };
+}
+
 export async function fetchBalancesLazily(
   force = false,
   perCallHeaders?: HeadersInit,
 ): Promise<void> {
   if (typeof window === 'undefined') return;
-  if (!store.snapshot.signedIn) return;
-  const hasAnyConnectedKey = Object.values(store.snapshot.credentialCounts).some((c) => c > 0);
-  if (!hasAnyConnectedKey) return;
+  if (!BALANCE_PROVIDERS.some((provider) => hasPersonalBalance(store.snapshot, provider))) return;
 
   const now = Date.now();
   if (
@@ -219,13 +240,10 @@ export async function fetchBalancesLazily(
     return inFlightBalanceFetch;
   }
 
-  if (force && inFlightBalanceFetch) {
-    balanceEpoch += 1;
-    inFlightBalanceFetch = null;
-  }
-
+  if (force && inFlightBalanceFetch) cancelBalanceFetch();
+  const controller = new AbortController();
+  balanceRequest = controller;
   const myBalanceEpoch = balanceEpoch;
-  const myQuotaEpoch = quotaEpoch;
   const effectiveHeaders: Record<string, string> = {
     Accept: 'application/json',
     ...(store.customAuthHeaders ?? {}),
@@ -235,40 +253,23 @@ export async function fetchBalancesLazily(
   let currentPromise: Promise<void> | null = null;
   const promise = (async () => {
     try {
-      const res = await fetch('/api/credentials/balances', {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers: effectiveHeaders,
-        cache: 'no-store',
-      });
-      if (!res.ok) return;
-      const json = (await res.json()) as CredentialBalancesPayload;
-      if (myBalanceEpoch !== balanceEpoch || myQuotaEpoch > quotaEpoch || !store.snapshot.signedIn) {
-        return;
-      }
-      const nextBalances: Record<string, ProviderBalanceSummary> = {};
-      if (json?.balances && typeof json.balances === 'object') {
-        for (const [k, v] of Object.entries(json.balances)) {
-          if (v) nextBalances[k] = v;
-        }
-      }
+      const json = await readAccountJson<CredentialBalancesPayload>(
+        '/api/credentials/balances', effectiveHeaders, controller.signal,
+      );
+      if (myBalanceEpoch !== balanceEpoch || controller.signal.aborted || !store.snapshot.signedIn) return;
+      const nextBalances = parseBalances(json?.balances, store.snapshot);
+      if (!nextBalances) return;
       store = {
         ...store,
         cachedBalancesAt: Date.now(),
         cachedBalances: nextBalances,
-        snapshot: store.snapshot.signedIn
-          ? {
-              ...store.snapshot,
-              balances: nextBalances,
-            }
-          : store.snapshot,
+        snapshot: { ...store.snapshot, balances: nextBalances },
       };
-      emitChange();
-    } catch {
-      // Non-fatal lazy background balance upgrade
     } finally {
       if (inFlightBalanceFetch === currentPromise && myBalanceEpoch === balanceEpoch) {
         inFlightBalanceFetch = null;
+        balanceRequest = null;
+        emitChange();
       }
     }
   })();
@@ -276,6 +277,7 @@ export async function fetchBalancesLazily(
   currentPromise = promise;
   inFlightBalanceFetch = promise;
   inFlightBalanceEpoch = myBalanceEpoch;
+  emitChange();
   return promise;
 }
 
@@ -294,6 +296,8 @@ async function performQuotaFetch(options?: {
   }
 
   const myQuotaEpoch = quotaEpoch;
+  const controller = new AbortController();
+  quotaRequest = controller;
   const effectiveHeaders: Record<string, string> = {
     Accept: 'application/json',
     ...(store.customAuthHeaders ?? {}),
@@ -306,35 +310,22 @@ async function performQuotaFetch(options?: {
   let currentPromise: Promise<void> | null = null;
   const promise = (async () => {
     try {
-      const res = await fetch('/api/account/model-quotas', {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers: effectiveHeaders,
-        cache: 'no-store',
-      });
-      if (myQuotaEpoch !== quotaEpoch) {
-        return;
-      }
-      if (res.ok) {
-        const payload = (await res.json()) as AccountQuotaSnapshot;
-        if (myQuotaEpoch !== quotaEpoch) {
-          return;
-        }
-        const signedIn = Boolean(payload?.signedIn);
-        const preservedBalances = signedIn && store.cachedBalances ? store.cachedBalances : {};
+      const payload = await readAccountJson<AccountQuotaSnapshot>(
+        '/api/account/model-quotas', effectiveHeaders, controller.signal,
+      );
+      if (myQuotaEpoch !== quotaEpoch || controller.signal.aborted) return;
+      if (typeof payload?.signedIn === 'boolean' && payload.credentialCounts && payload.credentialModes &&
+          Array.isArray(payload.activeCooldowns) && Array.isArray(payload.upstreamRateLimits)) {
+        if (balanceTargetsChanged(store.snapshot, payload)) clearBalances();
         store = {
           ...store,
           loading: false,
           hydrated: true,
-          ...(signedIn ? {} : { cachedBalances: null, cachedBalancesAt: 0 }),
-          snapshot: {
+          snapshot: payload.signedIn ? {
             ...createEmptyAccountQuotaSnapshot(Date.now()),
             ...payload,
-            balances: {
-              ...preservedBalances,
-              ...(payload?.balances ?? {}),
-            },
-          },
+            balances: store.cachedBalances ?? parseBalances(payload.balances, payload) ?? {},
+          } : createEmptyAccountQuotaSnapshot(Date.now()),
         };
       } else {
         store = {
@@ -352,15 +343,16 @@ async function performQuotaFetch(options?: {
         };
       }
     } finally {
-      if (myQuotaEpoch === quotaEpoch) {
+      if (myQuotaEpoch === quotaEpoch && !controller.signal.aborted) {
         if (inFlightQuotaFetch === currentPromise) {
+          quotaRequest = null;
           inFlightQuotaFetch = null;
         }
         emitChange();
       }
     }
 
-    if (myQuotaEpoch === quotaEpoch && store.snapshot.signedIn) {
+    if (myQuotaEpoch === quotaEpoch && !controller.signal.aborted && store.snapshot.signedIn) {
       void fetchBalancesLazily(Boolean(options?.forceBalances), options?.authHeaders);
     }
   })();
@@ -382,17 +374,11 @@ export interface InvalidateAccountQuotasOptions {
  * all mounted `/chat`, `/models`, and `/keys` consumers under a fresh monotonic epoch.
  */
 export function invalidateAccountQuotas(options?: InvalidateAccountQuotasOptions): Promise<void> {
-  quotaEpoch += 1;
+  quotaEpoch++;
+  quotaRequest?.abort();
+  quotaRequest = null;
   inFlightQuotaFetch = null;
-  if (options?.includeBalances) {
-    balanceEpoch += 1;
-    inFlightBalanceFetch = null;
-    store = {
-      ...store,
-      cachedBalances: null,
-      cachedBalancesAt: 0,
-    };
-  }
+  if (options?.includeBalances) clearBalances();
   return performQuotaFetch({
     force: options?.force ?? true,
     forceBalances: Boolean(options?.includeBalances),
@@ -406,10 +392,11 @@ export function invalidateAccountQuotas(options?: InvalidateAccountQuotasOptions
  * and notifies all mounted subscribers.
  */
 export function resetAccountQuotas(): void {
-  quotaEpoch += 1;
-  balanceEpoch += 1;
+  quotaEpoch++;
+  quotaRequest?.abort();
+  quotaRequest = null;
   inFlightQuotaFetch = null;
-  inFlightBalanceFetch = null;
+  cancelBalanceFetch();
   activeAuthHeaderOverrides.clear();
   lastObservedSessionUserId = null;
   store = {
@@ -494,6 +481,9 @@ export function getAccountQuotasStoreStateForTests(): {
 }
 
 export function resetAccountQuotasStoreForTests(): void {
+  quotaRequest?.abort();
+  quotaRequest = null;
+  cancelBalanceFetch();
   quotaEpoch = 0;
   balanceEpoch = 0;
   inFlightQuotaFetch = null;
@@ -524,6 +514,38 @@ export function hasActiveTickingCooldown(snapshot: AccountQuotaSnapshot, refNowM
       r.resetAtMs > refNowMs &&
       r.resetAtMs - refNowMs <= 120_000,
   );
+}
+
+function subscribeToQuotas(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+// The source cards and quota panel share one account-scoped request. The cards
+// only observe balance changes, not the quota panel's once-per-second countdown.
+export function useAccountBalances(accountId: string | null) {
+  const ownsSnapshot = () => accountId !== null && lastObservedSessionUserId === accountId;
+  const balances = React.useSyncExternalStore(
+    subscribeToQuotas, () => ownsSnapshot() ? store.cachedBalances : null, () => null,
+  );
+  const loading = React.useSyncExternalStore(
+    subscribeToQuotas, () => ownsSnapshot() && Boolean(inFlightBalanceFetch), () => false,
+  );
+  React.useEffect(() => {
+    if (!accountId || lastObservedSessionUserId !== accountId || inFlightQuotaFetch) return;
+    if (!store.hydrated || !store.snapshot.signedIn) void performQuotaFetch();
+    else void fetchBalancesLazily();
+  }, [accountId]);
+
+  function refresh() {
+    if (!ownsSnapshot() || inFlightBalanceFetch) return;
+    if (!BALANCE_PROVIDERS.some((provider) => hasPersonalBalance(store.snapshot, provider))) {
+      return performQuotaFetch();
+    }
+    return fetchBalancesLazily(true);
+  }
+
+  return { balances, loading, refresh };
 }
 
 export interface UseAccountQuotasOptions {
@@ -568,13 +590,11 @@ export function useAccountQuotas(options?: UseAccountQuotasOptions): {
       setNowMs(Date.now());
       forceRender();
     };
-    listeners.add(listener);
+    const unsubscribe = subscribeToQuotas(listener);
     if (!store.hydrated && !inFlightQuotaFetch) {
       void performQuotaFetch();
     }
-    return () => {
-      listeners.delete(listener);
-    };
+    return unsubscribe;
   }, []);
 
   const offlineProviders = options?.offlineProviders;

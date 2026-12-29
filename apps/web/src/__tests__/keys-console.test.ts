@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act } from 'react';
+import { createEmptyAccountQuotaSnapshot } from '@/lib/model-quota';
+import { invalidateAccountQuotas, resetAccountQuotasStoreForTests } from '@/hooks/use-account-quotas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KeysConsole } from '@/components/keys-console';
 import { EN_KEYS_UI as ui } from '@/components/keys-console-locales/en';
@@ -26,9 +28,6 @@ vi.mock('@/lib/auth-client', () => ({
   authClient: { signIn: { magicLink: state.magic } },
   useSession: () => ({ data: state.session, isPending: false }),
   signOut: async () => {},
-}));
-vi.mock('@/hooks/use-account-quotas', () => ({
-  syncAccountQuotaSessionUser: vi.fn(), invalidateAccountQuotas: vi.fn(), resetAccountQuotas: vi.fn(),
 }));
 vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: vi.fn() }));
 
@@ -83,6 +82,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await probe.unmount();
+  resetAccountQuotasStoreForTests();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -107,6 +107,64 @@ describe('vault actions', () => {
     return probe.all().some(({ props }) => props.children === label ||
       (Array.isArray(props.children) && props.children.includes(label)));
   }
+
+  function serveBalances(first: Promise<Response>) {
+    const reads: RequestInit[] = [];
+    fetcher.mockImplementation(async (url, init) => {
+      if (url === '/api/credentials') return Response.json({ credentials: [{
+        ...storedSlot(), provider: 'openrouter',
+      }] });
+      if (url === '/api/account/model-quotas') return Response.json({
+        ...createEmptyAccountQuotaSnapshot(0), signedIn: true,
+        credentialCounts: { openrouter: 1 }, credentialModes: { openrouter: 'byok' },
+      });
+      if (url === '/api/credentials/balances') {
+        reads.push(init ?? {});
+        return reads.length === 1 ? first : balanceReply('New balance');
+      }
+      return respond(url, init);
+    });
+    return reads;
+  }
+
+  function balanceReply(label: string) {
+    return Response.json({ balances: { openrouter: {
+      ok: true, isFreeTier: true, label, limitRemaining: 3, usageDaily: 2,
+    } } });
+  }
+
+  it('shares the quota panel balance read and refreshes the same snapshot on demand', async () => {
+    const reads = serveBalances(Promise.resolve(balanceReply('Initial balance')));
+    await mount('tab=sources');
+    await act(async () => { await invalidateAccountQuotas(); });
+    expect(reads).toHaveLength(1);
+    expect(poolBadge('Initial balance')).toBe(true);
+    await act(async () => {
+      probe.find('aria-label', getServerMessages('en').keys.refreshBalances)!.props.onClick!();
+    });
+    expect(reads).toHaveLength(2);
+    expect(poolBadge('New balance')).toBe(true);
+    expect(poolBadge('Initial balance')).toBe(false);
+  });
+
+  it('never restores a previous session’s late balance on the provider card', async () => {
+    const pending = Promise.withResolvers<Response>();
+    const reads = serveBalances(pending.promise);
+    await mount('tab=sources');
+    expect(reads).toHaveLength(1);
+    state.session = { user: { id: 'b' } };
+    await probe.render();
+    await act(async () => pending.resolve(balanceReply('Old balance')));
+    expect(poolBadge('Old balance')).toBe(false);
+    expect(poolBadge('New balance')).toBe(true);
+    expect(reads[0]?.signal?.aborted).toBe(true);
+  });
+
+  it('does not probe provider balances just to reveal the first key', async () => {
+    const reads = serveBalances(Promise.resolve(balanceReply('Unused balance')));
+    await mount();
+    expect(reads).toHaveLength(0);
+  });
 
   function poolButton(id: string) {
     return probe.find('data-provider-connect', id)!.props;

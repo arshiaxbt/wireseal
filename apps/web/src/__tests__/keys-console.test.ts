@@ -552,6 +552,15 @@ describe('vault actions', () => {
 });
 
 describe('First key and test request', () => {
+  it.each(SUPPORTED_LOCALES)('keeps CoArena training consent independent of model counts in %s', async (locale) => {
+    const { complianceByGate } = await loadKeysUiStrings(locale);
+    const disclosure = complianceByGate['data-sale-optin'];
+    expect(disclosure.body).toContain(':zdr');
+    expect(disclosure.body).toContain('422');
+    expect(disclosure.body.replace('422', '')).not.toMatch(/[0-9۰-۹٠-٩]/);
+    expect(disclosure.checkbox.trim()).toBeTruthy();
+  });
+
   it.each(SUPPORTED_LOCALES)('keeps the Fish Audio disclosure in %s free of app credit quotas', async (locale) => {
     const disclosure = (await loadKeysUiStrings(locale)).complianceByGate['fish-non-commercial'];
     expect(disclosure.body).toContain(':zdr');

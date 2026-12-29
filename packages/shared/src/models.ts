@@ -606,7 +606,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://coarena.ai',
     keyPrefixHint: 'coarena-api-key',
     freeLimits:
-      '30 RPM / 2 concurrent across 4 free GPT-6 models + DeepSeek V4.1 Flash 1017; Google sign-in, zero card (explicit dataset-licensing opt-in)',
+      '30 RPM · 2 concurrent requests · Google sign-in with explicit dataset-licensing opt-in (zero card)',
     resetSchedule: 'Rolling 24h',
     estimatedDailyRequests: 150,
     estimatedDailyTokens: 300_000,
@@ -615,7 +615,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     privacyPolicy: 'upstream-trains',
     complianceGate: 'data-sale-optin',
     hardStopGuaranteed: true,
-    badgeLabel: '5 Free Models',
+    badgeLabel: '30 RPM · Data licensing',
   },
   kado: {
     id: 'kado',
@@ -671,7 +671,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://blockrun.ai',
     keyPrefixHint: 'keyless',
     freeLimits:
-      'Zero-signup HF0/NVIDIA Inception remote cloud pool (keyless): 10 RPM / 100 RPH across 9 $0 models (zero card)',
+      'Keyless HF0/NVIDIA Inception remote cloud pool · 10 RPM / 100 RPH (zero card)',
     resetSchedule: 'Rolling 24h',
     estimatedDailyRequests: 240,
     estimatedDailyTokens: 400_000,
@@ -817,7 +817,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://getwaterfall.org',
     keyPrefixHint: 'waterfall-key',
     freeLimits:
-      '16 recurring -free models with community daily rate limits; resets 00:00 UTC (zero card, upstream free pools)',
+      'Recurring -free models with community daily rate limits that reset at 00:00 UTC (zero card)',
     resetSchedule: '00:00 UTC',
     estimatedDailyRequests: 150,
     estimatedDailyTokens: 300_000,
@@ -826,7 +826,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     privacyPolicy: 'upstream-trains',
     complianceGate: 'upstream-free-non-zdr',
     hardStopGuaranteed: true,
-    badgeLabel: '16 Free Models',
+    badgeLabel: 'Daily community pool',
   },
   llmtr: {
     id: 'llmtr',
@@ -838,7 +838,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://llmtr.com',
     keyPrefixHint: 'llmtr-api-key',
     freeLimits:
-      'ISO 27001 Turkish gateway: 14 standing $0 models at $0 balance with daily per-model allowance; resets 00:00 UTC (zero card)',
+      'Turkish gateway with a daily per-model allowance at $0 balance · resets at 00:00 UTC (zero card)',
     resetSchedule: '00:00 UTC',
     estimatedDailyRequests: 150,
     estimatedDailyTokens: 300_000,
@@ -847,7 +847,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     privacyPolicy: 'upstream-trains',
     complianceGate: 'upstream-free-non-zdr',
     hardStopGuaranteed: true,
-    badgeLabel: '14 Free Models',
+    badgeLabel: 'Daily per-model limits',
   },
   gonka: {
     id: 'gonka',
@@ -1204,7 +1204,7 @@ export interface WiresealModel {
   readonly isElite: boolean;
   /** True for frontier/flagship standouts across all providers (powers crisp UI Flagship filter). */
   readonly isFlagship?: boolean;
-  /** True for 2026 fast/high-volume/tool-calling/routing models optimized for Subagent workers. */
+  /** True for models optimized for subagent workloads. */
   readonly isSubagent?: boolean;
   readonly supportsLogprobs: boolean;
   readonly supportsTools: boolean;
@@ -1572,7 +1572,7 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
 export const parseModelChain = parseInlineModelChain;
 
 /**
- * Tier 1 — 12 live-verified 1-Click OpenRouter Free PKCE (`:free`, zero card, zero KYC) models.
+ * Tier 1 — OpenRouter Free PKCE (`:free`, zero card, zero KYC) models.
  * Every route strictly enforces `requiresUserCredential: true` (Zero-Operator-AI-Spend) and
  * recurring `$0.00` quotas across all failover providers.
  */
@@ -5167,12 +5167,12 @@ export const ALL_MODELS: readonly WiresealModel[] = [
 /** Semantic alias of ALL_MODELS for V2/V2.5 consumers. */
 export const CURATED_MODELS: readonly CuratedModel[] = ALL_MODELS;
 
-/** Featured 33 models across 11 major AI labs (`popularityRank` 1..33). */
+/** Featured models in catalog order. */
 export const FEATURED_TOP_MODELS: readonly WiresealModel[] = ALL_MODELS.filter(
   (m) => m.isFeaturedTop,
 );
 
-/** Remaining 13 specialist AI lab models (`popularityRank` 34..46). */
+/** Catalog models outside the featured selection. */
 export const SPECIALIST_EXTRA_MODELS: readonly WiresealModel[] = ALL_MODELS.filter(
   (m) => !m.isFeaturedTop,
 );
@@ -5245,7 +5245,7 @@ export const STARTER_COMBO_TEMPLATES: readonly StarterComboTemplate[] = [
 ] as const;
 
 /**
- * Curated semantic aliases targeting active live-verified 2026 100% $0.00 recurring Wireseal models.
+ * Semantic aliases for recurring $0.00 models. Runtime availability is evaluated separately.
  * Fallbacks are ONLY used when caller explicitly sets `X-Wireseal-Allow-Fallback: true`.
  */
 export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [

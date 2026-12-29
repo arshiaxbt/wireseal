@@ -542,7 +542,7 @@ async function probeProviderCredential(
         url: 'https://coarena.ai/api/v1/models',
         apiKey,
         providerLabel: 'CoArena',
-        successDetail: 'CoArena endpoint reachable & key accepted (4 free GPT-6 models).',
+        successDetail: 'CoArena catalog reached.',
         signal,
       });
 
@@ -641,7 +641,7 @@ async function probeProviderCredential(
         url: 'https://api.getwaterfall.org/v1/models',
         apiKey,
         providerLabel: 'Waterfall',
-        successDetail: 'Waterfall Free API key verified (16 recurring -free models).',
+        successDetail: 'Waterfall catalog reached.',
         signal,
       });
 
@@ -650,7 +650,7 @@ async function probeProviderCredential(
         url: 'https://llmtr.com/v1/models',
         apiKey,
         providerLabel: 'LLMTR',
-        successDetail: 'LLMTR Free API key verified (14 standing $0 models).',
+        successDetail: 'LLMTR catalog reached.',
         signal,
       });
 

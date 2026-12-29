@@ -55,7 +55,7 @@ const PT_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'data-sale-optin': {
     title: 'CoArena Dados-por-Inferência (Não-ZDR · Licenciamento de Dados)',
-    body: 'A CoArena financia 4 modelos GPT-6 gratuitos registrando e licenciando prompts e respostas anonimizados para treino de IA. Bloqueado automaticamente (HTTP 422) em :zdr. Desative quando quiser desconectando a CoArena ou removendo sua chave.',
+    body: 'A CoArena financia o acesso gratuito registrando e licenciando prompts e respostas anonimizados para treino de IA. Bloqueado automaticamente (HTTP 422) em :zdr. Desative quando quiser desconectando a CoArena ou removendo sua chave.',
     checkbox: 'Entendo que prompts enviados à CoArena podem ser registrados e licenciados para treino (não-ZDR) e não enviarei segredos ou dados privados.',
   },
   'ad-funded-non-zdr': {

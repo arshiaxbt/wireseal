@@ -55,7 +55,7 @@ const TR_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'data-sale-optin': {
     title: 'CoArena Çıkarım Karşılığı Veri (ZDR Dışı · Veri Lisanslama)',
-    body: 'CoArena, anonimleştirilmiş istemleri ve yanıtları yapay zekâ eğitimi için kaydedip lisanslayarak 4 ücretsiz GPT-6 modelini finanse eder. :zdr etkinken otomatik engellenir (HTTP 422). CoArena’yı bağlı bırakmayarak veya anahtarınızı kaldırarak dilediğiniz zaman çıkabilirsiniz.',
+    body: 'CoArena, anonimleştirilmiş istemleri ve yanıtları yapay zekâ eğitimi için kaydedip lisanslayarak ücretsiz erişimi finanse eder. :zdr etkinken otomatik engellenir (HTTP 422). CoArena’yı bağlı bırakmayarak veya anahtarınızı kaldırarak dilediğiniz zaman çıkabilirsiniz.',
     checkbox: 'CoArena istemlerinin eğitim için kaydedilip lisanslanabileceğini (ZDR dışı) anlıyorum; sır veya özel veri göndermeyeceğim.',
   },
   'ad-funded-non-zdr': {

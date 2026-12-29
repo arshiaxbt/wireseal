@@ -55,7 +55,7 @@ const JA_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'data-sale-optin': {
     title: 'CoArena Data-for-Inference（非ZDR・データライセンス）',
-    body: 'CoArenaは匿名化したプロンプトと応答をAI学習用に記録・ライセンス提供することで無料のGPT-6モデル4種を提供しています。:zdr 指定時は自動ブロック（HTTP 422）されます。未接続のままにするかキーを削除すればいつでもオプトアウトできます。',
+    body: 'CoArenaは匿名化したプロンプトと応答をAI学習用に記録・ライセンス提供することで無料の推論サービスを提供しています。:zdr 指定時は自動ブロック（HTTP 422）されます。未接続のままにするかキーを削除すればいつでもオプトアウトできます。',
     checkbox: 'CoArenaでプロンプトが学習用に記録・ライセンスされる（非ZDR）ことを理解し、シークレットや機密データを送信しません。',
   },
   'ad-funded-non-zdr': {

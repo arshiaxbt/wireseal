@@ -99,6 +99,16 @@ import {
 } from '../index.js';
 
 describe('Recurring zero-card model catalog, providers and aliases', () => {
+  it('keeps volatile model totals out of provider limits and badges', () => {
+    for (const meta of PROVIDER_LIST) {
+      expect.soft([meta.freeLimits, meta.badgeLabel].join(' '), meta.id).not.toMatch(
+        /\b\d+ (?:free |standing |recurring |\$0 |-free |GPT-\S+ )*models\b/i,
+      );
+    }
+    expect(PROVIDER_METADATA.coarena.complianceGate).toBe('data-sale-optin');
+    expect(PROVIDER_METADATA.coarena.freeLimits).toMatch(/licens/i);
+  });
+
   it('keeps volatile route counts, ranks and marketing dates out of evergreen card copy', () => {
     for (const model of [...ALL_MODELS, ...MEDIA_MODELS]) {
       const copy = [model.bestFor, model.description, 'specLabel' in model ? model.specLabel : ''].join(' ');

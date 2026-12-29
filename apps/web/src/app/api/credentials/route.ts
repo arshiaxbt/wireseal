@@ -116,7 +116,7 @@ const COMPLIANCE_GATE_ERRORS: Readonly<Record<ComplianceGate, string>> = {
   'cartesia-non-commercial':
     'Cartesia Sonic Free tier (20K credits/mo) requires attesting to non-commercial development use.',
   'data-sale-optin':
-    'CoArena Free (4 free GPT-6 models) requires acknowledging explicit dataset-licensing and prompt training opt-in terms (blocked when :zdr is active).',
+    'CoArena Free requires acknowledging explicit dataset-licensing and prompt training opt-in terms (blocked when :zdr is active).',
   'ad-funded-non-zdr':
     'Kado Ad-Funded free tier (1,000 RPD) requires acknowledging ad-funded non-ZDR prompt logging terms (blocked when :zdr is active).',
   'volunteer-gpu-non-zdr':

@@ -45,6 +45,13 @@ describe('credential probes', () => {
     }));
   }
 
+  it.each(['coarena', 'waterfall', 'llmtr'])('does not claim a static number of available models after checking %s', async (provider) => {
+    vi.stubGlobal('fetch', async () => Response.json({ data: [] }));
+    const result = await (await probe(provider)).json();
+    expect(result.valid).toBe(true);
+    expect(result.detail).not.toMatch(/\d+ .*models/i);
+  });
+
   it.each([200, 404, 405])('keeps Fish Audio on its free API without inventing a credit balance (wallet HTTP %i)', async (status) => {
     const models: Array<string | null> = [];
     vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {

@@ -55,7 +55,7 @@ const ZH_COMPLIANCE_BY_GATE: Readonly<Record<ComplianceGate, ComplianceItem>> = 
   },
   'data-sale-optin': {
     title: 'CoArena 数据换推理（非 ZDR · 数据授权）',
-    body: 'CoArena 通过记录并授权匿名提示词与回复用于训练来资助 4 个免费 GPT-6 模型。开启 :zdr 时自动拦截（HTTP 422）。保持未连接或移除密钥即可退出。',
+    body: 'CoArena 通过记录并授权匿名提示词与回复用于训练来资助 免费推理。开启 :zdr 时自动拦截（HTTP 422）。保持未连接或移除密钥即可退出。',
     checkbox: '我理解 CoArena 可能记录并授权提示词用于训练（非 ZDR），且绝不发送机密或隐私数据。',
   },
   'ad-funded-non-zdr': {

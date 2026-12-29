@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readWebRequest } from '@/lib/read-web-request';
 import { sha256Hex } from '@wireseal/shared';
 import { apikey, createNeonHttpDb } from '@wireseal/db';
 import { eq } from 'drizzle-orm';
@@ -16,48 +17,11 @@ const REVOKE_RESPONSE_HEADERS = {
 
 const MAX_REVOKE_BODY_BYTES = 16 * 1024;
 
-async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
-  const declaredLength = Number.parseInt(request.headers.get('content-length') ?? '', 10);
-  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-    return null;
-  }
-  const reader = request.body?.getReader();
-  if (!reader) {
-    const text = await request.text();
-    return new TextEncoder().encode(text).byteLength <= maxBytes ? text : null;
-  }
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    chunks.push(value);
-  }
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(merged);
-}
-
 async function parseTokenField(request: Request): Promise<string | null> {
   const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
-  let text: string | null;
-  try {
-    text = await readBoundedText(request, MAX_REVOKE_BODY_BYTES);
-  } catch {
-    return null;
-  }
-  if (!text) return null;
-  const trimmed = text.trim();
+  const body = await readWebRequest(request, MAX_REVOKE_BODY_BYTES);
+  if (!body.ok) return null;
+  const trimmed = body.text.trim();
   if (!trimmed) return null;
 
   if (

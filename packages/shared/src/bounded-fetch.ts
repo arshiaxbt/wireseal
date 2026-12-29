@@ -6,7 +6,9 @@ interface ReadOptions {
   readonly startedAt?: number;
 }
 
-function discard(response: Response): void {
+type ReadableBody = Pick<Response, 'body' | 'headers'>;
+
+function discard(response: ReadableBody): void {
   // A tee or a stalled transport can keep the cancellation promise pending.
   void response.body?.cancel().catch(() => undefined);
 }
@@ -19,7 +21,7 @@ function checkLimit(bytes: number, maxBytes: number): void {
 
 /** Measure the first nonempty bytes and cap the decoded transport stream, including chunked replies. */
 export async function readBoundedText(
-  response: Response,
+  response: ReadableBody,
   { maxBytes, signal, startedAt = Date.now() }: ReadOptions,
 ) {
   try {

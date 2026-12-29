@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readWebRequest } from '@/lib/read-web-request';
 import { NextResponse } from 'next/server';
 import { toNextJsHandler } from 'better-auth/next-js';
 import { bytesToBase64Url } from '@wireseal/shared';
@@ -52,6 +53,7 @@ function extractClientIp(request: Request): string | null {
 async function handleAuthRequest(request: Request): Promise<Response> {
   try {
     const url = new URL(request.url);
+    let authRequest = request;
 
     // Fast-path anonymous get-session: avoid instantiating Better Auth / Drizzle / Neon Postgres
     // when the browser has no session cookie and no Authorization header.
@@ -144,10 +146,18 @@ async function handleAuthRequest(request: Request): Promise<Response> {
       }
 
       let token = request.headers.get('x-turnstile-token')?.trim() || undefined;
+      const input = await readWebRequest(request, 64 * 1024);
+      if (!input.ok) {
+        const oversized = input.reason === 'too_large';
+        const message = oversized ? 'Magic link request exceeds 64 KiB.' : 'Unreadable magic link request.';
+        return withPrivateCacheHeaders(NextResponse.json(
+          { code: oversized ? 'payload_too_large' : 'invalid_json', error: message, message },
+          { status: oversized ? 413 : 400 },
+        ));
+      }
       let emailFromBody: string | undefined;
       try {
-        const cloned = request.clone();
-        const body = (await cloned.json()) as
+        const body = JSON.parse(input.text) as
           | { turnstileToken?: unknown; email?: unknown }
           | null;
         if (!token && body && typeof body.turnstileToken === 'string' && body.turnstileToken.trim()) {
@@ -241,10 +251,17 @@ async function handleAuthRequest(request: Request): Promise<Response> {
           ),
         );
       }
+
+      // Forward the checked body without teeing the original stream.
+      const headers = new Headers(request.headers);
+      headers.delete('content-length');
+      authRequest = new Request(request.url, {
+        method: request.method, headers, body: input.text, signal: request.signal,
+      });
     }
 
     const auth = await getAuth(url);
-    return withPrivateCacheHeaders(await auth.handler(request));
+    return withPrivateCacheHeaders(await auth.handler(authRequest));
   } catch {
     return withPrivateCacheHeaders(
       NextResponse.json({ error: 'Authentication service error.' }, { status: 500 }),

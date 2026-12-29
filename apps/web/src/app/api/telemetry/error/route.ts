@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse } from 'next/server';
-import { readBoundedText } from '@wireseal/shared';
+import { readWebRequest } from '@/lib/read-web-request';
 import { boundaryReport } from '@/lib/error-report';
 import { captureSentryException } from '@wireseal/shared/telemetry/sentry';
 import { getCloudflareExecutionContext, readRuntimeEnvVar } from '@/lib/runtime-env';
@@ -51,25 +51,6 @@ function checkRateLimit(ip: string, now: number): boolean {
   return true;
 }
 
-async function readBoundedPayloadText(request: Request, maxBytes: number) {
-  const controller = new AbortController();
-  const cancel = () => controller.abort();
-  if (request.signal.aborted) cancel();
-  request.signal.addEventListener('abort', cancel, { once: true });
-  const timer = setTimeout(cancel, 5_000);
-  try {
-    const { rawResponseBody } = await readBoundedText(new Response(request.body, { headers: request.headers }), {
-      maxBytes, signal: controller.signal,
-    });
-    return { ok: true, text: rawResponseBody } as const;
-  } catch (error) {
-    return { ok: false, reason: error instanceof RangeError ? 'too_large' : 'read_error' } as const;
-  } finally {
-    clearTimeout(timer);
-    request.signal.removeEventListener('abort', cancel);
-  }
-}
-
 export async function POST(request: Request) {
   const ip = extractClientIp(request);
   if (!checkRateLimit(ip, Date.now())) {
@@ -79,7 +60,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const readResult = await readBoundedPayloadText(request, MAX_PAYLOAD_BYTES);
+  const readResult = await readWebRequest(request, MAX_PAYLOAD_BYTES);
   if (!readResult.ok) {
     if (readResult.reason === 'too_large') {
       return NextResponse.json(

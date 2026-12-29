@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readWebRequest } from '@/lib/read-web-request';
 import { NextResponse, type NextRequest } from 'next/server';
 import { ALL_MODELS, PROVIDER_LIST } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
@@ -11,55 +12,6 @@ import {
 } from '@/lib/site-search-corpus';
 
 const MAX_SEARCH_POST_BODY_BYTES = 8 * 1024; // 8 KiB
-
-async function readBoundedRequestText(
-  request: Request,
-  maxBytes = MAX_SEARCH_POST_BODY_BYTES,
-): Promise<{ readonly ok: true; readonly text: string } | { readonly ok: false }> {
-  const contentLengthHeader = request.headers.get('content-length');
-  if (contentLengthHeader !== null) {
-    const declaredLength = Number.parseInt(contentLengthHeader, 10);
-    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-      return { ok: false };
-    }
-  }
-
-  if (!request.body) {
-    return { ok: true, text: '' };
-  }
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        totalBytes += value.byteLength;
-        if (totalBytes > maxBytes) {
-          await reader.cancel().catch(() => {});
-          return { ok: false };
-        }
-        chunks.push(value);
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  if (chunks.length === 0) {
-    return { ok: true, text: '' };
-  }
-  const merged = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return { ok: true, text: new TextDecoder().decode(merged) };
-}
 
 function formatMarkdownResults(query: string, results: readonly ScoredSearchDoc[]): string {
   const safeTitleQuery = sanitizeSearchQuery(query)
@@ -184,19 +136,20 @@ export function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const bodyRead = await readBoundedRequestText(request, MAX_SEARCH_POST_BODY_BYTES);
+  const bodyRead = await readWebRequest(request, MAX_SEARCH_POST_BODY_BYTES);
   if (!bodyRead.ok) {
+    const oversized = bodyRead.reason === 'too_large';
     return NextResponse.json(
       {
         type: 'error',
         error: {
-          message: `Request body exceeds maximum size of ${MAX_SEARCH_POST_BODY_BYTES} bytes (8 KiB).`,
+          message: oversized ? `Request body exceeds maximum size of ${MAX_SEARCH_POST_BODY_BYTES} bytes (8 KiB).` : 'Request body was interrupted or unreadable.',
           type: 'invalid_request_error',
-          code: 'payload_too_large',
+          code: oversized ? 'payload_too_large' : 'invalid_body',
         },
       },
       {
-        status: 413,
+        status: oversized ? 413 : 400,
         headers: {
           ...SHARED_SEARCH_HEADERS,
           'Cache-Control': 'no-store',

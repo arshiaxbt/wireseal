@@ -28,7 +28,7 @@ import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import {
   countLiveCatalogModels,
-  evaluateRouteHealth,
+  getLiveModelRoutes,
   toOfflineProviderSet,
 } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
@@ -55,20 +55,7 @@ function entryHasLiveZdrRoute(
   entry: EnrichedModelEntry,
   offlineProviderSet: ReadonlySet<UpstreamProviderId>,
 ): boolean {
-  if (!entry.liveAvailable || entry.healthState === 'pruned') return false;
-  const activeRoute = entry.model.routes.find((r) => r.provider === entry.activeProvider);
-  if (
-    activeRoute &&
-    activeRoute.privacyPolicy === 'zdr' &&
-    evaluateRouteHealth(activeRoute, { offlineProviders: offlineProviderSet }).live
-  ) {
-    return true;
-  }
-  return entry.model.routes.some(
-    (r) =>
-      r.privacyPolicy === 'zdr' &&
-      evaluateRouteHealth(r, { offlineProviders: offlineProviderSet }).live,
-  );
+  return getLiveModelRoutes(entry, offlineProviderSet, true).length > 0;
 }
 
 function getStatusSortRank(entry: EnrichedModelEntry): number {
@@ -263,7 +250,10 @@ export function StatusRegistry() {
         if (filter === 'zdr' && !entryHasLiveZdrRoute(entry, offlineProviderSet)) {
           return false;
         }
-        if (filter === 'oauth' && !isModelOAuthAccessible(entry.model)) return false;
+        if (filter === 'oauth' && !isModelOAuthAccessible({
+          ...entry.model,
+          routes: getLiveModelRoutes(entry, offlineProviderSet),
+        })) return false;
 
         if (q) {
           const maker = formatModelMaker(entry.model).toLowerCase();

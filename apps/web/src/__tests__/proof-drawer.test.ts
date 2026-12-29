@@ -67,6 +67,16 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+it('drops the ZDR badge on a route-specific outage without losing the standard offer', async () => {
+  expect(probe.find('children', 'ZDR')).toBeDefined();
+  const offlineRouteKeys = model.routes.filter(r => r.privacyPolicy === 'zdr')
+    .map(r => r.provider + ':' + r.upstreamModelId);
+  state.proofTarget = { modelEntry: { ...target().modelEntry, offlineRouteKeys } };
+  await probe.render();
+  expect(probe.find('children', 'ZDR')).toBeUndefined();
+  expect(probe.button(copy.runLive)).toBeDefined();
+});
+
 it('uses the calibrated challenge by default and sends explicit custom prompts only', async () => {
   await run();
   expect(requestAt().prompt).toBeUndefined();

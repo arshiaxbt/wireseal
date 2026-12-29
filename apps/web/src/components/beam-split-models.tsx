@@ -28,7 +28,6 @@ import {
 } from 'lucide-react';
 import {
   getNeverStopChainForModel,
-  PROVIDER_METADATA,
   type UpstreamProviderId,
   type WiresealModel,
 } from '@wireseal/shared/models';
@@ -39,7 +38,12 @@ import {
 } from '@wireseal/shared/media-models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
-import { evaluateMediaModelAvailability } from '@/lib/live-availability';
+import {
+  evaluateMediaModelAvailability,
+  getLiveModelRoutes,
+  summarizeRoutePrivacy,
+  type EvaluableRoute,
+} from '@/lib/live-availability';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
 import { useWireseal } from './app-providers';
@@ -352,18 +356,19 @@ export function BeamSplitModels() {
     );
   };
 
-  const allModels = React.useMemo(
-    () => directory.models.filter((entry) => entry.liveAvailable !== false),
-    [directory.models],
-  );
-  const offlineLlmModels = React.useMemo(
-    () => directory.models.filter((entry) => entry.liveAvailable === false),
-    [directory.models],
-  );
   const offlineProviderSet = React.useMemo(
     () => new Set<UpstreamProviderId>(directory.offlineProviders ?? []),
     [directory.offlineProviders],
   );
+  const { allModels, offlineLlmModels } = React.useMemo(() => {
+    const allModels: EnrichedModelEntry[] = [];
+    const offlineLlmModels: EnrichedModelEntry[] = [];
+    for (const entry of directory.models) {
+      const live = getLiveModelRoutes(entry, offlineProviderSet).length > 0;
+      (live ? allModels : offlineLlmModels).push(entry);
+    }
+    return { allModels, offlineLlmModels };
+  }, [directory.models, offlineProviderSet]);
   const liveMediaModels = React.useMemo(
     () =>
       MEDIA_MODELS.filter(
@@ -850,8 +855,8 @@ export function BeamSplitModels() {
           !modelMatchesSingleRouteFilters(m.routes, {
             accessFilter,
             zdrOnly,
-            requireLiveRoute: !showOffline,
-            offlineProviders: showOffline ? null : offlineProviderSet,
+            requireLiveRoute: !showOffline || readyNowOnly,
+            offlineProviders: offlineProviderSet,
             readyProviders: getReadyProvidersForQuota(mediaQuota),
           })
         ) {
@@ -894,8 +899,8 @@ export function BeamSplitModels() {
           !modelMatchesSingleRouteFilters(m.routes, {
             accessFilter,
             zdrOnly,
-            requireLiveRoute: !showOffline,
-            offlineProviders: showOffline ? null : offlineProviderSet,
+            requireLiveRoute: !showOffline || readyNowOnly,
+            offlineProviders: offlineProviderSet,
             readyProviders: getReadyProvidersForQuota(mediaQuota),
           })
         ) {
@@ -942,6 +947,7 @@ export function BeamSplitModels() {
         );
         if (
           !modelMatchesSingleRouteFilters(entry.model.routes, {
+            entry,
             accessFilter,
             zdrOnly,
             requireLiveRoute: true,
@@ -1057,10 +1063,11 @@ export function BeamSplitModels() {
 
         if (
           !modelMatchesSingleRouteFilters(entry.model.routes, {
+            entry,
             accessFilter,
             zdrOnly,
-            requireLiveRoute: !showOffline,
-            offlineProviders: showOffline ? null : offlineProviderSet,
+            requireLiveRoute: !showOffline || readyNowOnly,
+            offlineProviders: offlineProviderSet,
             readyProviders: getReadyProvidersForQuota(llmQuota),
           })
         ) {
@@ -1115,6 +1122,7 @@ export function BeamSplitModels() {
         }
         if (
           !modelMatchesSingleRouteFilters(entry.model.routes, {
+            entry,
             accessFilter,
             zdrOnly,
             requireLiveRoute: false,
@@ -1540,6 +1548,28 @@ export function BeamSplitModels() {
     );
   };
 
+  const renderPrivacy = (catalog: readonly EvaluableRoute[], live: readonly EvaluableRoute[]) => {
+    const policy = summarizeRoutePrivacy(catalog, live);
+    if (!policy) return null;
+    const label = policy === 'zdr' ? `ZDR · ${t.observatory.modelOnly}`
+      : policy === 'zdr-optional' ? ':zdr'
+      : policy === 'upstream-logs-no-train' ? t.proofDrawer.logs : t.proofDrawer.trains;
+    return (
+      <span
+        dir="auto"
+        className={cn(
+          'rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-medium',
+          policy === 'zdr' ? 'border-verified-border bg-verified-bg text-verified'
+            : policy === 'zdr-optional' ? 'border-verified-border/60 bg-verified-bg/40 text-verified'
+            : policy === 'upstream-logs-no-train' ? 'border-border bg-surface text-secondary-foreground'
+            : 'border-degraded/45 bg-degraded/10 text-degraded',
+        )}
+      >
+        {label}
+      </span>
+    );
+  };
+
   const renderModelRow = (entry: EnrichedModelEntry, showBrandIcon: boolean) => {
     const { model } = entry;
     const isOpen = expandedId === model.id;
@@ -1555,11 +1585,8 @@ export function BeamSplitModels() {
     const displayName = showBrandIcon ? model.name : nameParts.rest;
     const brandKey = getModelBrandKey(model);
     const ctxLabel = formatContextLength(model.contextLength);
-    const liveRoutes =
-      offlineProviderSet.size > 0
-        ? model.routes.filter((r) => !offlineProviderSet.has(r.provider))
-        : model.routes;
-    const effectiveRoutes = liveRoutes.length > 0 ? liveRoutes : model.routes;
+    const liveRoutes = getLiveModelRoutes(entry, offlineProviderSet);
+    const effectiveRoutes = zdrOnly ? liveRoutes.filter(r => r.privacyPolicy === 'zdr') : liveRoutes;
     const uniquePools = Array.from(
       new Set(effectiveRoutes.map((r) => formatProviderShort(r.provider))),
     );
@@ -1646,7 +1673,7 @@ export function BeamSplitModels() {
                     {ui.dataSaleBadge}
                   </span>
                 )}
-                {!entry.liveAvailable && (
+                {!liveRoutes.length && (
                   <span className="w-fit shrink-0 font-mono text-[10px] text-failed">
                     {t.common.offline}
                   </span>
@@ -1888,38 +1915,7 @@ export function BeamSplitModels() {
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-muted-foreground">{t.home.autoFailoverPools}</span>
-                      {(() => {
-                        const allZdr =
-                          model.routes.length > 0 &&
-                          model.routes.every((r) => r.privacyPolicy === 'zdr');
-                        const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
-                        const hasLogsNoTrain =
-                          !hasZdr &&
-                          model.routes.some((r) => r.privacyPolicy === 'upstream-logs-no-train');
-                        return (
-                          <span
-                            dir="ltr"
-                            className={cn(
-                              'rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-medium',
-                              allZdr
-                                ? 'border-verified-border bg-verified-bg text-verified'
-                                : hasZdr
-                                  ? 'border-verified-border/60 bg-verified-bg/40 text-verified'
-                                  : hasLogsNoTrain
-                                    ? 'border-border bg-surface text-secondary-foreground'
-                                    : 'border-degraded/45 bg-degraded/10 text-degraded',
-                            )}
-                          >
-                            {allZdr
-                              ? 'ZDR (All Routes)'
-                              : hasZdr
-                                ? 'ZDR-Capable (:zdr)'
-                                : hasLogsNoTrain
-                                  ? 'Logs · No Train'
-                                  : 'Non-ZDR / Trains'}
-                          </span>
-                        );
-                      })()}
+                      {renderPrivacy(model.routes, liveRoutes)}
                     </div>
                     {modelQuota.routes.length > 0 ? (
                       <div data-model-route-quotas={model.id} className="space-y-1 pt-0.5">
@@ -2193,11 +2189,8 @@ export function BeamSplitModels() {
     const mediaAvailability = evaluateMediaModelAvailability(media, {
       offlineProviders: offlineProviderSet,
     });
-    const liveMediaRoutes =
-      offlineProviderSet.size > 0
-        ? media.routes.filter((r) => !offlineProviderSet.has(r.provider))
-        : media.routes;
-    const effectiveMediaRoutes = liveMediaRoutes.length > 0 ? liveMediaRoutes : media.routes;
+    const liveMediaRoutes = mediaAvailability.routes.filter(r => r.live);
+    const effectiveMediaRoutes = zdrOnly ? liveMediaRoutes.filter(r => r.privacyPolicy === 'zdr') : liveMediaRoutes;
     const uniqueProviders = [
       ...new Set(effectiveMediaRoutes.map((r) => formatProviderShort(r.provider))),
     ];
@@ -2380,37 +2373,7 @@ export function BeamSplitModels() {
                       <span>
                         {t.home.zeroCardPools} · {media.releasedAt}
                       </span>
-                      {(() => {
-                        const hasZdr = media.routes.some(
-                          (r) => PROVIDER_METADATA[r.provider]?.privacyPolicy === 'zdr',
-                        );
-                        const hasLogsNoTrain =
-                          !hasZdr &&
-                          media.routes.some(
-                            (r) =>
-                              PROVIDER_METADATA[r.provider]?.privacyPolicy ===
-                              'upstream-logs-no-train',
-                          );
-                        return (
-                          <span
-                            dir="ltr"
-                            className={cn(
-                              'rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] font-medium',
-                              hasZdr
-                                ? 'border-verified-border bg-verified-bg text-verified'
-                                : hasLogsNoTrain
-                                  ? 'border-border bg-surface text-secondary-foreground'
-                                  : 'border-degraded/45 bg-degraded/10 text-degraded',
-                            )}
-                          >
-                            {hasZdr
-                              ? 'ZDR'
-                              : hasLogsNoTrain
-                                ? 'Logs · No Train'
-                                : 'Non-ZDR / Trains'}
-                          </span>
-                        );
-                      })()}
+                      {renderPrivacy(media.routes, liveMediaRoutes)}
                     </div>
                     {mediaQuota.routes.length > 0 ? (
                       <div data-model-route-quotas={media.id} className="space-y-1 pt-0.5">

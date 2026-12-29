@@ -286,6 +286,25 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
   });
 
   describe('2. GET /api/models Auto-Hides Offline Models by Default & Supports ?include_offline=true', () => {
+    it('requires a live route on the requested provider for multi-provider models', async () => {
+      const kv = createMemoryKv();
+      kv.store.set(KV_QUARANTINE_INCIDENTS_KEY, '[]');
+      kv.store.set(KV_MODELS_STATUS_KEY, JSON.stringify(buildBaselineStatusSnapshot()));
+      kv.store.set(KV_CATALOG_LIVE_KEY, JSON.stringify({
+        version: 2,
+        providers: { 'nous-portal': { ids: [], source: 'provider-offline', syncedAt: new Date().toISOString() } },
+      }));
+      mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
+      const id = 'upstage/solar-mini-4-5-free';
+      const models = async (filters: string) => {
+        const res = await getModels(new Request('https://wireseal.dev/api/models?q=' + id + filters));
+        return (await res.json() as { models: Array<{ id: string; liveAvailable: boolean }> }).models;
+      };
+      expect((await models('&provider=nous-portal')).some(m => m.id === id)).toBe(false);
+      expect((await models('&provider=kilo-gateway')).find(m => m.id === id)?.liveAvailable).toBe(true);
+      expect((await models('&provider=nous-portal&include_offline=1')).some(m => m.id === id)).toBe(true);
+    });
+
     it('excludes liveAvailable: false models by default and returns them with ?include_offline=true', async () => {
       const kv = createMemoryKv();
       kv.store.set(KV_QUARANTINE_INCIDENTS_KEY, '[]');
@@ -449,7 +468,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
 
     it('auto-hides offline models & offline media routes across /models, /chat, and Cmd+K while keeping /status transparent', () => {
       // /models filters both LLM models and MEDIA_MODELS
-      expect(modelsSrc).toContain('directory.models.filter((entry) => entry.liveAvailable !== false)');
+      expect(modelsSrc).toContain('getLiveModelRoutes(entry, offlineProviderSet).length > 0');
       expect(modelsSrc).toContain('new Set<UpstreamProviderId>(directory.offlineProviders ?? [])');
       expect(modelsSrc).toContain('const totalCatalogCount = allModels.length + liveMediaModels.length');
 

@@ -29,7 +29,7 @@ import {
   type LiveVerifyApiResponse,
 } from '@/lib/verify-client';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
-import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
+import { getLiveModelRoutes, toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { Badge } from './ui/badge';
@@ -314,9 +314,8 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
         ? `npx wireseal-verify diff ${entry.model.id} --provider ${entry.activeProvider} --byok $OFFICIAL_KEY`
         : 'npx wireseal-verify log-verify';
 
-  const routes = entry?.model.routes.filter(r => !zdrOnly || r.privacyPolicy === 'zdr') ?? [];
-  const oauth = entry ? getModelDirectOAuthStart({ ...entry.model, routes }) : null;
-  const directOAuth = oauth && routes.some(r => r.provider === oauth.provider) ? oauth : null;
+  const routes = entry ? getLiveModelRoutes(entry, offlineProviderSet, zdrOnly) : [];
+  const directOAuth = entry ? getModelDirectOAuthStart({ ...entry.model, routes }) : null;
   const primaryProvider = routes.find(r => r.provider === entry?.activeProvider)?.provider ?? routes[0]?.provider;
   const setupHref = entry
     ? `${localizePath('/keys', locale)}?model=${encodeURIComponent(entry.model.id)}` +
@@ -395,21 +394,12 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
                     </span>
                   )}
 
-                  {!(
-                    !entry.liveAvailable ||
-                    entry.healthState === 'pruned' ||
-                    entry.verificationState === 'offline'
-                  ) &&
-                    entry.model.routes.some(
-                      (r) =>
-                        r.privacyPolicy === 'zdr' &&
-                        evaluateRouteHealth(r, { offlineProviders: offlineProviderSet }).live,
-                    ) && (
-                      <>
-                        <span className="text-border-strong">·</span>
-                        <span className="text-verified">ZDR</span>
-                      </>
-                    )}
+                  {routes.some((r) => r.privacyPolicy === 'zdr') && (
+                    <>
+                      <span className="text-border-strong">·</span>
+                      <span className="text-verified">ZDR</span>
+                    </>
+                  )}
                 </div>
 
                 <h2

@@ -11,6 +11,7 @@ import {
 } from '@wireseal/shared/media-models';
 import {
   routeMatchesLiveFilters,
+  type DirectoryRouteHealth,
   type EvaluableRoute,
 } from '@/lib/live-availability';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
@@ -60,6 +61,7 @@ export function matchesAccessFilter(
 }
 
 export interface SingleRouteFilterOptions {
+  readonly entry?: DirectoryRouteHealth;
   readonly accessFilter: AccessFilter | null;
   readonly zdrOnly: boolean;
   readonly requireLiveRoute: boolean;
@@ -80,6 +82,7 @@ export function modelMatchesSingleRouteFilters(
   return routes.some((route) => {
     if (
       !routeMatchesLiveFilters(route, {
+        entry: options.entry,
         offlineProviders,
         noSignupOnly: accessFilter === 'no-signup',
         zdrOnly,

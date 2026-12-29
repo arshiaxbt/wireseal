@@ -27,7 +27,7 @@ import {
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { IncidentRecord, QuantizationSummary } from '@wireseal/shared/trust-score';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
-import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
+import { getLiveModelRoutes, toOfflineProviderSet } from '@/lib/live-availability';
 import { verifyReceiptProofInBrowser, type BrowserProof } from '@/lib/verify-client';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { useWireseal } from './app-providers';
@@ -1302,14 +1302,9 @@ export function VerifyLedger({
                 check?.proof &&
                   (!check.proof.signature.ok || check.proof.merkle.status === 'failed'),
               );
-              const isOnline = entry.liveAvailable && entry.healthState !== 'pruned';
-              const hasLiveZdrRoute =
-                isOnline &&
-                entry.model.routes.some(
-                  (r) =>
-                    r.privacyPolicy === 'zdr' &&
-                    evaluateRouteHealth(r, { offlineProviders: offlineProviderSet }).live,
-                );
+              const liveRoutes = getLiveModelRoutes(entry, offlineProviderSet);
+              const isOnline = liveRoutes.length > 0;
+              const hasLiveZdrRoute = liveRoutes.some((r) => r.privacyPolicy === 'zdr');
               return (
                 <div
                   key={entry.model.id}

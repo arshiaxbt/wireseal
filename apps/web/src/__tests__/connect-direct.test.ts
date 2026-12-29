@@ -3,6 +3,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { exportPublicJwk, generateEd25519KeyPair, generateReceiptId, sha256Hex, signReceipt } from '@wireseal/shared/crypto/receipt';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
+import { ALL_MODELS, type WiresealModel } from '@wireseal/shared/models';
 import { ConnectGuide } from '@/components/connect-guide';
 import { resetClientJwksCacheForTests } from '@/lib/verify-client';
 import { getDefaultMessages, loadLocaleMessages, SUPPORTED_LOCALES } from '@/lib/i18n';
@@ -12,7 +13,8 @@ const state = vi.hoisted(() => ({
   params: new URLSearchParams(),
   context: {
     directory: {
-      models: [], offlineProviders: [], eliteModels: [], optionalByokModels: [],
+      models: [] as { model: WiresealModel; offlineRouteKeys: string[] }[],
+      offlineProviders: [], eliteModels: [], optionalByokModels: [],
       aliases: [{ id: 'wireseal/auto-code' }, { id: 'wireseal/never-stop' }],
       jwks: { keys: [] },
     },
@@ -49,10 +51,42 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  state.context.directory.models = [];
   await probe.unmount();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+});
+
+it('offers only live setup providers and ZDR-capable alternatives after a route outage', async () => {
+  const model = ALL_MODELS.find(m => m.id === 'upstage/solar-mini-4-5-free')!;
+  const strict = model.routes.find(r => r.privacyPolicy === 'zdr')!;
+  const standard = model.routes.find(r => r.provider === 'kilo-gateway')!;
+  const current = { ...model, routes: [strict, standard] };
+  const keyOf = (route: typeof strict) => route.provider + ':' + route.upstreamModelId;
+  const setOffline = (route: typeof strict) => {
+    state.context.directory.models = [
+      { model: current, offlineRouteKeys: [keyOf(route)] },
+      { model: { ...current, id: 'alternative/standard', name: 'Standard alternative' },
+        offlineRouteKeys: [keyOf(strict)] },
+      { model: { ...current, id: 'alternative/zdr', name: 'Strict alternative' }, offlineRouteKeys: [] },
+    ];
+  };
+  state.params.set('model', model.id);
+  state.params.set('client', 'curl');
+  setOffline(standard);
+  await probe.render();
+  const hrefs = () => probe.all().map(el => String(el.props.href ?? ''));
+  expect(hrefs().some(href => href.startsWith('/api/oauth/kilo/'))).toBe(false);
+  expect(hrefs().some(href => href.includes('provider=' + strict.provider))).toBe(true);
+  expect(probe.all().some(el => String(el.props.code).includes('X-Provider-Key'))).toBe(true);
+  state.params.set('zdr', '1');
+  setOffline(strict);
+  await probe.render();
+  expect(probe.find('children', getDefaultMessages().getKeyModal.zdrUnavailableTitle)).toBeDefined();
+  expect(probe.find('data-connect-keys-handoff', 'true')).toBeUndefined();
+  expect(probe.button('Strict alternative')).toBeDefined();
+  expect(probe.button('Standard alternative')).toBeUndefined();
 });
 
 it('retains the chat reply but explicitly reports an unavailable receipt', async () => {

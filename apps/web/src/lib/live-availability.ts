@@ -17,6 +17,7 @@ import {
   evaluateRouteHealth,
   getOfferAvailabilitySchemaUrl,
   toOfflineProviderSet,
+  type DirectoryRouteHealth,
   type EvaluableRoute,
   type OfferAvailabilitySchemaUrl,
 } from './model-availability';
@@ -46,6 +47,7 @@ export interface LiveCatalogCounts {
 export function routeMatchesLiveFilters(
   route: EvaluableRoute,
   options: {
+    readonly entry?: DirectoryRouteHealth | null;
     readonly offlineProviders?: Iterable<UpstreamProviderId> | ReadonlySet<UpstreamProviderId> | null;
     readonly modelHealth?: ModelHealthEntry | null;
     readonly prunedRouteKeys?: ReadonlySet<string> | null;
@@ -61,11 +63,7 @@ export function routeMatchesLiveFilters(
     return false;
   }
   if (options.readyNowOnly !== false) {
-    const routeEval = evaluateRouteHealth(route, {
-      offlineProviders: options.offlineProviders,
-      modelHealth: options.modelHealth,
-      prunedRouteKeys: options.prunedRouteKeys,
-    });
+    const routeEval = evaluateRouteHealth(route, options);
     if (!routeEval.live) return false;
   }
   return true;
@@ -102,19 +100,12 @@ export function evaluateProviderLiveStatus(
 
     const entry = entryById.get(model.id) ?? null;
     const modelHealth = options?.modelHealthById?.[model.id] ?? null;
-    const entryBlocked =
-      entry !== null &&
-      (entry.liveAvailable === false || entry.healthState === 'pruned' || entry.healthyRoutes === 0);
-    const healthBlocked =
-      modelHealth !== null && (modelHealth.state === 'pruned' || modelHealth.healthyRoutes === 0);
-
     const hasLiveRouteOnProvider =
       !providerOffline &&
-      !entryBlocked &&
-      !healthBlocked &&
       providerRoutes.some(
         (route) =>
           evaluateRouteHealth(route, {
+            entry,
             offlineProviders: offlineSet,
             modelHealth,
             prunedRouteKeys: options?.prunedRouteKeys,
@@ -135,12 +126,8 @@ export function evaluateProviderLiveStatus(
     if (providerRoutes.length === 0) continue;
 
     const modelHealth = options?.modelHealthById?.[media.id] ?? null;
-    const healthBlocked =
-      modelHealth !== null && (modelHealth.state === 'pruned' || modelHealth.healthyRoutes === 0);
-
     const hasLiveRouteOnProvider =
       !providerOffline &&
-      !healthBlocked &&
       providerRoutes.some(
         (route) =>
           evaluateRouteHealth(route, {

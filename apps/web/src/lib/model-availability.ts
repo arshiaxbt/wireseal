@@ -14,7 +14,12 @@ export interface EvaluableRoute {
   readonly upstreamModelId: string;
   readonly privacyPolicy: PrivacyPolicy;
   readonly priority: number;
+  readonly liveAvailable?: boolean;
+  readonly healthState?: string;
 }
+
+export type DirectoryRouteHealth = Partial<Pick<EnrichedModelEntry,
+  'offlineRouteKeys' | 'liveAvailable' | 'verificationState' | 'healthState' | 'healthyRoutes'>>;
 
 export interface LiveRouteEvaluation {
   readonly provider: UpstreamProviderId;
@@ -84,6 +89,7 @@ export function isProviderOffline(
 export function evaluateRouteHealth(
   route: EvaluableRoute,
   options?: {
+    readonly entry?: DirectoryRouteHealth | null;
     readonly offlineProviders?: Iterable<UpstreamProviderId> | ReadonlySet<UpstreamProviderId> | null;
     readonly modelHealth?: ModelHealthEntry | null;
     readonly prunedRouteKeys?: ReadonlySet<string> | null;
@@ -103,8 +109,15 @@ export function evaluateRouteHealth(
     };
   }
 
-  const healthState = options?.modelHealth?.routes?.[routeKey]?.state;
-  if (healthState === 'pruned' || options?.prunedRouteKeys?.has(routeKey)) {
+  const { entry, modelHealth } = options ?? {};
+  if (
+    entry?.liveAvailable === false || entry?.verificationState === 'offline' ||
+    entry?.healthState === 'pruned' || entry?.healthyRoutes === 0 ||
+    modelHealth?.state === 'pruned' || modelHealth?.healthyRoutes === 0 ||
+    route.liveAvailable === false || route.healthState === 'pruned' ||
+    modelHealth?.routes?.[routeKey]?.state === 'pruned' ||
+    entry?.offlineRouteKeys?.includes(routeKey) || options?.prunedRouteKeys?.has(routeKey)
+  ) {
     return {
       provider: route.provider,
       upstreamModelId: route.upstreamModelId,
@@ -125,6 +138,30 @@ export function evaluateRouteHealth(
   };
 }
 
+export function getLiveModelRoutes<T extends EvaluableRoute>(
+  entry: DirectoryRouteHealth & { readonly model: { readonly routes: readonly T[] } },
+  offlineProviders: ReadonlySet<UpstreamProviderId>,
+  zdrOnly = false,
+): T[] {
+  return entry.model.routes.filter(
+    (route) => (!zdrOnly || route.privacyPolicy === 'zdr') &&
+      evaluateRouteHealth(route, { entry, offlineProviders }).live,
+  );
+}
+
+/** A temporary outage must never upgrade a mixed catalog to an all-routes guarantee. */
+export function summarizeRoutePrivacy(
+  catalog: readonly EvaluableRoute[],
+  live: readonly EvaluableRoute[],
+): PrivacyPolicy | 'zdr-optional' | null {
+  if (!live.length) return null;
+  if (live.some(r => r.privacyPolicy === 'zdr')) {
+    return catalog.every(r => r.privacyPolicy === 'zdr') ? 'zdr' : 'zdr-optional';
+  }
+  return live.some(r => r.privacyPolicy === 'upstream-trains')
+    ? 'upstream-trains' : 'upstream-logs-no-train';
+}
+
 export function evaluateLlmModelAvailability(
   model: AvailabilityModel,
   options?: {
@@ -136,10 +173,12 @@ export function evaluateLlmModelAvailability(
 ): LiveModelAvailability {
   const entry = options?.entry ?? null;
   const modelHealth = options?.modelHealth ?? null;
+  const offlineProviders = toOfflineProviderSet(options?.offlineProviders);
   const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
   const evaluated = sortedRoutes.map((route) =>
     evaluateRouteHealth(route, {
-      offlineProviders: options?.offlineProviders,
+      entry,
+      offlineProviders,
       modelHealth,
       prunedRouteKeys: options?.prunedRouteKeys,
     }),
@@ -148,17 +187,7 @@ export function evaluateLlmModelAvailability(
   const liveRoutes = evaluated.filter((r) => r.live);
   const deadRoutes = evaluated.filter((r) => !r.live);
 
-  const entryExplicitlyOffline =
-    entry !== null &&
-    (entry.liveAvailable === false ||
-      entry.healthState === 'pruned' ||
-      entry.healthyRoutes === 0);
-  const healthExplicitlyOffline =
-    modelHealth !== null &&
-    (modelHealth.state === 'pruned' || modelHealth.healthyRoutes === 0);
-
-  const liveAvailable =
-    !entryExplicitlyOffline && !healthExplicitlyOffline && liveRoutes.length > 0;
+  const liveAvailable = liveRoutes.length > 0;
 
   const healthyRoutes = liveAvailable
     ? entry?.healthyRoutes !== undefined
@@ -169,7 +198,8 @@ export function evaluateLlmModelAvailability(
     : 0;
 
   const liveProviders = Array.from(new Set(liveRoutes.map((r) => r.provider)));
-  const offlineProvidersList = Array.from(new Set(deadRoutes.map((r) => r.provider)));
+  const offlineProvidersList = Array.from(new Set(deadRoutes.map((r) => r.provider)))
+    .filter((provider) => !liveProviders.includes(provider));
   const hasLiveZdrRoute = liveAvailable && liveRoutes.some((r) => r.privacyPolicy === 'zdr');
 
   const activeProvider: UpstreamProviderId | null = liveAvailable
@@ -214,10 +244,11 @@ export function evaluateMediaModelAvailability(
   },
 ): LiveModelAvailability {
   const modelHealth = options?.modelHealth ?? null;
+  const offlineProviders = toOfflineProviderSet(options?.offlineProviders);
   const sortedRoutes = [...media.routes].sort((a, b) => a.priority - b.priority);
   const evaluated = sortedRoutes.map((route) =>
     evaluateRouteHealth(route, {
-      offlineProviders: options?.offlineProviders,
+      offlineProviders,
       modelHealth,
       prunedRouteKeys: options?.prunedRouteKeys,
     }),
@@ -235,7 +266,8 @@ export function evaluateMediaModelAvailability(
   const healthyRoutes = liveAvailable ? liveRoutes.length : 0;
 
   const liveProviders = Array.from(new Set(liveRoutes.map((r) => r.provider)));
-  const offlineProvidersList = Array.from(new Set(deadRoutes.map((r) => r.provider)));
+  const offlineProvidersList = Array.from(new Set(deadRoutes.map((r) => r.provider)))
+    .filter((provider) => !liveProviders.includes(provider));
   const hasLiveZdrRoute = liveAvailable && liveRoutes.some((r) => r.privacyPolicy === 'zdr');
 
   return {

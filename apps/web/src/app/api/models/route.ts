@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse } from 'next/server';
+import { getLiveModelRoutes, toOfflineProviderSet } from '@/lib/model-availability';
 import {
   cloneMutableCachedResponse,
   getEdgeCache,
@@ -97,11 +98,13 @@ export async function GET(request: Request) {
         return true;
       });
 
+  const offlineProviders = toOfflineProviderSet(data.offlineProviders);
   const allVisibleModels = includeOffline
     ? matchingModels
-    : matchingModels.filter(
-        (entry) => entry.liveAvailable !== false && entry.healthState !== 'pruned',
-      );
+    : matchingModels.filter((entry) => {
+        const routes = getLiveModelRoutes(entry, offlineProviders);
+        return provider ? routes.some(r => r.provider === provider) : routes.length > 0;
+      });
   const hiddenOfflineCount = matchingModels.length - allVisibleModels.length;
   const models = limit !== null ? allVisibleModels.slice(0, limit) : allVisibleModels;
 

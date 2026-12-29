@@ -40,7 +40,6 @@ import {
   detectProviderFromKeyPrefix,
   parseModelSlugModifiers,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
-  type UpstreamProviderId,
   type UserRoutingPreset,
 } from '@wireseal/shared/models';
 import {
@@ -52,6 +51,7 @@ import {
 import {
   evaluateLlmModelAvailability,
   evaluateMediaModelAvailability,
+  getLiveModelRoutes,
   toOfflineProviderSet,
   type LiveModelAvailability,
 } from '@/lib/live-availability';
@@ -74,10 +74,8 @@ import { McpConnectShowcase } from './mcp-connect-showcase';
 import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL, fadeMotion } from '@/lib/motion';
 import { cn, formatContextLength, formatModelMaker, truncateMiddle } from '@/lib/utils';
 import {
-  formatModelUnlockHint,
   formatProviderShort,
   getModelDirectOAuthStart,
-  isModelOAuthAccessible,
 } from '@/lib/catalog-utils';
 
 type ConnectTarget =
@@ -2256,14 +2254,17 @@ export function ConnectGuide() {
     return null;
   }, [offlineProviderSet, selectedEntry, selectedMediaModel]);
 
+  const missingZdr = zdrEnforcedInSnippet && selectedAvailability?.hasLiveZdrRoute === false;
   const offlineAlternatives = React.useMemo(() => {
-    if (!selectedAvailability || selectedAvailability.liveAvailable) return [];
+    if (!selectedAvailability || (selectedAvailability.liveAvailable && !missingZdr)) return [];
+    const usable = (availability: LiveModelAvailability) =>
+      availability.liveAvailable && (!zdrEnforcedInSnippet || availability.hasLiveZdrRoute);
     if (selectedMediaModel) {
       return MEDIA_MODELS.filter(
         (m) =>
           m.id !== selectedMediaModel.id &&
           m.modality === selectedMediaModel.modality &&
-          evaluateMediaModelAvailability(m, { offlineProviders: offlineProviderSet }).liveAvailable,
+          usable(evaluateMediaModelAvailability(m, { offlineProviders: offlineProviderSet })),
       ).slice(0, 3);
     }
     if (selectedEntry) {
@@ -2272,10 +2273,10 @@ export function ConnectGuide() {
           (e) =>
             e.model.id !== selectedEntry.model.id &&
             e.model.category === selectedEntry.model.category &&
-            evaluateLlmModelAvailability(e.model, {
+            usable(evaluateLlmModelAvailability(e.model, {
               entry: e,
               offlineProviders: offlineProviderSet,
-            }).liveAvailable,
+            })),
         )
         .slice(0, 3)
         .map((e) => ({ id: e.model.id, name: e.model.name }));
@@ -2283,6 +2284,8 @@ export function ConnectGuide() {
     return [];
   }, [
     directory.models,
+    missingZdr,
+    zdrEnforcedInSnippet,
     offlineProviderSet,
     selectedAvailability,
     selectedEntry,
@@ -2295,64 +2298,24 @@ export function ConnectGuide() {
   const apiBase = apiBaseUrl;
   const snippetApiKey = lastMintedKey || 'wsl_live_YOUR_API_KEY';
 
-  // Remove redundant X-Provider-Key on OAuth-accessible models (including Kimi K3.1 Pro & GLM-5.3 Flash!)
-  const requiresByokHeader = React.useMemo(() => {
-    if (selectedEntry) return !isModelOAuthAccessible(selectedEntry.model);
-    if (selectedMediaModel) {
-      if (selectedMediaModel.accessMode === 'openrouter-free') return false;
-      return !selectedMediaModel.routes.some(
-        (r) =>
-          r.provider === 'openrouter' ||
-          r.provider === 'kilo-gateway' ||
-          r.provider === 'bazaarlink' ||
-          r.provider === 'orcarouter' ||
-          ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider),
-      );
-    }
-    return false;
-  }, [selectedEntry, selectedMediaModel]);
-
-  // Always filter 1-Click OAuth routes through offlineProviderSet (and strictly ZDR routes when :zdr is active)
-  const directOAuth = React.useMemo(() => {
-    if (!selectedEntry) return null;
-    const eligibleRoutes = selectedEntry.model.routes.filter(
-      (r) =>
-        !offlineProviderSet.has(r.provider) && (!zdrEnforcedInSnippet || r.privacyPolicy === 'zdr'),
+  // Setup links and sample headers must describe the same pool as the selected policy.
+  const eligibleLlmRoutes = React.useMemo(
+    () => selectedEntry ? getLiveModelRoutes(selectedEntry, offlineProviderSet, zdrEnforcedInSnippet) : [],
+    [selectedEntry, offlineProviderSet, zdrEnforcedInSnippet],
+  );
+  const eligibleMediaRoutes = selectedMediaModel
+    ? selectedAvailability?.routes.filter(r => r.live && (!zdrEnforcedInSnippet || r.privacyPolicy === 'zdr')) ?? []
+    : [];
+  const directOAuth = selectedEntry
+    ? getModelDirectOAuthStart({ ...selectedEntry.model, routes: eligibleLlmRoutes })
+    : null;
+  const eligibleRoutes = selectedMediaModel ? eligibleMediaRoutes : eligibleLlmRoutes;
+  const requiresByokHeader = eligibleRoutes.length > 0 && !directOAuth &&
+    !eligibleRoutes.some((r) =>
+      ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider) ||
+      r.provider === 'openrouter' || r.provider === 'bazaarlink' || r.provider === 'orcarouter',
     );
-    if (eligibleRoutes.length === 0) return null;
-    const hasEligibleOpenRouter = eligibleRoutes.some((r) => r.provider === 'openrouter');
-    return getModelDirectOAuthStart({
-      ...selectedEntry.model,
-      accessMode:
-        selectedEntry.model.accessMode === 'openrouter-free' && hasEligibleOpenRouter
-          ? 'openrouter-free'
-          : 'free-byok',
-      routes: eligibleRoutes,
-    });
-  }, [offlineProviderSet, selectedEntry, zdrEnforcedInSnippet]);
-
-  const unlockHint = selectedEntry ? formatModelUnlockHint(selectedEntry.model) : null;
-  const primaryProviderId: UpstreamProviderId | null = React.useMemo(() => {
-    if (zdrEnforcedInSnippet) {
-      if (directOAuth) return directOAuth.provider;
-      const zdrLlmProvider = selectedEntry?.model.routes.find(
-        (r) => r.privacyPolicy === 'zdr' && !offlineProviderSet.has(r.provider),
-      )?.provider;
-      if (zdrLlmProvider) return zdrLlmProvider;
-      const zdrMediaProvider = selectedMediaModel?.routes.find(
-        (r) => r.privacyPolicy === 'zdr' && !offlineProviderSet.has(r.provider),
-      )?.provider;
-      return zdrMediaProvider ?? null;
-    }
-    return unlockHint?.primaryProvider ?? selectedMediaModel?.routes[0]?.provider ?? null;
-  }, [
-    directOAuth,
-    offlineProviderSet,
-    selectedEntry,
-    selectedMediaModel,
-    unlockHint,
-    zdrEnforcedInSnippet,
-  ]);
+  const primaryProviderId = directOAuth?.provider ?? eligibleRoutes[0]?.provider ?? null;
 
   const effectiveModifiers = zdrEnforcedInSnippet ? [':zdr' as const, ...activeModifiers] : activeModifiers;
   const effectiveModelId = `${selectedModelId}${effectiveModifiers.join('')}`;
@@ -2982,7 +2945,7 @@ export function ConnectGuide() {
       )}
 
       {/* Offline / Pruned Model Stop Banner */}
-      {selectedAvailability && !selectedAvailability.liveAvailable && (
+      {selectedAvailability && (!selectedAvailability.liveAvailable || missingZdr) && (
         <section
           role="alert"
           data-connect-offline-warning="true"
@@ -2992,12 +2955,12 @@ export function ConnectGuide() {
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-failed" aria-hidden="true" />
             <div className="min-w-0 space-y-1">
               <h2 className="text-sm font-semibold text-failed">
-                {selectedEntry?.model.name ?? selectedMediaModel?.name ?? selectedModelId} is
-                currently offline / pruned
+                {missingZdr ? t.getKeyModal.zdrUnavailableTitle
+                  : `${selectedEntry?.model.name ?? selectedMediaModel?.name ?? selectedModelId} · ${t.common.offline}`}
               </h2>
               <p className="leading-relaxed text-secondary-foreground">
-                {selectedAvailability.prunedReason ??
-                  '0 live upstream routes are healthy for this model right now. Requests will fail closed rather than silently swapping models.'}
+                {missingZdr ? t.getKeyModal.zdrUnavailableBody
+                  : selectedAvailability.prunedReason ?? t.compareDrawer.noRoutes}
               </p>
             </div>
           </div>

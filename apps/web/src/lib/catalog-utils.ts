@@ -100,13 +100,13 @@ function buildDirectOAuthRouteInfo(
 /**
  * Resolves the primary zero-registration 1-click OAuth start route for a model when available.
  * Precedence:
- * 1. `model.accessMode === 'openrouter-free'` -> OpenRouter 1-Click
+ * 1. Prefer OpenRouter for openrouter-free models if its route is still eligible.
  * 2. Highest-priority zero-reg OAuth route (`openrouter`, `kilo-gateway`, `bazaarlink`, `orcarouter`) sorted by `priority`
  */
 export function getModelDirectOAuthStart(model: WiresealModel): DirectOAuthRouteInfo | null {
   const encodedModel = encodeURIComponent(model.id);
 
-  if (model.accessMode === 'openrouter-free') {
+  if (model.accessMode === 'openrouter-free' && model.routes.some(r => r.provider === 'openrouter')) {
     return buildDirectOAuthRouteInfo('openrouter', encodedModel);
   }
 
@@ -166,8 +166,5 @@ export function formatModelUnlockHint(model: WiresealModel): {
 }
 
 export function isModelOAuthAccessible(model: WiresealModel): boolean {
-  return (
-    model.accessMode === 'openrouter-free' ||
-    model.routes.some((r) => ZERO_REG_OAUTH_PROVIDER_SET.has(r.provider))
-  );
+  return model.routes.some((r) => ZERO_REG_OAUTH_PROVIDER_SET.has(r.provider));
 }

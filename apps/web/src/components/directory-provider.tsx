@@ -427,7 +427,9 @@ function hydrateFromApiPayload(raw: unknown): WiresealDirectoryPayload | null {
       ...(remote?.healthState !== undefined ? { healthState: remote.healthState } : {}),
       ...(remote?.prunedReason !== undefined ? { prunedReason: remote.prunedReason } : {}),
       ...(remote?.healthyRoutes !== undefined ? { healthyRoutes: remote.healthyRoutes } : {}),
-      ...(remote?.offlineRouteKeys?.length ? { offlineRouteKeys: remote.offlineRouteKeys } : {}),
+      ...(Array.isArray(remote?.offlineRouteKeys) && remote.offlineRouteKeys.length
+        ? { offlineRouteKeys: remote.offlineRouteKeys.filter((key) => typeof key === 'string') }
+        : {}),
       trustScore: remote?.trustScore ?? null,
       passive: remote?.passive ?? EMPTY_PASSIVE_METRICS,
       hourly24h: Array.isArray(remote?.hourly24h) ? remote.hourly24h : [],

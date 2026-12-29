@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ArrowUpRight, Check, KeyRound, Link2, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
-import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
+import { getLiveModelRoutes, toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
 import { Badge } from './ui/badge';
@@ -460,12 +460,7 @@ export function CompareDrawerContent({
                               {copy.providers}
                             </th>
                             {pinnedEntries.map((entry) => {
-                              const liveRoutes = entry.model.routes.filter(
-                                (route) =>
-                                  evaluateRouteHealth(route, {
-                                    offlineProviders: offlineProviderSet,
-                                  }).live,
-                              );
+                              const liveRoutes = getLiveModelRoutes(entry, offlineProviderSet);
                               return (
                                 <motion.td
                                   {...fadeMotion(reduceMotion)}
@@ -480,7 +475,7 @@ export function CompareDrawerContent({
                                     ) : (
                                       liveRoutes.map((route) => (
                                         <Badge
-                                          key={`${entry.model.id}-${route.provider}`}
+                                          key={`${entry.model.id}-${route.provider}-${route.upstreamModelId}`}
                                           variant={
                                             route.privacyPolicy === 'zdr'
                                               ? 'verified'

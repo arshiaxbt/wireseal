@@ -24,7 +24,7 @@ import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
 import { trackFunnelEvent } from '@/lib/analytics';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
-import { evaluateRouteHealth, toOfflineProviderSet } from '@/lib/live-availability';
+import { getLiveModelRoutes, toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
 import { CopyButton } from './copy-button';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
@@ -177,13 +177,10 @@ function GetKeyModalDialog({
     [directory.offlineProviders],
   );
 
-  const liveRoutes = React.useMemo(() => {
-    const entryOffline = entry.liveAvailable === false || entry.healthState === 'pruned';
-    if (entryOffline) return [];
-    return model.routes.filter(
-      (route) => evaluateRouteHealth(route, { offlineProviders: offlineProviderSet }).live,
-    );
-  }, [entry.healthState, entry.liveAvailable, model.routes, offlineProviderSet]);
+  const liveRoutes = React.useMemo(
+    () => getLiveModelRoutes(entry, offlineProviderSet),
+    [entry, offlineProviderSet],
+  );
 
   const liveZdrRoutes = React.useMemo(
     () => liveRoutes.filter((r) => r.privacyPolicy === 'zdr'),

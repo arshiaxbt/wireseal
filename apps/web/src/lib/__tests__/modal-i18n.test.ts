@@ -126,6 +126,21 @@ describe.each(SUPPORTED_LOCALES)('dialog localization (%s)', (locale) => {
     expect(blocked).toContain('data-copy-model-disabled="true"');
   });
 
+  it('blocks copying a strict slug when only its non-ZDR route is still live', () => {
+    const strict = { ...entry.model.routes[0]!, provider: 'nous-portal', privacyPolicy: 'zdr' } as const;
+    const mixed = {
+      ...entry,
+      model: { ...entry.model, routes: [strict, ...entry.model.routes] },
+      healthyRoutes: 1,
+      offlineRouteKeys: [strict.provider + ':' + strict.upstreamModelId],
+    };
+    useWireseal.mockReturnValue({ ...state, keyModalModel: mixed, zdrOnly: true });
+    const html = render(createElement(GetKeyModal));
+    expect(html).toContain('data-copy-model-disabled="true"');
+    expect(html).toContain(t.getKeyModal.zdrUnavailableTitle);
+    expect(render(compare([mixed, candidate]))).not.toContain('Nous Portal');
+  });
+
   it('renders the provider key instructions when OAuth is unavailable', () => {
     const model = {
       ...entry.model,

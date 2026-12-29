@@ -374,7 +374,7 @@ export function LandingLusionFlow() {
   const { locale, isRtl, setLocale, t } = useI18n();
 
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
-  const scrollCueRef = React.useRef<HTMLDivElement | null>(null);
+  const scrollCueRef = React.useRef<HTMLButtonElement | null>(null);
   const overviewRef = React.useRef<HTMLElement | null>(null);
   const topbarRef = React.useRef<HTMLElement | null>(null);
   const chapterRailRef = React.useRef<HTMLElement | null>(null);
@@ -2053,10 +2053,16 @@ export function LandingLusionFlow() {
               </button>
             </div>
           </div>
-          <div ref={scrollCueRef} className="lusion-scroll-cue" aria-hidden="true">
+          <button
+            ref={scrollCueRef}
+            type="button"
+            className="lusion-scroll-cue"
+            aria-label={t.landing.scrollCue}
+            onClick={() => scrollToChapter(1)}
+          >
             <span className="lusion-scroll-cue-text">{t.landing.scrollCue}</span>
-            <span className="lusion-scroll-cue-line" />
-          </div>
+            <span className="lusion-scroll-cue-line" aria-hidden="true" />
+          </button>
         </section>
 
         <section

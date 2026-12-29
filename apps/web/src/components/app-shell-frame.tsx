@@ -10,11 +10,9 @@ import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { SPRING_CONTROL } from '@/lib/motion';
 import {
   Activity,
-  BookOpen,
   ChevronRight,
   Code2,
   FlaskConical,
-  GitCompareArrows,
   KeyRound,
   Layers,
   Linkedin,
@@ -23,11 +21,9 @@ import {
   Moon,
   MoreHorizontal,
   Search,
-  Server,
   ShieldCheck,
   Sparkles,
   Sun,
-  Tag,
 } from 'lucide-react';
 import { useWiresealCore, type ThemePreference } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
@@ -203,12 +199,8 @@ export function AppShellFrame({
   const moreItems = React.useMemo(
     () =>
       [
-        { href: '/guides', label: t.nav.guides, icon: BookOpen },
-        { href: '/providers', label: t.nav.providers, icon: Server },
-        { href: '/free-ai-api', label: t.nav.freeApis, icon: Sparkles },
-        { href: '/compare', label: t.nav.compare, icon: GitCompareArrows },
-        { href: '/pricing', label: t.nav.pricing, icon: Tag },
         { href: '/sandbox', label: t.nav.sandbox, icon: FlaskConical },
+        { href: '/free-ai-api', label: t.nav.freeApis, icon: Sparkles },
       ] as const,
     [t.nav],
   );
@@ -243,12 +235,24 @@ export function AppShellFrame({
   });
 
   const activeNavIndex = React.useMemo(() => {
-    return navItems.findIndex(
-      (item) => basePath === item.href || basePath.startsWith(`${item.href}/`),
-    );
+    return navItems.findIndex((item) => {
+      if (item.href === '/verify') {
+        return (
+          basePath === '/verify' ||
+          basePath.startsWith('/verify/') ||
+          basePath === '/kyoto' ||
+          basePath.startsWith('/kyoto/')
+        );
+      }
+      return basePath === item.href || basePath.startsWith(`${item.href}/`);
+    });
   }, [navItems, basePath]);
 
-  const isStatusActive = basePath === '/status' || basePath.startsWith('/status/');
+  const isStatusActive =
+    basePath === '/status' ||
+    basePath.startsWith('/status/') ||
+    basePath === '/observatory' ||
+    basePath.startsWith('/observatory/');
   const isChatRoute = basePath === '/chat' || basePath.startsWith('/chat/');
 
   const handleThemeClick = React.useCallback(
@@ -399,7 +403,7 @@ export function AppShellFrame({
                 );
               })}
 
-              {/* More Menu (Guides, Providers, Free APIs, Compare, Pricing, Sandbox) */}
+              {/* More Menu (Sandbox, Free APIs) */}
               <div ref={moreMenuRef} className="rail-item relative flex items-center">
                 {isMoreActive && (
                   <span

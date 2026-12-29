@@ -1055,7 +1055,7 @@ export function KeysConsole({
       pendingConnectionRef.current = null;
       const control = panel.querySelector<HTMLElement>(`[data-provider-connect="${id}"]`);
       control?.focus({ preventScroll: true });
-      control?.closest('[data-provider-row]')?.scrollIntoView({
+      control?.closest('[data-provider-row]')?.scrollIntoView?.({
         behavior: reduceMotion ? 'auto' : 'smooth',
         block: 'center',
       });
@@ -1087,9 +1087,13 @@ export function KeysConsole({
       return;
     }
     const timer = window.setTimeout(() => {
+      const escaped =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(focusedProviderParam)
+          : focusedProviderParam.replace(/["\\]/g, '\\$&');
       document
-        .querySelector<HTMLElement>(`[data-provider-row="${CSS.escape(focusedProviderParam)}"]`)
-        ?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+        .querySelector<HTMLElement>(`[data-provider-row="${escaped}"]`)
+        ?.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
     }, 180);
     return () => window.clearTimeout(timer);
   }, [consoleTab, focusedProviderDismissed, focusedProviderParam, isAuthenticated, reduceMotion]);
@@ -4234,11 +4238,13 @@ export function KeysConsole({
                             type="button"
                             onClick={() => {
                               openByokRow(focusedProviderMeta.id);
+                              const escaped =
+                                typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                                  ? CSS.escape(focusedProviderMeta.id)
+                                  : focusedProviderMeta.id.replace(/["\\]/g, '\\$&');
                               document
-                                .querySelector<HTMLElement>(
-                                  `[data-provider-row="${CSS.escape(focusedProviderMeta.id)}"]`,
-                                )
-                                ?.scrollIntoView({
+                                .querySelector<HTMLElement>(`[data-provider-row="${escaped}"]`)
+                                ?.scrollIntoView?.({
                                   behavior: reduceMotion ? 'auto' : 'smooth',
                                   block: 'center',
                                 });

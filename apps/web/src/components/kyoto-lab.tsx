@@ -15,6 +15,9 @@ import { pageSubtitle, workspaceAction, workspaceLayout } from '@/lib/page-layou
 import { CopyButton } from './copy-button';
 import { MinimalDisclosure } from './minimal-disclosure';
 import { StripActionLabel, WorkspaceHeaderStrip } from './workspace-header-strip';
+import { ViewModeTabs } from './view-mode-tabs';
+import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
 
 const control =
   'instrument-press inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-border-strong px-3 text-xs font-medium hover:bg-surface-hover disabled:opacity-40';
@@ -28,6 +31,7 @@ const sizeLabel = (size: ChunkSize) =>
   size === 'frame' ? 'Whole frame' : size === 1 ? '1 byte' : `${size} bytes`;
 
 export function KyotoLab() {
+  const { locale } = useI18n();
   const [size, setSize] = useState<ChunkSize>(1);
   const [errorCase, setErrorCase] = useState(false);
   const fixture = useMemo(() => buildKyotoFixture(size), [size]);
@@ -47,6 +51,13 @@ export function KyotoLab() {
           <StripActionLabel short="Fixture">Download Fixture (.json)</StripActionLabel>
         </a>
       </WorkspaceHeaderStrip>
+      <ViewModeTabs
+        ariaLabel="Verify and Kyoto Lab views"
+        items={[
+          { href: localizePath('/verify', locale), label: 'Receipt Verifier', active: false },
+          { href: localizePath('/kyoto', locale), label: 'Kyoto Lab', active: true },
+        ]}
+      />
       <p className={`${pageSubtitle} max-w-none`}>
         Can your AI client keep 京都 and Zürich apart when every UTF-8 byte arrives separately?
       </p>

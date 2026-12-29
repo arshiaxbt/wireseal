@@ -4,6 +4,7 @@
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { workspaceLayout, pageSubtitle } from '@/lib/page-layout';
 import { WorkspaceHeaderStrip } from './workspace-header-strip';
+import { ViewModeTabs } from './view-mode-tabs';
 import * as React from 'react';
 import Link from 'next/link';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
@@ -308,6 +309,13 @@ export function StatusRegistry() {
           </a>
         </div>
       </WorkspaceHeaderStrip>
+      <ViewModeTabs
+        ariaLabel="Status and Observatory views"
+        items={[
+          { href: localizePath('/status', locale), label: t.nav.status, active: true },
+          { href: localizePath('/observatory', locale), label: t.nav.observatory, active: false },
+        ]}
+      />
       <p className={pageSubtitle}>
         {formatMessage(t.status.subtitleTemplate, {
           models: catalogCounts.totalCatalog,

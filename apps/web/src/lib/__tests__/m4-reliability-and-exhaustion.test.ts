@@ -406,7 +406,7 @@ describe('Milestone 4: Health Pruning, Default-On Zero-Signup Pools, Error Conte
     expect(html).not.toContain('Requires NVIDIA NIM / BlockRun');
   });
 
-  it('keeps Docs in footer next to Privacy · Terms · Security and keeps Observatory hidden from main nav', () => {
+  it('keeps Docs in footer next to Privacy · Terms · Security and keeps Observatory paired under Status tabs', () => {
     const html = renderToStaticMarkup(
       React.createElement(AppProviders, {
         modelCount: ALL_MODELS.length + MEDIA_MODELS.length,

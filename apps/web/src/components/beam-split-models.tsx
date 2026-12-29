@@ -2997,7 +2997,7 @@ export function BeamSplitModels() {
                     </code>
                     {ui.myAccessEmptyAfterKey}
                   </p>
-                  <div className="mt-5">
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                     <Link
                       href={localizePath('/keys', locale)}
                       data-connect-free-sources="true"
@@ -3008,6 +3008,16 @@ export function BeamSplitModels() {
                         →
                       </span>
                     </Link>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategory('all');
+                        setSortKey(null);
+                      }}
+                      className="inline-flex h-9 cursor-pointer items-center rounded-full border border-border-strong bg-surface px-4 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
+                    >
+                      {t.home.categoryAll}
+                    </button>
                   </div>
                 </div>
               ) : (

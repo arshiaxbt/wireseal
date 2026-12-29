@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { z } from 'zod';
+import { fetchAccountTelemetry } from '@/lib/account-telemetry';
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import type { ProviderRateLimitSnapshot } from '@wireseal/shared/provider-quotas';
@@ -112,54 +112,6 @@ export interface AccountTelemetryPayload {
   readonly recentLogs: readonly RecentRequestLogRow[];
   readonly totalsInWindow: TelemetryWindowTotals;
 }
-
-// Accept older daily aggregates but project only documented fields into the portal.
-const count = z.int().nonnegative();
-const amount = z.number().nonnegative();
-const usageCounts = {
-  requests: count,
-  promptTokens: count,
-  completionTokens: count.default(0),
-  errors: count,
-  failovers: count,
-};
-const metered = { ...usageCounts, cachedTokens: count, cacheHits: count, avgLatencyMs: amount };
-const totals = { ...metered, estimatedUsdSaved: amount };
-const gatewayTelemetry = z.object({
-  userId: z.string().optional(),
-  day: z.iso.date().optional(),
-  daysRequested: count.optional(),
-  requestsToday: count,
-  promptTokensToday: count.default(0),
-  completionTokensToday: count.default(0),
-  failoversDodgedToday: count.default(0),
-  estimatedUsdSavedToday: amount.default(0),
-  byProvider: z.record(z.string(), count).default({}),
-  activeCooldowns: z.array(z.object({
-    provider: z.string(), keyLabel: z.string(), reason: z.string(),
-    cooldownUntilMs: count, remainingSeconds: count,
-  })).default([]),
-  upstreamRateLimits: z.array(z.object({
-    provider: z.string(), limitRequests: amount.nullable(), remainingRequests: amount.nullable(),
-    limitTokens: amount.nullable(), remainingTokens: amount.nullable(),
-    resetAtMs: amount.nullable(), observedAtMs: amount,
-  })).default([]),
-  dailySeries: z.array(z.object({ ...totals, day: z.iso.date() })).default([]),
-  hourlySeries: z.array(z.object({
-    ...totals, hour: z.string().regex(/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3])$/),
-  })).optional(),
-  byApiKey: z.array(z.object({
-    ...usageCounts, apiKeyId: z.string(), lastUsedAtMs: count,
-  })).default([]),
-  byModel: z.array(z.object({ ...metered, modelId: z.string() })).default([]),
-  recentLogs: z.array(z.object({
-    timestampMs: count, apiKeyId: z.string().nullable(), modelRequested: z.string(),
-    modelServed: z.string(), provider: z.string(), status: count, latencyMs: amount,
-    promptTokens: count, completionTokens: count, cachedTokens: count, cacheHit: z.boolean(),
-    failovers: count, redactedCount: count, webSearchSources: count, receiptId: z.string().nullable(),
-  })).default([]),
-  totalsInWindow: z.object(totals).optional(),
-});
 
 const DEFAULT_TELEMETRY_DAYS = 7;
 const MIN_TELEMETRY_DAYS = 1;
@@ -296,44 +248,13 @@ async function handleGet(request: Request) {
 
   const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
   const dayParam = requestUrl.searchParams.get('day')?.trim();
-  const qs = new URLSearchParams({
-    userId: actor.userId,
-    days: String(daysRequested),
-  });
-  if (dayParam && /^\d{4}-\d{2}-\d{2}$/.test(dayParam)) {
-    qs.set('day', dayParam);
-  }
-
   try {
-    const gatewayService = await getGatewayServiceBinding();
-    const targetUrl = `${apiBase}/v1/account/telemetry?${qs.toString()}`;
-    const init: RequestInit = {
-      method: 'GET',
-      redirect: 'manual',
-      headers: {
-        Accept: 'application/json',
-        'X-Wireseal-Internal-Secret': secret,
-      },
-      signal: AbortSignal.timeout(5_000),
-    };
-    const res = gatewayService
-      ? await gatewayService.fetch(targetUrl, init)
-      : await fetch(targetUrl, init);
-
-    if ((res.status >= 300 && res.status < 400) || !res.ok) {
-      void res.body?.cancel().catch(() => {});
-      return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), { status: 200 });
-    }
-
-    const result = gatewayTelemetry.safeParse(await res.json());
-    if (!result.success ||
-      (result.data.userId !== undefined && result.data.userId !== actor.userId) ||
-      (result.data.daysRequested !== undefined && result.data.daysRequested !== daysRequested)
-    ) {
-      return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), { status: 200 });
-    }
-
-    const data = result.data;
+    const data = await fetchAccountTelemetry({
+      apiBase, secret, userId: actor.userId, days: daysRequested,
+      day: dayParam && /^\d{4}-\d{2}-\d{2}$/.test(dayParam) ? dayParam : undefined,
+      gatewayService: await getGatewayServiceBinding(), timeoutMs: 5_000,
+    });
+    if (!data) return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), { status: 200 });
     const payload: AccountTelemetryPayload = {
       ...data,
       available: true,

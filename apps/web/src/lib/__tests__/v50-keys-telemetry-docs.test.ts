@@ -409,6 +409,7 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
       { error: 'unavailable' },
       { requestsToday: 9, userId: 'different' },
       { requestsToday: 9, daysRequested: 30 },
+      { requestsToday: 9, available: false },
       { requestsToday: 9, dailySeries: [null] },
       { requestsToday: 9, byApiKey: [false] },
       { requestsToday: 9, byProvider: { demo: -9 } },
@@ -429,6 +430,48 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
       expect(await res.json()).toMatchObject({
         available: false, requestsToday: 0, daysRequested: 7, userId: 'current',
       });
+    });
+
+    it('matches the explicitly requested day and discards a reply for a different day', async () => {
+      process.env.DATABASE_URL = 'postgres://localhost/example';
+      process.env.WIRESEAL_INTERNAL_SECRET = crypto.randomUUID();
+      mockGetAuth.mockResolvedValue({
+        api: { getSession: vi.fn(async () => ({ user: { id: 'current' } })) },
+      });
+      mockNextHeadersState.current = new Headers({ host: 'wireseal.dev' });
+      const fetch = vi.fn(async () => Response.json({ day: '2025-01-02', requestsToday: 3 }));
+      mockGetGatewayServiceBinding.mockResolvedValue({ fetch });
+      for (const day of ['2025-01-01', '2025-01-02']) {
+        const response = await getTelemetry(new Request('https://wireseal.dev/api/keys/telemetry?day=' + day));
+        expect((await response.json()).available).toBe(day === '2025-01-02');
+      }
+    });
+
+    it.each(['headers', 'body'])('bounds the complete telemetry read on stalled %s', async (stage) => {
+      vi.useFakeTimers();
+      try {
+        process.env.DATABASE_URL = 'postgres://localhost/example';
+        process.env.WIRESEAL_INTERNAL_SECRET = crypto.randomUUID();
+        mockGetAuth.mockResolvedValue({
+          api: { getSession: vi.fn(async () => ({ user: { id: 'current' } })) },
+        });
+        mockNextHeadersState.current = new Headers({ host: 'wireseal.dev' });
+        let signal: AbortSignal | undefined;
+        const fetch = vi.fn(async (_url: string | Request, init?: RequestInit) => {
+          signal = init?.signal ?? undefined;
+          return stage === 'body' ? new Response(new ReadableStream()) : new Promise<never>(() => {});
+        });
+        mockGetGatewayServiceBinding.mockResolvedValue({ fetch });
+        let done = false;
+        const pending = getTelemetry(new Request('https://wireseal.dev/api/keys/telemetry?days=7'))
+          .then(async (res) => { done = true; return res.json(); });
+        await vi.advanceTimersByTimeAsync(5_001);
+        expect(done).toBe(true);
+        expect(signal?.aborted).toBe(true);
+        expect((await pending).available).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('forwards ?days=30 to Gateway /v1/account/telemetry and returns complete V5.0 payload', async () => {

@@ -2,8 +2,7 @@
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { ZERO_SIGNUP_CLOUD_PROVIDER_IDS } from '@wireseal/shared/models';
-import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
-import type { ProviderRateLimitSnapshot } from '@wireseal/shared/provider-quotas';
+import { fetchAccountTelemetry } from '@/lib/account-telemetry';
 import {
   DEMO_SESSION_COOKIE_NAME,
   listUserCredentials,
@@ -12,7 +11,6 @@ import {
 import {
   createEmptyAccountQuotaSnapshot,
   type AccountQuotaSnapshot,
-  type ActiveCooldownEntry,
 } from '@/lib/model-quota';
 import { readAccountGatewayConfig, readPoolPreferences } from '@/lib/pool-preferences';
 import { isRetiredProvider } from '@/lib/utils';
@@ -107,56 +105,12 @@ async function handleGet(request: Request) {
   const config = await readAccountGatewayConfig();
   const { secret, apiBase, gatewayService } = config;
 
-  const fetchTelemetryToday = async (): Promise<{
-    readonly byProvider: Readonly<Record<string, number>>;
-    readonly activeCooldowns: readonly ActiveCooldownEntry[];
-    readonly upstreamRateLimits: readonly ProviderRateLimitSnapshot[];
-  }> => {
-    if (actor.isDemo || !secret) {
-      return { byProvider: {}, activeCooldowns: [], upstreamRateLimits: [] };
-    }
-    try {
-      const qs = new URLSearchParams({
-        userId: actor.userId,
-        days: '1',
-      });
-      const targetUrl = `${apiBase}/v1/account/telemetry?${qs.toString()}`;
-      const { response, rawResponseBody } = await fetchBoundedText(
-        gatewayService ? (url, init) => gatewayService.fetch(url, init) : fetch,
-        targetUrl,
-        { method: 'GET', headers: { Accept: 'application/json', 'X-Wireseal-Internal-Secret': secret } },
-        { timeoutMs: QUOTA_GATEWAY_TIMEOUT_MS, maxBytes: 2 * 1024 * 1024 },
-      );
-      if (!response.ok) return { byProvider: {}, activeCooldowns: [], upstreamRateLimits: [] };
-      const data = JSON.parse(rawResponseBody) as {
-        byProvider?: unknown;
-        activeCooldowns?: unknown;
-        upstreamRateLimits?: unknown;
-      };
-      const byProvider: Record<string, number> = {};
-      if (data.byProvider && typeof data.byProvider === 'object' && !Array.isArray(data.byProvider)) {
-        for (const [k, v] of Object.entries(data.byProvider as Record<string, unknown>)) {
-          if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
-            byProvider[k] = v;
-          }
-        }
-      }
-      const activeCooldowns = Array.isArray(data.activeCooldowns)
-        ? (data.activeCooldowns as ActiveCooldownEntry[])
-        : [];
-      const upstreamRateLimits = Array.isArray(data.upstreamRateLimits)
-        ? (data.upstreamRateLimits as ProviderRateLimitSnapshot[])
-        : [];
-      return { byProvider, activeCooldowns, upstreamRateLimits };
-    } catch {
-      return { byProvider: {}, activeCooldowns: [], upstreamRateLimits: [] };
-    }
-  };
-
   const [credentials, disabledZeroSignupProviders, telemetry] = await Promise.all([
     listUserCredentials(actor).catch(() => []),
     readPoolPreferences(actor, { config }),
-    fetchTelemetryToday(),
+    !actor.isDemo && secret ? fetchAccountTelemetry({
+      apiBase, secret, userId: actor.userId, days: 1, gatewayService, timeoutMs: QUOTA_GATEWAY_TIMEOUT_MS,
+    }) : null,
   ]);
 
   const credentialCounts: Record<string, number> = {};
@@ -195,9 +149,9 @@ async function handleGet(request: Request) {
     credentialModes,
     disabledZeroSignupProviders: disabledZeroSignupProviders ?? ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
     balances: {},
-    byProvider: telemetry.byProvider,
-    activeCooldowns: telemetry.activeCooldowns,
-    upstreamRateLimits: telemetry.upstreamRateLimits,
+    byProvider: telemetry?.byProvider ?? {},
+    activeCooldowns: telemetry?.activeCooldowns ?? [],
+    upstreamRateLimits: telemetry?.upstreamRateLimits ?? [],
     offlineProviders: [],
     fetchedAtMs: Date.now(),
   };

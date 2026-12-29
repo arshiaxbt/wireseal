@@ -249,6 +249,27 @@ describe('Milestone 4: Health Pruning, Default-On Zero-Signup Pools, Error Conte
     },
   );
 
+  it.each([
+    { userId: 'other' },
+    { daysRequested: 30 },
+    { available: false },
+    { activeCooldowns: [null] },
+    { upstreamRateLimits: [{ provider: 'groq' }] },
+  ])('rejects unusable quota telemetry and keeps the selected pools %#', async (overrides) => {
+    process.env.WIRESEAL_INTERNAL_SECRET = crypto.randomUUID();
+    mockResolveCredentialActor.mockResolvedValue({ userId: 'pool-reader', isDemo: false });
+    mockNextHeadersState.current = new Headers({ 'x-wireseal-demo-session': '1' });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/pool-preferences')
+      ? Response.json({ disabledZeroSignupPools: ['aihorde'] })
+      : Response.json({ requestsToday: 10, byProvider: { groq: 10 }, ...overrides })));
+    const quota = await getModelQuotas(new Request('https://wireseal.dev/api/account/model-quotas'));
+    const snapshot = await quota.json();
+    expect(snapshot.disabledZeroSignupProviders).toEqual(['aihorde']);
+    expect(snapshot.byProvider).toEqual({});
+    expect(snapshot.activeCooldowns).toEqual([]);
+    expect(snapshot.upstreamRateLimits).toEqual([]);
+  });
+
   it('keeps demo pool choices consistent between the keys test and the quota panel', async () => {
     const actor = { userId: crypto.randomUUID(), isDemo: true };
     mockNextHeadersState.current = new Headers({ 'x-wireseal-demo-session': '1' });

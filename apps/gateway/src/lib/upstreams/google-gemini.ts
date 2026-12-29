@@ -8,6 +8,7 @@ import {
   DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS,
   ERROR_BODY_READ_TIMEOUT_MS,
   extractUpstreamRequestId,
+  fetchUpstreamHeaders,
   isNormalizedFunctionTool,
   MAX_UPSTREAM_ERROR_BODY_BYTES,
   MAX_UPSTREAM_RESPONSE_BYTES,
@@ -1837,7 +1838,7 @@ export async function invokeGoogleGemini(
 
   let response: Response;
   try {
-    response = await options.fetchImpl(url, {
+    response = await fetchUpstreamHeaders(options.fetchImpl, url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1848,7 +1849,7 @@ export async function invokeGoogleGemini(
       signal: combinedSignal,
     });
     if (response.status >= 300 && response.status < 400) {
-      await response.body?.cancel().catch(() => {});
+      void response.body?.cancel().catch(() => {});
       throw new UpstreamHttpError({
         status: 502,
         message: `Google Gemini redirect blocked (HTTP ${response.status})`,
@@ -1948,6 +1949,17 @@ export async function invokeGoogleGemini(
       ...(isInvalidApiKey ? { code: 'invalid_google_api_key' } : {}),
       rateLimitHints,
       observedAtMs: rateLimitObservedAtMs,
+    });
+  }
+
+  if (response.status === 202) {
+    void response.body?.cancel().catch(() => {});
+    throw new UpstreamHttpError({
+      status: 502,
+      code: 'upstream_job_pending',
+      message: 'Upstream accepted an asynchronous job without a completion',
+      provider: 'google-ai-studio',
+      retryAfterSeconds: 15,
     });
   }
 

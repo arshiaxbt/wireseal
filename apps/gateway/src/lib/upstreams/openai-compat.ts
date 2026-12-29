@@ -34,6 +34,7 @@ import {
   DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS,
   ERROR_BODY_READ_TIMEOUT_MS,
   extractUpstreamRequestId,
+  fetchUpstreamHeaders,
   isNormalizedFunctionTool,
   isToolSearchToolType,
   MAX_UPSTREAM_ERROR_BODY_BYTES,
@@ -1411,7 +1412,7 @@ async function invokeCandidate(
       : abortController.signal;
 
     try {
-      const res = await options.fetchImpl(endpoint, {
+      const res = await fetchUpstreamHeaders(options.fetchImpl, endpoint, {
         method: 'POST',
         headers,
         // Reapply after every compatibility rewrite, including retries.
@@ -1421,7 +1422,7 @@ async function invokeCandidate(
         signal: combinedSignal,
       });
       if (res.status >= 300 && res.status < 400) {
-        await res.body?.cancel().catch(() => {});
+        void res.body?.cancel().catch(() => {});
         throw new UpstreamHttpError({
           status: 502,
           message: `Upstream ${options.provider} redirect blocked (HTTP ${res.status})`,
@@ -1653,7 +1654,7 @@ async function invokeCandidate(
   }
 
   if (response.status === 202) {
-    await response.body?.cancel().catch(() => {});
+    void response.body?.cancel().catch(() => {});
     throw new UpstreamHttpError({
       provider: options.provider,
       status: 502,

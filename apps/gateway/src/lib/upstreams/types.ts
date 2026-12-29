@@ -283,6 +283,37 @@ export class ClientAbortedError extends Error {
 export const DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS = 30_000;
 export const ERROR_BODY_READ_TIMEOUT_MS = 10_000;
 
+/**
+ * A service binding or injected transport may stop watching the signal before
+ * headers arrive. Bound just that wait and leave an accepted SSE body alone.
+ */
+export async function fetchUpstreamHeaders(
+  send: typeof globalThis.fetch,
+  url: string,
+  init: RequestInit & { signal: AbortSignal; redirect: 'manual' },
+): Promise<Response> {
+  const { signal } = init;
+  signal.throwIfAborted();
+  let onAbort!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  async function dispatch() {
+    const response = await send(url, init);
+    if (signal.aborted) {
+      void response.body?.cancel().catch(() => {});
+      signal.throwIfAborted();
+    }
+    return response;
+  }
+  try {
+    return await Promise.race([dispatch(), cancelled]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 /** Recalculate after headers and each compatibility retry. A zero timeout disables the reader timer. */
 export function withinUpstreamDeadline(
   timeoutMs: number,

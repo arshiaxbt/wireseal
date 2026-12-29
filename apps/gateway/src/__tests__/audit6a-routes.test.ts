@@ -199,6 +199,33 @@ describe('Audit 6A media execution and receipt ownership', () => {
     expect(quota.releaseAndRecordCall).not.toHaveBeenCalled();
   });
 
+  it.each(['disconnect', 'deadline'])('on %s releases a lease even if the media transport ignores abort', async cause => {
+    const client = new AbortController();
+    const started = gate();
+    let finish!: (value: Response) => void;
+    const { post, trackLeases, fetchImpl } = await setup({
+      fetchImpl: async () => {
+        started.open();
+        return new Promise<Response>(resolve => { finish = resolve; });
+      },
+    });
+    const quota = trackLeases();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = post('/v1/decisions', decision, {}, client.signal);
+    await started.wait;
+    if (cause === 'disconnect') client.abort();
+    await vi.advanceTimersByTimeAsync(cause === 'deadline' ? 45_000 : 1);
+    expect(await Promise.race([pending, Promise.resolve('waiting')])).toMatchObject({
+      status: cause === 'deadline' ? 504 : 499,
+    });
+    expect(quota.release).toHaveBeenCalledOnce();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const cancel = vi.fn();
+    finish(new Response(new ReadableStream({ cancel })));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it('#3 keeps the deadline until a stalled body has been cancelled', async () => {
     const bodyStarted = gate();
     const cancel = vi.fn();

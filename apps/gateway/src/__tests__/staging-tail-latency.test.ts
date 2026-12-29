@@ -6,7 +6,7 @@ import { resetLiveTelemetryForTests } from '../lib/live-telemetry.js';
 import { createReceiptHashingStream } from '../lib/receipt-stream.js';
 import { invokeGoogleGemini } from '../lib/upstreams/google-gemini.js';
 import { invokeOpenAiCompat } from '../lib/upstreams/openai-compat.js';
-import { readResponseTextWithCap } from '../lib/upstreams/types.js';
+import { fetchUpstreamHeaders, readResponseTextWithCap } from '../lib/upstreams/types.js';
 import {
   executeRoutedInference,
   INTERACTIVE_FAILOVER_DEADLINE_MS,
@@ -90,6 +90,78 @@ describe('P0 tail latency hardening (:never-stop deadline, pool diversity, retry
     });
     expect(cancel).toHaveBeenCalledOnce();
     expect(body.locked).toBe(false);
+  });
+
+  it('detaches header listeners on a synchronous failure and after handing a live stream to the caller', async () => {
+    const { signal } = new AbortController();
+    const add = vi.spyOn(signal, 'addEventListener');
+    const remove = vi.spyOn(signal, 'removeEventListener');
+    const init = { signal, redirect: 'manual' as const };
+    const failure = new Error('test network failure');
+    await expect(fetchUpstreamHeaders(() => { throw failure; }, 'https://test.invalid', init)).rejects.toBe(failure);
+    const cancel = vi.fn();
+    const body = new ReadableStream({ cancel });
+    const successful = await fetchUpstreamHeaders(async () => new Response(body), 'https://test.invalid', init);
+    expect(successful.body).toBe(body);
+    expect(cancel).not.toHaveBeenCalled();
+    for (const [type, handler] of add.mock.calls) {
+      expect(remove).toHaveBeenCalledWith(type, handler);
+    }
+    await body.cancel();
+  });
+
+  describe.each(['openai', 'gemini'])('%s header cancellation', provider => {
+    function dispatch(fetchImpl: typeof fetch, signal?: AbortSignal) {
+      const options = {
+        apiKey: crypto.randomUUID(),
+        upstreamModelId: 'gemini-2.5-flash',
+        servedModelId: 'google/gemini-2.5-flash',
+        nowMs: Date.now(),
+        now: Date.now,
+        ttfbTimeoutMs: 200,
+        request: {
+          model: 'google/gemini-2.5-flash', stream: false,
+          messages: [{ role: 'user' as const, content: 'hello' }],
+        },
+        fetchImpl, signal,
+      };
+      return (provider === 'gemini' ? invokeGoogleGemini(options)
+        : invokeOpenAiCompat({ ...options, provider: 'openrouter' })).catch((error: unknown) => error);
+    }
+
+    it.each(['timeout', 'disconnect'])('settles on %s and disposes headers delivered late by a transport ignoring abort', async cause => {
+      vi.useFakeTimers();
+      const caller = new AbortController();
+      let finish!: (value: Response) => void;
+      const send = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+      const pending = dispatch(send, caller.signal);
+      await vi.advanceTimersByTimeAsync(199);
+      expect(send).toHaveBeenCalledOnce();
+      if (cause === 'disconnect') caller.abort();
+      await vi.advanceTimersByTimeAsync(1);
+      const result = await Promise.race([pending, Promise.resolve('waiting')]);
+      expect(result).toMatchObject(cause === 'timeout'
+        ? { code: 'upstream_ttfb_timeout', status: 503 }
+        : { name: 'ClientAbortedError' });
+      expect(vi.getTimerCount()).toBe(0);
+      const cancel = vi.fn(() => new Promise<void>(() => {}));
+      finish(new Response(new ReadableStream({ cancel })));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cancel).toHaveBeenCalledOnce();
+    });
+
+    it.each([307, 202])('does not await indefinite cancellation after HTTP %i', async status => {
+      vi.useFakeTimers();
+      const cancel = vi.fn(() => new Promise<void>(() => {}));
+      const pending = dispatch(async () => new Response(new ReadableStream({ cancel }), { status }));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(await Promise.race([pending, Promise.resolve('waiting')])).toMatchObject({
+        status: 502,
+        code: status === 307 ? 'upstream_redirect_blocked' : 'upstream_job_pending',
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   it.each(['openai', 'gemini'])('charges %s body reads and SSE peeks to the shared deadline', async (provider) => {

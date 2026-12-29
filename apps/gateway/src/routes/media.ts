@@ -85,7 +85,7 @@ import {
 } from '../lib/redact-shield.js';
 import { SigningKeyUnavailableError } from '../lib/signing.js';
 import { isNeverStopHeaderEnabled, isRouteQuarantined, loadUnifiedModelStatusMap } from '../lib/router.js';
-import { parseRetryAfterSeconds } from '../lib/upstreams/types.js';
+import { fetchUpstreamHeaders, parseRetryAfterSeconds } from '../lib/upstreams/types.js';
 
 const DEFAULT_MEDIA_TIMEOUT_MS = 45_000;
 const CARTESIA_API_VERSION = '2026-08-14';
@@ -467,7 +467,7 @@ async function invokeMediaCandidate(
   let response: Response | undefined;
   const fetchMedia: MediaFetch = async (url, init) => {
     signal.throwIfAborted();
-    response = await c.get('runtime').fetchImpl(url, { ...init, redirect: 'manual', signal });
+    response = await fetchUpstreamHeaders(c.get('runtime').fetchImpl, url, { ...init, redirect: 'manual', signal });
     signal.throwIfAborted();
     if (response.status >= 300 && response.status < 400) {
       throw new Error(`Upstream redirect blocked (HTTP ${response.status})`);

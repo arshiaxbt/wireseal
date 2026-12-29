@@ -230,7 +230,7 @@ export const LIVE_OBSERVATORY_INPUT_SCHEMA = {
     filter: {
       type: 'string',
       enum: ['all', 'oauth', 'zdr'],
-      description: 'Optional provider subset filter (all, oauth for 1-Click OAuth, or zdr for Zero-Data-Retention).',
+      description: 'Filter providers and fastest routes by all, OAuth or Zero-Data-Retention. Summary and integrity alerts cover the whole network.',
     },
     sort: {
       type: 'string',
@@ -766,6 +766,7 @@ export async function executeGetLiveObservatory(
       fetchImpl: runtime.fetchImpl,
       nowMs,
       receiptStore,
+      routeFilter: args.filter,
     }),
     receiptStore
       ? receiptStore.listIncidents(25, new Date(sinceMs).toISOString(), {

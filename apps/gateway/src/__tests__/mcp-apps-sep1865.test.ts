@@ -488,6 +488,17 @@ describe('SEP-1865 MCP Apps (io.modelcontextprotocol/ui) & wireseal_can_run Pref
         expect.objectContaining({ modelId: validReceipt.modelServed, provider: 'groq', successRatePct: 100 }),
         expect.objectContaining({ modelId: validReceipt.modelServed, provider: 'openrouter', successRatePct: 33.3 }),
       ]));
+      for (const filter of ['zdr', 'oauth']) {
+        const filtered = await rpcCall(app, env, sc.path, 'tools/call', {
+          name: sc.observatoryTool, arguments: { filter, sort: 'speed' },
+        });
+        const subset = (filtered.result as typeof obsPayload).structuredContent;
+        const eligible = new Set(subset.providers.map((row) => row.provider));
+        expect(subset.providers.every((p) => filter === 'zdr' ? p.zdr : p.authMode === 'oauth')).toBe(true);
+        expect(subset.fastest_routes).toEqual(obsPayload.structuredContent.fastest_routes
+          .filter((route) => eligible.has((route as { provider: string }).provider)));
+        expect(subset.summary).toEqual(obsPayload.structuredContent.summary);
+      }
       expect(obsPayload.structuredContent.silent_swap_alerts).toMatchObject({
         total_24h: 1, incidents: [{ type: 'silent-swap', receiptId: swapReceipt.receiptId }],
       });

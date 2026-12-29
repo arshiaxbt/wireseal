@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { InMemoryReceiptStore, MEDIA_MODELS } from '@wireseal/shared';
+import { InMemoryReceiptStore, MEDIA_MODELS, PROVIDER_LIST } from '@wireseal/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as flags from '../lib/feature-flags.js';
 import * as catalog from '../lib/catalog-sync.js';
@@ -27,6 +27,24 @@ afterEach(() => {
 });
 
 describe('observatory measurement provenance', () => {
+  it.each(['zdr', 'oauth'] as const)('filters %s routes before truncating to the fastest results', async (routeFilter) => {
+    const receiptStore = new InMemoryReceiptStore();
+    const eligible = (provider: (typeof PROVIDER_LIST)[number]) =>
+      routeFilter === 'zdr' ? provider.privacyPolicy === 'zdr' : provider.oauthSupported;
+    const excluded = PROVIDER_LIST.find((p) => !eligible(p))!;
+    const included = PROVIDER_LIST.find(eligible)!;
+    vi.spyOn(receiptStore, 'getRouteMetrics24h').mockResolvedValue(
+      Array.from({ length: 31 }, (_, i) => ({
+        provider: i < 30 ? excluded.id : included.id, modelId: 'example/' + i,
+        observedCalls24h: 50, successCount24h: 49, silentSwapCount24h: 0,
+        p50TtftMs: i + 1, p50TokPerSec: null, lastObservedAt: new Date(nowMs).toISOString(),
+      })),
+    );
+    const snapshot = await build({ receiptStore, routeFilter });
+    expect(snapshot.fastest_routes.map((r) => r.provider)).toEqual([included.id]);
+    expect(snapshot.summary.total_observed_calls_24h).toBe(31 * 50);
+  });
+
   it('distinguishes a missing 429 measurement from zero 429s in receipt-only data', async () => {
     const receiptStore = new InMemoryReceiptStore();
     vi.spyOn(receiptStore, 'getRouteMetrics24h').mockResolvedValue([{

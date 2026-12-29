@@ -2,7 +2,7 @@
 import vm from 'node:vm';
 import { ALL_MODELS, SEMANTIC_ALIASES } from '@wireseal/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderModelPickerAppHtml, renderReceiptVerifierAppHtml } from '../lib/mcp-apps.js';
+import { renderLiveObservatoryAppHtml, renderModelPickerAppHtml, renderReceiptVerifierAppHtml } from '../lib/mcp-apps.js';
 
 class Element {
   children: Element[] = [];
@@ -34,7 +34,7 @@ interface HostMessage {
 
 function widget(input: Record<string, unknown> = {}, html = renderModelPickerAppHtml()) {
   const elements = new Map(
-    ['ws-app-body', 'ws-header-actions', 'ws-picker-count', 'ws-seal-status', 'ws-toast'].map((id) => [id, new Element()]),
+    ['ws-app-body', 'ws-header-actions', 'ws-picker-count', 'ws-seal-status', 'ws-obs-source', 'ws-toast'].map((id) => [id, new Element()]),
   );
   const body = elements.get('ws-app-body')!;
   const actions = elements.get('ws-header-actions')!;
@@ -75,7 +75,7 @@ function widget(input: Record<string, unknown> = {}, html = renderModelPickerApp
     } else button.click();
   };
   const field = () => body.all().find((el) => el.attrs['aria-label'] === 'Receipt ID')!;
-  return { sent, host, clipboard, result, find, click, field, seal: elements.get('ws-seal-status')!, toast: elements.get('ws-toast')! };
+  return { sent, host, clipboard, result, find, click, field, source: elements.get('ws-obs-source')!, seal: elements.get('ws-seal-status')!, toast: elements.get('ws-toast')! };
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -329,5 +329,96 @@ describe('executing the shipped MCP receipt verifier', () => {
     app.result({ receipt_id: other, ok: false, errors: ['Receipt not found'] });
     expect(app.find('Receipt not found')).toBeDefined();
     expect(app.find('INVALID')).toBeUndefined();
+  });
+});
+
+describe('executing the shipped MCP Observatory', () => {
+  const panel = (filter = 'all') => widget({ filter }, renderLiveObservatoryAppHtml());
+  const provider = {
+    provider: 'example', name: 'Example', authMode: 'byok', zdr: true, activeModelsCount: 1,
+    observedCalls24h: 3, successRatePct: 100, p50TtftMs: 180, rateLimit429Pct: null,
+  };
+  const full = {
+    object: 'observatory_snapshot', window: '24h', generated_at: '2026-03-04T12:00:00Z',
+    data_source: 'receipt-store', filter: 'all', sort: 'speed',
+    summary: {
+      total_providers: 2, zdr_providers: 1, oauth_providers: 1, observed_providers_24h: 2,
+      total_observed_calls_24h: 6, median_ttft_ms: 180, silent_swaps_24h: 0,
+    },
+    silent_swap_alerts: { total_24h: 0, incidents: [] }, fastest_routes: [],
+    providers: [provider, { ...provider, provider: 'other', name: 'Other', authMode: 'oauth', zdr: false }],
+  };
+
+  it('does not describe an unobserved catalog baseline as a measured clean day', () => {
+    const app = panel();
+    app.result({
+      ...full, data_source: 'catalog-baseline',
+      summary: { ...full.summary, observed_providers_24h: 0, total_observed_calls_24h: 0, median_ttft_ms: null },
+      providers: full.providers.map((p) => ({ ...p, observedCalls24h: 0, p50TtftMs: null, successRatePct: null })),
+    });
+    expect(app.source.textContent).toBe('Catalog only');
+    expect(app.find('0 Swaps')).toBeUndefined();
+    expect(app.find('Unmeasured')).toBeDefined();
+  });
+
+  it.each([{}, { ...full, providers: [null] }, { ...full, silent_swap_alerts: { total_24h: 1, incidents: [null] } },
+    { ...full, providers: [{ ...provider, successRatePct: '99' }, provider] }])(
+    'keeps the previous snapshot on a malformed refresh (%#)', async (bad) => {
+      const app = panel();
+      app.result(full);
+      app.click('Refresh Telemetry');
+      app.host({ id: app.sent.at(-1)?.id, result: { structuredContent: bad } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(app.find('Telemetry Refresh Failed')).toBeDefined();
+      expect(app.find('Example')).toBeDefined();
+      expect(app.find('Other')).toBeDefined();
+      expect(app.source.textContent).toMatch(/previous/i);
+    },
+  );
+
+  it('fetches a broader dataset on leaving a server-filtered view, then narrows locally', async () => {
+    const app = panel('zdr');
+    app.result({ ...full, filter: 'zdr', providers: [provider] });
+    expect(app.find('Other')).toBeUndefined();
+    app.click('All');
+    const req = app.sent.at(-1)!;
+    expect(req).toMatchObject({ method: 'tools/call', params: { arguments: { filter: 'all' } } });
+    app.host({ id: req.id, result: { structuredContent: full } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.find('Other')).toBeDefined();
+    app.click('ZDR');
+    expect(app.find('Other')).toBeUndefined();
+    expect(app.sent.filter((msg) => msg.method === 'tools/call')).toHaveLength(1);
+  });
+
+  it('uses the requested scope when optional filter and sort fields are absent', () => {
+    const app = panel('zdr');
+    app.result({ ...full, filter: undefined, sort: undefined, providers: [provider] });
+    expect(app.find('Example')).toBeDefined();
+    app.click('All');
+    expect(app.sent.at(-1)?.params.arguments).toMatchObject({ filter: 'all' });
+  });
+
+  it('does not replace a completed manual refresh with an older tool notification', async () => {
+    const app = panel();
+    app.click('Refresh Telemetry');
+    const req = app.sent.at(-1)!;
+    app.host({ id: req.id, result: { structuredContent: full } });
+    await vi.advanceTimersByTimeAsync(0);
+    app.result({ ...full, filter: 'zdr', providers: [provider], generated_at: '2026-03-04T11:00:00Z' });
+    expect(app.find('Other')).toBeDefined();
+  });
+
+  it('ignores a superseded request when the host changes the input', async () => {
+    const app = panel('zdr');
+    app.result({ ...full, filter: 'zdr', providers: [provider] });
+    app.click('Refresh Telemetry');
+    const request = app.sent.at(-1)!;
+    app.host({ method: 'ui/notifications/tool-input', params: { arguments: { filter: 'all' } } });
+    app.result(full);
+    app.host({ id: request.id, result: { structuredContent: { ...full, filter: 'zdr', providers: [provider] } } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.find('Other')).toBeDefined();
+    expect(app.find('Refresh Telemetry')?.disabled).toBe(false);
   });
 });

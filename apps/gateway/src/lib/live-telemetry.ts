@@ -843,6 +843,8 @@ export async function buildObservatorySnapshot(options: {
   readonly fetchImpl: typeof globalThis.fetch;
   readonly nowMs: number;
   readonly receiptStore: ReceiptStore | null;
+  /** Apply the MCP provider filter to route rankings before taking the top rows. */
+  readonly routeFilter?: 'all' | 'oauth' | 'zdr';
 }): Promise<ObservatorySnapshot> {
   const { env, fetchImpl, nowMs, receiptStore } = options;
   const since24hIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
@@ -985,6 +987,13 @@ export async function buildObservatorySnapshot(options: {
 
   // Build fastest observed model-provider routes
   const fastestRoutes: ObservatoryModelRouteRow[] = [];
+  const includeRoute = (provider: UpstreamProviderId) => {
+    if (!Object.hasOwn(PROVIDER_METADATA, provider)) return false;
+    const metadata = PROVIDER_METADATA[provider];
+    if (options.routeFilter === 'oauth') return metadata.oauthSupported;
+    if (options.routeFilter === 'zdr') return metadata.privacyPolicy === 'zdr';
+    return true;
+  };
   if (kvPayload) {
     for (const [key, bucket] of Object.entries(kvPayload.modelProviders)) {
       if (bucket.calls24h <= 0) continue;
@@ -992,8 +1001,8 @@ export async function buildObservatorySnapshot(options: {
       if (sep <= 0) continue;
       const modelId = key.slice(0, sep);
       const provider = key.slice(sep + 2) as UpstreamProviderId;
+      if (!includeRoute(provider)) continue;
       const provMeta = PROVIDER_METADATA[provider];
-      if (!provMeta) continue;
       fastestRoutes.push({
         modelId,
         provider,
@@ -1012,10 +1021,9 @@ export async function buildObservatorySnapshot(options: {
   for (const passive of receiptRoutes) {
     const { modelId } = passive;
     const provider = passive.provider as UpstreamProviderId;
-    if (!Object.hasOwn(PROVIDER_METADATA, provider)) continue;
+    if (!includeRoute(provider)) continue;
     if (passive.observedCalls24h <= 0 || kvPayload?.modelProviders[modelId + '::' + provider]?.calls24h) continue;
     const provMeta = PROVIDER_METADATA[provider];
-    if (!provMeta) continue;
     fastestRoutes.push({
       modelId,
       provider,

@@ -1300,21 +1300,71 @@ export function renderLiveObservatoryAppHtml(options: RenderMcpAppOptions = {}):
   var actionsEl = document.getElementById('ws-header-actions');
   var sourceBadgeEl = document.getElementById('ws-obs-source');
 
+  var generation = 0;
+  var awaitingHost = true;
+  function validSnapshot(snap){
+    function count(value){ return Number.isSafeInteger(value) && value >= 0; }
+    function measure(value){ return value == null || (Number.isFinite(value) && value >= 0); }
+    function percent(value){ return value == null || (measure(value) && value <= 100); }
+    var summary = snap && snap.summary;
+    var swaps = snap && snap.silent_swap_alerts;
+    return snap && snap.object === 'observatory_snapshot' && snap.window === '24h' &&
+      typeof snap.generated_at === 'string' && Number.isFinite(Date.parse(snap.generated_at)) &&
+      ['catalog-baseline','analytics-engine','live-rolling-kv','receipt-store'].includes(snap.data_source) &&
+      ['all','oauth','zdr'].includes(snap.filter) && summary && count(summary.total_providers) &&
+      count(summary.zdr_providers) && count(summary.oauth_providers) &&
+      count(summary.total_observed_calls_24h) && measure(summary.median_ttft_ms) &&
+      swaps && count(swaps.total_24h) && Array.isArray(swaps.incidents) &&
+      swaps.incidents.every(function(inc){ return inc && typeof inc.type === 'string'; }) &&
+      Array.isArray(snap.providers) && (snap.filter !== 'all' || snap.providers.length === summary.total_providers) &&
+      snap.providers.every(function(p){
+        return p && typeof p.provider === 'string' && typeof p.name === 'string' &&
+          ['oauth','byok','zero-signup'].includes(p.authMode) && typeof p.zdr === 'boolean' &&
+          count(p.activeModelsCount) && count(p.observedCalls24h) &&
+          percent(p.successRatePct) && percent(p.rateLimit429Pct) && measure(p.p50TtftMs) && measure(p.p50TokPerSec);
+      });
+  }
+
+  function applySnapshot(payload, requestedFilter){
+    state.loading = false;
+    if(payload && payload.filter === undefined){
+      payload = Object.assign({}, payload, { filter: requestedFilter || state.filter });
+    }
+    if(!validSnapshot(payload) || (requestedFilter && payload.filter !== requestedFilter)){
+      state.error = 'Could not load a valid telemetry snapshot. Please retry.';
+    } else {
+      state.snapshot = payload;
+      state.error = null;
+      if(!requestedFilter) state.filter = payload.filter;
+    }
+    render();
+  }
+
   function refreshObservatory(){
+    awaitingHost = false;
+    var request = ++generation;
+    var filter = state.filter;
     state.loading = true;
     state.error = null;
     render();
-    bridge.callTool(cfg.toolName, { filter: state.filter, sort: state.sort }).then(function(payload){
-      state.loading = false;
-      if(payload && typeof payload === 'object'){
-        state.snapshot = payload;
-      }
-      render();
+    bridge.callTool(cfg.toolName, { filter: filter, sort: state.sort }).then(function(payload){
+      if(generation === request) applySnapshot(payload, filter);
     }).catch(function(err){
+      if(generation !== request) return;
       state.loading = false;
       state.error = (err && err.message) ? String(err.message) : 'Failed to refresh observatory.';
       render();
     });
+  }
+
+  function selectFilter(filter){
+    if(state.filter === filter) return;
+    generation++;
+    state.loading = false;
+    state.filter = filter;
+    if(state.snapshot && state.snapshot.filter !== 'all' && state.snapshot.filter !== filter){
+      refreshObservatory();
+    } else render();
   }
 
   var refreshBtn = W.el('button', {
@@ -1364,13 +1414,16 @@ export function renderLiveObservatoryAppHtml(options: RenderMcpAppOptions = {}):
     var snap = state.snapshot;
     var summary = (snap && snap.summary) || {};
     var swaps = (snap && snap.silent_swap_alerts) || { total_24h: 0, incidents: [] };
-    var swapCount = typeof swaps.total_24h === 'number' ? swaps.total_24h : 0;
+    var swapCount = swaps.total_24h;
+    var measured = snap && snap.data_source !== 'catalog-baseline' && summary.total_observed_calls_24h > 0;
 
     if(snap){
-      sourceBadgeEl.className = 'ws-badge ' + (swapCount > 0 ? 'ws-badge-crimson' : 'ws-badge-emerald');
-      sourceBadgeEl.textContent = swapCount > 0
+      var badge = swapCount > 0 ? 'ws-badge-crimson' : (!measured || state.error ? 'ws-badge-amber' : 'ws-badge-emerald');
+      sourceBadgeEl.className = 'ws-badge ' + badge;
+      sourceBadgeEl.textContent = (state.error ? 'Previous · ' : '') + (swapCount > 0
         ? (swapCount + ' Swap Alert' + (swapCount === 1 ? '' : 's'))
-        : (snap.data_source || 'Live 24h');
+        : (measured ? snap.data_source : 'Catalog only'));
+      sourceBadgeEl.title = 'Snapshot from ' + snap.generated_at;
     } else {
       sourceBadgeEl.className = 'ws-badge';
       sourceBadgeEl.textContent = cfg.providerCount + ' Providers';
@@ -1385,7 +1438,7 @@ export function renderLiveObservatoryAppHtml(options: RenderMcpAppOptions = {}):
         className: 'ws-pill' + (state.filter === f.id ? ' active' : ''),
         text: f.label,
         attrs: { 'aria-pressed': String(state.filter === f.id) },
-        onClick: function(){ state.filter = f.id; render(); }
+        onClick: function(){ selectFilter(f.id); }
       });
     }));
 
@@ -1415,7 +1468,7 @@ export function renderLiveObservatoryAppHtml(options: RenderMcpAppOptions = {}):
 
     var children = [];
     if(state.error){
-      children.push(W.el('div', { className: 'ws-alert-banner' }, [
+      children.push(W.el('div', { className: 'ws-alert-banner', attrs: { role: 'alert' } }, [
         W.el('div', { className: 'ws-alert-title', text: 'Telemetry Refresh Failed' }),
         W.el('div', { text: state.error })
       ]));
@@ -1423,7 +1476,7 @@ export function renderLiveObservatoryAppHtml(options: RenderMcpAppOptions = {}):
 
     if(swapCount > 0){
       var alertLines = [
-        W.el('div', { className: 'ws-alert-title', text: 'SILENT SWAP INTEGRITY ALERTS (' + swapCount + ' in 24h)' })
+        W.el('div', { className: 'ws-alert-title', text: 'NETWORK SILENT SWAP ALERTS (' + swapCount + ' in 24h)' })
       ];
       var incidents = Array.isArray(swaps.incidents) ? swaps.incidents.slice(0, 4) : [];
       for(var idx = 0; idx < incidents.length; idx++){
@@ -1439,8 +1492,8 @@ export function renderLiveObservatoryAppHtml(options: RenderMcpAppOptions = {}):
     if(snap){
       var kpis = W.el('div', { className: 'ws-grid-4' }, [
         W.el('div', { className: 'ws-kpi' }, [
-          W.el('div', { className: 'ws-kpi-label', text: 'Providers' }),
-          W.el('div', { className: 'ws-kpi-val ws-num', text: String(summary.total_providers || cfg.providerCount) })
+          W.el('div', { className: 'ws-kpi-label', text: 'Network providers' }),
+          W.el('div', { className: 'ws-kpi-val ws-num', text: String(summary.total_providers) })
         ]),
         W.el('div', { className: 'ws-kpi' }, [
           W.el('div', { className: 'ws-kpi-label', text: 'ZDR / OAuth' }),
@@ -1451,8 +1504,8 @@ export function renderLiveObservatoryAppHtml(options: RenderMcpAppOptions = {}):
           W.el('div', { className: 'ws-kpi-val ws-num', text: typeof summary.median_ttft_ms === 'number' ? Math.round(summary.median_ttft_ms) + 'ms' : '—' })
         ]),
         W.el('div', { className: 'ws-kpi' }, [
-          W.el('div', { className: 'ws-kpi-label', text: '24h Integrity' }),
-          W.el('div', { className: 'ws-kpi-val ws-num', text: swapCount > 0 ? (swapCount + ' Swaps') : '0 Swaps' })
+          W.el('div', { className: 'ws-kpi-label', text: '24h Swap reports' }),
+          W.el('div', { className: 'ws-kpi-val ws-num', text: swapCount > 0 ? String(swapCount) : (measured ? 'None reported' : 'Unmeasured') })
         ])
       ]);
       children.push(kpis);
@@ -1487,6 +1540,13 @@ export function renderLiveObservatoryAppHtml(options: RenderMcpAppOptions = {}):
       return;
     }
 
+    if(snap.filter !== 'all' && snap.filter !== state.filter){
+      host.replaceChildren(W.el('div', {
+        className: 'ws-empty',
+        text: state.loading ? 'Loading providers...' : 'Refresh telemetry to load the selected providers.'
+      }));
+      return;
+    }
     var rows = filterAndSortProviders(snap.providers);
     if(rows.length === 0){
       host.replaceChildren(W.el('div', { className: 'ws-empty', text: 'No providers match the active filter.' }));
@@ -1541,17 +1601,20 @@ export function renderLiveObservatoryAppHtml(options: RenderMcpAppOptions = {}):
     {
       onToolInput: function(params){
         if(params && params.arguments){
-          if(typeof params.arguments.filter === 'string') state.filter = params.arguments.filter;
-          if(typeof params.arguments.sort === 'string') state.sort = params.arguments.sort;
+          generation++;
+          state.loading = false;
+          state.error = null;
+          state.snapshot = null;
+          awaitingHost = true;
+          state.filter = params.arguments.filter || 'all';
+          state.sort = params.arguments.sort || 'speed';
           render();
         }
       },
       onToolResult: function(payload){
-        if(payload && typeof payload === 'object'){
-          state.snapshot = payload;
-          state.error = null;
-          render();
-        }
+        if(!awaitingHost) return;
+        awaitingHost = false;
+        applySnapshot(payload);
       }
     }
   );

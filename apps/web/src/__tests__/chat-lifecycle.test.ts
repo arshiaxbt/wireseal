@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ALL_MODELS, ZERO_SIGNUP_CLOUD_PROVIDER_SET, type WiresealModel } from '@wireseal/shared/models';
+import { createEmptyAccountQuotaSnapshot, type AccountQuotaSnapshot } from '@/lib/model-quota';
 import { ChatWorkspace } from '@/components/chat-workspace';
 import { ChatComposer, type ChatComposerProps } from '@/components/chat/chat-composer';
 import { componentProbe } from './component-probe';
@@ -8,6 +10,8 @@ import { en } from '@/lib/i18n/locales/en';
 
 const chat = vi.hoisted(() => ({
   params: new URLSearchParams(),
+  models: [] as Array<{ model: WiresealModel }>,
+  snapshot: null as AccountQuotaSnapshot | null,
   owner: null as string | null, pending: false, initial: '',
   stream: vi.fn(), image: vi.fn(), clear: vi.fn(), ocr: vi.fn(),
   openKeyModal: vi.fn(),
@@ -19,7 +23,7 @@ vi.mock('@/components/app-providers', async () => {
     useWireseal: () => {
       const [current, setCurrent] = useState<string | null>(chat.initial);
       return {
-        directory: { models: [], offlineProviders: [] }, apiBaseUrl: 'https://gateway.test',
+        directory: { models: chat.models, offlineProviders: [] }, apiBaseUrl: 'https://gateway.test',
         lastMintedKey: current, setLastMintedKey: (next: string | null) => {
           if (next === null) chat.clear();
           setCurrent(next);
@@ -34,7 +38,7 @@ vi.mock('@/lib/auth-client', () => ({
 }));
 vi.mock('@/hooks/use-account-quotas', () => ({
   syncAccountQuotaSessionUser: vi.fn(), invalidateAccountQuotas: vi.fn(),
-  useAccountQuotas: () => ({ snapshot: { offlineProviders: [] }, nowMs: 1 }),
+  useAccountQuotas: () => ({ snapshot: chat.snapshot, nowMs: 1 }),
 }));
 vi.mock('@/lib/chat-db', async (original) => ({
   ...await original<typeof import('@/lib/chat-db')>(),
@@ -59,6 +63,8 @@ const telemetry = () => network.mock.calls.filter(([url]) => url.endsWith('/tele
 
 beforeEach(() => {
   chat.params = new URLSearchParams();
+  chat.models = [];
+  chat.snapshot = createEmptyAccountQuotaSnapshot(1);
   chat.initial = crypto.randomUUID();
   chat.owner = null;
   chat.pending = false;
@@ -69,7 +75,7 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', () => 1);
   vi.stubGlobal('cancelAnimationFrame', () => {});
   probe = componentProbe(ChatWorkspace);
-  Object.assign(window, { sessionStorage: storage });
+  Object.assign(window, { sessionStorage: storage, requestAnimationFrame, cancelAnimationFrame });
 });
 
 afterEach(async () => {
@@ -91,6 +97,71 @@ it('does not send or remember an upstream key in the Wireseal field, and preserv
   expect(chat.stream.mock.calls.length).toBe(0);
   expect(composer().value).toBe('keep my draft');
   expect(storage.setItem.mock.calls.length).toBe(0);
+});
+
+it('keeps the active keyboard option on quota refresh', async () => {
+  await probe.render();
+  await act(async () => { probe.find('aria-haspopup', 'dialog')!.props.onClick!(); });
+  const keyDown = probe.find('role', 'combobox')!.props.onKeyDown as (event: unknown) => void;
+  await act(async () => { keyDown({ key: 'ArrowDown', preventDefault() {} }); });
+  expect(probe.find('role', 'combobox')!.props['aria-activedescendant']).toBe('chat-model-opt-1');
+  chat.snapshot = createEmptyAccountQuotaSnapshot(2);
+  await probe.render();
+  expect(probe.find('role', 'combobox')!.props['aria-activedescendant']).toBe('chat-model-opt-1');
+});
+
+it('carries the strict model into provider setup when no personal route is ready', async () => {
+  const model = ALL_MODELS.find((m) =>
+    m.routes.some((r) => r.privacyPolicy === 'zdr') &&
+    !m.routes.some((r) => ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider)))!;
+  chat.models = [{ model }];
+  chat.params.set('model', model.id + ':zdr');
+  await probe.render();
+  const link = probe.all().find(({ props }) => String(props.href).includes('tab=sources'))!;
+  const target = new URL(String(link.props.href), 'https://wireseal.test');
+  expect(target.searchParams.get('zdr')).toBe('1');
+  expect(target.searchParams.get('model')).toBe(model.id + ':zdr');
+});
+
+it('selects the correct picker row for a model link with modifiers and keeps them on reselection', async () => {
+  const id = 'wireseal/auto-code:ZDR:fast:redact';
+  chat.params.set('model', id);
+  await probe.render();
+  await act(async () => { probe.find('aria-haspopup', 'dialog')!.props.onClick!(); });
+  const selected = probe.find('aria-selected', true);
+  expect(selected?.props.id).toBe('chat-model-opt-1');
+  expect(probe.find('aria-activedescendant', 'chat-model-opt-1')).toBeDefined();
+  await act(async () => { selected!.props.onClick!(); });
+  expect(composer().modifiers).toMatchObject({ zdr: true, redact: true });
+  await setInput('hello');
+  await send();
+  expect(chat.stream.mock.calls[0]?.[0].model).toBe(id);
+});
+
+it('carries effective privacy into a new picker choice without locking the next model', async () => {
+  chat.params.set('model', 'wireseal/auto-code:zdr:redact');
+  await probe.render();
+  await act(async () => { probe.find('id', 'chat-model-opt-0')!.props.onClick!(); });
+  expect(composer().modifiers).toMatchObject({ zdr: true, redact: true });
+  expect(composer().lockedModifiers).toMatchObject({ zdr: false, redact: false });
+  await setInput('hello');
+  await send();
+  expect(chat.stream.mock.calls[0]?.[0].modifiers).toMatchObject({ zdr: true, redact: true });
+});
+
+it('shows the cooldown for a concrete :free model with a linked routing modifier', async () => {
+  const model = ALL_MODELS.find((m) =>
+    m.id.endsWith(':free') && m.routes.some((r) => r.provider === 'openrouter') &&
+    !m.routes.some((r) => ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(r.provider)))!;
+  chat.models = [{ model }];
+  chat.snapshot = {
+    ...createEmptyAccountQuotaSnapshot(1),
+    signedIn: true, credentialCounts: { openrouter: 1 },
+    activeCooldowns: [{ provider: 'openrouter', keyLabel: 'primary', cooldownUntilMs: 20_001, remainingSeconds: 20, reason: 'rate_limit' }],
+  };
+  chat.params.set('model', model.id + ':fast');
+  await probe.render();
+  expect(composer().activeModelCooldownLabel).toContain('429 · 20s');
 });
 
 it('keeps a strict selection when the user requests a key from chat', async () => {

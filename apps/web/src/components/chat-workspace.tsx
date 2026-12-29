@@ -465,7 +465,7 @@ export function ChatWorkspace() {
   const [modelPickerOpen, setModelPickerOpen] = React.useState(false);
   const [pickerScope, setPickerScope] = React.useState<'usable' | 'all'>('usable');
   const [modelSearch, setModelSearch] = React.useState('');
-  const [highlightedPickerIdx, setHighlightedPickerIdx] = React.useState(0);
+  const [highlightedPickerId, setHighlightedPickerId] = React.useState<string | null>(null);
   const [userCombos, setUserCombos] = React.useState<UserRoutingPreset[]>([]);
   const modelPickerRef = React.useRef<HTMLDivElement | null>(null);
   const modelTriggerRef = React.useRef<HTMLButtonElement | null>(null);
@@ -492,6 +492,8 @@ export function ChatWorkspace() {
   const selection = React.useMemo(
     () => selectedModelId.split(',').map(parseModelSlugModifiers), [selectedModelId],
   );
+  // Use the canonical ID for picker state and quotas. Keep the requested slug intact for inference.
+  const pickerModelId = selection.length === 1 ? selection[0]!.baseModelId : selectedModelId;
   const lockedZdr = selection.some(({ modifiers, comboSlug }) =>
     modifiers.zdr || (comboSlug && userCombos.some((combo) => combo.slug === comboSlug && combo.zdrOnly)),
   );
@@ -846,6 +848,7 @@ export function ChatWorkspace() {
       window.requestAnimationFrame(() => modelSearchRef.current?.focus());
     } else {
       setModelSearch('');
+      setHighlightedPickerId(null);
     }
   }, [modelPickerOpen]);
 
@@ -1010,11 +1013,8 @@ export function ChatWorkspace() {
     [liveModels, modelSearch, pickerQuotaMaps, pickerScope, userCombos, virtualRouters],
   );
 
-  React.useEffect(() => {
-    if (!modelPickerOpen) return;
-    const currentIdx = pickerFlatIds.indexOf(selectedModelId);
-    setHighlightedPickerIdx(currentIdx >= 0 ? currentIdx : 0);
-  }, [modelPickerOpen, pickerFlatIds, pickerNavIds, selectedModelId]);
+  // A cooldown tick can recreate and reorder the visible list while a user navigates it.
+  const highlightedPickerIdx = Math.max(0, pickerNavIds.indexOf(highlightedPickerId ?? pickerModelId));
 
   React.useEffect(() => {
     if (!modelPickerOpen) return;
@@ -1032,78 +1032,40 @@ export function ChatWorkspace() {
   }, [highlightedPickerIdx, modelPickerOpen]);
 
   const activeModelDisplayName = React.useMemo(() => {
-    const router = virtualRouters.find((r) => r.id === selectedModelId);
-    if (router) return router.name;
-    if (selectedModelId.startsWith(COMBO_MODEL_PREFIX)) {
-      const slug = selectedModelId.slice(COMBO_MODEL_PREFIX.length);
+    const suffix = selectedModelId.slice(pickerModelId.length);
+    const router = virtualRouters.find((r) => r.id === pickerModelId);
+    if (router) return router.name + suffix;
+    if (pickerModelId.startsWith(COMBO_MODEL_PREFIX)) {
+      const slug = pickerModelId.slice(COMBO_MODEL_PREFIX.length);
       const combo = userCombos.find((c) => c.slug === slug);
       return combo ? `${combo.name} (${selectedModelId})` : selectedModelId;
     }
-    const found = directory.models.find((m) => m.model.id === selectedModelId);
-    return found ? found.model.name : selectedModelId;
-  }, [directory.models, selectedModelId, userCombos, virtualRouters]);
+    const found = directory.models.find((m) => m.model.id === pickerModelId);
+    return found ? found.model.name + suffix : selectedModelId;
+  }, [directory.models, pickerModelId, selectedModelId, userCombos, virtualRouters]);
 
   const isVirtualRouter = isVirtualRouterModel(selectedModelId);
+  const activeModelQuota = pickerQuotaMaps.modelMap.get(pickerModelId);
 
   const activeModelQuotaState = React.useMemo<QuotaState>(() => {
-    if (selectedModelId.startsWith(COMBO_MODEL_PREFIX)) {
-      const slug = selectedModelId.slice(COMBO_MODEL_PREFIX.length);
-      const combo = userCombos.find((c) => c.slug === slug);
-      const candidateModels = combo
-        ? resolveComboCandidateModels(combo.steps, liveWiresealModels)
-        : liveWiresealModels;
-      const zdrStrict = modifiers.zdr || Boolean(combo?.zdrOnly);
+    if (activeModelQuota) return activeModelQuota.state;
+    const router = pickerQuotaMaps.routerMap.get(pickerModelId) ?? pickerQuotaMaps.comboMap.get(pickerModelId);
+    if (router) return router.state;
+    if (isVirtualRouterModel(pickerModelId)) {
       return computeVirtualRouterQuotaStatus(
-        selectedModelId,
-        candidateModels,
-        effectiveQuotaSnapshot,
-        { zdrOnly: zdrStrict, nowMs: quotaNowMs },
-      ).state;
-    }
-
-    if (isVirtualRouterModel(selectedModelId)) {
-      return computeVirtualRouterQuotaStatus(
-        selectedModelId,
-        liveWiresealModels,
-        effectiveQuotaSnapshot,
+        pickerModelId, liveWiresealModels, effectiveQuotaSnapshot,
         { zdrOnly: modifiers.zdr, nowMs: quotaNowMs },
       ).state;
     }
-
-    const found = directory.models.find((m) => m.model.id === selectedModelId);
-    if (!found) return 'ready';
-
-    return computeModelQuotaStatus(withModelRouteHealth(found), effectiveQuotaSnapshot, {
-      zdrOnly: modifiers.zdr,
-      nowMs: quotaNowMs,
-    }).state;
-  }, [
-    directory.models,
-    effectiveQuotaSnapshot,
-    liveWiresealModels,
-    modifiers.zdr,
-    quotaNowMs,
-    selectedModelId,
-    userCombos,
-  ]);
+    return 'needs-setup';
+  }, [activeModelQuota, effectiveQuotaSnapshot, liveWiresealModels, modifiers.zdr, pickerModelId, pickerQuotaMaps, quotaNowMs]);
 
   const activeModelCooldownLabel = React.useMemo(() => {
-    if (isVirtualRouterModel(selectedModelId) || selectedModelId.startsWith(COMBO_MODEL_PREFIX)) {
-      return null;
-    }
-    const found = directory.models.find((m) => m.model.id === selectedModelId);
-    if (!found) return null;
-    const mStatus = computeModelQuotaStatus(withModelRouteHealth(found), effectiveQuotaSnapshot, {
-      zdrOnly: modifiers.zdr,
-      nowMs: quotaNowMs,
-    });
-    if (mStatus.state !== 'cooldown' || !mStatus.shortestCooldownSeconds) return null;
-    const coolingRoute = mStatus.routes.find((r) => r.state === 'cooldown');
+    if (activeModelQuota?.state !== 'cooldown' || !activeModelQuota.shortestCooldownSeconds) return null;
+    const coolingRoute = activeModelQuota.routes.find((r) => r.state === 'cooldown');
     const provName = coolingRoute ? formatProviderShort(coolingRoute.provider) : '';
-    return provName
-      ? `${provName} 429 · ${mStatus.shortestCooldownSeconds}s`
-      : `429 · ${mStatus.shortestCooldownSeconds}s`;
-  }, [directory.models, effectiveQuotaSnapshot, modifiers.zdr, quotaNowMs, selectedModelId]);
+    return `${provName ? provName + ' ' : ''}429 · ${activeModelQuota.shortestCooldownSeconds}s`;
+  }, [activeModelQuota]);
 
   function handleToggleModifier(key: keyof ChatModifierFlags) {
     if ((key === 'zdr' && lockedZdr) || (key === 'redact' && lockedRedact)) return;
@@ -1129,6 +1091,7 @@ export function ChatWorkspace() {
   }
 
   const switchPickerScope = React.useCallback((nextScope: 'usable' | 'all') => {
+    setHighlightedPickerId(null);
     setPickerScope(nextScope);
     modelSearchRef.current?.focus();
     if (typeof window !== 'undefined') {
@@ -1139,21 +1102,27 @@ export function ChatWorkspace() {
   }, []);
 
   function selectModelFromPicker(modelId: string) {
-    setModifiers(resetNeverStopOnModelSwitch);
-    setSelectedModelId(modelId);
+    if (modelId !== pickerModelId) {
+      setModifiers((prev) => ({
+        ...resetNeverStopOnModelSwitch(prev),
+        zdr: modifiers.zdr,
+        redact: modifiers.redact,
+        online: modifiers.zdr ? false : prev.online,
+      }));
+      setSelectedModelId(modelId);
+    }
     setModelPickerOpen(false);
   }
 
   function handleModelSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
-    if (event.key === 'ArrowDown') {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (pickerNavIds.length > 0) {
-        setHighlightedPickerIdx((prev) => (prev + 1) % pickerNavIds.length);
-      }
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (pickerNavIds.length > 0) {
-        setHighlightedPickerIdx((prev) => (prev - 1 + pickerNavIds.length) % pickerNavIds.length);
+        const direction = event.key === 'ArrowDown' ? 1 : -1;
+        setHighlightedPickerId((prev) => {
+          const index = Math.max(0, pickerNavIds.indexOf(prev ?? pickerModelId));
+          return pickerNavIds[(index + direction + pickerNavIds.length) % pickerNavIds.length]!;
+        });
       }
     } else if (event.key === 'Enter') {
       event.preventDefault();
@@ -1851,7 +1820,10 @@ export function ChatWorkspace() {
                         : undefined
                     }
                     value={modelSearch}
-                    onChange={(e) => setModelSearch(e.target.value)}
+                    onChange={(e) => {
+                      setHighlightedPickerId(null);
+                      setModelSearch(e.target.value);
+                    }}
                     onKeyDown={handleModelSearchKeyDown}
                     placeholder={t.chat.searchModels}
                     aria-label={t.chat.searchModels}
@@ -1947,7 +1919,7 @@ export function ChatWorkspace() {
                         </div>
                         {filteredPicker.routers.map((router, rIdx) => {
                           const flatIdx = rIdx;
-                          const active = selectedModelId === router.id;
+                          const active = pickerModelId === router.id;
                           const highlighted = highlightedPickerIdx === flatIdx;
                           const routerQuota =
                             pickerQuotaMaps.routerMap.get(router.id) ??
@@ -1988,7 +1960,7 @@ export function ChatWorkspace() {
                               tabIndex={-1}
                               role="option"
                               aria-selected={active}
-                              onMouseEnter={() => setHighlightedPickerIdx(flatIdx)}
+                              onMouseEnter={() => setHighlightedPickerId(pickerFlatIds[flatIdx]!)}
                               onClick={() => selectModelFromPicker(router.id)}
                               className={cn(
                                 'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start transition-colors',
@@ -2059,7 +2031,7 @@ export function ChatWorkspace() {
                         {filteredPicker.combos.map((combo, cIdx) => {
                           const flatIdx = filteredPicker.routers.length + cIdx;
                           const comboId = `${COMBO_MODEL_PREFIX}${combo.slug}`;
-                          const active = selectedModelId === comboId;
+                          const active = pickerModelId === comboId;
                           const highlighted = highlightedPickerIdx === flatIdx;
                           return (
                             <button
@@ -2070,7 +2042,7 @@ export function ChatWorkspace() {
                               tabIndex={-1}
                               role="option"
                               aria-selected={active}
-                              onMouseEnter={() => setHighlightedPickerIdx(flatIdx)}
+                              onMouseEnter={() => setHighlightedPickerId(pickerFlatIds[flatIdx]!)}
                               onClick={() => selectModelFromPicker(comboId)}
                               className={cn(
                                 'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start transition-colors',
@@ -2117,7 +2089,7 @@ export function ChatWorkspace() {
                         {filteredPicker.models.map((entry, mIdx) => {
                           const flatIdx =
                             filteredPicker.routers.length + filteredPicker.combos.length + mIdx;
-                          const active = selectedModelId === entry.model.id;
+                          const active = pickerModelId === entry.model.id;
                           const highlighted = highlightedPickerIdx === flatIdx;
                           const rowQuota =
                             pickerQuotaMaps.modelMap.get(entry.model.id) ??
@@ -2159,7 +2131,7 @@ export function ChatWorkspace() {
                               tabIndex={-1}
                               role="option"
                               aria-selected={active}
-                              onMouseEnter={() => setHighlightedPickerIdx(flatIdx)}
+                              onMouseEnter={() => setHighlightedPickerId(pickerFlatIds[flatIdx]!)}
                               onClick={() => selectModelFromPicker(entry.model.id)}
                               className={cn(
                                 'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start transition-colors',
@@ -2237,7 +2209,7 @@ export function ChatWorkspace() {
                             {t.chat.pickerAll} ({liveModels.length})
                           </button>
                           <Link
-                            href={localizePath('/keys?tab=sources', locale)}
+                            href={localizePath(`/keys?tab=sources&model=${encodeURIComponent(selectedModelId)}${modifiers.zdr ? '&zdr=1' : ''}`, locale)}
                             onClick={() => setModelPickerOpen(false)}
                             className="inline-flex h-6 items-center gap-1 font-medium text-verified hover:underline underline-offset-4"
                           >
@@ -2262,7 +2234,7 @@ export function ChatWorkspace() {
                         data-highlighted={
                           highlightedPickerIdx === pickerFlatIds.length ? 'true' : 'false'
                         }
-                        onMouseEnter={() => setHighlightedPickerIdx(pickerFlatIds.length)}
+                        onMouseEnter={() => setHighlightedPickerId(SHOW_LOCKED_SENTINEL)}
                         onClick={() => switchPickerScope('all')}
                         className={cn(
                           'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',

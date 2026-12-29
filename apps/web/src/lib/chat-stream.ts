@@ -405,7 +405,7 @@ export interface ParsedSseEvent {
 /**
  * Parses a single line of an OpenAI/Wireseal SSE stream into typed delta/trailer/error/done events.
  */
-export function parseChatSseLine(rawLine: string): ParsedSseEvent {
+export function parseChatSseLine(rawLine: string, onIncomplete?: () => void): ParsedSseEvent {
   const line = rawLine.trim();
   if (!line) return { kind: 'ignore' };
 
@@ -455,21 +455,24 @@ export function parseChatSseLine(rawLine: string): ParsedSseEvent {
   try {
     parsed = JSON.parse(payload) as Record<string, unknown>;
   } catch {
+    onIncomplete?.();
     return { kind: 'ignore' };
   }
   if (!parsed || typeof parsed !== 'object') return { kind: 'ignore' };
 
   // Mid-stream OpenAI/Gateway error envelope: `data: {"error": {"message": "...", "wireseal": ...}}`
-  if (parsed.error) {
+  if (parsed.error || parsed.type === 'error') {
     const errObj = parsed.error;
-    const errorMessage =
+    const message =
       typeof errObj === 'string'
         ? errObj
         : typeof errObj === 'object' &&
             errObj !== null &&
             typeof (errObj as { message?: unknown }).message === 'string'
           ? (errObj as { message: string }).message
-          : 'Stream interrupted by upstream error.';
+          : parsed.message;
+    const errorMessage = typeof message === 'string' && message.trim()
+      ? message.trim() : 'Stream interrupted by upstream error.';
     const errorContext =
       typeof errObj === 'object' && errObj !== null
         ? parseWiresealErrorContext((errObj as { wireseal?: unknown }).wireseal)
@@ -606,6 +609,18 @@ export function extractGatewayErrorMessage(rawText: string, status: number): str
   return extractGatewayErrorDetails(rawText, status).message;
 }
 
+async function readHttpFailure(res: Response, signal?: AbortSignal): Promise<ReturnType<typeof extractGatewayErrorDetails>> {
+  if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+    void res.body?.cancel().catch(() => {});
+    return { message: 'Unexpected redirect from Gateway.' };
+  }
+  const text = await res.text().catch(() => '');
+  signal?.throwIfAborted();
+  return extractGatewayErrorDetails(text, res.status);
+}
+
+const EMPTY_CHAT_RESPONSE = 'Gateway returned an empty reply.';
+
 /**
  * Direct browser streaming fetch to `${apiBaseUrl}/v1/chat/completions`.
  * Zero server-side proxy; user's own `wsl_live_` key & zero-card quota stream directly from Gateway.
@@ -626,6 +641,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
   const startedAt = performance.now();
   const res = await fetchImpl(`${apiBase}/v1/chat/completions`, {
     method: 'POST',
+    redirect: 'manual',
     headers,
     body: JSON.stringify({
       model: effectiveModel,
@@ -639,9 +655,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
   let meta = extractReceiptMetaFromHeaders(res.headers);
 
   if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    signal?.throwIfAborted();
-    const details = extractGatewayErrorDetails(errText, res.status);
+    const details = await readHttpFailure(res, signal);
     return {
       content: '',
       reasoning: '',
@@ -657,6 +671,10 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
   }
 
   if (!signal?.aborted) options.onHeaders?.({ meta, citations });
+  if (signal?.aborted) {
+    void res.body?.cancel().catch(() => {});
+    signal.throwIfAborted();
+  }
 
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   const thinkParser = createThinkTagParser();
@@ -672,7 +690,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
 
   const recordTokenDelta = (contentPiece: string, reasoningPiece: string) => {
     const now = performance.now();
-    if (ttftMs === null && (contentPiece.length > 0 || reasoningPiece.length > 0)) {
+    if (ttftMs === null && (contentPiece.trim() || reasoningPiece.trim())) {
       ttftMs = Math.max(1, Math.round(now - startedAt));
     }
     if (reasoningPiece.length > 0) {
@@ -712,13 +730,14 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
         }
       } else {
         const msg = json.choices?.[0]?.message;
-        const explicitReasoning = msg?.reasoning_content ?? msg?.reasoning ?? '';
-        const split = thinkParser.push(msg?.content ?? '');
+        const reasoning = msg?.reasoning_content ?? msg?.reasoning;
+        const explicitReasoning = typeof reasoning === 'string' ? reasoning : '';
+        const split = thinkParser.push(typeof msg?.content === 'string' ? msg.content : '');
         const flushed = thinkParser.flush();
-        recordTokenDelta(
-          split.content + flushed.content,
-          explicitReasoning + split.reasoning + flushed.reasoning,
-        );
+        const reply = split.content + flushed.content;
+        const thought = explicitReasoning + split.reasoning + flushed.reasoning;
+        if (reply.trim() || thought.trim()) recordTokenDelta(reply, thought);
+        else streamError = EMPTY_CHAT_RESPONSE;
         if (typeof json.usage?.prompt_tokens === 'number') promptTokens = json.usage.prompt_tokens;
         if (typeof json.usage?.completion_tokens === 'number') {
           completionTokens = json.usage.completion_tokens;
@@ -736,7 +755,7 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
       citations,
       meta: {
         ...meta,
-        ttftMs: ttftMs ?? latencyMs,
+        ttftMs,
         latencyMs,
         promptTokens,
         completionTokens,
@@ -752,11 +771,13 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let lineBuffer = '';
+  let afterCr = false;
+  const data: string[] = [];
   let finishedChoice = false;
   let receivedDone = false;
 
-  const processLine = (rawLine: string) => {
-    const evt = parseChatSseLine(rawLine);
+  const processLine = (rawLine: string, onIncomplete?: () => void) => {
+    const evt = parseChatSseLine(rawLine, onIncomplete);
     if (evt.kind === 'delta') {
       if (evt.finishedChoice) finishedChoice = true;
       if (evt.promptTokens !== undefined) promptTokens = evt.promptTokens;
@@ -793,6 +814,23 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
     }
   };
 
+  // SSE dispatches consecutive data fields as one event. Comments (including
+  // the receipt) and bare gateway errors have their own line syntax.
+  const consumeLine = (line: string) => {
+    if (line === '') {
+      if (data.length) processLine('data: ' + data.join('\n'));
+      data.length = 0;
+    } else if (line.startsWith('data:') || line === 'data') {
+      const field = line.slice(line[5] === ' ' ? 6 : 5);
+      // Some providers omit blank separators. Consume complete JSON lines
+      // immediately and keep an incomplete one for the following data fields.
+      if (data.length || !/[}\]]\s*$/.test(field)) data.push(field);
+      else processLine(line, () => data.push(field));
+    } else {
+      processLine(line);
+    }
+  };
+
   // Some fetch implementations don't propagate abort to a pending body read.
   // cancel() settles read() immediately even if the underlying cleanup stalls.
   const cancelReader = () => {
@@ -805,30 +843,39 @@ export async function streamWiresealChat(options: StreamChatOptions): Promise<St
     while (!receivedDone && !streamError) {
       const { value, done } = await reader.read();
       signal?.throwIfAborted();
+      const chunk = done ? decoder.decode() + '\n\n' : decoder.decode(value, { stream: true });
+      let start = 0;
+      for (let i = 0; i < chunk.length && !receivedDone && !streamError; i++) {
+        const char = chunk[i];
+        if (afterCr) {
+          afterCr = false;
+          if (char === '\n') {
+            start = i + 1;
+            continue;
+          }
+        }
+        if (char !== '\n' && char !== '\r') continue;
+        afterCr = char === '\r';
+        consumeLine(lineBuffer + chunk.slice(start, i));
+        lineBuffer = '';
+        start = i + 1;
+        signal?.throwIfAborted();
+      }
       if (done) {
-        processLine(lineBuffer + decoder.decode());
         // A few compatible providers close after finish_reason without [DONE].
         if (!receivedDone && !finishedChoice && !streamError) {
           streamError = CHAT_STREAM_INTERRUPTED;
         }
         break;
       }
-      lineBuffer += decoder.decode(value, { stream: true });
-
-      let newlineIdx = lineBuffer.indexOf('\n');
-      while (newlineIdx !== -1 && !receivedDone && !streamError) {
-        const line = lineBuffer.slice(0, newlineIdx);
-        lineBuffer = lineBuffer.slice(newlineIdx + 1);
-        processLine(line);
-        signal?.throwIfAborted();
-        newlineIdx = lineBuffer.indexOf('\n');
-      }
+      lineBuffer += chunk.slice(start);
     }
 
     signal?.throwIfAborted();
     if (!streamError) {
       const flushed = thinkParser.flush();
       recordTokenDelta(flushed.content, flushed.reasoning);
+      if (ttftMs === null) streamError = EMPTY_CHAT_RESPONSE;
     }
   } finally {
     signal?.removeEventListener('abort', cancelReader);
@@ -946,6 +993,46 @@ function isAbortError(err: unknown, signal?: AbortSignal): boolean {
   return false;
 }
 
+async function readMediaPayload(res: Response, signal?: AbortSignal): Promise<
+  | { json: Record<string, unknown> }
+  | { error: string; errorContext?: WiresealErrorContext }
+> {
+  if (!res.ok) {
+    const details = await readHttpFailure(res, signal);
+    return { error: details.message, errorContext: details.context };
+  }
+  try {
+    const json = await res.json() as Record<string, unknown> | null;
+    signal?.throwIfAborted();
+    if (json && typeof json === 'object' && !Array.isArray(json)) {
+      if (!json.error && json.type !== 'error') return { json };
+      const error = typeof json.error === 'string' ? { message: json.error } : json.error;
+      const details = error && typeof error === 'object'
+        ? error as { message?: unknown; wireseal?: unknown } : json;
+      return {
+        error: typeof details.message === 'string' && details.message.trim()
+          ? details.message.trim() : 'Media provider returned an error.',
+        errorContext: parseWiresealErrorContext(details.wireseal),
+      };
+    }
+  } catch (err) {
+    if (isAbortError(err, signal)) throw err;
+  }
+  return { error: 'Received malformed media response from Gateway.' };
+}
+
+// Image URLs can return HTML error pages with status 200. Check the file
+// signature before persisting a blob, even when the MIME header looks valid.
+function rasterMimeType(bytes: Uint8Array): string | null {
+  const head = String.fromCharCode(...bytes.subarray(0, 12));
+  if (head.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png';
+  if (head.startsWith('\xff\xd8\xff')) return 'image/jpeg';
+  if (head.startsWith('RIFF') && head.slice(8) === 'WEBP') return 'image/webp';
+  if (head.startsWith('GIF87a') || head.startsWith('GIF89a')) return 'image/gif';
+  if (head.slice(4) === 'ftypavif' || head.slice(4) === 'ftypavis') return 'image/avif';
+  return null;
+}
+
 export async function runWiresealOcr(options: {
   readonly apiBaseUrl: string;
   readonly apiKey: string;
@@ -961,6 +1048,7 @@ export async function runWiresealOcr(options: {
   readonly error?: string;
   readonly errorContext?: WiresealErrorContext;
 }> {
+  options.signal?.throwIfAborted();
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const apiBase = options.apiBaseUrl.replace(/\/+$/, '');
   const headers = buildWiresealChatHeaders({
@@ -972,6 +1060,7 @@ export async function runWiresealOcr(options: {
   const startedAt = performance.now();
   const res = await fetchImpl(`${apiBase}/v1/ocr`, {
     method: 'POST',
+    redirect: 'manual',
     headers,
     body: JSON.stringify({
       model: 'wireseal/ocr',
@@ -987,26 +1076,14 @@ export async function runWiresealOcr(options: {
     latencyMs,
   });
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    const details = extractGatewayErrorDetails(errText, res.status);
-    return {
-      text: '',
-      meta,
-      error: details.message,
-      ...(details.context ? { errorContext: details.context } : {}),
-    };
-  }
-
-  let json: unknown = null;
-  try {
-    json = await res.json();
-  } catch (err) {
-    if (isAbortError(err, options.signal)) {
-      throw err;
-    }
-  }
+  const payload = await readMediaPayload(res, options.signal);
+  if ('error' in payload) return { text: '', meta, ...payload };
+  const { json } = payload;
   const extracted = extractOcrTextFromPayload(json);
+  if (!extracted && typeof json.text !== 'string' && typeof json.markdown !== 'string' &&
+      !Array.isArray(json.text_detections) && !Array.isArray(json.data)) {
+    return { text: '', meta, error: 'Received malformed OCR response from Gateway.' };
+  }
   return {
     text: extracted || 'No text detected in this image.',
     meta,
@@ -1029,6 +1106,7 @@ export async function generateWiresealImage(options: {
   readonly error?: string;
   readonly errorContext?: WiresealErrorContext;
 }> {
+  options.signal?.throwIfAborted();
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const apiBase = options.apiBaseUrl.replace(/\/+$/, '');
   const headers = buildWiresealChatHeaders({
@@ -1040,6 +1118,7 @@ export async function generateWiresealImage(options: {
   const startedAt = performance.now();
   const res = await fetchImpl(`${apiBase}/v1/images/generations`, {
     method: 'POST',
+    redirect: 'manual',
     headers,
     body: JSON.stringify({
       model: 'wireseal/image',
@@ -1056,57 +1135,34 @@ export async function generateWiresealImage(options: {
     latencyMs,
   });
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    const details = extractGatewayErrorDetails(errText, res.status);
-    return {
-      blob: null,
-      mimeType: 'image/png',
-      meta,
-      error: details.message,
-      ...(details.context ? { errorContext: details.context } : {}),
-    };
-  }
-
-  let json: {
-    data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
-  } | null = null;
-  try {
-    json = (await res.json()) as {
-      data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
-    };
-  } catch (err) {
-    if (isAbortError(err, options.signal)) {
-      throw err;
-    }
-  }
-  const first = Array.isArray(json?.data) ? json.data[0] : undefined;
+  const payload = await readMediaPayload(res, options.signal);
+  if ('error' in payload) return { blob: null, mimeType: 'image/png', meta, ...payload };
+  const first = Array.isArray(payload.json.data) ? payload.json.data[0] : undefined;
+  const revisedPrompt = typeof first?.revised_prompt === 'string' ? first.revised_prompt : undefined;
 
   if (typeof first?.b64_json === 'string' && first.b64_json.trim().length > 0) {
-    const bytes = base64ToUint8Array(first.b64_json);
-    const mimeType = first.b64_json.startsWith('/9j/') ? 'image/jpeg' : 'image/png';
-    return {
-      blob: new Blob([bytes], { type: mimeType }),
-      mimeType,
-      ...(typeof first.revised_prompt === 'string' ? { revisedPrompt: first.revised_prompt } : {}),
-      meta,
-    };
+    try {
+      const bytes = base64ToUint8Array(first.b64_json);
+      const mimeType = rasterMimeType(bytes);
+      if (mimeType) return { blob: new Blob([bytes], { type: mimeType }), mimeType, revisedPrompt, meta };
+    } catch {
+      // Some providers also supply a usable URL when base64 decoding fails.
+    }
   }
 
   const safeUrl = sanitizeHttpsUrl(first?.url);
   if (safeUrl) {
     try {
-      const imgRes = await fetchImpl(safeUrl, { signal: options.signal });
+      const imgRes = await fetchImpl(safeUrl, {
+        signal: options.signal, redirect: 'manual', credentials: 'omit', referrerPolicy: 'no-referrer',
+      });
       if (imgRes.ok) {
-        const imgBlob = await imgRes.blob();
-        return {
-          blob: imgBlob,
-          mimeType: imgBlob.type || 'image/png',
-          ...(typeof first?.revised_prompt === 'string'
-            ? { revisedPrompt: first.revised_prompt }
-            : {}),
-          meta,
-        };
+        const blob = await imgRes.blob();
+        const mimeType = rasterMimeType(new Uint8Array(await blob.slice(0, 12).arrayBuffer()));
+        options.signal?.throwIfAborted();
+        if (mimeType) return { blob: blob.slice(0, blob.size, mimeType), mimeType, revisedPrompt, meta };
+      } else {
+        void imgRes.body?.cancel().catch(() => {});
       }
     } catch (err) {
       if (isAbortError(err, options.signal)) {
@@ -1120,6 +1176,6 @@ export async function generateWiresealImage(options: {
     blob: null,
     mimeType: 'image/png',
     meta,
-    error: 'Image provider returned an empty image payload.',
+    error: 'Image provider returned an empty or unsupported image.',
   };
 }

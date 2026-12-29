@@ -343,7 +343,7 @@ describe('V7.7 Adversarial Cross-Review Fixes (B1, B3, B4-web, B5, B6, B7, B10, 
   describe('B7, B10 & B11: /imagine b64_json + AbortError, IndexedDB Blob Hygiene, Thread Race Guards & Vision/OCR Regenerate', () => {
     it('sends response_format: b64_json in generateWiresealImage and rethrows AbortError on cancel (B7 & B10)', async () => {
       let capturedBody: Record<string, unknown> = {};
-      const pngBase64 = Buffer.from('fake-png-binary').toString('base64');
+      const pngBase64 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64');
 
       const okFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
         capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;

@@ -3,8 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_CHAT_MODIFIERS,
   extractReceiptMetaFromHeaders,
+  generateWiresealImage,
   HEADER_WIRESEAL_COMPAT_FALLBACK,
   parseChatSseLine,
+  runWiresealOcr,
   streamWiresealChat,
   type StreamChatOptions,
 } from '../chat-stream';
@@ -44,6 +46,74 @@ function openStream(initial: string) {
 }
 
 describe('chat stream lifetime', () => {
+  it('still accepts consecutive JSON data lines from servers omitting the blank separator', async () => {
+    const text = (delta('x') + delta('y') + 'data: [DONE]\n').replaceAll('\r\n\r\n', '\n');
+    const result = await streamWiresealChat({ ...options, fetchImpl: async () => new Response(text) });
+    expect(result.content).toBe('xy');
+    expect(result.error).toBeUndefined();
+  });
+
+  it('cancels a cached JSON reply without reading it if onHeaders stops the turn', async () => {
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    const res = new Response(new ReadableStream({ cancel }), { headers: { 'Content-Type': 'application/json' } });
+    const text = vi.spyOn(res, 'text').mockResolvedValue('{}');
+    await expect(streamWiresealChat({
+      ...options, signal: controller.signal, fetchImpl: async () => res, onHeaders: () => controller.abort(),
+    })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(text).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each([{}, { choices: [] }, { choices: [{ message: { content: '   ' } }] },
+    { choices: [{ message: { reasoning: { unsupported: true } } }] }])(
+    'reports an unusable JSON response instead of rendering a blank reply (%#)',
+    async (payload) => {
+      const result = await streamWiresealChat({ ...options, fetchImpl: async () => Response.json(payload) });
+      expect(result.error).toBeTruthy();
+      expect(result.content).toBe('');
+      expect(result.reasoning).toBe('');
+      expect(result.meta.ttftMs).toBeNull();
+    },
+  );
+
+  it.each([
+    'data: [DONE]\n\n',
+    'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":"stop"}]}\n\n',
+    'data: {"choices":[{"delta":{"content":" "}}]}\n\ndata: [DONE]\n\n',
+  ])('rejects a terminal SSE frame with no visible answer or reasoning (%#)', async (text) => {
+    const result = await streamWiresealChat({ ...options, fetchImpl: async () => new Response(text) });
+    expect(result.error).toBeTruthy();
+    expect(result.meta.ttftMs).toBeNull();
+  });
+
+  it.each(['\r', '\r\n', '\n'])('decodes multiline SSE, comments and UTF-8 across splits (%#)', async (eol) => {
+    const text = [
+      'event: message', 'data: {"choices":', ': keepalive', 'data: [{"delta":{"content":"لغت"}}]}', '',
+      ': wireseal-receipt {"id":"rcpt_test","persisted":true}', '', 'data: [DONE]', '',
+    ].join(eol);
+    const body = new ReadableStream({
+      start(controller) {
+        for (const byte of encoder.encode(text)) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      },
+    });
+    const result = await streamWiresealChat({ ...options, fetchImpl: async () => new Response(body) });
+    expect(result).toMatchObject({ content: 'لغت', meta: { receiptId: 'rcpt_test', persisted: true } });
+    expect(result.error).toBeUndefined();
+  });
+
+  it.each(['{"type":"error","message":"quota"}', '{"error":{"message":""}}'])(
+    'ends immediately on an error before a later delta (%#)', async (error) => {
+      const { fetchImpl, cancel } = openStream(delta('partial') + 'data: ' + error + '\n\n' +
+        delta('late') + 'data: [DONE]\n\n');
+      const result = await streamWiresealChat({ ...options, fetchImpl });
+      expect(result.content).toBe('partial');
+      expect(result.error).toBeTruthy();
+      expect(cancel).toHaveBeenCalledOnce();
+    },
+  );
+
   it('passes the signal through to a pending fetch and skips already cancelled requests', async () => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -220,5 +290,74 @@ describe('chat stream lifetime', () => {
     expect(
       extractReceiptMetaFromHeaders(new Headers({ [HEADER_WIRESEAL_COMPAT_FALLBACK]: ' ' })).compatFallback,
     ).toBeNull();
+  });
+});
+
+describe('chat media response boundaries', () => {
+  const media = { ...options, prompt: 'draw', imageDataUrl: 'data:image/png;base64,AAAA' };
+  const jpeg = Uint8Array.of(255, 216, 255, 224, 0, 16, 74, 70, 73, 70);
+
+  it('handles redirects locally for every authenticated call, without displaying the redirect body', async () => {
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+      new Response('moved', { status: 307, headers: { location: 'https://other.invalid' } }));
+    const params = { ...media, fetchImpl };
+    const replies = await Promise.all([streamWiresealChat(params), runWiresealOcr(params), generateWiresealImage(params)]);
+    expect(fetchImpl.mock.calls.map(([, init]) => init?.redirect)).toEqual(['manual', 'manual', 'manual']);
+    for (const reply of replies) expect(reply.error).toMatch(/redirect/i);
+  });
+
+  it.each(['broken', '{}', '{"text":42}'])('distinguishes malformed OCR from no detections (%#)', async (text) => {
+    const result = await runWiresealOcr({ ...media, fetchImpl: async () => new Response(text) });
+    expect(result.error).toBeTruthy();
+    expect(result.text).toBe('');
+  });
+
+  it.each([{ text: '' }, { text_detections: [] }])('preserves a real empty OCR outcome (%#)', async (payload) => {
+    const result = await runWiresealOcr({ ...media, fetchImpl: async () => Response.json(payload) });
+    expect(result.error).toBeUndefined();
+    expect(result.text).toMatch(/No text detected/);
+  });
+
+  it('surfaces provider errors and quota hints in media responses with status 200', async () => {
+    const fetchImpl = async () => Response.json({
+      error: { message: 'Exhausted', wireseal: { code: 'user_rpd_exceeded' } },
+    });
+    const params = { ...media, fetchImpl };
+    for (const reply of [await runWiresealOcr(params), await generateWiresealImage(params)]) {
+      expect(reply).toMatchObject({ error: 'Exhausted', errorContext: { code: 'user_rpd_exceeded' } });
+    }
+  });
+
+  it.each(['!?', 'data:image/jpeg;base64,', btoa('<html>')])('rejects a corrupt image cleanly (%#)', async (b64_json) => {
+    const result = await generateWiresealImage({ ...media, fetchImpl: async () => Response.json({ data: [{ b64_json }] }) });
+    expect(result.blob).toBeNull();
+    expect(result.error).toBeTruthy();
+  });
+
+  it('identifies JPEG bytes in a data URL and uses matching blob metadata', async () => {
+    const b64_json = 'data:image/jpeg;base64,' + Buffer.from(jpeg).toString('base64');
+    const result = await generateWiresealImage({ ...media, fetchImpl: async () => Response.json({ data: [{ b64_json }] }) });
+    expect(result.mimeType).toBe('image/jpeg');
+    expect(result.blob?.type).toBe('image/jpeg');
+  });
+
+  it.each(['empty', 'html', 'redirect', 'jpeg'])('checks the remote image before saving (%s)', async (mode) => {
+    const url = 'https://cdn.invalid/test';
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      if (String(input) !== url) return Response.json({ data: [{ url }] });
+      if (mode === 'redirect') return new Response(null, { status: 302, headers: { location: 'https://other.invalid' } });
+      if (mode === 'html') return new Response('<html>', { headers: { 'content-type': 'image/png' } });
+      return new Response(mode === 'jpeg' ? jpeg : null);
+    });
+    const result = await generateWiresealImage({ ...media, fetchImpl });
+    if (mode === 'jpeg') {
+      expect(result.mimeType).toBe('image/jpeg');
+      expect(result.blob?.type).toBe('image/jpeg');
+    } else {
+      expect(result.blob).toBeNull();
+      expect(result.error).toBeTruthy();
+    }
+    expect(fetchImpl.mock.calls[1]?.[1]).toMatchObject({ redirect: 'manual', credentials: 'omit' });
+    expect(fetchImpl.mock.calls[1]?.[1]?.headers).toBeUndefined();
   });
 });

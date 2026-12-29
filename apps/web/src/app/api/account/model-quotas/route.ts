@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
-import {
-  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
-  type UpstreamProviderId,
-} from '@wireseal/shared/models';
+import { ZERO_SIGNUP_CLOUD_PROVIDER_IDS } from '@wireseal/shared/models';
+import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
 import type { ProviderRateLimitSnapshot } from '@wireseal/shared/provider-quotas';
 import {
   DEMO_SESSION_COOKIE_NAME,
   listUserCredentials,
-  readRuntimeEnvVar,
   resolveCredentialActor,
 } from '@/lib/credentials-store';
 import {
@@ -17,10 +14,9 @@ import {
   type AccountQuotaSnapshot,
   type ActiveCooldownEntry,
 } from '@/lib/model-quota';
-import { getCloudflareEnv, getGatewayServiceBinding } from '@/lib/runtime-env';
-import { getPublicApiBaseUrl, isRetiredProvider } from '@/lib/utils';
+import { readAccountGatewayConfig, readPoolPreferences } from '@/lib/pool-preferences';
+import { isRetiredProvider } from '@/lib/utils';
 
-const POOL_PREFS_KV_PREFIX = 'prefs:pools:v1:';
 const QUOTA_GATEWAY_TIMEOUT_MS = 2_500;
 const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
 
@@ -60,20 +56,6 @@ function hasLikelySessionCredentials(reqHeaders: Headers): boolean {
     cookieHeader.includes('better-auth') ||
     cookieHeader.includes(DEMO_SESSION_COOKIE_NAME)
   );
-}
-
-function normalizeDisabledZeroSignup(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set<string>();
-  for (const item of raw) {
-    if (
-      typeof item === 'string' &&
-      ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(item as UpstreamProviderId)
-    ) {
-      seen.add(item);
-    }
-  }
-  return Array.from(seen).sort();
 }
 
 async function resolveEffectiveHeaders(request: Request): Promise<Headers> {
@@ -122,60 +104,8 @@ async function handleGet(request: Request) {
     );
   }
 
-  const [internalSecret, verifierSecret, configuredBase, cfEnv, gatewayService] = await Promise.all([
-    readRuntimeEnvVar('WIRESEAL_INTERNAL_SECRET'),
-    readRuntimeEnvVar('INTERNAL_VERIFIER_SECRET'),
-    readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
-    getCloudflareEnv(),
-    getGatewayServiceBinding(),
-  ]);
-  const secret = internalSecret || verifierSecret;
-  const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
-
-  const fetchPoolPreferences = async (): Promise<readonly string[]> => {
-    if (actor.isDemo) {
-      return normalizeDisabledZeroSignup(globalThis.__wiresealDemoPoolPrefs?.get(actor.userId));
-    }
-    if (secret) {
-      try {
-        const targetUrl = `${apiBase}/v1/account/pool-preferences?userId=${encodeURIComponent(actor.userId)}`;
-        const init: RequestInit = {
-          method: 'GET',
-          redirect: 'manual',
-          headers: {
-            Accept: 'application/json',
-            'X-Wireseal-Internal-Secret': secret,
-          },
-          signal: AbortSignal.timeout(QUOTA_GATEWAY_TIMEOUT_MS),
-        };
-        const res = gatewayService
-          ? await gatewayService.fetch(targetUrl, init)
-          : await fetch(targetUrl, init);
-        if (res.status >= 300 && res.status < 400) {
-          await res.body?.cancel().catch(() => {});
-        } else if (res.ok) {
-          const json = (await res.json().catch(() => ({}))) as {
-            disabledZeroSignupPools?: unknown;
-          };
-          return normalizeDisabledZeroSignup(json.disabledZeroSignupPools);
-        }
-      } catch {
-        // Fall back to KV read below
-      }
-    }
-    if (cfEnv?.GATEWAY_KV) {
-      try {
-        const raw = await cfEnv.GATEWAY_KV.get(`${POOL_PREFS_KV_PREFIX}${actor.userId}`, 'text');
-        if (raw) {
-          const parsed = JSON.parse(raw) as { disabledZeroSignupPools?: unknown };
-          return normalizeDisabledZeroSignup(parsed.disabledZeroSignupPools);
-        }
-      } catch {
-        // Default to empty opt-out list
-      }
-    }
-    return [];
-  };
+  const config = await readAccountGatewayConfig();
+  const { secret, apiBase, gatewayService } = config;
 
   const fetchTelemetryToday = async (): Promise<{
     readonly byProvider: Readonly<Record<string, number>>;
@@ -191,26 +121,14 @@ async function handleGet(request: Request) {
         days: '1',
       });
       const targetUrl = `${apiBase}/v1/account/telemetry?${qs.toString()}`;
-      const init: RequestInit = {
-        method: 'GET',
-        redirect: 'manual',
-        headers: {
-          Accept: 'application/json',
-          'X-Wireseal-Internal-Secret': secret,
-        },
-        signal: AbortSignal.timeout(QUOTA_GATEWAY_TIMEOUT_MS),
-      };
-      const res = gatewayService
-        ? await gatewayService.fetch(targetUrl, init)
-        : await fetch(targetUrl, init);
-      if (res.status >= 300 && res.status < 400) {
-        await res.body?.cancel().catch(() => {});
-        return { byProvider: {}, activeCooldowns: [], upstreamRateLimits: [] };
-      }
-      if (!res.ok) {
-        return { byProvider: {}, activeCooldowns: [], upstreamRateLimits: [] };
-      }
-      const data = (await res.json().catch(() => ({}))) as {
+      const { response, rawResponseBody } = await fetchBoundedText(
+        gatewayService ? (url, init) => gatewayService.fetch(url, init) : fetch,
+        targetUrl,
+        { method: 'GET', headers: { Accept: 'application/json', 'X-Wireseal-Internal-Secret': secret } },
+        { timeoutMs: QUOTA_GATEWAY_TIMEOUT_MS, maxBytes: 2 * 1024 * 1024 },
+      );
+      if (!response.ok) return { byProvider: {}, activeCooldowns: [], upstreamRateLimits: [] };
+      const data = JSON.parse(rawResponseBody) as {
         byProvider?: unknown;
         activeCooldowns?: unknown;
         upstreamRateLimits?: unknown;
@@ -237,7 +155,7 @@ async function handleGet(request: Request) {
 
   const [credentials, disabledZeroSignupProviders, telemetry] = await Promise.all([
     listUserCredentials(actor).catch(() => []),
-    fetchPoolPreferences(),
+    readPoolPreferences(actor, { config }),
     fetchTelemetryToday(),
   ]);
 
@@ -275,7 +193,7 @@ async function handleGet(request: Request) {
     signedIn: true,
     credentialCounts,
     credentialModes,
-    disabledZeroSignupProviders,
+    disabledZeroSignupProviders: disabledZeroSignupProviders ?? ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
     balances: {},
     byProvider: telemetry.byProvider,
     activeCooldowns: telemetry.activeCooldowns,

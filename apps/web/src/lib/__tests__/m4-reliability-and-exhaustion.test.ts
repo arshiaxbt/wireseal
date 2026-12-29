@@ -58,6 +58,7 @@ import {
 } from '../wireseal-data';
 import { GET as getModels } from '@/app/api/models/route';
 import { GET as getPoolPrefs, PUT as putPoolPrefs } from '@/app/api/account/pool-preferences/route';
+import { GET as getModelQuotas } from '@/app/api/account/model-quotas/route';
 import { POST as postKeys } from '@/app/api/keys/route';
 import { parseChatSseLine, streamWiresealChat } from '../chat-stream';
 import { AppProviders } from '@/components/app-providers';
@@ -223,6 +224,134 @@ describe('Milestone 4: Health Pruning, Default-On Zero-Signup Pools, Error Conte
       expect(await response.json()).toMatchObject({ connected: mode === 'confirmed' });
       expect(fetchFn).toHaveBeenCalledTimes(mode === 'absent' ? 0 : 1);
       expect([...kv.store.keys()].some(k => k.startsWith('apikey:sha256:'))).toBe(false);
+    },
+  );
+
+  it.each(['missing field', 'invalid JSON', 'unsupported provider', 'misbound account'])(
+    'does not acknowledge unconfirmed gateway preferences (%s)', async (mode) => {
+      process.env.WIRESEAL_INTERNAL_SECRET = crypto.randomUUID();
+      mockResolveCredentialActor.mockResolvedValue({ userId: 'pool-reader', isDemo: false });
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        if (mode === 'invalid JSON') return new Response('{');
+        if (mode === 'unsupported provider') return Response.json({ disabledZeroSignupPools: ['groq'] });
+        if (mode === 'misbound account') return Response.json({
+          userId: 'different', disabledZeroSignupPools: ['aihorde'], ok: true,
+        });
+        return Response.json({});
+      }));
+      const url = 'https://wireseal.dev/api/account/pool-preferences';
+      expect((await getPoolPrefs(new Request(url))).status).toBe(503);
+      const put = await putPoolPrefs(new Request(url, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ disabledZeroSignupPools: ['aihorde'] }),
+      }));
+      expect(put.status).toBe(503);
+    },
+  );
+
+  it('keeps demo pool choices consistent between the keys test and the quota panel', async () => {
+    const actor = { userId: crypto.randomUUID(), isDemo: true };
+    mockNextHeadersState.current = new Headers({ 'x-wireseal-demo-session': '1' });
+    mockResolveCredentialActor.mockResolvedValue(actor);
+    try {
+      const updated = await putPoolPrefs(new Request('https://wireseal.dev/api/account/pool-preferences', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ disabledZeroSignupPools: ZERO_SIGNUP_CLOUD_PROVIDER_IDS }),
+      }));
+      expect(updated.status).toBe(200);
+      const quota = await getModelQuotas(new Request('https://wireseal.dev/api/account/model-quotas'));
+      expect((await quota.json()).disabledZeroSignupProviders).toEqual([...ZERO_SIGNUP_CLOUD_PROVIDER_IDS]);
+      const ping = await postKeys(new Request('https://wireseal.dev/api/keys', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'ping' }),
+      }));
+      expect((await ping.json()).code).toBe('no_connected_providers');
+    } finally {
+      globalThis.__wiresealDemoPoolPrefs?.delete(actor.userId);
+    }
+  });
+
+  it('requires gateway confirmation without replaying an uncertain PUT directly over newer KV preferences', async () => {
+    vi.useFakeTimers();
+    try {
+      mockResolveCredentialActor.mockResolvedValue({ userId: 'pool-reader', isDemo: false });
+      process.env.WIRESEAL_INTERNAL_SECRET = crypto.randomUUID();
+      const kv = createMemoryKv();
+      mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
+      const url = 'https://wireseal.dev/api/account/pool-preferences';
+      const put = () => putPoolPrefs(new Request(url, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ disabledZeroSignupPools: ['blockrun', 'aihorde'] }),
+      }));
+      const service = vi.fn(async () => Response.json({
+        ok: true, userId: 'pool-reader', disabledZeroSignupPools: ['aihorde', 'blockrun'],
+      }));
+      vi.stubGlobal('fetch', service);
+      expect((await put()).status).toBe(200);
+      service.mockResolvedValueOnce(new Response(new ReadableStream()));
+      const pending = put();
+      await vi.advanceTimersByTimeAsync(2_501);
+      expect((await pending).status).toBe(503);
+      expect(kv.store.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not silently clear preferences on invalid or mismatched updates', async () => {
+    const kv = createMemoryKv();
+    mockResolveCredentialActor.mockResolvedValue({ userId: 'pool-reader', isDemo: false });
+    mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
+    const url = 'https://wireseal.dev/api/account/pool-preferences';
+    const put = (provider: string) => putPoolPrefs(new Request(url, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ disabledZeroSignupPools: [provider] }),
+    }));
+    expect((await put('groq')).status).toBe(400);
+    expect(kv.store.size).toBe(0);
+    mockGetCloudflareEnv.mockResolvedValue(null);
+    process.env.WIRESEAL_INTERNAL_SECRET = crypto.randomUUID();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, disabledZeroSignupPools: [] })));
+    expect((await put('aihorde')).status).toBe(503);
+  });
+
+  it.each(['malformed', 'stalled', 'rejected'])(
+    'does not advertise or ping automatic pools with %s preference storage', async (mode) => {
+      vi.useFakeTimers();
+      try {
+        const kv = createMemoryKv();
+        kv.get = async () => {
+          if (mode === 'stalled') return new Promise<never>(() => {});
+          if (mode === 'rejected') throw new Error('KV unavailable');
+          return 'null';
+        };
+        mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
+        mockResolveCredentialActor.mockResolvedValue({ userId: 'pool-reader', isDemo: false });
+        mockNextHeadersState.current = new Headers({ 'x-wireseal-demo-session': '1' });
+        const network = vi.fn(async () => new Response(null, { status: 503 }));
+        vi.stubGlobal('fetch', network);
+        let statuses: number[] | undefined;
+        let disabled: string[] | undefined;
+        const pending = Promise.all([
+          getPoolPrefs(new Request('https://wireseal.dev/api/account/pool-preferences')),
+          getModelQuotas(new Request('https://wireseal.dev/api/account/model-quotas')),
+          postKeys(new Request('https://wireseal.dev/api/keys', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'ping' }),
+          })),
+        ]).then(async ([get, quota, ping]) => {
+          statuses = [get.status, quota.status, ping.status];
+          disabled = (await quota.json()).disabledZeroSignupProviders;
+        });
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(statuses).toEqual([503, 200, 503]);
+        await pending;
+        expect(disabled).toEqual([...ZERO_SIGNUP_CLOUD_PROVIDER_IDS]);
+        expect(network.mock.calls.length).toBe(0);
+        expect(kv.store.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
     },
   );
 

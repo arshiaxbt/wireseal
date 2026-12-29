@@ -2,6 +2,7 @@
 import type { ModelHealthEntry } from '@wireseal/shared';
 import type { UpstreamProviderId } from '@wireseal/shared/models';
 import { getCloudflareEnv } from '@/lib/runtime-env';
+import { resolveWithTimeout } from '@/lib/resolve-with-timeout';
 import { getCatalogPrunedRoutes, readLiveRouteSnapshot } from '@/lib/wireseal-data';
 
 export interface LiveKvSnapshot {
@@ -22,26 +23,6 @@ const SNAPSHOT_TTL_MS = 60_000;
 
 let snapshotRequest = 0;
 let cachedSnapshot: { readonly request: number; readonly value: LiveKvSnapshot; readonly expiresAt: number } | null = null;
-
-async function resolveWithTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  fallback: T,
-): Promise<T> {
-  let timerId: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise.catch(() => fallback),
-      new Promise<T>((resolve) => {
-        timerId = setTimeout(() => resolve(fallback), timeoutMs);
-      }),
-    ]);
-  } catch {
-    return fallback;
-  } finally {
-    if (timerId !== undefined) clearTimeout(timerId);
-  }
-}
 
 /**
  * In-isolate 60-second memoized KV snapshot reader.

@@ -20,6 +20,7 @@ import {
   type MaskedApiKeyRecord,
 } from '@/lib/credentials-store';
 import { checkCookieMutationCsrf } from '@/lib/csrf';
+import { readPoolPreferences } from '@/lib/pool-preferences';
 import {
   getCloudflareEnv,
   getGatewayServiceBinding,
@@ -599,65 +600,15 @@ async function handlePost(request: Request) {
     }
 
     // Resolve default-on zero-signup remote cloud pools (excluded on ZDR-only or explicit opt-out)
-    const disabledPools = new Set<string>();
-    if (!zdrOnly) {
-      if (cfEnv?.GATEWAY_KV) {
-        try {
-          const rawPrefs = await cfEnv.GATEWAY_KV.get(`prefs:pools:v1:${actor.userId}`, 'text');
-          if (rawPrefs) {
-            const parsedPrefs = JSON.parse(rawPrefs) as {
-              disabledZeroSignupPools?: readonly string[];
-            };
-            for (const p of parsedPrefs.disabledZeroSignupPools ?? []) {
-              disabledPools.add(p);
-            }
-          }
-        } catch {
-          // Non-fatal: assume default-on
-        }
-      } else if (!actor.isDemo) {
-        try {
-          const [internalSecret, verifierSecret, configuredBase] = await Promise.all([
-            readRuntimeEnvVar('WIRESEAL_INTERNAL_SECRET'),
-            readRuntimeEnvVar('INTERNAL_VERIFIER_SECRET'),
-            readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL'),
-          ]);
-          const secret = internalSecret || verifierSecret;
-          if (secret) {
-            const base = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
-            const prefUrl = `${base}/v1/account/pool-preferences?userId=${encodeURIComponent(actor.userId)}`;
-            const prefInit: RequestInit = {
-              method: 'GET',
-              headers: {
-                Accept: 'application/json',
-                'X-Wireseal-Internal-Secret': secret,
-              },
-              redirect: 'manual',
-              signal: AbortSignal.timeout(2_500),
-            };
-            const prefRes = gatewayService
-              ? await gatewayService.fetch(prefUrl, prefInit)
-              : await fetch(prefUrl, prefInit);
-            if (prefRes.status >= 300 && prefRes.status < 400) {
-              void prefRes.body?.cancel().catch(() => {});
-            } else if (prefRes.ok) {
-              const prefJson = (await prefRes.json()) as {
-                disabledZeroSignupPools?: readonly string[];
-              };
-              for (const p of prefJson.disabledZeroSignupPools ?? []) {
-                disabledPools.add(p);
-              }
-            }
-          }
-        } catch {
-          // Non-fatal: assume default-on
-        }
-      }
+    const disabledPools = zdrOnly ? null : await readPoolPreferences(actor, { localKv: cfEnv?.GATEWAY_KV });
+    if (!zdrOnly && !disabledPools && storedProviderIds.length === 0) {
+      return NextResponse.json({
+        connected: false, code: 'pool_preferences_unavailable', error: 'Unable to confirm enabled pools. Retry shortly.',
+      }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
     }
-
-    const enabledZeroSignupPools = zdrOnly
-      ? []
-      : ZERO_SIGNUP_CLOUD_PROVIDER_IDS.filter((id) => !disabledPools.has(id));
+    const enabledZeroSignupPools = disabledPools
+      ? ZERO_SIGNUP_CLOUD_PROVIDER_IDS.filter((id) => !disabledPools.includes(id))
+      : [];
     const activeProviderIds = Array.from(
       new Set<string>([...storedProviderIds, ...enabledZeroSignupPools]),
     );

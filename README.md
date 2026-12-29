@@ -21,6 +21,7 @@
   <a href="https://glama.ai/mcp/servers/arshiaxbt/wireseal"><img alt="Listed on Glama" src="https://img.shields.io/badge/MCP-Listed%20on%20Glama-18181B?style=flat-square"></a>
   <a href="LICENSE"><img alt="Server License: AGPL-3.0-only" src="https://img.shields.io/badge/Server-AGPL--3.0--only-18181B?style=flat-square"></a>
   <a href="LICENSE-APACHE-2.0"><img alt="SDK & CLI License: Apache-2.0" src="https://img.shields.io/badge/SDK%20%26%20CLI-Apache--2.0-10B981?style=flat-square"></a>
+  <a href="https://www.tensorblock.co/mcp/servers/github-arshiaxbt-wireseal-8ccce542"><img src="https://mcp-index.tensorblock.co/v1/servers/github-arshiaxbt-wireseal-8ccce542/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
 </p>
 
 <p>

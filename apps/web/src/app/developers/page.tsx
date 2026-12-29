@@ -408,6 +408,13 @@ curl -i https://api.wireseal.dev/v1/audio/transcriptions \\
         </MinimalDisclosure>
         <MinimalDisclosure title="Failover: Never-Stop vs. Custom Chains">
           <p className="leading-relaxed text-secondary-foreground">
+            Preview your eligible providers with <code>GET /v1/route/explain?model=wireseal/never-stop:fast</code>.
+            Use your chat credentials. You can also POST a model and optional messages to{' '}
+            <code>/v1/route/explain</code> without running inference. On chat requests, <code>:fast</code>{' '}
+            can start a second route while the first is still waiting for a response. Both attempts
+            may consume upstream quota. Wireseal cancels the slower request and signs the winning route.
+          </p>
+          <p className="leading-relaxed text-secondary-foreground">
             <code className="font-mono text-foreground">
               <bdi dir="ltr">wireseal/never-stop</bdi>
             </code>{' '}

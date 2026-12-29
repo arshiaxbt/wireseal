@@ -63,6 +63,23 @@ export function parseEdgeCacheTtlSeconds(headers: Headers): number {
   return Math.max(MIN_EDGE_CACHE_TTL_SECONDS, Math.min(MAX_EDGE_CACHE_TTL_SECONDS, parsed));
 }
 
+/** Whether caching was requested, before privacy and streaming bypass rules. */
+export function isEdgeCacheRequested(options: {
+  readonly headers: Headers;
+  readonly modifiers?: Pick<ModelSlugModifiers, 'cache'>;
+  readonly principal?: Pick<Partial<AuthenticatedPrincipal>, 'cacheEnabled'>;
+  readonly temperature?: number | null;
+  readonly stream: boolean;
+  readonly isDeterministicEndpoint?: boolean;
+}): boolean {
+  const header = options.headers.get(WIRESEAL_HEADERS.CACHE)?.trim().toLowerCase();
+  if (header === 'no-store' || header === 'false' || header === '0') return false;
+  if (options.modifiers?.cache || header === 'true' || header === '1') return true;
+  if (header !== 'auto') return options.principal?.cacheEnabled === true;
+  return !options.stream && (options.temperature === 0 ||
+    (options.isDeterministicEndpoint === true && options.temperature === undefined));
+}
+
 /**
  * Resolves whether Zero-Cost Edge Exact-Match Caching is enabled, bypassed, or inactive:
  * - Triggered by `:cache` modifier OR `X-Wireseal-Cache: true` OR (`X-Wireseal-Cache: auto`
@@ -104,20 +121,7 @@ export function resolveEdgeCacheDecision(options: {
     };
   }
 
-  const triggeredByExplicit =
-    Boolean(options.modifiers?.cache) ||
-    headerRaw === 'true' ||
-    headerRaw === '1' ||
-    (headerRaw !== 'auto' && options.principal?.cacheEnabled === true);
-
-  const triggeredByAuto =
-    !options.stream &&
-    headerRaw === 'auto' &&
-    (options.temperature === 0 ||
-      (options.isDeterministicEndpoint === true && options.temperature === undefined));
-  const triggered = triggeredByExplicit || triggeredByAuto;
-
-  if (!triggered) {
+  if (!isEdgeCacheRequested(options)) {
     // `X-Wireseal-Cache: auto` with non-zero temperature or streaming cleanly emits BYPASS
     if (headerRaw === 'auto') {
       return {
@@ -572,6 +576,7 @@ export function createStreamingCompletionCacheAccumulator(options: {
 export async function readEdgeResponseCache(
   cacheUrl: string,
   nowMs: number,
+  killedProviders?: ReadonlySet<string>,
 ): Promise<CachedEdgeResponseEntry | null> {
   const edgeCache = getEdgeCache();
   if (edgeCache) {
@@ -580,7 +585,7 @@ export async function readEdgeResponseCache(
       if (matched) {
         const parsed = (await matched.json()) as CachedEdgeResponseEntry;
         if (parsed && typeof parsed.bodyText === 'string' && parsed.expiresAtMs > nowMs) {
-          return parsed;
+          return killedProviders?.has(parsed.upstreamProvider) ? null : parsed;
         }
       }
     } catch {
@@ -597,7 +602,7 @@ export async function readEdgeResponseCache(
   // Refresh LRU order
   memoryFallbackCache.delete(cacheUrl);
   memoryFallbackCache.set(cacheUrl, memHit);
-  return memHit.entry;
+  return killedProviders?.has(memHit.entry.upstreamProvider) ? null : memHit.entry;
 }
 
 export async function writeEdgeResponseCache(

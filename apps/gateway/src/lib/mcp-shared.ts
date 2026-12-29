@@ -38,6 +38,7 @@ import {
   readActiveProviderOutages,
   readModelHealthSnapshot,
 } from './catalog-sync.js';
+import { getRequestFlags } from './feature-flags.js';
 import { buildObservatorySnapshot } from './live-telemetry.js';
 import type { AuthenticatedPrincipal } from './auth.js';
 import { isRouteQuarantined, isWiresealModelAllowedByPrincipal, loadUnifiedModelStatusMap } from './router.js';
@@ -417,9 +418,9 @@ export const WIRESEAL_CAN_RUN_TOOL_DEFINITION = {
   },
 } as const;
 
-export async function loadMcpLiveCatalog(c: Context<AppEnv>, nowMs: number) {
+export async function loadMcpLiveCatalog(c: Context<AppEnv>, nowMs: number, userId = 'anonymous') {
   const runtime = c.get('runtime');
-  const [statusMap, catalogSync, activeOutages, healthSnapshot] = await Promise.all([
+  const [statusMap, catalogSync, activeOutages, healthSnapshot, flags] = await Promise.all([
     loadUnifiedModelStatusMap(c.env, nowMs),
     fetchLiveMultiProviderCatalogSync({
       env: c.env,
@@ -429,6 +430,7 @@ export async function loadMcpLiveCatalog(c: Context<AppEnv>, nowMs: number) {
     }),
     readActiveProviderOutages(c.env, nowMs),
     readModelHealthSnapshot(c.env, nowMs),
+    getRequestFlags(c, userId),
   ]);
 
   const isHealthPruned = (healthEntry: ModelHealthEntry | undefined): boolean =>
@@ -440,6 +442,7 @@ export async function loadMcpLiveCatalog(c: Context<AppEnv>, nowMs: number) {
     route: UpstreamRoute,
     modelId: string,
   ): boolean => {
+    if (flags.killedProviders.has(route.provider)) return false;
     if (isRouteQuarantined(statusMap.get(modelId), route.provider)) return false;
     const healthEntry = healthSnapshot?.models[modelId];
     const routeKey = `${route.provider}:${route.upstreamModelId}`;
@@ -900,7 +903,7 @@ export async function executeWiresealCanRun(
     healthSnapshot,
     isHealthPruned,
     isRouteHealthyAndLive,
-  } = await loadMcpLiveCatalog(c, nowMs);
+  } = await loadMcpLiveCatalog(c, nowMs, principal?.userId);
 
   const parsedSlug = rawModel ? parseModelSlugModifiers(rawModel) : null;
 

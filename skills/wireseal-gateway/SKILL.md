@@ -2,7 +2,7 @@
 name: wireseal-gateway
 description: Configure, query, and cryptographically verify zero-card $0.00 recurring AI inference through the Wireseal open-source OpenAI, Anthropic, Responses, and MCP gateway with 0% BYOK markup and Ed25519 receipts. Use when setting up free AI models, connecting coding agents, or verifying Wireseal receipts.
 metadata:
-  version: "5.3.1"
+  version: "5.4.0"
   homepage: "https://wireseal.dev"
 ---
 
@@ -15,7 +15,7 @@ Use this skill when configuring an IDE, coding agent, SDK, or script to route th
 105 models (57 LLMs and 48 media and decision models) across 45 providers, with 33 guides. [Browse the guides](https://wireseal.dev/guides) or read [auth.md](https://wireseal.dev/auth.md).
 Sign in with GitHub, Google, or X OAuth. Email magic links are also available. The limits are 10 active keys per account, up to 5 new keys per hour. BYOK options include llm-kiwi and z-ai (regional opt-in for z-ai). Create a key at https://wireseal.dev/keys and store it in `WIRESEAL_API_KEY`. Keep secrets out of prompts and source control.
 
-Check routes[].live_available for each provider on GET /v1/models. Model availability alone does not establish access to a route. Add `include_media=true` for media and decisions. Authenticated requests default to usable models. Pass `include_unconnected=true` to see other live routes and `include_offline=true` to diagnose outages.
+Check routes[].live_available for each provider on GET /v1/models. Model availability alone does not establish access to a route. Preview your eligible chat routes and exclusions with authenticated GET /v1/route/explain?model=wireseal/never-stop:fast or POST /v1/route/explain. With :fast, a slow first response can trigger a second eligible request. Both attempts may consume upstream quota. Add `include_media=true` for media and decisions. Authenticated requests default to usable models. Pass `include_unconnected=true` to see other live routes and `include_offline=true` to diagnose outages.
 When present, error.wireseal.exhaustedProviders[] contains WiresealExhaustedProviderInfo entries. Optional status is the upstream HTTP status and kind is one of rate_limited, quota_exhausted, timeout, upstream_error. Respect `Retry-After` and per-provider cooldowns. On `503 model_offline`, check status before reconnecting a credential.
 
 ## Public Endpoints
@@ -116,8 +116,10 @@ Use Streamable HTTP at `https://api.wireseal.dev/mcp` or the local stdio bridge 
 - `:compact` — deterministic prompt compaction
 - `:cache` — `$0` edge exact-match response caching (always bypasses on streaming, `:zdr`, `:online`, and active `:redact`)
 - `:online` — zero-key live web search grounding with dated citations
-- `:fast` — lowest time-to-first-token route selection
+- `:fast` — prioritize low time to first token and allow a second eligible attempt if the first stalls
 - `:fallback` — enable cross-provider fallback chain
+
+Use `POST /v1/route/explain` with your chat body to preview `eligibleCandidates`, `skippedCandidates` and any `hedgeDelayMs` without running inference. With `:fast` pre-first-byte hedging, the first valid JSON response or usable SSE event wins. On inference, `X-Wireseal-Hedged: true` confirms a second attempt started and `X-Wireseal-Hedge-Delay-Ms` reports how long the gateway waited to launch it.
 
 ## Offline Cryptographic Verification
 Signed inference responses include `X-Wireseal-Receipt-Id`, `X-Wireseal-Model-Served`, `X-Wireseal-Upstream-Provider`, and `X-Wireseal-Signature` (or the `: wireseal-receipt {...}` SSE trailer on streams). Include `X-Wireseal-Persist-Receipt: true` to request persistence for later lookup via `GET https://api.wireseal.dev/v1/receipts/<receipt_id>`, `npx @wireseal/cli receipt <id>`, `client.receipts.verify(<id>)`, or `https://wireseal.dev/verify`.

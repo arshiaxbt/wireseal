@@ -1076,7 +1076,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     };
     expect(healthJson.ok).toBe(true);
     expect(healthJson.service).toBe('wireseal-verifier');
-    expect(healthJson.version).toBe('5.3.1');
+    expect(healthJson.version).toBe('5.4.0');
 
     const jwksAliasRes = await entry.fetch(new Request('https://verifier.internal/v1/jwks'));
     expect(jwksAliasRes.status).toBe(200);

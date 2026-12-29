@@ -33,6 +33,7 @@
     "deploy:prod": "sh -c 'if [ -f wrangler.production.local.jsonc ]; then exec wrangler deploy -c wrangler.production.local.jsonc --env production; else exec wrangler deploy --env production; fi'"
   },
   "dependencies": {
+    "@featureflip/edge": "^2.20.2",
     "@wireseal/db": "workspace:*",
     "@wireseal/shared": "workspace:*",
     "hono": "^4.7.10",

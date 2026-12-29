@@ -276,7 +276,7 @@ flowchart LR
 
 ## Packages, Releases & Licensing
 
-Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, providers, and cryptographic verification anywhere under **Apache-2.0**, while the hosted gateway and portal remain transparent **AGPL-3.0-only**. Published client packages version independently on npm/PyPI, whereas internal monorepo workspaces (`apps/*` and `packages/db`) keep `"private": true` (`0.1.0` package manifests) and ship together under the `v5.3.x` product release:
+Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, providers, and cryptographic verification anywhere under **Apache-2.0**, while the hosted gateway and portal remain transparent **AGPL-3.0-only**. Published client packages version independently on npm/PyPI, whereas internal monorepo workspaces (`apps/*` and `packages/db`) keep `"private": true` (`0.1.0` package manifests) and ship together under the `v5.4.x` product release:
 
 | Workspace / Package | Distribution / Release | License | Role |
 | :--- | :---: | :---: | :--- |
@@ -286,10 +286,10 @@ Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, provid
 | [`wireseal`](packages/python-sdk) *(PyPI)* | PyPI `2.4.1` | [Apache-2.0](packages/python-sdk/LICENSE) | Sync + `AsyncWireseal` Python 3.10+ SDK (`py.typed`, all 17 endpoints) |
 | [`@wireseal/cli`](packages/cli) | npm `4.5.1` | [Apache-2.0](packages/cli/LICENSE) | Official developer CLI (`init`, `login`, `run`, `doctor`, `completion`, `models`, `usage`, `chat`, `mcp`) |
 | [`wireseal-verify`](packages/verify-cli) | npm `4.5.1` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep Ed25519 & C2SP Merkle verifier + local stdio MCP bridge |
-| [`@wireseal/db`](packages/db) | Private (`0.1.0` manifest · `v5.3.x` release) | [AGPL-3.0-only](packages/db/LICENSE) | Drizzle schemas for Neon Postgres, D1 receipt store & R2 NDJSON shards |
-| [`@wireseal/gateway`](apps/gateway) | Private (`0.1.0` manifest · `v5.3.x` release) | [AGPL-3.0-only](apps/gateway/LICENSE) | Cloudflare Worker OpenAI/Anthropic/MCP/Decision/Multimodal gateway |
-| [`@wireseal/verifier`](apps/verifier) | Private (`0.1.0` manifest · `v5.3.x` release) | [AGPL-3.0-only](apps/verifier/LICENSE) | C2SP Merkle compactor & opt-in BYOK TrustScore probe verifier |
-| [`@wireseal/web`](apps/web) | Private (`0.1.0` manifest · `v5.3.x` release) | [AGPL-3.0-only](apps/web/LICENSE) | Next.js 16 portal, `/observatory`, `/keys`, `/verify`, `/kyoto`, WebMCP (12 languages incl. FA/AR RTL) |
+| [`@wireseal/db`](packages/db) | Private (`0.1.0` manifest · `v5.4.x` release) | [AGPL-3.0-only](packages/db/LICENSE) | Drizzle schemas for Neon Postgres, D1 receipt store & R2 NDJSON shards |
+| [`@wireseal/gateway`](apps/gateway) | Private (`0.1.0` manifest · `v5.4.x` release) | [AGPL-3.0-only](apps/gateway/LICENSE) | Cloudflare Worker OpenAI/Anthropic/MCP/Decision/Multimodal gateway |
+| [`@wireseal/verifier`](apps/verifier) | Private (`0.1.0` manifest · `v5.4.x` release) | [AGPL-3.0-only](apps/verifier/LICENSE) | C2SP Merkle compactor & opt-in BYOK TrustScore probe verifier |
+| [`@wireseal/web`](apps/web) | Private (`0.1.0` manifest · `v5.4.x` release) | [AGPL-3.0-only](apps/web/LICENSE) | Next.js 16 portal, `/observatory`, `/keys`, `/verify`, `/kyoto`, WebMCP (12 languages incl. FA/AR RTL) |
 
 - **No-Core-Gutting Pledge:** Core gateway routing, Ed25519 signing, C2SP Merkle logging, `0%`-markup BYOK vault, all 8 modifiers, Anti-StealC firewall, and portal features remain open source forever ([CONTRIBUTING.md](CONTRIBUTING.md#no-core-gutting-pledge)).
 - **Commercial License & Enterprise SLA:** Need to embed Wireseal Gateway (`apps/*`) inside closed-source software without `AGPL-3.0-only` copyleft obligations, or want a commercial support SLA? Contact [`support@wireseal.dev`](mailto:support@wireseal.dev).

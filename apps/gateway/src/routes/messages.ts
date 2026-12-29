@@ -38,6 +38,7 @@ import {
   resolveEdgeCacheDecision,
   writeEdgeResponseCache,
 } from '../lib/edge-cache.js';
+import { getRequestFlags } from '../lib/feature-flags.js';
 import { recordLiveTelemetryFailure } from '../lib/live-telemetry.js';
 import {
   acquireQuotaLease,
@@ -469,6 +470,7 @@ export const messagesRoute = new Hono<AppEnv>()
         Boolean(parsedInline?.modifiers.neverStop) ||
         parsedSlug.baseModelId === 'wireseal/never-stop');
     const effectiveFast = parsedSlug.modifiers.fast || Boolean(parsedInline?.modifiers.fast);
+    const featureFlags = await getRequestFlags(c, auth.principal.userId);
     const isAliasOrVirtual =
       Boolean(parsedInline) ||
       Boolean(parsedSlug.comboSlug) ||
@@ -502,7 +504,7 @@ export const messagesRoute = new Hono<AppEnv>()
           ...(revision ? { combo: revision } : {}),
         },
       });
-      const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+      const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders);
       const cachedHit =
         rawCachedHit &&
         (() => {
@@ -719,6 +721,7 @@ export const messagesRoute = new Hono<AppEnv>()
     let plan;
     try {
       plan = await planRouteExecution({
+        featureFlags,
         requestedModel: effectiveModel,
         allowFallback,
         neverStop,
@@ -1041,6 +1044,7 @@ export const messagesRoute = new Hono<AppEnv>()
         ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
         ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
         ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
+        hedgeDelayMs: routed.hedgeDelayMs,
         ...(routed.neverStop ? { neverStopActive: true } : {}),
         ...(cacheHeaderStatus ? { cacheStatus: cacheHeaderStatus } : {}),
         ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
@@ -1146,7 +1150,7 @@ export const messagesRoute = new Hono<AppEnv>()
             ...(processedCompletion.choices[0]?.finish_reason
               ? { finishReason: processedCompletion.choices[0].finish_reason }
               : {}),
-            ttftMs: latencyMs,
+            ttftMs: attemptTtftMs,
             latencyMs,
             failoverCount: routed.failoverCount,
             zdrEnforced: plan.zdrOnly,
@@ -1304,6 +1308,7 @@ export const messagesRoute = new Hono<AppEnv>()
       ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
       ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
       ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
+      hedgeDelayMs: routed.hedgeDelayMs,
       ...(routed.neverStop ? { neverStopActive: true } : {}),
       ...(cacheDecision.emitHeader ? { cacheStatus: 'BYPASS' } : {}),
       ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),

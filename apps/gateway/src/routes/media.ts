@@ -48,6 +48,7 @@ import {
   resolveEdgeCacheDecision,
   writeEdgeResponseCache,
 } from '../lib/edge-cache.js';
+import { getRequestFlags } from '../lib/feature-flags.js';
 import {
   acquireQuotaWithCooldowns,
   BALANCE_EXHAUSTED_COOLDOWN_REASON,
@@ -823,6 +824,7 @@ export async function buildMediaCandidates(options: {
   readonly zdrOnly: boolean;
   readonly allowFallback: boolean;
   readonly preloadedCooldowns?: readonly CooldownRecord[];
+  readonly killedProviders?: ReadonlySet<UpstreamProviderId>;
 }): Promise<
   | {
       readonly ok: true;
@@ -912,6 +914,7 @@ export async function buildMediaCandidates(options: {
     };
   }
 
+  const killedProviders = options.killedProviders ?? (await getRequestFlags(c, principal.userId)).killedProviders;
   const credsByProvider = new Map<UpstreamProviderId, ResolvedProviderCredential[]>();
   const requiredProviders = [
     ...new Set(
@@ -949,6 +952,7 @@ export async function buildMediaCandidates(options: {
       env: c.env,
       nowMs,
       fetchImpl: runtime.fetchImpl,
+      skipOAuthRefresh: killedProviders,
       ...(candidateProviderAllowlist.size > 0
         ? { candidateProviders: candidateProviderAllowlist }
         : {}),
@@ -1000,7 +1004,7 @@ export async function buildMediaCandidates(options: {
         activeOutages,
         nowMs,
       );
-      if (routePruned || providerOffline || isRouteQuarantined(status, route.provider)) {
+      if (killedProviders.has(route.provider) || routePruned || providerOffline || isRouteQuarantined(status, route.provider)) {
         skippedOfflineOrPaused = true;
         offlinePausedProviders.add(route.provider);
         continue;
@@ -1183,6 +1187,7 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
     }
   }
 
+  const featureFlags = await getRequestFlags(c, principal.userId);
   const tokenMetered = expectedModalities.includes('embeddings') || expectedModalities.includes('decision');
   const estimatedTokens = tokenMetered ? Math.max(1, Math.ceil(requestBytes.byteLength / 4)) : 0;
   let actualTokens = 0;
@@ -1276,7 +1281,7 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
           : {}),
         normalizedBody: cacheNormalizedBody ?? new TextDecoder().decode(requestBytes),
       });
-      const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+      const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders);
       cachedHit =
         rawCachedHit &&
         (() => {
@@ -1330,6 +1335,7 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
         zdrOnly,
         allowFallback: allowFallback || neverStop,
         preloadedCooldowns: preloadedMediaCooldowns,
+        killedProviders: featureFlags.killedProviders,
       });
       if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
       if (!plan.ok) {

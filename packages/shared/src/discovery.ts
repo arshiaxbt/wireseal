@@ -3,7 +3,7 @@ import { EXHAUSTED_PROVIDER_KINDS } from './header-constants.js';
 import { MEDIA_MODELS, DECISION_MODELS } from './media-models.js';
 import { ALL_MODELS, MAX_ACTIVE_KEYS_PER_USER, MAX_KEYS_MINTED_PER_HOUR, PROVIDER_LIST } from './models.js';
 
-export const GATEWAY_VERSION = '5.3.1';
+export const GATEWAY_VERSION = '5.4.0';
 export const MCP_PROTOCOL = '2025-03-26';
 export const MCP_STATELESS_PROTOCOL = '2026-07-28';
 export const MCP_SUPPORTED_PROTOCOLS = [
@@ -64,7 +64,7 @@ export const CATALOG = {
 
 export const CATALOG_SUMMARY = `${CATALOG.models} models (${CATALOG.llms} LLMs and ${CATALOG.media} media and decision models) across ${CATALOG.providers} providers, with ${CATALOG.guides} guides.`;
 export const KEY_LIMITS = `${MAX_ACTIVE_KEYS_PER_USER} active keys per account, up to ${MAX_KEYS_MINTED_PER_HOUR} new keys per hour`;
-export const ROUTING_HELP = 'Check routes[].live_available for each provider on GET /v1/models. Model availability alone does not establish access to a route.';
+export const ROUTING_HELP = 'Check routes[].live_available for each provider on GET /v1/models. Model availability alone does not establish access to a route. Preview your eligible chat routes and exclusions with authenticated GET /v1/route/explain?model=wireseal/never-stop:fast or POST /v1/route/explain. With :fast, a slow first response can trigger a second eligible request. Both attempts may consume upstream quota.';
 export const EXHAUSTION_HELP = `When present, error.wireseal.exhaustedProviders[] contains WiresealExhaustedProviderInfo entries. Optional status is the upstream HTTP status and kind is one of ${EXHAUSTED_PROVIDER_KINDS.join(', ')}.`;
 
 // Keep the two MCP implementations and the public skill in agreement.

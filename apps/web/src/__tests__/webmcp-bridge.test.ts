@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exportPublicJwk, generateEd25519KeyPair, signReceipt } from '@wireseal/shared/crypto/receipt';
 import { liveProofReceipt } from '@/lib/__tests__/live-proof-fixture';
 import { resetClientJwksCacheForTests } from '@/lib/verify-client';
+import { ALL_MODELS, SEMANTIC_ALIASES } from '@wireseal/shared/models';
+import { MEDIA_MODELS, MEDIA_SEMANTIC_ALIASES } from '@wireseal/shared/media-models';
 import { mountWebMcpTools } from '@/components/webmcp-bridge';
 
 interface Tool {
@@ -31,6 +33,82 @@ afterEach(() => {
   resetClientJwksCacheForTests();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe('WebMCP catalog and setup', () => {
+  const catalog = [...ALL_MODELS, ...MEDIA_MODELS];
+  const mixed = catalog.filter((m) =>
+    m.routes.some((r) => r.privacyPolicy === 'zdr') && m.routes.some((r) => r.privacyPolicy !== 'zdr'));
+
+  it('resolves every canonical ID including upstream :free and exact media endpoints', async () => {
+    const { call } = mount();
+    for (const entry of catalog) {
+      const result = await call('get_model_details', { model_id: entry.id });
+      expect(result, entry.id).toMatchObject({
+        ok: true, model: {
+          id: entry.id,
+          apiEndpoint: 'https://gateway.test' + ('endpoint' in entry ? entry.endpoint : '/v1/chat/completions'),
+        },
+      });
+    }
+  });
+
+  it('resolves every semantic alias from the shared catalog and hands off the exact alias', async () => {
+    const { call } = mount();
+    for (const entry of [...SEMANTIC_ALIASES, ...MEDIA_SEMANTIC_ALIASES]) {
+      const result = await call('get_model_details', { model_id: entry.id }) as { model: { setupUrl: string } };
+      expect(result, entry.id).toMatchObject({
+        ok: true, model: {
+          id: entry.id, targetModelId: entry.targetModelId,
+          apiEndpoint: 'https://gateway.test' + ('endpoint' in entry ? entry.endpoint : '/v1/chat/completions'),
+        },
+      });
+      expect(new URL(result.model.setupUrl).searchParams.get('model')).toBe(entry.id);
+    }
+  });
+
+  it('keeps strict and mixed search, detail, and setup choices consistent', async () => {
+    const { call } = mount();
+    expect(mixed.length).toBeGreaterThan(0);
+    for (const entry of mixed) {
+      const providers = entry.routes.filter((r) => r.privacyPolicy === 'zdr').map((r) => r.provider);
+      const relaxed = await call('search_free_models', { query: entry.id });
+      expect(relaxed).toMatchObject({ matches: expect.arrayContaining([
+        expect.objectContaining({ id: entry.id, zdr: false, zdrSupported: true }),
+      ]) });
+      for (const input of [{ query: entry.id, zdr_only: true }, { query: entry.id + ':ZDR' }]) {
+        const strict = await call('search_free_models', input);
+        expect(strict).toMatchObject({ matches: expect.arrayContaining([
+          expect.objectContaining({ id: entry.id + ':zdr', providers, zdr: true }),
+        ]) });
+      }
+      const selected = entry.id + ':zdr:redact';
+      const result = await call('get_model_details', { model_id: entry.id + ':ZDR:redact' }) as {
+        model: { routes: Array<{ provider: string }>; id: string; setupUrl: string };
+      };
+      expect(result.model.routes.map((r) => r.provider)).toEqual(providers);
+      expect(result.model.id).toBe(selected);
+      expect(new URL(result.model.setupUrl).searchParams.get('model')).toBe(selected);
+    }
+  });
+
+  it('retains the strict requirement when no matching route exists', async () => {
+    const { call } = mount();
+    const ineligible = catalog.find((m) => !m.routes.some((r) => r.privacyPolicy === 'zdr'))!;
+    expect(await call('get_model_details', { model_id: ineligible.id + ':zdr' })).toMatchObject({ ok: false, status: 422 });
+    expect(await call('get_model_details', { model_id: ineligible.id + ':unknown' })).toMatchObject({ ok: false });
+  });
+
+  it.each(['search_free_models', 'compare_providers'])('rejects ambiguous %s privacy filters', async (name) => {
+    const { call } = mount();
+    expect(await call(name, { zdr_only: 'true' })).toMatchObject({ ok: false });
+  });
+
+  it('does not present unrelated strict providers for a non-ZDR provider query', async () => {
+    const { call } = mount();
+    expect(await call('search_free_models', { query: 'openrouter', zdr_only: true }))
+      .toMatchObject({ matches: [], totalMatched: 0 });
+  });
 });
 
 describe('WebMCP transport and signed receipts', () => {

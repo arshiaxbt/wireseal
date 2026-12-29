@@ -34,6 +34,10 @@ declare global {
   }
 }
 
+function connectUrl(id: string) {
+  return `https://wireseal.dev/connect?model=${encodeURIComponent(id)}`;
+}
+
 async function fetchToolReply(url: string, init: RequestInit) {
   const { fetchBoundedText } = await import('@wireseal/shared/bounded-fetch');
   try {
@@ -99,69 +103,48 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
           zdr_only: {
             type: 'boolean',
             description:
-              'When true, return only models with at least one Zero Data Retention (ZDR) route.',
+              'When true, require :zdr on returned IDs and include only Zero Data Retention routes.',
           },
         },
       },
       execute: async (input) => {
-        const [{ ALL_MODELS }, { MEDIA_MODELS }, { getModelPageHref }] = await Promise.all([
+        const [{ ALL_MODELS, parseModelSlugModifiers }, { MEDIA_MODELS }, { getModelPageHref }] = await Promise.all([
           import('@wireseal/shared/models'),
           import('@wireseal/shared/media-models'),
           import('@/lib/model-slugs'),
         ]);
-
-        const q = typeof input.query === 'string' ? input.query.trim().toLowerCase() : '';
+        if (input.zdr_only !== undefined && typeof input.zdr_only !== 'boolean') {
+          return { ok: false, error: 'zdr_only must be a boolean.' };
+        }
+        const query = typeof input.query === 'string' ? input.query.trim().toLowerCase() : '';
+        const { baseModelId: q, modifiers } = parseModelSlugModifiers(query);
         const modality = typeof input.modality === 'string' ? input.modality : 'all';
-        const zdrOnly = input.zdr_only === true;
-
-        const llmRows =
-          modality === 'all' || modality === 'llm'
-            ? ALL_MODELS.filter((m) => {
-                if (zdrOnly && !m.routes.some((r) => r.privacyPolicy === 'zdr')) return false;
-                if (!q) return true;
-                return (
-                  m.id.toLowerCase().includes(q) ||
-                  m.name.toLowerCase().includes(q) ||
-                  m.bestFor.toLowerCase().includes(q) ||
-                  m.routes.some((r) => r.provider.toLowerCase().includes(q))
-                );
-              }).map((m) => ({
-                id: m.id,
-                name: m.name,
-                modality: 'llm',
-                contextLength: m.contextLength,
-                zdr: m.routes.some((r) => r.privacyPolicy === 'zdr'),
-                providers: m.routes.map((r) => r.provider),
-                url: `https://wireseal.dev${getModelPageHref(m.id)}`,
-              }))
-            : [];
-
-        const mediaRows =
-          modality === 'all' || modality !== 'llm'
-            ? MEDIA_MODELS.filter((m) => {
-                if (modality !== 'all' && m.modality !== modality) return false;
-                if (zdrOnly && !m.routes.some((r) => r.privacyPolicy === 'zdr')) return false;
-                if (!q) return true;
-                return (
-                  m.id.toLowerCase().includes(q) ||
-                  m.name.toLowerCase().includes(q) ||
-                  m.modality.toLowerCase().includes(q) ||
-                  m.routes.some((r) => r.provider.toLowerCase().includes(q))
-                );
-              }).map((m) => ({
-                id: m.id,
-                name: m.name,
-                modality: m.modality,
-                zdr: m.routes.some((r) => r.privacyPolicy === 'zdr'),
-                providers: m.routes.map((r) => r.provider),
-                url: `https://wireseal.dev${getModelPageHref(m.id)}`,
-              }))
-            : [];
-
-        return {
-          matches: [...llmRows, ...mediaRows].slice(0, 30),
-          totalMatched: llmRows.length + mediaRows.length,
-        };
+        const strict = input.zdr_only === true || modifiers.zdr;
+        const matches = [];
+        let totalMatched = 0;
+        for (const model of [...ALL_MODELS, ...MEDIA_MODELS]) {
+          const kind = 'modality' in model ? model.modality : 'llm';
+          if (modality !== 'all' && kind !== modality) continue;
+          const routes = model.routes.filter((r) => !strict || r.privacyPolicy === 'zdr');
+          if (routes.length === 0) continue;
+          if (q && ![model.id, model.name, model.family, model.bestFor, kind, ...routes.map((r) => r.provider)]
+            .some((value) => value.toLowerCase().includes(q))) continue;
+          totalMatched++;
+          if (matches.length >= 30) continue;
+          const id = strict ? model.id + ':zdr' : model.id;
+          matches.push({
+            id,
+            canonicalId: model.id,
+            name: model.name,
+            modality: kind,
+            ...('contextLength' in model ? { contextLength: model.contextLength } : {}),
+            zdr: routes.every((r) => r.privacyPolicy === 'zdr'),
+            zdrSupported: routes.some((r) => r.privacyPolicy === 'zdr'),
+            providers: routes.map((r) => r.provider),
+            url: strict ? connectUrl(id) : `https://wireseal.dev${getModelPageHref(model.id)}`,
+          });
+        }
+        return { matches, totalMatched };
       },
     },
     {
@@ -175,93 +158,65 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
           model_id: {
             type: 'string',
             description:
-              'Canonical Wireseal model ID (for example deepseek/deepseek-r1 or wireseal/never-stop).',
+              'Wireseal model ID or alias, including any :free suffix and routing modifiers such as :zdr.',
           },
         },
         required: ['model_id'],
       },
       execute: async (input) => {
-        const [{ ALL_MODELS }, { MEDIA_MODELS }, { getModelPageHref }] = await Promise.all([
+        const [{ parseModelSlugModifiers, resolveModelOrAlias, getModelById },
+          { resolveMediaModelOrAlias, getMediaModelById }] = await Promise.all([
           import('@wireseal/shared/models'),
           import('@wireseal/shared/media-models'),
-          import('@/lib/model-slugs'),
         ]);
-
-        const rawId = typeof input.model_id === 'string' ? input.model_id.trim() : '';
-        const baseModelId = rawId.split(':')[0]?.trim().toLowerCase() ?? '';
-        if (!baseModelId) {
-          return { ok: false, error: 'model_id is required.' };
+        const id = typeof input.model_id === 'string' ? input.model_id.trim().toLowerCase() : '';
+        const { baseModelId, modifiers } = parseModelSlugModifiers(id);
+        if (!baseModelId) return { ok: false, error: 'model_id is required.' };
+        const llm = resolveModelOrAlias(baseModelId);
+        const media = llm ? null : resolveMediaModelOrAlias(baseModelId);
+        const model = llm?.model ?? media?.model;
+        if (!model) {
+          return { ok: false, error: 'Model not found in the Wireseal catalog.', catalogUrl: 'https://wireseal.dev/models' };
         }
-
-        if (baseModelId === 'wireseal/never-stop' || baseModelId === 'wireseal/auto') {
-          return {
-            ok: true,
-            model: {
-              id: baseModelId,
-              name:
-                baseModelId === 'wireseal/never-stop'
-                  ? 'Wireseal Never-Stop Meta-Router'
-                  : 'Wireseal Auto Meta-Router',
-              modality: 'llm',
-              category: 'flagship',
-              bestFor:
-                'Automatic multi-provider $0.00 failover across connected zero-card pools with Ed25519 receipts.',
-              contextLength: 131072,
-              zdrSupported: true,
-              supportedModifiers: [':zdr', ':redact', ':compact', ':online', ':cache'],
-              setupUrl: 'https://wireseal.dev/connect',
-              apiEndpoint: `${baseApi}/v1/chat/completions`,
-            },
-          };
+        const alias = llm?.alias ?? media?.alias;
+        // An alias describes possible catalog targets. Selection still depends on
+        // live availability, account scope, request capabilities and fallback policy.
+        const candidates = [model];
+        for (const fallbackId of alias?.fallbackModelIds ?? []) {
+          const fallback = llm ? getModelById(fallbackId) : getMediaModelById(fallbackId);
+          if (fallback) candidates.push(fallback);
         }
-
-        const llm = ALL_MODELS.find((m) => m.id.toLowerCase() === baseModelId);
-        if (llm) {
-          return {
-            ok: true,
-            model: {
-              id: llm.id,
-              name: llm.name,
-              modality: 'llm',
-              category: llm.category,
-              bestFor: llm.bestFor,
-              contextLength: llm.contextLength,
-              zdrSupported: llm.routes.some((r) => r.privacyPolicy === 'zdr'),
-              routes: llm.routes.map((r) => ({
-                provider: r.provider,
-                privacyPolicy: r.privacyPolicy,
-                zdr: r.privacyPolicy === 'zdr',
-              })),
-              setupUrl: `https://wireseal.dev${getModelPageHref(llm.id)}`,
-              apiEndpoint: `${baseApi}/v1/chat/completions`,
-            },
-          };
+        const routes = candidates.flatMap((entry) => entry.routes
+          .filter((r) => !modifiers.zdr || r.privacyPolicy === 'zdr')
+          .map((r) => ({
+            modelId: entry.id,
+            provider: r.provider,
+            privacyPolicy: r.privacyPolicy,
+            zdr: r.privacyPolicy === 'zdr',
+          })));
+        if (modifiers.zdr && routes.length === 0) {
+          return { ok: false, status: 422, error: 'No ZDR route in the catalog for this selection.' };
         }
-
-        const media = MEDIA_MODELS.find((m) => m.id.toLowerCase() === baseModelId);
-        if (media) {
-          return {
-            ok: true,
-            model: {
-              id: media.id,
-              name: media.name,
-              modality: media.modality,
-              zdrSupported: media.routes.some((r) => r.privacyPolicy === 'zdr'),
-              routes: media.routes.map((r) => ({
-                provider: r.provider,
-                privacyPolicy: r.privacyPolicy,
-                zdr: r.privacyPolicy === 'zdr',
-              })),
-              setupUrl: `https://wireseal.dev${getModelPageHref(media.id)}`,
-              apiEndpoint: `${baseApi}/v1`,
-            },
-          };
-        }
-
         return {
-          ok: false,
-          error: `Model "${rawId}" was not found in the Wireseal catalog.`,
-          catalogUrl: 'https://wireseal.dev/models',
+          ok: true,
+          model: {
+            id,
+            canonicalId: baseModelId,
+            name: alias?.id ?? model.name,
+            modality: media?.model.modality ?? 'llm',
+            ...(alias ? { targetModelId: alias.targetModelId } : {}),
+            ...(llm ? { category: llm.alias?.category ?? llm.model.category } : {}),
+            ...(llm && !alias ? { contextLength: llm.model.contextLength } : {}),
+            ...(llm?.alias ? {
+              targetContextLength: llm.model.contextLength,
+              supportedModifiers: [':zdr', ':redact', ':compact', ':online', ':cache', ':fast', ':never-stop', ':fallback'],
+            } : {}),
+            bestFor: alias?.description ?? model.bestFor,
+            zdrSupported: routes.some((r) => r.zdr),
+            routes,
+            setupUrl: connectUrl(id),
+            apiEndpoint: baseApi + (media?.model.endpoint ?? '/v1/chat/completions'),
+          },
         };
       },
     },
@@ -286,6 +241,9 @@ export function mountWebMcpTools(apiBaseUrl: string): (() => void) | undefined {
       },
       execute: async (input) => {
         const { PROVIDER_LIST } = await import('@wireseal/shared/models');
+        if (input.zdr_only !== undefined && typeof input.zdr_only !== 'boolean') {
+          return { ok: false, error: 'zdr_only must be a boolean.' };
+        }
         const zdrOnly = input.zdr_only === true;
         const oauthOnly = input.oauth_only === true;
         const rows = PROVIDER_LIST.filter((p) => {

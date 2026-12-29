@@ -17,6 +17,7 @@ import {
   scrubUpstreamAccountIdentifiers,
   SecurityPolicyError,
   UpstreamHttpError,
+  withinUpstreamDeadline,
   type NormalizedChatRequest,
   type NormalizedMessage,
   type NormalizedToolCall,
@@ -1905,7 +1906,7 @@ export async function invokeGoogleGemini(
         response,
         MAX_UPSTREAM_ERROR_BODY_BYTES,
         'google-ai-studio',
-        { timeoutMs: ERROR_BODY_READ_TIMEOUT_MS, signal: options.signal },
+        { timeoutMs: withinUpstreamDeadline(ERROR_BODY_READ_TIMEOUT_MS, options), signal: options.signal },
       );
       if (bodyText) {
         // Parse raw JSON FIRST so numeric/null identifier fields keep valid JSON syntax.
@@ -1969,14 +1970,14 @@ export async function invokeGoogleGemini(
       options.apiKey,
       options.userId,
     );
-    const elapsedHeaderMs = Date.now() - requestStartedAtMs;
+    const elapsedHeaderMs = (options.now ?? Date.now)() - requestStartedAtMs;
     const peekFloorMs = Math.min(1_000, Math.max(1, Math.floor(ttfbTimeoutMs / 4)));
     const remainingTtfbTimeoutMs = Math.max(peekFloorMs, ttfbTimeoutMs - elapsedHeaderMs);
     const peekedReadable = await peekFirstSseEvent({
       stream: readable,
       provider: 'google-ai-studio',
       scrubSecrets: (text) => scrubSecretFromText(text, options.apiKey),
-      timeoutMs: remainingTtfbTimeoutMs,
+      timeoutMs: withinUpstreamDeadline(remainingTtfbTimeoutMs, options),
       ...(options.signal ? { signal: options.signal } : {}),
     });
     return {
@@ -1999,7 +2000,7 @@ export async function invokeGoogleGemini(
       MAX_UPSTREAM_RESPONSE_BYTES,
       'google-ai-studio',
       {
-        timeoutMs: Math.max(DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS, ttfbTimeoutMs),
+        timeoutMs: withinUpstreamDeadline(Math.max(DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS, ttfbTimeoutMs), options),
         signal: options.signal,
       },
     );

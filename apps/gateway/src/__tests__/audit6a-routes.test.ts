@@ -284,6 +284,27 @@ describe('Audit 6A media execution and receipt ownership', () => {
     expect(quota.releaseAndRecordCall).not.toHaveBeenCalled();
   });
 
+  it('reports an interrupted MCP delegation as cancelled and releases its lease once', async () => {
+    const client = new AbortController();
+    const { post, fetchImpl, trackLeases, flush } = await setup({
+      fetchImpl: async () => {
+        client.abort();
+        throw new DOMException('Aborted', 'AbortError');
+      },
+    });
+    const quota = trackLeases();
+    const res = await post('/mcp', tool('wireseal_delegate_subtask', {
+      model: primary, prompt: 'hello',
+    }), {}, client.signal);
+    expect(await res.json()).toMatchObject({
+      result: { isError: true, structuredContent: { status: 499, code: 'client_aborted' } },
+    });
+    await flush();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(quota.release).toHaveBeenCalledOnce();
+    expect(quota.releaseAndRecordCall).not.toHaveBeenCalled();
+  });
+
   it('#3 #7 propagates cancellation during body reading through an MCP media subrequest', async () => {
     const client = new AbortController();
     const cancel = vi.fn();

@@ -103,6 +103,7 @@ import {
 import { getSigningKeyMaterial, SigningKeyUnavailableError } from '../lib/signing.js';
 import { inspectOpenAiCompletionToolCalls } from '../lib/tool-safety.js';
 import {
+  ClientAbortedError,
   SecurityPolicyError,
   UpstreamHttpError,
   type NormalizedChatRequest,
@@ -2287,6 +2288,9 @@ async function handleDelegateSubtaskTool(
       }),
     );
 
+    if (err instanceof ClientAbortedError) {
+      return mcpToolErrorResult(id, 'Delegation cancelled.', { code: 'client_aborted', status: 499 });
+    }
     if (err instanceof SigningKeyUnavailableError) {
       return mcpToolErrorResult(id, err.message, { code: 'signing_key_unavailable' });
     }

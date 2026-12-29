@@ -158,6 +158,9 @@ describe('SSE replay and tool safety independent of byte chunking', () => {
     for (const seed of seeds) {
       for (const [body, status] of [
         ['', 502], [done, 502], ['event: error\ndata: broken\n\n', 502],
+        [': keepalive\n\n'.repeat(30) + data({ error: { code: 429 } }), 429],
+        ['data: invalid json\n\n', 502], ['data: null\n\n', 502],
+        [data({ type: 'error', message: 'unavailable' }), 502],
         [data({ error: { code: 429 } }), 429], [data({ error: { status: 402 } }).trimEnd(), 402],
       ] as const) {
         const source = chunks(': hello\r\n\r\n' + body, seed);
@@ -165,5 +168,10 @@ describe('SSE replay and tool safety independent of byte chunking', () => {
         expect(source.locked).toBe(false);
       }
     }
+  });
+
+  it('replays a valid first event after a long run of heartbeats', async () => {
+    const body = ': keepalive\n\n'.repeat(30) + welcome + done;
+    expect(await new Response(await peek(chunks(body, 0))).text()).toBe(body);
   });
 });

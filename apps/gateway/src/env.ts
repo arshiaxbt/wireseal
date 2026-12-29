@@ -217,7 +217,7 @@ export interface GatewayRuntimeDeps {
   readonly resolveProviderCredential?: ProviderCredentialResolver;
   readonly resolveUserCredentials?: UserCredentialsListResolver;
   readonly resolveUserCombos?: UserCombosResolver;
-  readonly sleepImpl: SleepFn;
+  readonly sleepImpl?: SleepFn;
   readonly onApiKeyUsed?: ApiKeyUsedHook;
   readonly now: () => number;
 }

@@ -148,8 +148,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
       ? { resolveUserCredentials: options.resolveUserCredentials }
       : {}),
     ...(options.resolveUserCombos ? { resolveUserCombos: options.resolveUserCombos } : {}),
-    sleepImpl:
-      options.sleepImpl ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+    ...(options.sleepImpl ? { sleepImpl: options.sleepImpl } : {}),
     ...(options.onApiKeyUsed ? { onApiKeyUsed: options.onApiKeyUsed } : {}),
     now: options.now ?? (() => Date.now()),
   };

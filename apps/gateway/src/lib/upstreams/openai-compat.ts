@@ -43,6 +43,7 @@ import {
   redactUpstreamAccountFieldsInJson,
   scrubUpstreamAccountIdentifiers,
   UpstreamHttpError,
+  withinUpstreamDeadline,
   type CompatFallback,
   type NormalizedContentPart,
   type NormalizedMessage,
@@ -517,7 +518,6 @@ export function extractHttp200ErrorEnvelope(
 }
 
 const MAX_SSE_PEEK_BYTES = 64 * 1024;
-const MAX_SSE_PEEK_COMMENT_FRAMES = 24;
 
 /**
  * Peeks the first non-comment SSE event frame from an upstream HTTP 200 stream BEFORE
@@ -538,7 +538,7 @@ export async function peekFirstSseEvent(options: {
   readonly onToolArgumentsRepaired?: () => void;
 }): Promise<ReadableStream<Uint8Array>> {
   if (options.signal?.aborted) {
-    await options.stream.cancel().catch(() => {});
+    void options.stream.cancel().catch(() => {});
     throw new ClientAbortedError();
   }
 
@@ -558,13 +558,6 @@ export async function peekFirstSseEvent(options: {
   let abortedDuringPeek = false;
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
-
-  let rejectWaiter: ((err: Error) => void) | null = null;
-  const cancelRacePromise = new Promise<never>((_resolve, reject) => {
-    rejectWaiter = reject;
-  });
-  // Prevent unhandledRejection if cancelRacePromise triggers after peek finishes
-  cancelRacePromise.catch(() => {});
 
   const cleanupListeners = (): void => {
     if (timeoutHandle !== undefined) {
@@ -590,7 +583,6 @@ export async function peekFirstSseEvent(options: {
     timeoutHandle = setTimeout(() => {
       timedOut = true;
       void reader.cancel().catch(() => {});
-      rejectWaiter?.(makeTimeoutError());
     }, effectiveTimeoutMs);
   }
 
@@ -598,12 +590,11 @@ export async function peekFirstSseEvent(options: {
     onAbort = () => {
       abortedDuringPeek = true;
       void reader.cancel().catch(() => {});
-      rejectWaiter?.(new ClientAbortedError());
     };
     options.signal.addEventListener('abort', onAbort, { once: true });
     if (options.signal.aborted) {
       cleanupListeners();
-      await reader.cancel().catch(() => {});
+      void reader.cancel().catch(() => {});
       try {
         reader.releaseLock();
       } catch {
@@ -647,7 +638,11 @@ export async function peekFirstSseEvent(options: {
       } catch {
         return false;
       }
-      const errEnv = extractHttp200ErrorEnvelope(parsed, options.provider, options.scrubSecrets);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+      const errorPayload = 'type' in parsed && parsed.type === 'error' && !('error' in parsed)
+        ? { error: parsed }
+        : parsed;
+      const errEnv = extractHttp200ErrorEnvelope(errorPayload, options.provider, options.scrubSecrets);
       if (errEnv) throw errEnv;
       if (options.provider === 'aihorde' && !Array.isArray((parsed as { choices?: unknown } | null)?.choices)) {
         throw new UpstreamHttpError({
@@ -660,28 +655,36 @@ export async function peekFirstSseEvent(options: {
       }
       return true;
     };
-    if (!checkPayload(combinedData) && dataLines.length > 1) {
+    let valid = checkPayload(combinedData);
+    if (!valid && dataLines.length > 1) {
       // Compatibility with independent JSON events missing their separating blank line.
-      for (const line of dataLines) checkPayload(line);
+      for (const line of dataLines) valid = checkPayload(line) || valid;
     }
 
     if (eventType === 'error') {
       throw new UpstreamHttpError({
         status: 502,
         provider: options.provider,
-        message: options.scrubSecrets(
-          combinedData.slice(0, 300) || `Upstream ${options.provider} returned SSE error event`,
-        ),
+        message: options.scrubSecrets(combinedData).slice(0, 300) ||
+          `Upstream ${options.provider} returned SSE error event`,
         retryAfterSeconds: 15,
         code: 'upstream_200_sse_error_event',
       });
     }
 
+    if (!valid) {
+      throw new UpstreamHttpError({
+        status: 502,
+        provider: options.provider,
+        message: 'Upstream returned invalid JSON in the first stream event.',
+        code: 'upstream_invalid_sse_event',
+        retryAfterSeconds: 15,
+      });
+    }
     return 'valid';
   };
 
   try {
-    let commentFramesSeen = 0;
     let verifiedFirstDataFrame = false;
 
     for (;;) {
@@ -692,11 +695,21 @@ export async function peekFirstSseEvent(options: {
         throw makeTimeoutError();
       }
 
-      if (verifiedFirstDataFrame || bufferedBytes >= MAX_SSE_PEEK_BYTES) {
-        break;
+      if (verifiedFirstDataFrame) break;
+      if (bufferedBytes >= MAX_SSE_PEEK_BYTES) {
+        // A large tool delta can span more than the peek window. Heartbeats alone cannot win a hedge.
+        if (/(?:^|\n)\s*data:/.test(splitter.flush())) break;
+        throw new UpstreamHttpError({
+          status: 502,
+          provider: options.provider,
+          message: 'Upstream exceeded the stream preamble limit without a data event.',
+          retryAfterSeconds: 15,
+          code: 'upstream_empty_sse_stream',
+        });
       }
 
-      const { done, value } = await Promise.race([reader.read(), cancelRacePromise]);
+      // cancel() settles pending reads. Avoid retaining one promise reaction per transport chunk.
+      const { done, value } = await reader.read();
       if (abortedDuringPeek || options.signal?.aborted) {
         throw new ClientAbortedError();
       }
@@ -752,7 +765,7 @@ export async function peekFirstSseEvent(options: {
         const text = decoder.decode(value, { stream: true });
         if (options.onToolArgumentsRepaired && bufferedBytes <= MAX_SSE_PEEK_BYTES) diagnostic += text;
         for (const { frame } of splitter.push(text)) {
-          if (inspectSingleSseFrame(frame) === 'valid' || ++commentFramesSeen >= MAX_SSE_PEEK_COMMENT_FRAMES) {
+          if (inspectSingleSseFrame(frame) === 'valid') {
             verifiedFirstDataFrame = true;
             break;
           }
@@ -761,7 +774,7 @@ export async function peekFirstSseEvent(options: {
     }
   } catch (err) {
     cleanupListeners();
-    await reader.cancel().catch(() => {});
+    void reader.cancel().catch(() => {});
     try {
       reader.releaseLock();
     } catch {
@@ -855,7 +868,7 @@ export async function peekFirstSseEvent(options: {
     },
     async cancel(reason) {
       closed = true;
-      await reader.cancel(reason).catch(() => {});
+      void reader.cancel(reason).catch(() => {});
       try {
         reader.releaseLock();
       } catch {
@@ -1512,7 +1525,7 @@ async function invokeCandidate(
         failedResponse,
         MAX_UPSTREAM_ERROR_BODY_BYTES,
         options.provider,
-        { timeoutMs: ERROR_BODY_READ_TIMEOUT_MS, signal: options.signal },
+        { timeoutMs: withinUpstreamDeadline(ERROR_BODY_READ_TIMEOUT_MS, options), signal: options.signal },
       );
       if (text) {
         try {
@@ -1658,7 +1671,7 @@ async function invokeCandidate(
         response,
         MAX_UPSTREAM_ERROR_BODY_BYTES,
         options.provider,
-        { timeoutMs: ERROR_BODY_READ_TIMEOUT_MS, signal: options.signal },
+        { timeoutMs: withinUpstreamDeadline(ERROR_BODY_READ_TIMEOUT_MS, options), signal: options.signal },
       );
       let parsed: unknown = null;
       try {
@@ -1692,14 +1705,14 @@ async function invokeCandidate(
         observedAtMs: rateLimitObservedAtMs,
       });
     }
-    const elapsedHeaderMs = Date.now() - requestStartedAtMs;
+    const elapsedHeaderMs = (options.now ?? Date.now)() - requestStartedAtMs;
     const peekFloorMs = Math.min(1_000, Math.max(1, Math.floor(ttfbTimeoutMs / 4)));
     const remainingTtfbTimeoutMs = Math.max(peekFloorMs, ttfbTimeoutMs - elapsedHeaderMs);
     const peekedStream = await peekFirstSseEvent({
       stream: response.body,
       provider: options.provider,
       scrubSecrets,
-      timeoutMs: remainingTtfbTimeoutMs,
+      timeoutMs: withinUpstreamDeadline(remainingTtfbTimeoutMs, options),
       onToolArgumentsRepaired: () => compatFallbacks.push('tool_arguments'),
       ...(options.signal ? { signal: options.signal } : {}),
     });
@@ -1726,7 +1739,7 @@ async function invokeCandidate(
       MAX_UPSTREAM_RESPONSE_BYTES,
       options.provider,
       {
-        timeoutMs: Math.max(DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS, ttfbTimeoutMs),
+        timeoutMs: withinUpstreamDeadline(Math.max(DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS, ttfbTimeoutMs), options),
         signal: options.signal,
       },
     );

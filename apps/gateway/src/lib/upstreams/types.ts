@@ -283,6 +283,15 @@ export class ClientAbortedError extends Error {
 export const DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS = 30_000;
 export const ERROR_BODY_READ_TIMEOUT_MS = 10_000;
 
+/** Recalculate after headers and each compatibility retry. A zero timeout disables the reader timer. */
+export function withinUpstreamDeadline(
+  timeoutMs: number,
+  { deadlineAtMs, now }: { readonly deadlineAtMs?: number; readonly now?: () => number },
+): number {
+  if (deadlineAtMs === undefined) return timeoutMs;
+  return Math.max(1, Math.min(timeoutMs, deadlineAtMs - (now ?? Date.now)()));
+}
+
 export interface ReadBodyWithCapOptions {
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
@@ -300,7 +309,7 @@ export async function readResponseTextWithCap(
   if (contentLengthRaw) {
     const declaredBytes = Number.parseInt(contentLengthRaw.trim(), 10);
     if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
-      await response.body?.cancel().catch(() => {});
+      void response.body?.cancel().catch(() => {});
       throw new UpstreamHttpError({
         status: 502,
         provider,
@@ -312,61 +321,17 @@ export async function readResponseTextWithCap(
   }
 
   if (signal?.aborted) {
-    await response.body?.cancel().catch(() => {});
+    void response.body?.cancel().catch(() => {});
     throw new ClientAbortedError();
   }
 
+  const reader = response.body?.getReader();
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-  let timedOut = false;
   let onClientAbort: (() => void) | undefined;
-  let rejectRace: ((reason?: unknown) => void) | undefined;
 
-  const hasDeadline = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0;
-  const deadlinePromise =
-    hasDeadline || signal
-      ? new Promise<never>((_resolve, reject) => {
-          rejectRace = reject;
-          if (hasDeadline) {
-            timeoutHandle = setTimeout(() => {
-              timedOut = true;
-              reject(
-                new UpstreamHttpError({
-                  status: 504,
-                  provider,
-                  message: `Upstream body read timeout (${provider}) after ${timeoutMs}ms`,
-                  retryAfterSeconds: 15,
-                  code: 'upstream_body_timeout',
-                }),
-              );
-            }, timeoutMs);
-          }
-          if (signal) {
-            onClientAbort = () => {
-              reject(new ClientAbortedError());
-            };
-            signal.addEventListener('abort', onClientAbort, { once: true });
-          }
-        })
-      : null;
-
-  const cleanupTimers = () => {
-    if (timeoutHandle !== undefined) {
-      clearTimeout(timeoutHandle);
-      timeoutHandle = undefined;
-    }
-    if (signal && onClientAbort) {
-      signal.removeEventListener('abort', onClientAbort);
-      onClientAbort = undefined;
-    }
-    rejectRace = undefined;
-  };
-  void rejectRace;
-
-  if (!response.body) {
-    try {
-      const text = deadlinePromise
-        ? await Promise.race([response.text(), deadlinePromise])
-        : await response.text();
+  const readBody = async (): Promise<string> => {
+    if (!reader) {
+      const text = await response.text();
       if (new TextEncoder().encode(text).byteLength > maxBytes) {
         throw new UpstreamHttpError({
           status: 502,
@@ -377,57 +342,62 @@ export async function readResponseTextWithCap(
         });
       }
       return text;
-    } finally {
-      cleanupTimers();
     }
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  const parts: string[] = [];
-  let totalBytes = 0;
-
-  try {
+    const decoder = new TextDecoder();
+    const parts: string[] = [];
+    let totalBytes = 0;
     for (;;) {
-      const readResult = deadlinePromise
-        ? await Promise.race([reader.read(), deadlinePromise])
-        : await reader.read();
-      const { done, value } = readResult;
+      const { done, value } = await reader.read();
       if (done) {
         const tail = decoder.decode();
         if (tail) parts.push(tail);
-        break;
+        return parts.join('');
       }
-      if (value && value.byteLength > 0) {
-        totalBytes += value.byteLength;
-        if (totalBytes > maxBytes) {
-          await reader.cancel().catch(() => {});
-          throw new UpstreamHttpError({
-            status: 502,
-            provider,
-            message: `Upstream ${provider} response body exceeded ${maxBytes} byte limit`,
-            retryAfterSeconds: 15,
-            code: 'upstream_response_too_large',
-          });
-        }
-        parts.push(decoder.decode(value, { stream: true }));
+      if (!value.byteLength) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        throw new UpstreamHttpError({
+          status: 502,
+          provider,
+          message: `Upstream ${provider} response body exceeded ${maxBytes} byte limit`,
+          retryAfterSeconds: 15,
+          code: 'upstream_response_too_large',
+        });
       }
+      parts.push(decoder.decode(value, { stream: true }));
     }
+  };
+
+  try {
+    const hasDeadline = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0;
+    if (!hasDeadline && !signal) return await readBody();
+    // Race once per body. Racing each chunk retains a handler per read until the deadline settles.
+    const deadline = new Promise<never>((_, reject) => {
+      if (hasDeadline) {
+        timeoutHandle = setTimeout(() => reject(new UpstreamHttpError({
+          status: 504,
+          provider,
+          message: `Upstream body read timeout (${provider}) after ${timeoutMs}ms`,
+          retryAfterSeconds: 15,
+          code: 'upstream_body_timeout',
+        })), timeoutMs);
+      }
+      if (signal) {
+        onClientAbort = () => reject(new ClientAbortedError());
+        signal.addEventListener('abort', onClientAbort, { once: true });
+      }
+    });
+    return await Promise.race([readBody(), deadline]);
   } catch (err) {
-    if (timedOut || err instanceof ClientAbortedError || err instanceof UpstreamHttpError) {
-      await reader.cancel().catch(() => {});
-    }
+    // Cancellation settles pending reads immediately, but the transport's cleanup may stall.
+    void reader?.cancel().catch(() => {});
+    if (signal?.aborted) throw new ClientAbortedError();
     throw err;
   } finally {
-    cleanupTimers();
-    try {
-      reader.releaseLock();
-    } catch {
-      // ignore
-    }
+    if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
+    if (onClientAbort) signal?.removeEventListener('abort', onClientAbort);
+    reader?.releaseLock();
   }
-
-  return parts.join('');
 }
 
 export class SecurityPolicyError extends Error {

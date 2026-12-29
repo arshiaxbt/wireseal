@@ -1042,7 +1042,20 @@ const MAX_MICRO_QUEUE_MS = 4_000;
 const MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS = 4;
 const MICRO_QUEUE_JITTER_MS = 100;
 
-const defaultSleepImpl: SleepFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new ClientAbortedError());
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      reject(new ClientAbortedError());
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 function computeMicroQueueWaitMs(waitSeconds: number): number {
   const clampedSec = Math.max(0, Math.min(MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS, waitSeconds));
@@ -2994,7 +3007,7 @@ export async function executeRoutedInference(options: {
     signal,
     onBackgroundWrite,
   } = options;
-  const sleep = options.sleepImpl ?? defaultSleepImpl;
+  const sleep = options.sleepImpl ?? ((ms: number) => waitForRetry(ms, signal));
   let lastError: UpstreamHttpError | null = null;
   let lastFailoverReason: string | undefined;
   let queuedMs = 0;

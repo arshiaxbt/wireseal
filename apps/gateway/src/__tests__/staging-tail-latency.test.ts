@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
 import { resetLiveTelemetryForTests } from '../lib/live-telemetry.js';
 import { createReceiptHashingStream } from '../lib/receipt-stream.js';
+import { invokeGoogleGemini } from '../lib/upstreams/google-gemini.js';
+import { invokeOpenAiCompat } from '../lib/upstreams/openai-compat.js';
+import { readResponseTextWithCap } from '../lib/upstreams/types.js';
 import {
   executeRoutedInference,
   INTERACTIVE_FAILOVER_DEADLINE_MS,
@@ -73,6 +76,88 @@ describe('P0 tail latency hardening (:never-stop deadline, pool diversity, retry
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('releases a stalled body at the deadline even if transport cancellation never resolves', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    const read = readResponseTextWithCap(new Response(body), 512, 'openrouter', { timeoutMs: 200 })
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await Promise.race([read, Promise.resolve('still waiting')])).toMatchObject({
+      code: 'upstream_body_timeout',
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+  });
+
+  it.each(['openai', 'gemini'])('charges %s body reads and SSE peeks to the shared deadline', async (provider) => {
+    vi.useFakeTimers();
+    for (const phase of ['sse', 'json', 'http error']) {
+      const cancel = vi.fn();
+      const options = {
+        upstreamModelId: 'gemini-2.5-flash',
+        servedModelId: 'google/gemini-2.5-flash',
+        apiKey: 'fixture',
+        nowMs: Date.now(),
+        now: Date.now,
+        deadlineAtMs: Date.now() + 500,
+        ttfbTimeoutMs: 12000,
+        request: {
+          model: 'google/gemini-2.5-flash',
+          stream: phase === 'sse',
+          messages: [{ role: 'user' as const, content: 'hello' }],
+        },
+        fetchImpl: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          return new Response(new ReadableStream<Uint8Array>({ cancel }), {
+            headers: { 'Content-Type': phase === 'sse' ? 'text/event-stream' : 'application/json' },
+            status: phase === 'http error' ? 429 : 200,
+          });
+        },
+      };
+      const result = (provider === 'gemini'
+        ? invokeGoogleGemini(options)
+        : invokeOpenAiCompat({ ...options, provider: 'openrouter' })
+      ).catch((error: unknown) => error);
+
+      await vi.advanceTimersByTimeAsync(499);
+      expect(cancel).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(cancel, phase).toHaveBeenCalledOnce();
+      expect(await result).toMatchObject({
+        status: phase === 'sse' ? 503 : phase === 'http error' ? 429 : 504,
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  });
+
+  it.each(['planned', 'retry'])('stops a %s queue wait as soon as the client disconnects', async (phase) => {
+    vi.useFakeTimers();
+    const candidate = makeCandidate('deepseek/deepseek-v4.1-flash-1214', 'munito');
+    const controller = new AbortController();
+    const fetchImpl = vi.fn(async () => new Response('busy', {
+      status: 429, headers: { 'Retry-After': '3' },
+    }));
+    const result = executeRoutedInference({
+      plan: buildPlan([candidate], phase === 'planned' ? { preQueueWaitMs: 3000 } : {}),
+      request: { model: candidate.model.id, stream: false, messages: [{ role: 'user', content: 'hi' }] },
+      env: createBaseTestEnv(),
+      signal: controller.signal,
+      nowMs: Date.now(),
+      now: Date.now,
+      fetchImpl,
+    }).catch((error: unknown) => error);
+
+    await vi.advanceTimersByTimeAsync(50);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await Promise.race([result, Promise.resolve('still waiting')])).toMatchObject({
+      name: 'ClientAbortedError',
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(fetchImpl).toHaveBeenCalledTimes(phase === 'planned' ? 0 : 1);
   });
 
   it('bounds interactive non-reasoning :never-stop failover strictly within the shared 12s deadline (including retries)', async () => {

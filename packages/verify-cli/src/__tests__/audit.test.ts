@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ALL_MODELS,
   buildJwks,
   computeMerkleRoot,
   exportPublicJwk,
@@ -95,6 +96,88 @@ function makeSseResponse(
 }
 
 describe('wireseal-verify audit', () => {
+  const model = 'wireseal/fast';
+  const completion = { model, choices: [{ message: { content: 'OK' } }] };
+  const delta = JSON.stringify({ model, choices: [{ delta: { content: 'OK' } }] });
+  function auditWith(
+    serve: (stream: boolean, body: string) => Response | Promise<Response>,
+    jwks?: unknown,
+    modelHeaders: Record<string, string> = {},
+  ) {
+    return runAudit({
+      url: 'https://proxy.example.com/v1', apiKey: TEST_KEY, timeoutMs: 200, receiptRetryDelaysMs: [],
+      fetchFn: async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('/models')) return Response.json({ data: [{ id: model }] }, { headers: modelHeaders });
+        if (jwks && url.endsWith('/wireseal-jwks.json')) return Response.json(jwks);
+        if (!url.endsWith('/chat/completions')) return new Response(null, { status: 404 });
+        const body = String(init?.body);
+        return serve(JSON.parse(body).stream, body);
+      },
+    });
+  }
+
+  it.each(['not JSON', '{}', '{"error":"failed"}', '{"choices":[]}', '{"choices":[{"message":{"content":" "}}]}'])(
+    'does not pass the completion probe on an unusable 200 response (%s)', async (body) => {
+      const result = await auditWith(stream => stream ? makeSseResponse(['data: ' + delta + '\n\n']) : new Response(body));
+      expect(result.checks.find(c => c.id === 'completion-probe')?.status).toBe('fail');
+      expect(result.grade).toBe('F');
+    },
+  );
+
+  it.each([': ping', 'data: {', 'data: [DONE]', 'data: {"type":"error","message":"Rejected"}',
+    'data: {"choices":[{"delta":{"role":"assistant"}}]}'])(
+    'counts no TTFT for streams without output (%s)', async (line) => {
+      const result = await auditWith(stream => stream ? makeSseResponse([line + '\n\n']) : Response.json(completion));
+      expect(result.checks.find(c => c.id === 'streaming-probe')?.status).toBe('fail');
+      expect(result.streamTtftMs).toBeNull();
+    },
+  );
+
+  it('only records TTFT for actual content in a split multiline CR-only event', async () => {
+    const result = await auditWith(stream => stream ? makeSseResponse([
+      ': ping\r\rdata: {"choices":\rdata: [{"delta":', '{"content":"OK"}}]}\r\r',
+    ]) : Response.json(completion));
+    expect(result.checks.find(c => c.id === 'streaming-probe')?.status).toBe('pass');
+    expect(result.streamTtftMs).toEqual(expect.any(Number));
+  });
+
+  it('enforces the audit timeout through a stalled JSON body without awaiting cancellation', async () => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn(() => new Promise<void>(() => {}));
+      const pending = auditWith(stream => stream ? makeSseResponse(['data: ' + delta + '\n\n'])
+        : new Response(new ReadableStream({ cancel })));
+      await vi.advanceTimersByTimeAsync(500);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect((await pending).checks.find(c => c.id === 'completion-probe')?.status).toBe('fail');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([true, false])('binds inline receipts without header IDs to the exact probe (stream %s)', async (target) => {
+    const { jwks, receipt } = await makeSignedWiresealFixture();
+    const result = await auditWith(stream => {
+      const headers = stream === target ? { 'X-Wireseal-Receipt': JSON.stringify(receipt) } : undefined;
+      return stream ? makeSseResponse(['data: ' + delta + '\n\n'], headers) : Response.json(completion, { headers });
+    }, jwks);
+    expect(result.receipt.signatureValid).toBe(false);
+    expect(result.checks.find(c => c.id === 'receipt-headers')?.detail).toContain('requestSha256');
+  });
+
+  it('does not splice model discovery or SSE headers into the signed JSON probe', async () => {
+    const { jwks, receipt, keyPair } = await makeSignedWiresealFixture();
+    const result = await auditWith(async (stream, body) => {
+      if (stream) return makeSseResponse(['data: ' + delta + '\n\n'], { 'X-Wireseal-Signature': 'other-response' });
+      const { signature: _signature, ...payload } = receipt;
+      const signed = await signReceipt({ ...payload, requestSha256: await sha256Hex(body) }, keyPair.privateKey);
+      return Response.json(completion, { headers: { 'X-Wireseal-Receipt': JSON.stringify(signed) } });
+    }, jwks, { 'X-Wireseal-Receipt-Id': 'catalog' });
+    expect(result.receipt.signatureValid).toBe(true);
+    expect(result.receipt.receiptId).toBe(receipt.receiptId);
+  });
+
   it('delegates SSRF checks to @wireseal/shared and blocks NAT64, 6to4, wildcard DNS, single-label, and mapped IPv6', () => {
     for (const host of [
       'localhost',
@@ -401,6 +484,10 @@ describe('wireseal-verify audit', () => {
     expect(detectModelSwap('wireseal/coding', 'qwen/qwen3-coder', null)).toBe(false);
     expect(detectModelSwap('wireseal/vision', 'google/gemma-3-27b-it', null)).toBe(false);
     expect(detectModelSwap('combo/team-fast', 'groq/llama-3.3-70b', null)).toBe(false);
+    expect(detectModelSwap('wireseal/combo/team-fast:zdr', 'groq/llama-3.3-70b', null)).toBe(false);
+    const chain = ALL_MODELS.slice(0, 2).map(m => m.id).join(',');
+    expect(detectModelSwap(chain, ALL_MODELS[1]!.id, null)).toBe(false);
+    expect(detectModelSwap(chain, ALL_MODELS[2]!.id, null)).toBe(true);
     expect(detectModelSwap('openai/gpt-4o:never-stop', 'openai/gpt-oss-120b', null)).toBe(false);
     expect(detectModelSwap('openai/gpt-4o:fallback', 'openai/gpt-4o-mini', null)).toBe(false);
     expect(detectModelSwap('openai/gpt-4o', 'openai/gpt-4o-mini', null)).toBe(true);
@@ -420,7 +507,7 @@ describe('wireseal-verify audit', () => {
             cancelled = true;
           });
         }
-        return new Response(JSON.stringify({ model: 'openai/gpt-4o' }), { status: 200 });
+        return Response.json({ ...completion, model: 'openai/gpt-4o' });
       }
       return new Response('', { status: 404 });
     };

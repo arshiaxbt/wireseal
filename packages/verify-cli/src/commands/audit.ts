@@ -7,6 +7,8 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 import {
   getAliasById,
+  isInlineModelChain,
+  isValidReceiptModelMatch,
   HEADER_WIRESEAL_MODEL_SERVED,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_RECEIPT_ID,
@@ -20,6 +22,8 @@ import {
   verifyReceipt,
   WiresealReceiptSchema,
 } from '@wireseal/shared';
+import { extractMidStreamError, parseCompletion } from '../lib/completion.js';
+import { readSseData } from '../lib/sse.js';
 import { resolvePublicKeys, type FetchLike } from '../lib/http.js';
 import type { WiresealPublicJwks } from '../lib/public-types.js';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
@@ -445,38 +449,39 @@ function isRedirectStatus(status: number): boolean {
   return status >= 300 && status < 400;
 }
 
-async function cancelBody(response: Response): Promise<void> {
-  await response.body?.cancel().catch(() => {});
+function cancelBody(response: Response): void {
+  void response.body?.cancel().catch(() => {});
 }
 
-async function readBoundedText(response: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<string | null> {
-  if (!response.body) {
-    const txt = await response.text();
-    return Buffer.byteLength(txt, 'utf8') > maxBytes ? null : txt;
-  }
+async function readBoundedText(response: Response, signal: AbortSignal): Promise<string | null> {
+  if (!response.body) return '';
   const reader = response.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
     for (;;) {
+      signal.throwIfAborted();
       const { value, done } = await reader.read();
+      signal.throwIfAborted();
       if (done) break;
       if (!value || value.byteLength === 0) continue;
       total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
+      if (total > MAX_RESPONSE_BYTES) {
+        cancel();
         return null;
       }
       chunks.push(value);
     }
   } finally {
+    signal.removeEventListener('abort', cancel);
     reader.releaseLock();
   }
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function readBoundedJson(response: Response): Promise<unknown> {
-  const text = await readBoundedText(response);
+function parseBoundedJson(text: string | null): unknown {
   if (text === null) return null;
   try {
     return JSON.parse(text);
@@ -507,7 +512,6 @@ function collectReceiptHeaders(
   readonly signature: string | null;
   readonly modelServed: string | null;
   readonly upstreamProvider: string | null;
-  readonly silentSwapHeader: string | null;
 } {
   for (const name of RECEIPT_HEADER_CANDIDATES) {
     if (headers.get(name)) {
@@ -521,7 +525,6 @@ function collectReceiptHeaders(
       headers.get('x-wireseal-receipt-signature') ?? headers.get(HEADER_WIRESEAL_SIGNATURE),
     modelServed: headers.get(HEADER_WIRESEAL_MODEL_SERVED),
     upstreamProvider: headers.get(HEADER_WIRESEAL_UPSTREAM_PROVIDER),
-    silentSwapHeader: headers.get(HEADER_WIRESEAL_SILENT_SWAP),
   };
 }
 
@@ -534,11 +537,17 @@ export function detectModelSwap(
     return true;
   }
   if (!returned) return null;
+  if (isInlineModelChain(requested)) {
+    return !isValidReceiptModelMatch({
+      modelRequested: requested, modelServed: parseModelSlugModifiers(returned).baseModelId,
+    }).ok;
+  }
   const parsedRequested = parseModelSlugModifiers(requested);
   const reqBase = parsedRequested.baseModelId.trim().toLowerCase();
   if (
     WIRESEAL_ROUTER_ALIASES.has(reqBase) ||
     reqBase.startsWith('combo/') ||
+    parsedRequested.comboSlug !== null ||
     parsedRequested.modifiers.neverStop ||
     parsedRequested.modifiers.fallback ||
     Boolean(getAliasById(parsedRequested.baseModelId))
@@ -564,7 +573,7 @@ async function fetchWithTimeoutAndNoRedirect(
   url: string,
   init: RequestInit,
   timeoutMs: number,
-): Promise<{ readonly response: Response; readonly latencyMs: number }> {
+): Promise<{ readonly response: Response; readonly latencyMs: number; readonly text: string | null }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const startedAt = performance.now();
@@ -574,7 +583,8 @@ async function fetchWithTimeoutAndNoRedirect(
       redirect: 'manual',
       signal: controller.signal,
     });
-    return { response, latencyMs: Math.round(performance.now() - startedAt) };
+    const text = response.ok ? await readBoundedText(response, controller.signal) : null;
+    return { response, text, latencyMs: Math.round(performance.now() - startedAt) };
   } finally {
     clearTimeout(timer);
   }
@@ -612,7 +622,7 @@ async function fetchJsonModels(
   for (let idx = 0; idx < candidates.length; idx++) {
     const url = candidates[idx]!;
     try {
-      const { response, latencyMs } = await fetchWithTimeoutAndNoRedirect(
+      const { response, latencyMs, text } = await fetchWithTimeoutAndNoRedirect(
         fetchFn,
         url,
         { method: 'GET', headers },
@@ -620,7 +630,7 @@ async function fetchJsonModels(
       );
       lastLatency = latencyMs;
       if (isRedirectStatus(response.status)) {
-        await cancelBody(response);
+        cancelBody(response);
         return {
           check: {
             id: 'models-discovery',
@@ -634,11 +644,11 @@ async function fetchJsonModels(
         };
       }
       if (response.status === 404 && idx < candidates.length - 1) {
-        await cancelBody(response);
+        cancelBody(response);
         continue;
       }
       if (response.status === 401 || response.status === 403) {
-        await cancelBody(response);
+        cancelBody(response);
         return {
           check: {
             id: 'models-discovery',
@@ -652,7 +662,7 @@ async function fetchJsonModels(
         };
       }
       if (!response.ok) {
-        await cancelBody(response);
+        cancelBody(response);
         return {
           check: {
             id: 'models-discovery',
@@ -665,7 +675,7 @@ async function fetchJsonModels(
           headers: response.headers,
         };
       }
-      const raw = await readBoundedJson(response);
+      const raw = parseBoundedJson(text);
       const parsed = z
         .object({
           data: z.array(z.object({ id: z.string().min(1) }).passthrough()),
@@ -733,7 +743,7 @@ async function probeJwks(
 
   for (const url of candidates) {
     try {
-      const { response, latencyMs } = await fetchWithTimeoutAndNoRedirect(
+      const { response, latencyMs, text } = await fetchWithTimeoutAndNoRedirect(
         fetchFn,
         url,
         { method: 'GET', headers: { Accept: 'application/json' } },
@@ -741,7 +751,7 @@ async function probeJwks(
       );
       lastLatency = latencyMs;
       if (isRedirectStatus(response.status)) {
-        await cancelBody(response);
+        cancelBody(response);
         return {
           check: {
             id: 'jwks',
@@ -754,10 +764,10 @@ async function probeJwks(
         };
       }
       if (!response.ok) {
-        await cancelBody(response);
+        cancelBody(response);
         continue;
       }
-      const raw = await readBoundedJson(response);
+      const raw = parseBoundedJson(text);
       const parsed = AnyJwksSchema.safeParse(raw);
       if (!parsed.success) continue;
       const edKeys = parsed.data.keys.flatMap((entry) => {
@@ -820,14 +830,14 @@ async function probeCheckpoint(
 
   for (const url of candidates) {
     try {
-      const { response, latencyMs } = await fetchWithTimeoutAndNoRedirect(
+      const { response, latencyMs, text } = await fetchWithTimeoutAndNoRedirect(
         fetchFn,
         url,
         { method: 'GET', headers: { Accept: 'text/plain, application/json' } },
         timeoutMs,
       );
       if (isRedirectStatus(response.status)) {
-        await cancelBody(response);
+        cancelBody(response);
         return {
           check: {
             id: 'transparency-checkpoint',
@@ -840,11 +850,11 @@ async function probeCheckpoint(
         };
       }
       if (!response.ok) {
-        await cancelBody(response);
+        cancelBody(response);
         continue;
       }
       const contentType = response.headers.get('content-type') ?? '';
-      const rawText = await readBoundedText(response);
+      const rawText = text;
       if (rawText === null) {
         return {
           check: {
@@ -1148,30 +1158,32 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
     observedReceiptSig: string | null;
     observedModelServed: string | null;
     observedUpstreamProvider: string | null;
-    observedSilentSwapHeader: string | null;
+    requestBody: string | null;
   } = {
     inlineReceiptRaw: null,
     observedReceiptId: null,
     observedReceiptSig: null,
     observedModelServed: null,
     observedUpstreamProvider: null,
-    observedSilentSwapHeader: null,
+    requestBody: null,
   };
 
-  const absorbHeaders = (headers: Headers | null) => {
-    if (!headers) return null;
+  // A signature, ID and request digest must all refer to one HTTP exchange.
+  // Prefer the non-streaming receipt, which the probe explicitly persists.
+  const observeInference = (headers: Headers, requestBody: string) => {
     collectRateLimitHeaders(headers, rateLimitHeaders);
+    if (receiptHeaderNames.size > 0) return;
     const r = collectReceiptHeaders(headers, receiptHeaderNames);
-    receiptState.inlineReceiptRaw ??= r.inlineReceipt;
-    receiptState.observedReceiptId ??= r.receiptId;
-    receiptState.observedReceiptSig ??= r.signature;
-    receiptState.observedModelServed ??= r.modelServed;
-    receiptState.observedUpstreamProvider ??= r.upstreamProvider;
-    receiptState.observedSilentSwapHeader ??= r.silentSwapHeader;
-    return r;
+    if (receiptState.requestBody !== null && !receiptHeaderNames.size) return;
+    receiptState.inlineReceiptRaw = r.inlineReceipt;
+    receiptState.observedReceiptId = r.receiptId;
+    receiptState.observedReceiptSig = r.signature;
+    receiptState.observedModelServed = r.modelServed;
+    receiptState.observedUpstreamProvider = r.upstreamProvider;
+    receiptState.requestBody = requestBody;
   };
 
-  absorbHeaders(modelsOutcome.headers);
+  if (modelsOutcome.headers) collectRateLimitHeaders(modelsOutcome.headers, rateLimitHeaders);
   checks.push(jwksOutcome.check);
 
   const checkpointOutcome = await probeCheckpoint(
@@ -1196,8 +1208,6 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
   let completionLatencyMs: number | null = null;
   let streamTtftMs: number | null = null;
   let streamTotalLatencyMs: number | null = null;
-  let completionRequestBody: string | null = null;
-  let completionReceiptId: string | null = null;
 
   if (!effectiveApiKey) {
     const skipReason = apiKey
@@ -1227,17 +1237,18 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
       ? { ...baseReqHeaders, [HEADER_WIRESEAL_PERSIST_RECEIPT]: 'true' }
       : baseReqHeaders;
 
-    completionRequestBody = JSON.stringify({
+    const probe = {
       model: selectedModel,
       messages: [{ role: 'user', content: 'Reply with OK.' }],
       max_tokens: 16,
       temperature: 0,
-      stream: false,
-    });
+    };
+    const completionRequestBody = JSON.stringify({ ...probe, stream: false });
+    const streamRequestBody = JSON.stringify({ ...probe, stream: true });
 
     // 3a. Deterministic non-streaming completion probe
     try {
-      const { response, latencyMs } = await fetchWithTimeoutAndNoRedirect(
+      const { response, latencyMs, text } = await fetchWithTimeoutAndNoRedirect(
         fetchFn,
         completionsUrl,
         {
@@ -1248,20 +1259,10 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
         timeoutMs,
       );
       completionLatencyMs = latencyMs;
-      const compReceipts = absorbHeaders(response.headers);
-      if (compReceipts?.receiptId) {
-        completionReceiptId = compReceipts.receiptId;
-        receiptState.observedReceiptId = compReceipts.receiptId;
-      }
-      if (compReceipts?.signature) {
-        receiptState.observedReceiptSig = compReceipts.signature;
-      }
-      if (compReceipts?.inlineReceipt) {
-        receiptState.inlineReceiptRaw = compReceipts.inlineReceipt;
-      }
+      observeInference(response.headers, completionRequestBody);
 
       if (isRedirectStatus(response.status)) {
-        await cancelBody(response);
+        cancelBody(response);
         checks.push({
           id: 'completion-probe',
           name: 'Model Honesty Probe',
@@ -1271,7 +1272,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
         });
       } else if (response.status === 429) {
         const retryAfter = response.headers.get('retry-after');
-        await cancelBody(response);
+        cancelBody(response);
         checks.push({
           id: 'completion-probe',
           name: 'Model Honesty Probe',
@@ -1280,7 +1281,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
           latencyMs,
         });
       } else if (!response.ok) {
-        await cancelBody(response);
+        cancelBody(response);
         checks.push({
           id: 'completion-probe',
           name: 'Model Honesty Probe',
@@ -1289,21 +1290,22 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
           latencyMs,
         });
       } else {
-        const rawJson = await readBoundedJson(response);
-        const bodyParsed = z
-          .object({ model: z.string().min(1).optional() })
-          .passthrough()
-          .safeParse(rawJson);
-        modelReturned =
-          (bodyParsed.success ? bodyParsed.data.model : undefined) ??
-          receiptState.observedModelServed ??
-          null;
+        const completion = parseCompletion(parseBoundedJson(text));
+        modelReturned = completion.model ?? receiptState.observedModelServed;
         silentSwapDetected = detectModelSwap(
           selectedModel,
           modelReturned,
-          response.headers.get(HEADER_WIRESEAL_SILENT_SWAP) ?? receiptState.observedSilentSwapHeader,
+          response.headers.get(HEADER_WIRESEAL_SILENT_SWAP),
         );
-        if (silentSwapDetected === true) {
+        if (modelReturned === null && silentSwapDetected !== true) {
+          checks.push({
+            id: 'completion-probe',
+            name: 'Model Honesty Probe',
+            status: 'warn',
+            detail: 'Chat completion returned content without identifying the served model',
+            latencyMs,
+          });
+        } else if (silentSwapDetected === true) {
           checks.push({
             id: 'completion-probe',
             name: 'Model Honesty Probe',
@@ -1339,19 +1341,13 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
       const response = await fetchFn(completionsUrl, {
         method: 'POST',
         headers: { ...baseReqHeaders, Accept: 'text/event-stream' },
-        body: JSON.stringify({
-          model: selectedModel,
-          messages: [{ role: 'user', content: 'Reply with OK.' }],
-          max_tokens: 16,
-          temperature: 0,
-          stream: true,
-        }),
+        body: streamRequestBody,
         redirect: 'manual',
         signal: streamController.signal,
       });
-      absorbHeaders(response.headers);
+      observeInference(response.headers, streamRequestBody);
       if (isRedirectStatus(response.status)) {
-        await cancelBody(response);
+        cancelBody(response);
         streamTotalLatencyMs = Math.round(performance.now() - streamStartedAt);
         checks.push({
           id: 'streaming-probe',
@@ -1361,7 +1357,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
           latencyMs: streamTotalLatencyMs,
         });
       } else if (response.status === 429) {
-        await cancelBody(response);
+        cancelBody(response);
         streamTotalLatencyMs = Math.round(performance.now() - streamStartedAt);
         checks.push({
           id: 'streaming-probe',
@@ -1371,7 +1367,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
           latencyMs: streamTotalLatencyMs,
         });
       } else if (!response.ok) {
-        await cancelBody(response);
+        cancelBody(response);
         streamTotalLatencyMs = Math.round(performance.now() - streamStartedAt);
         checks.push({
           id: 'streaming-probe',
@@ -1383,60 +1379,27 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
       } else {
         const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
         const isSse = contentType.includes('text/event-stream');
-        let sseModel: string | null = null;
-        let bytesRead = 0;
-        let sawDone = false;
-        if (response.body) {
-          const reader = response.body.getReader();
-          const decoder = new TextDecoder();
-          let carry = '';
-          try {
-            for (;;) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              if (!value || value.byteLength === 0) continue;
-              bytesRead += value.byteLength;
-              carry += decoder.decode(value, { stream: true });
-              const lines = carry.split('\n');
-              carry = lines.pop() ?? '';
-              for (const line of lines) {
-                const trimmed = line.trim();
-                if (!trimmed.startsWith('data:')) continue;
-                const payload = trimmed.slice(5).trim();
-                if (!payload) continue;
-                if (payload === '[DONE]') {
-                  sawDone = true;
-                  break;
-                }
-                if (streamTtftMs === null) {
-                  streamTtftMs = Math.round(performance.now() - streamStartedAt);
-                }
-                try {
-                  const parsed = JSON.parse(payload) as { model?: unknown };
-                  if (typeof parsed.model === 'string' && parsed.model.length > 0) {
-                    sseModel ??= parsed.model;
-                  }
-                } catch {
-                  // ignore malformed SSE chunk
-                }
-              }
-              if (sawDone || bytesRead >= MAX_RESPONSE_BYTES || (streamTtftMs !== null && sseModel !== null)) {
-                await reader.cancel().catch(() => {});
-                break;
-              }
+        let sseModel: string | null = response.headers.get(HEADER_WIRESEAL_MODEL_SERVED);
+        if (isSse && response.body) {
+          for await (const event of readSseData(response.body, streamController.signal, { maxBytes: MAX_RESPONSE_BYTES })) {
+            if (event.trim() === '[DONE]') break;
+            const parsed: unknown = parseBoundedJson(event);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              throw new Error('Invalid SSE completion event.');
             }
-            if (carry.trim().startsWith('data:') && streamTtftMs === null) {
-              streamTtftMs = Math.round(performance.now() - streamStartedAt);
-            }
-          } finally {
-            reader.releaseLock();
-          }
-        } else {
-          const fallbackText = await readBoundedText(response);
-          if (fallbackText && fallbackText.includes('data:')) {
+            const frame = parsed as Record<string, unknown>;
+            if (extractMidStreamError(frame)) throw new Error('Gateway returned an SSE error event.');
+            if (typeof frame.model === 'string' && frame.model.trim()) sseModel ??= frame.model.trim();
+            const content: unknown = Array.isArray(frame.choices) ? frame.choices[0]?.delta?.content : null;
+            if (typeof content !== 'string' || !content.trim()) continue;
             streamTtftMs = Math.round(performance.now() - streamStartedAt);
+            break;
           }
+        } else if (!isSse) {
+          const text = await readBoundedText(response, streamController.signal);
+          parseCompletion(parseBoundedJson(text));
         }
+        if (isSse && streamTtftMs === null) throw new Error('SSE ended without any content.');
         streamTotalLatencyMs = Math.round(performance.now() - streamStartedAt);
         if (!modelReturned && sseModel) modelReturned = sseModel;
         const streamSwap = detectModelSwap(
@@ -1466,7 +1429,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
             id: 'streaming-probe',
             name: 'SSE Streaming Probe',
             status: 'pass',
-            detail: `SSE OK · TTFT ${streamTtftMs ?? streamTotalLatencyMs}ms · total ${streamTotalLatencyMs}ms`,
+            detail: `SSE content received · TTFT ${streamTtftMs}ms`,
             latencyMs: streamTotalLatencyMs,
           });
         }
@@ -1545,22 +1508,22 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
         for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
           if (attempt > 0) await sleepMs(retryDelays[attempt - 1] ?? 0);
           try {
-            const { response } = await fetchWithTimeoutAndNoRedirect(
+            const { response, text } = await fetchWithTimeoutAndNoRedirect(
               fetchFn,
               receiptUrl,
               { method: 'GET', headers: { Accept: 'application/json' } },
               timeoutMs,
             );
             if (isRedirectStatus(response.status)) {
-              await cancelBody(response);
+              cancelBody(response);
               break;
             }
             if (response.status === 404 && attempt < retryDelays.length) {
-              await cancelBody(response);
+              cancelBody(response);
               continue;
             }
             if (response.ok) {
-              const rawJson = await readBoundedJson(response);
+              const rawJson = parseBoundedJson(text);
               const wrapped = z.object({ receipt: WiresealReceiptSchema }).safeParse(rawJson);
               if (wrapped.success) {
                 candidateReceipt = wrapped.data.receipt;
@@ -1569,7 +1532,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
                 if (bare.success) candidateReceipt = bare.data;
               }
             } else {
-              await cancelBody(response);
+              cancelBody(response);
             }
             break;
           } catch {
@@ -1590,12 +1553,8 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
           candidateReceipt.signature !== receiptState.observedReceiptSig
         ) {
           bindingError = 'Receipt signature mismatch between header and receipt payload';
-        } else if (
-          completionReceiptId &&
-          completionRequestBody !== null &&
-          candidateReceipt.receiptId === completionReceiptId
-        ) {
-          const expectedReqHash = await sha256Hex(completionRequestBody);
+        } else if (receiptState.requestBody !== null) {
+          const expectedReqHash = await sha256Hex(receiptState.requestBody);
           if (candidateReceipt.requestSha256 !== expectedReqHash) {
             bindingError = 'Receipt requestSha256 does not match the audited completion request body';
           }
@@ -1622,6 +1581,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
             }
           }
           if (signatureValid) {
+            receiptState.observedReceiptId = verifiedCandidate.receiptId;
             checks.push({
               id: 'receipt-headers',
               name: 'Receipt Authenticity',

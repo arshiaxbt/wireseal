@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, expect, it } from 'vitest';
+import {
+  buildJwks,
+  computeMerkleRoot,
+  exportPublicJwk,
+  generateEd25519KeyPair,
+  generateReceiptId,
+  HEADER_WIRESEAL_PERSIST_RECEIPT,
+  HEADER_WIRESEAL_RECEIPT_ID,
+  HEADER_WIRESEAL_ZDR_ONLY,
+  hashLeaf,
+  sha256Hex,
+  signCheckpoint,
+  signReceipt,
+  type WiresealReceiptPayload,
+} from '@wireseal/shared';
+import {
+  runClientDoctor,
+  SUPPORTED_DOCTOR_CLIENTS,
+} from '../commands/doctor-client.js';
+import { runCli } from '../run-cli.js';
+import type { FetchLike } from '../lib/http.js';
+
+const FAKE_KEY = 'wsl_live_' + 'doctor_client_' + 'secret_123';
+
+async function makeFixture(modelServed = 'google/gemma-4-31b-it:free', zdrEnforced = true) {
+  const kp = await generateEd25519KeyPair(true);
+  const kid = 'wireseal-doctor-kid-1';
+  const jwk = await exportPublicJwk(kp.publicKey, kid);
+  const jwks = buildJwks([jwk]);
+  const root = await computeMerkleRoot([await hashLeaf('doctor-leaf')]);
+  const cp = await signCheckpoint(
+    { origin: 'wireseal.dev/transparency/v1', treeSize: 7, rootHash: root },
+    kp.privateKey,
+    kid,
+  );
+  const payload: WiresealReceiptPayload = {
+    version: '1',
+    receiptId: generateReceiptId(),
+    issuedAt: '2026-12-29T23:30:00.000Z',
+    keyId: kid,
+    modelRequested: 'wireseal/fast:zdr',
+    modelServed,
+    upstreamProvider: 'cloudflare-workers-ai',
+    upstreamRequestId: 'req-doc-1',
+    proofTier: 'T1-Audited',
+    quotaSource: 'byok',
+    stream: false,
+    requestSha256: await sha256Hex('req'),
+    responseSha256: await sha256Hex('res'),
+    promptTokens: 5,
+    completionTokens: 2,
+    ttftMs: 12,
+    latencyMs: 30,
+    zdrEnforced,
+  };
+  const receipt = await signReceipt(payload, kp.privateKey);
+  return { jwks, cpNote: cp.note, receipt };
+}
+
+describe('wireseal doctor --client / --live (Idea #5)', () => {
+  it('supports all 5 target clients offline-first with zero keys, tokens, or local paths in output', async () => {
+    for (const client of SUPPORTED_DOCTOR_CLIENTS) {
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await runCli(
+        ['doctor', '--client', client, '--json'],
+        {
+          stdout: (line) => out.push(line),
+          stderr: (line) => err.push(line),
+          homeDir: '/home/private-user',
+          cwd: '/srv/secret-repo',
+          env: { WIRESEAL_API_KEY: FAKE_KEY, NO_COLOR: '1' },
+        },
+      );
+      expect(code).toBe(0);
+      expect(err).toEqual([]);
+      const raw = out.join('\n');
+      expect(raw).not.toContain(FAKE_KEY);
+      expect(raw).not.toContain('/home/private-user');
+      expect(raw).not.toContain('/srv/secret-repo');
+      const parsed = JSON.parse(raw) as Awaited<ReturnType<typeof runClientDoctor>>;
+      expect(parsed.ok).toBe(true);
+      expect(parsed.mode).toBe('offline');
+      expect(parsed.client).toBe(client);
+      expect(parsed.mcpTransportNote).toMatch(/Streamable HTTP|stdio/i);
+      expect(parsed.checks.some((c) => c.id === 'protocol-support' && c.status === 'pass')).toBe(true);
+      expect(parsed.checks.some((c) => c.id === 'streaming' && c.status === 'pass')).toBe(true);
+      expect(parsed.checks.some((c) => c.id === 'tool-call' && c.status === 'pass')).toBe(true);
+      expect(parsed.checks.some((c) => c.id === 'zdr-privacy' && c.status === 'pass')).toBe(true);
+      expect(parsed.shareableSummary).toContain(`client=${client}`);
+    }
+  });
+
+  it('rejects unsupported --client values cleanly', async () => {
+    const err: string[] = [];
+    const code = await runCli(['doctor', '--client', 'unknown-ide'], {
+      stdout: () => {},
+      stderr: (line) => err.push(line),
+    });
+    expect(code).toBe(1);
+    expect(err.join('\n')).toContain('Supported: claude-code, opencode, cline, cursor, grok-build');
+  });
+
+  it('fails closed on --live without a user-supplied API key (Zero-Operator-AI-Spend)', async () => {
+    const { jwks, cpNote } = await makeFixture();
+    const fetchFn: FetchLike = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/health')) return Response.json({ ok: true });
+      if (url.endsWith('/.well-known/wireseal-jwks.json')) return Response.json(jwks);
+      if (url.endsWith('/v1/transparency/checkpoint')) return new Response(cpNote);
+      if (url.endsWith('/v1/models')) return Response.json({ data: [{ id: 'wireseal/fast' }] });
+      return new Response('', { status: 404 });
+    };
+
+    const res = await runClientDoctor({
+      client: 'claude-code',
+      url: 'https://api.wireseal.dev',
+      live: true,
+      fetchFn,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.checks.find((c) => c.id === 'live-auth')?.status).toBe('fail');
+  });
+
+  it('runs authorized --live checks for protocol, streaming, tool-call, Ed25519 receipt, and :zdr without leaking secrets', async () => {
+    const { jwks, cpNote, receipt } = await makeFixture();
+    let sawZdr = false;
+    let sawPersist = false;
+    const paths: string[] = [];
+
+    const fetchFn: FetchLike = async (input, init) => {
+      const url = String(input);
+      paths.push(new URL(url).pathname);
+      if (url.endsWith('/health')) return Response.json({ ok: true });
+      if (url.endsWith('/.well-known/wireseal-jwks.json')) return Response.json(jwks);
+      if (url.endsWith('/v1/transparency/checkpoint')) return new Response(cpNote);
+      if (url.endsWith('/v1/models')) {
+        return Response.json({ data: [{ id: 'wireseal/fast' }, { id: 'wireseal/never-stop' }] });
+      }
+      if (url.endsWith('/v1/messages')) {
+        const headers = new Headers(init?.headers);
+        sawZdr = headers.get(HEADER_WIRESEAL_ZDR_ONLY) === 'true';
+        sawPersist = headers.get(HEADER_WIRESEAL_PERSIST_RECEIPT) === 'true';
+        const body = JSON.parse(String(init?.body ?? '{}')) as { stream?: boolean };
+        if (body.stream) {
+          return new Response('data: {"type":"content_block_delta"}\n\n', {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          });
+        }
+        return Response.json(
+          { id: 'msg_1', type: 'message', content: [{ type: 'text', text: 'ok' }] },
+          {
+            headers: {
+              [HEADER_WIRESEAL_ZDR_ONLY]: 'true',
+              [HEADER_WIRESEAL_RECEIPT_ID]: receipt.receiptId,
+            },
+          },
+        );
+      }
+      if (url.endsWith(`/v1/receipts/${encodeURIComponent(receipt.receiptId)}`)) {
+        return Response.json({ receipt });
+      }
+      return new Response('', { status: 404 });
+    };
+
+    const out: string[] = [];
+    const code = await runCli(
+      ['doctor', '--client', 'claude-code', '--url', 'https://api.wireseal.dev/v1', '--live', '--api-key', FAKE_KEY],
+      {
+        stdout: (line) => out.push(line),
+        stderr: () => {},
+        fetchFn,
+        env: { NO_COLOR: '1' },
+      },
+    );
+    expect(code).toBe(0);
+    expect(sawZdr).toBe(true);
+    expect(sawPersist).toBe(true);
+    expect(paths).toContain('/v1/messages');
+    const text = out.join('\n');
+    expect(text).not.toContain(FAKE_KEY);
+    expect(text).toContain('Shareable summary');
+    expect(text).toContain('ZDR: verified');
+    expect(text).toContain('Receipt: verified');
+  });
+
+  it('refuses cleartext non-local HTTP for --live and selects /v1/responses for grok-build', async () => {
+    const res = await runClientDoctor({
+      client: 'grok-build',
+      url: 'http://remote.example.com',
+      apiKey: FAKE_KEY,
+      live: true,
+      fetchFn: async () => Response.json({ ok: true }),
+    });
+    expect(res.ok).toBe(false);
+    expect(res.protocolsRequired).toEqual(['responses', 'chat']);
+    expect(res.checks.find((c) => c.id === 'live-auth')?.detail).toContain('plaintext HTTP');
+    expect(JSON.stringify(res)).not.toContain(FAKE_KEY);
+  });
+});

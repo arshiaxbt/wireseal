@@ -330,4 +330,29 @@ describe('wireseal doctor', () => {
       expect(fetchFn).not.toHaveBeenCalled();
     },
   );
+
+  it('supports Idea #5 --client offline checks via @wireseal/cli wrapper with zero secret leakage', async () => {
+    const { invoke, fetchFn } = setup();
+    const { code, stdout } = await invoke('doctor', '--client', 'grok-build', '--json');
+    expect(code).toBe(0);
+    expect(fetchFn).not.toHaveBeenCalled();
+    const parsed = JSON.parse(stdout) as { ok: boolean; mode: string; client: string; protocolsRequired: string[] };
+    expect(parsed).toMatchObject({
+      ok: true,
+      mode: 'offline',
+      client: 'grok-build',
+      protocolsRequired: ['responses', 'chat'],
+    });
+    const bad = await (async () => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const c = await runCli(['doctor', '--client', 'bad-client'], {
+        stdout: (l) => out.push(l),
+        stderr: (l) => err.push(l),
+      });
+      return { c, err: err.join('\n') };
+    })();
+    expect(bad.c).toBe(1);
+    expect(bad.err).toContain('grok-build');
+  });
 });

@@ -29,6 +29,7 @@ const BOOLEAN_FLAGS = new Set([
   'fallback',
   'apply',
   'allow-local',
+  'live',
 ]);
 
 /**

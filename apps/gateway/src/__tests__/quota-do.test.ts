@@ -841,4 +841,43 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
       resetFallbackQuotaLimiterForTests();
     }
   });
+
+  it('caps FallbackInMemoryQuotaLimiter expired leases to 1024 entries matching QuotaCoordinatorDO', () => {
+    const limiter = new FallbackInMemoryQuotaLimiter();
+    const env = createBaseTestEnv({
+      USER_DEFAULT_RPM: '10000',
+      USER_DEFAULT_RPD: '10000',
+      USER_DEFAULT_TPD: '100000000',
+      GLOBAL_DAILY_REQUEST_BUDGET: '100000',
+      GLOBAL_DAILY_TOKEN_BUDGET: '100000000',
+    });
+    const t0 = Date.parse('2026-12-29T12:00:00.000Z');
+    const leaseIds: string[] = [];
+    for (let i = 0; i < 1100; i++) {
+      const grant = limiter.acquire(env, {
+        userId: `user_cap_${i}`,
+        modelId: 'wireseal/fast',
+        estimatedTokens: 10,
+        ttlMs: 1_000,
+        nowMs: t0,
+      });
+      expect(grant.allowed).toBe(true);
+      if (grant.allowed) leaseIds.push(grant.leaseId);
+    }
+
+    // Trigger expiry sweep at t0 + 2s (within 24h retention window, keeping minute rollover clean)
+    const trigger = limiter.acquire(env, {
+      userId: 'user_cap_trigger',
+      modelId: 'wireseal/fast',
+      estimatedTokens: 10,
+      ttlMs: 1_000,
+      nowMs: t0 + 2_000,
+    });
+    expect(trigger.allowed).toBe(true);
+
+    const expiredMap = (limiter as unknown as { expired: Map<string, unknown> }).expired;
+    expect(expiredMap.size).toBe(1024);
+    expect(expiredMap.has(leaseIds[0]!)).toBe(false);
+    expect(expiredMap.has(leaseIds[leaseIds.length - 1]!)).toBe(true);
+  });
 });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   SUPPORTED_DIFF_PROVIDERS,
+  SUPPORTED_DOCTOR_CLIENTS,
   SUPPORTED_INIT_CLIENTS,
   SUPPORTED_MIGRATE_SOURCES,
   SUPPORTED_RUN_CLIENTS,
@@ -36,7 +37,7 @@ const flags: Record<string, string[]> = {
   run: [...authenticated, '--model', '--never-stop', '--no-never-stop', '--zdr', '--no-zdr', '--redact'],
   combos: common,
   cooldowns: [...common, '--provider', '--key-label'],
-  doctor: common,
+  doctor: [...common, '--client', '--url', '--live'],
   audit: ['--url', '--model', '--api-key', '--key', '--timeout-ms', '--allow-local', '--json'],
   migrate: ['--from', '--path', '--dry-run', '--apply', '--zdr', '--redact', '--json'],
   mcp: authenticated,
@@ -63,6 +64,7 @@ const values: Record<string, readonly string[]> = {
 function flagValues(command: string, flag: string): readonly string[] | undefined {
   // cooldowns accepts arbitrary provider IDs. Only diff restricts the set.
   if (command === 'diff' && flag === '--provider') return SUPPORTED_DIFF_PROVIDERS;
+  if (command === 'doctor' && flag === '--client') return SUPPORTED_DOCTOR_CLIENTS;
   return values[flag];
 }
 

@@ -398,6 +398,47 @@ export interface DoctorResult {
   readonly checks: readonly DoctorCheckItem[];
 }
 
+export type DoctorClientTarget =
+  | 'claude-code'
+  | 'opencode'
+  | 'cline'
+  | 'cursor'
+  | 'grok-build';
+
+export type DoctorProtocol = 'chat' | 'responses' | 'messages';
+
+export interface ClientDoctorCheckItem {
+  readonly id: string;
+  readonly name: string;
+  readonly status: 'pass' | 'warn' | 'fail';
+  readonly detail: string;
+}
+
+export interface ClientDoctorOptions {
+  readonly client?: DoctorClientTarget;
+  readonly url?: string;
+  readonly apiBaseUrl?: string;
+  readonly apiKey?: string;
+  readonly live?: boolean;
+  readonly timeoutMs?: number;
+  readonly fetchFn?: FetchLike;
+}
+
+export interface ClientDoctorResult {
+  readonly ok: boolean;
+  readonly mode: 'offline' | 'live';
+  readonly client: DoctorClientTarget;
+  readonly gatewayOrigin: string;
+  readonly protocolsRequired: readonly DoctorProtocol[];
+  readonly mcpTransportNote: string;
+  readonly modelCount: number | null;
+  readonly treeSize: number | null;
+  readonly receiptVerified: boolean | null;
+  readonly zdrPreserved: boolean | null;
+  readonly checks: readonly ClientDoctorCheckItem[];
+  readonly shareableSummary: string;
+}
+
 export interface McpBridgeOptions {
   readonly homeDir?: string;
   readonly gatewayUrl?: string;

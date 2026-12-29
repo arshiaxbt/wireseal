@@ -31,6 +31,10 @@ import {
   formatMigrateResult as _formatMigrateResult,
   SUPPORTED_MIGRATE_SOURCES as _SUPPORTED_MIGRATE_SOURCES,
   runModels as _runModels,
+  runClientDoctor as _runClientDoctor,
+  formatClientDoctorResult as _formatClientDoctorResult,
+  isSupportedDoctorClient as _isSupportedDoctorClient,
+  SUPPORTED_DOCTOR_CLIENTS as _SUPPORTED_DOCTOR_CLIENTS,
   runProbe as _runProbe,
   runReceiptVerification as _runReceiptVerification,
   runReceiptVerificationWithRetry as _runReceiptVerificationWithRetry,
@@ -48,6 +52,8 @@ import type {
   ChatResult,
   ChatWebCitation,
   CliIo,
+  ClientDoctorOptions,
+  ClientDoctorResult,
   CombosCommandOptions,
   CombosResult,
   CooldownsClearOptions,
@@ -95,6 +101,9 @@ export type {
   ClearedCooldownEntry,
   CliComboEntry,
   CliIo,
+  ClientDoctorCheckItem,
+  ClientDoctorOptions,
+  ClientDoctorResult,
   CliModelEntry,
   CombosCommandOptions,
   CombosResult,
@@ -106,7 +115,9 @@ export type {
   DiffProvider,
   DiffResult,
   DoctorCheckItem,
+  DoctorClientTarget,
   DoctorCommandOptions,
+  DoctorProtocol,
   DoctorResult,
   FetchLike,
   InitClientTarget,
@@ -159,6 +170,7 @@ export const HEADER_WIRESEAL_WEB_CITATIONS: string = _HEADER_WIRESEAL_WEB_CITATI
 export { runDoctor };
 
 const doctorUsage = 'wireseal doctor [--api <url>] [--api-key <key> | --key <key>] [--json]';
+const doctorClientUsage = `wireseal doctor [--client <${_SUPPORTED_DOCTOR_CLIENTS.join('|')}>] [--url <baseUrl>] [--live] [--json]`;
 
 export async function runCli(argv: readonly string[], io?: CliIo): Promise<number> {
   const { command, flags, positionals } = parseArgs(argv);
@@ -167,8 +179,21 @@ export async function runCli(argv: readonly string[], io?: CliIo): Promise<numbe
   const stdout = io?.stdout ?? console.log;
   if (command === 'doctor') {
     if (getBooleanFlag(flags, 'help')) {
-      stdout(`Usage: ${doctorUsage}`);
+      stdout(`Usage:\n  ${doctorUsage}\n  ${doctorClientUsage}`);
       return 0;
+    }
+    const clientRaw = getStringFlag(flags, 'client');
+    const liveFlag = getBooleanFlag(flags, 'live');
+    const urlFlag = getStringFlag(flags, 'url');
+    if (clientRaw !== undefined || liveFlag || urlFlag !== undefined) {
+      if (clientRaw !== undefined && !_isSupportedDoctorClient(clientRaw)) {
+        const stderr = io?.stderr ?? console.error;
+        stderr(
+          `Error: invalid --client "${clientRaw}". Supported: ${_SUPPORTED_DOCTOR_CLIENTS.join(', ')}`,
+        );
+        return 1;
+      }
+      return _runCli(argv, io);
     }
     const api = flags.gateway ?? flags['base-url'] ?? flags['api-base'] ?? flags.api;
     const result = await runDoctor({
@@ -264,3 +289,8 @@ export const SUPPORTED_MIGRATE_SOURCES = _SUPPORTED_MIGRATE_SOURCES;
 export const runMigrate: (options: MigrateCommandOptions) => Promise<MigrateResult> = _runMigrate;
 export const formatMigrateResult: (result: MigrateResult, noColor?: boolean) => string =
   _formatMigrateResult;
+export const SUPPORTED_DOCTOR_CLIENTS = _SUPPORTED_DOCTOR_CLIENTS;
+export const runClientDoctor: (options?: ClientDoctorOptions) => Promise<ClientDoctorResult> =
+  _runClientDoctor;
+export const formatClientDoctorResult: (result: ClientDoctorResult, noColor?: boolean) => string =
+  _formatClientDoctorResult;

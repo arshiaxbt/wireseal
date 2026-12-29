@@ -105,6 +105,19 @@ export {
   type DoctorResult,
 } from './commands/doctor.js';
 export {
+  runClientDoctor,
+  formatClientDoctorResult,
+  isSupportedDoctorClient,
+  SUPPORTED_DOCTOR_CLIENTS,
+  DOCTOR_CLIENT_PROFILES,
+  type DoctorClientTarget,
+  type DoctorProtocol,
+  type DoctorClientProfile,
+  type ClientDoctorCheckItem,
+  type ClientDoctorOptions,
+  type ClientDoctorResult,
+} from './commands/doctor-client.js';
+export {
   runAudit,
   formatAuditResult,
   validateAuditBaseUrl,

@@ -3768,7 +3768,7 @@ export class FallbackInMemoryQuotaLimiter {
     for (const [id, lease] of this.leases.entries()) {
       if (lease.expiresAtMs <= nowMs) {
         this.leases.delete(id);
-        if (lease.expiresAtMs + DAY_MS > nowMs) this.expired.set(id, lease);
+        if (lease.expiresAtMs + DAY_MS > nowMs) rememberLease(this.expired, id, lease);
       }
     }
 

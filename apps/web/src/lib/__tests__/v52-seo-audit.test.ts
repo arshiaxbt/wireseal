@@ -491,6 +491,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
     });
 
     it('emits X-Robots-Tag: noindex, follow on dynamic machine specs and static public/_headers', async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 503 }));
       const responses = await Promise.all([
         getOpenApi(),
         getLlmsTxt(),

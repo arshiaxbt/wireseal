@@ -3,7 +3,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 globalThis.React = React;
 import { SUPPORTED_LOCALES } from '@/lib/i18n/types';
@@ -58,6 +58,8 @@ describe('Phase 2 web fixes: SSR tabs, 12-locale labels, /login redirect, /api/m
   });
 
   it('honors bounded ?limit= on GET /api/models while preserving totalModels and full default', async () => {
+    const offline = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 503 }));
+    onTestFinished(() => { offline.mockRestore(); });
     const fullRes = await getModels(new Request('https://wireseal.dev/api/models'));
     expect(fullRes.status).toBe(200);
     const fullJson = (await fullRes.json()) as { models: unknown[]; totalModels: number };

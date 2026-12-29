@@ -340,6 +340,7 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
   });
 
   it('serves /auth.md, OAuth agent_auth metadata, security.txt, poppy.json, and RFC 9421 Web Bot Auth directory', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 503 }));
     const authMdRes = await getAuthMd();
     expect(authMdRes.status).toBe(200);
     expect(authMdRes.headers.get('content-type')).toContain('text/markdown');

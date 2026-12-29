@@ -189,7 +189,7 @@ describe('v7.5 Gateway Upgrades', () => {
   });
 
   it('serves GET /v1/observatory cleanly on gateway app', async () => {
-    const app = createGatewayApp();
+    const app = createGatewayApp({ fetchImpl: async () => new Response(null, { status: 401 }) });
     const res = await app.request('/v1/observatory', {}, {});
     expect(res.status).toBe(200);
     const body = (await res.json()) as { object: string; providers: unknown[] };

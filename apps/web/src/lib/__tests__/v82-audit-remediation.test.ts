@@ -569,6 +569,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
     });
 
     it('renders /free/gpt-6-api honestly when routes are offline without staticFamilyModels fallback and emits OutOfStock JSON-LD', async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 503 }));
       const gpt6Hub = MODEL_FAMILY_HUBS.find((h) => h.family === 'gpt-6-api');
       expect(gpt6Hub).toBeDefined();
 

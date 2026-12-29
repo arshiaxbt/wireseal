@@ -11,6 +11,27 @@
     "test": {
       "dependsOn": ["^build"]
     },
+    "@wireseal/gateway#test": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/vitest-local-fetch.mjs", "$TURBO_ROOT$/scripts/scan-free-models.mjs"]
+    },
+    "@wireseal/verifier#test": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/vitest-local-fetch.mjs", "$TURBO_ROOT$/scripts/scan-free-models.mjs"]
+    },
+    "@wireseal/web#test": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/vitest-local-fetch.mjs",
+        "$TURBO_ROOT$/skills/*/SKILL.md",
+        "$TURBO_ROOT$/plugin.json",
+        "$TURBO_ROOT$/server.json",
+        "$TURBO_ROOT$/AGENTS.md",
+        "$TURBO_ROOT$/README.md",
+        "$TURBO_ROOT$/packages/verify-cli/package.json"
+      ]
+    },
     "wireseal-verify#test": {
       "dependsOn": ["build"]
     },

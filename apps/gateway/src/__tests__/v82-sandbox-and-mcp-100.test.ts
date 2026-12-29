@@ -190,7 +190,7 @@ describe('Zero-Spend Sandbox API & MCP 100/100 Readiness', () => {
   });
 
   it('exposes MCP resources capability and resources/list + resources/read on both /mcp and /docs/mcp', async () => {
-    const app = createGatewayApp();
+    const app = createGatewayApp({ fetchImpl: async () => new Response(null, { status: 401 }) });
     const env = createEnv();
 
     for (const path of ['/mcp', '/docs/mcp']) {

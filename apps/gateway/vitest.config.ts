@@ -13,6 +13,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    setupFiles: ['../../scripts/vitest-local-fetch.mjs'],
     include: ['src/__tests__/**/*.test.ts'],
   },
 });

@@ -287,7 +287,11 @@ describe('SEP-1865 MCP Apps (io.modelcontextprotocol/ui) & wireseal_can_run Pref
   it('binds _meta.ui.resourceUri on all 3 tools and returns both text content and structuredContent on /mcp and /docs/mcp', async () => {
     const receiptStore = new InMemoryReceiptStore();
     const env = createEnv();
-    const app = createGatewayApp({ receiptStore, now: () => Date.parse('2026-12-29T01:00:00Z') });
+    const app = createGatewayApp({
+      receiptStore,
+      fetchImpl: async () => new Response(null, { status: 401 }),
+      now: () => Date.parse('2026-12-29T01:00:00Z'),
+    });
 
     // Seed a valid Ed25519 receipt and a silent-swap receipt in the public receipt store
     const validReceiptId = generateReceiptId();

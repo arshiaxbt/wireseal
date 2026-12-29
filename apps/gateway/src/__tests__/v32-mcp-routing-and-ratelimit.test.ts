@@ -1714,6 +1714,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       });
 
       const app = createGatewayApp({
+        fetchImpl: async () => new Response(null, { status: 401 }),
         now: () => Date.parse('2026-12-22T23:00:00.000Z'),
       });
 

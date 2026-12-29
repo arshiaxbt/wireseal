@@ -27,7 +27,8 @@ import {
   type WiresealModel,
 } from '@wireseal/shared';
 import { Hono, type Context } from 'hono';
-import { cloneMutableResponse, getEdgeCache, safeWaitUntil, type AppEnv } from '../env.js';
+import { safeWaitUntil, type AppEnv } from '../env.js';
+import { readPublicCache, writePublicCache } from './receipts.js';
 import {
   authenticateRequest,
   hasAuthHeader,
@@ -49,6 +50,7 @@ import { loadUserRoutingPresets } from '../lib/combos.js';
 import { getRequestFlags } from '../lib/feature-flags.js';
 import { maybeTriggerPiggybackCompaction } from '../lib/piggyback-compactor.js';
 import {
+  isRouteQuarantined,
   isWiresealModelAllowedByPrincipal,
   semanticAliasPool,
   loadUnifiedModelStatusSnapshot,
@@ -211,19 +213,23 @@ interface LiveRouteCheckContext {
   readonly catalogSync: MultiProviderCatalogSyncResult;
   readonly activeOutages: ReadonlyMap<string, ProviderOutageEntry>;
   readonly nowMs: number;
-  readonly includeOffline: boolean;
 }
 
-function isLlmRouteLive(
-  route: UpstreamRoute,
-  healthEntry: ModelHealthEntry | undefined,
+function isRouteEnabled(
+  route: UpstreamRoute | MediaUpstreamRoute,
+  modelId: string,
   ctx: LiveRouteCheckContext,
 ): boolean {
-  if (ctx.killedProviders.has(route.provider)) return false;
-  const routeKey = `${route.provider}:${route.upstreamModelId}`;
-  const routeHealth = healthEntry?.routes?.[routeKey];
-  if (routeHealth?.state === 'pruned') return false;
-  return isRouteLiveAvailable(route, ctx.catalogSync, ctx.activeOutages, ctx.nowMs);
+  const status = ctx.statusMap.get(modelId);
+  if (status?.liveAvailable === false || isRouteQuarantined(status, route.provider)) return false;
+  const health = ctx.healthSnapshot?.models[modelId];
+  if (isModelHealthPruned(health) || ctx.killedProviders.has(route.provider)) return false;
+  return health?.routes?.[`${route.provider}:${route.upstreamModelId}`]?.state !== 'pruned';
+}
+
+function isLlmRouteLive(route: UpstreamRoute, modelId: string, ctx: LiveRouteCheckContext): boolean {
+  return isRouteEnabled(route, modelId, ctx) &&
+    isRouteLiveAvailable(route, ctx.catalogSync, ctx.activeOutages, ctx.nowMs);
 }
 
 function isLlmModelLive(
@@ -231,10 +237,6 @@ function isLlmModelLive(
   ctx: LiveRouteCheckContext,
   opts?: { readonly zdrOnly?: boolean; readonly restrictProvider?: UpstreamProviderId },
 ): boolean {
-  const statusEntry = ctx.statusMap.get(model.id);
-  const healthEntry = ctx.healthSnapshot?.models[model.id];
-  if (isModelHealthPruned(healthEntry)) return false;
-  if (statusEntry?.liveAvailable === false) return false;
   if (!isModelLiveAvailable(model, ctx.catalogSync, ctx.activeOutages, ctx.nowMs)) {
     return false;
   }
@@ -244,7 +246,7 @@ function isLlmModelLive(
     (r) =>
       (!zdrOnly || r.privacyPolicy === 'zdr') &&
       (!restrictProvider || r.provider === restrictProvider) &&
-      isLlmRouteLive(r, healthEntry, ctx),
+      isLlmRouteLive(r, model.id, ctx),
   );
 }
 
@@ -259,18 +261,14 @@ function isModelAccessibleForUser(
   if (!isWiresealModelAllowedByPrincipal(principal, model)) {
     return false;
   }
-  if (!ctx.includeOffline && !isLlmModelLive(model, ctx, { zdrOnly, restrictProvider })) {
+  if (!isLlmModelLive(model, ctx, { zdrOnly, restrictProvider })) {
     return false;
   }
-  const healthEntry = ctx.healthSnapshot?.models[model.id];
   return model.routes.some((r) => {
     if (restrictProvider && r.provider !== restrictProvider) return false;
     if (zdrOnly && r.privacyPolicy !== 'zdr') return false;
     if (!connectedProviders.has(r.provider)) return false;
-    if (!ctx.includeOffline && !isLlmRouteLive(r, healthEntry, ctx)) {
-      return false;
-    }
-    return true;
+    return isLlmRouteLive(r, model.id, ctx);
   });
 }
 
@@ -286,15 +284,8 @@ function isMediaModelAllowedByPrincipal(
   });
 }
 
-function isMediaRouteLive(
-  route: MediaUpstreamRoute,
-  healthEntry: ModelHealthEntry | undefined,
-  ctx: LiveRouteCheckContext,
-): boolean {
-  if (ctx.killedProviders.has(route.provider)) return false;
-  const routeKey = `${route.provider}:${route.upstreamModelId}`;
-  const routeHealth = healthEntry?.routes?.[routeKey];
-  if (routeHealth?.state === 'pruned') return false;
+function isMediaRouteLive(route: MediaUpstreamRoute, modelId: string, ctx: LiveRouteCheckContext): boolean {
+  if (!isRouteEnabled(route, modelId, ctx)) return false;
   return !isProviderOfflineInCatalogOrOutages(
     route.provider,
     ctx.catalogSync,
@@ -308,8 +299,6 @@ function isMediaModelLive(
   ctx: LiveRouteCheckContext,
   opts?: { readonly zdrOnly?: boolean; readonly restrictProvider?: UpstreamProviderId },
 ): boolean {
-  const healthEntry = ctx.healthSnapshot?.models[model.id];
-  if (isModelHealthPruned(healthEntry)) return false;
   const zdrOnly = opts?.zdrOnly === true;
   const restrictProvider = opts?.restrictProvider;
   return (
@@ -318,7 +307,7 @@ function isMediaModelLive(
       (r) =>
         (!zdrOnly || r.privacyPolicy === 'zdr') &&
         (!restrictProvider || r.provider === restrictProvider) &&
-        isMediaRouteLive(r, healthEntry, ctx),
+        isMediaRouteLive(r, model.id, ctx),
     )
   );
 }
@@ -334,18 +323,11 @@ function isMediaModelAccessibleForUser(
   if (!isMediaModelAllowedByPrincipal(principal, model)) {
     return false;
   }
-  const healthEntry = ctx.healthSnapshot?.models[model.id];
-  if (!ctx.includeOffline && isModelHealthPruned(healthEntry)) {
-    return false;
-  }
   return model.routes.some((r) => {
     if (restrictProvider && r.provider !== restrictProvider) return false;
     if (zdrOnly && r.privacyPolicy !== 'zdr') return false;
     if (!connectedProviders.has(r.provider)) return false;
-    if (!ctx.includeOffline && !isMediaRouteLive(r, healthEntry, ctx)) {
-      return false;
-    }
-    return true;
+    return isMediaRouteLive(r, model.id, ctx);
   });
 }
 
@@ -376,17 +358,12 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
 
   // The public cache can outlive a Featureflip snapshot, even when no switch is active yet.
   const allowPublicCache = !isAuthAttempt && !c.env.FEATUREFLIP_SERVER_KEY?.trim();
-  const edgeCache = allowPublicCache ? getEdgeCache() : null;
   const cacheKey = new Request(c.req.url, { method: 'GET' });
-
-  if (edgeCache) {
-    const cached = await edgeCache.match(cacheKey);
+  if (allowPublicCache) {
+    const cached = await readPublicCache(cacheKey);
     if (cached) {
-      const mutable = cloneMutableResponse(cached);
-      if (!mutable.headers.has('Vary')) {
-        mutable.headers.set('Vary', MODELS_VARY_HEADER);
-      }
-      return mutable;
+      if (!cached.headers.has('Vary')) cached.headers.set('Vary', MODELS_VARY_HEADER);
+      return cached;
     }
   }
 
@@ -513,7 +490,6 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     catalogSync,
     activeOutages,
     nowMs,
-    includeOffline,
   };
 
   const sourceModels =
@@ -585,7 +561,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           supports_vision: model.supportsVision,
         },
         routes: model.routes.map((r) => {
-          const routeLiveAvailable = isLlmRouteLive(r, healthEntry, liveRouteCtx);
+          const routeLiveAvailable = isLlmRouteLive(r, model.id, liveRouteCtx);
           return {
             provider: r.provider,
             zero_kyc: r.zeroKyc,
@@ -788,7 +764,6 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           if (flagshipOnly && !m.isFlagship) return false;
           return true;
         }).map((m) => {
-          const healthEntry = healthSnapshot?.models[m.id];
           const liveAvailable = isMediaModelLive(m, liveRouteCtx, liveOpts);
           const accessible = principal
             ? isMediaModelAccessibleForUser(
@@ -833,7 +808,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
               privacy_policy: r.privacyPolicy,
               compliance_gate: r.complianceGate ?? null,
               priority: r.priority,
-              live_available: isMediaRouteLive(r, healthEntry, liveRouteCtx),
+              live_available: isMediaRouteLive(r, m.id, liveRouteCtx),
             })),
           };
         })
@@ -939,8 +914,8 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     },
   );
 
-  if (edgeCache) {
-    safeWaitUntil(c, edgeCache.put(cacheKey, response.clone()));
+  if (allowPublicCache) {
+    safeWaitUntil(c, writePublicCache(cacheKey, response));
   }
 
   return response;

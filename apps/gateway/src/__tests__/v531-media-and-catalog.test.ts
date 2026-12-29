@@ -45,7 +45,8 @@ async function mediaFixture() {
       headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json', 'x-wireseal-provider': provider },
       body: JSON.stringify(body),
     }, env);
-  return { post, env, kv, fetchImpl };
+  const get = (path: string) => app.request(path, { headers: { 'X-Api-Key': key } }, env);
+  return { post, get, env, kv, fetchImpl };
 }
 
 describe('media input validation and redaction', () => {
@@ -165,4 +166,88 @@ it.each(['maintenance', 'quarantine', 'cooldown'])('reports %s on connected ZDR 
     if (reason === 'cooldown') expect(result.headers.get('Retry-After')).toBe('60');
   }
   expect(fetchImpl).not.toHaveBeenCalled();
+});
+
+describe('model availability follows route selection', () => {
+  type Listing = { data: Array<{
+    id: string;
+    live_available: boolean;
+    x_accessible: boolean;
+    routes: Array<{ provider: string; live_available: boolean }>;
+  }> };
+  const path = '/v1/models?include_media=true&provider=vaaya';
+  const chat = ALL_MODELS.find((m) => m.routes.some((r) => r.provider === 'vaaya'))!;
+  const media = MEDIA_MODELS.find((m) => m.routes.some((r) => r.provider === 'vaaya'))!;
+
+  it.each(['quarantined', 'degraded', 'maintenance'])(
+    'reports %s provider routes as unavailable for chat and media even in offline inspection',
+    async (status) => {
+      const { get, kv, env } = await mediaFixture();
+      const initial = await (await get(path)).json() as Listing;
+      for (const { id } of [chat, media]) {
+        expect(initial.data.find((r) => r.id === id)).toMatchObject({ live_available: true, x_accessible: true });
+      }
+      if (status === 'maintenance') {
+        await recordProviderMaintenanceOutage(env, 'vaaya', 'maintenance', nowMs);
+      } else {
+        const trustScore = computeTrustScore({
+          proofTier: 'T1-Audited', passRate7d: 0.4, toolCallF1: 0.5, needleRecallScore: 0.5,
+          zeroSilentFallbackClean: true, stalenessMinutes: 5, merkleLogConsistent: true,
+          latestProbeFailed: true, quarantined: status === 'quarantined',
+        });
+        kv.seed(KV_MODELS_STATUS_KEY, Object.fromEntries([media, chat].map(({ id }) => [id, {
+          modelId: id, proofTier: 'T1-Audited', status, trustScore,
+          lastProbedAt: new Date(nowMs).toISOString(), passRate24h: 0, passRate7d: 0.4,
+          consecutiveFailures: 2, quarantinedProviders: status === 'degraded' ? ['vaaya'] : [],
+          medianTtftMs: null, medianTokensPerSec: null,
+        }])));
+      }
+      const all = await (await get(path + '&include_offline=true&connected_only=false')).json() as Listing;
+      const usable = await (await get(path + '&include_offline=true&connected_only=true')).json() as Listing;
+      for (const { id } of [chat, media]) {
+        const row = all.data.find((r) => r.id === id);
+        expect(row).toMatchObject({ live_available: false, x_accessible: false });
+        expect(row?.routes.find((route) => route.provider === 'vaaya')?.live_available).toBe(false);
+        expect(usable.data.some((r) => r.id === id)).toBe(false);
+      }
+    },
+  );
+
+  it('keeps healthy siblings of a quarantined provider usable', async () => {
+    const { get, kv } = await mediaFixture();
+    const id = 'nvidia/nemotron-3-ultra-550b-a55b:free';
+    const trustScore = computeTrustScore({
+      proofTier: 'T1-Audited', passRate7d: 0.9, toolCallF1: 0.9, needleRecallScore: 0.9,
+      zeroSilentFallbackClean: true, stalenessMinutes: 5, merkleLogConsistent: true, latestProbeFailed: false,
+    });
+    kv.seed(KV_MODELS_STATUS_KEY, { [id]: {
+      modelId: id, proofTier: 'T1-Audited', status: 'degraded', trustScore,
+      lastProbedAt: new Date(nowMs).toISOString(), passRate24h: 0.9, passRate7d: 0.9,
+      consecutiveFailures: 0, quarantinedProviders: ['openrouter'], medianTtftMs: null, medianTokensPerSec: null,
+    } });
+    const listing = await (await get('/v1/models')).json() as Listing;
+    expect(listing.data.find((m) => m.id === id)).toMatchObject({
+      live_available: true, x_accessible: true,
+      routes: expect.arrayContaining([
+        expect.objectContaining({ provider: 'openrouter', live_available: false }),
+        expect.objectContaining({ provider: 'nvidia-nim', live_available: true }),
+      ]),
+    });
+  });
+
+  it.each(['match', 'put'] as const)('serves the public catalog when cache %s fails', async (failure) => {
+    const cache = {
+      match() { if (failure === 'match') throw new Error('not available'); },
+      put() { throw new Error('not writable'); },
+    };
+    vi.stubGlobal('caches', { default: cache });
+    try {
+      const app = createGatewayApp({ now: () => nowMs, fetchImpl: async () => new Response(null, { status: 503 }) });
+      const response = await app.request('/v1/models', {}, createBaseTestEnv());
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as Listing).data.length).toBeGreaterThan(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

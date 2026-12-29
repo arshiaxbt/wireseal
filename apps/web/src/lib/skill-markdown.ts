@@ -40,7 +40,7 @@ Use this skill when configuring an IDE, coding agent, SDK, or script to route th
 ${CATALOG_SUMMARY} [Browse the guides](https://wireseal.dev/guides) or read [auth.md](https://wireseal.dev/auth.md).
 ${ACCOUNT_HELP} Create a key at https://wireseal.dev/keys and store it in \`WIRESEAL_API_KEY\`. Keep secrets out of prompts and source control.
 
-${ROUTING_HELP} Add \`include_media=true\` for media and decisions. Authenticated requests default to usable models. Pass \`include_unconnected=true\` to see other live routes and \`include_offline=true\` to diagnose outages.
+${ROUTING_HELP} Add \`include_media=true\` for media and decisions. Authenticated requests default to usable models. Pass \`include_unconnected=true\` to see other live routes and \`include_offline=true&connected_only=false\` to inspect offline routes. Check \`x_accessible\` and \`routes[].live_available\` before dispatch.
 ${EXHAUSTION_HELP} Respect \`Retry-After\` and per-provider cooldowns. On \`503 model_offline\`, check status before reconnecting a credential.
 
 ## Public Endpoints

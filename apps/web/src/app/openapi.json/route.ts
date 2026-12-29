@@ -2524,7 +2524,7 @@ export async function GET() {
               name: 'include_offline',
               in: 'query',
               schema: { type: 'boolean', default: false },
-              description: 'Include offline entries for inspection. Check routes[].live_available before routing.',
+              description: 'Include offline entries for inspection. Authenticated callers also pass connected_only=false to see routes outside the usable set. Check routes[].live_available before routing.',
             },
             {
               name: 'provider',

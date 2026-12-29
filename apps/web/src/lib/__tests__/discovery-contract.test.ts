@@ -136,7 +136,10 @@ describe('Public discovery contracts', () => {
   it('links model and error schemas to the exact per-route and exhausted-provider wire shapes', async () => {
     const { paths, components: { schemas } } = await (await openapi()).json();
     const models = paths['/v1/models'].get;
-    expect(models.parameters).toContainEqual(expect.objectContaining({ name: 'include_offline' }));
+    expect(models.parameters).toContainEqual(expect.objectContaining({
+      name: 'include_offline', description: expect.stringContaining('connected_only=false'),
+    }));
+    expect(await (await skill()).text()).toContain('include_offline=true&connected_only=false');
     expect(models.responses[200].content['application/json'].schema.$ref).toBe('#/components/schemas/ModelListResponse');
     expect(schemas.ModelListResponse.properties.data.items.$ref).toBe('#/components/schemas/ModelEntry');
     const entry = schemas.ModelEntry.properties;

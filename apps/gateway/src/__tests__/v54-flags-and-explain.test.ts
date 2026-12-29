@@ -734,6 +734,19 @@ describe('GET and POST /v1/route/explain', () => {
         medianTokensPerSec: null,
       },
     });
+    const pinned = await app.request('/v1/route/explain', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model, provider: { only: ['munito'] } }),
+    }, env);
+    expect(pinned.status).toBe(200);
+    expect(await pinned.json()).toMatchObject({
+      error: { status: 503, code: 'route_quarantined' },
+      eligibleCandidates: [],
+      skippedCandidates: expect.arrayContaining([
+        expect.objectContaining({ provider: 'munito', reason: 'quarantined' }),
+      ]),
+    });
     sdk.jsonVariation.mockReturnValue(['tokenrouter']);
     const offline = await get(model + ':zdr');
     expect(offline.status).toBe(503);

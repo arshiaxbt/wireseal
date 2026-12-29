@@ -601,6 +601,60 @@ describe('route selection', () => {
     ],
   };
 
+  it.each(routes)('preserves an allowed personal outage on %s after filtering other providers', async (requestedModel) => {
+    const env = createBaseTestEnv({ GATEWAY_KV: new MockKVNamespace() });
+    await recordProviderMaintenanceOutage(env, 'openrouter', 'maintenance', now);
+    await expect(planRouteExecution({
+      ...planOptions, requestedModel, env,
+      providerPrefs: { only: ['openrouter'] },
+      resolveUserCredentials: async () => [openrouter, runcrate],
+    })).rejects.toMatchObject({
+      status: 503,
+      code: 'model_offline',
+      message: expect.stringContaining('OpenRouter'),
+      wireseal: { limitType: 'model_offline', requiredProviders: ['openrouter'] },
+    });
+  });
+
+  it.each(routes)('does not count a disallowed personal outage toward %s', async (requestedModel) => {
+    const env = createBaseTestEnv({ GATEWAY_KV: new MockKVNamespace() });
+    await recordProviderMaintenanceOutage(env, 'openrouter', 'maintenance', now);
+    await expect(planRouteExecution({
+      ...planOptions, requestedModel, env,
+      providerPrefs: { only: [] },
+      resolveUserCredentials: async () => [openrouter],
+    })).rejects.toMatchObject({
+      status: 422, code: 'provider_routing_no_match', wireseal: { requiredProviders: [] },
+    });
+  });
+
+  it('does not recommend excluded providers as strict-capable on an alias', async () => {
+    await expect(planRouteExecution({
+      ...planOptions,
+      env: createBaseTestEnv(),
+      requestedModel: 'wireseal/auto:zdr',
+      providerPrefs: { only: ['openrouter'] },
+      resolveUserCredentials: async () => [openrouter],
+    })).rejects.toMatchObject({
+      status: 422, code: 'zdr_route_unavailable', message: expect.not.stringContaining('OpenRouter'),
+      wireseal: { requiredProviders: [] },
+    });
+  });
+
+  it('distinguishes a paused allowed fallback provider from an impossible filter', async () => {
+    const env = createBaseTestEnv({ GATEWAY_KV: new MockKVNamespace() });
+    const options = {
+      ...planOptions, requestedModel: primary + ':never-stop', env,
+      providerPrefs: { only: ['vaaya'] as const },
+      resolveUserCredentials: async () => [{ ...openrouter, provider: 'vaaya' as const }],
+    };
+    expect((await planRouteExecution(options)).candidates[0]?.route.provider).toBe('vaaya');
+    await recordProviderMaintenanceOutage(env, 'vaaya', 'maintenance', now);
+    await expect(planRouteExecution(options)).rejects.toMatchObject({
+      status: 503, code: 'model_offline', wireseal: { requiredProviders: ['vaaya'] },
+    });
+  });
+
   async function queuedPlan(requestedModel: string) {
     const env = createBaseTestEnv();
     for (const [provider, durationSeconds] of [

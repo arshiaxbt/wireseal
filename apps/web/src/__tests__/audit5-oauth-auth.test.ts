@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { account, apikey, user, userProviderCredentials, verification } from '@wireseal/db';
-import { ALL_MODELS, sha256Hex } from '@wireseal/shared';
+import { ALL_MODELS, sha256Hex, ZERO_SIGNUP_CLOUD_PROVIDER_SET } from '@wireseal/shared';
 import { createTestNeon } from '../lib/__tests__/neon-test-db';
 import {
   buildAuthorizationServerMetadata, buildVerifiedOAuthRedirectUrl, computePkceS256Challenge,
@@ -361,6 +361,49 @@ describe('Vault versions and revocation', () => {
     expect(result.status).toBe(404);
     expect(fetchFn).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('keeps test retries inside the selected model scope (connected=%s)', async (connected) => {
+    const poolModels = ALL_MODELS.filter(model => model.routes.some(route => ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(route.provider)));
+    const allowed = connected ? poolModels.at(-1)!.id : 'offline/unavailable';
+    const raw = crypto.randomUUID();
+    await store.db.insert(apikey).values({
+      id: 'custom', key: await sha256Hex(raw), userId: actor.userId,
+      metadata: JSON.stringify({ scopePreset: 'custom', allowedModels: [allowed] }),
+    });
+    const requested: string[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      const model = JSON.parse(String(init?.body)).model;
+      requested.push(model);
+      if (model === 'wireseal/auto') {
+        return Response.json({ error: { code: 'missing_provider_credential' } }, { status: 400 });
+      }
+      if (model !== allowed) return Response.json({ error: { code: 'model_not_allowed_for_key' } }, { status: 403 });
+      return Response.json({ choices: [{ message: { content: 'OK' } }] });
+    });
+    const response = await ping({ apiKey: raw });
+    expect(requested).toEqual(connected ? ['wireseal/auto', allowed] : ['wireseal/auto']);
+    expect(response.status).toBe(connected ? 200 : 400);
+  });
+
+  it('does not drop the test scope on a second output budget retry', async () => {
+    const allowed = ALL_MODELS.find(model => model.category === 'fast' &&
+      model.routes.some(route => ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(route.provider)))!;
+    await store.db.insert(apikey).values({
+      id: 'one-model', key: await sha256Hex(crypto.randomUUID()), userId: actor.userId,
+      metadata: JSON.stringify({ scopePreset: 'fast', allowedModels: [allowed.id] }),
+    });
+    const requested: string[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      requested.push(body.model);
+      if (body.model === 'wireseal/auto') return Response.json({}, { status: 422 });
+      if (body.max_tokens < 1024) return Response.json({ error: { message: 'max_tokens' } }, { status: 400 });
+      return Response.json({ choices: [{ message: { content: 'OK' } }] });
+    });
+    const response = await ping({ keyId: 'one-model' });
+    expect(requested).toEqual(['wireseal/auto', allowed.id, allowed.id]);
+    expect(response.status).toBe(200);
   });
 
   it('preserves selected scope and budgets on a temporary test without reporting a real key use', async () => {

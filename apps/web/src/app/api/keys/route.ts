@@ -6,6 +6,7 @@ import {
   ALL_MODELS,
   bytesToBase64Url,
   fetchBoundedText,
+  getModelById,
   sha256Hex,
   WIRESEAL_HEADERS,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
@@ -56,6 +57,7 @@ import {
   isApiKeyCompactEnabled,
   isApiKeyRedactEnabled,
   isApiKeyZdrOnly,
+  isModelAllowedForApiKeyMetadata,
   parseApiKeyMetadata,
   serializeApiKeyMetadata,
   type ApiKeyMetadata,
@@ -217,12 +219,22 @@ function isOutputTokenLimitError(
 function selectCompatiblePingModel(
   activeProviderIds: readonly string[],
   zdrOnly: boolean,
+  scope: ApiKeyMetadata,
   excludeModelId?: string,
 ) {
   const connectedSet = new Set(activeProviderIds);
+  // Match gateway shorthand resolution. Wildcards and semantic aliases retain their meaning.
+  const allowedModels = scope.allowedModels?.map((id) => getModelById(id)?.id ?? id);
+  const metadata = allowedModels ? { ...scope, allowedModels } : scope;
   const eligible = ALL_MODELS.filter(
     (m) =>
       m.id !== excludeModelId &&
+      isModelAllowedForApiKeyMetadata(metadata, m.id, {
+        isZdr: m.routes.some((r) => r.privacyPolicy === 'zdr'),
+        category: m.category,
+        isFlagship: m.isFlagship === true,
+        isSubagent: m.isSubagent === true,
+      }) &&
       m.routes.some(
         (r) => connectedSet.has(r.provider) && (!zdrOnly || r.privacyPolicy === 'zdr'),
       ),
@@ -753,7 +765,7 @@ async function handlePost(request: Request) {
           attempt.res.status === 400 ||
           attempt.res.status === 422
         ) {
-          const compatibleModel = selectCompatiblePingModel(activeProviderIds, zdrOnly);
+          const compatibleModel = selectCompatiblePingModel(activeProviderIds, zdrOnly, pingMetadata);
           if (compatibleModel) {
             const fallbackMaxTokens =
               tokenLimitErr || compatibleModel.category === 'reasoning'
@@ -769,6 +781,7 @@ async function handlePost(request: Request) {
               const altModel = selectCompatiblePingModel(
                 activeProviderIds,
                 zdrOnly,
+                pingMetadata,
                 compatibleModel.id,
               );
               const retryModelId =

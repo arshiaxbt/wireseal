@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encryptSecret, WIRESEAL_HEADERS } from '@wireseal/shared';
 import type { GatewayServiceBinding, WiresealCloudflareEnv } from '../runtime-env';
@@ -333,7 +331,7 @@ describe('Web OWASP Hardening & OG Cache-Buster', () => {
       expect(cancelSpy).toHaveBeenCalledTimes(1);
     });
 
-    it('uses redirect: manual and returns 502 on 3xx in /api/observatory and guards observatory-page-content', async () => {
+    it('uses redirect: manual and returns 502 on 3xx in /api/observatory', async () => {
       const replies: ReturnType<typeof createTrackedRedirectResponse>[] = [];
       const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => {
         const reply = createTrackedRedirectResponse();
@@ -350,13 +348,6 @@ describe('Web OWASP Hardening & OG Cache-Buster', () => {
         expect(init?.redirect ?? (input instanceof Request ? input.redirect : undefined)).toBe('manual');
       }
       for (const { cancelSpy } of replies) expect(cancelSpy).toHaveBeenCalledTimes(1);
-
-      const pageContentSrc = readFileSync(
-        resolve(import.meta.dirname, '../../app/observatory/observatory-page-content.tsx'),
-        'utf8',
-      );
-      expect(pageContentSrc.match(/redirect:\s*'manual'/g)?.length).toBeGreaterThanOrEqual(2);
-      expect(pageContentSrc).toContain('res.status >= 300 && res.status < 400');
     });
   });
 

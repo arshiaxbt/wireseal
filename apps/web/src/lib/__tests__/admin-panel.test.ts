@@ -693,6 +693,31 @@ describe('Wireseal Owner Admin Panel security & audit remediation', () => {
     expect(ui.includes('stats.oauthPoolUsers')).toBe(true);
   });
 
+  it('bounds dashboard telemetry even if a service binding ignores its abort signal', async () => {
+    mockEnv.ADMIN_USER_IDS = 'admin-fixture';
+    mockSessionUser.current = {
+      id: 'admin-fixture', email: 'fixture@example.test', name: 'Test', emailVerified: true,
+    };
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    const original = mockEnv.GATEWAY;
+    const binding = vi.fn(async () => new Response(new ReadableStream({ cancel })));
+    mockEnv.GATEWAY = { fetch: binding };
+    try {
+      const job = getOverview(new Request('https://wireseal.dev/api/admin/overview'));
+      // Admin session verification includes an asynchronous digest outside the fake clock.
+      await vi.waitFor(() => expect(binding).toHaveBeenCalledTimes(3));
+      await vi.advanceTimersByTimeAsync(4_001);
+      const result = await Promise.race([job, Promise.resolve(null)]);
+      expect(result?.status).toBe(200);
+      expect((await result!.json()).infra).toMatchObject({ gatewayOk: false, merkleOk: false });
+      expect(cancel).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+      mockEnv.GATEWAY = original;
+    }
+  });
+
   it('counts OAuth pool owners once without treating a stored pool as a login method', async () => {
     mockEnv.ADMIN_USER_IDS = 'admin-fixture';
     mockSessionUser.current = {

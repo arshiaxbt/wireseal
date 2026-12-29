@@ -8,8 +8,8 @@ import {
   requireAdminApiRequest,
 } from '@/lib/admin-auth';
 import { appendAdminAuditLog, KV_PROVIDER_MANUAL_PAUSES_KEY } from '@/lib/admin-controls';
-import { getCloudflareEnv, getGatewayServiceBinding } from '@/lib/runtime-env';
-import { getPublicApiBaseUrl } from '@/lib/utils';
+import { getCloudflareEnv } from '@/lib/runtime-env';
+import { fetchGatewayJson } from '@/lib/gateway-json';
 import {
   KV_CATALOG_LIVE_KEY,
   KV_MODELS_HEALTH_KEY,
@@ -191,20 +191,7 @@ function countPrunedRoutesByProvider(rawHealthJson: string | null): {
 async function fetchFallbackObservatoryMetrics(): Promise<Map<string, TelemetryMetrics>> {
   const metrics = new Map<string, TelemetryMetrics>();
   try {
-    const apiBase = getPublicApiBaseUrl().replace(/\/+$/, '');
-    const gateway = await getGatewayServiceBinding();
-    const req = new Request(`${apiBase}/v1/observatory`, {
-      headers: { Accept: 'application/json' },
-      redirect: 'manual',
-      signal: AbortSignal.timeout(4_000),
-    });
-    const res = gateway
-      ? await gateway.fetch(req)
-      : await fetch(req, { cache: 'no-store', redirect: 'manual' });
-    if (res.status >= 300 || !res.ok) return metrics;
-    const body = (await res.json().catch(() => null)) as {
-      providers?: Array<Record<string, unknown>>;
-    } | null;
+    const { data: body } = await fetchGatewayJson('/v1/observatory');
     if (!Array.isArray(body?.providers)) return metrics;
     for (const row of body.providers) {
       const id = typeof row.provider === 'string' ? row.provider : '';

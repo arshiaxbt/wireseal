@@ -1,50 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { isObservatorySnapshot } from '@/lib/observatory-snapshot';
+import { loadObservatorySnapshot } from '@/lib/observatory-server';
 import { ObservatoryView } from '@/components/observatory-view';
-import { getGatewayServiceBinding } from '@/lib/runtime-env';
 import { SEO_APP_URL, serializeJsonLd } from '@/lib/seo-guides-data';
-import { getPublicApiBaseUrl } from '@/lib/utils';
-import { getObservatoryIntegrityRoutes } from '@/lib/wireseal-data';
 import { localizePath } from '@/lib/i18n/routing';
 import { getServerPagesCopy } from '@/lib/i18n/pages';
 import type { Locale } from '@/lib/i18n/types';
 
-async function fetchInitialObservatory(): Promise<unknown> {
-  const apiBase = getPublicApiBaseUrl().replace(/\/+$/, '');
-  const targetUrl = `${apiBase}/v1/observatory`;
-  try {
-    const gw = await getGatewayServiceBinding();
-    const res = gw
-      ? await gw.fetch(targetUrl, {
-          method: 'GET',
-          redirect: 'manual',
-          headers: { Accept: 'application/json' },
-          signal: AbortSignal.timeout(4_500),
-        })
-      : await fetch(targetUrl, {
-          method: 'GET',
-          redirect: 'manual',
-          headers: { Accept: 'application/json' },
-          next: { revalidate: 60 },
-          signal: AbortSignal.timeout(4_500),
-        });
-    if ((res.status >= 300 && res.status < 400) || !res.ok) {
-      void res.body?.cancel().catch(() => {});
-      return null;
-    }
-    return await res.json();
-  } catch {
-    return null;
-  }
-}
-
 export async function ObservatoryPageContent({ locale = 'en' }: { readonly locale?: Locale }) {
-  const [snapshot, integrity_routes] = await Promise.all([
-    fetchInitialObservatory(),
-    getObservatoryIntegrityRoutes().catch(() => []),
-  ]);
-
-  const data = snapshot && typeof snapshot === 'object' ? { ...snapshot, integrity_routes } : null;
+  const { snapshot } = await loadObservatorySnapshot({ timeoutMs: 4_500, revalidate: 60 });
   const meta = getServerPagesCopy(locale).meta['/observatory'];
   const homePath = localizePath('/', locale);
   const obsPath = localizePath('/observatory', locale);
@@ -94,7 +57,7 @@ export async function ObservatoryPageContent({ locale = 'en' }: { readonly local
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
-      <ObservatoryView initialData={isObservatorySnapshot(data) ? data : null} />
+      <ObservatoryView initialData={snapshot} />
     </>
   );
 }

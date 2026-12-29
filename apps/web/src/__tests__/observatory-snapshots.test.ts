@@ -7,8 +7,8 @@ import { ObservatoryPageContent } from '@/app/observatory/observatory-page-conte
 import { ObservatoryView } from '@/components/observatory-view';
 import { componentProbe } from './component-probe';
 
-const state = vi.hoisted(() => ({ gateway: vi.fn(), integrity: vi.fn() }));
-vi.mock('@/lib/runtime-env', () => ({ getGatewayServiceBinding: state.gateway }));
+const state = vi.hoisted(() => ({ gateway: vi.fn(), integrity: vi.fn(), env: vi.fn() }));
+vi.mock('@/lib/runtime-env', () => ({ getGatewayServiceBinding: state.gateway, readRuntimeEnvVar: state.env }));
 vi.mock('@/lib/wireseal-data', () => ({ getObservatoryIntegrityRoutes: state.integrity }));
 vi.mock('@/hooks/use-reduced-motion', () => ({ useReducedMotion: () => true }));
 
@@ -35,6 +35,7 @@ beforeEach(() => {
   fetcher.mockReset();
   vi.stubGlobal('React', React);
   vi.stubGlobal('fetch', fetcher);
+  state.env.mockReset().mockResolvedValue(undefined);
   state.gateway.mockReset().mockResolvedValue(null);
   state.integrity.mockReset().mockResolvedValue([]);
 });
@@ -51,6 +52,89 @@ async function initialSnapshot() {
 }
 
 describe('observatory snapshots', () => {
+  it('does not contact the gateway or load evidence in offline demo mode', async () => {
+    state.env.mockImplementation(async name => name === 'WIRESEAL_OFFLINE_DEMO' ? 'true' : undefined);
+    fetcher.mockImplementation(async () => Response.json(snapshot));
+    expect(await initialSnapshot()).toBeNull();
+    const res = await GET();
+    expect(res.status).toBe(503);
+    expect(res.headers.get('Cache-Control')).toContain('no-store');
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(state.gateway).not.toHaveBeenCalled();
+    expect(state.integrity).not.toHaveBeenCalled();
+  });
+
+  it.each(['binding', 'http'])('rejects redirects during server rendering and in the API over %s', async mode => {
+    const cancel = vi.fn();
+    fetcher.mockImplementation(async () => new Response(new ReadableStream({ cancel }), { status: 307 }));
+    if (mode === 'binding') state.gateway.mockResolvedValue({ fetch: fetcher });
+    expect(await initialSnapshot()).toBeNull();
+    expect((await GET()).status).toBe(502);
+    expect(cancel).toHaveBeenCalledTimes(2);
+    for (const [input, init] of fetcher.mock.calls) {
+      expect(init?.redirect ?? (input instanceof Request ? input.redirect : undefined)).toBe('manual');
+    }
+  });
+
+  it.each(['headers', 'body'])('bounds stalled service binding %s on both server paths', async phase => {
+    vi.useFakeTimers();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    fetcher.mockImplementation(async () => phase === 'headers'
+      ? new Promise<Response>(() => {})
+      : new Response(new ReadableStream({ cancel })));
+    state.gateway.mockResolvedValue({ fetch: fetcher });
+    const page = initialSnapshot();
+    const api = GET();
+    await vi.advanceTimersByTimeAsync(4_501);
+    expect(await Promise.race([page, Promise.resolve('pending')])).toBeNull();
+    await vi.advanceTimersByTimeAsync(3_500);
+    const result = await Promise.race([api, Promise.resolve(null)]);
+    expect(result?.status).toBe(502);
+    expect(result?.headers.get('Cache-Control')).toContain('no-store');
+    if (phase === 'body') expect(cancel).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('returns sound provider telemetry when the optional integrity query stalls', async () => {
+    vi.useFakeTimers();
+    state.integrity.mockImplementation(() => new Promise(() => {}));
+    fetcher.mockImplementation(async () => Response.json(snapshot));
+    const page = initialSnapshot();
+    const api = GET();
+    await vi.advanceTimersByTimeAsync(2_001);
+    expect(await Promise.race([page, Promise.resolve(null)])).toMatchObject({ ...snapshot, integrity_routes: [] });
+    const result = await Promise.race([api, Promise.resolve(null)]);
+    expect(result?.status).toBe(200);
+    expect(await result!.json()).toMatchObject({ ...snapshot, integrity_routes: [] });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('stops waiting for telemetry and optional evidence on disconnect', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    const controller = new AbortController();
+    fetcher.mockImplementation(async () => new Response(new ReadableStream({ cancel })));
+    state.integrity.mockImplementation(() => new Promise(() => {}));
+    const api = GET(new Request('https://example.test/api/observatory', { signal: controller.signal }));
+    await vi.advanceTimersByTimeAsync(1);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await Promise.race([api, Promise.resolve(null)]);
+    expect(result?.status).toBe(502);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('caps telemetry before parsing and does not cache oversized responses', async () => {
+    fetcher.mockImplementation(async () => Response.json(snapshot, {
+      headers: { 'Content-Length': String(2 * 1024 * 1024 + 1) },
+    }));
+    expect(await initialSnapshot()).toBeNull();
+    const res = await GET();
+    expect(res.status).toBe(502);
+    expect(res.headers.get('Cache-Control')).toContain('no-store');
+  });
+
   it.each([
     {},
     { ...snapshot, generated_at: 'unknown' },

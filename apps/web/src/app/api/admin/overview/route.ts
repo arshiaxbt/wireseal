@@ -18,8 +18,8 @@ import {
   isDisposableEmailDomain,
   MAJOR_EMAIL_PROVIDERS,
 } from '@/lib/email-guard';
-import { getCloudflareEnv, getGatewayServiceBinding, readRuntimeEnvVar } from '@/lib/runtime-env';
-import { getPublicApiBaseUrl } from '@/lib/utils';
+import { getCloudflareEnv, readRuntimeEnvVar } from '@/lib/runtime-env';
+import { fetchGatewayJson } from '@/lib/gateway-json';
 import { KV_PROVIDER_OUTAGES_KEY } from '@/lib/wireseal-data';
 
 export const dynamic = 'force-dynamic';
@@ -88,30 +88,6 @@ function parseStrictOutageList(
     return list.sort((a, b) => b.expiresAtMs - a.expiresAtMs);
   } catch {
     return [];
-  }
-}
-
-async function fetchGatewayJson(
-  path: string,
-): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | null }> {
-  const apiBase = getPublicApiBaseUrl().replace(/\/+$/, '');
-  const gatewayService = await getGatewayServiceBinding();
-  const req = new Request(`${apiBase}${path}`, {
-    headers: { Accept: 'application/json' },
-    redirect: 'manual',
-    signal: AbortSignal.timeout(4_000),
-  });
-  try {
-    const res = gatewayService
-      ? await gatewayService.fetch(req)
-      : await fetch(req, { cache: 'no-store', redirect: 'manual' });
-    if (res.status >= 300 || !res.ok) {
-      return { ok: false, status: res.status, data: null };
-    }
-    const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    return { ok: true, status: res.status, data };
-  } catch {
-    return { ok: false, status: 0, data: null };
   }
 }
 

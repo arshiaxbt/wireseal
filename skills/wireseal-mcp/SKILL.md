@@ -2,7 +2,7 @@
 name: wireseal-mcp
 description: Connect coding agents, IDEs, and MCP hosts to Wireseal Streamable HTTP Product MCP (/mcp), Zero-Auth Docs MCP (/docs/mcp), OAuth 2.1 PKCE/CIMD flows, MCP resources, and the zero-spend sandbox (/v1/sandbox).
 metadata:
-  version: "5.3.0"
+  version: "5.3.1"
   homepage: "https://wireseal.dev/connect"
 ---
 
@@ -10,10 +10,10 @@ metadata:
 
 Use this skill when connecting Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, ChatGPT, or custom autonomous agents to Wireseal's Streamable HTTP MCP servers and zero-spend testing sandbox.
 
-## MCP Servers (Streamable HTTP, Protocol `2025-06-18`)
+## MCP Servers (Streamable HTTP, Protocol `2025-03-26`, negotiates up to `2026-07-28` + SEP-1865 MCP Apps)
 - **Product Gateway MCP:** `https://api.wireseal.dev/mcp` (OAuth 2.1 + S256 PKCE / CIMD / DCR or `Authorization: Bearer wsl_live_...`)
 - **Zero-Auth Docs MCP:** `https://api.wireseal.dev/docs/mcp`
-- **Interactive MCP Apps (`SEP-1865`, `text/html;profile=mcp-app`):** `ui://wireseal/*` (`ui://wireseal/model-picker`, `ui://wireseal/receipt-verifier`, `ui://wireseal/live-observatory`)
+- **Interactive MCP Apps (`text/html;profile=mcp-app`):** `ui://wireseal/model-picker`, `ui://wireseal/receipt-verifier`, `ui://wireseal/live-observatory`
 - **Server Cards:** `https://wireseal.dev/.well-known/mcp/server-card.json` · `https://api.wireseal.dev/docs/mcp/server-card`
 - **Zero-Spend Sandbox:** `https://api.wireseal.dev/v1/sandbox` (no API key required; optional `Bearer wsl_test_sandbox`)
 
@@ -24,7 +24,7 @@ Sign in with GitHub, Google, or X OAuth. Email magic links are also available. T
 - Anonymous tools include `wireseal_list_live_models`, `wireseal_verify_receipt`, `wireseal_get_live_observatory`, `wireseal_can_run`.
 - Authenticated tools include `wireseal_check_pool_health`, `wireseal_list_recent_receipts`, `wireseal_delegate_subtask`, `wireseal_score_decision`, `wireseal_extract_ocr`, `wireseal_create_embeddings`, `wireseal_generate_image`, `wireseal_transcribe_audio`.
 
-Use `search_docs`, `get_docs_page`, `get_endpoint`, `wireseal_list_live_models`, `wireseal_verify_receipt`, `wireseal_get_live_observatory`, or `wireseal_can_run` on the separate zero-auth documentation server. Read catalog, checkpoint, sandbox instructions, and interactive SEP-1865 MCP Apps (`ui://wireseal/*`) via `resources/list` and `resources/read` on both servers.
+Use `search_docs`, `get_docs_page` or `get_endpoint` on the separate documentation server. Read catalog, checkpoint and sandbox instructions via `resources/list` and `resources/read` on the product server.
 105 models (57 LLMs and 48 media and decision models) across 45 providers, with 33 guides. Check routes[].live_available for each provider on GET /v1/models. Model availability alone does not establish access to a route. When present, error.wireseal.exhaustedProviders[] contains WiresealExhaustedProviderInfo entries. Optional status is the upstream HTTP status and kind is one of rate_limited, quota_exhausted, timeout, upstream_error.
 
 Test the sandbox without a secret:

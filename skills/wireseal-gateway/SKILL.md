@@ -2,7 +2,7 @@
 name: wireseal-gateway
 description: Configure, query, and cryptographically verify zero-card $0.00 recurring AI inference through the Wireseal open-source OpenAI, Anthropic, Responses, and MCP gateway with 0% BYOK markup and Ed25519 receipts. Use when setting up free AI models, connecting coding agents, or verifying Wireseal receipts.
 metadata:
-  version: "5.3.0"
+  version: "5.3.1"
   homepage: "https://wireseal.dev"
 ---
 
@@ -40,11 +40,8 @@ npx @wireseal/cli login
 # Auto-configure Claude Code, Cursor, Cline, OpenCode, Codex, Windsurf, Zed, Continue, Aider, Roo Code, Open WebUI, or .env
 npx @wireseal/cli init
 
-# Ephemerally launch a coding agent through Wireseal with zero permanent config mutation
-wireseal run -- <claude|codex|opencode>
-npx @wireseal/cli run --model wireseal/never-stop --zdr --redact -- claude
-
-# Explore catalog, run prompts, inspect usage, manage combos & cooldowns
+# Explore catalog, launch coding agents, run prompts, inspect usage, manage combos & cooldowns
+npx @wireseal/cli run -- claude
 npx @wireseal/cli models --zdr
 npx @wireseal/cli chat "Summarize this diff" --model wireseal/never-stop --zdr --redact
 npx @wireseal/cli usage --window 7d
@@ -76,8 +73,8 @@ if (meta.receiptId) {
 }
 ```
 
-### Vercel AI SDK v6 (`@wireseal/ai-sdk-provider`)
-Native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `EmbeddingModelV3` / `ImageModelV3`) with concurrency-safe per-call `providerMetadata.wireseal` (including SSE `: wireseal-receipt` trailer extraction on `streamText`):
+### Vercel AI SDK (`@wireseal/ai-sdk-provider`)
+Native `ProviderV3` / `LanguageModelV3` (Vercel AI SDK v6) with concurrency-safe per-call `providerMetadata.wireseal` (including SSE `: wireseal-receipt` trailer extraction on `streamText`):
 ```ts
 import { generateText } from 'ai';
 import { wireseal } from '@wireseal/ai-sdk-provider';
@@ -90,7 +87,7 @@ console.log(providerMetadata?.wireseal.receiptId, providerMetadata?.wireseal.sig
 ```
 
 ### Python (`wireseal` v2)
-Typed (`py.typed`) sync `Wireseal` and async `AsyncWireseal` across all gateway endpoints plus `verify_receipt()` (uses `httpx` / `cryptography` when installed, zero-dep stdlib otherwise):
+Typed (`py.typed`) sync `Wireseal` and async `AsyncWireseal` across all gateway endpoints plus `verify_receipt()` (zero-dep stdlib HTTP by default; install the optional `cryptography` extra via `pip install "wireseal[crypto]"` for Ed25519 signature verification, or `pip install "wireseal[async]"` for `httpx`):
 ```python
 import os
 from wireseal import AsyncWireseal

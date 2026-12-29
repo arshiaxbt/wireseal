@@ -160,8 +160,12 @@ test('docker latest tagging, canary observatory checks, synthetic MCP Apps, and 
   }
   assert.ok(docker.includes("type=raw,value=latest,enable=${{ steps.revision.outputs.tag_latest == 'true' }}"));
 
+  const verifyCliPkg = JSON.parse(read('packages/verify-cli/package.json'));
   const canary = read('.github/workflows/live-canary.yml');
-  assert.ok(canary.includes('wireseal-verify@4.5.0'));
+  assert.ok(
+    canary.includes(`wireseal-verify@${verifyCliPkg.version}`),
+    `live-canary.yml should pin wireseal-verify@${verifyCliPkg.version}`,
+  );
   assert.ok(!canary.includes('wireseal-verify@4.4.0'));
   assert.ok(canary.includes('d.generated_at') && canary.includes('d.summary') && canary.includes('d.providers.length === 0'));
 

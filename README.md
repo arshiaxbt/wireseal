@@ -279,12 +279,12 @@ Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, provid
 
 | Workspace / Package | Distribution / Release | License | Role |
 | :--- | :---: | :---: | :--- |
-| [`@wireseal/shared`](packages/shared) | npm `3.9.x` | [Apache-2.0](packages/shared/LICENSE) | Model catalogs, modifiers, Ed25519 receipts, RFC 6962 Merkle, AES-256-GCM |
-| [`@wireseal/sdk`](packages/sdk) | npm `2.4.x` | [Apache-2.0](packages/sdk/LICENSE) | Zero-dependency TypeScript/JS SDK with local Ed25519 verification |
-| [`@wireseal/ai-sdk-provider`](packages/ai-sdk-provider) | npm `2.0.x` | [Apache-2.0](packages/ai-sdk-provider/LICENSE) | Native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `EmbeddingModelV3` / `ImageModelV3`) |
-| [`wireseal`](packages/python-sdk) *(PyPI)* | PyPI `2.4.x` | [Apache-2.0](packages/python-sdk/LICENSE) | Sync + `AsyncWireseal` Python 3.10+ SDK (`py.typed`, all 17 endpoints) |
-| [`@wireseal/cli`](packages/cli) | npm `4.5.x` | [Apache-2.0](packages/cli/LICENSE) | Official developer CLI (`init`, `login`, `run`, `doctor`, `completion`, `models`, `usage`, `chat`, `mcp`) |
-| [`wireseal-verify`](packages/verify-cli) | npm `4.5.x` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep Ed25519 & C2SP Merkle verifier + local stdio MCP bridge |
+| [`@wireseal/shared`](packages/shared) | npm `3.9.1` | [Apache-2.0](packages/shared/LICENSE) | Model catalogs, modifiers, Ed25519 receipts, RFC 6962 Merkle, AES-256-GCM |
+| [`@wireseal/sdk`](packages/sdk) | npm `2.4.1` | [Apache-2.0](packages/sdk/LICENSE) | Zero-dependency TypeScript/JS SDK with local Ed25519 verification |
+| [`@wireseal/ai-sdk-provider`](packages/ai-sdk-provider) | npm `2.0.1` | [Apache-2.0](packages/ai-sdk-provider/LICENSE) | Native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `EmbeddingModelV3` / `ImageModelV3`) |
+| [`wireseal`](packages/python-sdk) *(PyPI)* | PyPI `2.4.1` | [Apache-2.0](packages/python-sdk/LICENSE) | Sync + `AsyncWireseal` Python 3.10+ SDK (`py.typed`, all 17 endpoints) |
+| [`@wireseal/cli`](packages/cli) | npm `4.5.1` | [Apache-2.0](packages/cli/LICENSE) | Official developer CLI (`init`, `login`, `run`, `doctor`, `completion`, `models`, `usage`, `chat`, `mcp`) |
+| [`wireseal-verify`](packages/verify-cli) | npm `4.5.1` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep Ed25519 & C2SP Merkle verifier + local stdio MCP bridge |
 | [`@wireseal/db`](packages/db) | Private (`0.1.0` manifest · `v5.3.x` release) | [AGPL-3.0-only](packages/db/LICENSE) | Drizzle schemas for Neon Postgres, D1 receipt store & R2 NDJSON shards |
 | [`@wireseal/gateway`](apps/gateway) | Private (`0.1.0` manifest · `v5.3.x` release) | [AGPL-3.0-only](apps/gateway/LICENSE) | Cloudflare Worker OpenAI/Anthropic/MCP/Decision/Multimodal gateway |
 | [`@wireseal/verifier`](apps/verifier) | Private (`0.1.0` manifest · `v5.3.x` release) | [AGPL-3.0-only](apps/verifier/LICENSE) | C2SP Merkle compactor & opt-in BYOK TrustScore probe verifier |

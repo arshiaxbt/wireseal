@@ -935,7 +935,7 @@ export function StatusRegistry() {
                         <div className="flex items-center justify-between pt-1 font-mono text-[11px] text-muted-foreground">
                           <span dir="ltr">{provider.resetSchedule}</span>
                           <Link
-                            href={`/keys?provider=${encodeURIComponent(provider.id)}`}
+                            href={localizePath(`/keys?provider=${encodeURIComponent(provider.id)}`, locale)}
                             className="inline-flex items-center gap-1 font-sans text-xs font-medium text-foreground hover:underline underline-offset-4"
                           >
                             <span>

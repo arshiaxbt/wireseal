@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createElement, type ReactElement } from 'react';
+import { act, createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ALL_MODELS, createEmptyPassiveModelMetrics, type WiresealReceipt } from '@wireseal/shared';
@@ -7,6 +7,9 @@ import { CompareDrawerContent } from '@/components/compare-drawer';
 import { GetKeyModal } from '@/components/get-key-modal';
 import { ProofDrawer } from '@/components/proof-drawer';
 import { formatMessage, getLocaleDirection, loadLocaleMessages, SUPPORTED_LOCALES } from '../i18n';
+import { componentProbe } from '../../__tests__/component-probe';
+import * as i18n from '../i18n/context';
+import * as clipboard from '@/lib/clipboard';
 import { I18nProvider } from '../i18n/context';
 import { getServerMessages } from '../i18n/server';
 import type { EnrichedModelEntry } from '../wireseal-data';
@@ -202,6 +205,30 @@ describe.each(SUPPORTED_LOCALES)('dialog localization (%s)', (locale) => {
     expect(saved).toMatch(/dir="ltr"[^>]*>rcpt_test</);
     const time = new Intl.RelativeTimeFormat(locale, { style: 'short' }).format(-2, 'minute');
     expect(saved).toContain(formatMessage(copy.signed, { time }));
+  });
+
+  it('copies a localized comparison URL with each pinned ID encoded separately', async () => {
+    const lang = vi.spyOn(i18n, 'useI18n').mockReturnValue({
+      locale, t, dir, isRtl: dir === 'rtl', setLocale() {}, syncRouteLocale() {}, syncNavigator() {},
+    });
+    const copied = vi.spyOn(clipboard, 'copyTextReliable').mockResolvedValue({ ok: true, method: 'clipboard-api' });
+    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    const { props } = compare([entry, candidate]);
+    const probe = componentProbe(() => CompareDrawerContent(props));
+    try {
+      await probe.render();
+      await act(async () => { probe.button(t.compareDrawer.copyCompareLink)!.props.onClick!(); });
+      const ids = [entry, candidate].map(e => encodeURIComponent(e.model.id)).join(',');
+      expect(copied).toHaveBeenCalledWith(
+        `https://wireseal.test${locale === 'en' ? '' : '/' + locale}/models?compare=${ids}`,
+      );
+    } finally {
+      await probe.unmount();
+      vi.unstubAllGlobals();
+      lang.mockRestore();
+      copied.mockRestore();
+    }
   });
 
   it('renders CompareDrawer empty, pinned and chart controls in the active locale', () => {

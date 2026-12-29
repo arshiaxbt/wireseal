@@ -1936,8 +1936,8 @@ export function KeysConsole({
     try {
       const res = await authClient.linkSocial({
         provider,
-        callbackURL: `/keys?linked=${provider}`,
-        errorCallbackURL: `/keys?link_error=${provider}`,
+        callbackURL: localizePath(`/keys?linked=${provider}`, locale),
+        errorCallbackURL: localizePath(`/keys?link_error=${provider}`, locale),
       });
       if (res?.error) {
         setLinkInlineFeedback({

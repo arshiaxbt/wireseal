@@ -830,7 +830,7 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
       expect(concreteFaHtml).toContain('جایگزین خودکار');
     });
 
-    it('renders 1-click "Try with wireseal/never-stop" rescue button on rate-limited or credential-blocked concrete model turns across all 4 locales', () => {
+    it('renders 1-click "Try with wireseal/never-stop" rescue button on rate-limited or credential-blocked concrete model turns in each supported locale', () => {
       const failedTurn: ChatMessage = {
         id: 'msg_failed_concrete',
         threadId: 'thr_1',
@@ -875,7 +875,8 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
         );
         expect(html).toContain('data-retry-never-stop="true"');
         expect(html).toContain(messages.chat.retryWithNeverStop);
-        expect(html).toContain('/keys?provider=groq');
+        expect(html).toContain(`href="${locale === 'en' ? '' : '/' + locale}/keys?provider=groq"`);
+        expect(html).toContain(messages.extras.connect.connectInKeysTemplate.replace('{provider}', 'Groq'));
       }
     });
   });
@@ -1234,8 +1235,8 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
 
       const hudHtml = renderToStaticMarkup(
         React.createElement(I18nProvider, {
-          initialLocale: 'en',
-          initialMessages: getServerMessages('en'),
+          initialLocale: 'fa',
+          initialMessages: getServerMessages('fa'),
           children: React.createElement(PoolResetHud, {
             connectedProviderCount: 1,
             totalProviders: 41,
@@ -1266,6 +1267,7 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
       );
       expect(hudHtml).toContain('400/400');
       expect(hudHtml).not.toContain('OrcaRouter');
+      expect(hudHtml).toContain('href="/fa/keys?provider=groq"');
 
       const collapsedHtml = renderToStaticMarkup(
         React.createElement(I18nProvider, {

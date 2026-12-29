@@ -16,6 +16,7 @@ import { EASE_OUT, drawerMotion, fadeMotion } from '@/lib/motion';
 import { useClipboardFeedback } from '@/hooks/use-clipboard-feedback';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn, formatContextLength, formatModalitiesLabel, formatModelMaker } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
@@ -132,10 +133,9 @@ export function CompareDrawerContent({
 
   async function handleCopyCompareLink() {
     if (typeof window === 'undefined' || pinnedEntries.length === 0) return;
-    const compareUrl = `${window.location.origin}/models?compare=${pinnedEntries
-      .map((e) => encodeURIComponent(e.model.id))
-      .join(',')}`;
-    await copyLink(compareUrl);
+    const ids = pinnedEntries.map((e) => encodeURIComponent(e.model.id)).join(',');
+    const path = localizePath(`/models?compare=${ids}`, locale);
+    await copyLink(window.location.origin + path);
   }
 
   return (

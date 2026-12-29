@@ -26,6 +26,7 @@ import { CHAT_STREAM_INTERRUPTED, sanitizeCitationUrl } from '@/lib/chat-stream'
 import { formatProviderShort } from '@/lib/catalog-utils';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
 import { cn } from '@/lib/utils';
 import { CopyButton } from '@/components/copy-button';
 import { ChatMarkdown, renderChatText } from './chat-markdown';
@@ -228,7 +229,7 @@ export const ChatTurn = React.memo(function ChatTurn({
   onRegenerate,
   onRetryWithNeverStop,
 }: ChatTurnProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const thinkingId = React.useId();
   const reduceMotion = useReducedMotion();
   const [thinkingOpen, setThinkingOpen] = React.useState(false);
@@ -559,12 +560,14 @@ export const ChatTurn = React.memo(function ChatTurn({
                     )}
                     {showAddKeyLink && (
                       <Link
-                        href={keysHref}
+                        href={localizePath(keysHref, locale)}
                         className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:text-verified"
                       >
                         <span>
                           {primaryTargetProvider
-                            ? `Add Free ${formatProviderShort(primaryTargetProvider)} Key`
+                            ? formatMessage(t.extras.connect.connectInKeysTemplate, {
+                                provider: formatProviderShort(primaryTargetProvider),
+                              })
                             : t.chat.connectProvidersHint}
                         </span>
                         <ArrowUpRight className="size-3" aria-hidden="true" />

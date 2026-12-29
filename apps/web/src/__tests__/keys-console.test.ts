@@ -6,11 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KeysConsole } from '@/components/keys-console';
 import { EN_KEYS_UI as ui } from '@/components/keys-console-locales/en';
 import { componentProbe } from './component-probe';
+import * as i18n from '@/lib/i18n/context';
 import { getServerMessages } from '@/lib/i18n/server';
 import { SUPPORTED_LOCALES } from '@/lib/i18n';
 
 const state = vi.hoisted(() => ({
   magic: vi.fn(),
+  link: vi.fn(),
   params: new URLSearchParams(),
   session: { user: { id: 'a' } } as { user: { id: string } } | null,
   context: {
@@ -25,7 +27,7 @@ const state = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({ useSearchParams: () => state.params }));
 vi.mock('@/components/app-providers', () => ({ useWireseal: () => state.context }));
 vi.mock('@/lib/auth-client', () => ({
-  authClient: { signIn: { magicLink: state.magic } },
+  authClient: { signIn: { magicLink: state.magic }, linkSocial: state.link },
   useSession: () => ({ data: state.session, isPending: false }),
   signOut: async () => {},
 }));
@@ -101,6 +103,25 @@ function submitQuick() {
   const form = probe.all().find((el) => el.type === 'form' && el.props.onSubmit?.name === 'handleQuickSaveKey');
   return form!.props.onSubmit!({ preventDefault() {} });
 }
+
+it('keeps social account linking and its error callback in the selected language', async () => {
+  const mock = vi.spyOn(i18n, 'useI18n').mockReturnValue({
+    locale: 'ar', t: getServerMessages('ar'), dir: 'rtl', isRtl: true,
+    setLocale() {}, syncRouteLocale() {}, syncNavigator() {},
+  });
+  fetcher.mockImplementation((url, init) => url === '/api/account/identities'
+    ? Promise.resolve(Response.json({ userId: 'a', githubLinked: false }))
+    : respond(url, init));
+  try {
+    await mount();
+    await act(async () => { probe.button(ui.linkGithubBtn)!.props.onClick!(); });
+    expect(state.link).toHaveBeenCalledWith({
+      provider: 'github', callbackURL: '/ar/keys?linked=github', errorCallbackURL: '/ar/keys?link_error=github',
+    });
+  } finally {
+    mock.mockRestore();
+  }
+});
 
 describe('vault actions', () => {
   function poolBadge(label: string) {

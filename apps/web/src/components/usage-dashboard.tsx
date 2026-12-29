@@ -27,6 +27,7 @@ import type { KeysUiStrings } from './keys-console-locales/types';
 import { EASE_OUT, SPRING_CONTROL, accordionMotion, fadeMotion } from '@/lib/motion';
 import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
 import { cn, formatRelativeTime, truncateMiddle } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
 
@@ -2049,7 +2050,7 @@ export function UsageDashboard({
                           <td className="whitespace-nowrap py-2.5 ps-2.5 text-end">
                             {log.receiptId ? (
                               <Link
-                                href={`/verify?receipt=${encodeURIComponent(log.receiptId)}`}
+                                href={localizePath(`/verify?receipt=${encodeURIComponent(log.receiptId)}`, locale)}
                                 className="inline-flex items-center gap-1 font-medium text-verified hover:underline underline-offset-4 instrument-press"
                               >
                                 <span>{ui.usageLogsVerifyBtn}</span>

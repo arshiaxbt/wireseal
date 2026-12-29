@@ -39,6 +39,25 @@ afterEach(async () => {
 });
 
 describe('usage telemetry windows', () => {
+  it('preserves the current locale and escapes the receipt on a usage log link', async () => {
+    const initialTelemetry = {
+      ...snapshot(7, 1),
+      recentLogs: [{
+        timestampMs: Date.now(), apiKeyId: null, modelRequested: 'm', modelServed: 'm',
+        provider: 'example', status: 200, latencyMs: 1, promptTokens: 1, completionTokens: 1,
+        cachedTokens: 0, cacheHit: false, failovers: 0, redactedCount: 0, webSearchSources: 0,
+        receiptId: 'example?a=b',
+      }],
+    };
+    probe = componentProbe(() => UsageDashboard({
+      keys: [], authHeaders: () => ({}), connectedProviderCount: 0, initialTelemetry,
+      connectGuideHref: '/fa/connect', onOpenSources() {}, onRunTestPing() {},
+      pinging: false, locale: 'fa', ui,
+    }));
+    await probe.render();
+    expect(probe.find('href', '/fa/verify?receipt=example%3Fa%3Db')).toBeDefined();
+  });
+
   it('uses the parent action label and disabled state before key selection resolves', async () => {
     await probe.unmount();
     probe = componentProbe(() => UsageDashboard({

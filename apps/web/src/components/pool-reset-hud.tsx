@@ -33,6 +33,7 @@ import {
   type StoredCredentialMode,
 } from '@/lib/model-quota';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
 import { cn, isRetiredProvider } from '@/lib/utils';
 import { formatProviderShort } from '@/lib/catalog-utils';
 
@@ -556,7 +557,7 @@ export function PoolResetHud({
                     return (
                       <Link
                         key={pq.provider}
-                        href={`/keys?provider=${encodeURIComponent(pq.provider)}`}
+                        href={localizePath(`/keys?provider=${encodeURIComponent(pq.provider)}`, locale)}
                         data-pool-chip-state={pq.state}
                         title={`${formatProviderShort(pq.provider)} · ${pq.resetSchedule}`}
                         className={cn(

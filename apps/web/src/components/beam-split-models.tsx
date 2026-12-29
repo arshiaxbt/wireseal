@@ -332,7 +332,7 @@ export function BeamSplitModels() {
         </div>
         {route.accessMethod === 'unconnected' ? (
           <Link
-            href={`/keys?provider=${encodeURIComponent(route.provider)}`}
+            href={localizePath(`/keys?provider=${encodeURIComponent(route.provider)}`, locale)}
             className="shrink-0 font-mono text-[10.5px] text-muted-foreground underline-offset-4 hover:text-verified hover:underline"
           >
             {t.common.getKey}

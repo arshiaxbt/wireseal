@@ -527,7 +527,12 @@ function generateLeaseId(): string {
 // Handle a lost acknowledgement while this limiter is resident. This is a bounded
 // replay window, with no extra SQLite write on the normal request path.
 const RECENT_LEASE_LIMIT = 1024;
-type LeaseStage = 'released' | 'recorded';
+type LeaseStage = 'released' | 'recorded' | {
+  // Counters have advanced in memory. A retry only needs to finish the key write.
+  readonly userId: string;
+  readonly apiKeyId: string;
+  readonly day: string;
+};
 
 function rememberLease<T>(recent: Map<string, T>, id: string, value: T): void {
   recent.set(id, value);
@@ -749,6 +754,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private latestEventTimestampMs = 0;
 
   private readonly inMemLeases = new Map<string, CoordinatorLease>();
+  private readonly expiredLeases = new Map<string, InMemoryLease>();
   private readonly settlements = new Map<string, LeaseStage>();
   private readonly inMemMinuteReq = new Map<string, MinuteCounterEntry>();
 
@@ -1149,53 +1155,33 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     }
   }
 
-  private flushDirtyKeyDay(userId: string, apiKeyId: string, day: string): number {
+  private flushDirtyKeyDay(userId: string, apiKeyId: string, day: string, newRequests = 0): void {
     const key = `${userId}:${apiKeyId}:${day}`;
     const delta = this.dirtyKeyDays.get(key);
-    if (!delta) return 0;
+    const requests = (delta?.requestsDelta ?? 0) + newRequests;
+    const tokens = delta?.tokensDelta ?? 0;
+    if (requests !== 0 || tokens !== 0) {
+      this.ensureSchema();
+      this.sql.exec(
+        `INSERT INTO quota_key_day (user_id, api_key_id, day_bucket, requests, tokens)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, api_key_id, day_bucket) DO UPDATE SET
+           requests = requests + excluded.requests,
+           tokens = tokens + excluded.tokens`,
+        userId, apiKeyId, day, requests, tokens,
+      );
+    }
+    // A failed upsert must leave prior usage available to the next alarm.
     this.dirtyKeyDays.delete(key);
-    if (delta.requestsDelta === 0 && delta.tokensDelta === 0) return 0;
-    this.ensureSchema();
-    this.sql.exec(
-      `INSERT INTO quota_key_day (user_id, api_key_id, day_bucket, requests, tokens)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(user_id, api_key_id, day_bucket) DO UPDATE SET
-         requests = requests + excluded.requests,
-         tokens = tokens + excluded.tokens`,
-      delta.userId,
-      delta.apiKeyId,
-      delta.day,
-      delta.requestsDelta,
-      delta.tokensDelta,
-    );
-    return 1;
   }
 
-  private flushDirtyKeyDays(): number {
-    if (this.dirtyKeyDays.size === 0) return 0;
-    this.ensureSchema();
-    const count = this.runAtomicSqlBatch(() => {
-      let c = 0;
-      for (const delta of this.dirtyKeyDays.values()) {
-        if (delta.requestsDelta === 0 && delta.tokensDelta === 0) continue;
-        this.sql.exec(
-          `INSERT INTO quota_key_day (user_id, api_key_id, day_bucket, requests, tokens)
-           VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(user_id, api_key_id, day_bucket) DO UPDATE SET
-             requests = requests + excluded.requests,
-             tokens = tokens + excluded.tokens`,
-          delta.userId,
-          delta.apiKeyId,
-          delta.day,
-          delta.requestsDelta,
-          delta.tokensDelta,
-        );
-        c++;
-      }
-      return c;
-    });
-    this.dirtyKeyDays.clear();
-    return count;
+  private flushSettledKey(leaseId: string, userId: string, apiKeyId: string, day: string): void {
+    try {
+      this.flushDirtyKeyDay(userId, apiKeyId, day);
+    } catch (error) {
+      rememberLease(this.settlements, leaseId, { userId, apiKeyId, day });
+      throw error;
+    }
   }
 
   private addDirtyGlobalDay(day: string, requestsDelta: number, tokensDelta: number): void {
@@ -2110,6 +2096,11 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     for (const [id, lease] of this.inMemLeases.entries()) {
       if (lease.expiresAtMs <= nowMs) {
         this.inMemLeases.delete(id);
+        // Release the reservation but retain attribution for long-running streams.
+        if (lease.expiresAtMs + DAY_MS > nowMs) {
+          delete lease.retry;
+          rememberLease(this.expiredLeases, id, lease);
+        }
       } else if (
         input.attemptId && lease.retry?.id === input.attemptId &&
         lease.userId === input.userId && lease.apiKeyId === (input.apiKeyId ?? null)
@@ -2119,6 +2110,9 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     }
     if (minute !== this.lastPrunedMinute) {
       this.lastPrunedMinute = minute;
+      for (const [id, lease] of this.expiredLeases) {
+        if (lease.expiresAtMs + DAY_MS <= nowMs) this.expiredLeases.delete(id);
+      }
       for (const [minKey, entry] of this.inMemMinuteReq.entries()) {
         if (entry.minute < minute - 5) {
           this.inMemMinuteReq.delete(minKey);
@@ -2306,6 +2300,11 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       dayBucket: day,
       expiresAtMs,
     };
+    // Persist capped admissions before changing reservations, RPM or in-memory totals.
+    // If SQLite rejects the write, the failed request has consumed no quota.
+    if (usePerKeyDailyBudget && input.apiKeyId) {
+      this.flushDirtyKeyDay(input.userId, input.apiKeyId, day, 1);
+    }
     this.inMemLeases.set(leaseId, lease);
 
     const existingMin = this.inMemMinuteReq.get(minKey);
@@ -2329,17 +2328,12 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       this.addDirtyUserDay(input.userId, day, 1, 0);
       if (keyDayState && input.apiKeyId) {
         keyDayState.requests += 1;
-        this.addDirtyKeyDay(input.userId, input.apiKeyId, day, 1, 0);
+        if (!usePerKeyDailyBudget) this.addDirtyKeyDay(input.userId, input.apiKeyId, day, 1, 0);
       }
 
       if (quotaSource === 'sandbox' && globalDayState) {
         globalDayState.requests += 1;
         this.addDirtyGlobalDay(day, 1, 0);
-      }
-
-      // Synchronously flush quota_key_day ONLY when explicit per-key RPD/TPD budgets apply
-      if (usePerKeyDailyBudget && input.apiKeyId) {
-        this.flushDirtyKeyDay(input.userId, input.apiKeyId, day);
       }
     } finally {
       if (this.hasDirtyState()) {
@@ -2388,7 +2382,12 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   }
 
   async release(input: ReleaseQuotaInput): Promise<ReleaseQuotaResult> {
-    if (this.settlements.has(input.leaseId)) {
+    const previous = this.settlements.get(input.leaseId);
+    if (previous) {
+      if (typeof previous === 'object') {
+        this.flushDirtyKeyDay(previous.userId, previous.apiKeyId, previous.day);
+        this.settlements.set(input.leaseId, 'released');
+      }
       return { released: false, reconciledTokens: 0, userDayTokens: 0, globalDayTokens: 0 };
     }
     const result = this.applyRelease(input);
@@ -2403,7 +2402,8 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
     const nowMs = input.nowMs ?? Date.now();
     const actualTokens = Math.max(0, Math.round(input.actualTokens));
-    const lease = this.inMemLeases.get(input.leaseId);
+    const active = this.inMemLeases.get(input.leaseId);
+    const lease = active ?? this.expiredLeases.get(input.leaseId);
     const effectiveUserId = lease?.userId ?? input.userId;
     const normalizedRateLimit = effectiveUserId
       ? normalizeRateLimitSnapshot(
@@ -2434,7 +2434,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
               );
               keyDayState.tokens += actualTokens;
               this.addDirtyKeyDay(effectiveUserId, input.apiKeyId, dayBucket, 0, actualTokens);
-              this.flushDirtyKeyDay(effectiveUserId, input.apiKeyId, dayBucket);
+              this.flushSettledKey(input.leaseId, effectiveUserId, input.apiKeyId, dayBucket);
             }
           }
           if (normalizedRateLimit) {
@@ -2467,6 +2467,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     }
 
     this.inMemLeases.delete(input.leaseId);
+    this.expiredLeases.delete(input.leaseId);
 
     const userDayState = this.getOrHydrateUserDay(lease.userId, lease.dayBucket);
     const keyIdForRelease = lease.apiKeyId ?? input.apiKeyId ?? null;
@@ -2504,7 +2505,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       }
 
       if (actualTokens > 0 && keyIdForRelease && lease.enforcePerKeyDailyBudget) {
-        this.flushDirtyKeyDay(lease.userId, keyIdForRelease, lease.dayBucket);
+        this.flushSettledKey(input.leaseId, lease.userId, keyIdForRelease, lease.dayBucket);
       }
     } finally {
       if ((actualTokens > 0 || normalizedRateLimit !== null) && this.hasDirtyState()) {
@@ -2513,7 +2514,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     }
 
     return {
-      released: true,
+      released: active !== undefined,
       reconciledTokens: actualTokens,
       userDayTokens: userDayState.tokens,
       globalDayTokens,

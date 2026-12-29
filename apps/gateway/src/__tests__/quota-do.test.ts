@@ -372,6 +372,127 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
     expect(shortFb.cooldownUntilMs).toBe(t0 + 90_000);
   });
 
+  it('does not consume RPM or reserve a lease when a budgeted admission write fails', async () => {
+    const { state, sqlite } = createSqliteDoState();
+    const env = createBaseTestEnv();
+    const coordinator = new QuotaCoordinatorDO(state, env);
+    const input = {
+      userId: 'write-fixture', apiKeyId: 'limited', modelId: 'model', quotaSource: 'byok' as const,
+      estimatedTokens: 10, nowMs: Date.UTC(2026, 11, 19, 13), limits: { rpm: 1, rpd: 2, tpd: 50 },
+    };
+    await coordinator.getDailyTelemetry(input);
+    sqlite.exec(`CREATE TRIGGER reject_reservation BEFORE INSERT ON quota_key_day
+      BEGIN SELECT RAISE(FAIL, 'reservation write failed'); END`);
+    await expect(coordinator.acquire(input)).rejects.toThrow('reservation write failed');
+    sqlite.exec('DROP TRIGGER reject_reservation');
+    const retried = await coordinator.acquire(input);
+    expect(retried).toMatchObject({ allowed: true, remaining: { rpm: 0, rpd: 1, tpd: 40 } });
+    coordinator.flushPendingNow();
+    const rows = sqlite.prepare('SELECT requests FROM quota_key_day').all();
+    expect(rows).toEqual([{ requests: 1 }]);
+  });
+
+  it.each(['alarm', 'retry'])('retains the exact per-key delta after a failed settlement for %s', async mode => {
+    const { state, sqlite } = createSqliteDoState();
+    const env = createBaseTestEnv();
+    const coordinator = new QuotaCoordinatorDO(state, env);
+    const input = {
+      userId: 'write-fixture', apiKeyId: 'limited', modelId: 'model', quotaSource: 'byok' as const,
+      estimatedTokens: 10, nowMs: Date.UTC(2026, 11, 19, 13), limits: { tpd: 100 },
+    };
+    const grant = await coordinator.acquire(input);
+    if (!grant.allowed) throw new Error('expected grant');
+    const settlement = { ...input, leaseId: grant.leaseId, actualTokens: 35 };
+    sqlite.exec(`CREATE TRIGGER reject_settlement BEFORE INSERT ON quota_key_day
+      BEGIN SELECT RAISE(FAIL, 'settlement write failed'); END`);
+    await expect(coordinator.release(settlement)).rejects.toThrow('settlement write failed');
+    sqlite.exec('DROP TRIGGER reject_settlement');
+    if (mode === 'retry') {
+      expect((await coordinator.release(settlement)).reconciledTokens).toBe(0);
+    } else {
+      await coordinator.alarm();
+    }
+    const readKey = () => sqlite.prepare('SELECT requests, tokens FROM quota_key_day').get();
+    expect(readKey()).toMatchObject({ requests: 1, tokens: 35 });
+    expect((await coordinator.release(settlement)).reconciledTokens).toBe(0);
+    await coordinator.alarm();
+    expect(readKey()).toMatchObject({ requests: 1, tokens: 35 });
+    const usage = sqlite.prepare('SELECT requests, tokens FROM quota_user_day').get();
+    expect(usage).toMatchObject({ requests: 1, tokens: 35 });
+  });
+
+  it('reconciles expired reservations against the original key, day and sandbox budget', async () => {
+    const { state, sqlite } = createSqliteDoState();
+    const env = createBaseTestEnv();
+    const coordinator = new QuotaCoordinatorDO(state, env);
+    const nowMs = Date.parse('2026-12-19T23:59:58.000Z');
+    const input = {
+      userId: 'late-fixture', apiKeyId: 'late-key', modelId: 'model', quotaSource: 'sandbox' as const,
+      estimatedTokens: 50, ttlMs: 1_000, nowMs,
+    };
+    const grant = await coordinator.acquire(input);
+    if (!grant.allowed) throw new Error('expected grant');
+
+    // Another request prunes the reservation between the timeout and stream completion.
+    const next = await coordinator.acquire({ ...input, nowMs: nowMs + 3_000 });
+    expect(next.allowed).toBe(true);
+    const release = { userId: input.userId, leaseId: grant.leaseId, actualTokens: 35, nowMs: nowMs + 4_000 };
+    const late = await coordinator.release(release);
+    expect(late).toMatchObject({
+      released: false, reconciledTokens: 35, userDayTokens: 35, globalDayTokens: 35,
+    });
+    expect((await coordinator.release(release)).reconciledTokens).toBe(0);
+    coordinator.flushPendingNow();
+    for (const table of ['quota_key_day', 'quota_user_day', 'quota_global_day']) {
+      const row = sqlite.prepare(
+        `SELECT tokens FROM ${table} WHERE day_bucket = ?`,
+      ).get('2026-12-19');
+      expect(row, table).toMatchObject({ tokens: 35 });
+    }
+  });
+
+  it('keeps already-buffered usage if the next scoped admission fails', async () => {
+    const { state, sqlite } = createSqliteDoState();
+    const coordinator = new QuotaCoordinatorDO(state, createBaseTestEnv());
+    const input = {
+      userId: 'mixed-fixture', apiKeyId: 'limited', modelId: 'model', quotaSource: 'byok' as const,
+      estimatedTokens: 10, nowMs: Date.UTC(2026, 11, 19, 13),
+    };
+    const grant = await coordinator.acquire(input);
+    if (!grant.allowed) throw new Error('expected grant');
+    await coordinator.release({ ...input, leaseId: grant.leaseId, actualTokens: 20 });
+    sqlite.exec(`CREATE TRIGGER reject_reservation BEFORE INSERT ON quota_key_day
+      BEGIN SELECT RAISE(FAIL, 'reservation write failed'); END`);
+    await expect(coordinator.acquire({ ...input, limits: { rpd: 3 } })).rejects.toThrow(
+      'reservation write failed',
+    );
+    sqlite.exec('DROP TRIGGER reject_reservation');
+    await coordinator.alarm();
+    const rows = sqlite.prepare('SELECT requests, tokens FROM quota_key_day').all();
+    expect(rows).toEqual([{ requests: 1, tokens: 20 }]);
+  });
+
+  it('bounds local replay and late-stream history independently of total calls', async () => {
+    const { state } = createSqliteDoState();
+    const coordinator = new QuotaCoordinatorDO(state, createBaseTestEnv());
+    const input = {
+      userId: 'bounded-fixture', modelId: 'model', quotaSource: 'byok' as const,
+      estimatedTokens: 1, ttlMs: 1_000,
+    };
+    const start = Date.UTC(2026, 11, 19, 13);
+    for (let i = 0; i < 1_050; i++) {
+      const nowMs = start + i * 2_000;
+      const abandoned = await coordinator.acquire({ ...input, nowMs });
+      const completed = await coordinator.acquire({ ...input, nowMs });
+      if (!abandoned.allowed || !completed.allowed) throw new Error('expected grants');
+      await coordinator.release({ leaseId: completed.leaseId, actualTokens: 1, nowMs });
+    }
+    expect(coordinator['expiredLeases'].size).toBe(1_024);
+    expect(coordinator['settlements'].size).toBe(1_024);
+    await coordinator.acquire({ ...input, nowMs: start + 2 * 86_400_000 });
+    expect(coordinator['expiredLeases'].size).toBe(0);
+  });
+
   it.each(['single', 'combined'])('reuses an accepted %s lease when the reply is lost', async mode => {
     const { state } = createSqliteDoState();
     const coordinator = new QuotaCoordinatorDO(state, createBaseTestEnv());

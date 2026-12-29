@@ -7,7 +7,7 @@ import { getObservatoryIntegrityRoutes } from '@/lib/wireseal-data';
 
 export async function loadObservatorySnapshot(options: GatewayReadOptions) {
   if ((await readRuntimeEnvVar('WIRESEAL_OFFLINE_DEMO')) === 'true') {
-    return { status: 503, snapshot: null };
+    return { status: 503, snapshot: null, offlineDemo: true };
   }
   const [upstream, integrity_routes] = await Promise.all([
     fetchGatewayJson('/v1/observatory', options),
@@ -16,6 +16,7 @@ export async function loadObservatorySnapshot(options: GatewayReadOptions) {
   const snapshot = { ...upstream.data, integrity_routes };
   return {
     status: upstream.status,
+    offlineDemo: false,
     snapshot: isObservatorySnapshot(snapshot) ? snapshot : null,
   };
 }

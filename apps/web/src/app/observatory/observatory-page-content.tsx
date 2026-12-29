@@ -7,7 +7,7 @@ import { getServerPagesCopy } from '@/lib/i18n/pages';
 import type { Locale } from '@/lib/i18n/types';
 
 export async function ObservatoryPageContent({ locale = 'en' }: { readonly locale?: Locale }) {
-  const { snapshot } = await loadObservatorySnapshot({ timeoutMs: 4_500, revalidate: 60 });
+  const { snapshot, offlineDemo } = await loadObservatorySnapshot({ timeoutMs: 4_500, revalidate: 60 });
   const meta = getServerPagesCopy(locale).meta['/observatory'];
   const homePath = localizePath('/', locale);
   const obsPath = localizePath('/observatory', locale);
@@ -57,7 +57,7 @@ export async function ObservatoryPageContent({ locale = 'en' }: { readonly local
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
-      <ObservatoryView initialData={snapshot} />
+      <ObservatoryView initialData={snapshot} offlineDemo={offlineDemo} />
     </>
   );
 }

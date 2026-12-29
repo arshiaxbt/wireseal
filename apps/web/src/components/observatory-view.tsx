@@ -266,12 +266,14 @@ type SortKey = 'ttft' | 'success' | 'calls' | 'models' | 'rl429';
 
 export function ObservatoryView({
   initialData,
+  offlineDemo = false,
 }: {
   readonly initialData: ObservatorySnapshot | null;
+  readonly offlineDemo?: boolean;
 }) {
   const { locale, t } = useI18n();
   const [data, setData] = React.useState<ObservatorySnapshot | null>(initialData);
-  const [loading, setLoading] = React.useState(!initialData);
+  const [loading, setLoading] = React.useState(!initialData && !offlineDemo);
   const [failed, setFailed] = React.useState(false);
   const error = failed ? t.workspace.feedError : null;
   const [filter, setFilter] = React.useState<FilterMode>('all');
@@ -291,7 +293,9 @@ export function ObservatoryView({
   const [revision, refresh] = React.useReducer((n: number) => n + 1, 0);
   const lastGenerated = React.useRef(initialData ? Date.parse(initialData.generated_at) : -Infinity);
   React.useEffect(() => {
-    if (initialData && revision === 0) return;
+    // Only the explicit offline build suppresses the initial retry. A transient
+    // outage at render time can clear before hydration.
+    if ((initialData || offlineDemo) && revision === 0) return;
     const controller = new AbortController();
     const { signal } = controller;
     setLoading(true);
@@ -328,7 +332,7 @@ export function ObservatoryView({
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [initialData, revision]);
+  }, [initialData, offlineDemo, revision]);
 
   const rows = React.useMemo(() => {
     if (!data) return [];
@@ -737,7 +741,13 @@ export function ObservatoryView({
             className="divide-y divide-border/70"
           >
             {/* Reserve space for the retry action while the snapshot is pending. */}
-            {loading && !data ? (
+            {offlineDemo && !data && revision === 0 ? (
+              <tr>
+                <td colSpan={8} className="h-32 px-3 py-5 text-center text-xs text-muted-foreground">
+                  <span role="status">{t.common.offline}</span>
+                </td>
+              </tr>
+            ) : loading && !data ? (
               <tr>
                 <td colSpan={8} className="h-32 px-3 py-5 text-center text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-2">

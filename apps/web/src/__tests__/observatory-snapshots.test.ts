@@ -64,6 +64,31 @@ describe('observatory snapshots', () => {
     expect(state.integrity).not.toHaveBeenCalled();
   });
 
+  it('hydrates offline without retrying a known unavailable feed until Refresh', async () => {
+    state.env.mockImplementation(async name => name === 'WIRESEAL_OFFLINE_DEMO' ? 'true' : undefined);
+    const page = await ObservatoryPageContent({});
+    fetcher.mockImplementation(async () => Response.json(snapshot));
+    probe = componentProbe(() => ObservatoryView(page.props.children[1].props));
+    await probe.render();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(probe.find('children', 'Offline')).toBeDefined();
+    expect(probe.button('Refresh')?.props.disabled).toBe(false);
+    await act(async () => { probe!.button('Refresh')!.props.onClick!(); });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(probe.find('children', 'Example')).toBeDefined();
+    expect(probe.find('children', 'Offline')).toBeUndefined();
+  });
+
+  it('still retries a transient upstream 503 after hydration', async () => {
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const page = await ObservatoryPageContent({});
+    fetcher.mockImplementation(async () => Response.json(snapshot));
+    probe = componentProbe(() => ObservatoryView(page.props.children[1].props));
+    await probe.render();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(probe.find('children', 'Example')).toBeDefined();
+  });
+
   it.each(['binding', 'http'])('rejects redirects during server rendering and in the API over %s', async mode => {
     const cancel = vi.fn();
     fetcher.mockImplementation(async () => new Response(new ReadableStream({ cancel }), { status: 307 }));

@@ -1130,7 +1130,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       expect(getJson.oauthProtectedResource).toBe(
         'http://api.wireseal.dev/.well-known/oauth-protected-resource',
       );
-      expect(getJson.tools).toHaveLength(10);
+      expect(getJson.tools).toHaveLength(12);
       expect(getJson.tools.every((t) => typeof t.annotations?.title === 'string')).toBe(true);
 
       // 2. initialize + notifications/initialized + ping + tools/list
@@ -1184,6 +1184,8 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         'wireseal_create_embeddings',
         'wireseal_generate_image',
         'wireseal_transcribe_audio',
+        'wireseal_get_live_observatory',
+        'wireseal_can_run',
       ]);
 
       // 3. Public tool: wireseal_list_live_models
@@ -1786,9 +1788,23 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           idempotentHint: true,
           openWorldHint: true,
         },
+        wireseal_get_live_observatory: {
+          title: 'Get Live Provider Observatory',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+        wireseal_can_run: {
+          title: 'Preflight Capability & ZDR Negotiation',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
       };
 
-      // 1. tools/list returns exact official annotations on all 8 tools without auth
+      // 1. tools/list returns exact official annotations on all tools without auth
       const listRes = await app.request(
         'https://api.wireseal.dev/mcp',
         {
@@ -1808,7 +1824,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           }>;
         };
       };
-      expect(listJson.result.tools).toHaveLength(10);
+      expect(listJson.result.tools).toHaveLength(12);
       for (const tool of listJson.result.tools) {
         expect(tool.annotations).toEqual(expectedAnnotations[tool.name]);
       }

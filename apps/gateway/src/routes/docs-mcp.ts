@@ -6,6 +6,31 @@ import { z } from 'zod';
 import type { AppEnv } from '../env.js';
 import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
+  buildMcpAppToolMeta,
+  MCP_APP_DISCOVERY_DESCRIPTOR,
+  MCP_APP_EXTENSION_CAPABILITY,
+  MCP_APP_RESOURCE_DEFINITIONS,
+  MCP_APP_URIS,
+  readMcpAppResource,
+} from '../lib/mcp-apps.js';
+import {
+  CanRunArgsSchema,
+  executeGetLiveObservatory,
+  executeListPublicFreeModels,
+  executeVerifyReceiptLookup,
+  executeWiresealCanRun,
+  LIVE_OBSERVATORY_INPUT_SCHEMA,
+  LIVE_OBSERVATORY_OUTPUT_SCHEMA,
+  LiveObservatoryArgsSchema,
+  PUBLIC_LIST_MODELS_INPUT_SCHEMA,
+  PUBLIC_LIST_MODELS_OUTPUT_SCHEMA,
+  PublicListModelsArgsSchema,
+  VERIFY_RECEIPT_INPUT_SCHEMA,
+  VERIFY_RECEIPT_OUTPUT_SCHEMA,
+  VerifyReceiptArgsSchema,
+  WIRESEAL_CAN_RUN_TOOL_DEFINITION,
+} from '../lib/mcp-shared.js';
+import {
   buildMcpServerIcons,
   DEFAULT_GATEWAY_ORIGIN,
   DEFAULT_WEB_ORIGIN,
@@ -1155,15 +1180,64 @@ export const DOCS_MCP_TOOL_DEFINITIONS = [
       ],
     },
   },
+  {
+    name: 'list_free_models',
+    description:
+      'Use without authentication to inspect the live zero-card recurring $0.00 Wireseal model catalog and semantic aliases filtered by category or Zero-Data-Retention (:zdr), backed by live KV provider health snapshots and interactive SEP-1865 Model Picker UI.',
+    annotations: {
+      title: 'List Live Free Models',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    _meta: buildMcpAppToolMeta(MCP_APP_URIS.MODEL_PICKER),
+    inputSchema: PUBLIC_LIST_MODELS_INPUT_SCHEMA,
+    outputSchema: PUBLIC_LIST_MODELS_OUTPUT_SCHEMA,
+  },
+  {
+    name: 'verify_receipt',
+    description:
+      'Use without authentication to cryptographically verify any Wireseal receipt ID (rcpt_...) against active Ed25519 JWKS, model-match silent-swap detection, and RFC 6962 C2SP Merkle inclusion proofs with an interactive SEP-1865 Receipt Verifier card.',
+    annotations: {
+      title: 'Verify Ed25519 Receipt',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    _meta: buildMcpAppToolMeta(MCP_APP_URIS.RECEIPT_VERIFIER),
+    inputSchema: VERIFY_RECEIPT_INPUT_SCHEMA,
+    outputSchema: VERIFY_RECEIPT_OUTPUT_SCHEMA,
+  },
+  {
+    name: 'get_live_observatory',
+    description:
+      'Use without authentication to inspect live 24-hour provider health, p50 TTFT, throughput, success and 429 rates, and silent-swap integrity alerts across Wireseal zero-card AI providers with an interactive SEP-1865 Live Observatory UI.',
+    annotations: {
+      title: 'Get Live Provider Observatory',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    _meta: buildMcpAppToolMeta(MCP_APP_URIS.LIVE_OBSERVATORY),
+    inputSchema: LIVE_OBSERVATORY_INPUT_SCHEMA,
+    outputSchema: LIVE_OBSERVATORY_OUTPUT_SCHEMA,
+  },
+  WIRESEAL_CAN_RUN_TOOL_DEFINITION,
 ] as const;
 
-export const DOCS_MCP_RESOURCE_DEFINITIONS = DOCS_TOPICS.map((slug) => ({
-  uri: `wireseal://docs/${slug}`,
-  name: `docs-${slug}`,
-  title: DOCS_PAGES[slug].title,
-  description: DOCS_PAGES[slug].summary,
-  mimeType: 'text/markdown',
-}));
+export const DOCS_MCP_RESOURCE_DEFINITIONS = [
+  ...DOCS_TOPICS.map((slug) => ({
+    uri: `wireseal://docs/${slug}`,
+    name: `docs-${slug}`,
+    title: DOCS_PAGES[slug].title,
+    description: DOCS_PAGES[slug].summary,
+    mimeType: 'text/markdown',
+  })),
+  ...MCP_APP_RESOURCE_DEFINITIONS,
+];
 
 export function buildDocsMcpServerCard(options?: McpServerCardOriginOptions) {
   const origin = options?.origin ?? DEFAULT_GATEWAY_ORIGIN;
@@ -1199,6 +1273,7 @@ export function buildDocsMcpServerCard(options?: McpServerCardOriginOptions) {
     capabilities: {
       tools: { listChanged: false },
       resources: { subscribe: false, listChanged: false },
+      extensions: MCP_APP_EXTENSION_CAPABILITY,
     },
     resources: DOCS_MCP_RESOURCE_DEFINITIONS,
     authentication: {
@@ -1211,6 +1286,7 @@ export function buildDocsMcpServerCard(options?: McpServerCardOriginOptions) {
       inputSchema: t.inputSchema,
       outputSchema: t.outputSchema,
       annotations: t.annotations,
+      ...('_meta' in t ? { _meta: t._meta } : {}),
     })),
   };
 }
@@ -1574,7 +1650,7 @@ function runDocsSearch(query: string, limit: number) {
   };
 }
 
-function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, request: McpRequest): Response {
+async function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, request: McpRequest): Promise<Response> {
   const headerMismatch = validateStatelessMcpRequestHeaders(c, request);
   if (headerMismatch) return headerMismatch;
   const { id, method, params } = request;
@@ -1592,7 +1668,9 @@ function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, request: McpRequest): Res
           capabilities: {
             tools: { listChanged: false },
             resources: { subscribe: false, listChanged: false },
+            extensions: MCP_APP_EXTENSION_CAPABILITY,
           },
+          mcpApps: MCP_APP_DISCOVERY_DESCRIPTOR,
           serverInfo: {
             name: DOCS_MCP_SERVER_NAME,
             title: DOCS_MCP_SERVER_TITLE,
@@ -1625,6 +1703,7 @@ function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, request: McpRequest): Res
           capabilities: {
             tools: { listChanged: false },
             resources: { subscribe: false, listChanged: false },
+            extensions: MCP_APP_EXTENSION_CAPABILITY,
           },
           serverInfo: {
             name: DOCS_MCP_SERVER_NAME,
@@ -1655,6 +1734,24 @@ function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, request: McpRequest): Res
         params && typeof params === 'object' && 'uri' in params && typeof (params as { uri?: unknown }).uri === 'string'
           ? (params as { uri: string }).uri.trim()
           : '';
+      const origin = getRequestOrigin(c);
+      const webOrigin = resolveWebOriginForOAuth(origin, c.env);
+      const appResource = readMcpAppResource(uri, {
+        gatewayOrigin: origin,
+        webOrigin,
+        toolNames: {
+          listModels: 'list_free_models',
+          verifyReceipt: 'verify_receipt',
+          liveObservatory: 'get_live_observatory',
+        },
+      });
+      if (appResource) {
+        return respond(
+          jsonRpcResult(id, {
+            contents: [appResource],
+          }),
+        );
+      }
       if (!uri.startsWith('wireseal://docs/')) {
         return respond(jsonRpcError(id, -32002, `Resource "${uri}" not found.`, 200, { uri }));
       }
@@ -1786,6 +1883,65 @@ function dispatchSingleDocsJsonRpc(c: Context<AppEnv>, request: McpRequest): Res
           );
         }
 
+        case 'list_free_models': {
+          const args = PublicListModelsArgsSchema.safeParse(toolArgs);
+          if (!args.success) {
+            return respond(
+              jsonRpcError(
+                id,
+                -32602,
+                `Invalid arguments: ${args.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
+                200,
+              ),
+            );
+          }
+          const payload = await executeListPublicFreeModels(c, args.data);
+          return respond(jsonRpcResult(id, docsToolPayload(payload)));
+        }
+
+        case 'verify_receipt': {
+          const args = VerifyReceiptArgsSchema.safeParse(toolArgs);
+          if (!args.success) {
+            return respond(
+              jsonRpcError(id, -32602, 'Invalid arguments: receipt_id is required.', 200),
+            );
+          }
+          const verified = await executeVerifyReceiptLookup(c, args.data.receipt_id);
+          return respond(jsonRpcResult(id, docsToolPayload(verified.payload, !verified.ok)));
+        }
+
+        case 'get_live_observatory': {
+          const args = LiveObservatoryArgsSchema.safeParse(toolArgs);
+          if (!args.success) {
+            return respond(
+              jsonRpcError(
+                id,
+                -32602,
+                `Invalid arguments: ${args.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
+                200,
+              ),
+            );
+          }
+          const snapshot = await executeGetLiveObservatory(c, args.data);
+          return respond(jsonRpcResult(id, docsToolPayload(snapshot)));
+        }
+
+        case 'wireseal_can_run': {
+          const args = CanRunArgsSchema.safeParse(toolArgs);
+          if (!args.success) {
+            return respond(
+              jsonRpcError(
+                id,
+                -32602,
+                `Invalid arguments: ${args.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
+                200,
+              ),
+            );
+          }
+          const decision = await executeWiresealCanRun(c, args.data);
+          return respond(jsonRpcResult(id, docsToolPayload(decision)));
+        }
+
         default:
           return respond(jsonRpcError(id, -32602, `Unknown Docs MCP tool "${name}".`, 200));
       }
@@ -1850,12 +2006,14 @@ export const docsMcpRoute = new Hono<AppEnv>()
           optionalForDiscovery: true,
         },
         instructions: DOCS_MCP_INSTRUCTIONS,
+        mcpApps: MCP_APP_DISCOVERY_DESCRIPTOR,
         tools: DOCS_MCP_TOOL_DEFINITIONS.map((t) => ({
           name: t.name,
           description: t.description,
           inputSchema: t.inputSchema,
           outputSchema: t.outputSchema,
           annotations: t.annotations,
+          ...('_meta' in t ? { _meta: t._meta } : {}),
         })),
       },
       200,

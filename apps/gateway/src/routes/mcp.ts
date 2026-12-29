@@ -2,31 +2,21 @@
 import { GATEWAY_VERSION, MCP_PROTOCOL, MCP_STATELESS_PROTOCOL, MCP_SUPPORTED_PROTOCOLS, MCP_DISCOVERY_META, MODEL_ROUTE_SCHEMA, GATEWAY_MCP_DESCRIPTION } from '@wireseal/shared/discovery';
 import {
   ALL_MODELS,
-  buildInclusionProofFromTiles,
   bytesToBase64,
-  canonicalReceiptPayload,
   COMBO_MODEL_PREFIX,
   generateReceiptId,
   getAliasById,
   getModelById,
-  hashLeaf,
-  importPublicKeyFromJwk,
   isInlineModelChain,
-  isValidReceiptModelMatch,
   parseInlineModelChain,
   parseModelSlugModifiers,
   PROVIDER_METADATA,
   resolveModelOrAlias,
   SEMANTIC_ALIASES,
   sha256Hex,
-  verifyCheckpoint,
-  verifyInclusionProof,
-  verifyReceipt,
   WIRESEAL_HEADERS,
   type ModelCategory,
-  type ModelHealthEntry,
   type UpstreamProviderId,
-  type UpstreamRoute,
   type WiresealModel,
 } from '@wireseal/shared';
 import { Hono, type Context } from 'hono';
@@ -65,12 +55,27 @@ import {
 } from '../lib/redact-shield.js';
 import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
-  fetchLiveMultiProviderCatalogSync,
-  isModelLiveAvailable,
-  isRouteLiveAvailable,
-  readActiveProviderOutages,
-  readModelHealthSnapshot,
-} from '../lib/catalog-sync.js';
+  buildMcpAppToolMeta,
+  MCP_APP_DISCOVERY_DESCRIPTOR,
+  MCP_APP_EXTENSION_CAPABILITY,
+  MCP_APP_RESOURCE_DEFINITIONS,
+  MCP_APP_URIS,
+  readMcpAppResource,
+} from '../lib/mcp-apps.js';
+import {
+  CanRunArgsSchema,
+  executeGetLiveObservatory,
+  executeVerifyReceiptLookup,
+  executeWiresealCanRun,
+  LIVE_OBSERVATORY_INPUT_SCHEMA,
+  LIVE_OBSERVATORY_OUTPUT_SCHEMA,
+  LiveObservatoryArgsSchema,
+  loadMcpLiveCatalog,
+  VERIFY_RECEIPT_INPUT_SCHEMA,
+  VERIFY_RECEIPT_OUTPUT_SCHEMA,
+  VerifyReceiptArgsSchema,
+  WIRESEAL_CAN_RUN_TOOL_DEFINITION,
+} from '../lib/mcp-shared.js';
 import { loadUserRoutingPresets, resolvePresetPreflight } from '../lib/combos.js';
 import {
   acquireQuotaLease,
@@ -89,12 +94,11 @@ import {
   executeRoutedInference,
   isNeverStopHeaderEnabled,
   isWiresealModelAllowedByPrincipal,
-  loadUnifiedModelStatusMap,
   parseProviderRoutingPreferences,
   planRouteExecution,
   RouteResolutionError,
 } from '../lib/router.js';
-import { getGatewayJwks, getSigningKeyMaterial, SigningKeyUnavailableError } from '../lib/signing.js';
+import { getSigningKeyMaterial, SigningKeyUnavailableError } from '../lib/signing.js';
 import { inspectOpenAiCompletionToolCalls } from '../lib/tool-safety.js';
 import {
   SecurityPolicyError,
@@ -180,7 +184,6 @@ const MCP_TOOL_ERROR_OUTPUT_PROPERTIES = {
 
 const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
 const MAX_MCP_BATCH_SIZE = 50;
-const RECEIPT_ID_REGEX = /^rcpt_[A-Za-z0-9_-]{16,64}$/;
 const TOKEN_EXPIRY_WARN_MS = 7 * 24 * 60 * 60 * 1000;
 
 const ToolsCallParamsSchema = z.object({
@@ -193,10 +196,6 @@ const ListLiveModelsArgsSchema = z.object({
   zdr_only: z.boolean().optional().default(false),
   connected_only: z.boolean().optional(),
   include_unconnected: z.boolean().optional(),
-});
-
-const VerifyReceiptArgsSchema = z.object({
-  receipt_id: z.string().min(1),
 });
 
 const DelegateSubtaskArgsSchema = z.object({
@@ -309,6 +308,7 @@ export const MCP_RESOURCE_DEFINITIONS = [
       'Markdown guide and copy-paste curl examples for the zero-auth, zero-spend deterministic sandbox environment (/v1/sandbox/*).',
     mimeType: 'text/markdown',
   },
+  ...MCP_APP_RESOURCE_DEFINITIONS,
 ] as const;
 
 export const MCP_TOOL_DEFINITIONS = [
@@ -323,6 +323,7 @@ export const MCP_TOOL_DEFINITIONS = [
       idempotentHint: true,
       openWorldHint: false,
     },
+    _meta: buildMcpAppToolMeta(MCP_APP_URIS.MODEL_PICKER),
     inputSchema: {
       type: 'object',
       properties: {
@@ -472,51 +473,9 @@ export const MCP_TOOL_DEFINITIONS = [
       idempotentHint: true,
       openWorldHint: false,
     },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        receipt_id: {
-          type: 'string',
-          description: 'Wireseal receipt ID starting with rcpt_.',
-        },
-      },
-      required: ['receipt_id'],
-      additionalProperties: false,
-    },
-    outputSchema: {
-      type: 'object',
-      properties: {
-        ok: { type: 'boolean', description: 'True when all cryptographic and model-match checks succeeded.' },
-        receipt_id: { type: 'string' },
-        signature_valid: { type: 'boolean' },
-        model_match_valid: { type: 'boolean' },
-        silent_swap_detected: { type: 'boolean' },
-        key_id: { type: 'string' },
-        merkle: {
-          type: 'object',
-          properties: {
-            checked: { type: 'boolean' },
-            checkpoint_valid: { type: ['boolean', 'null'] },
-            inclusion_valid: { type: ['boolean', 'null'] },
-            index: { type: ['integer', 'null'] },
-            tree_size: { type: ['integer', 'null'] },
-            root_hash_base64: { type: ['string', 'null'] },
-          },
-          required: ['checked', 'checkpoint_valid', 'inclusion_valid'],
-        },
-        receipt: { type: 'object' },
-        errors: { type: 'array', items: { type: 'string' } },
-      },
-      required: [
-        'ok',
-        'receipt_id',
-        'signature_valid',
-        'model_match_valid',
-        'silent_swap_detected',
-        'merkle',
-        'errors',
-      ],
-    },
+    _meta: buildMcpAppToolMeta(MCP_APP_URIS.RECEIPT_VERIFIER),
+    inputSchema: VERIFY_RECEIPT_INPUT_SCHEMA,
+    outputSchema: VERIFY_RECEIPT_OUTPUT_SCHEMA,
   },
   {
     name: 'wireseal_check_pool_health',
@@ -1152,6 +1111,22 @@ export const MCP_TOOL_DEFINITIONS = [
       ],
     },
   },
+  {
+    name: 'wireseal_get_live_observatory',
+    description:
+      'Use without authentication to inspect live 24-hour provider telemetry, p50 TTFT, throughput, success and 429 rates, and silent-swap integrity alerts across Wireseal zero-card AI providers with an interactive SEP-1865 Live Observatory UI.',
+    annotations: {
+      title: 'Get Live Provider Observatory',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    _meta: buildMcpAppToolMeta(MCP_APP_URIS.LIVE_OBSERVATORY),
+    inputSchema: LIVE_OBSERVATORY_INPUT_SCHEMA,
+    outputSchema: LIVE_OBSERVATORY_OUTPUT_SCHEMA,
+  },
+  WIRESEAL_CAN_RUN_TOOL_DEFINITION,
 ] as const;
 
 export function buildGatewayMcpServerCard(options?: McpServerCardOriginOptions) {
@@ -1188,6 +1163,7 @@ export function buildGatewayMcpServerCard(options?: McpServerCardOriginOptions) 
     capabilities: {
       tools: { listChanged: false },
       resources: { subscribe: false, listChanged: false },
+      extensions: MCP_APP_EXTENSION_CAPABILITY,
     },
     resources: MCP_RESOURCE_DEFINITIONS.map((r) => ({ ...r })),
     authentication: {
@@ -1202,6 +1178,7 @@ export function buildGatewayMcpServerCard(options?: McpServerCardOriginOptions) 
       inputSchema: t.inputSchema,
       outputSchema: t.outputSchema,
       annotations: t.annotations,
+      ...('_meta' in t ? { _meta: t._meta } : {}),
     })),
   };
 }
@@ -1463,55 +1440,6 @@ async function requireAuthenticatedApiKey(
   return { ok: true, principal: auth.principal };
 }
 
-async function loadMcpLiveCatalog(c: Context<AppEnv>, nowMs: number) {
-  const runtime = c.get('runtime');
-  const [statusMap, catalogSync, activeOutages, healthSnapshot] = await Promise.all([
-    loadUnifiedModelStatusMap(c.env, nowMs),
-    fetchLiveMultiProviderCatalogSync({
-      env: c.env,
-      fetchImpl: runtime.fetchImpl,
-      nowMs,
-      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
-    }),
-    readActiveProviderOutages(c.env, nowMs),
-    readModelHealthSnapshot(c.env, nowMs),
-  ]);
-
-  const isHealthPruned = (healthEntry: ModelHealthEntry | undefined): boolean =>
-    healthEntry !== undefined &&
-    (healthEntry.state === 'pruned' ||
-      (healthEntry.totalRoutes > 0 && healthEntry.healthyRoutes === 0));
-
-  const isRouteHealthyAndLive = (
-    route: UpstreamRoute,
-    healthEntry: ModelHealthEntry | undefined,
-  ): boolean => {
-    const routeKey = `${route.provider}:${route.upstreamModelId}`;
-    if (healthEntry?.routes?.[routeKey]?.state === 'pruned') return false;
-    return isRouteLiveAvailable(route, catalogSync, activeOutages, nowMs);
-  };
-
-  const isModelHealthyAndLive = (
-    model: WiresealModel,
-    zdrOnlyFlag = false,
-    restrictProvider?: UpstreamProviderId,
-  ): boolean => {
-    const entry = statusMap.get(model.id);
-    const healthEntry = healthSnapshot?.models[model.id];
-    if (isHealthPruned(healthEntry)) return false;
-    if (entry?.liveAvailable === false) return false;
-    if (!isModelLiveAvailable(model, catalogSync, activeOutages, nowMs)) return false;
-    return model.routes.some(
-      (r) =>
-        (!zdrOnlyFlag || r.privacyPolicy === 'zdr') &&
-        (!restrictProvider || r.provider === restrictProvider) &&
-        isRouteHealthyAndLive(r, healthEntry),
-    );
-  };
-
-  return { statusMap, catalogSync, healthSnapshot, isRouteHealthyAndLive, isModelHealthyAndLive };
-}
-
 async function handleListLiveModelsTool(
   c: Context<AppEnv>,
   id: JsonRpcId,
@@ -1761,18 +1689,6 @@ async function handleListLiveModelsTool(
   );
 }
 
-function buildVerifyReceiptFailurePayload(receiptId: string, errorMessage: string) {
-  return {
-    ok: false,
-    receipt_id: receiptId,
-    signature_valid: false,
-    model_match_valid: false,
-    silent_swap_detected: false,
-    merkle: { checked: false, checkpoint_valid: null, inclusion_valid: null },
-    errors: [errorMessage],
-  };
-}
-
 async function handleVerifyReceiptTool(
   c: Context<AppEnv>,
   id: JsonRpcId,
@@ -1782,193 +1698,44 @@ async function handleVerifyReceiptTool(
   if (!parsed.success) {
     return jsonRpcError(id, -32602, 'Invalid arguments: receipt_id is required.', 200);
   }
-  const receiptId = parsed.data.receipt_id.trim();
-  if (!RECEIPT_ID_REGEX.test(receiptId)) {
-    return jsonRpcResult(
+  const verified = await executeVerifyReceiptLookup(c, parsed.data.receipt_id);
+  return jsonRpcResult(id, mcpToolPayload(verified.payload, !verified.ok));
+}
+
+async function handleGetLiveObservatoryTool(
+  c: Context<AppEnv>,
+  id: JsonRpcId,
+  rawArgs: Record<string, unknown>,
+): Promise<Response> {
+  const parsed = LiveObservatoryArgsSchema.safeParse(rawArgs);
+  if (!parsed.success) {
+    return jsonRpcError(
       id,
-      mcpToolPayload(
-        buildVerifyReceiptFailurePayload(
-          receiptId,
-          'Invalid Wireseal receipt ID format (expected rcpt_...).',
-        ),
-        true,
-      ),
+      -32602,
+      `Invalid arguments: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
+      200,
     );
   }
+  const snapshot = await executeGetLiveObservatory(c, parsed.data);
+  return jsonRpcResult(id, mcpToolPayload(snapshot));
+}
 
-  const runtime = c.get('runtime');
-  const store = resolveReceiptStore(c.env, runtime.receiptStore);
-  if (!store) {
-    return jsonRpcResult(
+async function handleCanRunTool(
+  c: Context<AppEnv>,
+  id: JsonRpcId,
+  rawArgs: Record<string, unknown>,
+): Promise<Response> {
+  const parsed = CanRunArgsSchema.safeParse(rawArgs);
+  if (!parsed.success) {
+    return jsonRpcError(
       id,
-      mcpToolPayload(
-        buildVerifyReceiptFailurePayload(
-          receiptId,
-          'Receipt store is not configured on gateway.',
-        ),
-        true,
-      ),
+      -32602,
+      `Invalid arguments: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
+      200,
     );
   }
-
-  const receipt = await store.getReceipt(receiptId);
-  if (!receipt) {
-    return jsonRpcResult(
-      id,
-      mcpToolPayload(
-        buildVerifyReceiptFailurePayload(
-          receiptId,
-          `Receipt "${receiptId}" was not found or has expired.`,
-        ),
-        true,
-      ),
-    );
-  }
-
-  const errors: string[] = [];
-  let signatureValid = false;
-  let jwks;
-  try {
-    jwks = await getGatewayJwks(c.env);
-  } catch (err) {
-    return jsonRpcResult(
-      id,
-      mcpToolPayload(
-        buildVerifyReceiptFailurePayload(
-          receiptId,
-          err instanceof Error ? err.message : 'Signing JWKS unavailable.',
-        ),
-        true,
-      ),
-    );
-  }
-
-  const publicKeys: Array<{ readonly kid: string; readonly key: CryptoKey }> = [];
-  for (const jwk of jwks.keys) {
-    try {
-      const key = await importPublicKeyFromJwk(jwk, true);
-      publicKeys.push({ kid: jwk.kid, key });
-    } catch {
-      // ignore malformed secondary JWK
-    }
-  }
-
-  const matchingKey = publicKeys.find((k) => k.kid === receipt.keyId);
-  if (!matchingKey) {
-    errors.push(`Signing key "${receipt.keyId}" not found in active JWKS.`);
-  } else {
-    signatureValid = await verifyReceipt(receipt, matchingKey.key);
-    if (!signatureValid) {
-      errors.push('Ed25519 signature verification failed.');
-    }
-  }
-
-  const modelMatch = isValidReceiptModelMatch(receipt);
-  if (!modelMatch.ok) {
-    errors.push(modelMatch.reason ?? 'Model match verification failed.');
-  }
-
-  let merkleChecked = false;
-  let checkpointValid: boolean | null = null;
-  let inclusionValid: boolean | null = null;
-  let merkleTreeSize: number | null = null;
-  let merkleRootBase64: string | null = receipt.merkleRoot ?? null;
-
-  if (typeof receipt.merkleIndex === 'number') {
-    merkleChecked = true;
-    const checkpointOrigin =
-      c.env.TLOG_ORIGIN?.trim() || c.env.WIRESEAL_ORIGIN?.trim() || DEFAULT_TLOG_ORIGIN;
-    const checkpoint = await store.getCheckpoint(checkpointOrigin);
-    if (!checkpoint) {
-      checkpointValid = false;
-      inclusionValid = false;
-      errors.push('Receipt references a merkleIndex, but no C2SP checkpoint was found in store.');
-    } else {
-      checkpointValid = false;
-      let verifiedRootBytes: Uint8Array<ArrayBuffer> | null = null;
-      for (const candidate of publicKeys) {
-        const cpRes = await verifyCheckpoint(checkpoint.note, candidate.key, checkpointOrigin);
-        if (cpRes.valid && cpRes.rootHash && cpRes.treeSize !== undefined) {
-          checkpointValid = true;
-          verifiedRootBytes = cpRes.rootHash;
-          merkleTreeSize = cpRes.treeSize;
-          merkleRootBase64 = bytesToBase64(cpRes.rootHash);
-          break;
-        }
-      }
-
-      if (!checkpointValid || !verifiedRootBytes || merkleTreeSize === null) {
-        inclusionValid = false;
-        errors.push('C2SP Merkle checkpoint signature verification failed.');
-      } else if (receipt.merkleIndex < 0 || receipt.merkleIndex >= merkleTreeSize) {
-        inclusionValid = false;
-        errors.push(
-          `Receipt merkleIndex ${receipt.merkleIndex} is out of bounds for tree size ${merkleTreeSize}.`,
-        );
-      } else {
-        try {
-          const {
-            signature: _sig,
-            merkleIndex: _idx,
-            merkleRoot: _root,
-            ...corePayload
-          } = receipt;
-          const expectedLeafHash = await hashLeaf(canonicalReceiptPayload(corePayload));
-          const proofHashes = await buildInclusionProofFromTiles(
-            receipt.merkleIndex,
-            merkleTreeSize,
-            (tilePath) => store.getTile(tilePath),
-          );
-          inclusionValid = await verifyInclusionProof(
-            expectedLeafHash,
-            receipt.merkleIndex,
-            merkleTreeSize,
-            proofHashes,
-            verifiedRootBytes,
-          );
-          if (!inclusionValid) {
-            errors.push('C2SP Merkle inclusion proof verification failed.');
-          }
-        } catch (err) {
-          inclusionValid = false;
-          errors.push(
-            `C2SP Merkle inclusion proof error: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }
-    }
-  }
-
-  const ok =
-    signatureValid &&
-    modelMatch.ok &&
-    errors.length === 0 &&
-    (!merkleChecked || (checkpointValid === true && inclusionValid === true));
-
-  return jsonRpcResult(
-    id,
-    mcpToolPayload(
-      {
-        ok,
-        receipt_id: receipt.receiptId,
-        signature_valid: signatureValid,
-        model_match_valid: modelMatch.ok,
-        silent_swap_detected: !modelMatch.ok || receipt.silentSwapDetected === true,
-        key_id: receipt.keyId,
-        merkle: {
-          checked: merkleChecked,
-          checkpoint_valid: checkpointValid,
-          inclusion_valid: inclusionValid,
-          index: receipt.merkleIndex ?? null,
-          tree_size: merkleTreeSize,
-          root_hash_base64: merkleRootBase64,
-        },
-        receipt,
-        errors,
-      },
-      !ok,
-    ),
-  );
+  const decision = await executeWiresealCanRun(c, parsed.data);
+  return jsonRpcResult(id, mcpToolPayload(decision));
 }
 
 async function handleCheckPoolHealthTool(
@@ -3083,6 +2850,22 @@ async function handleReadMcpResource(
     return jsonRpcError(id, -32602, 'Invalid params: expected { uri: string }.', 200);
   }
   const origin = getRequestOrigin(c);
+  const webOrigin = resolveWebOriginForOAuth(origin, c.env);
+
+  const appResource = readMcpAppResource(uri, {
+    gatewayOrigin: origin,
+    webOrigin,
+    toolNames: {
+      listModels: 'wireseal_list_live_models',
+      verifyReceipt: 'wireseal_verify_receipt',
+      liveObservatory: 'wireseal_get_live_observatory',
+    },
+  });
+  if (appResource) {
+    return jsonRpcResult(id, {
+      contents: [appResource],
+    });
+  }
 
   if (uri === 'wireseal://catalog/models') {
     const runtime = c.get('runtime');
@@ -3340,7 +3123,9 @@ async function dispatchSingleJsonRpcInner(
         capabilities: {
           tools: { listChanged: false },
           resources: { subscribe: false, listChanged: false },
+          extensions: MCP_APP_EXTENSION_CAPABILITY,
         },
+        mcpApps: MCP_APP_DISCOVERY_DESCRIPTOR,
         serverInfo: {
           name: MCP_SERVER_NAME,
           title: MCP_SERVER_TITLE,
@@ -3371,6 +3156,7 @@ async function dispatchSingleJsonRpcInner(
         capabilities: {
           tools: { listChanged: false },
           resources: { subscribe: false, listChanged: false },
+          extensions: MCP_APP_EXTENSION_CAPABILITY,
         },
         serverInfo: {
           name: MCP_SERVER_NAME,
@@ -3506,6 +3292,10 @@ async function dispatchSingleJsonRpcInner(
         }
         case 'wireseal_transcribe_audio':
           return handleTranscribeAudioTool(c, id, toolArgs, preAuthenticatedPrincipal);
+        case 'wireseal_get_live_observatory':
+          return handleGetLiveObservatoryTool(c, id, toolArgs);
+        case 'wireseal_can_run':
+          return handleCanRunTool(c, id, toolArgs);
         default:
           return jsonRpcError(id, -32602, `Unknown MCP tool "${name}".`, 200);
       }
@@ -3559,12 +3349,14 @@ export const mcpRoute = new Hono<AppEnv>()
         serverCard: `${origin}/mcp/server-card`,
         oauthProtectedResource: `${origin}/.well-known/oauth-protected-resource`,
         instructions: MCP_SERVER_INSTRUCTIONS,
+        mcpApps: MCP_APP_DISCOVERY_DESCRIPTOR,
         tools: MCP_TOOL_DEFINITIONS.map((t) => ({
           name: t.name,
           description: t.description,
           inputSchema: t.inputSchema,
           outputSchema: t.outputSchema,
           annotations: t.annotations,
+          ...('_meta' in t ? { _meta: t._meta } : {}),
         })),
       },
       200,

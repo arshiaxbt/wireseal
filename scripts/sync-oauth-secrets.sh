@@ -77,6 +77,17 @@ else
   echo "Skipping KADO_OAUTH_CLIENT_ID (empty in .env.oauth.local)"
 fi
 
+if [ -n "${KADO_OAUTH_CLIENT_SECRET:-}" ]; then
+  for stage in production staging; do
+    for app in apps/web apps/gateway; do
+      push_secret "${app}" "wrangler.${stage}.local.jsonc" "${stage}" "KADO_OAUTH_CLIENT_SECRET" "${KADO_OAUTH_CLIENT_SECRET}"
+    done
+  done
+  SYNCED=$((SYNCED + 1))
+else
+  echo "Skipping KADO_OAUTH_CLIENT_SECRET (empty in .env.oauth.local)"
+fi
+
 if [ "${SYNCED}" -eq 0 ]; then
   echo "No non-empty OAuth secrets found in .env.oauth.local. Edit the file and re-run."
   exit 1

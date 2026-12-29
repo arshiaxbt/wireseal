@@ -1820,18 +1820,10 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         }
       }
       if (prunedRetentionCutoffDay !== null) {
-        for (const cacheKey of this.telemetryCache.keys()) {
-          const sepIdx = cacheKey.lastIndexOf(':');
-          const entryDay = sepIdx >= 0 ? cacheKey.slice(sepIdx + 1) : '';
-          if (entryDay && entryDay < prunedRetentionCutoffDay) {
-            this.telemetryCache.delete(cacheKey);
-          }
-        }
-        for (const cacheKey of this.userDayCache.keys()) {
-          const sepIdx = cacheKey.lastIndexOf(':');
-          const entryDay = sepIdx >= 0 ? cacheKey.slice(sepIdx + 1) : '';
-          if (entryDay && entryDay < prunedRetentionCutoffDay) {
-            this.userDayCache.delete(cacheKey);
+        for (const cache of [this.telemetryCache, this.userDayCache, this.keyDayCache]) {
+          for (const cacheKey of cache.keys()) {
+            const entryDay = cacheKey.slice(cacheKey.lastIndexOf(':') + 1);
+            if (entryDay && entryDay < prunedRetentionCutoffDay) cache.delete(cacheKey);
           }
         }
         for (const entryDay of this.globalDayCache.keys()) {
@@ -4922,19 +4914,23 @@ export async function acquireQuotaLease(
   env: GatewayBindings,
   input: AcquireQuotaInput,
 ): Promise<AcquireQuotaResult> {
-  const stub = getShardedUserStub(env, input.userId);
-  if (!stub) {
-    return defaultFallbackLimiter.acquire(env, input);
-  }
-  if (typeof stub.acquire === 'function') {
-    return (await stub.acquire(input)) as AcquireQuotaResult;
-  }
-  const response = await stub.fetch('https://quota-do/acquire', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  return (await response.json()) as AcquireQuotaResult;
+  return runWithQuotaDoRetry(
+    env,
+    input.userId,
+    'acquireQuotaLease',
+    async (stub) => {
+      if (typeof stub.acquire === 'function') {
+        return (await stub.acquire(input)) as AcquireQuotaResult;
+      }
+      const response = await stub.fetch('https://quota-do/acquire', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      return (await response.json()) as AcquireQuotaResult;
+    },
+    () => defaultFallbackLimiter.acquire(env, input),
+  );
 }
 
 export async function acquireQuotaWithCooldowns(
@@ -4972,78 +4968,90 @@ export async function releaseQuotaAndRecordCall(
   env: GatewayBindings,
   input: ReleaseAndRecordCallInput,
 ): Promise<ReleaseAndRecordCallResult> {
-  const stub = getShardedUserStub(env, input.userId);
-  if (!stub) {
-    return defaultFallbackLimiter.releaseAndRecordCall(input);
-  }
-  if (typeof stub.releaseAndRecordCall === 'function') {
-    return (await stub.releaseAndRecordCall(input)) as ReleaseAndRecordCallResult;
-  }
-  const response = await stub.fetch('https://quota-do/release-and-record', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  if (response.status === 404) {
-    const [release, telemetry] = await Promise.all([
-      releaseQuotaLease(env, {
-        userId: input.userId,
-        leaseId: input.leaseId,
-        actualTokens: input.actualTokens,
-        nowMs: input.nowMs,
-      }),
-      recordUserCompletedCall(env, {
-        userId: input.userId,
-        modelId: input.modelId,
-        provider: input.provider,
-        promptTokens: input.promptTokens,
-        completionTokens: input.completionTokens,
-        failoversDodged: input.failoversDodged,
-        upstreamRateLimit: input.upstreamRateLimit,
-        nowMs: input.nowMs,
-      }),
-    ]);
-    return { release, telemetry };
-  }
-  return (await response.json()) as ReleaseAndRecordCallResult;
+  return runWithQuotaDoRetry(
+    env,
+    input.userId,
+    'releaseQuotaAndRecordCall',
+    async (stub) => {
+      if (typeof stub.releaseAndRecordCall === 'function') {
+        return (await stub.releaseAndRecordCall(input)) as ReleaseAndRecordCallResult;
+      }
+      const response = await stub.fetch('https://quota-do/release-and-record', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      if (response.status === 404) {
+        const [release, telemetry] = await Promise.all([
+          releaseQuotaLease(env, {
+            userId: input.userId,
+            leaseId: input.leaseId,
+            actualTokens: input.actualTokens,
+            nowMs: input.nowMs,
+          }),
+          recordUserCompletedCall(env, {
+            userId: input.userId,
+            modelId: input.modelId,
+            provider: input.provider,
+            promptTokens: input.promptTokens,
+            completionTokens: input.completionTokens,
+            failoversDodged: input.failoversDodged,
+            upstreamRateLimit: input.upstreamRateLimit,
+            nowMs: input.nowMs,
+          }),
+        ]);
+        return { release, telemetry };
+      }
+      return (await response.json()) as ReleaseAndRecordCallResult;
+    },
+    () => defaultFallbackLimiter.releaseAndRecordCall(input),
+  );
 }
 
 export async function releaseQuotaLease(
   env: GatewayBindings,
   input: ReleaseQuotaInput,
 ): Promise<ReleaseQuotaResult> {
-  const stub = getShardedUserStub(env, input.userId ?? 'global-quota-coordinator');
-  if (!stub) {
-    return defaultFallbackLimiter.release(input);
-  }
-  if (typeof stub.release === 'function') {
-    return (await stub.release(input)) as ReleaseQuotaResult;
-  }
-  const response = await stub.fetch('https://quota-do/release', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  return (await response.json()) as ReleaseQuotaResult;
+  return runWithQuotaDoRetry(
+    env,
+    input.userId ?? 'global-quota-coordinator',
+    'releaseQuotaLease',
+    async (stub) => {
+      if (typeof stub.release === 'function') {
+        return (await stub.release(input)) as ReleaseQuotaResult;
+      }
+      const response = await stub.fetch('https://quota-do/release', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      return (await response.json()) as ReleaseQuotaResult;
+    },
+    () => defaultFallbackLimiter.release(input),
+  );
 }
 
 export async function setProviderCooldown(
   env: GatewayBindings,
   input: SetCooldownInput,
 ): Promise<CooldownRecord> {
-  const stub = getShardedUserStub(env, input.userId);
-  if (!stub) {
-    return defaultFallbackLimiter.setCooldown(input);
-  }
-  if (typeof stub.setCooldown === 'function') {
-    return (await stub.setCooldown(input)) as CooldownRecord;
-  }
-  const response = await stub.fetch('https://quota-do/cooldown/set', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  return (await response.json()) as CooldownRecord;
+  return runWithQuotaDoRetry(
+    env,
+    input.userId,
+    'setProviderCooldown',
+    async (stub) => {
+      if (typeof stub.setCooldown === 'function') {
+        return (await stub.setCooldown(input)) as CooldownRecord;
+      }
+      const response = await stub.fetch('https://quota-do/cooldown/set', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      return (await response.json()) as CooldownRecord;
+    },
+    () => defaultFallbackLimiter.setCooldown(input),
+  );
 }
 
 export async function clearProviderCooldown(
@@ -5130,17 +5138,21 @@ export async function getUserDailyTelemetry(
   env: GatewayBindings,
   input: GetDailyTelemetryInput,
 ): Promise<UserDailyTelemetry> {
-  const stub = getShardedUserStub(env, input.userId);
-  if (!stub) {
-    return defaultFallbackLimiter.getDailyTelemetry(input);
-  }
-  if (typeof stub.getDailyTelemetry === 'function') {
-    return (await stub.getDailyTelemetry(input)) as UserDailyTelemetry;
-  }
-  const response = await stub.fetch('https://quota-do/telemetry/get', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  return (await response.json()) as UserDailyTelemetry;
+  return runWithQuotaDoRetry(
+    env,
+    input.userId,
+    'getUserDailyTelemetry',
+    async (stub) => {
+      if (typeof stub.getDailyTelemetry === 'function') {
+        return (await stub.getDailyTelemetry(input)) as UserDailyTelemetry;
+      }
+      const response = await stub.fetch('https://quota-do/telemetry/get', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      return (await response.json()) as UserDailyTelemetry;
+    },
+    () => defaultFallbackLimiter.getDailyTelemetry(input),
+  );
 }

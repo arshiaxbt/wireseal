@@ -1196,7 +1196,7 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
           callNum++;
           seenBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
           const content =
-            callNum === 1
+            callNum !== 2
               ? '```json\n{"status":"invalid_enum"}\n```'
               : '{"status":"ok","score":100,"tags":["verified"]}';
           return new Response(
@@ -1213,7 +1213,7 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
         },
       });
 
-      const repairedRes = await app.request(
+      const requestStructured = () => app.request(
         'http://api.wireseal.dev/v1/chat/completions',
         {
           method: 'POST',
@@ -1234,6 +1234,7 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
         env,
       );
 
+      const repairedRes = await requestStructured();
       expect(repairedRes.status).toBe(200);
       expect(callNum).toBe(2);
       expect(repairedRes.headers.get(WIRESEAL_HEADERS.STRUCTURED_OUTPUT)).toBe('repaired');
@@ -1248,6 +1249,11 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
       // Repair prompt contained the validation errors and schema!
       const repairMsgs = seenBodies[1]?.messages as Array<{ role: string; content: string }>;
       expect(repairMsgs[repairMsgs.length - 1]?.content).toContain('missing required property "score"');
+      const failed = await requestStructured();
+      expect(failed.headers.get(WIRESEAL_HEADERS.STRUCTURED_OUTPUT)).toBe('failed');
+      expect(await failed.json()).toMatchObject({
+        usage: { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 },
+      });
     });
 
     it('prioritizes JSON_SCHEMA_NATIVE_PROVIDERS in router.ts and emits X-Wireseal-Structured-Output: native', async () => {

@@ -81,20 +81,33 @@ import {
   type RedactionSession,
 } from '../lib/redact-shield.js';
 import { SigningKeyUnavailableError } from '../lib/signing.js';
-import { isNeverStopHeaderEnabled } from '../lib/router.js';
+import { isNeverStopHeaderEnabled, isRouteQuarantined, loadUnifiedModelStatusMap } from '../lib/router.js';
 import { parseRetryAfterSeconds } from '../lib/upstreams/types.js';
 
 const DEFAULT_MEDIA_TIMEOUT_MS = 45_000;
 const CARTESIA_API_VERSION = '2026-08-14';
 
-export function normalizeOpenRouterRerankEndpoint(rawBaseUrl?: string): string {
-  const normalized = (rawBaseUrl?.trim() || 'https://openrouter.ai/api/v1')
+function mediaEndpoint(base: string | undefined, fallback: string, path: string): string {
+  const root = (base?.trim() || fallback)
     .replace(/\/+$/, '')
-    .replace(/\/chat\/completions$/i, '')
-    .replace(/\/rerank$/i, '')
-    .replace(/\/+$/, '');
-  return `${normalized}/rerank`;
+    .replace(/\/(chat\/completions|rerank|embeddings|decisions)$/i, '');
+  return `${root}/${path}`;
 }
+
+function openRouterEndpoint(base: string | undefined, path: string): string {
+  return mediaEndpoint(base, 'https://openrouter.ai/api/v1', path);
+}
+
+function nvidiaEndpoint(base: string | undefined, path: string): string {
+  const fallback = path === 'embeddings' || path === 'decisions'
+    ? 'https://integrate.api.nvidia.com/v1' : 'https://ai.api.nvidia.com/v1';
+  return mediaEndpoint(base, fallback, path);
+}
+
+export function normalizeOpenRouterRerankEndpoint(rawBaseUrl?: string): string {
+  return openRouterEndpoint(rawBaseUrl, 'rerank');
+}
+
 export const MAX_AUDIO_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MiB cap for STT uploads
 const MAX_MEDIA_UPLOAD_BYTES = MAX_AUDIO_UPLOAD_BYTES;
 const MAX_MULTIPART_ENVELOPE_OVERHEAD_BYTES = 65_536;
@@ -574,9 +587,9 @@ function invalidMediaOutput(provider: UpstreamProviderId, message: string): Medi
   return new MediaUpstreamError({ provider, status: 502, code: 'invalid_upstream_response', message });
 }
 
-function validJobLocation(location: string): boolean {
+function validJobLocation(location: string, endpoint: string): boolean {
   try {
-    const url = new URL(location, 'https://ai.api.nvidia.com');
+    const url = new URL(location, endpoint);
     return /^https?:$/.test(url.protocol) && !url.username && !url.password &&
       !location.startsWith('//') && !location.includes('\\');
   } catch {
@@ -584,7 +597,7 @@ function validJobLocation(location: string): boolean {
   }
 }
 
-async function pendingNvidiaJob(res: Response): Promise<MediaUpstreamOutput> {
+async function pendingNvidiaJob(res: Response, endpoint: string): Promise<MediaUpstreamOutput> {
   const text = await res.text();
   const metadata: unknown = text.trim() ? JSON.parse(text) : {};
   const requestId = res.headers.get('nvcf-reqid') ?? (isRecord(metadata) ? metadata['nvcf-reqid'] : null);
@@ -594,7 +607,7 @@ async function pendingNvidiaJob(res: Response): Promise<MediaUpstreamOutput> {
     !isRecord(metadata) || metadata.error ||
     (requestId != null && (typeof requestId !== 'string' || !/^[\w.:-]{1,256}$/.test(requestId))) ||
     (!requestId && !location && metadata.status !== 'pending') ||
-    (location && !validJobLocation(location))
+    (location && !validJobLocation(location, endpoint))
   ) {
     throw invalidMediaOutput('nvidia-nim', 'Missing or invalid pending job metadata.');
   }
@@ -605,7 +618,7 @@ async function pendingNvidiaJob(res: Response): Promise<MediaUpstreamOutput> {
       ...(requestId ? { 'nvcf-reqid': requestId } : {}),
     })),
     contentType: 'application/json; charset=utf-8',
-    upstreamOrigin: 'https://ai.api.nvidia.com',
+    upstreamOrigin: new URL(endpoint).origin,
     upstreamRequestId: requestId ?? null,
     extraHeaders: {
       ...(requestId ? { 'nvcf-reqid': requestId } : {}),
@@ -834,7 +847,7 @@ export async function buildMediaCandidates(options: {
       ok: false,
       status: 404,
       code: 'model_not_found',
-      message: `Unknown Wireseal media model "${requestedModel}". Query GET /v1/models?include_media=true for live 2026 models.`,
+      message: `Unknown Wireseal media model "${requestedModel}". Query GET /v1/models?include_media=true for live models.`,
     };
   }
 
@@ -948,7 +961,7 @@ export async function buildMediaCandidates(options: {
     }
   }
 
-  const [cooldowns, activeOutages, healthSnapshot, cachedCatalog] = await Promise.all([
+  const [cooldowns, activeOutages, healthSnapshot, cachedCatalog, statuses] = await Promise.all([
     options.preloadedCooldowns !== undefined
       ? Promise.resolve(options.preloadedCooldowns)
       : getActiveProviderCooldowns(c.env, {
@@ -958,6 +971,7 @@ export async function buildMediaCandidates(options: {
     readActiveProviderOutages(c.env, nowMs),
     readModelHealthSnapshot(c.env, nowMs),
     readCachedCatalogSyncV2(c.env, nowMs),
+    loadUnifiedModelStatusMap(c.env, nowMs),
   ]);
   const active = new Map(
     cooldowns.filter((cd) => cd.cooldownUntilMs > nowMs).map((cd) => [`${cd.provider}:${cd.keyLabel}`, cd]),
@@ -969,7 +983,8 @@ export async function buildMediaCandidates(options: {
 
   for (const model of targetModels) {
     const healthEntry = healthSnapshot?.models[model.id];
-    const modelPruned = healthEntry?.state === 'pruned';
+    const status = statuses.get(model.id);
+    const modelPruned = healthEntry?.state === 'pruned' || status?.liveAvailable === false;
     const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
     for (const route of sortedRoutes) {
       if (zdrOnly && route.privacyPolicy !== 'zdr') continue;
@@ -985,7 +1000,7 @@ export async function buildMediaCandidates(options: {
         activeOutages,
         nowMs,
       );
-      if (routePruned || providerOffline) {
+      if (routePruned || providerOffline || isRouteQuarantined(status, route.provider)) {
         skippedOfflineOrPaused = true;
         offlinePausedProviders.add(route.provider);
         continue;
@@ -1013,7 +1028,7 @@ export async function buildMediaCandidates(options: {
     .map(([provider]) => provider);
 
   if (candidates.length === 0 && !cooled.size) {
-    if (zdrOnly) {
+    if (zdrOnly && !skippedOfflineOrPaused) {
       return {
         ok: false,
         status: 422,
@@ -1752,7 +1767,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
       400,
     );
   }
-  const validatedImage = imageCheck.image;
+  let validatedImage = imageCheck.image;
 
   const requestedModel =
     typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : 'wireseal/image';
@@ -1766,8 +1781,9 @@ mediaRoute.post('/v1/images/generations', async (c) => {
       principal: auth.principal,
     })
   ) {
-    const redacted = redactTextInMemory(rawPrompt, parseRedactMode(c.req.raw.headers));
+    const redacted = redactTextInMemory(rawPrompt, parseRedactMode(c.req.raw.headers), validatedImage);
     prompt = redacted.redactedText;
+    validatedImage = redacted.redactedMediaUrl;
     redactSession = redacted.session;
   }
   const runtime = c.get('runtime');
@@ -1787,7 +1803,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'nvidia-nim') {
-        const endpoint = `https://ai.api.nvidia.com/v1/genai/${upstreamModelId}`;
+        const endpoint = nvidiaEndpoint(c.env.NVIDIA_NIM_BASE_URL, `genai/${upstreamModelId}`);
         const { width, height } = parseSizeDimensions(
           typeof parsed.size === 'string' ? parsed.size : undefined,
         );
@@ -1809,7 +1825,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
           },
           body: JSON.stringify(nimBody),
         });
-        if (res.status === 202) return pendingNvidiaJob(res);
+        if (res.status === 202) return pendingNvidiaJob(res, endpoint);
         await assertUpstreamOk(res, provider, candidate.apiKey);
         const json = (await readJson(res)) as {
           artifacts?: Array<{ base64?: string }>;
@@ -1833,7 +1849,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
         return {
           body: new TextEncoder().encode(normalized),
           contentType: 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://ai.api.nvidia.com',
+          upstreamOrigin: new URL(endpoint).origin,
           upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
         };
       }
@@ -2668,6 +2684,26 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
 // ============================================================================
 // 4. POST /v1/embeddings (OpenAI-compatible Multimodal & Text Embeddings)
 // ============================================================================
+function validateEmbeddingUrls(input: unknown): void {
+  const pending = [input];
+  while (pending.length) {
+    const value = pending.pop();
+    if (!value || typeof value !== 'object') continue;
+    for (const [key, child] of Object.entries(value)) {
+      if (/^(file_?uri|image_url|url)$/i.test(key)) {
+        if (typeof child === 'string') {
+          assertSafeMediaInputUrl(child);
+          continue;
+        }
+        if (key !== 'image_url' || !isRecord(child) || typeof child.url !== 'string') {
+          throw new Error('Invalid media URL');
+        }
+      }
+      if (child && typeof child === 'object') pending.push(child);
+    }
+  }
+}
+
 mediaRoute.post('/v1/embeddings', async (c) => {
   const auth = await requireMediaAuth(c);
   if (!auth.ok) return auth.response;
@@ -2682,6 +2718,14 @@ mediaRoute.post('/v1/embeddings', async (c) => {
     );
   }
 
+  try {
+    validateEmbeddingUrls(parsed);
+  } catch {
+    return c.json({ error: {
+      code: 'unsafe_media_url', type: 'invalid_request_error',
+      message: 'Embedding media must use a public HTTPS URL or base64 data URI.',
+    } }, 400);
+  }
   if (parsed.encoding_format != null && !['float', 'base64'].includes(String(parsed.encoding_format))) {
     return c.json({ error: { code: 'invalid_encoding_format', message: 'Expected float or base64.' } }, 400);
   }
@@ -2875,8 +2919,8 @@ mediaRoute.post('/v1/embeddings', async (c) => {
         provider === 'gonka'
       ) {
         const endpointMap: Record<'openrouter' | 'nvidia-nim' | 'vaaya' | 'gonka', string> = {
-          openrouter: 'https://openrouter.ai/api/v1/embeddings',
-          'nvidia-nim': 'https://integrate.api.nvidia.com/v1/embeddings',
+          openrouter: openRouterEndpoint(c.env.OPENROUTER_BASE_URL, 'embeddings'),
+          'nvidia-nim': nvidiaEndpoint(c.env.NVIDIA_NIM_BASE_URL, 'embeddings'),
           vaaya: 'https://vaaya.ai/api/llm/v1/embeddings',
           gonka: 'https://proxy.gonkabroker.com/v1/embeddings',
         };
@@ -3118,7 +3162,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
       }
 
       if (provider === 'nvidia-nim') {
-        const endpoint = `https://ai.api.nvidia.com/v1/retrieval/${upstreamModelId}/reranking`;
+        const endpoint = nvidiaEndpoint(c.env.NVIDIA_NIM_BASE_URL, `retrieval/${upstreamModelId}/reranking`);
         const passages = effectiveDocuments.map((doc) => ({
           text: typeof doc === 'string' ? doc : JSON.stringify(doc),
         }));
@@ -3147,7 +3191,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
         return {
           body: new TextEncoder().encode(normalized),
           contentType: 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://ai.api.nvidia.com',
+          upstreamOrigin: new URL(endpoint).origin,
           upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
         };
       }
@@ -3221,7 +3265,7 @@ mediaRoute.post('/v1/ocr', async (c) => {
   const jsonBody = await readJsonMediaBody(c);
   if (!jsonBody.ok) return jsonBody.response;
   const { text: rawBodyText, parsed } = jsonBody;
-  const imageUrl =
+  let imageUrl =
     typeof parsed.image_url === 'string'
       ? parsed.image_url.trim()
       : Array.isArray(parsed.input) && typeof (parsed.input[0] as { url?: unknown })?.url === 'string'
@@ -3258,8 +3302,9 @@ mediaRoute.post('/v1/ocr', async (c) => {
       principal: auth.principal,
     })
   ) {
-    const redacted = redactUnknownJsonValue(parsed, parseRedactMode(c.req.raw.headers));
+    const redacted = redactUnknownJsonValue({ ...parsed, image_url: imageUrl }, parseRedactMode(c.req.raw.headers));
     effectiveParsed = redacted.value;
+    imageUrl = redacted.value.image_url;
     redactSession = redacted.session;
   }
 
@@ -3278,7 +3323,7 @@ mediaRoute.post('/v1/ocr', async (c) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'nvidia-nim') {
-        const endpoint = `https://ai.api.nvidia.com/v1/cv/${upstreamModelId}`;
+        const endpoint = nvidiaEndpoint(c.env.NVIDIA_NIM_BASE_URL, `cv/${upstreamModelId}`);
         const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
@@ -3337,7 +3382,7 @@ mediaRoute.post('/v1/ocr', async (c) => {
         return {
           body: new TextEncoder().encode(normalized),
           contentType: 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://ai.api.nvidia.com',
+          upstreamOrigin: new URL(endpoint).origin,
           upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
         };
       }
@@ -3492,7 +3537,7 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
       400,
     );
   }
-  const validatedImage = imageCheck.image;
+  let validatedImage = imageCheck.image;
   const hasImage = Boolean(validatedImage);
   if (!rawPrompt && !hasImage) {
     return c.json(
@@ -3507,15 +3552,15 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
   let prompt = rawPrompt;
   let redactSession: RedactionSession | null = null;
   if (
-    rawPrompt &&
     isRedactEnabled({
       headers: c.req.raw.headers,
       modifiers: parsedSlug.modifiers,
       principal: auth.principal,
     })
   ) {
-    const redacted = redactTextInMemory(rawPrompt, parseRedactMode(c.req.raw.headers));
+    const redacted = redactTextInMemory(rawPrompt, parseRedactMode(c.req.raw.headers), validatedImage);
     prompt = redacted.redactedText;
+    validatedImage = redacted.redactedMediaUrl;
     redactSession = redacted.session;
   }
 
@@ -3531,7 +3576,7 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
       const { provider, upstreamModelId } = candidate.route;
 
       if (provider === 'nvidia-nim') {
-        const endpoint = `https://ai.api.nvidia.com/v1/genai/${upstreamModelId}`;
+        const endpoint = nvidiaEndpoint(c.env.NVIDIA_NIM_BASE_URL, `genai/${upstreamModelId}`);
         const trellisBody: Record<string, unknown> = {
           ...(prompt ? { prompt } : {}),
           ...(validatedImage ? { image: validatedImage } : {}),
@@ -3556,7 +3601,7 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://ai.api.nvidia.com',
+          upstreamOrigin: new URL(endpoint).origin,
           upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
         };
       }
@@ -3595,7 +3640,7 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
       400,
     );
   }
-  const validatedImage = imageCheck.image;
+  let validatedImage = imageCheck.image;
 
   const requestedModel =
     typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : 'nvidia/cosmos-3';
@@ -3609,8 +3654,9 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
       principal: auth.principal,
     })
   ) {
-    const redacted = redactTextInMemory(rawPrompt, parseRedactMode(c.req.raw.headers));
+    const redacted = redactTextInMemory(rawPrompt, parseRedactMode(c.req.raw.headers), validatedImage);
     prompt = redacted.redactedText;
+    validatedImage = redacted.redactedMediaUrl;
     redactSession = redacted.session;
   }
 
@@ -3625,7 +3671,7 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
     invoker: async (candidate, fetchMedia) => {
       const { provider, upstreamModelId } = candidate.route;
       if (provider === 'nvidia-nim') {
-        const endpoint = `https://ai.api.nvidia.com/v1/genai/${upstreamModelId}`;
+        const endpoint = nvidiaEndpoint(c.env.NVIDIA_NIM_BASE_URL, `genai/${upstreamModelId}`);
         const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
@@ -3638,13 +3684,13 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
             ...(validatedImage !== undefined ? { image: validatedImage } : {}),
           }),
         });
-        if (res.status === 202) return pendingNvidiaJob(res);
+        if (res.status === 202) return pendingNvidiaJob(res, endpoint);
         await assertUpstreamOk(res, provider, candidate.apiKey);
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://ai.api.nvidia.com',
+          upstreamOrigin: new URL(endpoint).origin,
           upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
         };
       }
@@ -3883,7 +3929,7 @@ mediaRoute.post('/v1/decisions', async (c) => {
       }
 
       if (provider === 'openrouter') {
-        const endpoint = 'https://openrouter.ai/api/v1/decisions';
+        const endpoint = openRouterEndpoint(c.env.OPENROUTER_BASE_URL, 'decisions');
         const openRouterExtras = filterDecisionExtrasForProvider(passthroughExtras, 'openrouter');
         const res = await fetchMedia(endpoint, {
           method: 'POST',
@@ -3906,13 +3952,13 @@ mediaRoute.post('/v1/decisions', async (c) => {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://openrouter.ai',
+          upstreamOrigin: new URL(endpoint).origin,
           upstreamRequestId: res.headers.get('x-request-id'),
         };
       }
 
       if (provider === 'nvidia-nim') {
-        const endpoint = 'https://integrate.api.nvidia.com/v1/decisions';
+        const endpoint = nvidiaEndpoint(c.env.NVIDIA_NIM_BASE_URL, 'decisions');
         const nimExtras = filterDecisionExtrasForProvider(passthroughExtras, 'nvidia-nim');
         const res = await fetchMedia(endpoint, {
           method: 'POST',
@@ -3933,7 +3979,7 @@ mediaRoute.post('/v1/decisions', async (c) => {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
           contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
-          upstreamOrigin: 'https://integrate.api.nvidia.com',
+          upstreamOrigin: new URL(endpoint).origin,
           upstreamRequestId: res.headers.get('nvcf-reqid') ?? res.headers.get('x-request-id'),
         };
       }

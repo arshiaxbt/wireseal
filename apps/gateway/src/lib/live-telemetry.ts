@@ -5,7 +5,7 @@ import {
   PROVIDER_LIST,
   PROVIDER_METADATA,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
-  type PassiveModelMetrics,
+  type ReceiptRouteMetrics,
   type ReceiptStore,
   type UpstreamProviderId,
 } from '@wireseal/shared';
@@ -74,6 +74,7 @@ export interface ObservatoryProviderRow {
   readonly authMode: 'oauth' | 'zero-signup' | 'byok';
   readonly zdr: boolean;
   readonly activeModelsCount: number;
+  readonly silentSwapCount24h: number;
   readonly observedCalls24h: number;
   readonly successRatePct: number | null;
   readonly rateLimit429Pct: number | null;
@@ -100,7 +101,7 @@ export interface ObservatorySnapshot {
   readonly object: 'observatory_snapshot';
   readonly generated_at: string;
   readonly window: '24h';
-  readonly data_source: 'analytics-engine' | 'live-rolling-kv' | 'catalog-baseline';
+  readonly data_source: 'analytics-engine' | 'live-rolling-kv' | 'receipt-store' | 'catalog-baseline';
   readonly summary: {
     readonly total_providers: number;
     readonly zdr_providers: number;
@@ -781,15 +782,25 @@ export async function buildObservatorySnapshot(options: {
 }): Promise<ObservatorySnapshot> {
   const { env, fetchImpl, nowMs, receiptStore } = options;
   const since24hIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+  const untilIso = new Date(nowMs).toISOString();
 
-  const [aeMap, kvPayload, catalogSync, passiveByModel] = await Promise.all([
+  const [aeMap, kvPayload, catalogSync, receiptRoutes] = await Promise.all([
     queryCloudflareAnalyticsEngine24h(env, fetchImpl),
     loadRollingPayloadFromKv(env, nowMs),
     fetchLiveMultiProviderCatalogSync({ env, fetchImpl, nowMs }).catch(() => null),
-    receiptStore
-      ? receiptStore.getPassiveMetrics24h(since24hIso).catch((): Record<string, PassiveModelMetrics> => ({}))
-      : Promise.resolve<Record<string, PassiveModelMetrics>>({}),
+    receiptStore?.getRouteMetrics24h?.(since24hIso, untilIso)
+      .catch((): ReceiptRouteMetrics[] => []) ?? [],
   ]);
+
+  const receiptTotals = new Map<string, { calls: number; successes: number; swaps: number; latest: string }>();
+  for (const route of receiptRoutes) {
+    const totals = receiptTotals.get(route.provider) ?? { calls: 0, successes: 0, swaps: 0, latest: '' };
+    totals.calls += route.observedCalls24h;
+    totals.successes += route.successCount24h;
+    totals.swaps += route.silentSwapCount24h;
+    if (route.lastObservedAt > totals.latest) totals.latest = route.lastObservedAt;
+    receiptTotals.set(route.provider, totals);
+  }
 
   // Count active models per provider from catalog
   const activeModelsPerProvider = new Map<UpstreamProviderId, number>();
@@ -811,6 +822,8 @@ export async function buildObservatorySnapshot(options: {
     dataSource = 'analytics-engine';
   } else if (kvPayload && Object.keys(kvPayload.providers).length > 0) {
     dataSource = 'live-rolling-kv';
+  } else if (receiptRoutes.length) {
+    dataSource = 'receipt-store';
   }
 
   const providerRows: ObservatoryProviderRow[] = [];
@@ -824,9 +837,10 @@ export async function buildObservatorySnapshot(options: {
     const pid = provMeta.id;
     const ae = aeMap?.get(pid);
     const kv = kvPayload?.providers[pid];
+    const receipts = receiptTotals.get(pid);
 
-    const calls = ae ? Math.round(Number(ae.calls) || 0) : kv?.calls24h ?? 0;
-    const successes = ae ? Math.round(Number(ae.successes) || 0) : kv?.successes24h ?? 0;
+    const calls = ae ? Math.round(Number(ae.calls) || 0) : kv?.calls24h ?? receipts?.calls ?? 0;
+    const successes = ae ? Math.round(Number(ae.successes) || 0) : kv?.successes24h ?? receipts?.successes ?? 0;
     const rl429 = ae ? Math.round(Number(ae.rl429) || 0) : kv?.rateLimit429Count24h ?? 0;
 
     const p50TtftMs = ae
@@ -886,7 +900,11 @@ export async function buildObservatorySnapshot(options: {
       p95TtftMs,
       p50TokPerSec,
       avgLatencyMs,
-      lastObservedAt: kv?.lastObservedAt ?? null,
+      lastObservedAt: kv?.lastObservedAt ?? receipts?.latest ?? null,
+      silentSwapCount24h: receipts?.swaps ?? (
+        kv?.lastObservedAt && kv.lastObservedAt >= since24hIso && kv.lastObservedAt <= untilIso
+          ? kv.silentSwapCount24h ?? 0 : 0
+      ),
     });
   }
 
@@ -933,14 +951,13 @@ export async function buildObservatorySnapshot(options: {
   }
 
   // Merge passive receipt-store observations if KV doesn't already cover them
-  for (const [modelId, passive] of Object.entries(passiveByModel)) {
-    if (passive.observedCalls24h <= 0) continue;
-    const exists = fastestRoutes.some((r) => r.modelId === modelId);
-    if (exists) continue;
-    const model = ALL_MODELS.find((m) => m.id === modelId);
-    const provider = model?.routes[0]?.provider;
-    if (!provider) continue;
+  for (const passive of receiptRoutes) {
+    const { modelId } = passive;
+    const provider = passive.provider as UpstreamProviderId;
+    if (!Object.hasOwn(PROVIDER_METADATA, provider)) continue;
+    if (passive.observedCalls24h <= 0 || kvPayload?.modelProviders[modelId + '::' + provider]?.calls24h) continue;
     const provMeta = PROVIDER_METADATA[provider];
+    if (!provMeta) continue;
     fastestRoutes.push({
       modelId,
       provider,

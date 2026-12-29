@@ -9,6 +9,7 @@ import {
   type WiresealDb,
 } from '@wireseal/db';
 import {
+  base64ToBytes,
   buildTileBytes,
   bytesToBase64,
   bytesToHex,
@@ -23,6 +24,7 @@ import {
   TILE_WIDTH,
   tilePathFor,
   utf8ToBytes,
+  verifyInclusionProof,
   type MerkleReceiptUpdate,
   type ModelStatusSnapshot,
   type ReceiptStore,
@@ -830,13 +832,23 @@ export async function appendReceiptToMerkleLog(
   let recoveredTargetIndex: number | null = null;
   let recoveredSize = checkpointTreeSize;
   while (recoveredSize < committedTreeSize) {
-    const recovered = await appendReceiptsBatchToMerkleLog({
-      store: options.store,
-      signingKeys: options.signingKeys,
-      origin,
-      receipts: [],
-      batchLimit: Math.min(500, committedTreeSize - recoveredSize),
-    });
+    const batchLimit = Math.min(500, committedTreeSize - recoveredSize);
+    let recovered;
+    try {
+      recovered = await appendReceiptsBatchToMerkleLog({
+        store: options.store,
+        signingKeys: options.signingKeys,
+        origin,
+        receipts: [],
+        batchLimit,
+      });
+    } catch (error) {
+      // A compactor can also win while this writer is repairing an earlier interrupted append.
+      const current = await options.store.getCheckpoint(origin);
+      if (!current || current.treeSize <= recoveredSize + batchLimit) throw error;
+      recoveredSize = current.treeSize;
+      continue;
+    }
     if (recovered.treeSize <= recoveredSize) throw new Error('Merkle checkpoint recovery stalled');
     recoveredSize = recovered.treeSize;
     const target = recovered.updates.find((item) => item.receiptId === options.receipt.receiptId);
@@ -844,51 +856,70 @@ export async function appendReceiptToMerkleLog(
   }
 
   let targetMerkleIndex: number;
-  let treeSize: number;
+  let checkpoint: StoredCheckpoint | null = null;
   if (recoveredTargetIndex !== null) {
     targetMerkleIndex = recoveredTargetIndex;
-    treeSize = recoveredSize;
+    const entry = await options.store.getLogEntry(targetMerkleIndex);
+    if (entry?.leafHashHex !== leafHashHex) throw new Error('Recovered receipt leaf mismatch');
+    checkpoint = await options.store.getCheckpoint(origin);
   } else {
-    const storedEntry = await options.store.appendLogEntry({
-      receiptId: options.receipt.receiptId,
-      leafHashHex,
-      payloadJson,
-      createdAt: options.receipt.issuedAt,
-    });
-    targetMerkleIndex = storedEntry.merkleIndex;
-    treeSize = storedEntry.merkleIndex + 1;
-    await updateC2spTilesForAppend(options.store, targetMerkleIndex, leafHashBytes, tileCache);
+    let entry: StoredLogEntry;
+    try {
+      entry = await options.store.appendLogEntry({
+        receiptId: options.receipt.receiptId,
+        leafHashHex,
+        payloadJson,
+        createdAt: options.receipt.issuedAt,
+      });
+    } catch (error) {
+      // A concurrent compactor can commit this receipt after putReceipt and before our append.
+      if (!/unique.*receipt_id|already exists for receiptId/i.test(String(error))) throw error;
+      const committed = await options.store.getLogEntryByReceiptId?.(options.receipt.receiptId);
+      if (!committed || committed.leafHashHex !== leafHashHex || committed.payloadJson !== payloadJson) {
+        throw error;
+      }
+      entry = committed;
+      checkpoint = await options.store.getCheckpoint(origin);
+    }
+    targetMerkleIndex = entry.merkleIndex;
   }
 
-  const rootHash = await computeSubtreeHashFromTiles(
-    options.store,
-    tileCache,
-    treeSize,
-    0,
-    treeSize,
-  );
-  const rootHashBase64 = bytesToBase64(rootHash);
-
-  const signedCheckpoint = await signCheckpoint(
-    {
+  if (!checkpoint || checkpoint.treeSize <= targetMerkleIndex) {
+    const treeSize = targetMerkleIndex + 1;
+    await updateC2spTilesForAppend(options.store, targetMerkleIndex, leafHashBytes, tileCache);
+    const rootHash = await computeSubtreeHashFromTiles(options.store, tileCache, treeSize, 0, treeSize);
+    const signed = await signCheckpoint(
+      { origin, treeSize, rootHash },
+      options.signingKeys.privateKey,
+      options.signingKeys.keyId,
+      options.signingKeys.publicJwk,
+    );
+    checkpoint = {
       origin,
       treeSize,
-      rootHash,
-    },
-    options.signingKeys.privateKey,
-    options.signingKeys.keyId,
-    options.signingKeys.publicJwk,
+      rootHashBase64: signed.rootHashBase64,
+      note: signed.note,
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      await options.store.putCheckpoint(checkpoint);
+    } catch (error) {
+      const current = await options.store.getCheckpoint(origin);
+      if (!current || current.treeSize <= treeSize) throw error;
+      checkpoint = current;
+      tileCache.clear();
+    }
+  }
+
+  const storedCheckpoint = checkpoint;
+  const { treeSize, rootHashBase64 } = storedCheckpoint;
+  const rootHash = base64ToBytes(rootHashBase64);
+  const proofHashes = await buildInclusionProofFromTiles(
+    options.store, treeSize, targetMerkleIndex, tileCache,
   );
-
-  const storedCheckpoint: StoredCheckpoint = {
-    origin: signedCheckpoint.origin,
-    treeSize: signedCheckpoint.treeSize,
-    rootHashBase64: signedCheckpoint.rootHashBase64,
-    note: signedCheckpoint.note,
-    updatedAt: new Date().toISOString(),
-  };
-  await options.store.putCheckpoint(storedCheckpoint);
-
+  if (!await verifyInclusionProof(leafHashBytes, targetMerkleIndex, treeSize, proofHashes, rootHash)) {
+    throw new Error('Receipt is not included in the published checkpoint');
+  }
   const updatedReceipt: WiresealReceipt = {
     ...options.receipt,
     merkleIndex: targetMerkleIndex,
@@ -901,13 +932,6 @@ export async function appendReceiptToMerkleLog(
       merkleRoot: rootHashBase64,
     },
   ]);
-
-  const proofHashes = await buildInclusionProofFromTiles(
-    options.store,
-    treeSize,
-    targetMerkleIndex,
-    tileCache,
-  );
 
   let githubMirrored = false;
   if (options.githubMirror?.token && options.githubMirror?.repo) {
@@ -939,7 +963,7 @@ export async function appendReceiptToMerkleLog(
       leafHashHex,
       rootHashBase64,
       hashesBase64: proofHashes.map((h) => bytesToBase64(h)),
-      checkpointNote: signedCheckpoint.note,
+      checkpointNote: storedCheckpoint.note,
       origin,
     },
     githubMirrored,

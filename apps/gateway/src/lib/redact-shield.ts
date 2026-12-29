@@ -384,7 +384,7 @@ class SecretScrubberState {
 const MEDIA_URL_SENSITIVE_QUERY_PARAM_REGEX =
   /([?&](?:api[_-]?key|key|token|secret|client_secret|access_token|password|sig|auth)=)([^\s"'\x60<>\\&#]+)/gi;
 
-function scrubMediaUrl(url: string, state: SecretScrubberState): string {
+export function scrubMediaUrl(url: string, state = new SecretScrubberState()): string {
   if (!url || isBase64DataUri(url)) return url;
   // First run standard credential scrubbing (catches `https://user:pass@host`, API keys, etc.).
   let current = state.scrubString(url);
@@ -462,6 +462,9 @@ function scrubJsonStringLeaf(
   state: SecretScrubberState,
 ): string {
   if (isBase64DataUri(value)) return value;
+  if (parentKey && /^(image|image_url|url|file_?uri)$/i.test(parentKey) && /^https:\/\//i.test(value)) {
+    return scrubMediaUrl(value, state);
+  }
   const scrubbed = state.scrubString(value);
   if (parentKey && scrubbed === value) {
     if (/^(?:proxy-)?authorization$/i.test(parentKey)) {
@@ -572,6 +575,7 @@ function scrubMessage(msg: NormalizedMessage, state: SecretScrubberState): Norma
 
   return {
     ...msg,
+    ...(msg.name ? { name: state.scrubString(msg.name) } : {}),
     content,
     ...(toolCalls ? { tool_calls: toolCalls } : {}),
     ...(reasoningContent !== undefined ? { reasoning_content: reasoningContent } : {}),
@@ -640,6 +644,11 @@ export function redactNormalizedChatRequest(
       ...metadata,
       redactActive: true,
       messages: scrubbedMessages,
+      ...(request.stop !== undefined ? {
+        stop: typeof request.stop === 'string'
+          ? state.scrubString(request.stop)
+          : request.stop.map((stop) => state.scrubString(stop)),
+      } : {}),
       ...(scrubbedTools !== undefined ? { tools: scrubbedTools } : {}),
       ...(scrubbedResponseFormat !== undefined ? { response_format: scrubbedResponseFormat } : {}),
     },
@@ -656,19 +665,22 @@ export function redactNormalizedChatRequest(
 }
 
 /**
- * Standalone string redaction helper for direct unit tests or single-text inputs.
+ * Keep a prompt and its optional media URL in the same redaction session.
  */
 export function redactTextInMemory(
   text: string,
   mode: RedactMode = 'reversible',
+  mediaUrl?: string,
 ): {
   readonly redactedText: string;
+  readonly redactedMediaUrl?: string;
   readonly session: RedactionSession;
 } {
   const state = new SecretScrubberState();
   const redactedText = scrubSerializedJsonOrString(text, state, true);
   return {
     redactedText,
+    ...(mediaUrl !== undefined ? { redactedMediaUrl: scrubMediaUrl(mediaUrl, state) } : {}),
     session: {
       active: true,
       mode,
@@ -904,6 +916,9 @@ export function unmaskOpenAiCompletion(
           content: nextContent,
           ...(nextReasoningContent !== undefined ? { reasoning_content: nextReasoningContent } : {}),
           ...(nextReasoning !== undefined ? { reasoning: nextReasoning } : {}),
+          ...(msg.reasoning_details !== undefined
+            ? { reasoning_details: unmaskJsonValueRecursive(msg.reasoning_details, map, nonce) }
+            : {}),
           ...(nextToolCalls ? { tool_calls: nextToolCalls } : {}),
           ...(nextFunctionCall !== undefined ? { function_call: nextFunctionCall } : {}),
         },
@@ -1228,6 +1243,9 @@ export function createUnmaskingOpenAiSseStream(
           }
           if (typeof delta.reasoning_content === 'string') {
             delta.reasoning_content = state.reasoningContent.push(delta.reasoning_content);
+          }
+          if (delta.reasoning_details !== undefined) {
+            delta.reasoning_details = unmaskJsonValueRecursive(delta.reasoning_details, map, sessionNonce);
           }
           if (typeof delta.reasoning === 'string') {
             delta.reasoning = state.reasoning.push(delta.reasoning);

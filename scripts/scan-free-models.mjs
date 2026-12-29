@@ -29,6 +29,7 @@ import {
   extractLiveBlockRunFreeIds,
   extractLiveRuncrateFreeIds,
   hasPositiveNonZeroPrice,
+  hasCatalogModelRows,
   isBlockRunFreeRow,
   isKiloFreeRow,
   isOpenRouterFreeRow,
@@ -899,8 +900,14 @@ async function scanKiloGateway(providerMeta, existingRoutes, syntheticPaidFlip) 
 }
 
 async function scanBlockRun(existingRoutes) {
-  const payload = await fetchJson('https://blockrun.ai/api/v1/models');
-  const rows = Array.isArray(payload?.data) ? payload.data : [];
+  return diffBlockRunRows(await fetchJson('https://blockrun.ai/api/v1/models'), existingRoutes);
+}
+
+export function diffBlockRunRows(payload, existingRoutes) {
+  if (!Array.isArray(payload?.data) || (payload.data.length && !hasCatalogModelRows(payload))) {
+    throw new Error('Unrecognized BlockRun catalog');
+  }
+  const rows = payload.data;
   const byId = new Map(rows.map((r) => [String(r.id), r]));
 
   const liveFreeIds = new Set(extractLiveBlockRunFreeIds(payload));
@@ -911,6 +918,7 @@ async function scanBlockRun(existingRoutes) {
   for (const route of existingRoutes) {
     const row = byId.get(route.upstreamModelId);
     if (!row) continue;
+    // Availability affects discovery only. A temporarily disabled free SKU is still free.
     if (!isBlockRunFreeRow(row)) {
       paidFlips.push({
         ...route,
@@ -1959,6 +1967,17 @@ async function main() {
   if (!jsonOutPath || !mdOutPath) {
     process.stdout.write(output);
   }
+  if (process.env.GITHUB_ACTIONS === 'true' && shouldHoldScannerIssue(summary)) {
+    if (process.env.GITHUB_STEP_SUMMARY) await fs.appendFile(process.env.GITHUB_STEP_SUMMARY, mdOutput);
+    console.error('Incomplete provider coverage. Skipping automatic issue closure.');
+    process.exitCode = 1;
+  }
+}
+
+// The issue publishing step closes alerts on a successful zero-alert scan.
+export function shouldHoldScannerIssue(summary) {
+  return summary.totals.unreachable > 0 && !summary.totals.paidFlips && !summary.totals.retired &&
+    !summary.zdrMismatches.length && !summary.schemaIssues.length;
 }
 
 const isDirectCliExecution =

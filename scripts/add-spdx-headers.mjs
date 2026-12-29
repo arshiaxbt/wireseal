@@ -9,6 +9,9 @@ const repoRoot = path.resolve(__dirname, '..');
 
 const LICENSE_RULES = [
   { dir: 'packages/shared/src', spdx: 'Apache-2.0' },
+  { dir: 'packages/sdk/src', spdx: 'Apache-2.0' },
+  { dir: 'packages/ai-sdk-provider/src', spdx: 'Apache-2.0' },
+  { dir: 'packages/cli/src', spdx: 'Apache-2.0' },
   { dir: 'packages/verify-cli/src', spdx: 'Apache-2.0' },
   { dir: 'packages/db/src', spdx: 'AGPL-3.0-only' },
   { dir: 'apps/gateway/src', spdx: 'AGPL-3.0-only' },

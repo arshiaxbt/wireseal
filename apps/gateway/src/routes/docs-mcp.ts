@@ -40,7 +40,7 @@ import {
   type McpServerCardOriginOptions,
 } from '../lib/origin.js';
 
-export const DOCS_MCP_PROTOCOL_VERSION = MCP_PROTOCOL;
+export const DOCS_MCP_PROTOCOL_VERSION = MCP_STATELESS_PROTOCOL;
 export const DOCS_MCP_SERVER_NAME = 'dev.wireseal/docs';
 export const DOCS_MCP_SERVER_TITLE = 'Wireseal Documentation MCP';
 export const DOCS_MCP_SERVER_VERSION = GATEWAY_VERSION;
@@ -84,6 +84,7 @@ export const DOCUMENTED_ENDPOINTS = [
   '/v1/messages',
   '/v1/responses',
   '/v1/decisions',
+  '/v1/sandbox',
   '/v1/sandbox/chat/completions',
   '/v1/account/quotas',
   '/v1/transparency/checkpoint',
@@ -207,7 +208,7 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       '- Authorization server metadata is published at `https://wireseal.dev/.well-known/oauth-authorization-server` with `mcp:read` and `mcp:inference` scopes.',
       '',
       '## 3. Zero-Auth Discovery Endpoints',
-      '- `GET /v1/models`, `GET /v1/observatory`, `GET /.well-known/wireseal-jwks.json`, `GET /v1/transparency/checkpoint`, `GET /mcp/server-card`, `POST /docs/mcp`, and anonymous `POST /mcp` (`initialize`, `tools/list`, `wireseal_list_live_models`, `wireseal_verify_receipt`) require no credentials.',
+      '- `GET /v1/models`, `GET /v1/observatory`, `GET /.well-known/wireseal-jwks.json`, `GET /v1/transparency/checkpoint`, `GET /mcp/server-card`, `POST /docs/mcp`, and anonymous `POST /mcp` (`initialize`, `tools/list`, `wireseal_list_live_models`, `wireseal_verify_receipt`, `wireseal_get_live_observatory`, `wireseal_can_run`) require no credentials.',
       '',
       '## 4. Stateless BYOK Header',
       '- Supply `X-Provider-Key` (and optional `X-Wireseal-Provider`) to route directly with an ephemeral provider credential without storing keys in your account vault.',
@@ -315,7 +316,7 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       'mock',
       'ed25519',
     ],
-    related_endpoints: ['/v1/sandbox/chat/completions', '/v1/chat/completions', '/v1/messages'],
+    related_endpoints: ['/v1/sandbox', '/v1/sandbox/chat/completions', '/v1/chat/completions', '/v1/messages'],
     markdown: [
       '# Wireseal Zero-Spend Sandbox Environment',
       '',
@@ -352,6 +353,10 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       'outputSchema',
       'docs/mcp',
       'wireseal_list_live_models',
+      'wireseal_get_live_observatory',
+      'wireseal_can_run',
+      'ui://wireseal/',
+      'MCP Apps',
       'wireseal_delegate_subtask',
       'wireseal_verify_receipt',
       'wireseal_check_pool_health',
@@ -363,15 +368,18 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       '# Wireseal MCP Servers (Streamable HTTP)',
       '',
       '## 1. Product Gateway MCP (`https://api.wireseal.dev/mcp`)',
-      '- Protocol version: `2025-03-26`, transport: `streamable-http`.',
+      `- Streamable HTTP supports stateless protocol ${MCP_STATELESS_PROTOCOL} and negotiated versions ${MCP_SUPPORTED_PROTOCOLS.slice(1).join(', ')}.`,
       '- Discovery metadata: `GET /mcp/server-card`, `GET /.well-known/mcp/server-card.json`, `GET /.well-known/mcp.json`, and `GET /.well-known/oauth-protected-resource`.',
-      '- Zero-auth tools & resources: `wireseal_list_live_models`, `wireseal_verify_receipt`, and `resources/list` (`wireseal://catalog/models`, `wireseal://transparency/checkpoint`, `wireseal://sandbox/guide`).',
+      '- Zero-auth tools & resources: `wireseal_list_live_models`, `wireseal_verify_receipt`, `wireseal_get_live_observatory`, `wireseal_can_run`, and `resources/list` (`wireseal://catalog/models`, `wireseal://transparency/checkpoint`, `wireseal://sandbox/guide`).',
+      '- Use `wireseal_can_run` to check model capabilities and key scope before sending a prompt. Read provider performance and recent silent swaps with `wireseal_get_live_observatory`.',
+      '- MCP Apps clients can call `resources/read` for `ui://wireseal/model-picker`, `ui://wireseal/receipt-verifier`, and `ui://wireseal/live-observatory`.',
       '- Authenticated tools (Bearer `wsl_live_...` or OAuth 2.1): `wireseal_check_pool_health`, `wireseal_list_recent_receipts`, `wireseal_delegate_subtask`, `wireseal_score_decision`, `wireseal_extract_ocr`, `wireseal_create_embeddings`, `wireseal_generate_image`, `wireseal_transcribe_audio`.',
       '- Every tool declares JSON Schema `inputSchema`, `outputSchema`, official MCP annotations, and returns both text `content` and machine-typed `structuredContent`.',
       '',
       '## 2. Read-Only Documentation MCP (`https://api.wireseal.dev/docs/mcp`)',
       '- Zero-auth Streamable HTTP server card at `GET /docs/mcp/server-card`.',
-      '- Tools: `search_docs`, `get_docs_page`, and `get_endpoint`. Resources: `wireseal://docs/<topic>`.',
+      '- Search with `search_docs`, `get_docs_page`, or `get_endpoint` and read topics at `wireseal://docs/<topic>`.',
+      '- Public tools include `list_free_models`, `verify_receipt`, `get_live_observatory`, and `wireseal_can_run`. The same `ui://wireseal/*` MCP Apps are available here.',
     ].join('\n'),
   },
   verification: {
@@ -793,6 +801,26 @@ const ENDPOINT_DOCS: Readonly<Record<DocumentedEndpointPath, EndpointDocRecord>>
     curl_example:
       'curl -sS https://api.wireseal.dev/v1/decisions -H "Authorization: Bearer $WIRESEAL_API_KEY" -H "Content-Type: application/json" -d \'{"model":"wireseal/decision","state":"PR modifies auth middleware without tests","questions":{"needs_review":{"type":"boolean","question":"Does this PR require security review?"}}}\'',
   },
+  '/v1/sandbox': {
+    endpoint: '/v1/sandbox',
+    method: 'GET',
+    url: 'https://api.wireseal.dev/v1/sandbox',
+    summary: 'Discover the isolated sandbox, its test API key and deterministic endpoints without using provider quota.',
+    keywords: ['sandbox', 'test', 'zero-spend', 'wsl_test_sandbox'],
+    auth: { required: false, schemes: [], notes: 'Public sandbox descriptor.' },
+    request_headers: [],
+    response_headers: [{ name: 'X-Wireseal-Sandbox', description: 'Always true.' }],
+    request_schema: { type: 'object', properties: {} },
+    response_schema: {
+      type: 'object',
+      properties: {
+        mode: { const: 'sandbox' }, zero_spend: { const: true }, auth_required: { const: false },
+        base_url: { type: 'string' }, test_api_key: { type: 'string' }, endpoints: { type: 'object' },
+      },
+      required: ['mode', 'zero_spend', 'base_url', 'test_api_key', 'endpoints'],
+    },
+    curl_example: 'curl -sS https://api.wireseal.dev/v1/sandbox',
+  },
   '/v1/sandbox/chat/completions': {
     endpoint: '/v1/sandbox/chat/completions',
     method: 'POST',
@@ -945,13 +973,13 @@ const ENDPOINT_DOCS: Readonly<Record<DocumentedEndpointPath, EndpointDocRecord>>
     method: 'POST',
     url: 'https://api.wireseal.dev/mcp',
     summary:
-      'Wireseal Streamable HTTP Model Context Protocol server (protocol 2025-03-26) exposing zero-auth model discovery & receipt verification plus authenticated pool health, subtask delegation, decisions, OCR, embeddings, and image generation.',
+      `Streamable HTTP MCP supports ${MCP_SUPPORTED_PROTOCOLS.join(', ')}. Discover models, check eligibility with wireseal_can_run, verify receipts, and inspect wireseal_get_live_observatory. Read MCP Apps at ui://wireseal/* and discover the sandbox via GET /v1/sandbox.`,
     keywords: ['mcp', 'json-rpc', 'streamable-http', 'tools/list', 'tools/call', 'initialize', 'oauth'],
     auth: {
       required: false,
       schemes: ['bearer', 'oauth2'],
       notes:
-        'Optional for initialize, ping, tools/list, wireseal_list_live_models, and wireseal_verify_receipt. Required (Bearer wsl_live_... or OAuth 2.1) for account/inference tools; 401 returns RFC 9728 WWW-Authenticate discovery.',
+        'Optional for initialize, ping, tools/list, wireseal_list_live_models, wireseal_verify_receipt, wireseal_can_run, and wireseal_get_live_observatory. Required (Bearer wsl_live_... or OAuth 2.1) for account/inference tools; 401 returns RFC 9728 WWW-Authenticate discovery.',
     },
     request_headers: [
       { name: 'Content-Type', required: true, description: 'application/json' },
@@ -973,7 +1001,7 @@ const ENDPOINT_DOCS: Readonly<Record<DocumentedEndpointPath, EndpointDocRecord>>
       properties: {
         jsonrpc: { type: 'string', const: '2.0' },
         id: { type: ['string', 'number', 'null'] },
-        method: { type: 'string', enum: ['initialize', 'ping', 'tools/list', 'tools/call'] },
+        method: { type: 'string', enum: ['initialize', 'ping', 'tools/list', 'tools/call', 'resources/list', 'resources/read'] },
         params: { type: 'object' },
       },
       required: ['jsonrpc', 'method'],

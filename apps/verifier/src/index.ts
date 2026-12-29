@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import { GATEWAY_VERSION } from '@wireseal/shared/discovery';
 import { captureSentryException } from '@wireseal/shared/telemetry/sentry';
 import { createVerifierApp, type VerifierAppDependencies } from './app.js';
 import { runBatchCompaction } from './cron/compactor.js';
@@ -78,7 +79,7 @@ export class VerifierEntrypoint extends WorkerEntrypoint<VerifierEnv> {
             {
               service: 'wireseal-verifier',
               environment: this.env?.ENVIRONMENT ?? 'dev',
-              release: '5.3.0',
+              release: GATEWAY_VERSION,
               tags: {
                 trigger: 'scheduled',
                 cron: controller.cron,

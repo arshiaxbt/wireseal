@@ -250,6 +250,23 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
     });
   });
 
+  it.each([
+    { status: 202, stream: false }, { status: 200, stream: false },
+    { status: 202, stream: true }, { status: 200, stream: true },
+  ])('rejects AI Horde job envelopes before signing %j', async ({ status, stream }) => {
+    const model = 'google/gemma-4-31b-it:free';
+    await expect(invokeOpenAiCompat({
+      provider: 'aihorde', upstreamModelId: 'Gemma-4-31B', servedModelId: model, apiKey: '0000000000',
+      request: { model, messages: [{ role: 'user', content: 'hi' }], stream },
+      fetchImpl: async () => stream
+        ? new Response('data: {"id":"job-pending"}\n\n', { status, headers: { 'content-type': 'text/event-stream' } })
+        : Response.json({ id: 'job-pending' }, { status }),
+      nowMs: Date.now(),
+    })).rejects.toMatchObject({
+      status: 502, code: status === 202 ? 'upstream_job_pending' : 'upstream_invalid_choices',
+    });
+  });
+
   it('honors LLM.kiwi fair-use Retry-After on HTTP 429', async () => {
     const model = 'minimax/minimax-m3';
     await expect(invokeOpenAiCompat({
@@ -960,7 +977,7 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
         return new Response(
           JSON.stringify({
             data: [
-              { id: 'nvidia/nemotron-3.5-lightning:free' },
+              { id: 'nvidia/nemotron-3.5-lightning:free', pricing: { prompt: 0, completion: 0 } },
               { id: 'upstage/solar-mini-4-5-free', isFree: true },
             ],
           }),

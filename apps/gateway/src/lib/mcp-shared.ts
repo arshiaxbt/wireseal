@@ -39,7 +39,8 @@ import {
   readModelHealthSnapshot,
 } from './catalog-sync.js';
 import { buildObservatorySnapshot } from './live-telemetry.js';
-import { loadUnifiedModelStatusMap } from './router.js';
+import type { AuthenticatedPrincipal } from './auth.js';
+import { isRouteQuarantined, isWiresealModelAllowedByPrincipal, loadUnifiedModelStatusMap } from './router.js';
 import { getGatewayJwks } from './signing.js';
 
 const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
@@ -66,6 +67,20 @@ export const CanRunArgsSchema = z.strictObject({
   need_tools: z.boolean().optional().default(false),
   need_json_schema: z.boolean().optional().default(false),
 });
+
+export const QUANTIZATION_OUTPUT_SCHEMA = {
+  type: ['object', 'null'],
+  properties: {
+    unknownPct: { type: 'number', minimum: 0, maximum: 100 },
+    fourBitPct: { type: 'number', minimum: 0, maximum: 100 },
+    fp8PlusPct: { type: 'number', minimum: 0, maximum: 100 },
+    endpointCount: { type: 'integer', minimum: 0 },
+    uptime30mPct: { type: ['number', 'null'], minimum: 0, maximum: 100 },
+    updatedAt: { type: ['string', 'null'], format: 'date-time' },
+  },
+  required: ['unknownPct', 'fourBitPct', 'fp8PlusPct', 'endpointCount', 'uptime30mPct', 'updatedAt'],
+  additionalProperties: false,
+} as const;
 
 export const VERIFY_RECEIPT_INPUT_SCHEMA = {
   type: 'object',
@@ -167,7 +182,7 @@ export const PUBLIC_LIST_MODELS_OUTPUT_SCHEMA = {
           p50TtftMs: { type: ['number', 'null'] },
           p50TokPerSec: { type: ['number', 'null'] },
           typicalTokPerSec: { type: 'number' },
-          quantization: { type: ['string', 'null'] },
+          quantization: QUANTIZATION_OUTPUT_SCHEMA,
           providers: { type: 'array', items: { type: 'string' } },
         },
         required: [
@@ -362,7 +377,7 @@ export const WIRESEAL_CAN_RUN_TOOL_DEFINITION = {
       statusCodeOnDispatch: {
         type: 'integer',
         description:
-          'Predicted HTTP status code on dispatch (200 when eligible, 422 on fail-closed :zdr or capability conflict, 404 for unknown model, 503 when offline).',
+          'Predicted HTTP status code on dispatch (200 when eligible, 422 on fail-closed :zdr or capability conflict, 403 for a disallowed model, 404 for unknown model, 503 when offline).',
       },
       eligibleProviders: {
         type: 'array',
@@ -423,8 +438,10 @@ export async function loadMcpLiveCatalog(c: Context<AppEnv>, nowMs: number) {
 
   const isRouteHealthyAndLive = (
     route: UpstreamRoute,
-    healthEntry: ModelHealthEntry | undefined,
+    modelId: string,
   ): boolean => {
+    if (isRouteQuarantined(statusMap.get(modelId), route.provider)) return false;
+    const healthEntry = healthSnapshot?.models[modelId];
     const routeKey = `${route.provider}:${route.upstreamModelId}`;
     if (healthEntry?.routes?.[routeKey]?.state === 'pruned') return false;
     return isRouteLiveAvailable(route, catalogSync, activeOutages, nowMs);
@@ -444,7 +461,7 @@ export async function loadMcpLiveCatalog(c: Context<AppEnv>, nowMs: number) {
       (r) =>
         (!zdrOnlyFlag || r.privacyPolicy === 'zdr') &&
         (!restrictProvider || r.provider === restrictProvider) &&
-        isRouteHealthyAndLive(r, healthEntry),
+        isRouteHealthyAndLive(r, model.id),
     );
   };
 
@@ -465,7 +482,7 @@ export async function executeListPublicFreeModels(
 ) {
   const runtime = c.get('runtime');
   const nowMs = runtime.now();
-  const { statusMap, catalogSync, healthSnapshot, isRouteHealthyAndLive, isModelHealthyAndLive } =
+  const { statusMap, catalogSync, isRouteHealthyAndLive, isModelHealthyAndLive } =
     await loadMcpLiveCatalog(c, nowMs);
 
   const liveModels = ALL_MODELS.filter((model) => {
@@ -483,7 +500,7 @@ export async function executeListPublicFreeModels(
     const quantization =
       entry?.v3Record?.quantization ?? catalogSync.quantization[model.id] ?? null;
     const liveRoutes = model.routes.filter((route) =>
-      isRouteHealthyAndLive(route, healthSnapshot?.models[model.id]),
+      isRouteHealthyAndLive(route, model.id),
     );
     return {
       id: model.id,
@@ -493,7 +510,7 @@ export async function executeListPublicFreeModels(
       live_available: true,
       routes: model.routes.map((route) => ({
         provider: route.provider,
-        live_available: isRouteHealthyAndLive(route, healthSnapshot?.models[model.id]),
+        live_available: isRouteHealthyAndLive(route, model.id),
       })),
       zdr: liveRoutes.some((r) => r.privacyPolicy === 'zdr'),
       oauthAvailable: liveRoutes.some((r) => PROVIDER_METADATA[r.provider]?.oauthSupported === true),
@@ -746,46 +763,34 @@ export async function executeGetLiveObservatory(
   const nowMs = runtime.now();
   const receiptStore = resolveReceiptStore(c.env, runtime.receiptStore);
 
-  const [snapshot, statusMap, recentIncidents] = await Promise.all([
+  const sinceMs = nowMs - 86_400_000;
+  const [snapshot, recentIncidents] = await Promise.all([
     buildObservatorySnapshot({
       env: c.env,
       fetchImpl: runtime.fetchImpl,
       nowMs,
       receiptStore,
     }),
-    loadUnifiedModelStatusMap(c.env, nowMs),
     receiptStore
-      ? receiptStore.listIncidents(25).catch((): IncidentRecord[] => [])
+      ? receiptStore.listIncidents(25, new Date(sinceMs).toISOString(), {
+          silentSwapsOnly: true, untilIso: new Date(nowMs).toISOString(),
+        }).catch((): IncidentRecord[] => [])
       : Promise.resolve<IncidentRecord[]>([]),
   ]);
 
-  const swapCountsByProvider = new Map<string, number>();
-  let totalSilentSwaps24h = 0;
-  for (const entry of statusMap.values()) {
-    const swaps = entry.v3Record?.passive.silentSwapCount24h ?? 0;
-    if (swaps > 0) {
-      totalSilentSwaps24h += swaps;
-      const prov = entry.v3Record?.activeProvider;
-      if (prov) {
-        swapCountsByProvider.set(prov, (swapCountsByProvider.get(prov) ?? 0) + swaps);
-      }
-    }
-  }
-
-  const swapIncidents = recentIncidents.filter(
-    (inc) => inc.type === 'silent-swap' || inc.type === 'drift-quarantine',
-  );
+  const swapIncidents = recentIncidents.filter((inc) => {
+    const time = Date.parse(inc.createdAt);
+    return inc.type === 'silent-swap' && time >= sinceMs && time <= nowMs;
+  });
+  const recentCounts = new Map<string, number>();
   for (const inc of swapIncidents) {
-    if ((swapCountsByProvider.get(inc.provider) ?? 0) === 0) {
-      swapCountsByProvider.set(inc.provider, 1);
-    }
+    recentCounts.set(inc.provider, (recentCounts.get(inc.provider) ?? 0) + 1);
   }
-  totalSilentSwaps24h = Math.max(totalSilentSwaps24h, swapIncidents.length);
-
   let providers = snapshot.providers.map((row) => ({
     ...row,
-    silentSwapCount24h: swapCountsByProvider.get(row.provider) ?? 0,
+    silentSwapCount24h: Math.max(row.silentSwapCount24h, recentCounts.get(row.provider) ?? 0),
   }));
+  const totalSilentSwaps24h = providers.reduce((sum, row) => sum + row.silentSwapCount24h, 0);
 
   if (args.filter === 'oauth') {
     providers = providers.filter((p) => p.authMode === 'oauth');
@@ -871,7 +876,21 @@ function formatRecommendedSlug(
 export async function executeWiresealCanRun(
   c: Context<AppEnv>,
   args: z.infer<typeof CanRunArgsSchema>,
+  principal?: AuthenticatedPrincipal | null,
 ) {
+  const rawModel = args.model?.trim() ?? '';
+  const parsedInline = isInlineModelChain(rawModel) ? parseInlineModelChain(rawModel) : null;
+  const rejected = (statusCodeOnDispatch: number, conflict: string) => ({
+    eligible: false, resolvedModel: null, statusCodeOnDispatch, eligibleProviders: [], zdrProviders: [],
+    contextLength: 0, conflicts: [conflict], recommendedSlug: '',
+  });
+  if (parsedInline?.exceedsMaxSteps) return rejected(422, 'Too many models in inline chain.');
+  if (parsedInline && (parsedInline.invalidStep || parsedInline.steps.length < 2 ||
+      parsedInline.steps.length !== rawModel.split(',').length)) {
+    return rejected(404, 'Unknown or duplicate model in inline chain.');
+  }
+  const inScope = (model: WiresealModel) => !principal || isWiresealModelAllowedByPrincipal(principal, model);
+  const scopeDenied = () => rejected(403, 'API key scope does not permit the requested model.');
   const runtime = c.get('runtime');
   const nowMs = runtime.now();
   const {
@@ -883,11 +902,10 @@ export async function executeWiresealCanRun(
     isRouteHealthyAndLive,
   } = await loadMcpLiveCatalog(c, nowMs);
 
-  const rawModel = args.model?.trim() ?? '';
-  const parsedInline = rawModel && isInlineModelChain(rawModel) ? parseInlineModelChain(rawModel) : null;
   const parsedSlug = rawModel ? parseModelSlugModifiers(rawModel) : null;
 
   const effectiveZdr =
+    principal?.zdrOnly === true || principal?.scopePreset === 'zdr' ||
     args.require_zdr === true ||
     Boolean(parsedSlug?.modifiers.zdr) ||
     Boolean(parsedInline?.modifiers.zdr);
@@ -934,7 +952,7 @@ export async function executeWiresealCanRun(
     const liveRoutes = modelLive
       ? [...model.routes]
           .sort((a, b) => a.priority - b.priority)
-          .filter((r) => isRouteHealthyAndLive(r, healthEntry))
+          .filter((r) => isRouteHealthyAndLive(r, model.id))
       : [];
     const zdrRoutes = liveRoutes.filter((r) => r.privacyPolicy === 'zdr');
 
@@ -1004,7 +1022,7 @@ export async function executeWiresealCanRun(
   const uniqueProviders = (routes: readonly UpstreamRoute[]): string[] =>
     Array.from(new Set(routes.map((r) => r.provider)));
 
-  const sortedCatalog = [...ALL_MODELS].sort((a, b) => a.popularityRank - b.popularityRank);
+  const sortedCatalog = ALL_MODELS.filter(inScope).sort((a, b) => a.popularityRank - b.popularityRank);
   const findBestRecommendation = (): WiresealModel | null => {
     for (const candidate of sortedCatalog) {
       const ev = evaluateModel(candidate);
@@ -1017,6 +1035,7 @@ export async function executeWiresealCanRun(
 
   // Case 1: No explicit model provided — capability-driven auto-negotiation
   if (!rawModel) {
+    if (!sortedCatalog.length) return scopeDenied();
     const best = findBestRecommendation();
     if (best) {
       const ev = evaluateModel(best);
@@ -1066,17 +1085,15 @@ export async function executeWiresealCanRun(
   const candidateModels: WiresealModel[] = [];
   const seenIds = new Set<string>();
   const pushModel = (m: WiresealModel | undefined | null) => {
-    if (m && !seenIds.has(m.id)) {
+    if (m && inScope(m) && !seenIds.has(m.id)) {
       seenIds.add(m.id);
       candidateModels.push(m);
     }
   };
 
   if (parsedInline) {
-    for (const id of parsedInline.modelIds) {
-      const resolved = resolveModelOrAlias(id);
-      pushModel(resolved?.model);
-    }
+    for (const step of parsedInline.steps) pushModel(step.model);
+    if (!candidateModels.length) return scopeDenied();
   } else if (parsedSlug) {
     const alias = getAliasById(parsedSlug.baseModelId);
     if (alias) {
@@ -1084,9 +1101,16 @@ export async function executeWiresealCanRun(
       for (const fb of alias.fallbackModelIds) {
         pushModel(getModelById(fb));
       }
+      if (principal && !candidateModels.length) {
+        for (const model of sortedCatalog) {
+          if (alias.id !== 'wireseal/vision' || model.supportsVision) pushModel(model);
+        }
+        if (!candidateModels.length) return scopeDenied();
+      }
     } else {
       const direct = resolveModelOrAlias(parsedSlug.baseModelId);
       if (direct) {
+        if (!inScope(direct.model)) return scopeDenied();
         pushModel(direct.model);
         if (effectiveNeverStop) {
           for (const peerId of getNeverStopChainForModel(rawModel, { zdrOnly: effectiveZdr })) {

@@ -6,12 +6,29 @@ import {
   resolveReceiptStore,
   safeWaitUntil,
   type AppEnv,
+  type EdgeCacheLike,
 } from '../env.js';
 
 const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
 
 const C2SP_TILE_PATH_REGEX =
   /^tile\/(data|[0-9]{1,2})\/(x[0-9]{3}\/)*[0-9]{3}(\.p\/[1-9][0-9]{0,2})?$/;
+
+async function readCache(cache: EdgeCacheLike, key: Request) {
+  try {
+    return await cache.match(key);
+  } catch {
+    return undefined;
+  }
+}
+
+async function writeCache(cache: EdgeCacheLike, key: Request, response: Response): Promise<void> {
+  try {
+    await cache.put(key, response.clone());
+  } catch {
+    // The edge cache is optional. The receipt store is authoritative.
+  }
+}
 
 export const transparencyRoute = new Hono<AppEnv>()
   .get('/v1/transparency/checkpoint', async (c) => {
@@ -24,7 +41,7 @@ export const transparencyRoute = new Hono<AppEnv>()
     const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' });
 
     if (edgeCache) {
-      const cached = await edgeCache.match(cacheKey);
+      const cached = await readCache(edgeCache, cacheKey);
       if (cached) {
         return cloneMutableResponse(cached);
       }
@@ -81,7 +98,7 @@ export const transparencyRoute = new Hono<AppEnv>()
         });
 
     if (edgeCache) {
-      safeWaitUntil(c, edgeCache.put(cacheKey, response.clone()));
+      safeWaitUntil(c, writeCache(edgeCache, cacheKey, response));
     }
 
     return response;
@@ -109,7 +126,7 @@ export const transparencyRoute = new Hono<AppEnv>()
     cleanTileUrl.search = '';
     const cacheKey = new Request(cleanTileUrl.toString(), { method: 'GET' });
     if (edgeCache) {
-      const cached = await edgeCache.match(cacheKey);
+      const cached = await readCache(edgeCache, cacheKey);
       if (cached) {
         return cloneMutableResponse(cached);
       }
@@ -158,7 +175,7 @@ export const transparencyRoute = new Hono<AppEnv>()
     });
 
     if (edgeCache) {
-      safeWaitUntil(c, edgeCache.put(cacheKey, response.clone()));
+      safeWaitUntil(c, writeCache(edgeCache, cacheKey, response));
     }
 
     return response;

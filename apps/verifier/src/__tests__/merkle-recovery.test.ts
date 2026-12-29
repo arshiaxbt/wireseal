@@ -55,6 +55,37 @@ async function makeSignedTestReceipt(
 }
 
 describe('F-16 C2SP Merkle Crash Recovery & Recursive Level >= 1 Partial Tile Reconstruction', () => {
+  it.each([false, true])('proves a reused receipt under a racing checkpoint (recovering=%s)', async (recovering) => {
+    const { store } = createTestD1ReceiptStore();
+    const key = await createTestEd25519Fixture('concurrent-append');
+    const signingKeys = { ...key, ephemeral: false };
+    const receipt = await makeSignedTestReceipt(key, 0);
+    const second = await makeSignedTestReceipt(key, 1);
+    if (recovering) {
+      const { signature: _sig, merkleIndex: _idx, merkleRoot: _root, ...core } = receipt;
+      const payloadJson = canonicalReceiptPayload(core);
+      await store.appendLogEntry({
+        receiptId: receipt.receiptId, payloadJson, leafHashHex: bytesToHex(await hashLeaf(payloadJson)),
+      });
+    }
+    const put = store.putCheckpoint.bind(store);
+    vi.spyOn(store, 'putCheckpoint').mockImplementationOnce(async checkpoint => {
+      await appendReceiptsBatchToMerkleLog({ store, signingKeys, receipts: [second] });
+      await put(checkpoint);
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await appendReceiptToMerkleLog({ store, receipt, signingKeys });
+      expect(result.merkleIndex).toBe(0);
+      expect(result.treeSize).toBe(2);
+      expect(result.inclusionProof.checkpointNote).toBe((await store.getCheckpoint())?.note);
+      expect(await verifyInclusionProof(
+        await hashLeaf((await store.getLogEntry(0))!.payloadJson), 0, 2,
+        result.inclusionProof.hashesBase64.map(hash => base64ToBytes(hash)), result.rootHash,
+      )).toBe(true);
+    }
+    expect(await store.getTreeSize()).toBe(2);
+  });
+
   it('does not prematurely mark uncommitted tlog_entries ahead of checkpoint in listUnmerklizedReceipts, and rolls them forward cleanly without UNIQUE errors', async () => {
     const { d1, store } = createTestD1ReceiptStore();
     const keyFixture = await createTestEd25519Fixture('wireseal-f16-recovery');

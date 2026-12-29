@@ -1993,6 +1993,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
           { id: 'flux/pro', billing_mode: 'per_image', pricing: { per_image: 0.05 } },
           { id: 'video/gen', billing_mode: 'per_second', pricing: { per_second: 0.08 } },
           { id: 'zai/glm-5.3', billing_mode: 'paid', pricing: { input: 1.4, output: 4.4 } },
+          { id: 'offline', available: false, billing_mode: 'free' },
           { id: 'mystery/no-mode', pricing: { input: 0, output: 0 } },
         ],
       }),

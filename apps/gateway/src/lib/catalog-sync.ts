@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   ALL_MODELS,
+  hasCatalogModelRows,
   extractLiveBlockRunFreeIds,
   extractLiveKiloGatewayFreeIds,
   extractLiveModelScopeIds,
@@ -1176,7 +1177,7 @@ async function fetchSingleProviderLive(
 
     const json = (await response.json()) as unknown;
     const ids = spec.extractIds(json);
-    if (ids.length === 0) {
+    if (ids.length === 0 && !hasCatalogModelRows(json)) {
       if (isExplicitEmptyModelList(json)) {
         return {
           ids: [],
@@ -1340,6 +1341,14 @@ async function runDeduplicatedLiveMultiRefresh(
     const recoveredProviders: SyncedCatalogProviderId[] = [];
 
     for (const { provider, raw } of fetchedEntries) {
+      // A partial refresh must not reopen previously filtered routes on a network/parse failure.
+      const previous = memoryConsolidatedEntry?.raw.providers[provider];
+      if (raw.source === 'fallback-catalog' && previous?.syncedAt &&
+          nowMs - Date.parse(previous.syncedAt) < CATALOG_SYNC_MAX_STALE_MS) {
+        providerCacheMap[provider] = previous.source === 'provider-offline'
+          ? previous : { ...previous, source: 'memory-cache' };
+        continue;
+      }
       if (raw.source === 'live-fetch' || raw.source === 'provider-offline') {
         anyLive = true;
       }
@@ -1513,6 +1522,10 @@ export async function fetchLiveProviderCatalogIds(
   }
 
   const live = await fetchSingleProviderLive(provider, options, nowMs);
+  if (live.source === 'fallback-catalog' && singleMem &&
+      nowMs - singleMem.fetchedAtMs < CATALOG_SYNC_MAX_STALE_MS) {
+    return { provider, ids: singleMem.idSet, source: 'memory-cache', syncedAt: singleMem.syncedAt };
+  }
   const idSet = new Set(live.ids);
   if (live.source === 'live-fetch' && live.syncedAt) {
     memorySingleProviderCaches.set(provider, {

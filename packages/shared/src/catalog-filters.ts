@@ -50,6 +50,12 @@ export const BANNED_PROVIDER_IDS = [
 
 export const BANNED_PROVIDER_SET: ReadonlySet<string> = new Set<string>(BANNED_PROVIDER_IDS);
 
+// A recognized list can be authoritative even when every model is filtered out.
+export function hasCatalogModelRows(payload: unknown): boolean {
+  const rows = Array.isArray(payload) ? payload : (payload as { data?: unknown } | null)?.data;
+  return Array.isArray(rows) && rows.some((row) => typeof row?.id === 'string' && row.id.trim());
+}
+
 export function unwrapPriceValue(value: unknown): unknown {
   if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
     const rec = value as Record<string, unknown>;
@@ -281,7 +287,7 @@ export function extractLiveBlockRunFreeIds(payload: unknown): string[] {
 
   const ids: string[] = [];
   for (const item of data) {
-    if (isBlockRunFreeRow(item)) {
+    if (isBlockRunFreeRow(item) && item.available !== false) {
       ids.push((item as { id: string }).id.trim());
     }
   }

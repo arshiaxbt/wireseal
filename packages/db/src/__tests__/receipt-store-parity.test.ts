@@ -200,6 +200,38 @@ async function makeSignedReceipt(
   return { receipt, publicKey: keyPair.publicKey };
 }
 
+it('attributes D1 incidents to the served provider, bounds swaps and skips sandbox before LIMIT', async () => {
+  const store = new D1ReceiptStore(createSqliteBackedD1());
+  const drivers = [store, new InMemoryReceiptStore(), new R2ReceiptStore(createInMemoryR2())];
+  const now = Date.now();
+  const at = (age: number) => new Date(now - age).toISOString();
+  for (const overrides of [
+    { upstreamProvider: 'wireseal-sandbox', issuedAt: at(90_000_000) },
+    { upstreamProvider: 'groq', issuedAt: at(87_000_000), silentSwapDetected: true },
+    { upstreamProvider: 'groq', issuedAt: at(4000) },
+    { upstreamProvider: 'openrouter', issuedAt: at(3000), silentSwapDetected: true },
+    { upstreamProvider: 'openrouter', issuedAt: at(2000), toolCallSafety: 'malformed-json' },
+    { upstreamProvider: 'openrouter', issuedAt: at(-2000), silentSwapDetected: true },
+  ] as const) {
+    const { receipt } = await makeSignedReceipt(overrides);
+    for (const driver of drivers) await driver.putReceipt(receipt);
+  }
+  expect((await store.listUnmerklizedReceipts(1))[0]?.receipt.upstreamProvider).toBe('groq');
+  const metrics = await store.getRouteMetrics24h(at(86_400_000), at(0));
+  expect(metrics).toHaveLength(2);
+  expect(metrics.find(row => row.provider === 'groq')).toMatchObject({ observedCalls24h: 1, successCount24h: 1 });
+  expect(metrics.find(row => row.provider === 'openrouter')).toMatchObject({
+    observedCalls24h: 2, successCount24h: 0, silentSwapCount24h: 1,
+  });
+  for (const driver of drivers) {
+    const rows = await driver.getRouteMetrics24h(at(86_400_000), at(0));
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining(metrics.map(row => expect.objectContaining(row))));
+    const incidents = await driver.listIncidents(1, at(86_400_000), { silentSwapsOnly: true, untilIso: at(0) });
+    expect(incidents).toMatchObject([{ provider: 'openrouter', type: 'silent-swap', createdAt: at(3000) }]);
+  }
+});
+
 const DRIVERS: Array<{ name: string; create: () => ReceiptStore }> = [
   { name: 'InMemoryReceiptStore', create: () => new InMemoryReceiptStore() },
   { name: 'D1ReceiptStore (real SQLite + d1-receipt-schema.sql)', create: () => new D1ReceiptStore(createSqliteBackedD1()) },
@@ -457,7 +489,7 @@ describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
     const glm = metrics['z-ai/glm-5.3:free'];
     expect(glm).toBeDefined();
     expect(glm!.observedCalls24h).toBe(2);
-    expect(glm!.successCount24h).toBe(2);
+    expect(glm!.successCount24h).toBe(1);
     expect(glm!.p50TtftMs).toBe(150);
     expect(glm!.p50TokPerSec).toBe(150);
     expect(glm!.silentSwapCount24h).toBe(1);
@@ -469,6 +501,7 @@ describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
     const gptOss = metrics['openai/gpt-oss-120b'];
     expect(gptOss).toBeDefined();
     expect(gptOss!.observedCalls24h).toBe(1);
+    expect(gptOss!.successCount24h).toBe(0);
     expect(gptOss!.toolSafetyPct).toBe(0);
     expect(gptOss!.toolBlockCount24h).toBe(0);
 
@@ -1235,7 +1268,7 @@ describe('D1ReceiptStore V3.1 SQL-side metrics & batch performance guarantees', 
     const sql = prepareSpy.mock.calls[0]?.[0] ?? '';
     expect(sql).not.toContain('receipt_json');
     expect(sql).toContain('receipt_id');
-    expect(sql).toContain('GROUP BY model_id, hour_utc');
+    expect(sql).toContain('GROUP BY model_id, provider, hour_utc');
     expect(sql).toContain("strftime('%Y-%m-%dT%H:00:00Z', issued_at) AS hour_utc");
     expect(sql).toContain('tok_per_sec');
     expect(sql).toContain('silent_swap_detected');

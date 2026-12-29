@@ -385,7 +385,9 @@ export function reconcileModelHealthSnapshot(
     for (const [rk, rEntry] of Object.entries(modelEntry.routes)) {
       if (rEntry.checkSource === 'passive-gateway' && rEntry.state !== 'healthy') {
         const provider = extractProviderFromRouteKey(rk);
-        const isSharedZeroSignup = provider !== null && ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(provider);
+        const isSharedZeroSignup = rEntry.credentialClass
+          ? rEntry.credentialClass === 'zero-signup'
+          : provider !== null && ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(provider);
         const lastMs = Date.parse(rEntry.lastCheckedAt);
         const ageMs =
           Number.isFinite(nowMs) && Number.isFinite(lastMs) ? Math.max(0, nowMs - lastMs) : 0;
@@ -398,6 +400,7 @@ export function reconcileModelHealthSnapshot(
                 rk,
                 RouteHealthEntrySchema.parse({
                   routeKey: rEntry.routeKey,
+                  credentialClass: 'personal',
                   state: 'healthy',
                   consecutivePasses: 1,
                   consecutiveFailures: 0,
@@ -414,6 +417,7 @@ export function reconcileModelHealthSnapshot(
                 rk,
                 RouteHealthEntrySchema.parse({
                   routeKey: rEntry.routeKey,
+                  credentialClass: 'personal',
                   state: 'degraded',
                   consecutivePasses: 0,
                   consecutiveFailures: 1,
@@ -431,6 +435,7 @@ export function reconcileModelHealthSnapshot(
               rk,
               RouteHealthEntrySchema.parse({
                 routeKey: rEntry.routeKey,
+                credentialClass: 'personal',
                 state: 'healthy',
                 consecutivePasses: 1,
                 consecutiveFailures: 0,
@@ -462,7 +467,7 @@ export function reconcileModelHealthSnapshot(
     if (prevRoute?.state !== 'pruned' && nextRoute.state === 'pruned') {
       newlyPrunedRoutes++;
     }
-    rMap.set(outcome.routeKey, nextRoute);
+    rMap.set(outcome.routeKey, { ...nextRoute, credentialClass: 'zero-signup' });
     activelyProbedKeys.add(`${outcome.modelId}::${outcome.routeKey}`);
     changed = true;
   }
@@ -490,6 +495,7 @@ export function reconcileModelHealthSnapshot(
     if (personal && obs.consecutiveFailures > 0 &&
         /^(upstream_(402|429|rate_limited|balance_exhausted)|quota_exhausted)/.test(obs.lastErrorCode ?? '')) continue;
     const isSharedZeroSignup = !personal && ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(obs.provider);
+    const credentialClass = isSharedZeroSignup ? 'zero-signup' : 'personal';
     const obsAgeMs =
       Number.isFinite(nowMs) && Number.isFinite(obsMs) ? Math.max(0, nowMs - obsMs) : 0;
 
@@ -534,7 +540,7 @@ export function reconcileModelHealthSnapshot(
           if (prevRoute?.state !== 'pruned' && adjustedRoute.state === 'pruned') {
             newlyPrunedRoutes++;
           }
-          rMap.set(obs.routeKey, adjustedRoute);
+          rMap.set(obs.routeKey, { ...adjustedRoute, credentialClass });
           changed = true;
         } else {
           // Account-scoped / transient BYOK failure -> cap at `degraded`, never `pruned`!
@@ -542,6 +548,7 @@ export function reconcileModelHealthSnapshot(
             continue;
           }
           const degradedEntry = RouteHealthEntrySchema.parse({
+            credentialClass,
             routeKey: obs.routeKey,
             state: 'degraded',
             consecutivePasses: 0,
@@ -583,7 +590,7 @@ export function reconcileModelHealthSnapshot(
         if (prevRoute?.state !== 'pruned' && adjustedRoute.state === 'pruned') {
           newlyPrunedRoutes++;
         }
-        rMap.set(obs.routeKey, adjustedRoute);
+        rMap.set(obs.routeKey, { ...adjustedRoute, credentialClass });
         changed = true;
       } else {
         const nextRoute = transitionRouteHealth(prevRoute, {
@@ -598,7 +605,7 @@ export function reconcileModelHealthSnapshot(
         if (prevRoute?.state !== 'pruned' && nextRoute.state === 'pruned') {
           newlyPrunedRoutes++;
         }
-        rMap.set(obs.routeKey, nextRoute);
+        rMap.set(obs.routeKey, { ...nextRoute, credentialClass });
         changed = true;
       }
     } else if (
@@ -614,7 +621,7 @@ export function reconcileModelHealthSnapshot(
         checkedAt: obs.lastObservedAt,
         checkSource: 'passive-gateway',
       });
-      rMap.set(obs.routeKey, nextRoute);
+      rMap.set(obs.routeKey, { ...nextRoute, credentialClass });
       changed = true;
     }
   }

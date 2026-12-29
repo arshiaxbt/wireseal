@@ -658,7 +658,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
     expect(res2.status).toBe(402);
     expect(urls2).toEqual(['https://vaaya.ai/api/llm/v1/chat/completions']);
 
-    // 3. Target itself has zero ZDR routes and user only connected non-ZDR Google AI Studio -> 422 or 429, NEVER calling Google!
+    // 3. The only connected ZDR fallback is cooling down. Never call Google.
     const res3 = await app2.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -676,7 +676,8 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       },
       env,
     );
-    expect([422, 429]).toContain(res3.status);
+    expect(res3.status).toBe(429);
+    expect(Number(res3.headers.get('Retry-After'))).toBeGreaterThan(0);
     expect(urls2.some((u) => u.includes('googleapis.com'))).toBe(false);
   });
 

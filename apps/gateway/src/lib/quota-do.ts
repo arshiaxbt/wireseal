@@ -63,6 +63,11 @@ export interface AcquireQuotaInput {
   readonly limits?: QuotaLimitsOverride;
 }
 
+// Created at the gateway RPC boundary. Only retries of that invocation share this ID.
+interface AcquireQuotaAttempt extends AcquireQuotaInput {
+  readonly attemptId?: string;
+}
+
 export interface QuotaRemainingSnapshot {
   readonly rpm: number;
   readonly rpd: number;
@@ -132,28 +137,9 @@ export interface AcquireWithCooldownsResult {
   readonly activeCooldowns: readonly CooldownRecord[];
 }
 
-export interface ReleaseAndRecordCallInput {
-  readonly userId: string;
+export interface ReleaseAndRecordCallInput extends RecordCompletedCallInput {
   readonly leaseId: string;
   readonly actualTokens: number;
-  readonly modelId: string;
-  readonly provider: string;
-  readonly promptTokens: number;
-  readonly completionTokens: number;
-  readonly failoversDodged?: number;
-  readonly nowMs?: number;
-  /** V5.0 rich non-PII telemetry metadata */
-  readonly apiKeyId?: string | null;
-  readonly modelRequested?: string;
-  readonly cachedTokens?: number;
-  readonly cacheHit?: boolean;
-  readonly status?: number;
-  readonly isError?: boolean;
-  readonly latencyMs?: number;
-  readonly redactedCount?: number;
-  readonly webSearchSources?: number;
-  readonly receiptId?: string | null;
-  readonly upstreamRateLimit?: ProviderRateLimitSnapshot | null;
 }
 
 export interface ReleaseAndRecordCallResult {
@@ -538,6 +524,20 @@ function generateLeaseId(): string {
   return `lease_${hex}`;
 }
 
+// Handle a lost acknowledgement while this limiter is resident. This is a bounded
+// replay window, with no extra SQLite write on the normal request path.
+const RECENT_LEASE_LIMIT = 1024;
+type LeaseStage = 'released' | 'recorded';
+
+function rememberLease<T>(recent: Map<string, T>, id: string, value: T): void {
+  recent.set(id, value);
+  if (recent.size > RECENT_LEASE_LIMIT) recent.delete(recent.keys().next().value!);
+}
+
+interface CoordinatorLease extends InMemoryLease {
+  retry?: { readonly id: string; readonly grant: Extract<AcquireQuotaResult, { allowed: true }> };
+}
+
 export interface SqlCursorLike<T = Record<string, unknown>> {
   toArray(): T[];
   one?(): T;
@@ -748,7 +748,8 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private lastPrunedHourlyRetentionHour: string | null = null;
   private latestEventTimestampMs = 0;
 
-  private readonly inMemLeases = new Map<string, InMemoryLease>();
+  private readonly inMemLeases = new Map<string, CoordinatorLease>();
+  private readonly settlements = new Map<string, LeaseStage>();
   private readonly inMemMinuteReq = new Map<string, MinuteCounterEntry>();
 
   private readonly userDayCache = new Map<string, CachedUserDayCounter>();
@@ -2091,7 +2092,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     this.schemaReady = true;
   }
 
-  async acquire(input: AcquireQuotaInput): Promise<AcquireQuotaResult> {
+  async acquire(input: AcquireQuotaAttempt): Promise<AcquireQuotaResult> {
     this.ensureSchema();
 
     const nowMs = input.nowMs ?? Date.now();
@@ -2109,6 +2110,11 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     for (const [id, lease] of this.inMemLeases.entries()) {
       if (lease.expiresAtMs <= nowMs) {
         this.inMemLeases.delete(id);
+      } else if (
+        input.attemptId && lease.retry?.id === input.attemptId &&
+        lease.userId === input.userId && lease.apiKeyId === (input.apiKeyId ?? null)
+      ) {
+        return lease.retry.grant;
       }
     }
     if (minute !== this.lastPrunedMinute) {
@@ -2290,7 +2296,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const leaseId = generateLeaseId();
     const expiresAtMs = nowMs + ttlMs;
 
-    this.inMemLeases.set(leaseId, {
+    const lease: CoordinatorLease = {
       leaseId,
       userId: input.userId,
       apiKeyId: input.apiKeyId ?? null,
@@ -2299,7 +2305,8 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       estimatedTokens,
       dayBucket: day,
       expiresAtMs,
-    });
+    };
+    this.inMemLeases.set(leaseId, lease);
 
     const existingMin = this.inMemMinuteReq.get(minKey);
     if (existingMin) {
@@ -2344,7 +2351,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       ? Math.min(Math.max(0, limits.rpm - (keyRpmUsed + 1)), Math.max(0, accountRpmCap - (userRpmUsed + 1)))
       : Math.max(0, limits.rpm - (userRpmUsed + 1));
 
-    return {
+    const grant: Extract<AcquireQuotaResult, { allowed: true }> = {
       allowed: true,
       leaseId,
       expiresAtMs,
@@ -2376,9 +2383,22 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         policy: `${effectiveRpmLimit};w=60`,
       },
     };
+    if (input.attemptId) lease.retry = { id: input.attemptId, grant };
+    return grant;
   }
 
   async release(input: ReleaseQuotaInput): Promise<ReleaseQuotaResult> {
+    if (this.settlements.has(input.leaseId)) {
+      return { released: false, reconciledTokens: 0, userDayTokens: 0, globalDayTokens: 0 };
+    }
+    const result = this.applyRelease(input);
+    if (result.released || result.reconciledTokens > 0) {
+      rememberLease(this.settlements, input.leaseId, 'released');
+    }
+    return result;
+  }
+
+  private applyRelease(input: ReleaseQuotaInput): ReleaseQuotaResult {
     this.ensureSchema();
 
     const nowMs = input.nowMs ?? Date.now();
@@ -2504,7 +2524,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
    * Coalesced pre-upstream RPC: acquires a TTL quota lease AND fetches active provider
    * 429 cooldowns in a single Durable Object invocation (2 -> 1 DO RPC).
    */
-  async acquireWithCooldowns(input: AcquireQuotaInput): Promise<AcquireWithCooldownsResult> {
+  async acquireWithCooldowns(input: AcquireQuotaAttempt): Promise<AcquireWithCooldownsResult> {
     const lease = await this.acquire(input);
     if (!lease.allowed) {
       return { lease, activeCooldowns: [] };
@@ -2530,26 +2550,11 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       actualTokens: input.actualTokens,
       nowMs: input.nowMs,
     });
-    this.recordCompletedCallInternal({
-      userId: input.userId,
-      modelId: input.modelId,
-      provider: input.provider,
-      promptTokens: input.promptTokens,
-      completionTokens: input.completionTokens,
-      failoversDodged: input.failoversDodged,
-      nowMs: input.nowMs,
-      apiKeyId: input.apiKeyId,
-      modelRequested: input.modelRequested,
-      cachedTokens: input.cachedTokens,
-      cacheHit: input.cacheHit,
-      status: input.status,
-      isError: input.isError,
-      latencyMs: input.latencyMs,
-      redactedCount: input.redactedCount,
-      webSearchSources: input.webSearchSources,
-      receiptId: input.receiptId,
-      upstreamRateLimit: input.upstreamRateLimit,
-    });
+    // Recheck after the await. Another invocation may have completed the same call.
+    if (this.settlements.get(input.leaseId) !== 'recorded') {
+      this.recordCompletedCallInternal(input);
+      rememberLease(this.settlements, input.leaseId, 'recorded');
+    }
     return { release };
   }
 
@@ -3631,11 +3636,11 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       return new Response(null, { status: 204 });
     }
     if (request.method === 'POST' && url.pathname === '/acquire') {
-      const payload = (await request.json()) as AcquireQuotaInput;
+      const payload = (await request.json()) as AcquireQuotaAttempt;
       return Response.json(await this.acquire(payload));
     }
     if (request.method === 'POST' && url.pathname === '/acquire-with-cooldowns') {
-      const payload = (await request.json()) as AcquireQuotaInput;
+      const payload = (await request.json()) as AcquireQuotaAttempt;
       return Response.json(await this.acquireWithCooldowns(payload));
     }
     if (request.method === 'POST' && url.pathname === '/release') {
@@ -3716,6 +3721,7 @@ export class FallbackInMemoryQuotaLimiter {
   private lastMinute = -1;
   private lastDay = '';
   private readonly expired = new Map<string, InMemoryLease>();
+  private readonly recorded = new Map<string, true>();
   private readonly leases = new Map<string, InMemoryLease>();
   private readonly userMinuteReq = new Map<string, number>();
   private readonly userDayReq = new Map<string, number>();
@@ -4039,26 +4045,10 @@ export class FallbackInMemoryQuotaLimiter {
       actualTokens: input.actualTokens,
       nowMs: input.nowMs,
     });
-    this.recordCompletedCall({
-      userId: input.userId,
-      modelId: input.modelId,
-      provider: input.provider,
-      promptTokens: input.promptTokens,
-      completionTokens: input.completionTokens,
-      failoversDodged: input.failoversDodged,
-      nowMs: input.nowMs,
-      apiKeyId: input.apiKeyId,
-      modelRequested: input.modelRequested,
-      cachedTokens: input.cachedTokens,
-      cacheHit: input.cacheHit,
-      status: input.status,
-      isError: input.isError,
-      latencyMs: input.latencyMs,
-      redactedCount: input.redactedCount,
-      webSearchSources: input.webSearchSources,
-      receiptId: input.receiptId,
-      upstreamRateLimit: input.upstreamRateLimit,
-    });
+    if (!this.recorded.has(input.leaseId)) {
+      this.recordCompletedCall(input);
+      rememberLease(this.recorded, input.leaseId, true);
+    }
     return { release };
   }
 
@@ -4828,6 +4818,7 @@ export class FallbackInMemoryQuotaLimiter {
   reset(): void {
     this.leases.clear();
     this.expired.clear();
+    this.recorded.clear();
     this.userMinuteReq.clear();
     this.userDayReq.clear();
     this.userDayTokens.clear();
@@ -4874,6 +4865,12 @@ export function isTransientDurableObjectError(err: unknown): boolean {
   );
 }
 
+function isCoordinatorOverloaded(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const { overloaded, message } = err as { overloaded?: unknown; message?: unknown };
+  return overloaded === true || (typeof message === 'string' && /\boverloaded\b/i.test(message));
+}
+
 async function runWithQuotaDoRetry<T>(
   env: GatewayBindings,
   userId: string,
@@ -4889,24 +4886,27 @@ async function runWithQuotaDoRetry<T>(
     return await invoke(firstStub);
   } catch (firstErr) {
     if (!isTransientDurableObjectError(firstErr)) throw firstErr;
-    const retryStub = getShardedUserStub(env, userId);
-    if (!retryStub) {
-      return fallback();
+    // Retrying an overloaded Durable Object immediately adds load to the same shard.
+    let lastError = firstErr;
+    if (!isCoordinatorOverloaded(firstErr)) {
+      const retryStub = getShardedUserStub(env, userId);
+      if (!retryStub) return fallback();
+      try {
+        return await invoke(retryStub);
+      } catch (retryErr) {
+        if (!isTransientDurableObjectError(retryErr)) throw retryErr;
+        lastError = retryErr;
+      }
     }
-    try {
-      return await invoke(retryStub);
-    } catch (retryErr) {
-      if (!isTransientDurableObjectError(retryErr)) throw retryErr;
-      console.warn(
-        JSON.stringify({
-          event: 'quota_do_transient_fallback',
-          operation,
-          errorName: diagnosticErrorType(retryErr),
-          retryable: true,
-        }),
-      );
-      return fallback();
-    }
+    console.warn(
+      JSON.stringify({
+        event: 'quota_do_transient_fallback',
+        operation,
+        errorName: diagnosticErrorType(lastError),
+        retryable: !isCoordinatorOverloaded(lastError),
+      }),
+    );
+    return fallback();
   }
 }
 
@@ -4914,18 +4914,19 @@ export async function acquireQuotaLease(
   env: GatewayBindings,
   input: AcquireQuotaInput,
 ): Promise<AcquireQuotaResult> {
+  const attempt = env.QUOTA_DO ? { ...input, attemptId: crypto.randomUUID() } : input;
   return runWithQuotaDoRetry(
     env,
     input.userId,
     'acquireQuotaLease',
     async (stub) => {
       if (typeof stub.acquire === 'function') {
-        return (await stub.acquire(input)) as AcquireQuotaResult;
+        return (await stub.acquire(attempt)) as AcquireQuotaResult;
       }
       const response = await stub.fetch('https://quota-do/acquire', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
+        body: JSON.stringify(attempt),
       });
       return (await response.json()) as AcquireQuotaResult;
     },
@@ -4937,20 +4938,22 @@ export async function acquireQuotaWithCooldowns(
   env: GatewayBindings,
   input: AcquireQuotaInput,
 ): Promise<AcquireWithCooldownsResult> {
+  const attempt = env.QUOTA_DO ? { ...input, attemptId: crypto.randomUUID() } : input;
   return runWithQuotaDoRetry(
     env,
     input.userId,
     'acquireQuotaWithCooldowns',
     async (stub) => {
       if (typeof stub.acquireWithCooldowns === 'function') {
-        return (await stub.acquireWithCooldowns(input)) as AcquireWithCooldownsResult;
+        return (await stub.acquireWithCooldowns(attempt)) as AcquireWithCooldownsResult;
       }
       const response = await stub.fetch('https://quota-do/acquire-with-cooldowns', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
+        body: JSON.stringify(attempt),
       });
       if (response.status === 404) {
+        void response.body?.cancel().catch(() => {});
         // Graceful backward compatibility for custom test stubs without /acquire-with-cooldowns
         const lease = await acquireQuotaLease(env, input);
         const activeCooldowns = lease.allowed
@@ -4982,23 +4985,17 @@ export async function releaseQuotaAndRecordCall(
         body: JSON.stringify(input),
       });
       if (response.status === 404) {
+        void response.body?.cancel().catch(() => {});
+        const { leaseId, actualTokens, ...usage } = input;
         const [release, telemetry] = await Promise.all([
           releaseQuotaLease(env, {
             userId: input.userId,
-            leaseId: input.leaseId,
-            actualTokens: input.actualTokens,
+            apiKeyId: input.apiKeyId,
+            leaseId,
+            actualTokens,
             nowMs: input.nowMs,
           }),
-          recordUserCompletedCall(env, {
-            userId: input.userId,
-            modelId: input.modelId,
-            provider: input.provider,
-            promptTokens: input.promptTokens,
-            completionTokens: input.completionTokens,
-            failoversDodged: input.failoversDodged,
-            upstreamRateLimit: input.upstreamRateLimit,
-            nowMs: input.nowMs,
-          }),
+          recordUserCompletedCall(env, usage),
         ]);
         return { release, telemetry };
       }

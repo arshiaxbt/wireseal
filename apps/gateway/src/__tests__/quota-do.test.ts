@@ -372,6 +372,178 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
     expect(shortFb.cooldownUntilMs).toBe(t0 + 90_000);
   });
 
+  it.each(['single', 'combined'])('reuses an accepted %s lease when the reply is lost', async mode => {
+    const { state } = createSqliteDoState();
+    const coordinator = new QuotaCoordinatorDO(state, createBaseTestEnv());
+    const input = {
+      userId: 'retry-fixture',
+      modelId: 'model',
+      estimatedTokens: 10,
+      nowMs: Date.UTC(2026, 11, 19, 10),
+      limits: { rpm: 1 },
+    };
+    let originalId: string | undefined;
+    let attempts = 0;
+    const env = createBaseTestEnv({
+      QUOTA_DO: {
+        idFromName: name => name,
+        get: () => ({
+          fetch: async (url, init) => {
+            const response = await coordinator.fetch(new Request(url, init));
+            if (++attempts === 1) {
+              const result = await response.json() as { leaseId?: string; lease?: { leaseId: string } };
+              originalId = result.leaseId ?? result.lease?.leaseId;
+              throw new Error('Network connection lost.');
+            }
+            return response;
+          },
+        }),
+      },
+    });
+    const acquire = async () => mode === 'single'
+      ? acquireQuotaLease(env, input)
+      : (await acquireQuotaWithCooldowns(env, input)).lease;
+    const retried = await acquire();
+    expect(attempts).toBe(2);
+    expect(originalId).toBeTruthy();
+    expect(retried).toMatchObject({ allowed: true, leaseId: originalId, remaining: { rpm: 0 } });
+    // The same request fields in a separate call are not a retry.
+    expect(await acquire()).toMatchObject({ allowed: false, reason: 'user_rpm_exceeded' });
+  });
+
+  it('charges once when a fresh stub retries a completed settlement after losing its reply', async () => {
+    const { state } = createSqliteDoState();
+    const env = createBaseTestEnv();
+    const coordinator = new QuotaCoordinatorDO(state, env);
+    const input = {
+      userId: 'retry-fixture',
+      apiKeyId: 'limited',
+      modelId: 'model',
+      quotaSource: 'byok' as const,
+      estimatedTokens: 10,
+      nowMs: Date.UTC(2026, 11, 19, 11),
+      limits: { tpd: 100 },
+    };
+    const grant = await coordinator.acquire(input);
+    if (!grant.allowed) throw new Error('expected grant');
+    const call = {
+      ...input, leaseId: grant.leaseId, actualTokens: 60, provider: 'groq',
+      promptTokens: 48, completionTokens: 12, status: 499, cachedTokens: 3,
+    };
+    let attempts = 0;
+    await releaseQuotaAndRecordCall({
+      ...env,
+      QUOTA_DO: {
+        idFromName: name => name,
+        get: () => ({
+          fetch: async () => { throw new Error('unexpected HTTP fallback'); },
+          releaseAndRecordCall: async value => {
+            const result = await coordinator.releaseAndRecordCall(value as typeof call);
+            if (++attempts === 1) throw new Error('Network connection lost.');
+            return result;
+          },
+        }),
+      },
+    }, call);
+    expect(attempts).toBe(2);
+    expect(await coordinator.getDailyTelemetry(input)).toMatchObject({
+      requestsToday: 1, promptTokensToday: 48, completionTokensToday: 12,
+    });
+    // A standalone release retry cannot charge the already-settled key again either.
+    expect(await coordinator.release(call)).toMatchObject({ released: false, reconciledTokens: 0 });
+    const restarted = new QuotaCoordinatorDO(state, env);
+    expect(await restarted.acquire(input)).toMatchObject({ allowed: true, remaining: { tpd: 30 } });
+  });
+
+  it.each([0, 17])('deduplicates concurrent and delayed telemetry for %i tokens', async actualTokens => {
+    const { state } = createSqliteDoState();
+    const env = createBaseTestEnv();
+    const coordinator = new QuotaCoordinatorDO(state, env);
+    const fallback = new FallbackInMemoryQuotaLimiter();
+    const input = {
+      userId: 'retry-fixture', modelId: 'model', estimatedTokens: 1,
+      nowMs: Date.UTC(2026, 11, 19, 12),
+    };
+    for (const limiter of [coordinator, fallback]) {
+      const grant = limiter === coordinator
+        ? await coordinator.acquire(input)
+        : fallback.acquire(env, input);
+      if (!grant.allowed) throw new Error('expected grant');
+      const call = {
+        ...input, leaseId: grant.leaseId, provider: 'groq', actualTokens,
+        promptTokens: actualTokens, completionTokens: 0,
+      };
+      await Promise.all([limiter.releaseAndRecordCall(call), limiter.releaseAndRecordCall(call)]);
+      await limiter.releaseAndRecordCall(call);
+      expect(await limiter.getDailyTelemetry(input)).toMatchObject({
+        requestsToday: 1, promptTokensToday: actualTokens,
+      });
+    }
+  });
+
+  it('keeps the first late reconciliation for an unknown lease and ignores a repeated release', async () => {
+    const { state } = createSqliteDoState();
+    const coordinator = new QuotaCoordinatorDO(state, createBaseTestEnv());
+    const call = { userId: 'retry-fixture', leaseId: 'old-lease', actualTokens: 17 };
+    expect(await coordinator.release(call)).toMatchObject({ released: false, reconciledTokens: 17 });
+    expect(await coordinator.release(call)).toMatchObject({ released: false, reconciledTokens: 0 });
+  });
+
+  it.each([
+    Object.assign(new Error('Busy'), { overloaded: true, retryable: true }),
+    new Error('Durable Object is overloaded'),
+  ])('does not retry an overloaded coordinator (%s)', async failure => {
+    resetFallbackQuotaLimiterForTests();
+    const acquire = vi.fn(async () => {
+      throw failure;
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const env = createBaseTestEnv({
+        QUOTA_DO: {
+          idFromName: name => name,
+          get: () => ({ fetch: async () => new Response(null, { status: 404 }), acquire }),
+        },
+      });
+      const grant = await acquireQuotaLease(env, {
+        userId: 'overload-fixture', modelId: 'model', estimatedTokens: 10,
+      });
+      expect(grant.allowed).toBe(true);
+      expect(acquire).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+      resetFallbackQuotaLimiterForTests();
+    }
+  });
+
+  it('preserves key scope and completion evidence for a legacy split quota binding', async () => {
+    const release = vi.fn(async () => ({
+      released: false, reconciledTokens: 7, userDayTokens: 7, globalDayTokens: 0,
+    }));
+    const record = vi.fn(async () => ({}));
+    const cancel = vi.fn();
+    const env = createBaseTestEnv({
+      QUOTA_DO: {
+        idFromName: name => name,
+        get: () => ({
+          fetch: async () => new Response(new ReadableStream({ cancel }), { status: 404 }),
+          release,
+          recordCompletedCall: record,
+        }),
+      },
+    });
+    const usage = {
+      userId: 'legacy-fixture', apiKeyId: 'limited', modelId: 'model', provider: 'groq',
+      modelRequested: 'wireseal/auto', promptTokens: 5, completionTokens: 2,
+      status: 499, cachedTokens: 2, latencyMs: 42, isError: true, redactedCount: 1,
+    };
+    await releaseQuotaAndRecordCall(env, { ...usage, leaseId: 'expired', actualTokens: 7 });
+    expect(release).toHaveBeenCalledWith(expect.objectContaining({ apiKeyId: usage.apiKeyId }));
+    expect(record).toHaveBeenCalledWith(expect.objectContaining(usage));
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
   it('retries once on a fresh DO stub for transient disconnects and degrades gracefully when both fail (WIRESEAL-C)', async () => {
     resetFallbackQuotaLimiterForTests();
     const t0 = Date.parse('2026-12-28T13:23:02.000Z');

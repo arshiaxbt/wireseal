@@ -460,7 +460,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
               <p className="text-secondary-foreground">
                 Wireseal marks offline providers unavailable instead of serving stale routes. Use{' '}
                 <code dir="ltr" className="font-mono text-foreground">
-                  wireseal/never-stop
+                  wireseal/never-stop{access.isZdr ? ':zdr' : ':redact'}
                 </code>{' '}
                 or inspect{' '}
                 <Link prefetch={false} href="/status" className="font-medium text-foreground underline underline-offset-2">
@@ -504,7 +504,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
           tabs={[
             {
               id: 'curl',
-              label: `Pin ${provider.shortName} (cURL)`,
+              label: snippets.allOffline ? 'Alternative (cURL)' : `Pin ${provider.shortName} (cURL)`,
               code: snippets.curlSnippet,
               caption: `POST ${snippets.endpoint}`,
             },
@@ -512,7 +512,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
               id: 'sdk',
               label: snippets.sdkLabel,
               code: snippets.sdkSnippet,
-              caption: 'allow_fallbacks: true',
+              caption: snippets.allOffline ? 'wireseal/never-stop' : 'allow_fallbacks: true',
             },
           ]}
         />

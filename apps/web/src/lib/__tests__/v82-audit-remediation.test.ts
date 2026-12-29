@@ -679,6 +679,44 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(moondreamSnippets.sdkSnippet).toContain('client.ocr.create');
     });
 
+    it.each([true, false])('keeps cURL and SDK routing policies aligned during provider outages (offline: %s)', offline => {
+      for (const id of UPSTREAM_PROVIDER_IDS) {
+        const provider = PROVIDER_METADATA[id];
+        const live = evaluateProviderLiveStatus(id, { offlineProviders: offline ? [id] : [] });
+        const snippet = buildProviderCodeSnippets(provider, getProviderModels(id), 'https://gateway.test', live);
+        const policy = provider.privacyPolicy === 'zdr' ? 'zdr' : 'redact';
+        const expected = snippet.allOffline ? 'wireseal/never-stop' : snippet.primaryModelId;
+        expect(snippet.curlSnippet.includes(`${expected}:${policy}`), id).toBe(true);
+        expect(snippet.sdkSnippet.includes(`${policy}: true`), id).toBe(true);
+        if (snippet.allOffline) {
+          expect(snippet.primaryModelId, id).toBe('wireseal/never-stop');
+          expect(snippet.curlSnippet.includes('X-Wireseal-Provider-Only'), id).toBe(false);
+        } else {
+          const primary = [...live.liveLlms, ...live.liveMedia].find(model => model.id === expected)!;
+          const allowed = primary.routes.filter(r => policy !== 'zdr' || r.privacyPolicy === 'zdr');
+          const order = JSON.parse(snippet.sdkSnippet.match(/order: (\[[^\]]+\])/)![1]!) as string[];
+          expect(order[0], id).toBe(id);
+          expect(order.every(p => allowed.some(r => r.provider === p)), id).toBe(true);
+          expect(snippet.failoverPeers.every(p => allowed.some(r => r.provider === p)), id).toBe(true);
+        }
+      }
+    });
+
+    it('applies the same explicit policy on every media-only provider example, including multipart uploads', () => {
+      for (const model of MEDIA_MODELS) {
+        for (const route of model.routes) {
+          const provider = PROVIDER_METADATA[route.provider];
+          const snippet = buildProviderCodeSnippets(provider, {
+            ...getProviderModels(route.provider), llms: [], media: [model],
+          }, 'https://gateway.test');
+          const policy = route.privacyPolicy === 'zdr' ? 'zdr' : 'redact';
+          expect(snippet.curlSnippet.includes(`${model.id}:${policy}`), model.id).toBe(true);
+          expect(snippet.curlSnippet.includes(`X-Wireseal-Provider-Only: ${provider.id}`), model.id).toBe(true);
+          expect(snippet.sdkSnippet.includes(`${policy}: true`), model.id).toBe(true);
+        }
+      }
+    });
+
     it('handles pending image jobs and sends the expected embedding and audio arguments', () => {
       const hub = MULTIMODAL_HUB_CONFIGS;
       expect(hub['free-image-api'].sdkTsCode).toContain('"job" in res');

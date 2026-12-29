@@ -527,45 +527,61 @@ export function buildProviderCodeSnippets(
   const normalizedBase = apiBaseUrl.replace(/\/+$/, '');
   const isZdr = provider.privacyPolicy === 'zdr';
 
-  const eligibleLlms = liveStatus ? liveStatus.liveLlms : models.llms;
-  const eligibleMedia = liveStatus ? liveStatus.liveMedia : models.media;
-  const allOffline = Boolean(
-    liveStatus && (liveStatus.isProviderOffline || !liveStatus.hasAnyLiveRoute),
-  );
+  const policy = isZdr ? 'zdr' : 'redact';
+  const modifierBlock = `defaultModifiers: { ${policy}: true },`;
+  const primary = (liveStatus?.liveLlms ?? models.llms)[0] ?? (liveStatus?.liveMedia ?? models.media)[0];
+  const allOffline = Boolean(liveStatus?.isProviderOffline || liveStatus?.hasAnyLiveRoute === false);
+  if (allOffline || !primary) {
+    return {
+      endpoint: '/v1/chat/completions',
+      primaryModelId: 'wireseal/never-stop',
+      primaryModelName: 'Wireseal Never-Stop',
+      isMediaOnly: Boolean(models.llms.length === 0),
+      allOffline: true,
+      curlSnippet: `# ${provider.name} is offline. This example uses the general router.
+curl ${normalizedBase}/v1/chat/completions \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"wireseal/never-stop:${policy}","messages":[{"role":"user","content":"Hello"}]}'`,
+      sdkSnippet: `// ${provider.name} is offline. This example uses the general router.
+import { createWiresealClient } from "@wireseal/sdk";
 
-  if (eligibleLlms.length > 0) {
-    const primary = eligibleLlms[0]!;
-    const peerProviders = Array.from(
-      new Set(primary.routes.map((r) => r.provider).filter((id) => id !== provider.id)),
-    );
-    const failoverOrder: UpstreamProviderId[] = [
-      provider.id,
-      ...(peerProviders.length > 0 ? peerProviders.slice(0, 2) : ['openrouter' as const]),
-    ].filter((id, idx, arr) => arr.indexOf(id) === idx);
+const client = createWiresealClient({ apiKey: process.env.WIRESEAL_API_KEY!, ${modifierBlock} });
+const { data, meta } = await client.chat.completions.create({
+  model: "wireseal/never-stop",
+  messages: [{ role: "user", content: "Hello" }],
+});
+console.log(meta.servedProvider, meta.receiptId, data.choices[0]?.message.content);`,
+      sdkLabel: '@wireseal/sdk (Alternative)',
+      failoverPeers: [],
+    };
+  }
 
-    const effectiveModelId = isZdr ? primary.id : `${primary.id}:redact`;
+  const peerProviders = Array.from(new Set(primary.routes
+    .filter(r => r.provider !== provider.id && (!isZdr || r.privacyPolicy === 'zdr'))
+    .map(r => r.provider)));
+  const providerOrderArray = JSON.stringify([provider.id, ...peerProviders.slice(0, 2)]);
 
+  if (!('endpoint' in primary)) {
     const curlSnippet = `curl ${normalizedBase}/v1/chat/completions \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "${effectiveModelId}",
+    "model": "${primary.id}:${policy}",
     "provider": { "only": ["${provider.id}"] },
     "messages": [{ "role": "user", "content": "Summarize Wireseal Ed25519 receipts." }]
   }'`;
-
-    const modifierEntry = isZdr ? 'zdr: true' : 'redact: true';
 
     const sdkSnippet = `import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({
   apiKey: process.env.WIRESEAL_API_KEY!,
-  defaultModifiers: { ${modifierEntry} },
+  ${modifierBlock}
 });
 
 const { data, meta } = await client.chat.completions.create({
   model: "${primary.id}",
-  provider: { order: [${failoverOrder.map((id) => `"${id}"`).join(', ')}], allow_fallbacks: true },
+  provider: { order: ${providerOrderArray}, allow_fallbacks: true },
   messages: [{ role: "user", content: "Summarize Wireseal Ed25519 receipts." }],
 });
 console.log(meta.servedProvider, meta.receiptId, data.choices[0]?.message.content);`;
@@ -583,86 +599,21 @@ console.log(meta.servedProvider, meta.receiptId, data.choices[0]?.message.conten
     };
   }
 
-  const primaryMedia = eligibleMedia[0] ?? models.media[0];
-  if (allOffline) {
-    const offlineFallbackModel = models.llms[0] ?? models.media[0];
-    const fallbackId = offlineFallbackModel?.id ?? 'wireseal/never-stop';
-    const fallbackName = offlineFallbackModel?.name ?? provider.name;
-    const isMediaOnlyOffline = models.llms.length === 0 && Boolean(primaryMedia);
-    const peerProvidersForMedia = primaryMedia
-      ? Array.from(
-          new Set(primaryMedia.routes.map((r) => r.provider).filter((id) => id !== provider.id)),
-        )
-      : [];
-
-    if (isMediaOnlyOffline && primaryMedia && peerProvidersForMedia.length > 0) {
-      // Media provider is offline, but the model has healthy peer providers: drop offline provider & X-Wireseal-Provider-Only
-      const healthyOrder = `[${peerProvidersForMedia.slice(0, 2).map((id) => `"${id}"`).join(', ')}]`;
-      const modBlock = isZdr ? 'defaultModifiers: { zdr: true },' : 'defaultModifiers: { redact: true },';
-
-      if (primaryMedia.endpoint === '/v1/audio/speech') {
-        const voice = primaryMedia.defaultVoice ?? 'alloy';
-        return {
-          endpoint: primaryMedia.endpoint,
-          primaryModelId: primaryMedia.id,
-          primaryModelName: primaryMedia.name,
-          isMediaOnly: true,
-          allOffline: true,
-          curlSnippet: `# ${provider.name} is currently offline — routing ${primaryMedia.id} without provider pinning to healthy peers\ncurl ${normalizedBase}/v1/audio/speech \\\n  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${primaryMedia.id}","voice":"${voice}","input":"Hello from Wireseal verified free speech API."}' --output speech.mp3`,
-          sdkSnippet: `// ${provider.name} is currently offline — routing to healthy peer providers\nimport { writeFile } from "node:fs/promises";\nimport { createWiresealClient } from "@wireseal/sdk";\n\nconst client = createWiresealClient({\n  apiKey: process.env.WIRESEAL_API_KEY!,\n  ${modBlock}\n});\n\nconst audio = await client.audio.speech({\n  model: "${primaryMedia.id}",\n  voice: "${voice}",\n  input: "Verified free TTS.",\n  provider: { order: ${healthyOrder}, allow_fallbacks: true },\n});\nawait writeFile("speech.mp3", audio.data);\nconsole.log("Receipt:", audio.meta.receiptId, "Bytes:", audio.data.byteLength);`,
-          sdkLabel: '@wireseal/sdk (Active Failover)',
-          failoverPeers: peerProvidersForMedia,
-        };
-      }
-    }
-
-    return {
-      endpoint: '/v1/chat/completions',
-      primaryModelId: fallbackId,
-      primaryModelName: fallbackName,
-      isMediaOnly: Boolean(models.llms.length === 0),
-      allOffline: true,
-      curlSnippet: `# ${provider.name} routes are currently offline — omit provider pinning to fail over via wireseal/never-stop\ncurl ${normalizedBase}/v1/chat/completions \\\n  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"wireseal/never-stop","messages":[{"role":"user","content":"Hello"}]}'`,
-      sdkSnippet: `// ${provider.name} routes are currently offline — use wireseal/never-stop for active pools\nimport { createWiresealClient } from "@wireseal/sdk";\n\nconst client = createWiresealClient({ apiKey: process.env.WIRESEAL_API_KEY! });\nconst { data, meta } = await client.chat.completions.create({\n  model: "wireseal/never-stop",\n  messages: [{ role: "user", content: "Hello" }],\n});\nconsole.log(meta.servedProvider, meta.receiptId, data.choices[0]?.message.content);`,
-      sdkLabel: '@wireseal/sdk (Active Failover)',
-      failoverPeers: [],
-    };
-  }
-
-  const endpoint = primaryMedia?.endpoint ?? '/v1/audio/speech';
-  const modelId = primaryMedia?.id ?? 'wireseal/tts';
-  const modelName = primaryMedia?.name ?? provider.name;
-  const peerProviders = primaryMedia
-    ? Array.from(
-        new Set(primaryMedia.routes.map((r) => r.provider).filter((id) => id !== provider.id)),
-      )
-    : [];
-  const failoverOrder: UpstreamProviderId[] = [
-    provider.id,
-    ...(peerProviders.length > 0 ? peerProviders.slice(0, 2) : []),
-  ].filter((id, idx, arr) => arr.indexOf(id) === idx);
-  const modifierBlock = isZdr
-    ? 'defaultModifiers: { zdr: true },'
-    : 'defaultModifiers: { redact: true },';
-  const providerOrderArray = `[${failoverOrder.map((id) => `"${id}"`).join(', ')}]`;
-  const offlinePrefix = allOffline
-    ? `# Note: ${provider.name} is currently offline; allow_fallbacks routes to healthy peers.\n`
-    : '';
-  const sdkOfflinePrefix = allOffline
-    ? `// Note: ${provider.name} is currently offline; allow_fallbacks routes to healthy peers.\n`
-    : '';
+  const endpoint = primary.endpoint;
+  const modelId = primary.id;
+  const modelName = primary.name;
 
   if (endpoint === '/v1/ocr') {
-    const curlSnippet = `${offlinePrefix}curl ${normalizedBase}/v1/ocr \\
+    const curlSnippet = `curl ${normalizedBase}/v1/ocr \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "X-Wireseal-Provider-Only: ${provider.id}" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "${modelId}",
+    "model": "${modelId}:${policy}",
     "image_url": "https://wireseal.dev/samples/invoice-sample.png"
   }'`;
 
-    const sdkSnippet = `${sdkOfflinePrefix}import { createWiresealClient } from "@wireseal/sdk";
+    const sdkSnippet = `import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({
   apiKey: process.env.WIRESEAL_API_KEY!,
@@ -690,17 +641,17 @@ console.log(meta.receiptId, data.markdown ?? data.text);`;
   }
 
   if (endpoint === '/v1/images/generations') {
-    const curlSnippet = `${offlinePrefix}curl ${normalizedBase}/v1/images/generations \\
+    const curlSnippet = `curl ${normalizedBase}/v1/images/generations \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "X-Wireseal-Provider-Only: ${provider.id}" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "${modelId}",
+    "model": "${modelId}:${policy}",
     "prompt": "Minimal obsidian glass prism, studio lighting",
     "size": "1024x1024"
   }'`;
 
-    const sdkSnippet = `${sdkOfflinePrefix}import { createWiresealClient } from "@wireseal/sdk";
+    const sdkSnippet = `import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({
   apiKey: process.env.WIRESEAL_API_KEY!,
@@ -729,14 +680,14 @@ ${TS_IMAGE_OUTPUT}`;
   }
 
   if (endpoint === '/v1/audio/transcriptions') {
-    const curlSnippet = `${offlinePrefix}curl -sLO https://wireseal.dev/samples/speech-sample.wav && \\
+    const curlSnippet = `curl -sLO https://wireseal.dev/samples/speech-sample.wav && \\
 curl ${normalizedBase}/v1/audio/transcriptions \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "X-Wireseal-Provider-Only: ${provider.id}" \\
-  -F "model=${modelId}" \\
+  -F "model=${modelId}:${policy}" \\
   -F "file=@speech-sample.wav"`;
 
-    const sdkSnippet = `${sdkOfflinePrefix}import { readFile } from "node:fs/promises";
+    const sdkSnippet = `import { readFile } from "node:fs/promises";
 import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({
@@ -768,16 +719,16 @@ console.log(meta.receiptId, data.text);`;
   }
 
   if (endpoint === '/v1/embeddings') {
-    const curlSnippet = `${offlinePrefix}curl ${normalizedBase}/v1/embeddings \\
+    const curlSnippet = `curl ${normalizedBase}/v1/embeddings \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "X-Wireseal-Provider-Only: ${provider.id}" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "${modelId}",
+    "model": "${modelId}:${policy}",
     "input": "Ed25519 cryptographic receipts"
   }'`;
 
-    const sdkSnippet = `${sdkOfflinePrefix}import { createWiresealClient } from "@wireseal/sdk";
+    const sdkSnippet = `import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({
   apiKey: process.env.WIRESEAL_API_KEY!,
@@ -805,17 +756,17 @@ console.log(meta.receiptId, data.data[0]?.embedding.length);`;
   }
 
   if (endpoint === '/v1/rerank') {
-    const curlSnippet = `${offlinePrefix}curl ${normalizedBase}/v1/rerank \\
+    const curlSnippet = `curl ${normalizedBase}/v1/rerank \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "X-Wireseal-Provider-Only: ${provider.id}" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "${modelId}",
+    "model": "${modelId}:${policy}",
     "query": "Ed25519 receipts",
     "documents": ["Unverified proxy", "Signed Ed25519 receipt in C2SP Merkle log"]
   }'`;
 
-    const sdkSnippet = `${sdkOfflinePrefix}import { createWiresealClient } from "@wireseal/sdk";
+    const sdkSnippet = `import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({
   apiKey: process.env.WIRESEAL_API_KEY!,
@@ -844,17 +795,17 @@ console.log(meta.receiptId, data.results[0]);`;
   }
 
   if (endpoint === '/v1/decisions') {
-    const curlSnippet = `${offlinePrefix}curl ${normalizedBase}/v1/decisions \\
+    const curlSnippet = `curl ${normalizedBase}/v1/decisions \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "X-Wireseal-Provider-Only: ${provider.id}" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "${modelId}",
+    "model": "${modelId}:${policy}",
     "input": "Customer asks for a refund 4 days after delivery.",
     "questions": {"eligible": {"type": "noul", "criteria": {"true": "Within 30d", "false": "Expired"}}}
   }'`;
 
-    const sdkSnippet = `${sdkOfflinePrefix}import { createWiresealClient } from "@wireseal/sdk";
+    const sdkSnippet = `import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({
   apiKey: process.env.WIRESEAL_API_KEY!,
@@ -885,13 +836,13 @@ console.log(meta.receiptId, data.answers);`;
   }
 
   if (endpoint === '/v1/3d/generations') {
-    const curlSnippet = `${offlinePrefix}curl ${normalizedBase}/v1/3d/generations \\
+    const curlSnippet = `curl ${normalizedBase}/v1/3d/generations \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "X-Wireseal-Provider-Only: ${provider.id}" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"${modelId}","prompt":"Minimal emerald crystal prism"}'`;
+  -d '{"model":"${modelId}:${policy}","prompt":"Minimal emerald crystal prism"}'`;
 
-    const sdkSnippet = `${sdkOfflinePrefix}import { createWiresealClient } from "@wireseal/sdk";
+    const sdkSnippet = `import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({
   apiKey: process.env.WIRESEAL_API_KEY!,
@@ -919,13 +870,13 @@ ${TS_3D_OUTPUT}`;
   }
 
   if (endpoint === '/v1/videos/generations') {
-    const curlSnippet = `${offlinePrefix}curl ${normalizedBase}/v1/videos/generations \\
+    const curlSnippet = `curl ${normalizedBase}/v1/videos/generations \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "X-Wireseal-Provider-Only: ${provider.id}" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"${modelId}","prompt":"Emerald prism rotating in studio light"}'`;
+  -d '{"model":"${modelId}:${policy}","prompt":"Emerald prism rotating in studio light"}'`;
 
-    const sdkSnippet = `${sdkOfflinePrefix}import { createWiresealClient } from "@wireseal/sdk";
+    const sdkSnippet = `import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({
   apiKey: process.env.WIRESEAL_API_KEY!,
@@ -952,18 +903,18 @@ ${TS_VIDEO_OUTPUT}`;
     };
   }
 
-  const voice = primaryMedia?.defaultVoice ?? 'alloy';
-  const curlSnippet = `${offlinePrefix}curl ${normalizedBase}/v1/audio/speech \\
+  const voice = primary.defaultVoice ?? 'alloy';
+  const curlSnippet = `curl ${normalizedBase}/v1/audio/speech \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "X-Wireseal-Provider-Only: ${provider.id}" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "${modelId}",
+    "model": "${modelId}:${policy}",
     "voice": "${voice}",
     "input": "Hello from Wireseal verified free speech API."
   }' --output speech.mp3`;
 
-  const sdkSnippet = `${sdkOfflinePrefix}import { writeFile } from "node:fs/promises";
+  const sdkSnippet = `import { writeFile } from "node:fs/promises";
 import { createWiresealClient } from "@wireseal/sdk";
 
 const client = createWiresealClient({

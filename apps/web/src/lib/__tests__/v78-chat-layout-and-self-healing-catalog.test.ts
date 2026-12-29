@@ -276,6 +276,8 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       const page = await ProviderDetailPage({ params: Promise.resolve({ provider: 'merkium' }) });
       const html = renderToStaticMarkup(React.createElement(AppProviders, { children: page }));
       const live = id === 'charon-1.2';
+      expect(html.includes('Alternative (cURL)')).toBe(!live);
+      if (!live) expect(html.includes('wireseal/never-stop:zdr')).toBe(true);
       expect(html.includes('"availability":"https://schema.org/InStock"')).toBe(live);
       expect(html.includes('"availability":"https://schema.org/OutOfStock"')).toBe(!live);
       const total = ALL_MODELS.filter(m => m.routes.some(r => r.provider === 'merkium')).length;

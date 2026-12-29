@@ -103,6 +103,22 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
   });
 
   describe('1. Better Auth accountLinking config & auth-client exports', () => {
+    it('reports the absence of an email sender without logging or returning a sign-in link', async () => {
+      delete process.env.LOOPS_API_KEY;
+      const auth = await getAuth(new URL('http://localhost:3000'));
+      const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+      const response = await auth.handler(new Request('http://localhost:3000/api/auth/sign-in/magic-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:3000' },
+        body: JSON.stringify({ email: 'local@example.test', callbackURL: '/keys' }),
+      }));
+      expect(infoSpy.mock.calls.length).toBe(0);
+      expect(response.status).toBe(503);
+      const body = await response.text();
+      expect(body.includes('local@example.test') || body.includes('verify?')).toBe(false);
+      expect(body).toMatch(/configure.*(?:Loops|Resend)/i);
+    });
+
     it('enables accountLinking with allowDifferentEmails, requireLocalEmailVerified, and trusted github/google/twitter providers', async () => {
       const auth = await getAuth(new URL('http://localhost:3000'));
       const linking = auth.options.account?.accountLinking;
@@ -488,9 +504,7 @@ describe('V5.1 Account Linking (Better Auth + Identities + Link Email)', () => {
       expect(ttlMinutes).toBeGreaterThan(14.5);
       expect(ttlMinutes).toBeLessThan(15.5);
 
-      expect(infoSpy).toHaveBeenCalledWith(
-        expect.stringContaining('[Wireseal Link Email — Dev Preview]'),
-      );
+      expect(infoSpy.mock.calls.length).toBe(0);
     });
 
     it('returns 503, deletes pending verification row, and does not log URL in production when RESEND_API_KEY is unset', async () => {

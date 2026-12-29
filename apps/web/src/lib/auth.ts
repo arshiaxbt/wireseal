@@ -354,8 +354,9 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
                   'Email sign-in is temporarily unavailable. Please sign in with GitHub, Google, or X.',
               });
             }
-            console.info(`[Wireseal Magic Link — Dev Preview] ${email} -> ${url}`);
-            return;
+            throw new APIError('SERVICE_UNAVAILABLE', {
+              message: 'Configure Loops or Resend to receive sign-in links in local development.',
+            });
           }
           const delivery = await deliverTransactionalEmail(emailConfig, {
             to: email,

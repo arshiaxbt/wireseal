@@ -265,6 +265,19 @@ describe('API key quotas', () => {
 });
 
 describe('OAuth identity ownership', () => {
+  it('keeps the OAuth login and omits the database error if auto-mint fails', async () => {
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await store.pg.exec(`ALTER TABLE apikey ADD CONSTRAINT block_mint CHECK (false)`);
+    try {
+      expect(await oauth()).toMatchObject({ ok: true, autoKeyMinted: false });
+      expect(createSession).toHaveBeenCalledOnce();
+      expect(await store.db.select().from(apikey)).toHaveLength(0);
+      expect(logError).toHaveBeenCalledWith(expect.stringContaining('Auto-mint first key failed'), 'Error');
+    } finally {
+      await store.pg.exec('ALTER TABLE apikey DROP CONSTRAINT block_mint');
+    }
+  });
+
   it.each(['revoked', 'paused', 'expired'])('does not replace the last key when linking a source after it was %s', async (state) => {
     const now = new Date();
     await seedKeys(1, {
@@ -340,9 +353,7 @@ describe('OAuth identity ownership', () => {
       expect(await store.db.select().from(userProviderCredentials)).toHaveLength(0);
       expect(await store.db.select().from(apikey)).toHaveLength(0);
       if (failure === 'error') {
-        expect(logError).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
-          message: expect.stringContaining('unexpected account write failure'),
-        }));
+        expect(logError).toHaveBeenCalledWith(expect.stringContaining('Failed to provision'), 'Error');
         expect(await store.db.select().from(user)).toHaveLength(2);
       }
     } finally {

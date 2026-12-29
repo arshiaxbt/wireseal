@@ -321,7 +321,6 @@ async function handlePost(request: Request) {
         { status: 503, headers: NO_STORE_HEADERS },
       );
     }
-    console.info(`[Wireseal Link Email — Dev Preview] ${normalizedEmail} -> ${previewUrl}`);
     return NextResponse.json(
       {
         ok: true,

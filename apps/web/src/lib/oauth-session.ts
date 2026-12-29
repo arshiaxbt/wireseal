@@ -3,6 +3,7 @@ import {
   base64UrlToBytes,
   bytesToBase64Url,
   bytesToUtf8,
+  diagnosticErrorType,
   decryptSecret,
   encryptSecret,
   sha256Hex,
@@ -827,7 +828,7 @@ export async function completeOAuthLoginAndProvision(
       setCookies.push(...session.setCookies);
     }
   } catch (err) {
-    console.error('[wireseal-oauth] Failed to provision user/session:', err);
+    console.error('[wireseal-oauth] Failed to provision user/session:', diagnosticErrorType(err));
     return oauthFailure('session_failed');
   }
 
@@ -853,7 +854,7 @@ export async function completeOAuthLoginAndProvision(
   } catch (err) {
     // Do not fail OAuth login if optional first-key auto-mint encounters an unexpected error;
     // user still lands signed in with provider connected and can mint manually on /keys.
-    console.error('[wireseal-oauth] Auto-mint first key failed:', err);
+    console.error('[wireseal-oauth] Auto-mint first key failed:', diagnosticErrorType(err));
   }
 
   return {

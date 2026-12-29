@@ -284,6 +284,18 @@ describe('Provider login', () => {
     expect(await store.db.select().from(verification)).toHaveLength(0);
   });
 
+  it('only logs a diagnostic class when identity lookup fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const result = await completeOAuthLoginAndProvision({
+      requestUrl: new URL('/api/oauth/openrouter/callback', origin), requestHeaders: new Headers(),
+      provider: 'openrouter', credentialType: 'oauth-openrouter', upstreamSecret: crypto.randomUUID(),
+      complianceGate: null, returnModel: null, cookieUserId: null, currentActor: null,
+      resolveIdentity: async () => { throw new TypeError('example identity lookup failure'); },
+    });
+    expect(result).toMatchObject({ ok: false, error: 'session_failed' });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('Failed to provision'), 'TypeError');
+  });
+
   it('#5 rolls back the user and account on vault failure and allows a later signed-in link', async () => {
     const login = (link: boolean) => completeOAuthLoginAndProvision({
       requestUrl: new URL('/api/oauth/openrouter/callback', origin), requestHeaders: new Headers(),

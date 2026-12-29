@@ -676,6 +676,9 @@ export class D1ReceiptStore implements ReceiptStore {
   async listIncidents(limit = 50, sinceIso?: string, filter?: IncidentFilter): Promise<IncidentRecord[]> {
     const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 50;
     const nowIso = new Date().toISOString();
+    const since = sinceIso ? Date.parse(sinceIso) : null;
+    const until = Date.parse(filter?.untilIso ?? nowIso);
+    if (!Number.isFinite(until) || (since !== null && (!Number.isFinite(since) || since > until))) return [];
     const res = await this.db
       .prepare(
         `SELECT receipt_json, merkle_index, merkle_root
@@ -687,7 +690,7 @@ export class D1ReceiptStore implements ReceiptStore {
          ORDER BY issued_at DESC
          LIMIT ?`,
       )
-      .bind(nowIso, sinceIso ?? '', filter?.untilIso ?? nowIso, safeLimit)
+      .bind(nowIso, since === null ? '' : new Date(since).toISOString(), new Date(until).toISOString(), safeLimit)
       .all<ReceiptRow>();
 
     const receipts: WiresealReceipt[] = [];

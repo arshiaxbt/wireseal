@@ -382,6 +382,10 @@ export class R2ReceiptStore implements ReceiptStore {
   }
 
   private async indexEnvelope(envelope: StoredReceiptEnvelope): Promise<void> {
+    if (envelope.receipt.upstreamProvider === 'wireseal-sandbox') {
+      await this.bucket.put(expiryKey(envelope), '');
+      return;
+    }
     await Promise.all([
       this.bucket.put(statusKey(envelope), ''),
       this.bucket.put(expiryKey(envelope), ''),
@@ -455,6 +459,7 @@ export class R2ReceiptStore implements ReceiptStore {
         if (obsolete.length) await this.bucket.delete(obsolete);
         if (
           existing.receipt.issuedAt !== mergedReceipt.issuedAt ||
+          existing.receipt.upstreamProvider !== mergedReceipt.upstreamProvider ||
           existing.receipt.silentSwapDetected !== mergedReceipt.silentSwapDetected ||
           existing.receipt.toolCallSafety !== mergedReceipt.toolCallSafety
         ) {
@@ -548,7 +553,9 @@ export class R2ReceiptStore implements ReceiptStore {
       if (!SAFE_RECEIPT_ID_REGEX.test(id)) continue;
       const obj = await this.bucket.get(receiptKey(id));
       const envelope = obj ? (JSON.parse(await obj.text()) as StoredReceiptEnvelope) : null;
-      if (!envelope || statusKey(envelope) !== key || envelope.expiresAt <= nowIso) {
+      // Discard legacy sandbox pending indexes, keeping the envelope and TTL.
+      if (!envelope || statusKey(envelope) !== key || envelope.expiresAt <= nowIso ||
+          envelope.receipt.upstreamProvider === 'wireseal-sandbox') {
         await this.bucket.delete(key);
         continue;
       }
@@ -674,14 +681,16 @@ export class R2ReceiptStore implements ReceiptStore {
     const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 50;
     const now = Date.now();
     const since = Date.parse(sinceIso);
+    const until = filter?.untilIso ? Date.parse(filter.untilIso) : now;
+    if (!Number.isFinite(since) || !Number.isFinite(until) || since > until) return [];
     const results: IncidentRecord[] = [];
     for await (const records of this.readHours<HourIncidents>('incidents/', sinceIso)) {
       for (const { expiresMs, incidents } of Object.values(records)) {
         if (expiresMs <= now) continue;
         for (const incident of incidents) {
           if (filter?.silentSwapsOnly && incident.type !== 'silent-swap') continue;
-          if (filter?.untilIso && incident.createdAt > filter.untilIso) continue;
-          if (Date.parse(incident.createdAt) >= since) results.push(incident);
+          const issued = Date.parse(incident.createdAt);
+          if (issued >= since && issued <= until) results.push(incident);
         }
       }
       results.sort(

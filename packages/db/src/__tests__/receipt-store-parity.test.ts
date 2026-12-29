@@ -239,6 +239,41 @@ const DRIVERS: Array<{ name: string; create: () => ReceiptStore }> = [
 ];
 
 describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
+  it('excludes sandbox receipts before applying the pending limit and computing public telemetry', async () => {
+    const store = create();
+    const now = Date.now();
+    const since = new Date(now - 60_000).toISOString();
+    const { receipt: sandbox } = await makeSignedReceipt({
+      upstreamProvider: 'wireseal-sandbox', issuedAt: since, modelServed: 'wireseal/sandbox-echo',
+    });
+    const { receipt: real } = await makeSignedReceipt({ issuedAt: new Date(now - 1000).toISOString() });
+    await store.putReceipt(sandbox, 60);
+    await store.putReceipt(real);
+    expect(await store.getReceipt(sandbox.receiptId)).toEqual(sandbox);
+    expect.soft((await store.listUnmerklizedReceipts(1)).map(r => r.receiptId)).toEqual([real.receiptId]);
+    const summary = await store.getCompactionWindowSummary24h!(since);
+    for (const metrics of [await store.getPassiveMetrics24h(since), await store.getHourlyMetrics24h!(since),
+      summary.passiveByModel, summary.hourlyByModel, summary.latestByModel]) {
+      expect.soft(Object.keys(metrics)).toEqual([real.modelServed]);
+    }
+    expect(await store.deleteExpiredReceipts(new Date(now + 100_000).toISOString())).toBe(1);
+    expect(await store.getReceipt(sandbox.receiptId)).toBeNull();
+  });
+
+  it('uses inclusive instant bounds for incidents regardless of timestamp offsets', async () => {
+    const store = create();
+    const instant = Date.now() - 60_000;
+    const iso = (delta: number) => new Date(instant + delta).toISOString();
+    const plusTwo = iso(7_200_000).replace('Z', '+02:00');
+    const minusTwo = iso(-7_200_000).replace('Z', '-02:00');
+    const { receipt } = await makeSignedReceipt({ issuedAt: plusTwo, silentSwapDetected: true });
+    await store.putReceipt(receipt);
+    for (const [since, untilIso] of [[iso(0), iso(0)], [plusTwo, minusTwo]] as const) {
+      expect(await store.listIncidents(1, since, { untilIso })).toMatchObject([{ receiptId: receipt.receiptId }]);
+    }
+    expect(await store.listIncidents(1, iso(-1000), { untilIso: iso(-1) })).toEqual([]);
+  });
+
   it('stores, retrieves, verifies, and expires receipts consistently', async () => {
     const store = create();
     const { receipt, publicKey } = await makeSignedReceipt();
@@ -878,6 +913,7 @@ describe('Persistent receipt store reliability', () => {
   };
 
   it.each([
+    ['memory', () => new InMemoryReceiptStore()],
     ['D1', () => new D1ReceiptStore(createSqliteBackedD1())],
     ['R2', () => new R2ReceiptStore(createInMemoryR2())],
   ] as const)(

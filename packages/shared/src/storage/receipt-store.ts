@@ -87,6 +87,7 @@ export interface TileBatchEntry {
  */
 export interface PassiveMetricSample {
   readonly modelServed: string;
+  readonly upstreamProvider?: string;
   readonly issuedAt: string;
   readonly ttftMs: number | null;
   readonly latencyMs: number | null;
@@ -175,7 +176,7 @@ export interface ReceiptStore {
   putModelChallengeState(state: ModelChallengeState): Promise<boolean>;
   getModelChallengeStates(sinceIso: string): Promise<readonly ModelChallengeState[]>;
 
-  /** Returns persisted receipts where `merkleIndex IS NULL`, ordered oldest first for batch compaction. */
+  /** Returns unlogged production receipts, excluding sandbox before the oldest-first limit. */
   listUnmerklizedReceipts(limit: number): Promise<StoredReceiptRecord[]>;
   /** Attaches C2SP Merkle coordinates to persisted receipts after batch compaction. */
   markReceiptsMerklized(updates: ReadonlyArray<MerkleReceiptUpdate>): Promise<void>;
@@ -235,6 +236,7 @@ export function aggregatePassiveMetrics24h(
   const grouped = new Map<string, PassiveMetricSample[]>();
 
   for (const receipt of receipts) {
+    if (receipt.upstreamProvider === 'wireseal-sandbox') continue;
     const issuedMs = Date.parse(receipt.issuedAt);
     if (Number.isFinite(sinceMs) && Number.isFinite(issuedMs) && issuedMs < sinceMs) {
       continue;
@@ -430,6 +432,7 @@ export function aggregateHourlyMetricsFromReceipts(
   const samples: HourlyMetricSample[] = [];
 
   for (const r of receipts) {
+    if (r.upstreamProvider === 'wireseal-sandbox') continue;
     const issuedMs = Date.parse(r.issuedAt);
     if (Number.isFinite(sinceMs) && Number.isFinite(issuedMs) && issuedMs < sinceMs) {
       continue;
@@ -509,7 +512,7 @@ export function createCompactionWindowAccumulator(sinceIso: string, includeHourl
   const byModel = new Map<string, ModelAcc>();
 
   function add(sample: CompactionWindowSample): void {
-    if (!sample.modelId) return;
+    if (!sample.modelId || sample.upstreamProvider === 'wireseal-sandbox') return;
 
     const issuedMs = Date.parse(sample.issuedAt);
     if (Number.isFinite(sinceMs) && Number.isFinite(issuedMs) && issuedMs < sinceMs) {
@@ -925,7 +928,8 @@ export class InMemoryReceiptStore implements ReceiptStore {
     const nowMs = Date.now();
     const pending: InMemoryReceiptRecord[] = [];
     for (const record of this.receipts.values()) {
-      if (record.expiresAtMs > nowMs && record.merkleIndex === null) {
+      if (record.expiresAtMs > nowMs && record.merkleIndex === null &&
+          record.receipt.upstreamProvider !== 'wireseal-sandbox') {
         pending.push(record);
       }
     }
@@ -1034,10 +1038,11 @@ export class InMemoryReceiptStore implements ReceiptStore {
   async listIncidents(limit = 50, sinceIso?: string, filter?: IncidentFilter): Promise<IncidentRecord[]> {
     const nowMs = Date.now();
     const since = sinceIso ? Date.parse(sinceIso) : -Infinity;
+    const until = filter?.untilIso ? Date.parse(filter.untilIso) : nowMs;
     const active: WiresealReceipt[] = [];
     for (const record of this.receipts.values()) {
-      if (record.expiresAtMs > nowMs && Date.parse(record.receipt.issuedAt) >= since &&
-          (!filter?.untilIso || record.receipt.issuedAt <= filter.untilIso)) {
+      const issued = Date.parse(record.receipt.issuedAt);
+      if (record.expiresAtMs > nowMs && issued >= since && issued <= until) {
         active.push(record.receipt);
       }
     }
@@ -1060,6 +1065,14 @@ export class InMemoryReceiptStore implements ReceiptStore {
   }
 
   async putCheckpoint(checkpoint: StoredCheckpoint): Promise<void> {
+    const previous = this.checkpoints.get(checkpoint.origin);
+    if (previous && checkpoint.treeSize < previous.treeSize) throw new Error('Checkpoint rollback');
+    if (previous?.treeSize === checkpoint.treeSize) {
+      if (previous.rootHashBase64 !== checkpoint.rootHashBase64) {
+        throw new Error('Conflicting checkpoint root at the same tree size');
+      }
+      return;
+    }
     this.checkpoints.set(checkpoint.origin, { ...checkpoint });
     this.latestCheckpointOrigin = checkpoint.origin;
   }

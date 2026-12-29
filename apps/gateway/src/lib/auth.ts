@@ -31,7 +31,7 @@ import {
   utf8ToBytes,
   WIRESEAL_HEADERS,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
-  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
+  parseDisabledZeroSignupPools,
   credentialQuotaSource,
   type QuotaSource,
   type UpstreamProviderId,
@@ -337,6 +337,7 @@ export async function readAdminPausedUsers(
 }
 
 export interface UserPoolPreferences {
+  readonly unavailable?: true;
   readonly disabledZeroSignupPools: readonly UpstreamProviderId[];
 }
 
@@ -1693,19 +1694,18 @@ export function resolveStatelessQuotaSource(
   return credentialQuotaSource(targetProvider, statelessProviderKey, statelessProviderAuth);
 }
 
-function normalizeDisabledZeroSignupPools(raw: unknown): UpstreamProviderId[] {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set<UpstreamProviderId>();
-  const out: UpstreamProviderId[] = [];
-  for (const item of raw) {
-    if (typeof item !== 'string') continue;
-    const norm = item.trim().toLowerCase() as UpstreamProviderId;
-    if (ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(norm) && !seen.has(norm)) {
-      seen.add(norm);
-      out.push(norm);
-    }
+async function withinPreferenceBudget<T>(operation: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Pool preference storage timed out.')), 1_500);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
-  return out;
 }
 
 export async function loadUserPoolPreferences(options: {
@@ -1725,22 +1725,22 @@ export async function loadUserPoolPreferences(options: {
     return isolateHit.prefs;
   }
 
-  let prefs: UserPoolPreferences = { disabledZeroSignupPools: [] };
-  if (env.GATEWAY_KV) {
-    try {
-      const raw = await env.GATEWAY_KV.get<{ disabledZeroSignupPools?: unknown }>(
-        `${KV_POOL_PREFERENCES_PREFIX}${userId}`,
-        'json',
-      );
-      if (raw && typeof raw === 'object') {
-        prefs = {
-          disabledZeroSignupPools: normalizeDisabledZeroSignupPools(raw.disabledZeroSignupPools),
-        };
-      }
-    } catch {
-      // Non-fatal KV read error; default to all enabled
-    }
+  if (!env.GATEWAY_KV) return { disabledZeroSignupPools: [] };
+  let disabled: UpstreamProviderId[] | null = null;
+  try {
+    const raw = await withinPreferenceBudget(
+      env.GATEWAY_KV.get(`${KV_POOL_PREFERENCES_PREFIX}${userId}`, 'text'),
+    );
+    // Only an absent record is a default-on account. JSON null or an invalid
+    // stored list must not erase a user's opt-out, even for one request.
+    disabled = raw === null ? [] : parseDisabledZeroSignupPools(JSON.parse(raw)?.disabledZeroSignupPools);
+  } catch {
+    // Preserve user-owned routes and suppress automatic pools until the next successful read.
   }
+  const newer = poolPreferencesIsolateCache.get(userId);
+  if (newer && newer !== isolateHit) return newer.prefs;
+  if (!disabled) return { disabledZeroSignupPools: ZERO_SIGNUP_CLOUD_PROVIDER_IDS, unavailable: true };
+  const prefs: UserPoolPreferences = { disabledZeroSignupPools: disabled };
 
   setBoundedMapEntry(
     poolPreferencesIsolateCache,
@@ -1759,16 +1759,19 @@ export async function saveUserPoolPreferences(options: {
 }): Promise<UserPoolPreferences> {
   const { userId, env } = options;
   const nowMs = options.nowMs ?? Date.now();
-  const normalized: UserPoolPreferences = {
-    disabledZeroSignupPools: normalizeDisabledZeroSignupPools(options.disabledZeroSignupPools),
-  };
+  const disabled = parseDisabledZeroSignupPools(options.disabledZeroSignupPools);
+  if (!disabled || !env.GATEWAY_KV) throw new Error('Pool preference storage unavailable.');
+  const normalized: UserPoolPreferences = { disabledZeroSignupPools: disabled };
 
-  if (env.GATEWAY_KV) {
-    // Stored durably WITHOUT expirationTtl so user opt-outs never silently expire.
-    await env.GATEWAY_KV.put(
+  try {
+    // User opt-outs must outlive the isolate and never silently expire.
+    await withinPreferenceBudget(env.GATEWAY_KV.put(
       `${KV_POOL_PREFERENCES_PREFIX}${userId}`,
       JSON.stringify(normalized),
-    );
+    ));
+  } catch {
+    invalidatePoolPreferencesCache(userId);
+    throw new Error('Pool preference write could not be confirmed.');
   }
 
   setBoundedMapEntry(

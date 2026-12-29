@@ -158,9 +158,15 @@ const ClearCooldownBodySchema = z
 const PoolPreferencesBodySchema = z
   .object({
     userId: z.string().trim().min(1).max(200).optional(),
-    disabledZeroSignupPools: z.array(z.enum(UPSTREAM_PROVIDER_IDS)).max(32),
+    disabledZeroSignupPools: z.array(z.enum(ZERO_SIGNUP_CLOUD_PROVIDER_IDS)).max(32),
   })
   .strict();
+
+function poolPreferencesUnavailable() {
+  return Response.json({
+    error: { code: 'pool_preferences_unavailable', type: 'server_error', message: 'Pool preferences unavailable.' },
+  }, { status: 503, headers: { 'Cache-Control': 'private, no-store' } });
+}
 
 export const statusRoute = new Hono<AppEnv>()
   .get('/v1/status', async (c) => {
@@ -1013,6 +1019,7 @@ export const statusRoute = new Hono<AppEnv>()
       env: c.env,
       nowMs,
     });
+    if (prefs.unavailable) return poolPreferencesUnavailable();
     const disabledSet = new Set(prefs.disabledZeroSignupPools);
     const enabledZeroSignupPools = ZERO_SIGNUP_CLOUD_PROVIDER_IDS.filter(
       (pid) => !disabledSet.has(pid),
@@ -1195,7 +1202,8 @@ export const statusRoute = new Hono<AppEnv>()
       env: c.env,
       disabledZeroSignupPools: parsed.data.disabledZeroSignupPools,
       nowMs,
-    });
+    }).catch(() => null);
+    if (!saved) return poolPreferencesUnavailable();
     const disabledSet = new Set(saved.disabledZeroSignupPools);
     const enabledZeroSignupPools = ZERO_SIGNUP_CLOUD_PROVIDER_IDS.filter(
       (pid) => !disabledSet.has(pid),

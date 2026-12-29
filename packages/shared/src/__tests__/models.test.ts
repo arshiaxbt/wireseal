@@ -73,6 +73,7 @@ import {
   parseCloudflareByokCredential,
   parseInlineModelChain,
   parseModelChain,
+  parseDisabledZeroSignupPools,
   parseModelSlugModifiers,
   parseRoutingModifiers,
   PROVIDER_LIST,
@@ -97,6 +98,14 @@ import {
 } from '../index.js';
 
 describe('Recurring zero-card model catalog, providers and aliases', () => {
+  it('distinguishes an empty opt-out list from malformed or unknown pool preferences', () => {
+    expect(parseDisabledZeroSignupPools([])).toEqual([]);
+    expect(parseDisabledZeroSignupPools([' KILO-GATEWAY ', 'kilo-gateway', 'blockrun'])).toEqual(['kilo-gateway', 'blockrun']);
+    for (const invalid of [null, undefined, {}, false, 'aihorde', ['groq'], ['aihorde', null]]) {
+      expect(parseDisabledZeroSignupPools(invalid)).toBeNull();
+    }
+  });
+
   it('ranks featured and specialist models across both access tiers', () => {
     expect(ELITE_MODELS).toHaveLength(12);
     expect(OPTIONAL_BYOK_MODELS).toHaveLength(45);

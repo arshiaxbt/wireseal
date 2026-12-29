@@ -89,6 +89,19 @@ export type ZeroSignupCloudProviderId = (typeof ZERO_SIGNUP_CLOUD_PROVIDER_IDS)[
 export const ZERO_SIGNUP_CLOUD_PROVIDER_SET: ReadonlySet<UpstreamProviderId> =
   new Set<UpstreamProviderId>(ZERO_SIGNUP_CLOUD_PROVIDER_IDS);
 
+/** An empty list means enabled by default. An unreadable preference is unknown. */
+export function parseDisabledZeroSignupPools(raw: unknown): UpstreamProviderId[] | null {
+  if (!Array.isArray(raw)) return null;
+  const disabled = new Set<UpstreamProviderId>();
+  for (const value of raw) {
+    if (typeof value !== 'string') return null;
+    const provider = value.trim().toLowerCase() as UpstreamProviderId;
+    if (!ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(provider)) return null;
+    disabled.add(provider);
+  }
+  return [...disabled];
+}
+
 export type ComplianceGate =
   | 'google-geo'
   | 'nim-non-commercial'

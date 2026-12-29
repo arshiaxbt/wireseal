@@ -6,12 +6,15 @@ import {
   type ModelHealthSnapshotV1,
   type WiresealErrorContext,
 } from '@wireseal/shared';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KVNamespaceLike } from '../env.js';
 import { createGatewayApp } from '../index.js';
 import {
   KV_ENCRYPTED_CREDS_PREFIX,
   KV_POOL_PREFERENCES_PREFIX,
+  loadUserPoolPreferences,
+  resolveAllUserProviderCredentials,
+  saveUserPoolPreferences,
   resetAuthCachesForTests,
 } from '../lib/auth.js';
 import {
@@ -51,6 +54,100 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
     resetModelStatusCacheForTests();
     resetSigningKeyCacheForTests();
     resetStatusRouteCacheForTests();
+  });
+
+  const principal = {
+    userId: 'pool-tests', apiKeyId: null, isPlayground: false, isLiveProof: false, zdrOnly: false,
+  };
+  const preferenceKey = KV_POOL_PREFERENCES_PREFIX + principal.userId;
+
+  it.each(['{', '{}', 'null', '{"disabledZeroSignupPools":["groq"]}'])(
+    'does not use default pools while a stored opt-out is unreadable %#', async (value) => {
+      const kv = new MockKVNamespace();
+      kv.seed(preferenceKey, value);
+      const env = createBaseTestEnv({ GATEWAY_KV: kv });
+      const first = await resolveAllUserProviderCredentials({ principal, env });
+      expect([...first.keys()]).toEqual([]);
+      kv.seed(preferenceKey, { disabledZeroSignupPools: ['blockrun', 'aihorde'] });
+      const next = await resolveAllUserProviderCredentials({ principal, env });
+      expect([...next.keys()]).toEqual(['kilo-gateway']);
+    },
+  );
+
+  it('bounds preference reads, preserves explicit BYOK and recovers after KV resumes', async () => {
+    const kv = new MockKVNamespace();
+    const env = createBaseTestEnv({ GATEWAY_KV: kv });
+    const read = vi.spyOn(kv, 'get').mockImplementation(() => new Promise<never>(() => {}));
+    vi.useFakeTimers();
+    try {
+      const pending = loadUserPoolPreferences({ env, userId: principal.userId });
+      let settled = false;
+      void pending.then(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(1_501);
+      expect(settled).toBe(true);
+      expect((await pending).disabledZeroSignupPools).toEqual(['aihorde', 'blockrun', 'kilo-gateway']);
+      const explicit = await resolveAllUserProviderCredentials({
+        principal: { ...principal, statelessProviderKey: crypto.randomUUID(), preferredProvider: 'groq' },
+        env, skipVaultLookup: true,
+      });
+      expect([...explicit.keys()]).toEqual(['groq']);
+      read.mockRestore();
+      expect((await loadUserPoolPreferences({ env, userId: principal.userId })).disabledZeroSignupPools).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not acknowledge or cache an unconfirmed preference write', async () => {
+    const kv = new MockKVNamespace();
+    const env = createBaseTestEnv({ GATEWAY_KV: kv });
+    const options = { env, userId: principal.userId };
+    kv.seed(preferenceKey, { disabledZeroSignupPools: ['blockrun'] });
+    vi.spyOn(kv, 'put').mockImplementation(() => new Promise<never>(() => {}));
+    vi.useFakeTimers();
+    try {
+      const unconfirmed = saveUserPoolPreferences({ ...options, disabledZeroSignupPools: [] });
+      const result = expect(unconfirmed).rejects.toThrow('could not be confirmed');
+      await vi.advanceTimersByTimeAsync(1_501);
+      await result;
+      expect((await loadUserPoolPreferences(options)).disabledZeroSignupPools).toEqual(['blockrun']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an earlier KV read cannot restore old settings after a successful opt-out', async () => {
+    const kv = new MockKVNamespace();
+    const env = createBaseTestEnv({ GATEWAY_KV: kv });
+    let finish!: (value: null) => void;
+    const pending = new Promise<null>((resolve) => { finish = resolve; });
+    vi.spyOn(kv, 'get').mockImplementationOnce(() => pending);
+    const options = { env, userId: principal.userId };
+    const previous = loadUserPoolPreferences(options);
+    await saveUserPoolPreferences({ ...options, disabledZeroSignupPools: ['aihorde'] });
+    finish(null);
+    expect((await previous).disabledZeroSignupPools).toEqual(['aihorde']);
+    expect((await loadUserPoolPreferences(options)).disabledZeroSignupPools).toEqual(['aihorde']);
+  });
+
+  it('reports preference storage failures and invalid provider selections truthfully', async () => {
+    const kv = new MockKVNamespace();
+    const internal = crypto.randomUUID();
+    const env = createBaseTestEnv({ GATEWAY_KV: kv, WIRESEAL_INTERNAL_SECRET: internal });
+    const app = createGatewayApp();
+    const url = 'http://localhost/v1/account/pool-preferences?userId=pool-tests';
+    const headers = { 'X-Wireseal-Internal-Secret': internal, 'Content-Type': 'application/json' };
+    const put = (provider: string, selected = env) => app.request(url, {
+      method: 'PUT', headers,
+      body: JSON.stringify({ userId: principal.userId, disabledZeroSignupPools: [provider] }),
+    }, selected);
+    kv.seed(preferenceKey, '{');
+    expect((await app.request(url, { headers }, env)).status).toBe(503);
+    expect((await put('groq')).status).toBe(400);
+    expect((await put('blockrun', { ...env, GATEWAY_KV: undefined })).status).toBe(503);
+    vi.spyOn(kv, 'put').mockRejectedValue(new Error('KV write failure'));
+    expect((await put('aihorde')).status).toBe(503);
+    expect((await app.request(url, { headers }, env)).status).toBe(503);
   });
 
   it('dispatches inpherio (with X-Inpherio-Free-Only: 1) and siliconflow with exact rate defaults', async () => {

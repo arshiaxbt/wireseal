@@ -130,11 +130,11 @@ async function setup(
       method: 'POST',
       headers: {
         authorization,
-        'Content-Type': 'application/json',
+        ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
         Accept: 'application/json, text/event-stream',
         ...headers,
       },
-      body: JSON.stringify(body),
+      body: body instanceof FormData ? body : JSON.stringify(body),
       signal,
     }, env, ctx.executionCtx);
   }
@@ -1698,6 +1698,119 @@ describe('media alias constraints and cache provenance', () => {
       await flush();
     }
     expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['header allowlist', { [H.PROVIDER_ONLY]: 'NVIDIA-NIM' }, undefined],
+    ['header exclusion', { [H.PROVIDER_IGNORE]: 'openrouter' }, undefined],
+    ['header order', { [H.PROVIDER_ORDER]: 'nvidia-nim,openrouter' }, undefined],
+    ['body allowlist', {}, { only: ['nvidia-nim'] }],
+    ['body exclusion', {}, { ignore: ['openrouter'] }],
+    ['body order', {}, { order: ['nvidia-nim'] }],
+    ['intersection', { [H.PROVIDER_ONLY]: 'openrouter,nvidia-nim' }, { only: ['nvidia-nim'] }],
+    ['body order first', { [H.PROVIDER_ORDER]: 'openrouter' }, { order: ['nvidia-nim'] }],
+  ] as const)('uses the media %s even with an unconstrained cache entry', async (_, headers, provider) => {
+    const { post, fetchImpl, flush } = await setup({
+      fetchImpl: async () => Response.json(vector),
+    }, ['openrouter', 'nvidia-nim']);
+    const first = await post('/v1/embeddings', embedding, cached);
+    expect(first.headers.get(H.UPSTREAM_PROVIDER)).toBe('openrouter');
+    await flush();
+    for (const state of ['MISS', 'HIT']) {
+      const res = await post('/v1/embeddings', { ...embedding, provider }, { ...cached, ...headers });
+      expect(res.status).toBe(200);
+      expect(res.headers.get(H.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
+      expect(res.headers.get(H.CACHE)).toBe(state);
+      await flush();
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const sent = JSON.parse(String(fetchImpl.mock.calls[1]![1]?.body));
+    expect(sent.provider).toBeUndefined();
+  });
+
+  it.each([
+    ['disjoint lists', { [H.PROVIDER_ONLY]: 'openrouter' }, { only: ['nvidia-nim'] }],
+    ['ignored pin', nvidia, { ignore: ['nvidia-nim'] }],
+    ['blocked only', { [H.PROVIDER_IGNORE]: 'openrouter' }, { only: ['openrouter'] }],
+    ['unknown only', { [H.PROVIDER_ONLY]: 'missing-provider' }, undefined],
+    ['invalid only', {}, { only: ['unknown-provider'] }],
+  ] as const)('stops before media credential resolution for %s', async (_, headers, provider) => {
+    const resolveUserCredentials = vi.fn(async () => []);
+    const { post, fetchImpl } = await setup({ resolveUserCredentials });
+    const res = await post('/v1/decisions', { ...decision, provider }, headers);
+    expect(res.status).toBe(400);
+    expect((await res.json() as { error: { code: string } }).error.code).toBe('invalid_media_provider');
+    expect(resolveUserCredentials).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['/v1/images/generations', { prompt: 'test' }],
+    ['/v1/audio/speech', { input: 'test' }],
+    ['/v1/rerank', { query: 'hello', documents: ['one', 'two'] }],
+    ['/v1/ocr', { image_url: 'https://wireseal.dev/samples/invoice-sample.png' }],
+    ['/v1/3d/generations', { prompt: 'test' }],
+    ['/v1/videos/generations', { prompt: 'test' }],
+  ] as const)('rejects an empty intersection on %s', async (path, body) => {
+    const { post, fetchImpl } = await setup();
+    const res = await post(path, { ...body, provider: { only: ['vaaya'] } }, { [H.PROVIDER_ONLY]: 'groq' });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: { code: 'invalid_media_provider' } });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('does not relax an explicit media allowlist to satisfy strict retention on an alias', async () => {
+    const { post, fetchImpl } = await setup({ fetchImpl: async () => Response.json(vector) }, ['openrouter', 'vaaya']);
+    const res = await post('/v1/embeddings', { ...embedding, model: 'wireseal/embed:zdr:never-stop',
+      provider: { only: ['openrouter'] } });
+    expect(res.status).toBe(422);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['request body', {}, { allow_fallbacks: false }],
+    ['request header', { [H.ALLOW_FALLBACK]: 'false' }, undefined],
+    ['allowlist', {}, { only: ['openrouter'] }],
+    ['ignore list', { [H.PROVIDER_IGNORE]: 'nvidia-nim' }, undefined],
+  ] as const)('respects %s restrictions when the first media route fails', async (_, headers, provider) => {
+    const { post, fetchImpl } = await setup({
+      fetchImpl: async (url) => new URL(String(url)).hostname.includes('openrouter')
+        ? new Response(null, { status: 502 }) : Response.json(vector),
+    }, ['openrouter', 'nvidia-nim']);
+    const res = await post('/v1/embeddings', { ...embedding, provider }, headers);
+    expect(res.status).toBe(502);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it('consumes gateway routing preferences without passing its provider IDs to OpenRouter', async () => {
+    const { post, fetchImpl } = await setup();
+    const res = await post('/v1/decisions', {
+      ...decision, provider: { only: ['openrouter'], order: ['openrouter'], data_collection: 'deny' },
+    });
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body));
+    expect(sent.provider).toEqual({ data_collection: 'deny' });
+  });
+
+  it('applies provider restrictions to multipart requests before dispatch', async () => {
+    const { post, fetchImpl } = await setup({ fetchImpl: async () => Response.json({ text: 'hello' }) }, ['groq', 'vaaya']);
+    const form = new FormData();
+    form.set('model', 'openai/whisper-large-v3-turbo');
+    form.set('file', new Blob(['wav'], { type: 'audio/wav' }), 'voice.wav');
+    const res = await post('/v1/audio/transcriptions', form, { [H.PROVIDER_ONLY]: 'vaaya' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get(H.UPSTREAM_PROVIDER)).toBe('vaaya');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it('prefers strict routes on multipart requests sorted by retention', async () => {
+    const { post } = await setup({ fetchImpl: async () => Response.json({ text: 'hello' }) }, ['groq', 'vaaya']);
+    const form = new FormData();
+    form.set('model', 'openai/whisper-large-v3-turbo');
+    form.set('file', new Blob(['wav'], { type: 'audio/wav' }), 'voice.wav');
+    const res = await post('/v1/audio/transcriptions', form, { [H.SORT]: 'zdr' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get(H.UPSTREAM_PROVIDER)).toBe('vaaya');
   });
 
   it('does not use an unrelated connected provider for an unavailable media pin', async () => {

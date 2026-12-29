@@ -1106,7 +1106,7 @@ function computeMicroQueueWaitMs(waitSeconds: number): number {
   return Math.max(100, Math.min(MAX_MICRO_QUEUE_MS, rawMs));
 }
 
-function getEffectiveProviderSpeedScore(
+export function getEffectiveProviderSpeedScore(
   provider: UpstreamProviderId,
   sortMode: 'latency' | 'throughput',
   liveSpeedMap: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null,

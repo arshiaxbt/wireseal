@@ -64,7 +64,7 @@ import {
   setProviderCooldown,
   type CooldownRecord,
 } from '../lib/quota-do.js';
-import { recordLiveTelemetryFailure } from '../lib/live-telemetry.js';
+import { getWarmLiveProviderSpeedMapSync, recordLiveTelemetryFailure } from '../lib/live-telemetry.js';
 import { assertSafeMediaInputUrl } from '../lib/upstreams/google-gemini.js';
 import {
   fetchUpstreamHeaders,
@@ -89,7 +89,14 @@ import {
   type RedactionSession,
 } from '../lib/redact-shield.js';
 import { SigningKeyUnavailableError } from '../lib/signing.js';
-import { isNeverStopHeaderEnabled, isRouteQuarantined, loadUnifiedModelStatusMap } from '../lib/router.js';
+import {
+  getEffectiveProviderSpeedScore,
+  isNeverStopHeaderEnabled,
+  isRouteQuarantined,
+  loadUnifiedModelStatusMap,
+  parseProviderRoutingPreferences,
+  type ParsedProviderRoutingPreferences,
+} from '../lib/router.js';
 
 const DEFAULT_MEDIA_TIMEOUT_MS = 45_000;
 const CARTESIA_API_VERSION = '2026-08-14';
@@ -764,10 +771,33 @@ function inferExplicitMediaProvider(options: {
   return resolvedModel.routes[0]?.provider ?? null;
 }
 
+function mediaProviderPreferences(headers: Headers, provider?: unknown) {
+  const prefs = parseProviderRoutingPreferences(provider, headers);
+  // Multipart clients can only send this override in the header.
+  return headers.get(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'false'
+    ? { ...prefs, allow_fallbacks: false }
+    : prefs;
+}
+
+function mediaProviderAllowed(
+  provider: UpstreamProviderId,
+  pin?: string,
+  prefs?: ParsedProviderRoutingPreferences,
+): boolean {
+  return (!pin || provider === pin) &&
+    (!prefs?.hasExplicitOnly || Boolean(prefs.only?.includes(provider))) &&
+    !prefs?.ignore?.includes(provider);
+}
+
 async function readJsonMediaBody(
   c: Context<AppEnv>,
 ): Promise<
-  | { readonly ok: true; readonly text: string; readonly parsed: Record<string, unknown> }
+  | {
+      readonly ok: true;
+      readonly text: string;
+      readonly parsed: Record<string, unknown>;
+      readonly providerPrefs: ParsedProviderRoutingPreferences | undefined;
+    }
   | { readonly ok: false; readonly response: Response }
 > {
   const bodyResult = await readBoundedRequestText(c);
@@ -796,7 +826,17 @@ async function readJsonMediaBody(
         ),
       };
     }
-    return { ok: true, text: bodyResult.text, parsed };
+    const providerPrefs = mediaProviderPreferences(c.req.raw.headers, parsed.provider);
+    // Provider IDs and ZDR ordering are local to the gateway. OpenRouter
+    // also understands throughput, latency, allow_fallbacks and data_collection.
+    if (isRecord(parsed.provider)) {
+      delete parsed.provider.only;
+      delete parsed.provider.ignore;
+      delete parsed.provider.order;
+      if (providerPrefs?.sort === 'zdr') delete parsed.provider.sort;
+      if (Object.keys(parsed.provider).length === 0) delete parsed.provider;
+    }
+    return { ok: true, text: bodyResult.text, parsed, providerPrefs };
   } catch {
     return {
       ok: false,
@@ -831,6 +871,7 @@ export async function buildMediaCandidates(options: {
   readonly userId: string;
   readonly zdrOnly: boolean;
   readonly allowFallback: boolean;
+  readonly providerPrefs?: ParsedProviderRoutingPreferences;
   readonly preloadedCooldowns?: readonly CooldownRecord[];
   readonly killedProviders?: ReadonlySet<UpstreamProviderId>;
 }): Promise<
@@ -882,6 +923,7 @@ export async function buildMediaCandidates(options: {
 
   const runtime = c.get('runtime');
   const nowMs = runtime.now();
+  const providerPrefs = options.providerPrefs;
   const explicitKey = c.req.header(WIRESEAL_HEADERS.PROVIDER_KEY)?.trim() || '';
   const explicitProviderRaw = c.req.header('x-wireseal-provider')?.trim().toLowerCase() || '';
 
@@ -903,7 +945,7 @@ export async function buildMediaCandidates(options: {
       targetModels.flatMap((m) =>
         m.routes
           .filter((r) => (!zdrOnly || r.privacyPolicy === 'zdr') &&
-            (!explicitProviderRaw || r.provider === explicitProviderRaw))
+            mediaProviderAllowed(r.provider, explicitProviderRaw, providerPrefs))
           .map((r) => r.provider),
       ),
     ),
@@ -983,12 +1025,27 @@ export async function buildMediaCandidates(options: {
   const cooled = new Map<string, WiresealExhaustedProviderInfo>();
   let skippedOfflineOrPaused = false;
   const offlinePausedProviders = new Set<UpstreamProviderId>();
+  const order = new Map(providerPrefs?.order?.map((provider, i) => [provider, i]));
+  const sort = providerPrefs?.sort ?? (parsedSlug.modifiers.fast ? 'latency' : undefined);
+  const speed = sort === 'latency' || sort === 'throughput' ? getWarmLiveProviderSpeedMapSync(nowMs) : null;
 
   for (const model of targetModels) {
     const healthEntry = healthSnapshot?.models[model.id];
     const status = statuses.get(model.id);
     const modelPruned = healthEntry?.state === 'pruned' || status?.liveAvailable === false;
-    const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
+    const sortedRoutes = [...model.routes].sort((a, b) => {
+      const byOrder = (order.get(a.provider) ?? order.size) - (order.get(b.provider) ?? order.size);
+      if (byOrder) return byOrder;
+      if (sort === 'zdr') {
+        const byPrivacy = Number(b.privacyPolicy === 'zdr') - Number(a.privacyPolicy === 'zdr');
+        if (byPrivacy) return byPrivacy;
+      } else if (sort) {
+        const bySpeed = getEffectiveProviderSpeedScore(a.provider, sort, speed) -
+          getEffectiveProviderSpeedScore(b.provider, sort, speed);
+        if (bySpeed) return bySpeed;
+      }
+      return a.priority - b.priority;
+    });
     for (const route of sortedRoutes) {
       if (zdrOnly && route.privacyPolicy !== 'zdr') continue;
       if (!candidateProviderAllowlist.has(route.provider)) continue;
@@ -1081,6 +1138,7 @@ export async function buildMediaCandidates(options: {
     };
   }
 
+  if (providerPrefs?.allow_fallbacks === false) candidates.splice(1);
   return { ok: true, candidates, cooled: [...cooled.values()], requiredProviders, connectedProviders };
 }
 
@@ -1127,6 +1185,7 @@ interface MediaPipelineOptions {
   readonly requestedModel: string;
   readonly expectedModalities: readonly MediaModality[];
   readonly requestBytes: Uint8Array;
+  readonly providerPrefs: ParsedProviderRoutingPreferences | undefined;
   readonly cacheEligible?: boolean;
   readonly temperature?: number;
   readonly embeddingEncoding?: 'float' | 'base64';
@@ -1155,12 +1214,16 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
     principal.zdrOnly ||
     parsedSlug.modifiers.zdr ||
     parseHeaderZdrOnly(c.req.raw.headers);
-  const allowFallback =
+  const { providerPrefs } = options;
+  const fallbacksDisabled = providerPrefs?.allow_fallbacks === false;
+  const allowFallback = !fallbacksDisabled && (
     parsedSlug.modifiers.fallback ||
-    c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.toLowerCase() === 'true';
-  const neverStop =
+    c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true'
+  );
+  const neverStop = !fallbacksDisabled && (
     parsedSlug.modifiers.neverStop ||
-    isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
+    isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP))
+  );
   const fast = parsedSlug.modifiers.fast;
 
   // Enforce scoped virtual key BEFORE checking edge cache so disallowed keys never read cache!
@@ -1262,8 +1325,9 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
         userId: principal.userId,
         endpoint: c.req.path,
         canonicalModel: preResolved.model.id,
-        providerPrefs: explicitProviderPref || principal.statelessProviderKey ? {
-          ...(explicitProviderPref ? { only: [explicitProviderPref] } : {}),
+        providerPrefs: providerPrefs || explicitProviderPref || principal.statelessProviderKey ? {
+          ...providerPrefs,
+          ...(explicitProviderPref ? { pin: explicitProviderPref } : {}),
           ...(principal.statelessProviderKey ? { auth: principal.statelessProviderAuth ?? 'byok' } : {}),
         } : undefined,
         scopeKey: buildPrincipalCacheScopeKey(principal),
@@ -1283,8 +1347,8 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
           .find((model) => model.id === rawCachedHit.modelServed);
         if (
           served &&
-          (!explicitProviderPref || rawCachedHit.upstreamProvider === explicitProviderPref) &&
-          served.routes.some((route) => route.provider === rawCachedHit.upstreamProvider) &&
+          served.routes.some((route) => route.provider === rawCachedHit.upstreamProvider &&
+            mediaProviderAllowed(route.provider, explicitProviderPref, providerPrefs)) &&
           isMediaModelAllowedByPrincipal(principal, served) &&
           (!validateJson || validJsonBody(rawCachedHit.bodyText, (value) => validateJson(value, rawCachedHit.upstreamProvider)))
         ) {
@@ -1315,6 +1379,7 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
         userId: principal.userId,
         zdrOnly,
         allowFallback: allowFallback || neverStop,
+        providerPrefs,
         preloadedCooldowns: preloadedMediaCooldowns,
         killedProviders: featureFlags.killedProviders,
       });
@@ -1757,6 +1822,7 @@ mediaRoute.post('/v1/images/generations', async (c) => {
     principal: auth.principal,
     startMs: auth.startMs,
     requestedModel,
+    providerPrefs: jsonBody.providerPrefs,
     expectedModalities: ['image'],
     validateJson: (value) => isRecord(value) && Array.isArray(value.data) && value.data.length > 0 &&
       value.data.every((image) => isRecord(image) &&
@@ -1976,6 +2042,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
     principal: auth.principal,
     startMs: auth.startMs,
     requestedModel,
+    providerPrefs: jsonBody.providerPrefs,
     expectedModalities: ['audio-tts'],
     requestBytes: new TextEncoder().encode(rawBodyText),
     redactSession,
@@ -2344,6 +2411,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
     principal: auth.principal,
     startMs: auth.startMs,
     requestedModel,
+    providerPrefs: mediaProviderPreferences(c.req.raw.headers),
     expectedModalities: ['audio-stt'],
     requestBytes: fileBytes,
     redactSession,
@@ -2699,6 +2767,7 @@ mediaRoute.post('/v1/embeddings', async (c) => {
     principal: auth.principal,
     startMs: auth.startMs,
     requestedModel,
+    providerPrefs: jsonBody.providerPrefs,
     expectedModalities: ['embeddings'],
     embeddingEncoding: parsed.encoding_format === 'base64' ? 'base64' : 'float',
     validateJson: (value, provider) => {
@@ -2883,7 +2952,8 @@ mediaRoute.post('/v1/embeddings', async (c) => {
           delete embedBody.safety_identifier;
           delete embedBody.prompt_cache_key;
         }
-        if (provider === 'openrouter' && candidate.zdrRequired) embedBody.provider = OPENROUTER_STRICT;
+        if (provider !== 'openrouter') delete embedBody.provider;
+        else if (candidate.zdrRequired) embedBody.provider = OPENROUTER_STRICT;
         if (
           provider === 'nvidia-nim' &&
           (typeof embedBody.input_type !== 'string' || !embedBody.input_type.trim())
@@ -3006,6 +3076,7 @@ mediaRoute.post('/v1/rerank', async (c) => {
     principal: auth.principal,
     startMs: auth.startMs,
     requestedModel,
+    providerPrefs: jsonBody.providerPrefs,
     expectedModalities: ['rerank'],
     validateJson: (value) => isRecord(value) && Array.isArray(value.results) && value.results.length > 0 &&
       value.results.every((row) => isRecord(row) && typeof row.index === 'number' &&
@@ -3251,6 +3322,7 @@ mediaRoute.post('/v1/ocr', async (c) => {
     principal: auth.principal,
     startMs: auth.startMs,
     requestedModel,
+    providerPrefs: jsonBody.providerPrefs,
     expectedModalities: ['ocr'],
     validateJson: (value) => isRecord(value) && typeof value.text === 'string' && Boolean(value.text.trim()),
     requestBytes: new TextEncoder().encode(rawBodyText),
@@ -3504,6 +3576,7 @@ mediaRoute.post('/v1/3d/generations', async (c) => {
     principal: auth.principal,
     startMs: auth.startMs,
     requestedModel,
+    providerPrefs: jsonBody.providerPrefs,
     expectedModalities: ['3d'],
     requestBytes: new TextEncoder().encode(rawBodyText),
     redactSession,
@@ -3599,6 +3672,7 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
     principal: auth.principal,
     startMs: auth.startMs,
     requestedModel,
+    providerPrefs: jsonBody.providerPrefs,
     expectedModalities: ['video'],
     requestBytes: new TextEncoder().encode(rawBodyText),
     redactSession,
@@ -3815,6 +3889,7 @@ mediaRoute.post('/v1/decisions', async (c) => {
     principal: auth.principal,
     startMs: auth.startMs,
     requestedModel,
+    providerPrefs: jsonBody.providerPrefs,
     expectedModalities: ['decision'],
     temperature,
     validateJson: (value) => validDecision(value, sanitizedQuestions),

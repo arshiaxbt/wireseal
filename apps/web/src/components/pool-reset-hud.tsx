@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { formatMessage } from '@/lib/i18n';
+import { secondsUntilPacificMidnight, secondsUntilUtcMidnight } from '@/lib/reset-clock';
 import { accordionMotion } from '@/lib/motion';
 import { FloatingPanel } from './animated-panels';
 import * as React from 'react';
@@ -191,33 +192,6 @@ function formatHms(totalSeconds: number): string {
   const m = Math.floor((safe % 3600) / 60);
   const s = safe % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-function secondsUntilUtcMidnight(nowMs: number): number {
-  const d = new Date(nowMs);
-  const nextMidnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
-  return Math.max(0, Math.floor((nextMidnight - nowMs) / 1000));
-}
-
-function secondsUntilPacificMidnight(nowMs: number): number {
-  try {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/Los_Angeles',
-      hour12: false,
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    }).formatToParts(new Date(nowMs));
-    const hRaw = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
-    const h = hRaw === 24 ? 0 : hRaw;
-    const m = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
-    const s = Number(parts.find((p) => p.type === 'second')?.value ?? '0');
-    const elapsedToday = h * 3600 + m * 60 + s;
-    return Math.max(0, 86_400 - elapsedToday);
-  } catch {
-    const pstMs = nowMs - 8 * 3_600_000;
-    return secondsUntilUtcMidnight(pstMs);
-  }
 }
 
 export function PoolResetHud({
@@ -444,7 +418,7 @@ export function PoolResetHud({
   ).length;
   const coolingCount = trackedProviderQuotas.filter((pq) => pq.state === 'cooldown').length;
   const exhaustedCount = trackedProviderQuotas.filter((pq) => pq.state === 'exhausted').length;
-  const nextResetSec = Math.min(utcSec, ptSec);
+  const nextResetSec = ptSec === null ? utcSec : Math.min(utcSec, ptSec);
   const nextResetLabel =
     nextResetSec >= 3600
       ? `${Math.floor(nextResetSec / 3600)}h ${Math.floor((nextResetSec % 3600) / 60)}m`
@@ -553,7 +527,8 @@ export function PoolResetHud({
             <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/70 pt-3 text-xs">
               <div
                 className="flex items-center gap-1.5 whitespace-nowrap"
-                title={`00:00 UTC in ${formatHms(utcSec)} · Midnight PT in ${formatHms(ptSec)}`}
+                suppressHydrationWarning
+                title={`UTC ${formatHms(utcSec)} · PT ${ptSec === null ? '—' : formatHms(ptSec)}`}
               >
                 <span className="text-muted-foreground">{s.resets}</span>
                 <span
@@ -561,7 +536,7 @@ export function PoolResetHud({
                   suppressHydrationWarning
                   className="font-mono font-medium text-secondary-foreground tabular-nums"
                 >
-                  UTC {formatHm(utcSec)} · PT {formatHm(ptSec)}
+                  UTC {formatHm(utcSec)} · PT {ptSec === null ? '—' : formatHm(ptSec)}
                 </span>
               </div>
 

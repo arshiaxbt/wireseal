@@ -3866,7 +3866,7 @@ export function KeysConsole({
                                   <td className="px-3 py-3.5 text-end font-mono text-[11px] text-muted-foreground tabular-nums">
                                     <span suppressHydrationWarning>
                                       {key.lastRequest
-                                        ? formatRelativeTime(key.lastRequest)
+                                        ? formatRelativeTime(key.lastRequest, locale)
                                         : t.keys.never}
                                     </span>
                                   </td>

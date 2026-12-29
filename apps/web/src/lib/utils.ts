@@ -51,20 +51,26 @@ export function formatContextLength(tokens: number): string {
   return String(tokens);
 }
 
-export function formatRelativeTime(isoTimestamp: string | null | undefined, locale?: string): string {
-  if (!isoTimestamp) return 'pending';
-  const deltaMs = Date.now() - new Date(isoTimestamp).getTime();
+const relativeFormatters = new Map<string, Intl.RelativeTimeFormat>();
+
+export function formatRelativeTime(timestamp: string | number | null | undefined, locale?: string): string {
+  const deltaMs = timestamp == null ? NaN : Date.now() - new Date(timestamp).getTime();
+  if (!Number.isFinite(deltaMs)) return locale ? '—' : 'pending';
   if (locale) {
-    const elapsed = Number.isFinite(deltaMs) ? Math.max(0, deltaMs / 1000) : 0;
-    const rtf = new Intl.RelativeTimeFormat(locale, { style: 'short' });
+    const elapsed = Math.max(0, deltaMs / 1000);
+    let rtf = relativeFormatters.get(locale);
+    if (!rtf) {
+      rtf = new Intl.RelativeTimeFormat(locale, { style: 'short' });
+      relativeFormatters.set(locale, rtf);
+    }
     if (elapsed < 60) return rtf.format(-Math.max(1, Math.floor(elapsed)), 'second');
     if (elapsed < 3600) return rtf.format(-Math.floor(elapsed / 60), 'minute');
     if (elapsed < 86400) return rtf.format(-Math.floor(elapsed / 3600), 'hour');
     return rtf.format(-Math.floor(elapsed / 86400), 'day');
   }
-  if (!Number.isFinite(deltaMs) || deltaMs < 0) return 'just now';
+  if (deltaMs < 0) return 'just now';
   const seconds = Math.floor(deltaMs / 1000);
-  if (seconds < 45) return `${Math.max(1, seconds)}s ago`;
+  if (seconds < 60) return `${Math.max(1, seconds)}s ago`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ago`;
   const hours = Math.floor(minutes / 60);

@@ -1096,7 +1096,7 @@ export function VerifyLedger({
                             <bdi dir="ltr">{formatProviderShort(inc.provider)}</bdi>
                             <span aria-hidden="true">·</span>
                             <span className="whitespace-nowrap" suppressHydrationWarning>
-                              {formatRelativeTime(inc.createdAt)}
+                              {formatRelativeTime(inc.createdAt, locale)}
                             </span>
                           </span>
                         </div>
@@ -1165,7 +1165,7 @@ export function VerifyLedger({
                                 <span className="min-w-0 truncate">{item.detail}</span>
                                 <span className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
                                   <span suppressHydrationWarning>
-                                    {formatRelativeTime(item.createdAt)}
+                                    {formatRelativeTime(item.createdAt, locale)}
                                   </span>
                                   {item.receiptId && (
                                     <button

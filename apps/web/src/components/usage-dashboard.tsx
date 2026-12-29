@@ -242,8 +242,9 @@ function formatHourTooltip(isoHour: string): string {
 }
 
 function formatUtcTooltipTime(timestampMs: number): string {
-  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return '';
-  return `${new Date(timestampMs).toISOString().replace('T', ' ').slice(0, 19)} UTC`;
+  const date = new Date(timestampMs);
+  if (!Number.isFinite(date.getTime()) || timestampMs <= 0) return '';
+  return `${date.toISOString().replace('T', ' ').slice(0, 19)} UTC`;
 }
 
 function sumChartBuckets(series: readonly ChartBucketPoint[]): WindowTelemetryTotals {
@@ -1647,7 +1648,7 @@ export function UsageDashboard({
                             >
                               <span suppressHydrationWarning>
                                 {row.lastUsedAtMs > 0
-                                  ? formatRelativeTime(new Date(row.lastUsedAtMs).toISOString())
+                                  ? formatRelativeTime(row.lastUsedAtMs, locale)
                                   : '—'}
                               </span>
                             </td>
@@ -1885,7 +1886,7 @@ export function UsageDashboard({
                           >
                             <span suppressHydrationWarning>
                               {log.timestampMs > 0
-                                ? formatRelativeTime(new Date(log.timestampMs).toISOString())
+                                ? formatRelativeTime(log.timestampMs, locale)
                                 : '—'}
                             </span>
                           </td>

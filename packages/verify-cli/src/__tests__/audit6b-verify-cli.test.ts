@@ -10,7 +10,7 @@ import {
 } from '@wireseal/shared';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
-  parseArgs, runChat, runCli, runDiffAudit, runInit, runLogVerification, runMcpBridge,
+  parseArgs, runChat, runChatRepl, runCli, runCooldownsClear, runDiffAudit, runInit, runLogVerification, runMcpBridge,
   runModels, runReceiptVerification, runReceiptVerificationWithRetry, streamChatTurn,
   TileFetcher, type CliIo, type FetchLike,
 } from '../index.js';
@@ -205,6 +205,66 @@ describe('receipt key isolation and retries (#29, #37)', () => {
     });
     expect(result.receiptLookupStatus).toBe(500);
     expect(lookups).toBe(2);
+  });
+});
+
+describe('routing and operation scope', () => {
+  it.each([
+    ['chat', 'hello', '--zdr=typo'], ['chat', 'hello', '--zdr='], ['chat', 'hello', '--zdr', '--no-zdr'],
+    ['chat', 'hello', '--no-never-stop', '--model', 'wireseal/never-stop'],
+    ['chat', 'hello', '--model', 'wireseal/fast:zdr', '--no-zdr'],
+    ['cooldowns', 'clear', '--provider'], ['cooldowns', 'clear', '--provider=  '],
+    ['cooldowns', 'clear', '--key-label', 'personal'],
+    ['cooldowns', 'clear', '--provider', 'groq', '--key-label='],
+    ['migrate', '--from', 'litellm', '--path='],
+    ['migrate', '--from', 'litellm', '--path'],
+  ])('does not silently widen scope for %s %s %s', async (...args) => {
+    const { options } = await sandbox();
+    const fetchFn = vi.fn<FetchLike>(async () => Response.json({
+      choices: [{ message: { content: 'hello' } }], activeCooldowns: [],
+    }));
+    const res = await invoke(args, { ...options, env: { WIRESEAL_API_KEY: 'test' }, fetchFn });
+    expect(res.code).toBe(1);
+    expect(res.json.ok).toBe(false);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it.each(['1', 'true', 'TRUE'])('honors --zdr=%s and explicit Never-Stop opt-out in chat', async value => {
+    const { options } = await sandbox();
+    const fetchFn = vi.fn<FetchLike>(async () => Response.json({ choices: [{ message: { content: 'done' } }] }));
+    const res = await invoke(['chat', 'hello', '--zdr=' + value, '--never-stop=0'], {
+      ...options, env: { WIRESEAL_API_KEY: 'test' }, fetchFn,
+    });
+    expect(res.code).toBe(0);
+    const request = fetchFn.mock.calls[0]![1]!;
+    expect(new Headers(request.headers).get('X-Wireseal-Zdr-Only')).toBe('true');
+    expect(JSON.parse(String(request.body)).model).toBe('wireseal/auto-code:zdr');
+  });
+
+  it('switches away from the default failover alias when Never-Stop is disabled interactively', async () => {
+    const fetchFn = vi.fn<FetchLike>(async () => Response.json({ choices: [{ message: { content: 'ok' } }] }));
+    const result = await runChatRepl({
+      apiKey: 'test', stdin: Readable.from(['/never-stop off\nhello\n/exit\n']), stdout: () => {}, fetchFn,
+    });
+    expect(result.ok).toBe(true);
+    expect(JSON.parse(String(fetchFn.mock.calls[0]![1]?.body)).model).toBe('wireseal/auto-code');
+  });
+
+  it('keeps ZDR enabled on a mistyped interactive toggle', async () => {
+    const fetchFn = vi.fn<FetchLike>(async () => Response.json({ choices: [{ message: { content: 'ok' } }] }));
+    await runChatRepl({
+      apiKey: 'test', zdr: true, stdin: Readable.from(['/zdr onn\nhello\n/exit\n']), stdout: () => {}, fetchFn,
+    });
+    expect(new Headers(fetchFn.mock.calls[0]![1]?.headers).get('X-Wireseal-Zdr-Only')).toBe('true');
+  });
+
+  it('does not count missing or inconsistent clear results as successful deletions', async () => {
+    for (const body of [{}, { cleared: true, clearedCount: -1 }, { cleared: false, clearedCount: 1 }]) {
+      const result = await runCooldownsClear({
+        apiKey: 'test', provider: 'groq', fetchFn: async () => Response.json(body),
+      });
+      expect(result).toMatchObject({ ok: false, totalCleared: 0 });
+    }
   });
 });
 

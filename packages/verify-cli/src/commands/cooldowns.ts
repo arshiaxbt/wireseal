@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { z } from 'zod';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 import { DEFAULT_API_BASE_URL, normalizeApiBaseUrl, type FetchLike } from '../lib/http.js';
 
@@ -43,6 +44,13 @@ export async function runCooldownsClear(
     };
   }
 
+  if ((options.provider !== undefined && !options.provider.trim()) ||
+      (options.keyLabel !== undefined && (!options.provider?.trim() || !options.keyLabel.trim()))) {
+    return {
+      ok: false, apiBaseUrl, cleared: [], totalCleared: 0,
+      error: 'Provide a nonempty --provider when targeting a --key-label.',
+    };
+  }
   const targets: Array<{ provider: string; keyLabel?: string }> = [];
   if (options.provider?.trim()) {
     targets.push({
@@ -55,6 +63,7 @@ export async function runCooldownsClear(
     try {
       telRes = await fetchFn(`${apiBaseUrl}/v1/account/telemetry`, {
         method: 'GET',
+        redirect: 'manual',
         headers: {
           Accept: 'application/json',
           Authorization: `Bearer ${apiKey}`,
@@ -80,14 +89,18 @@ export async function runCooldownsClear(
       };
     }
 
-    const tel = (await telRes.json()) as {
-      activeCooldowns?: Array<{ provider?: string; keyLabel?: string }>;
-    };
+    const tel = z.object({
+      activeCooldowns: z.array(z.object({
+        provider: z.string().trim().min(1), keyLabel: z.string().trim().min(1).nullish(),
+      })),
+    }).safeParse(await telRes.json().catch(() => null));
+    if (!tel.success) {
+      return { ok: false, apiBaseUrl, cleared: [], totalCleared: 0, error: 'Invalid cooldown telemetry.' };
+    }
     const seen = new Set<string>();
-    for (const item of Array.isArray(tel.activeCooldowns) ? tel.activeCooldowns : []) {
-      const prov = typeof item.provider === 'string' ? item.provider.trim() : '';
-      if (!prov) continue;
-      const label = typeof item.keyLabel === 'string' && item.keyLabel.trim() ? item.keyLabel.trim() : undefined;
+    for (const item of tel.data.activeCooldowns) {
+      const prov = item.provider;
+      const label = item.keyLabel;
       const dedupeKey = `${prov}:${label ?? ''}`;
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);
@@ -114,6 +127,7 @@ export async function runCooldownsClear(
     try {
       res = await fetchFn(`${apiBaseUrl}/v1/account/cooldowns/clear`, {
         method: 'POST',
+        redirect: 'manual',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
@@ -148,17 +162,24 @@ export async function runCooldownsClear(
       };
     }
 
-    const json = (await res.json()) as {
-      cleared?: boolean;
-      provider?: string;
-      keyLabel?: string | null;
-      clearedCount?: number;
-    };
+    const parsed = z.object({
+      ok: z.literal(true), provider: z.literal(target.provider),
+      keyLabel: z.string().nullish(), cleared: z.boolean(), clearedCount: z.number().int().nonnegative(),
+    }).safeParse(await res.json().catch(() => null));
+    if (!parsed.success || parsed.data.cleared !== (parsed.data.clearedCount > 0) ||
+        (parsed.data.keyLabel ?? null) !== (target.keyLabel ?? null)) {
+      return {
+        ok: false, apiBaseUrl, cleared: clearedEntries,
+        totalCleared: clearedEntries.reduce((sum, e) => sum + e.clearedCount, 0),
+        error: 'Invalid cooldown clear confirmation.',
+      };
+    }
+    const json = parsed.data;
     clearedEntries.push({
-      provider: json.provider ?? target.provider,
-      keyLabel: json.keyLabel ?? target.keyLabel ?? null,
-      cleared: json.cleared !== false,
-      clearedCount: typeof json.clearedCount === 'number' ? json.clearedCount : 1,
+      provider: json.provider,
+      keyLabel: json.keyLabel ?? null,
+      cleared: json.cleared,
+      clearedCount: json.clearedCount,
     });
   }
 

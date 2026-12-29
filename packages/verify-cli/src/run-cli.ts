@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { fstatSync } from 'node:fs';
 import type { Readable } from 'node:stream';
-import { getBooleanFlag, getStringFlag, hasFlag, parseArgs } from './lib/args.js';
+import { getBooleanFlag, getStringFlag, parseArgs, routingFlag, validateFlags } from './lib/args.js';
 import { readWiresealConfig, resolveSavedApiKey } from './lib/config.js';
 import { DEFAULT_API_BASE_URL, type FetchLike } from './lib/http.js';
 import { createStyler, isColorDisabled } from './lib/format.js';
@@ -33,6 +33,7 @@ import {
   type UsageWindow,
 } from './commands/usage.js';
 import {
+  chatRouting,
   formatChatCitations,
   formatChatResult,
   formatChatTurnFooter,
@@ -91,7 +92,7 @@ Usage:
   wireseal run [--model MODEL] [--never-stop|--no-never-stop] [--zdr|--no-zdr] [--redact] [--api URL] [--api-key KEY] -- <${SUPPORTED_RUN_CLIENTS.join('|')}> [args...]
   wireseal models [--zdr] [--modality <m>] [--api URL] [--api-key KEY] [--json]
   wireseal usage [--window <${SUPPORTED_USAGE_WINDOWS.join('|')}>] [--api URL] [--api-key KEY] [--json]
-  wireseal chat [prompt] [--stdin] [--model wireseal/never-stop] [--never-stop] [--zdr] [--redact] [--online] [--compact] [--cache] [--system TEXT] [--no-stream] [--no-think] [--api URL] [--api-key KEY] [--json]
+  wireseal chat [prompt] [--stdin] [--model wireseal/never-stop] [--never-stop|--no-never-stop] [--zdr] [--redact] [--online] [--compact] [--cache] [--system TEXT] [--no-stream] [--no-think] [--api URL] [--api-key KEY] [--json]
   wireseal combos [--api URL] [--api-key KEY] [--json]
   wireseal cooldowns clear [--provider <p>] [--key-label LABEL] [--api URL] [--api-key KEY] [--json]
   wireseal doctor [--api URL] [--api-key KEY] [--json]
@@ -279,6 +280,9 @@ export async function runCli(
   };
 
   try {
+    validateFlags(parsed.flags);
+    const zdr = routingFlag(parsed.flags, 'zdr');
+    const neverStop = routingFlag(parsed.flags, 'never-stop');
     switch (parsed.command) {
       case 'login': {
         const result = await runLogin({
@@ -318,7 +322,7 @@ export async function runCli(
       case 'models': {
         const result = await runModels({
           ...credentials,
-          zdrOnly: getBooleanFlag(parsed.flags, 'zdr'),
+          zdrOnly: zdr,
           modality: getStringFlag(parsed.flags, 'modality'),
           fetchFn: io.fetchFn,
         });
@@ -347,17 +351,17 @@ export async function runCli(
 
       case 'chat': {
         const promptArg = parsed.positionals.join(' ').trim();
-        const model = getStringFlag(parsed.flags, 'model') ?? 'wireseal/never-stop';
+        const routing = chatRouting(getStringFlag(parsed.flags, 'model'), neverStop);
+        if (routing.zdr && zdr === false) throw new Error('Cannot combine :zdr with --no-zdr.');
+        if (routing.neverStop && neverStop === false) {
+          throw new Error('Cannot combine Never-Stop routing with --no-never-stop.');
+        }
+        const model = routing.model;
         const systemPrompt = getStringFlag(parsed.flags, 'system');
-        const zdr = getBooleanFlag(parsed.flags, 'zdr');
         const redact = getBooleanFlag(parsed.flags, 'redact');
         const online = getBooleanFlag(parsed.flags, 'online');
         const compact = getBooleanFlag(parsed.flags, 'compact');
         const cache = getBooleanFlag(parsed.flags, 'cache');
-        const neverStop =
-          getBooleanFlag(parsed.flags, 'no-never-stop') || parsed.flags['never-stop'] === 'false'
-            ? false
-            : getBooleanFlag(parsed.flags, 'never-stop');
         const noStream = getBooleanFlag(parsed.flags, 'no-stream');
         const showThinking = !getBooleanFlag(parsed.flags, 'no-think');
 
@@ -570,29 +574,6 @@ export async function runCli(
           client = clientRaw;
         }
 
-        let zdr: boolean | undefined;
-        if (getBooleanFlag(parsed.flags, 'no-zdr') || parsed.flags['zdr'] === 'false') {
-          zdr = false;
-        } else if (hasFlag(parsed.flags, 'zdr')) {
-          zdr = getBooleanFlag(parsed.flags, 'zdr');
-        }
-
-        let neverStop: boolean | undefined;
-        if (
-          getBooleanFlag(parsed.flags, 'no-never-stop') ||
-          parsed.flags['never-stop'] === 'false'
-        ) {
-          neverStop = false;
-        } else if (hasFlag(parsed.flags, 'never-stop')) {
-          neverStop = getBooleanFlag(parsed.flags, 'never-stop');
-        }
-
-        if (getBooleanFlag(parsed.flags, 'zdr') && getBooleanFlag(parsed.flags, 'no-zdr')) {
-          throw new Error('Cannot combine --zdr with --no-zdr.');
-        }
-        if (getBooleanFlag(parsed.flags, 'never-stop') && getBooleanFlag(parsed.flags, 'no-never-stop')) {
-          throw new Error('Cannot combine --never-stop with --no-never-stop.');
-        }
         const result = await runInit({
           apiKey: explicitKey,
           apiBaseUrl,
@@ -627,27 +608,6 @@ export async function runCli(
             `Error: usage: wireseal run [options] -- <${SUPPORTED_RUN_CLIENTS.join('|')}> [args...]`,
           );
           return 1;
-        }
-        let zdr: boolean | undefined;
-        if (getBooleanFlag(parsed.flags, 'no-zdr') || parsed.flags['zdr'] === 'false') {
-          zdr = false;
-        } else if (hasFlag(parsed.flags, 'zdr')) {
-          zdr = getBooleanFlag(parsed.flags, 'zdr');
-        }
-        let neverStop: boolean | undefined;
-        if (
-          getBooleanFlag(parsed.flags, 'no-never-stop') ||
-          parsed.flags['never-stop'] === 'false'
-        ) {
-          neverStop = false;
-        } else if (hasFlag(parsed.flags, 'never-stop')) {
-          neverStop = getBooleanFlag(parsed.flags, 'never-stop');
-        }
-        if (getBooleanFlag(parsed.flags, 'zdr') && getBooleanFlag(parsed.flags, 'no-zdr')) {
-          throw new Error('Cannot combine --zdr with --no-zdr.');
-        }
-        if (getBooleanFlag(parsed.flags, 'never-stop') && getBooleanFlag(parsed.flags, 'no-never-stop')) {
-          throw new Error('Cannot combine --never-stop with --no-never-stop.');
         }
         const { apiKey, apiBaseUrl } = await resolveSavedApiKey(credentials);
         const result = await runManagedClient({
@@ -828,7 +788,7 @@ export async function runCli(
           homeDir: credentials.homeDir,
           dryRun: dryRunFlag,
           apply: applyFlag,
-          zdr: getBooleanFlag(parsed.flags, 'zdr'),
+          zdr,
           redact: getBooleanFlag(parsed.flags, 'redact'),
           json: jsonMode,
           noColor,

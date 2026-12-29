@@ -19,6 +19,7 @@ import {
   HEADER_WIRESEAL_WEB_SOURCES,
   HEADER_WIRESEAL_ZDR_ENFORCED,
   HEADER_WIRESEAL_ZDR_ONLY,
+  parseModelSlugModifiers,
 } from '@wireseal/shared';
 import { extractMidStreamError, parseCompletion } from '../lib/completion.js';
 import { readSseData } from '../lib/sse.js';
@@ -126,15 +127,26 @@ function appendModifier(model: string, suffix: string): string {
   return re.test(model) ? model : `${model}:${suffix}`;
 }
 
+export function chatRouting(model?: string, neverStop?: boolean) {
+  const target = model?.trim() || (neverStop === false ? 'wireseal/auto-code' : 'wireseal/never-stop');
+  const pins = target.split(',').map(parseModelSlugModifiers);
+  return {
+    model: target,
+    zdr: pins.some(pin => pin.modifiers.zdr),
+    neverStop: pins.some(pin => pin.modifiers.neverStop || pin.baseModelId === 'wireseal/never-stop'),
+  };
+}
+
 function buildEffectiveChatModel(options: {
   readonly model?: string;
+  readonly neverStop?: boolean;
   readonly zdr?: boolean;
   readonly redact?: boolean;
   readonly compact?: boolean;
   readonly online?: boolean;
   readonly cache?: boolean;
 }): string {
-  let effectiveModel = options.model?.trim() || 'wireseal/never-stop';
+  let effectiveModel = chatRouting(options.model, options.neverStop).model;
   if (options.zdr) effectiveModel = appendModifier(effectiveModel, 'zdr');
   if (options.redact) effectiveModel = appendModifier(effectiveModel, 'redact');
   if (options.compact) effectiveModel = appendModifier(effectiveModel, 'compact');
@@ -369,6 +381,7 @@ export async function runChat(options: ChatCommandOptions): Promise<ChatResult> 
   try {
     res = await fetchFn(`${apiBaseUrl}/v1/chat/completions`, {
       method: 'POST',
+      redirect: 'manual',
       headers,
       body: JSON.stringify({
         model: effectiveModel,
@@ -498,6 +511,7 @@ export async function streamChatTurn(
   try {
     res = await fetchFn(`${apiBaseUrl}/v1/chat/completions`, {
       method: 'POST',
+      redirect: 'manual',
       headers,
       body: JSON.stringify({
         model: effectiveModel,

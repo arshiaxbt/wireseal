@@ -5,6 +5,7 @@ import { Writable, type Readable } from 'node:stream';
 import { createStyler, formatDivider } from '../lib/format.js';
 import { DEFAULT_API_BASE_URL, normalizeApiBaseUrl, type FetchLike } from '../lib/http.js';
 import {
+  chatRouting,
   formatChatCitations,
   formatChatTurnFooter,
   streamChatTurn,
@@ -115,11 +116,12 @@ function createReplWriter(options: ChatReplOptions): ReplWriter {
 }
 
 function formatActiveFlags(state: ReplState): string {
+  const routing = chatRouting(state.model);
   const flags: string[] = [];
-  if (state.zdr) flags.push(':zdr');
+  if (state.zdr || routing.zdr) flags.push(':zdr');
   if (state.online) flags.push(':online');
   if (state.redact) flags.push(':redact');
-  if (state.neverStop) flags.push(':never-stop');
+  if (state.neverStop || routing.neverStop) flags.push(':never-stop');
   if (state.compact) flags.push(':compact');
   if (state.cache) flags.push(':cache');
   return flags.length > 0 ? flags.join('') : 'none';
@@ -130,18 +132,19 @@ function parseToggleArg(arg: string | undefined, current: boolean): boolean {
   const low = arg.trim().toLowerCase();
   if (low === 'on' || low === 'true' || low === '1' || low === 'enable') return true;
   if (low === 'off' || low === 'false' || low === '0' || low === 'disable') return false;
-  return !current;
+  return current;
 }
 
 function formatReplHelp(state: ReplState, noColor?: boolean): string {
   const s = createStyler(noColor);
+  const routing = chatRouting(state.model);
   const lines = [
     s.bold('Wireseal Interactive Chat Commands:'),
     `  ${s.emerald('/model [id]')}        Show or switch active model (current: ${state.model})`,
-    `  ${s.emerald('/zdr [on|off]')}      Toggle Zero Data Retention (:zdr) [${state.zdr ? 'ON' : 'off'}]`,
+    `  ${s.emerald('/zdr [on|off]')}      Toggle Zero Data Retention (:zdr) [${state.zdr || routing.zdr ? 'ON' : 'off'}]`,
     `  ${s.emerald('/online [on|off]')}   Toggle live web search grounding (:online) [${state.online ? 'ON' : 'off'}]`,
     `  ${s.emerald('/redact [on|off]')}   Toggle RAM PII/secret redaction (:redact) [${state.redact ? 'ON' : 'off'}]`,
-    `  ${s.emerald('/never-stop')}        Toggle cross-provider Never-Stop failover [${state.neverStop ? 'ON' : 'off'}]`,
+    `  ${s.emerald('/never-stop')}        Toggle cross-provider Never-Stop failover [${state.neverStop || routing.neverStop ? 'ON' : 'off'}]`,
     `  ${s.emerald('/cache [on|off]')}    Toggle edge exact-match cache (:cache) [${state.cache ? 'ON' : 'off'}]`,
     `  ${s.emerald('/compact [on|off]')}  Toggle prompt compaction (:compact) [${state.compact ? 'ON' : 'off'}]`,
     `  ${s.emerald('/think [on|off]')}    Toggle dim reasoning/thinking output [${state.showThinking ? 'ON' : 'off'}]`,
@@ -166,10 +169,11 @@ export async function runChatRepl(options: ChatReplOptions = {}): Promise<ChatRe
   const fetchFn = options.fetchFn ?? globalThis.fetch;
 
   const initialZdr = Boolean(options.zdr);
-  const initialOnline = initialZdr ? false : Boolean(options.online);
+  const initialRouting = chatRouting(options.model, options.neverStop);
+  const initialOnline = initialZdr || initialRouting.zdr ? false : Boolean(options.online);
 
   const state: ReplState = {
-    model: options.model?.trim() || 'wireseal/never-stop',
+    model: initialRouting.model,
     zdr: initialZdr,
     online: initialOnline,
     redact: Boolean(options.redact),
@@ -309,13 +313,19 @@ export async function runChatRepl(options: ChatReplOptions = {}): Promise<ChatRe
               );
             } else {
               state.model = arg;
+              if (chatRouting(arg).zdr) state.online = false;
               writer.writeLine(`Switched model to ${s.emerald(state.model)}`);
             }
             break;
           }
 
           case '/zdr': {
-            const next = parseToggleArg(arg, state.zdr);
+            const pinned = chatRouting(state.model).zdr;
+            const next = parseToggleArg(arg, state.zdr || pinned);
+            if (pinned && !next) {
+              writer.writeLine(s.amber('The selected model requires ZDR. Change /model first.'));
+              break;
+            }
             state.zdr = next;
             if (next && state.online) {
               state.online = false;
@@ -330,7 +340,7 @@ export async function runChatRepl(options: ChatReplOptions = {}): Promise<ChatRe
 
           case '/online': {
             const next = parseToggleArg(arg, state.online);
-            if (next && state.zdr) {
+            if (next && (state.zdr || chatRouting(state.model).zdr)) {
               writer.writeLine(
                 `${s.warnBadge('CONFLICT')} Cannot enable :online while :zdr is active (live web search conflicts with Zero Data Retention). Run /zdr to disable ZDR first.`,
               );
@@ -348,7 +358,17 @@ export async function runChatRepl(options: ChatReplOptions = {}): Promise<ChatRe
           }
 
           case '/never-stop': {
-            state.neverStop = parseToggleArg(arg, state.neverStop);
+            const pinned = chatRouting(state.model).neverStop;
+            const next = parseToggleArg(arg, state.neverStop || pinned);
+            if (pinned && !next) {
+              if (state.model !== 'wireseal/never-stop') {
+                writer.writeLine(s.amber('The selected model requires Never-Stop. Change /model first.'));
+                break;
+              }
+              state.model = 'wireseal/auto-code';
+              writer.writeLine(`Switched model to ${s.emerald(state.model)}`);
+            }
+            state.neverStop = next;
             writer.writeLine(
               `Never-Stop Mode: ${state.neverStop ? s.emerald('ON') : s.dim('off')}`,
             );

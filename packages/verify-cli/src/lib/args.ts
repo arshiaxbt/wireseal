@@ -121,7 +121,32 @@ export function getBooleanFlag(
   flags: Readonly<Record<string, string | boolean>>,
   name: string,
 ): boolean {
-  return flags[name] === true || flags[name] === 'true';
+  const value = flags[name];
+  return value === true || (typeof value === 'string' && /^(?:true|1)$/i.test(value.trim()));
+}
+
+export function validateFlags(flags: ParsedArgs['flags']): void {
+  for (const name of BOOLEAN_FLAGS) {
+    const value = flags[name];
+    if (typeof value === 'string' && !/^(?:true|false|1|0)$/i.test(value.trim())) {
+      throw new Error(`Invalid --${name}. Use true, false, 1 or 0.`);
+    }
+  }
+  // An explicit but empty target must never become "all" or the current directory.
+  for (const name of ['provider', 'key-label', 'path', 'client', 'model', 'key', 'api-key',
+    'gateway', 'base-url', 'api-base', 'api', 'web-url']) {
+    if (hasFlag(flags, name) && !getStringFlag(flags, name)?.trim()) {
+      throw new Error(`Missing value for --${name}.`);
+    }
+  }
+}
+
+export function routingFlag(flags: ParsedArgs['flags'], name: 'zdr' | 'never-stop'): boolean | undefined {
+  if (getBooleanFlag(flags, 'no-' + name)) {
+    if (getBooleanFlag(flags, name)) throw new Error(`Cannot combine --${name} with --no-${name}.`);
+    return false;
+  }
+  return hasFlag(flags, name) ? getBooleanFlag(flags, name) : undefined;
 }
 
 export function hasFlag(

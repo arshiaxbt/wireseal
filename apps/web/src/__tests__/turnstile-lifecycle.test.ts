@@ -136,3 +136,44 @@ describe('verification replies', () => {
     } finally { pending.resolve(); }
   });
 });
+
+describe('Turnstile transport and size limits', () => {
+  beforeEach(() => {
+    vi.stubEnv('TURNSTILE_SECRET_KEY', crypto.randomUUID());
+    vi.useFakeTimers();
+  });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+  it('accepts 2,048 characters and rejects longer responses before contacting Siteverify', async () => {
+    const verify = vi.fn(async () => Response.json({ success: true }));
+    vi.stubGlobal('fetch', verify);
+    expect((await verifyTurnstileToken('a'.repeat(2_048))).ok).toBe(true);
+    expect((await verifyTurnstileToken('a'.repeat(2_049))).ok).toBe(false);
+    expect(verify.mock.calls.length).toBe(1);
+  });
+
+  it('requires a bounded Siteverify reply even if the body contains a success flag', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ success: true, extra: 'x'.repeat(65_536) }));
+    expect((await verifyTurnstileToken(crypto.randomUUID())).ok).toBe(false);
+  });
+
+  it.each(['headers', 'body', 'abort'] as const)('settles on %s with no retained timer', async stage => {
+    const caller = new AbortController();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      signal = init?.signal ?? undefined;
+      if (stage === 'headers') return new Promise<Response>(() => {});
+      return new Response(new ReadableStream({ cancel }));
+    });
+    let outcome: boolean | undefined;
+    void verifyTurnstileToken(crypto.randomUUID(), null, caller.signal).then(result => { outcome = result.ok; });
+    await vi.advanceTimersByTimeAsync(1);
+    if (stage === 'abort') caller.abort();
+    await vi.advanceTimersByTimeAsync(stage === 'abort' ? 1 : 5_000);
+    expect(outcome).toBe(false);
+    expect(signal?.aborted).toBe(true);
+    expect(cancel.mock.calls.length).toBe(stage === 'headers' ? 0 : 1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { fetchBoundedText } from '@wireseal/shared';
+
 export interface TurnstileVerificationResult {
   readonly ok: boolean;
   readonly mode: 'verified' | 'dev-bypass' | 'missing-secret';
@@ -29,6 +31,7 @@ async function readRuntimeEnvVar(name: string): Promise<string | undefined> {
 export async function verifyTurnstileToken(
   token: string | undefined | null,
   remoteIp?: string | null,
+  signal?: AbortSignal,
 ): Promise<TurnstileVerificationResult> {
   const secretKey = await readRuntimeEnvVar('TURNSTILE_SECRET_KEY');
   if (!secretKey) {
@@ -51,7 +54,7 @@ export async function verifyTurnstileToken(
     return { ok: true, mode: 'dev-bypass' };
   }
 
-  if (!token || token.trim().length < 8) {
+  if (!token || token.trim().length < 8 || token.trim().length > 2_048) {
     return {
       ok: false,
       mode: 'verified',
@@ -66,16 +69,14 @@ export async function verifyTurnstileToken(
       ...(remoteIp ? { remoteip: remoteIp } : {}),
     });
 
-    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+    const { response, rawResponseBody } = await fetchBoundedText(fetch, 'https://challenges.cloudflare.com/turnstile/v0/siteverify', {
       method: 'POST',
-      redirect: 'manual',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
-      signal: AbortSignal.timeout(5_000),
-    });
+      signal,
+    }, { timeoutMs: 5_000, maxBytes: 64 * 1024 });
 
     if (response.status >= 300 && response.status < 400) {
-      void response.body?.cancel().catch(() => {});
       return {
         ok: false,
         mode: 'verified',
@@ -84,7 +85,6 @@ export async function verifyTurnstileToken(
     }
 
     if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
       return {
         ok: false,
         mode: 'verified',
@@ -92,7 +92,7 @@ export async function verifyTurnstileToken(
       };
     }
 
-    const data = (await response.json()) as { success?: boolean; 'error-codes'?: string[] };
+    const data = JSON.parse(rawResponseBody) as { success?: boolean; 'error-codes'?: string[] };
     if (data?.success !== true) {
       const codes = Array.isArray(data?.['error-codes'])
         ? data['error-codes'].filter(code => typeof code === 'string' && /^[a-z-]{1,48}$/.test(code)).slice(0, 3)

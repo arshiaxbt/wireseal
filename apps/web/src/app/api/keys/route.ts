@@ -931,7 +931,7 @@ async function handlePost(request: Request) {
     reqHeaders.get('cf-connecting-ip')?.trim() ||
     reqHeaders.get('x-forwarded-for')?.split(',')[0]?.trim() ||
     null;
-  const turnstileCheck = await verifyTurnstileToken(turnstileToken, cfIp);
+  const turnstileCheck = await verifyTurnstileToken(turnstileToken, cfIp, request.signal);
   if (!turnstileCheck.ok) {
     return NextResponse.json(
       { error: turnstileCheck.error ?? 'Human verification failed. Please retry.' },

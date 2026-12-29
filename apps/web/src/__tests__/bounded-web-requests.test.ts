@@ -95,5 +95,6 @@ it('forwards exactly the checked sign-in body and original headers to Better Aut
   }));
   expect(result.status).toBe(200);
   expect(forwarded).toBe(true);
+  expect(verify.mock.calls[0]?.[2] instanceof AbortSignal).toBe(true);
   expect(handler.mock.calls.length).toBe(1);
 });

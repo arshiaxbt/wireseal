@@ -222,7 +222,7 @@ async function handleAuthRequest(request: Request): Promise<Response> {
       }
 
       const clientIp = extractClientIp(request);
-      const verification = await verifyTurnstileToken(token, clientIp);
+      const verification = await verifyTurnstileToken(token, clientIp, request.signal);
       if (!verification.ok) {
         const msg = verification.error ?? 'Human verification failed. Please retry.';
         return withPrivateCacheHeaders(

@@ -2,6 +2,7 @@
 import { sql } from 'drizzle-orm';
 import { createNeonHttpDb } from '@wireseal/db';
 import { PROVIDER_LIST } from '@wireseal/shared/models';
+import { QuotaSourceSchema } from '@wireseal/shared/headers';
 import {
   adminJson,
   rejectUnsupportedAdminMethod,
@@ -23,6 +24,7 @@ import { KV_PROVIDER_OUTAGES_KEY } from '@/lib/wireseal-data';
 
 export const dynamic = 'force-dynamic';
 
+const OAUTH_POOL_TYPES = ['oauth', ...QuotaSourceSchema.options.filter(type => type.startsWith('oauth-'))];
 const VALID_PROVIDER_IDS = new Set<string>(PROVIDER_LIST.map((p) => p.id));
 
 interface OutageDetail {
@@ -159,6 +161,7 @@ export async function GET(request: Request) {
     usersWithPools: 0,
     usersWithPoolsReal: 0,
     totalConnectedPools: 0,
+    oauthPoolUsers: 0,
   };
   let authBreakdown: Array<{ method: string; count: number }> = [];
   let topProviders: Array<{ provider: string; count: number }> = [];
@@ -214,7 +217,9 @@ export async function GET(request: Request) {
           SELECT
             count(DISTINCT user_id)::int AS users_with_pools,
             count(*)::int AS total_pools,
-            count(DISTINCT user_id) FILTER (WHERE credential_type = 'oauth')::int AS oauth_pool_users
+            count(DISTINCT user_id) FILTER (
+              WHERE replace(lower(trim(credential_type)), '_', '-') IN ${OAUTH_POOL_TYPES}
+            )::int AS oauth_pool_users
           FROM public.user_provider_credentials
         `),
         db.execute(sql`
@@ -278,7 +283,7 @@ export async function GET(request: Request) {
 
       topDomains = parsedDomains.slice(0, 12);
 
-      // Same cohort for activation percentage: real (non-disposable) users with >= 1 connected pool.
+      // The denominator uses the same domain filter. Stored pools do not imply API usage.
       let usersWithPoolsReal = 0;
       for (const row of extractRows<{ domain?: string; pool_users?: number | string }>(poolDomainRes)) {
         const domain = typeof row.domain === 'string' ? row.domain.trim().toLowerCase() : '';
@@ -301,11 +306,6 @@ export async function GET(request: Request) {
         total_pools?: number | string;
         oauth_pool_users?: number | string;
       }>(poolTotalsRes)[0];
-
-      const oauthPoolUsers = Number(poolTotalRow?.oauth_pool_users ?? 0);
-      if (oauthPoolUsers > 0) {
-        authBreakdown.push({ method: '1-click-oauth-pools', count: oauthPoolUsers });
-      }
 
       const keyRow = extractRows<{
         active_keys?: number | string;
@@ -336,6 +336,7 @@ export async function GET(request: Request) {
         usersWithPools: Number(poolTotalRow?.users_with_pools ?? 0),
         usersWithPoolsReal: Math.min(realUsers, usersWithPoolsReal),
         totalConnectedPools: Number(poolTotalRow?.total_pools ?? 0),
+        oauthPoolUsers: Number(poolTotalRow?.oauth_pool_users ?? 0),
       };
     } catch {
       return adminJson({ error: 'Unable to aggregate admin overview stats.' }, 500);

@@ -2,6 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SQL } from 'drizzle-orm';
+import { createTestNeon } from './neon-test-db';
 
 const {
   kvStore,
@@ -121,7 +123,8 @@ vi.mock('@/lib/auth', () => ({
   },
 }));
 
-vi.mock('@wireseal/db', () => ({
+vi.mock('@wireseal/db', async original => ({
+  ...await original<typeof import('@wireseal/db')>(),
   apikey: { id: 'apikey.id', userId: 'apikey.user_id', revokedAt: 'apikey.revoked_at', enabled: 'apikey.enabled', expiresAt: 'apikey.expires_at', createdAt: 'apikey.created_at', key: 'apikey.key', name: 'apikey.name', start: 'apikey.start', rateLimitMax: 'apikey.rate_limit_max', metadata: 'apikey.metadata', updatedAt: 'apikey.updated_at' },
   user: { id: 'user.id' },
   createNeonHttpDb: () => ({
@@ -656,7 +659,7 @@ describe('Wireseal Owner Admin Panel security & audit remediation', () => {
     expect(consoleSrc).toContain('aria-labelledby=');
   });
 
-  it('L8: computes real-user activation percentage clamped to <= 100%', async () => {
+  it('uses the same domain filter for accounts and accounts with stored pools', async () => {
     mockEnv.ADMIN_USER_IDS = 'usr_owner';
     mockSessionUser.current = {
       id: 'usr_owner',
@@ -685,7 +688,44 @@ describe('Wireseal Owner Admin Panel security & audit remediation', () => {
     expect(json.stats.realUsers).toBe(1);
     expect(json.stats.usersWithPools).toBe(2);
     expect(json.stats.usersWithPoolsReal).toBe(1);
+    const ui = readFileSync(resolve(import.meta.dirname, '../../components/admin-console.tsx'), 'utf8');
+    expect(ui.includes('% activation')).toBe(false);
+    expect(ui.includes('stats.oauthPoolUsers')).toBe(true);
   });
+
+  it('counts OAuth pool owners once without treating a stored pool as a login method', async () => {
+    mockEnv.ADMIN_USER_IDS = 'admin-fixture';
+    mockSessionUser.current = {
+      id: 'admin-fixture', email: 'fixture@example.test', name: 'Test', emailVerified: true,
+    };
+    const { pg, db } = await createTestNeon();
+    try {
+      await pg.exec(`
+        INSERT INTO public."user" (id, name, email)
+        SELECT i::text, 'fixture', i || '@example.test' FROM generate_series(1, 5) i;
+        INSERT INTO user_provider_credentials
+          (id, user_id, provider, credential_type, ciphertext, iv, auth_tag)
+        VALUES
+          ('a', '1', 'openrouter', 'oauth-openrouter', '', '', ''),
+          ('b', '1', 'kilo-gateway', 'oauth-kilo', '', '', ''),
+          ('c', '2', 'kado', 'oauth_kado', '', '', ''),
+          ('d', '3', 'bazaarlink', 'oauth', '', '', ''),
+          ('e', '4', 'groq', 'byok', '', '', ''),
+          ('f', '5', 'blockrun', 'zero-signup-cloud', '', '', '');
+      `);
+      mockDbExecute.mockImplementation(async statement => {
+        const { rows } = await db.execute(statement as SQL);
+        return { rows };
+      });
+      const res = await getOverview(new Request('https://wireseal.dev/api/admin/overview'));
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.stats).toMatchObject({ usersWithPools: 5, totalConnectedPools: 6, oauthPoolUsers: 3 });
+      expect(data.authBreakdown).toEqual([{ method: 'magic-link', count: 5 }]);
+    } finally {
+      await pg.close();
+    }
+  }, 30_000);
 
   it('stealth-hides unsupported HTTP methods behind 404 for unauthenticated callers and 405+no-store for admins', async () => {
     const unauthCalls = [

@@ -77,6 +77,7 @@ interface OverviewPayload {
     readonly usersWithPools: number;
     readonly usersWithPoolsReal: number;
     readonly totalConnectedPools: number;
+    readonly oauthPoolUsers: number;
   };
   readonly authBreakdown: Array<{ method: string; count: number }>;
   readonly topProviders: Array<{ provider: string; count: number }>;
@@ -398,8 +399,8 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
     );
   }, [providers, providerQuery]);
 
-  // L8: identical cohort (real non-disposable users) for numerator and denominator, clamped 0..100%.
-  const activationPct = useMemo(() => {
+  // Both counts use the same domain filter, independent of requests or key activity.
+  const poolSharePct = useMemo(() => {
     if (!overview || overview.stats.realUsers <= 0) return 0;
     const raw = (overview.stats.usersWithPoolsReal / overview.stats.realUsers) * 100;
     return Math.min(100, Math.max(0, Math.round(raw * 10) / 10));
@@ -810,7 +811,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-lg border border-border bg-surface p-4">
             <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-              Real Users
+              Accounts outside the blocklist
             </div>
             <div className="mt-2 text-2xl font-semibold tabular-nums text-foreground">
               {overview ? formatNumber(overview.stats.realUsers) : '—'}
@@ -824,14 +825,14 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
 
           <div className="rounded-lg border border-border bg-surface p-4">
             <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-              Connected Pools
+              Stored provider connections
             </div>
             <div className="mt-2 text-2xl font-semibold tabular-nums text-foreground">
               {overview ? formatNumber(overview.stats.totalConnectedPools) : '—'}
             </div>
             <div className="mt-1 text-xs tabular-nums text-muted-foreground">
               {overview
-                ? `${formatNumber(overview.stats.usersWithPoolsReal)} real users (${activationPct}% activation) · ${formatNumber(overview.stats.activeKeys)} active keys`
+                ? `${formatNumber(overview.stats.usersWithPoolsReal)} accounts outside the blocklist (${poolSharePct}% of that group) · ${formatNumber(overview.stats.activeKeys)} active keys`
                 : 'Loading…'}
             </div>
           </div>
@@ -878,7 +879,7 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="rounded-lg border border-border bg-surface p-4">
-            <h2 className="text-sm font-semibold text-foreground">Auth Breakdown</h2>
+            <h2 className="text-sm font-semibold text-foreground">Sign-in methods</h2>
             <div className="mt-3 divide-y divide-border/70 text-xs">
               {(overview?.authBreakdown ?? []).map((row) => (
                 <div key={row.method} className="flex items-center justify-between py-2">
@@ -894,8 +895,13 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
             </div>
 
             <h3 className="mt-5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Top Connected Providers
+              Top providers by stored connection
             </h3>
+            {overview && (
+              <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                {formatNumber(overview.stats.oauthPoolUsers)} accounts with a stored OAuth connection
+              </p>
+            )}
             <div className="mt-2 divide-y divide-border/70 text-xs">
               {(overview?.topProviders ?? []).slice(0, 8).map((row) => (
                 <div key={row.provider} className="flex items-center justify-between py-1.5">

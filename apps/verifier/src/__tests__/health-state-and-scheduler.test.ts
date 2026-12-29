@@ -34,6 +34,28 @@ import {
 } from './test-helpers.js';
 
 describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine', () => {
+  it('drops free-form passive diagnostics before published health reconciliation', () => {
+    const { model, route, routeKey } = buildZeroSignupProbeTargets()[0]!;
+    const nowIso = '2026-03-05T00:00:00.000Z';
+    const observations = parsePassiveTelemetryObservations(JSON.stringify({
+      modelProviders: { [model.id + '::' + route.provider]: {
+        lastObservedAt: nowIso, calls24h: 4, consecutiveFailures: 4,
+        lastErrorCode: 'upstream_200_rate_limited', lastErrorMessage: 'fixture-detail',
+      } },
+    }));
+    expect(observations[0]?.lastErrorCode).toBe('upstream_429');
+    expect(JSON.stringify(observations)).not.toContain('fixture-detail');
+    const { snapshot } = reconcileModelHealthSnapshot({
+      models: [{ ...model, routes: [route] }], probeOutcomes: [], probesExecuted: 0,
+      offlineProviders: new Set(), nowIso, previous: null, passiveObservations: observations,
+    });
+    expect(snapshot.models[model.id]?.routes[routeKey]?.state).toBe('pruned');
+    const cached = JSON.stringify(snapshot).replaceAll('upstream_429', 'fixture-detail');
+    const parsed = parseModelsHealthSnapshot(cached);
+    expect(parsed?.models[model.id]?.state).toBe('pruned');
+    expect(JSON.stringify(parsed)).not.toContain('fixture-detail');
+  });
+
   it('uses the gateway streak for shared passive failures and ignores duplicate active checks', () => {
     const { model, routeKey } = buildZeroSignupProbeTargets().find(t => t.route.provider === 'kilo-gateway')!;
     const iso = (step: number) => new Date(Date.UTC(2026, 0, 1, 0, step)).toISOString();
@@ -734,7 +756,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     const msRoute = healthAfterM2Contract!.models['minimax/minimax-m3']?.routes['modelscope:MiniMax/MiniMax-M3'];
     expect(msRoute?.state).toBe('pruned');
     expect(msRoute?.lastErrorCode).toBe('upstream_404');
-    expect(msRoute?.lastErrorMessage).toBe('ModelScope model endpoint not found');
+    expect(msRoute?.lastErrorMessage).toBe('Upstream returned HTTP 404.');
 
     // Regression: passive personal BYOK/OAuth 402s stay strictly `degraded` (account-scoped — never poison other users),
     // while shared zero-signup pools (`blockrun`) DO immediately prune on 402, AND routes with historical

@@ -128,6 +128,25 @@ describe('Milestone 4: Health Pruning, Default-On Zero-Signup Pools, Error Conte
     vi.restoreAllMocks();
   });
 
+  it('keeps the public status of a legacy pruned model without provider diagnostic text', async () => {
+    const kv = createMemoryKv();
+    const target = ALL_MODELS[0]!;
+    const updatedAt = '2026-12-25T10:00:00.000Z';
+    kv.store.set(KV_MODELS_HEALTH_KEY, JSON.stringify({
+      version: 1, updatedAt, probesExecuted: 0,
+      models: { [target.id]: {
+        modelId: target.id, state: 'pruned', healthyRoutes: 0, totalRoutes: target.routes.length,
+        consecutivePasses: 0, consecutiveFailures: 3, lastCheckedAt: updatedAt,
+        prunedReason: 'fixture-detail', routes: {},
+      } },
+    }));
+    mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
+    const result = await getModels(new Request('https://wireseal.dev/api/models?include_offline=true'));
+    const payload = await result.json() as { models: Array<{ id: string; prunedReason?: string }> };
+    expect(payload.models.find(m => m.id === target.id)?.prunedReason).toBe('All eligible routes are pruned or offline');
+    expect(JSON.stringify(payload)).not.toContain('fixture-detail');
+  });
+
   it('hides pruned models (healthyRoutes === 0) from /api/models by default and exposes prunedReason under ?include_offline=true', async () => {
     const kv = createMemoryKv();
     const targetModel = ALL_MODELS[0]!;

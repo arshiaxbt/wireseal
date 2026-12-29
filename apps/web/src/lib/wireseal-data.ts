@@ -8,7 +8,7 @@ import {
   parseCatalogProviderState,
   ELITE_MODELS,
   IncidentRecordSchema,
-  ModelHealthSnapshotV1Schema,
+  parseModelHealthSnapshotV1,
   ModelStatusRecordSchema,
   OPTIONAL_BYOK_MODELS,
   PROVIDER_LIST,
@@ -310,8 +310,7 @@ export function parseModelsHealthSnapshot(rawJson: string | null): ModelHealthSn
   if (!rawJson) return null;
   try {
     const parsed: unknown = JSON.parse(rawJson);
-    const checked = ModelHealthSnapshotV1Schema.safeParse(parsed);
-    return checked.success ? checked.data : null;
+    return parseModelHealthSnapshotV1(parsed);
   } catch {
     return null;
   }

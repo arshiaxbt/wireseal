@@ -232,3 +232,39 @@ describe('observatory window lifetime', () => {
     expect(stored?.windowStartMs).toBe(nowMs);
   });
 });
+
+describe('Public route diagnostics', () => {
+  it.each([402, 404, 410, 429, 502])('stores only structural failure information for %i', async status => {
+    const kv = new MockKVNamespace();
+    await recordLiveProviderObservation({ GATEWAY_KV: kv }, {
+      ...observation, status, errorCode: 'fixture-detail-code', errorMessage: 'fixture-detail-body',
+    }, { flushOnColdStart: true });
+    const stored = await kv.get<LiveTelemetryStorePayload>(KV_OBSERVATORY_TELEMETRY_KEY, 'json');
+    for (const payload of [getLiveTelemetrySnapshotForTests(), stored]) {
+      expect(payload?.modelProviders['example::groq']?.lastErrorCode).toBe('upstream_' + status);
+      expect(JSON.stringify(payload)).not.toContain('fixture-detail');
+    }
+  });
+
+  it('does not trust an upstream error code to assert a silent swap', async () => {
+    await recordLiveProviderObservation({}, { ...observation, status: 502, errorCode: 'silent_swap' });
+    expect(getLiveTelemetrySnapshotForTests()?.providers.groq?.lastErrorCode).toBe('upstream_502');
+    await recordLiveProviderObservation({}, { ...observation, status: 502, silentSwap: true });
+    expect(getLiveTelemetrySnapshotForTests()?.providers.groq?.lastErrorCode).toBe('silent_swap');
+  });
+
+  it('removes legacy free-form diagnostics before merging a KV bucket', async () => {
+    const kv = new MockKVNamespace();
+    await recordLiveProviderObservation({}, observation);
+    const original = getLiveTelemetrySnapshotForTests()!;
+    const bucket = original.providers.groq!;
+    kv.seed(KV_OBSERVATORY_TELEMETRY_KEY, {
+      ...original, providers: { groq: { ...bucket, lastErrorCode: 'upstream_404', lastErrorMessage: 'fixture-detail' } },
+    });
+    resetLiveTelemetryForTests();
+    await getLiveProviderSpeedMap({ GATEWAY_KV: kv }, nowMs);
+    const read = getLiveTelemetrySnapshotForTests()?.providers.groq;
+    expect(read?.lastErrorCode).toBe('upstream_404');
+    expect(JSON.stringify(read)).not.toContain('fixture-detail');
+  });
+});

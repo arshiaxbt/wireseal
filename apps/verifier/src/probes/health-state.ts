@@ -2,6 +2,9 @@
 import {
   ALL_MODELS,
   ModelHealthSnapshotV1Schema,
+  parseModelHealthSnapshotV1,
+  routeHealthCode,
+  routeHealthMessage,
   RouteHealthEntrySchema,
   UPSTREAM_PROVIDER_IDS,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
@@ -211,8 +214,7 @@ export function parseModelsHealthSnapshot(rawJson: string | null): ModelHealthSn
   } catch {
     return null;
   }
-  const checked = ModelHealthSnapshotV1Schema.safeParse(parsed);
-  return checked.success ? checked.data : null;
+  return parseModelHealthSnapshotV1(parsed);
 }
 
 function asNonNegativeInt(value: unknown): number {
@@ -295,10 +297,7 @@ export function parsePassiveTelemetryObservations(
           ? derivedFailures
           : 0;
 
-    let lastErrorCode =
-      typeof b.lastErrorCode === 'string' && b.lastErrorCode.trim().length > 0
-        ? b.lastErrorCode.trim()
-        : undefined;
+    let lastErrorCode = routeHealthCode(b.lastErrorCode);
     if (!lastErrorCode && consecutiveFailures > 0) {
       if (silentSwapCount24h > 0) lastErrorCode = 'silent_swap';
       else if (balance402Count24h > 0) lastErrorCode = 'upstream_402';
@@ -307,12 +306,7 @@ export function parsePassiveTelemetryObservations(
       else lastErrorCode = 'passive_failure';
     }
 
-    const lastErrorMessage =
-      typeof b.lastErrorMessage === 'string' && b.lastErrorMessage.trim().length > 0
-        ? b.lastErrorMessage.trim().slice(0, 240)
-        : consecutiveFailures > 0
-          ? `Passive gateway telemetry observed ${consecutiveFailures} consecutive failures (${rateLimit429Count24h}x 429, ${balance402Count24h}x 402, ${error5xxCount24h}x 5xx)`
-          : undefined;
+    const lastErrorMessage = routeHealthMessage(lastErrorCode);
 
     observations.push({
       modelId,
@@ -624,11 +618,7 @@ export function reconcileModelHealthSnapshot(
 
       if (rEntry?.state === 'pruned') {
         maxFailures = Math.max(maxFailures, rEntry.consecutiveFailures);
-        failureReasons.push(
-          `${route.provider}: ${rEntry.lastErrorCode ?? 'pruned'}${
-            rEntry.lastErrorMessage ? ` (${rEntry.lastErrorMessage})` : ''
-          }`,
-        );
+        failureReasons.push(`${route.provider}: ${routeHealthCode(rEntry.lastErrorCode) ?? 'pruned'}`);
         continue;
       }
 

@@ -370,3 +370,59 @@ export const ModelHealthSnapshotV1Schema = z
   })
   .strict();
 export type ModelHealthSnapshotV1 = z.infer<typeof ModelHealthSnapshotV1Schema>;
+
+const HEALTH_CODES = new Set([
+  'silent_swap', 'paid_flip', 'provider_offline', 'probe_failed', 'passive_failure',
+  'upstream_5xx', 'upstream_error', 'upstream_ttfb_timeout', 'upstream_body_timeout',
+  'upstream_network_error', 'upstream_redirect_blocked', 'upstream_stream_error',
+  'timeout', 'invalid_status_payload', 'no_active_workers', 'invalid_tool_call',
+  'empty_completion', 'missing_model_identity',
+]);
+
+/** Health data reaches other accounts and the public catalog. Keep only known
+ * categories, including legacy names used for shared pool quota decisions. */
+export function routeHealthCode(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  if (HEALTH_CODES.has(value)) return value;
+  const status = /^(?:upstream_(?:200_error_)?|http_)([45]\d\d)$/.exec(value)?.[1];
+  if (status) return 'upstream_' + status;
+  if (/^upstream_(?:402_balance_exhausted|payment_required|balance_exhausted)$/.test(value)) return 'upstream_402';
+  if (/^(?:upstream_(?:200_)?rate_limited|quota_exhausted)$/.test(value)) return 'upstream_429';
+  return undefined;
+}
+
+export function routeHealthMessage(code: string | undefined): string | undefined {
+  if (code === 'silent_swap') return 'Upstream returned an unexpected model identity.';
+  if (code === 'paid_flip') return 'The route is no longer free.';
+  if (code === 'provider_offline') return 'The provider is offline.';
+  if (code && /^upstream_[45]\d\d$/.test(code)) return 'Upstream returned HTTP ' + code.slice(-3) + '.';
+  if (code?.endsWith('timeout')) return 'Upstream timed out.';
+  return undefined;
+}
+
+/** Sanitize previously published snapshots as well as newly measured failures.
+ * Zod returns a separate object, so this never changes a caller's cached input. */
+export function parseModelHealthSnapshotV1(raw: unknown): ModelHealthSnapshotV1 | null {
+  const parsed = ModelHealthSnapshotV1Schema.safeParse(raw);
+  if (!parsed.success) return null;
+  for (const model of Object.values(parsed.data.models)) {
+    let summary: string | undefined;
+    for (const route of Object.values(model.routes)) {
+      const code = routeHealthCode(route.lastErrorCode);
+      const message = routeHealthMessage(code);
+      if (code) route.lastErrorCode = code;
+      else delete route.lastErrorCode;
+      if (message) route.lastErrorMessage = message;
+      else delete route.lastErrorMessage;
+      if (route.state === 'pruned' && !summary && code) {
+        const provider = route.routeKey.split(':', 1)[0];
+        summary = UPSTREAM_PROVIDER_IDS.some(id => id === provider) ? provider + ': ' + code : code;
+      }
+    }
+    if (model.state !== 'pruned') delete model.prunedReason;
+    else if (!/^Consecutive upstream [45]\d\d (?:failures|rate limits)$/.test(model.prunedReason ?? '')) {
+      model.prunedReason = summary ?? 'All eligible routes are pruned or offline';
+    }
+  }
+  return parsed.data;
+}

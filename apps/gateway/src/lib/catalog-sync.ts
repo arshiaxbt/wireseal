@@ -15,7 +15,7 @@ import {
   extractLiveOpenRouterFreeIds,
   extractLiveRequestyFreeIds,
   extractLiveRuncrateFreeIds,
-  ModelHealthSnapshotV1Schema,
+  parseModelHealthSnapshotV1,
   PROVIDER_LIST,
   QuantizationSummarySchema,
   type ModelHealthSnapshotV1,
@@ -327,13 +327,10 @@ export async function readModelHealthSnapshot(
   try {
     const raw = await env.GATEWAY_KV.get<unknown>(KV_MODELS_HEALTH_KEY, 'json');
     if (!raw) return null;
-    const parsed = ModelHealthSnapshotV1Schema.safeParse(raw);
-    if (!parsed.success) return null;
-    memoryModelHealthEntry = {
-      fetchedAtMs: nowMs,
-      snapshot: parsed.data,
-    };
-    return parsed.data;
+    const snapshot = parseModelHealthSnapshotV1(raw);
+    if (!snapshot) return null;
+    memoryModelHealthEntry = { fetchedAtMs: nowMs, snapshot };
+    return snapshot;
   } catch {
     return null;
   }

@@ -4,6 +4,7 @@ import {
   MEDIA_MODELS,
   PROVIDER_LIST,
   PROVIDER_METADATA,
+  routeHealthCode,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type ReceiptRouteMetrics,
   type ReceiptStore,
@@ -132,7 +133,6 @@ interface PendingObservation {
   readonly observedAtIso: string;
   readonly silentSwap?: boolean;
   readonly errorCode?: string;
-  readonly errorMessage?: string;
 }
 
 // Keep counts and bounded sample reservoirs, including during prolonged KV outages.
@@ -230,10 +230,7 @@ function applyObservationToBucket(bucket: ProviderRollingTelemetry, obs: Pending
     bucket.silentSwapCount24h = (bucket.silentSwapCount24h ?? 0) + 1;
     bucket.consecutiveFailures = (bucket.consecutiveFailures ?? 0) + 1;
     bucket.consecutive404Failures = 0;
-    bucket.lastErrorCode = (obs.errorCode ?? 'silent_swap').slice(0, 64);
-    if (obs.errorMessage) {
-      bucket.lastErrorMessage = obs.errorMessage.slice(0, 200);
-    }
+    bucket.lastErrorCode = 'silent_swap';
   } else if (obs.status >= 200 && obs.status < 300) {
     bucket.successes24h += 1;
     bucket.consecutiveFailures = 0;
@@ -259,10 +256,13 @@ function applyObservationToBucket(bucket: ProviderRollingTelemetry, obs: Pending
       obs.status >= 500
     ) {
       bucket.consecutiveFailures = (bucket.consecutiveFailures ?? 0) + 1;
-      bucket.lastErrorCode = (obs.errorCode ?? `upstream_${obs.status}`).slice(0, 64);
-      if (obs.errorMessage) {
-        bucket.lastErrorMessage = obs.errorMessage.slice(0, 200);
-      }
+      // Only a local identity check can assert a swap. Never let a provider
+      // choose its own global pruning reason or supply a free-form message.
+      const timeout = obs.errorCode === 'upstream_ttfb_timeout' || obs.errorCode === 'upstream_body_timeout';
+      bucket.lastErrorCode = timeout && obs.status >= 500 ? obs.errorCode
+        : obs.status === 503 && obs.errorCode && obs.errorCode !== 'upstream_503'
+          ? 'upstream_5xx' // a normalized transport failure isn't an explicit provider outage
+          : routeHealthCode('upstream_' + obs.status) ?? 'upstream_error';
     }
   }
   if (obs.latencyMs > 0) {
@@ -347,8 +347,8 @@ function cloneRollingBucket(src: ProviderRollingTelemetry): ProviderRollingTelem
     silentSwapCount24h: src.silentSwapCount24h ?? 0,
     consecutiveFailures: src.consecutiveFailures ?? 0,
     consecutive404Failures: src.consecutive404Failures ?? 0,
-    lastErrorCode: src.lastErrorCode ?? null,
-    lastErrorMessage: src.lastErrorMessage ?? null,
+    lastErrorCode: routeHealthCode(src.lastErrorCode) ?? null,
+    lastErrorMessage: null,
     totalLatencyMs: src.totalLatencyMs,
     totalOutputTokens: src.totalOutputTokens,
     ttftSamplesMs: [...(src.ttftSamplesMs ?? [])],
@@ -408,7 +408,6 @@ function appendBatch(target: ObservationBatch, batch: ObservationBatch): void {
       bucket.lastObservedAt = delta.lastObservedAt;
       bucket.quotaSource = delta.quotaSource;
       bucket.lastErrorCode = delta.lastErrorCode ?? bucket.lastErrorCode;
-      bucket.lastErrorMessage = delta.lastErrorMessage ?? bucket.lastErrorMessage;
       for (const sample of delta.ttftSamplesMs) pushReservoirSample(bucket.ttftSamplesMs, sample);
       for (const sample of delta.tokPerSecSamples) pushReservoirSample(bucket.tokPerSecSamples, sample);
     }
@@ -542,7 +541,6 @@ export function recordLiveProviderObservation(
     observedAtIso: new Date(nowMs).toISOString(),
     ...(input.silentSwap ? { silentSwap: true } : {}),
     ...(input.errorCode ? { errorCode: input.errorCode } : {}),
-    ...(input.errorMessage ? { errorMessage: input.errorMessage } : {}),
   };
 
   // Update warm in-isolate snapshot immediately so subsequent requests benefit right away

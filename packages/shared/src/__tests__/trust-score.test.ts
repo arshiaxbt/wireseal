@@ -8,6 +8,7 @@ import {
   IncidentRecordSchema,
   ModelHealthSnapshotV1Schema,
   ModelStatusRecordSchema,
+  parseModelHealthSnapshotV1,
   PassiveModelMetricsSchema,
   QuantizationSummarySchema,
   TrustScoreBreakdownSchema,
@@ -237,6 +238,27 @@ describe('Deterministic Wireseal Trust Score formula', () => {
         hourly24h: tooManyBuckets,
       }),
     ).toThrow();
+  });
+
+  it('rebuilds public route summaries from known codes and retains the original object', () => {
+    const updatedAt = '2026-12-25T09:00:00.000Z';
+    const route = {
+      state: 'pruned', consecutivePasses: 0, consecutiveFailures: 3, lastCheckedAt: updatedAt,
+      routeKey: 'groq:example', lastErrorCode: 'upstream_200_error_402',
+      lastErrorMessage: 'fixture-detail', checkSource: 'passive-gateway',
+    };
+    const raw = {
+      version: 1, updatedAt, probesExecuted: 0,
+      models: { example: {
+        state: 'pruned', consecutivePasses: 0, consecutiveFailures: 3, lastCheckedAt: updatedAt, modelId: 'example', healthyRoutes: 0, totalRoutes: 1,
+        prunedReason: 'fixture-detail', routes: { [route.routeKey]: route },
+      } },
+    };
+    const publicSnapshot = parseModelHealthSnapshotV1(raw);
+    expect(publicSnapshot?.models.example?.prunedReason).toContain('upstream_402');
+    expect(JSON.stringify(publicSnapshot)).not.toContain('fixture-detail');
+    expect(route.lastErrorMessage).toBe('fixture-detail');
+    expect(parseModelHealthSnapshotV1({ ...raw, updatedAt: 'bad' })).toBeNull();
   });
 
   it('validates ModelHealthSnapshotV1Schema for continuous route-first hysteresis health tracking', () => {

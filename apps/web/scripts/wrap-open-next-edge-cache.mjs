@@ -513,28 +513,6 @@ const TRACKING_PARAM_SET = new Set([
 const EDGE_TTL_SECONDS = 300;
 const STATIC_SEO_TTL_SECONDS = 1800;
 const CACHE_VERSION = ${JSON.stringify(cacheVersion)};
-const textDecoder = new TextDecoder();
-const textEncoder = new TextEncoder();
-const NO_MODULE_BYTES = textEncoder.encode('noModule=""');
-
-function containsAsciiBytes(haystack, needle) {
-  const nLen = needle.length;
-  if (nLen === 0 || haystack.length < nLen) return false;
-  const first = needle[0];
-  let idx = haystack.indexOf(first);
-  while (idx !== -1 && idx <= haystack.length - nLen) {
-    let matched = true;
-    for (let j = 1; j < nLen; j++) {
-      if (haystack[idx + j] !== needle[j]) {
-        matched = false;
-        break;
-      }
-    }
-    if (matched) return true;
-    idx = haystack.indexOf(first, idx + 1);
-  }
-  return false;
-}
 
 function isStagingRequest(url, env) {
   const host = (url.hostname || "").toLowerCase();
@@ -943,6 +921,13 @@ function applyNonceCspToHtmlResponse(response, headers, pathname = "/", isPreSta
   const nonce = generateCspNonce();
   headers.set("Content-Security-Policy", buildStrictHtmlCsp(nonce, env));
   headers.delete("content-length");
+  // Validators for the origin bytes do not describe the nonce-bearing HTML.
+  if (typeof HTMLRewriter === "function") {
+    headers.delete("etag");
+    headers.delete("content-md5");
+    headers.delete("content-digest");
+    headers.delete("repr-digest");
+  }
   const baseResponse = new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -962,6 +947,9 @@ function applyNonceCspToHtmlResponse(response, headers, pathname = "/", isPreSta
     })
     .on("script", {
       element(el) {
+        if (el.hasAttribute("nomodule") && !el.hasAttribute("async") && !el.hasAttribute("defer")) {
+          el.setAttribute("defer", "");
+        }
         const typeAttr = (el.getAttribute("type") || "").trim().toLowerCase();
         if (
           !typeAttr ||
@@ -1097,22 +1085,6 @@ function maybeFastHeadResponse(request, url, env) {
   }
 
   return null;
-}
-
-function patchNoModuleDefer(bodyBuf, contentType) {
-  if (!contentType || !contentType.toLowerCase().includes("text/html")) {
-    return bodyBuf;
-  }
-  const bytes = new Uint8Array(bodyBuf);
-  if (!containsAsciiBytes(bytes, NO_MODULE_BYTES)) {
-    return bodyBuf;
-  }
-  const html = textDecoder.decode(bytes);
-  const patched = html.replace(/<script([^>]*?)\\snoModule=""([^>]*)>/g, (match, pre, post) => {
-    if (/\\b(?:async|defer)\\b/i.test(match)) return match;
-    return \`<script\${pre} noModule="" defer=""\${post}>\`;
-  });
-  return patched === html ? bodyBuf : textEncoder.encode(patched).buffer;
 }
 
 function responseMatchesCacheFormat(pathname, fmt, contentType) {
@@ -1293,12 +1265,6 @@ export default {
       !variesByIdentity &&
       !headers.has("set-cookie") &&
       responseMatchesCacheFormat(url.pathname, fmt, ct);
-    if (!canEdgeCache && !ct.toLowerCase().includes("text/html")) {
-      headers.set("X-Wireseal-Edge-Cache", "MISS");
-      return applyNonceCspToHtmlResponse(resp, headers, url.pathname, false, env);
-    }
-
-    const bodyBuf = patchNoModuleDefer(await resp.arrayBuffer(), ct);
     if (canEdgeCache) {
       const cacheStoreCc = \`public, s-maxage=\${ttlSeconds}, max-age=\${Math.min(60, ttlSeconds)}\`;
       if (!headers.has("vary")) {
@@ -1306,13 +1272,13 @@ export default {
       }
       try {
         const cacheHeaders = new Headers(headers);
-        cacheHeaders.delete("content-length");
         cacheHeaders.set("Cache-Control", cacheStoreCc);
-        const toCache = new Response(bodyBuf.slice(0), {
-          status: 200,
-          headers: cacheHeaders,
-        });
-        ctx.waitUntil(cache.put(cacheKey, toCache).catch(() => {}));
+        // Store the original bytes concurrently. Each viewer gets a fresh
+        // script nonce and a streaming HTML rewrite, including on cache hits.
+        const toCache = new Response(resp.clone().body, { headers: cacheHeaders });
+        ctx.waitUntil(Promise.resolve().then(() => cache.put(cacheKey, toCache)).catch(() => {
+          if (!toCache.bodyUsed) void toCache.body?.cancel().catch(() => {});
+        }));
       } catch {
         // Non-fatal
       }
@@ -1322,18 +1288,8 @@ export default {
         ct.toLowerCase().includes("text/html") ? "public, max-age=0, s-maxage=0, must-revalidate" : originCc || cacheStoreCc,
       );
     }
-    headers.delete("content-length");
     headers.set("X-Wireseal-Edge-Cache", "MISS");
-    return applyNonceCspToHtmlResponse(
-      new Response(bodyBuf, {
-        status: resp.status,
-        statusText: resp.statusText,
-      }),
-      headers,
-      url.pathname,
-      false,
-      env,
-    );
+    return applyNonceCspToHtmlResponse(resp, headers, url.pathname, false, env);
   },
 };
 `;

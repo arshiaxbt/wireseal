@@ -171,3 +171,66 @@ describe('edge response semantics', () => {
     expect(await result.text()).toBe('public');
   });
 });
+
+describe('streaming edge cache misses', () => {
+  it.each(['public, s-maxage=300', 'private, no-store'])('delivers the first HTML bytes before EOF for %s', async control => {
+    const encoder = new TextEncoder();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        source = controller;
+        source.enqueue(encoder.encode('<html>'));
+      },
+    });
+    const output = viaEdge(new Request('https://wireseal.dev/guides'), () => new Response(stream, {
+      headers: { 'content-type': 'text/html', 'cache-control': control },
+    }));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const first = output.then(async ({ result, put }) => {
+      const reader = result.body!.getReader();
+      return { chunk: await reader.read(), reader, put };
+    });
+    const ready = await Promise.race([
+      first,
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 300); }),
+    ]);
+    clearTimeout(timer);
+    source.enqueue(encoder.encode('</html>'));
+    source.close();
+    const { reader, put, chunk } = await first;
+    expect(new TextDecoder().decode(chunk.value)).toBe('<html>');
+    expect(ready).not.toBeNull();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe('</html>');
+    expect((await reader.read()).done).toBe(true);
+    if (control.startsWith('public')) {
+      expect(await put.mock.calls[0]?.[1].text()).toBe('<html></html>');
+    } else {
+      expect(put).not.toHaveBeenCalled();
+    }
+  });
+
+  it('defers legacy scripts during HTML rewriting without altering async or modern scripts', async () => {
+    const scripts = [new Map([['nomodule', '']]), new Map([['nomodule', ''], ['async', '']]), new Map([['type', 'module']])];
+    vi.stubGlobal('HTMLRewriter', class {
+      on(selector: string, handler: { element(el: unknown): void }) {
+        if (selector === 'script') {
+          for (const attrs of scripts) {
+            handler.element({
+              getAttribute: (name: string) => attrs.get(name) ?? null,
+              hasAttribute: (name: string) => attrs.has(name),
+              setAttribute: (name: string, value: string) => attrs.set(name, value),
+            });
+          }
+        }
+        return this;
+      }
+      transform(response: Response) { return response; }
+    });
+    const { result } = await viaEdge(new Request('https://wireseal.dev/guides'), () =>
+      new Response('<html></html>', { headers: { 'content-type': 'text/html', etag: '"original"' } }));
+    expect(await result.text()).toBe('<html></html>');
+    expect(result.headers.get('etag')).toBeNull();
+    expect(scripts.map(attrs => attrs.has('defer'))).toEqual([true, false, false]);
+    expect(scripts.every(attrs => attrs.has('nonce'))).toBe(true);
+  });
+});

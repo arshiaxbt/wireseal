@@ -97,6 +97,7 @@ class AsyncWiresealStream(AsyncIterator[dict[str, Any]]):
                     item = await asyncio.to_thread(_next_or_sentinel, self._sync_stream)
                     if item is sentinel:
                         break
+                    self.meta = self._sync_stream.meta
                     yield item
             finally:
                 self.meta = self._sync_stream.meta
@@ -145,6 +146,8 @@ class AsyncWiresealStream(AsyncIterator[dict[str, Any]]):
         return self
 
     async def __anext__(self) -> dict[str, Any]:
+        if self._closed:
+            raise StopAsyncIteration
         return await self._aiter.__anext__()
 
     async def __aenter__(self) -> AsyncWiresealStream:
@@ -736,7 +739,7 @@ class AsyncWireseal:
         meta = parse_wireseal_headers(response.headers)
         return WiresealBinaryResponse(
             content=bytes(response.content),
-            content_type=response.headers.get("Content-Type") or "audio/mpeg",
+            content_type=_normalize_headers_map(response.headers).get("content-type") or "audio/mpeg",
             meta=meta,
             status_code=int(response.status_code),
         )

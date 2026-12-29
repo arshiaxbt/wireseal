@@ -508,16 +508,16 @@ def _parse_web_sources(val: str | None) -> tuple[int, list[str]]:
             if isinstance(parsed, list):
                 out: list[str] = []
                 for item in parsed:
-                    if isinstance(item, str) and item.strip():
+                    if isinstance(item, str) and _is_safe_http_url(item.strip()):
                         out.append(item.strip())
                     elif isinstance(item, dict) and isinstance(item.get("url"), str):
                         url = item["url"].strip()
-                        if url:
+                        if _is_safe_http_url(url):
                             out.append(url)
                 return (len(out), out)
         except (ValueError, TypeError):
             pass
-    urls = _parse_csv(val)
+    urls = [url for url in _parse_csv(val) if _is_safe_http_url(url)]
     return (len(urls), urls)
 
 
@@ -749,14 +749,12 @@ def _build_stream_error(parsed: dict[str, Any], meta: WiresealMeta) -> WiresealE
 
 
 def _extract_chunk_model(parsed: dict[str, Any]) -> str | None:
-    raw_model = parsed.get("model")
-    if isinstance(raw_model, str) and raw_model.strip():
-        return raw_model.strip()
-    resp_obj = parsed.get("response")
-    if isinstance(resp_obj, dict):
-        resp_model = resp_obj.get("model")
-        if isinstance(resp_model, str) and resp_model.strip():
-            return resp_model.strip()
+    message = parsed.get("message") if parsed.get("type") == "message_start" else None
+    for source in (parsed, parsed.get("response"), message):
+        if isinstance(source, dict):
+            model = source.get("model")
+            if isinstance(model, str) and model.strip():
+                return model.strip()
     return None
 
 
@@ -979,6 +977,8 @@ class WiresealStream(Iterator[dict[str, Any]]):
         return self
 
     def __next__(self) -> dict[str, Any]:
+        if self._closed:
+            raise StopIteration
         return next(self._iterator)
 
     def __enter__(self) -> WiresealStream:
@@ -1785,12 +1785,15 @@ class Wireseal:
         *,
         extra_headers: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
-        try:
-            response = self._open_request("GET", "/jwks", headers=extra_headers)
+        def decode(response: Any) -> dict[str, Any]:
             try:
-                return dict(json.loads(response.read().decode("utf-8")))
+                body = json.loads(response.read().decode("utf-8"))
+                return body if isinstance(body, dict) else {}
             finally:
                 response.close()
+
+        try:
+            return decode(self._open_request("GET", "/jwks", headers=extra_headers))
         except WiresealError as err:
             if err.status_code == 404:
                 origin = _resolve_origin(self.base_url)
@@ -1801,10 +1804,7 @@ class Wireseal:
                         absolute_url=f"{origin}/.well-known/wireseal-jwks.json",
                         headers=extra_headers,
                     )
-                    try:
-                        return dict(json.loads(response.read().decode("utf-8")))
-                    finally:
-                        response.close()
+                    return decode(response)
             raise
 
     def verify_receipt(
@@ -1998,7 +1998,7 @@ class Wireseal:
         try:
             content = response.read()
             status_code = getattr(response, "status", 200)
-            ct = response.headers.get("Content-Type") if response.headers else None
+            ct = _normalize_headers_map(response.headers).get("content-type")
             return WiresealBinaryResponse(
                 content=content,
                 content_type=ct or "audio/mpeg",

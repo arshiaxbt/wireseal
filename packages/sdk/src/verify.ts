@@ -149,7 +149,7 @@ export async function verifyReceiptSignature(
     };
   }
 
-  const ed25519Keys = (jwks?.keys ?? []).filter(
+  const ed25519Keys = (Array.isArray(jwks?.keys) ? jwks.keys : []).filter(
     (k): k is Ed25519PublicJwk =>
       Boolean(k) &&
       k.kty === 'OKP' &&

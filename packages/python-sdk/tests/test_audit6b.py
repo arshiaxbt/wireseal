@@ -69,6 +69,16 @@ class ByteResponse:
 
 
 class TestReceipts(unittest.IsolatedAsyncioTestCase):
+    async def test_unexpected_jwks_shape_returns_structured_failure(self):
+        for raw in ("null", '["wrong"]', '{"keys":{}}'):
+            with self.subTest(raw=raw):
+                with patch("urllib.request.urlopen", return_value=sync_reply(raw, {})):
+                    sync = Wireseal().verify_receipt(RECEIPT)
+                other = await async_client(raw, {"content-type": "application/json"}).verify_receipt(RECEIPT)
+                self.assertFalse(sync.valid)
+                self.assertFalse(other.valid)
+                self.assertEqual(sync.reason, other.reason)
+
     def test_javascript_number_and_signature_vector(self):
         self.assertEqual(
             canonicalize_receipt_payload({**RECEIPT, "merkleRoot": "excluded", "merkleIndex": 3}),
@@ -113,6 +123,23 @@ class TestReceipts(unittest.IsolatedAsyncioTestCase):
 
 
 class TestStreams(unittest.IsolatedAsyncioTestCase):
+    async def test_close_discards_buffered_chunks_and_retains_anthropic_served_model(self):
+        first = {"type": "message_start", "message": {"model": " actual "}}
+        data = b"data: " + json.dumps(first).encode() + b'\n\ndata: {"type":"message_stop"}\n\n'
+        sync = WiresealStream(io.BytesIO(data), WiresealMeta())
+        self.assertEqual(next(sync), first)
+        sync.close()
+        self.assertEqual(list(sync), [])
+        self.assertEqual(sync.meta.served_model, "actual")
+        for stream in (
+            AsyncWiresealStream(httpx_response=ByteResponse([data]), meta=WiresealMeta()),
+            AsyncWiresealStream(sync_stream=WiresealStream(io.BytesIO(data), WiresealMeta()), meta=WiresealMeta()),
+        ):
+            self.assertEqual(await anext(stream), first)
+            self.assertEqual(stream.meta.served_model, "actual")
+            await stream.aclose()
+            self.assertEqual([event async for event in stream], [])
+
     async def test_multiline_data_bom_unicode_and_all_delimiters_byte_by_byte(self):
         for eol in ("\r", "\r\n", "\n"):
             data = eol.join([
@@ -222,6 +249,25 @@ class TestStreams(unittest.IsolatedAsyncioTestCase):
 
 
 class TestHTTP(unittest.IsolatedAsyncioTestCase):
+    def test_only_http_urls_are_listed_and_counted_as_web_sources(self):
+        for header in (
+            "https://one.test, data:text/plain, invalid, https://two.test",
+            json.dumps(["https://one.test", {"url": "file:///local"}, {"url": "https://two.test"}]),
+        ):
+            meta = parse_wireseal_headers({"x-wireseal-web-sources": header})
+            self.assertEqual(list(meta.web_source_urls), ["https://one.test", "https://two.test"])
+            self.assertEqual(meta.web_sources, 2)
+
+    async def test_speech_preserves_case_insensitive_media_type(self):
+        headers = {"content-type": "audio/ogg"}
+        with patch("urllib.request.urlopen", return_value=sync_reply("audio", headers)):
+            sync = Wireseal().audio_speech("text")
+        reply = SimpleNamespace(status_code=200, content=b"audio", headers=headers)
+        client = AsyncWireseal(httpx_client=Mock(request=AsyncMock(return_value=reply)))
+        other = await client.audio_speech("text")
+        self.assertEqual(sync.content_type, "audio/ogg")
+        self.assertEqual(other.content_type, "audio/ogg")
+
     async def test_transcriptions_follow_media_type_and_requested_format(self):
         for content_type, fmt, raw, expected in (
             ("text/plain; charset=UTF-8", None, "{spoken", {"text": "{spoken"}),

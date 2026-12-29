@@ -54,9 +54,40 @@ describe('Audit 6B receipt verification', () => {
     const { receipts } = createWiresealClient({ fetch: async () => Response.json({ ...receipt, receiptId }) });
     expect((await receipts.verify('rcpt_signed', { jwks })).valid).toBe(false);
   });
+
+  it('returns a failed verification result for a malformed JWKS keys collection', async () => {
+    const client = createWiresealClient({ fetch: async () => Response.json({ keys: {} }) });
+    expect(await client.receipts.verify(receipt)).toMatchObject({
+      valid: false, matchedKid: null, reason: expect.stringMatching(/no valid Ed25519/i),
+    });
+  });
 });
 
 describe('Audit 6B SSE lifecycle', () => {
+  it('ignores non-object SSE frames and captures the Anthropic message_start model', async () => {
+    const start = { type: 'message_start', message: { model: ' actual ' } };
+    const data = [null, 1, [], 'noise', start].map(event => 'data: ' + JSON.stringify(event) + '\n\n');
+    const result = await streamOf(encoder.encode(data.join(''))).toArray();
+    expect(result.chunks).toEqual([start]);
+    expect(result.meta.servedModel).toBe('actual');
+  });
+
+  it('does not strand timers or abort listeners when JSON serialization fails', async () => {
+    vi.useFakeTimers();
+    const caller = new AbortController();
+    const add = vi.spyOn(caller.signal, 'addEventListener');
+    const remove = vi.spyOn(caller.signal, 'removeEventListener');
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const client = createWiresealClient({ fetch, timeoutMs: 1000 });
+    const metadata: Record<string, unknown> = {};
+    metadata.self = metadata;
+    await expect(client.responses.create({ model: 'm', input: 'test', metadata, signal: caller.signal }))
+      .rejects.toThrow(TypeError);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(remove.mock.calls.length).toBe(add.mock.calls.length);
+  });
+
   it.each(['\r', '\n', '\r\n'])('handles %j delimiters split at every byte', async (eol) => {
     const text = [
       '\uFEFFdata: {"text":', 'data: "☀️\u2028\u2029"}', '',
@@ -190,6 +221,28 @@ describe('Audit 6B SSE lifecycle', () => {
 });
 
 describe('Audit 6B HTTP normalization', () => {
+  it.each([
+    'https://one.test, data:text/plain, invalid, https://two.test',
+    JSON.stringify(['https://one.test', { url: 'file:///local' }, { url: 'https://two.test' }]),
+  ])('exposes only HTTP source URLs in list headers', sources => {
+    const result = parseWiresealHeaders({ 'x-wireseal-web-sources': sources });
+    expect(result.webSourceUrls).toEqual(['https://one.test', 'https://two.test']);
+    expect(result.webSources).toBe(2);
+  });
+
+  it.each([
+    ['Application/Json; charset=UTF-8', undefined, '{"text":"structured"}', 'structured'],
+    ['application/vnd.example+json', undefined, '{"text":"structured"}', 'structured'],
+    ['application/octet-stream', undefined, '{"text":"structured"}', 'structured'],
+    ['application/octet-stream', 'srt', '{"text":"literal"}', '{"text":"literal"}'],
+    ['application/octet-stream', undefined, '{spoken', '{spoken'],
+    ['text/plain', 'text', '{"text":"literal"}', '{"text":"literal"}'],
+  ] as const)('decodes transcription type %s and format %s', async (type, response_format, body, text) => {
+    const client = createWiresealClient({ fetch: async () => new Response(body, { headers: { 'content-type': type } }) });
+    const result = await client.audio.transcriptions({ file: new Uint8Array([0]), response_format });
+    expect(result.data).toEqual({ text });
+  });
+
   it('joins attempted providers in order without merging singleton values', () => {
     const fields = [
       ['x-wireseal-attempted-providers', 'a, b'], ['X-Wireseal-Attempted-Providers', 'c'],

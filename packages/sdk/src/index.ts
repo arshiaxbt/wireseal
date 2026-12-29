@@ -1204,7 +1204,7 @@ function parseWebSourcesHeader(val: string | null): {
       if (Array.isArray(parsed)) {
         const out: string[] = [];
         for (const item of parsed) {
-          if (typeof item === 'string' && item.trim()) {
+          if (typeof item === 'string' && isSafeHttpUrl(item.trim())) {
             out.push(item.trim());
           } else if (
             item &&
@@ -1213,7 +1213,7 @@ function parseWebSourcesHeader(val: string | null): {
             typeof (item as { url?: unknown }).url === 'string'
           ) {
             const url = (item as { url: string }).url.trim();
-            if (url) out.push(url);
+            if (isSafeHttpUrl(url)) out.push(url);
           }
         }
         return { count: out.length, urls: out };
@@ -1222,7 +1222,7 @@ function parseWebSourcesHeader(val: string | null): {
       // Fall through to CSV parsing
     }
   }
-  const urls = parseCsvHeader(val);
+  const urls = parseCsvHeader(val).filter(isSafeHttpUrl);
   return { count: urls.length, urls };
 }
 
@@ -1493,27 +1493,19 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
       } catch {
         return { done: false };
       }
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const record = parsed as Record<string, unknown>;
-        if (buildStreamWiresealError(record, this._meta) !== null) {
-          pendingErrorPayload = record;
-          drainDeadline = Date.now() + 250;
-          return { done: false };
-        }
-        if (!this._servedModelFromHeader && !this._meta.servedModel) {
-          const chunkModel =
-            typeof record.model === 'string' && record.model.trim()
-              ? record.model.trim()
-              : record.response &&
-                  typeof record.response === 'object' &&
-                  !Array.isArray(record.response) &&
-                  typeof (record.response as Record<string, unknown>).model === 'string' &&
-                  ((record.response as Record<string, unknown>).model as string).trim()
-                ? ((record.response as Record<string, unknown>).model as string).trim()
-                : null;
-          if (chunkModel) {
-            this._meta = { ...this._meta, servedModel: chunkModel };
-          }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { done: false };
+      const record = parsed as Record<string, unknown>;
+      if (buildStreamWiresealError(record, this._meta) !== null) {
+        pendingErrorPayload = record;
+        drainDeadline = Date.now() + 250;
+        return { done: false };
+      }
+      if (!this._servedModelFromHeader && !this._meta.servedModel) {
+        for (const source of [record, record.response, record.type === 'message_start' ? record.message : null]) {
+          if (!source || typeof source !== 'object' || !('model' in source)) continue;
+          if (typeof source.model !== 'string' || !source.model.trim()) continue;
+          this._meta = { ...this._meta, servedModel: source.model.trim() };
+          break;
         }
       }
       return { done: false, chunk: parsed as TChunk };
@@ -2087,13 +2079,8 @@ export class Wireseal {
     }
 
     const url = options.absoluteUrl ?? `${this.baseUrl}${options.path}`;
-    const requestBody =
-      options.formData !== undefined
-        ? options.formData
-        : options.body !== undefined
-          ? JSON.stringify(options.body)
-          : undefined;
     try {
+      const requestBody = options.formData ?? JSON.stringify(options.body);
       const response = await this.fetchImpl(url, {
         method: options.method,
         headers,
@@ -2535,12 +2522,20 @@ export class Wireseal {
     });
 
     try {
-      const contentType = response.headers.get('content-type') ?? '';
-      if (contentType.includes('application/json')) {
+      const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+      if (contentType === 'application/json' || contentType.endsWith('+json')) {
         const data = (await response.json()) as AudioTranscriptionResponse;
         return { data, meta, status: response.status };
       }
       const text = await response.text();
+      if ((!contentType || contentType === 'application/octet-stream') &&
+          !['text', 'srt', 'vtt'].includes(params.response_format ?? '') && text.trimStart().startsWith('{')) {
+        try {
+          return { data: JSON.parse(text) as AudioTranscriptionResponse, meta, status: response.status };
+        } catch {
+          // An untyped transcript may start with a literal brace.
+        }
+      }
       return { data: { text }, meta, status: response.status };
     } finally {
       doneTimeout();

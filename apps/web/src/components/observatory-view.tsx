@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 
+import { isObservatorySnapshot, type ObservatorySnapshot } from '@/lib/observatory-snapshot';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { AnimatePresence, motion } from 'motion/react';
 import { SPRING_CONTROL, fadeMotion } from '@/lib/motion';
@@ -34,52 +35,11 @@ const MIN_ROW_OBSERVATORY_SAMPLES = 5;
 const VERIFY_LOG_COMMAND = 'npx wireseal-verify log-verify --api https://api.wireseal.dev';
 const INTEGRITY_PREVIEW_SIZE = 4;
 
-export interface ObservatoryProviderRow {
-  readonly provider: string;
-  readonly name: string;
-  readonly authMode: 'oauth' | 'zero-signup' | 'byok';
-  readonly zdr: boolean;
-  readonly activeModelsCount: number;
-  readonly observedCalls24h: number;
-  readonly successRatePct: number | null;
-  readonly rateLimit429Pct: number | null;
-  readonly p50TtftMs: number | null;
-  readonly p95TtftMs: number | null;
-  readonly p50TokPerSec: number | null;
-  readonly avgLatencyMs: number | null;
-  readonly lastObservedAt: string | null;
-}
-
-export interface ObservatoryModelRouteRow {
-  readonly modelId: string;
-  readonly provider: string;
-  readonly providerName: string;
-  readonly zdr: boolean;
-  readonly observedCalls24h: number;
-  readonly successRatePct: number | null;
-  readonly p50TtftMs: number | null;
-  readonly p50TokPerSec: number | null;
-  readonly lastObservedAt: string | null;
-}
-
-export interface ObservatorySnapshot {
-  readonly generated_at: string;
-  readonly window: '24h';
-  readonly data_source: 'analytics-engine' | 'live-rolling-kv' | 'catalog-baseline';
-  readonly summary: {
-    readonly total_providers: number;
-    readonly zdr_providers: number;
-    readonly oauth_providers: number;
-    readonly observed_providers_24h: number;
-    readonly total_observed_calls_24h: number;
-    readonly global_success_rate_pct: number | null;
-    readonly global_429_rate_pct: number | null;
-    readonly median_ttft_ms: number | null;
-  };
-  readonly providers: readonly ObservatoryProviderRow[];
-  readonly fastest_routes: readonly ObservatoryModelRouteRow[];
-  readonly integrity_routes?: readonly IntegrityRoute[];
-}
+export type {
+  ObservatoryProviderRow,
+  ObservatoryModelRouteRow,
+  ObservatorySnapshot,
+} from '@/lib/observatory-snapshot';
 
 function IntegrityTracker({ data }: { readonly data: ObservatorySnapshot | null }) {
   const { t, locale } = useI18n();
@@ -312,7 +272,8 @@ export function ObservatoryView({
   const { locale, t } = useI18n();
   const [data, setData] = React.useState<ObservatorySnapshot | null>(initialData);
   const [loading, setLoading] = React.useState(!initialData);
-  const [error, setError] = React.useState<string | null>(null);
+  const [failed, setFailed] = React.useState(false);
+  const error = failed ? t.workspace.feedError : null;
   const [filter, setFilter] = React.useState<FilterMode>('all');
   const reduced = useReducedMotion();
   const [sortBy, setSortBy] = React.useState<SortKey>('ttft');
@@ -327,30 +288,47 @@ export function ObservatoryView({
   }
   const [query, setQuery] = React.useState('');
 
-  const refresh = React.useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/observatory', { cache: 'no-store' });
-      if (!res.ok) {
-        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-        setError(errJson.error ?? `${t.workspace.feedError} (HTTP ${res.status})`);
-        return;
-      }
-      const json = (await res.json()) as ObservatorySnapshot;
-      setData(json);
-    } catch {
-      setError(t.workspace.feedError);
-    } finally {
-      setLoading(false);
-    }
-  }, [t.workspace.feedError]);
-
+  const [revision, refresh] = React.useReducer((n: number) => n + 1, 0);
+  const lastGenerated = React.useRef(initialData ? Date.parse(initialData.generated_at) : -Infinity);
   React.useEffect(() => {
-    if (!initialData) {
-      void refresh();
-    }
-  }, [initialData, refresh]);
+    if (initialData && revision === 0) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    setFailed(false);
+    const timeout = setTimeout(() => {
+      controller.abort();
+      setLoading(false);
+      setFailed(true);
+    }, 12_000);
+    void (async () => {
+      try {
+        const res = await fetch('/api/observatory', { cache: 'no-store', redirect: 'manual', signal });
+        if ((res.status >= 300 && res.status < 400) || !res.ok || signal.aborted) {
+          void res.body?.cancel().catch(() => {});
+          if (!signal.aborted) setFailed(true);
+          return;
+        }
+        const json: unknown = await res.json();
+        if (signal.aborted) return;
+        if (!isObservatorySnapshot(json) || Date.parse(json.generated_at) < lastGenerated.current) {
+          setFailed(true);
+          return;
+        }
+        lastGenerated.current = Date.parse(json.generated_at);
+        setData(json);
+      } catch {
+        if (!signal.aborted) setFailed(true);
+      } finally {
+        clearTimeout(timeout);
+        if (!signal.aborted) setLoading(false);
+      }
+    })();
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [initialData, revision]);
 
   const rows = React.useMemo(() => {
     if (!data) return [];
@@ -434,7 +412,7 @@ export function ObservatoryView({
         </button>
       </WorkspaceHeaderStrip>
       <ViewModeTabs
-        ariaLabel="Status and Observatory views"
+        ariaLabel={`${t.nav.status} / ${t.nav.observatory}`}
         items={[
           { href: localizePath('/status', locale), label: t.nav.status, active: false },
           { href: localizePath('/observatory', locale), label: t.nav.observatory, active: true },
@@ -448,6 +426,10 @@ export function ObservatoryView({
         {t.observatory.subtitleSuffix}
       </p>
 
+      {error && rows.length > 0 && (
+        <p role="alert" className="text-xs text-degraded">{error}</p>
+      )}
+
       {/* KPI Strip with Explicit Denominators, Coverage & Neutral Below-Threshold State */}
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 rtl:text-right">
         <div className="min-w-0 rounded-2xl border border-border bg-surface p-3 rtl:text-right">
@@ -456,7 +438,7 @@ export function ObservatoryView({
             dir="ltr"
             className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground"
           >
-            {totalObservedCalls.toLocaleString(locale)}
+            {data ? totalObservedCalls.toLocaleString(locale) : '—'}
           </div>
           <div className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
             {formatMessage(t.observatory.kpiProvidersObservedTemplate, {
@@ -767,7 +749,7 @@ export function ObservatoryView({
               <tr>
                 <td colSpan={8} className="px-3 py-10 text-center text-xs">
                   <div className="flex flex-col items-center gap-2.5">
-                    <span className="inline-flex items-center gap-1.5 text-failed">
+                    <span role="alert" className="inline-flex items-center gap-1.5 text-failed">
                       <AlertTriangle className="size-3.5 shrink-0" />
                       <span>{error}</span>
                     </span>

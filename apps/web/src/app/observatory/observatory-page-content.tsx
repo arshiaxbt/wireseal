@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { ObservatoryView, type ObservatorySnapshot } from '@/components/observatory-view';
+import { isObservatorySnapshot } from '@/lib/observatory-snapshot';
+import { ObservatoryView } from '@/components/observatory-view';
 import { getGatewayServiceBinding } from '@/lib/runtime-env';
 import { SEO_APP_URL, serializeJsonLd } from '@/lib/seo-guides-data';
 import { getPublicApiBaseUrl } from '@/lib/utils';
@@ -8,7 +9,7 @@ import { localizePath } from '@/lib/i18n/routing';
 import { getServerPagesCopy } from '@/lib/i18n/pages';
 import type { Locale } from '@/lib/i18n/types';
 
-async function fetchInitialObservatory(): Promise<ObservatorySnapshot | null> {
+async function fetchInitialObservatory(): Promise<unknown> {
   const apiBase = getPublicApiBaseUrl().replace(/\/+$/, '');
   const targetUrl = `${apiBase}/v1/observatory`;
   try {
@@ -27,12 +28,11 @@ async function fetchInitialObservatory(): Promise<ObservatorySnapshot | null> {
           next: { revalidate: 60 },
           signal: AbortSignal.timeout(4_500),
         });
-    if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel().catch(() => {});
+    if ((res.status >= 300 && res.status < 400) || !res.ok) {
+      void res.body?.cancel().catch(() => {});
       return null;
     }
-    if (!res.ok) return null;
-    return (await res.json()) as ObservatorySnapshot;
+    return await res.json();
   } catch {
     return null;
   }
@@ -44,6 +44,7 @@ export async function ObservatoryPageContent({ locale = 'en' }: { readonly local
     getObservatoryIntegrityRoutes().catch(() => []),
   ]);
 
+  const data = snapshot && typeof snapshot === 'object' ? { ...snapshot, integrity_routes } : null;
   const meta = getServerPagesCopy(locale).meta['/observatory'];
   const homePath = localizePath('/', locale);
   const obsPath = localizePath('/observatory', locale);
@@ -93,7 +94,7 @@ export async function ObservatoryPageContent({ locale = 'en' }: { readonly local
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
-      <ObservatoryView initialData={snapshot && { ...snapshot, integrity_routes }} />
+      <ObservatoryView initialData={isObservatorySnapshot(data) ? data : null} />
     </>
   );
 }

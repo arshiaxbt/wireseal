@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { POST as testCredential } from '@/app/api/credentials/test/route';
 import { GET as getBalances } from '@/app/api/credentials/balances/route';
 import { SUPPORTED_LOCALES } from '@/lib/i18n';
 import { getServerMessages } from '@/lib/i18n/server';
@@ -32,6 +33,119 @@ async function balances(reply: Response, provider = 'openrouter') {
   expect(response.status).toBe(200);
   return (await response.json()).balances;
 }
+
+describe('credential probes', () => {
+  function probe(provider: string, signal?: AbortSignal) {
+    return testCredential(new Request('https://wireseal.test/api/credentials/test', {
+      method: 'POST', signal,
+      body: JSON.stringify({ provider, apiKey: crypto.randomUUID() }),
+      headers: { 'Content-Type': 'application/json', origin: 'https://wireseal.test' },
+    }));
+  }
+
+  it.each([200, 401, 429])('releases status-only response bodies immediately (HTTP %i)', async (status) => {
+    const cancel = vi.fn();
+    vi.stubGlobal('fetch', async () => new Response(new ReadableStream({ cancel }), { status }));
+    const response = await probe('groq');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ valid: status !== 401 });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('does not continue a multi-step probe after its caller leaves', async () => {
+    const caller = new AbortController();
+    const cancel = vi.fn();
+    const send = vi.fn(async () => {
+      caller.abort();
+      return new Response(new ReadableStream({ cancel }), { status: 404 });
+    });
+    vi.stubGlobal('fetch', send);
+    const response = await probe('kilo-gateway', caller.signal);
+    expect(response.status).toBe(200);
+    expect((await response.json()).valid).toBe(false);
+    expect(send.mock.calls.length).toBe(1);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('ends a credential check when the optional metadata body stalls', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    vi.stubGlobal('fetch', async () => new Response(new ReadableStream({ cancel })));
+    const pending = probe('openrouter');
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect((await (await pending).json()).valid).toBe(false);
+  });
+
+  it.each(['openrouter', 'elevenlabs', 'aihorde', 'cartesia'])(
+    'ends a stalled %s balance read without waiting on cancel cleanup', async (provider) => {
+      vi.useFakeTimers();
+      const cancel = vi.fn(() => new Promise<void>(() => {}));
+      const pending = balances(new Response(new ReadableStream({ cancel })), provider);
+      await vi.advanceTimersByTimeAsync(3001);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect((await pending)[provider].ok).toBe(false);
+    },
+  );
+
+  it('does not block a balance check on redirect cancellation', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const reply = new Response(new ReadableStream({ cancel }), { status: 307 });
+    const data = await Promise.race([balances(reply), vi.advanceTimersByTimeAsync(50).then(() => null)]);
+    expect(data?.openrouter).toMatchObject({ ok: false, label: 'Redirect blocked' });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each(['openrouter', 'elevenlabs', 'aihorde', 'cartesia'])(
+    'discards %s balance errors before returning', async (provider) => {
+      const cancel = vi.fn();
+      const data = await balances(new Response(new ReadableStream({ cancel }), { status: 403 }), provider);
+      expect(data[provider].ok).toBe(false);
+      expect(cancel).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('reports an invalid balance document as unavailable, without inventing a timeout', async () => {
+    const data = await balances(new Response('<html></html>'));
+    expect(data.openrouter).toMatchObject({ ok: false, label: 'Unavailable' });
+  });
+
+  it('rejects an oversized balance response instead of reporting live quota', async () => {
+    const data = await balances(Response.json({
+      data: { is_free_tier: true }, filler: 'x'.repeat(512 * 1024),
+    }));
+    expect(data.openrouter).toMatchObject({ ok: false, label: 'Unavailable' });
+  });
+
+  it('releases pending balance reads on cancellation', async () => {
+    const started = Promise.withResolvers<void>();
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    rows.mockResolvedValue([{ provider: 'openrouter', keyLabel: 'primary' }]);
+    vi.stubGlobal('fetch', async () => {
+      started.resolve();
+      return new Response(new ReadableStream({ cancel }));
+    });
+    const pending = getBalances(new Request('https://wireseal.test/api/credentials/balances', {
+      signal: controller.signal,
+    }));
+    await started.promise;
+    controller.abort();
+    await pending;
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('never invents a full ElevenLabs quota on a malformed 200', async () => {
+    const data = await balances(Response.json({}), 'elevenlabs');
+    expect(data.elevenlabs.ok).toBe(false);
+  });
+
+  it('does not interpret missing personal AI Horde kudos as a live anonymous pool', async () => {
+    const data = await balances(Response.json({}), 'aihorde');
+    expect(data.aihorde.ok).toBe(false);
+  });
+});
 
 describe('OpenRouter free request counters', () => {
   it.each(SUPPORTED_LOCALES)('explains the daily reset without a balance requirement in %s', (locale) => {

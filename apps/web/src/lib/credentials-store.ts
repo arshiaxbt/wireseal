@@ -448,6 +448,7 @@ export type CloudflareAccountDiscoveryResult =
 export async function discoverCloudflareAccountId(
   apiToken: string,
   timeoutMs = 5_000,
+  signal?: AbortSignal,
 ): Promise<CloudflareAccountDiscoveryResult> {
   const trimmedToken = apiToken.trim();
   if (!trimmedToken || trimmedToken.length < 8) {
@@ -459,6 +460,7 @@ export async function discoverCloudflareAccountId(
       'https://api.cloudflare.com/client/v4/accounts?per_page=10',
       {
         method: 'GET',
+        signal,
         headers: {
           Authorization: `Bearer ${trimmedToken}`,
           Accept: 'application/json',

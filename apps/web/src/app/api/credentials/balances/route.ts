@@ -2,7 +2,7 @@
 import { BALANCE_PROVIDERS, readDailyRequestCounter, type DailyRequestCounter } from '@/lib/credential-balances';
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { parseCloudflareByokCredential } from '@wireseal/shared';
+import { fetchBoundedText, parseCloudflareByokCredential } from '@wireseal/shared';
 import { createNeonHttpDb, userProviderCredentials } from '@wireseal/db';
 import { and, eq, inArray } from 'drizzle-orm';
 import {
@@ -29,6 +29,16 @@ export interface CredentialBalancesPayload {
 }
 
 const BALANCE_TIMEOUT_MS = 3_000;
+const BALANCE_FETCH = { timeoutMs: BALANCE_TIMEOUT_MS, maxBytes: 512 * 1024 };
+
+function unavailable(label = 'Unavailable'): ProviderBalanceSummary {
+  return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label };
+}
+
+function balanceFailure(error: unknown) {
+  return unavailable(error instanceof Error && error.name === 'TimeoutError' ? 'Timed out' : 'Unavailable');
+}
+
 const CLOUDFLARE_ACCOUNT_ID_RE = /^[a-f0-9]{32}$/i;
 const PRIVATE_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate';
 
@@ -65,39 +75,25 @@ function unwrapOAuthAccessToken(rawKey: string): { readonly token: string; reado
   return { token: trimmed };
 }
 
-async function fetchOpenRouterBalance(apiKey: string): Promise<ProviderBalanceSummary> {
+async function fetchOpenRouterBalance(apiKey: string, signal: AbortSignal): Promise<ProviderBalanceSummary> {
   try {
-    const res = await fetch('https://openrouter.ai/api/v1/key', {
+    const { response: res, rawResponseBody } = await fetchBoundedText(fetch, 'https://openrouter.ai/api/v1/key', {
       method: 'GET',
-      redirect: 'manual',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'HTTP-Referer': 'https://wireseal.dev',
         'X-Title': 'Wireseal Gateway',
         Accept: 'application/json',
       },
-      signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS),
-    });
+      signal,
+    }, BALANCE_FETCH);
     if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel().catch(() => {});
-      return {
-        ok: false,
-        isFreeTier: true,
-        limitRemaining: null,
-        usageDaily: null,
-        label: 'Redirect blocked',
-      };
+      return unavailable('Redirect blocked');
     }
     if (!res.ok) {
-      return {
-        ok: false,
-        isFreeTier: true,
-        limitRemaining: null,
-        usageDaily: null,
-        label: `Unavailable (HTTP ${res.status})`,
-      };
+      return unavailable(`Unavailable (HTTP ${res.status})`);
     }
-    const json = (await res.json()) as {
+    const json = JSON.parse(rawResponseBody) as {
       data?: {
         is_free_tier?: unknown; limit_remaining?: unknown; usage_daily?: unknown;
         free_model_daily_requests?: unknown;
@@ -105,7 +101,7 @@ async function fetchOpenRouterBalance(apiKey: string): Promise<ProviderBalanceSu
     };
     const data = json?.data;
     if (typeof data?.is_free_tier !== 'boolean') {
-      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Unavailable' };
+      return unavailable();
     }
     const isFreeTier = data.is_free_tier;
     const daily = readDailyRequestCounter(data.free_model_daily_requests, Date.now());
@@ -123,34 +119,30 @@ async function fetchOpenRouterBalance(apiKey: string): Promise<ProviderBalanceSu
       label: daily ? `${daily.remaining}/${daily.limit} :free · UTC` : 'OpenRouter',
       ...(daily ? { freeModelDailyRequests: daily } : {}),
     };
-  } catch {
-    return {
-      ok: false,
-      isFreeTier: true,
-      limitRemaining: null,
-      usageDaily: null,
-      label: 'Balance check timed out',
-    };
+  } catch (error) {
+    return balanceFailure(error);
   }
 }
 
-async function fetchElevenLabsBalance(apiKey: string): Promise<ProviderBalanceSummary> {
+async function fetchElevenLabsBalance(apiKey: string, signal: AbortSignal): Promise<ProviderBalanceSummary> {
   try {
-    const res = await fetch('https://api.elevenlabs.io/v1/user/subscription', {
-      redirect: 'manual',
+    const { response: res, rawResponseBody } = await fetchBoundedText(fetch, 'https://api.elevenlabs.io/v1/user/subscription', {
       headers: { 'xi-api-key': apiKey, Accept: 'application/json' },
-      signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS),
-    });
+      signal,
+    }, BALANCE_FETCH);
     if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel().catch(() => {});
-      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Redirect blocked' };
+      return unavailable('Redirect blocked');
     }
     if (!res.ok) {
-      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: `HTTP ${res.status}` };
+      return unavailable(`HTTP ${res.status}`);
     }
-    const data = (await res.json()) as { character_count?: number; character_limit?: number };
-    const used = Number(data.character_count ?? 0);
-    const limit = Number(data.character_limit ?? 10_000);
+    const data = JSON.parse(rawResponseBody) as { character_count?: number; character_limit?: number };
+    const used = data?.character_count;
+    const limit = data?.character_limit;
+    if (typeof used !== 'number' || typeof limit !== 'number' ||
+        !Number.isSafeInteger(used) || !Number.isSafeInteger(limit) || used < 0 || limit < 0) {
+      return unavailable();
+    }
     const remaining = Math.max(0, limit - used);
     return {
       ok: true,
@@ -159,28 +151,29 @@ async function fetchElevenLabsBalance(apiKey: string): Promise<ProviderBalanceSu
       usageDaily: used,
       label: `${remaining.toLocaleString()} / ${limit.toLocaleString()} chars left`,
     };
-  } catch {
-    return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Timed out' };
+  } catch (error) {
+    return balanceFailure(error);
   }
 }
 
-async function fetchAiHordeBalance(apiKey: string): Promise<ProviderBalanceSummary> {
+async function fetchAiHordeBalance(apiKey: string, signal: AbortSignal): Promise<ProviderBalanceSummary> {
   try {
     const effectiveKey = apiKey === 'zero-signup-cloud' || !apiKey ? '0000000000' : apiKey;
-    const res = await fetch('https://stablehorde.net/api/v2/find_user', {
-      redirect: 'manual',
+    const { response: res, rawResponseBody } = await fetchBoundedText(fetch, 'https://stablehorde.net/api/v2/find_user', {
       headers: { apikey: effectiveKey, Accept: 'application/json' },
-      signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS),
-    });
+      signal,
+    }, BALANCE_FETCH);
     if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel().catch(() => {});
-      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Redirect blocked' };
+      return unavailable('Redirect blocked');
     }
     if (!res.ok) {
-      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: `HTTP ${res.status}` };
+      return unavailable(`HTTP ${res.status}`);
     }
-    const data = (await res.json()) as { kudos?: number; username?: string };
-    const kudos = typeof data.kudos === 'number' ? Math.round(data.kudos) : null;
+    const data = JSON.parse(rawResponseBody) as { kudos?: number; username?: string };
+    const kudos = typeof data?.kudos === 'number' && Number.isFinite(data.kudos) ? Math.round(data.kudos) : null;
+    if (kudos === null && effectiveKey !== '0000000000') {
+      return unavailable();
+    }
     return {
       ok: true,
       isFreeTier: true,
@@ -188,8 +181,8 @@ async function fetchAiHordeBalance(apiKey: string): Promise<ProviderBalanceSumma
       usageDaily: null,
       label: kudos !== null ? `${kudos.toLocaleString()} Kudos` : 'Anonymous Pool Active',
     };
-  } catch {
-    return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Timed out' };
+  } catch (error) {
+    return balanceFailure(error);
   }
 }
 
@@ -197,32 +190,34 @@ async function fetchBearerProbeBalance(
   endpoint: string,
   token: string,
   fallbackLabel: string,
+  signal: AbortSignal,
   extraHeaders?: Record<string, string>,
 ): Promise<ProviderBalanceSummary> {
   try {
     const normalizedToken = token.replace(/^Bearer\s+/i, '').trim();
-    const res = await fetch(endpoint, {
-      redirect: 'manual',
+    const { response: res, rawResponseBody } = await fetchBoundedText(fetch, endpoint, {
       headers: {
         Authorization: `Bearer ${normalizedToken}`,
         Accept: 'application/json',
         ...extraHeaders,
       },
-      signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS),
-    });
+      signal,
+    }, BALANCE_FETCH);
     if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel().catch(() => {});
-      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Redirect blocked' };
+      return unavailable('Redirect blocked');
     }
     if (!res.ok) {
-      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: `HTTP ${res.status}` };
+      return unavailable(`HTTP ${res.status}`);
     }
-    const json = (await res.json().catch(() => ({}))) as {
+    const json = JSON.parse(rawResponseBody) as {
       balance?: number;
       credits?: number;
       remaining?: number;
       data?: { limit_remaining?: number; credits?: number; balance?: number };
     };
+    if (!json || typeof json !== 'object') {
+      return unavailable();
+    }
     const rem =
       typeof json.data?.limit_remaining === 'number'
         ? json.data.limit_remaining
@@ -240,37 +235,37 @@ async function fetchBearerProbeBalance(
       usageDaily: null,
       label: rem !== null ? `${fallbackLabel} · ${rem.toLocaleString()} rem` : `${fallbackLabel} Active`,
     };
-  } catch {
-    return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Timed out' };
+  } catch (error) {
+    return balanceFailure(error);
   }
 }
 
-async function fetchCloudflareNeuronsStatus(rawKey: string): Promise<ProviderBalanceSummary> {
+async function fetchCloudflareNeuronsStatus(rawKey: string, signal: AbortSignal): Promise<ProviderBalanceSummary> {
   const { token, accountId: oauthAcc } = unwrapOAuthAccessToken(rawKey);
   const parsed = parseCloudflareByokCredential(rawKey);
   const accountId = (oauthAcc || parsed?.accountId)?.trim();
   const apiToken = parsed?.apiToken || token;
   if (!accountId || !apiToken) {
-    return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Missing Account ID' };
+    return unavailable('Missing Account ID');
   }
   if (!CLOUDFLARE_ACCOUNT_ID_RE.test(accountId)) {
-    return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Invalid Account ID' };
+    return unavailable('Invalid Account ID');
   }
   try {
-    const res = await fetch(
+    const { response: res } = await fetchBoundedText(
+      fetch,
       `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/models/search?per_page=1`,
       {
-        redirect: 'manual',
         headers: { Authorization: `Bearer ${apiToken}`, Accept: 'application/json' },
-        signal: AbortSignal.timeout(BALANCE_TIMEOUT_MS),
+        signal,
       },
+      { timeoutMs: BALANCE_TIMEOUT_MS, maxBytes: 0 },
     );
     if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel().catch(() => {});
-      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Redirect blocked' };
+      return unavailable('Redirect blocked');
     }
     if (!res.ok) {
-      return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: `HTTP ${res.status}` };
+      return unavailable(`HTTP ${res.status}`);
     }
     return {
       ok: true,
@@ -279,8 +274,8 @@ async function fetchCloudflareNeuronsStatus(rawKey: string): Promise<ProviderBal
       usageDaily: null,
       label: '10,000 Neurons/day Active',
     };
-  } catch {
-    return { ok: false, isFreeTier: true, limitRemaining: null, usageDaily: null, label: 'Timed out' };
+  } catch (error) {
+    return balanceFailure(error);
   }
 }
 
@@ -366,22 +361,23 @@ async function handleGet(request: Request) {
       let summary: ProviderBalanceSummary | null = null;
       switch (provider) {
         case 'openrouter':
-          summary = await fetchOpenRouterBalance(token);
+          summary = await fetchOpenRouterBalance(token, request.signal);
           break;
         case 'elevenlabs':
-          summary = await fetchElevenLabsBalance(token);
+          summary = await fetchElevenLabsBalance(token, request.signal);
           break;
         case 'aihorde':
-          summary = await fetchAiHordeBalance(token);
+          summary = await fetchAiHordeBalance(token, request.signal);
           break;
         case 'cloudflare-workers-ai':
-          summary = await fetchCloudflareNeuronsStatus(effectiveRaw);
+          summary = await fetchCloudflareNeuronsStatus(effectiveRaw, request.signal);
           break;
         case 'kilo-gateway':
           summary = await fetchBearerProbeBalance(
             'https://ai-gateway.kilo.ai/api/v1/models',
             token,
             'Kilo Free',
+            request.signal,
           );
           break;
         case 'bazaarlink':
@@ -389,6 +385,7 @@ async function handleGet(request: Request) {
             'https://api.bazaarlink.ai/v1/models',
             token,
             'BazaarLink Free',
+            request.signal,
           );
           break;
         case 'orcarouter':
@@ -396,6 +393,7 @@ async function handleGet(request: Request) {
             'https://api.orcarouter.ai/v1/models',
             token,
             'OrcaRouter Free',
+            request.signal,
           );
           break;
         case 'cartesia':
@@ -403,6 +401,7 @@ async function handleGet(request: Request) {
             'https://api.cartesia.ai/voices',
             token,
             'Cartesia 20K cr/mo',
+            request.signal,
             { 'Cartesia-Version': '2026-08-14' },
           );
           break;

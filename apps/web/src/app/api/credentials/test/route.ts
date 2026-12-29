@@ -5,6 +5,7 @@ import { headers } from 'next/headers';
 import { z } from 'zod';
 import {
   decryptSecret,
+  fetchBoundedText,
   parseCloudflareByokCredential,
   PROVIDER_METADATA,
   UPSTREAM_PROVIDER_IDS,
@@ -104,16 +105,15 @@ function checkCredentialTestRateLimit(userId: string): {
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
-async function fetchNoRedirect(input: string, init: RequestInit): Promise<Response> {
-  const res = await fetch(input, {
-    ...init,
-    redirect: 'manual',
+async function fetchNoRedirect(input: string, init: RequestInit, maxBytes = 0) {
+  // Almost all probes need only the status, even on a successful generation.
+  const { response, rawResponseBody } = await fetchBoundedText(fetch, input, init, {
+    maxBytes, timeoutMs: VALIDATION_TIMEOUT_MS,
   });
-  if (res.status >= 300 && res.status < 400) {
-    void res.body?.cancel().catch(() => {});
+  if (response.status >= 300 && response.status < 400) {
     throw new Error('Upstream redirect blocked for credential safety.');
   }
-  return res;
+  return { status: response.status, rawResponseBody };
 }
 
 async function probeBearerModelsEndpoint(input: {
@@ -171,8 +171,8 @@ async function probeBearerModelsEndpoint(input: {
 async function probeProviderCredential(
   provider: UpstreamProviderId,
   apiKey: string,
+  signal: AbortSignal,
 ): Promise<TestKeyResult> {
-  const signal = AbortSignal.timeout(VALIDATION_TIMEOUT_MS);
 
   switch (provider) {
     case 'openrouter': {
@@ -184,13 +184,13 @@ async function probeProviderCredential(
           'X-Title': 'Wireseal Gateway',
         },
         signal,
-      });
+      }, 256 * 1024);
       if (res.status === 200) {
         try {
-          const json = (await res.json()) as {
+          const json = JSON.parse(res.rawResponseBody) as {
             data?: { is_free_tier?: boolean; limit_remaining?: number | null };
           };
-          const tier = json.data?.is_free_tier ? 'Free tier (50 RPD)' : 'Verified key';
+          const tier = json.data?.is_free_tier ? 'Free tier' : 'Verified key';
           return { valid: true, detail: `OpenRouter authenticated · ${tier}` };
         } catch {
           return { valid: true, detail: 'OpenRouter API key authenticated.' };
@@ -325,7 +325,7 @@ async function probeProviderCredential(
       let autoDiscovered = false;
 
       if (!apiKey.includes(':')) {
-        const discovered = await discoverCloudflareAccountId(apiKey, VALIDATION_TIMEOUT_MS);
+        const discovered = await discoverCloudflareAccountId(apiKey, VALIDATION_TIMEOUT_MS, signal);
         if (!discovered.ok) {
           return { valid: false, error: discovered.error };
         }
@@ -1103,8 +1103,13 @@ async function handlePost(request: Request) {
   }
 
   const startedAt = Date.now();
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (request.signal.aborted) cancel();
+  else request.signal.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(cancel, VALIDATION_TIMEOUT_MS);
   try {
-    const result = await probeProviderCredential(provider, apiKey);
+    const result = await probeProviderCredential(provider, apiKey, controller.signal);
     const latencyMs = Math.max(1, Date.now() - startedAt);
     return NextResponse.json(
       { ...result, latencyMs },
@@ -1131,5 +1136,8 @@ async function handlePost(request: Request) {
       },
       { status: 200, headers: { 'Cache-Control': 'no-store' } },
     );
+  } finally {
+    clearTimeout(timer);
+    request.signal.removeEventListener('abort', cancel);
   }
 }

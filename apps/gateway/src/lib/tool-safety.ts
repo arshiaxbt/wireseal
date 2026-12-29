@@ -9,7 +9,7 @@ import {
   type WiresealErrorContext,
 } from '@wireseal/shared';
 import { normalizeToolArguments } from './json-compat.js';
-import { openAiEvents, validStreamChoices } from './openai-sse.js';
+import { openAiEvents, validChoiceMetadata, validStreamChoices } from './openai-sse.js';
 import { IncrementalSseFrameSplitter, MAX_UPSTREAM_SSE_FRAME_CHARS, SseFrameLimitError } from './sse-frame-splitter.js';
 import { validateAgainstJsonSchema } from './structured-output.js';
 import { normalizeOpenAiUsage, type NormalizedChatRequest, type OpenAiChatCompletion } from './upstreams/types.js';
@@ -151,7 +151,7 @@ function isCompletionFunction(value: unknown): boolean {
 /** Check the provider's JSON structure before normalization, unmasking or policy inspection. */
 export function hasCompletionChoices(choices: unknown): boolean {
   return Array.isArray(choices) && choices.length > 0 && choices.every((choice: unknown) => {
-    if (!isPlainJsonObject(choice) || !isPlainJsonObject(choice.message)) return false;
+    if (!isPlainJsonObject(choice) || !validChoiceMetadata(choice) || !isPlainJsonObject(choice.message)) return false;
     const { content, tool_calls: calls, function_call: legacy } = choice.message;
     return (content == null || typeof content === 'string' || Array.isArray(content)) &&
       (legacy == null || isCompletionFunction(legacy)) &&

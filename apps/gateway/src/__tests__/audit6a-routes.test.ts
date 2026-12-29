@@ -2032,3 +2032,89 @@ describe('Protocol-specific cache replay', () => {
     });
   }
 });
+
+describe('OpenAI-compatible content and metadata', () => {
+  const cases = [
+    ['/v1/chat/completions', chat],
+    ['/v1/messages', { ...chat, max_tokens: 80 }],
+    ['/v1/responses', { model: primary, input: 'hi' }],
+  ] as const;
+  const parts = [{ type: 'text', text: 'first ' }, { type: 'output_text', text: 'second' }];
+
+  it.each(cases)('preserves ordered text parts on %s and accepts numeric provider identifiers', async (path, body) => {
+    const { post, flush, store } = await setup({
+      fetchImpl: async () => Response.json({
+        id: 21, created: 'not-a-timestamp', model: primary,
+        choices: [{ index: 0, message: { role: 'assistant', content: parts }, finish_reason: 'stop' }],
+      }),
+    });
+    const res = await post(path, body, persist);
+    const wire = await res.text();
+    await flush();
+    expect(res.status).toBe(200);
+    expect(wire).toContain('first second');
+    expect(wire).not.toContain('not-a-timestamp');
+    expect(typeof JSON.parse(wire).id).toBe('string');
+    expect((await store.getReceipt(res.headers.get(H.RECEIPT_ID)!))?.responseSha256).toBe(await sha256Hex(wire));
+  });
+
+  it.each(cases)('preserves streamed text parts on %s and ignores unusable IDs', async (path, body) => {
+    const { post, flush } = await setup({
+      fetchImpl: async () => new Response(createSseStream([
+        'data: ' + JSON.stringify({
+          id: { broken: true }, created: 'not-a-timestamp', model: primary,
+          choices: [{ index: 0, delta: { role: 'assistant', content: parts }, finish_reason: 'stop' }],
+        }) + '\n\n', 'data: [DONE]\n\n',
+      ]), { headers: { 'Content-Type': 'text/event-stream' } }),
+    });
+    const res = await post(path, { ...body, stream: true }, persist);
+    const wire = await res.text();
+    await flush();
+    expect(res.status).toBe(200);
+    expect(wire).toContain('first second');
+    expect(wire).not.toContain('not-a-timestamp');
+    expect(wire).not.toContain('"broken"');
+    expect(wire).not.toContain('upstream_stream_error');
+  });
+
+  it('applies local stop matching across streamed text parts', async () => {
+    let calls = 0;
+    const { post, flush } = await setup({
+      fetchImpl: async () => {
+        if (++calls === 1) return Response.json({ error: { message: 'Unsupported parameter: stop' } }, { status: 400 });
+        return new Response(createSseStream([
+          'data: ' + JSON.stringify({
+            model: primary, choices: [{ index: 0, delta: { content: parts }, finish_reason: 'stop' }],
+          }) + '\n\n', 'data: [DONE]\n\n',
+        ]), { headers: { 'Content-Type': 'text/event-stream' } });
+      },
+    });
+    const res = await post('/v1/chat/completions', { ...chat, stop: ['t se'], stream: true });
+    const wire = await res.text();
+    await flush();
+    expect(res.status).toBe(200);
+    expect(wire).toContain('"content":"firs"');
+    expect(wire).not.toContain('second');
+  });
+
+  it.each([
+    { index: '0' }, { index: -1 }, { index: 0.1 }, { finish_reason: ['length'] },
+  ])('rejects invalid nonstreaming choice metadata %#', async (meta) => {
+    const { post } = await setup({
+      fetchImpl: async () => Response.json({
+        choices: [{ index: 0, message: { role: 'assistant', content: 'hello' }, finish_reason: 'stop', ...meta }],
+      }),
+    });
+    expect((await post('/v1/chat/completions', chat)).status).toBe(502);
+  });
+
+  it('preserves the complete delegated text from split content parts', async () => {
+    const { call } = await setup({
+      fetchImpl: async () => Response.json({
+        choices: [{ index: 0, message: { role: 'assistant', content: parts }, finish_reason: 'stop' }],
+      }),
+    });
+    const result = await call('wireseal_delegate_subtask', { prompt: 'hi', model: primary });
+    expect(result.structuredContent.content).toBe('first second');
+  });
+});

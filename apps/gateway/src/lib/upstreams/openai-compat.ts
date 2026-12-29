@@ -6,7 +6,7 @@ import {
   type LlmUpstreamProviderId,
   type UpstreamProviderId,
 } from '@wireseal/shared';
-import { hasUsefulOpenAiDelta, openAiEvents, validStreamChoices } from '../openai-sse.js';
+import { hasUsefulOpenAiDelta, normalizeOpenAiFields, openAiEvents, validStreamChoices } from '../openai-sse.js';
 import { IncrementalSseFrameSplitter, MAX_UPSTREAM_SSE_FRAME_CHARS, SseFrameLimitError } from '../sse-frame-splitter.js';
 import { parseRateLimitHeaders, type RateLimitHints } from '../rate-limit-headers.js';
 import {
@@ -1725,6 +1725,7 @@ async function invokeCandidate(
     throw http200Err;
   }
 
+  normalizeOpenAiFields(rawJson, 'message');
   if (!hasCompletionChoices(rawJson?.choices)) {
     throw new UpstreamHttpError({
       provider: options.provider,

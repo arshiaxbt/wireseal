@@ -23,13 +23,34 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** Normalize just-decoded provider fields before stop matching, unmasking and protocol translation. */
+export function normalizeOpenAiFields(payload: unknown, kind: 'message' | 'delta'): void {
+  if (!record(payload) || !Array.isArray(payload.choices)) return;
+  if (typeof payload.id === 'number' && Number.isSafeInteger(payload.id)) payload.id = String(payload.id);
+  if (typeof payload.id !== 'string' || !payload.id.trim()) delete payload.id;
+  if (typeof payload.created !== 'number' || !Number.isSafeInteger(payload.created) || payload.created < 0) delete payload.created;
+  for (const choice of payload.choices) {
+    const message = choice?.[kind];
+    if (!record(message)) continue;
+    const { content } = message;
+    if (Array.isArray(content) && content.every(part =>
+      record(part) && (part.type === 'text' || part.type === 'output_text') && typeof part.text === 'string')) {
+      message.content = content.map(part => part.text).join('');
+    }
+  }
+}
+
+export function validChoiceMetadata(choice: Record<string, unknown>): boolean {
+  const { index, finish_reason: reason } = choice;
+  return (index == null || (typeof index === 'number' && Number.isSafeInteger(index) && index >= 0)) &&
+    (reason == null || typeof reason === 'string');
+}
+
 export function validStreamChoices(choices: unknown): boolean {
   if (choices === undefined) return true; // standalone usage or metadata
   return Array.isArray(choices) && choices.every((choice: unknown) => {
-    if (!record(choice)) return false;
-    const { index, delta, finish_reason: reason } = choice;
-    if (index != null && (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0)) return false;
-    if (reason != null && typeof reason !== 'string') return false;
+    if (!record(choice) || !validChoiceMetadata(choice)) return false;
+    const { delta } = choice;
     if (delta == null) return true;
     return record(delta) && (delta.content == null || typeof delta.content === 'string' || Array.isArray(delta.content));
   });
@@ -83,6 +104,7 @@ export function* openAiEvents(frame: string): Generator<OpenAiEvent> {
       }
     }
   }
+  normalizeOpenAiFields(payload, 'delta');
   if ((event.toLowerCase() === 'error' || payload?.type === 'error') && !payload?.error) {
     payload = { error: payload ?? { message: data || 'Upstream streaming error.' } };
   }

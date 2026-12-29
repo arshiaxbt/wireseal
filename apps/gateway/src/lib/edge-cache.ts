@@ -2,6 +2,8 @@
 import { z } from 'zod';
 import {
   fetchBoundedText,
+  getModelById,
+  type ProviderRoutingPreferences,
   ProofTierSchema,
   QuotaSourceSchema,
   UpstreamProviderIdSchema,
@@ -14,6 +16,12 @@ import {
 } from '@wireseal/shared';
 import { getEdgeCache } from '../env.js';
 import type { AuthenticatedPrincipal } from './auth.js';
+import {
+  hasCompletionChoices,
+  inspectOpenAiCompletionToolCalls,
+  validateParsedToolArguments,
+  type DeclaredToolSchemasMap,
+} from './tool-safety.js';
 import type { CompatFallback, OpenAiChatCompletion, OpenAiUsage } from './upstreams/types.js';
 
 export const DEFAULT_EDGE_CACHE_TTL_SECONDS = 300;
@@ -220,7 +228,7 @@ function canonicalizeForHash(value: unknown): unknown {
 export function buildPrincipalCacheScopeKey(
   principal: Pick<
     AuthenticatedPrincipal,
-    'scopePreset' | 'allowedModels' | 'zdrOnly' | 'preferredProvider'
+    'scopePreset' | 'allowedModels' | 'zdrOnly' | 'preferredProvider' | 'statelessProviderAuth'
   >,
 ): string {
   const parts: string[] = [];
@@ -229,6 +237,7 @@ export function buildPrincipalCacheScopeKey(
     parts.push(`models:${[...principal.allowedModels].sort().join(',')}`);
   }
   if (principal.zdrOnly) parts.push('zdr:1');
+  if (principal.statelessProviderAuth) parts.push(`auth:${principal.statelessProviderAuth}`);
   if (principal.preferredProvider) parts.push(`pref:${principal.preferredProvider}`);
   return parts.join('|');
 }
@@ -607,6 +616,73 @@ export function createStreamingCompletionCacheAccumulator(options: {
       };
     },
   };
+}
+
+interface CachedReplyOptions {
+  readonly protocol: 'chat' | 'messages' | 'responses' | 'delegate';
+  readonly pinnedModel: string | null;
+  readonly providerPrefs?: ProviderRoutingPreferences;
+  readonly requireStructured?: boolean;
+  readonly declaredTools?: ReadonlySet<string>;
+  readonly declaredToolSchemas?: DeclaredToolSchemasMap;
+  readonly parallelToolCalls?: boolean;
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** A hit is re-signed. Check the stored wire format and tool policy before acquiring its lease. */
+export function parseCachedLlmReply(entry: CachedEdgeResponseEntry | null, options: CachedReplyOptions) {
+  if (!entry || (options.pinnedModel && entry.modelServed !== options.pinnedModel) ||
+      (options.requireStructured && !entry.structuredOutput)) return null;
+  const model = getModelById(entry.modelServed);
+  const route = model?.routes.find(item => item.provider === entry.upstreamProvider);
+  if (!model || !route) return null;
+  const prefs = options.providerPrefs;
+  if ((prefs?.only?.length && !prefs.only.includes(route.provider)) || prefs?.ignore?.includes(route.provider)) return null;
+
+  try {
+    const body: unknown = JSON.parse(entry.bodyText);
+    const { protocol, declaredTools, declaredToolSchemas } = options;
+    if (!record(body) || body.error || (body.model !== entry.modelServed &&
+        !(protocol === 'delegate' && body.model === undefined))) return null;
+
+    let calls = 0;
+    if (protocol === 'chat' || protocol === 'delegate') {
+      if ((protocol === 'chat' && body.object !== 'chat.completion') || !hasCompletionChoices(body.choices)) return null;
+      const inspection = inspectOpenAiCompletionToolCalls(
+        body as unknown as OpenAiChatCompletion, declaredTools ?? new Set(), declaredToolSchemas,
+      );
+      if (inspection.status !== 'no-tools' && inspection.status !== 'schema-valid') return null;
+      calls = inspection.totalToolCalls;
+    } else {
+      const anthropic = protocol === 'messages';
+      if (anthropic ? body.type !== 'message' || body.role !== 'assistant' : body.object !== 'response') return null;
+      const items = anthropic ? body.content : body.output;
+      if (!Array.isArray(items) || !items.length) return null;
+      for (const item of items) {
+        if (!record(item)) return null;
+        if (item.type === (anthropic ? 'tool_use' : 'function_call')) {
+          const args = anthropic ? JSON.stringify(item.input) : item.arguments;
+          if (typeof item.name !== 'string' || !declaredTools?.has(item.name) ||
+              typeof args !== 'string' || !validateParsedToolArguments(args, item.name, declaredToolSchemas)) return null;
+          calls++;
+        } else if (anthropic) {
+          if (!(item.type === 'text' && typeof item.text === 'string') &&
+              !(item.type === 'thinking' && typeof item.thinking === 'string')) return null;
+        } else if (item.type === 'message') {
+          if (item.role !== 'assistant' || !Array.isArray(item.content) || !item.content.length ||
+              !item.content.every(part => record(part) && part.type === 'output_text' && typeof part.text === 'string')) return null;
+        } else if (item.type !== 'reasoning' || !Array.isArray(item.summary)) return null;
+      }
+    }
+    if (options.parallelToolCalls === false && calls > 1) return null;
+    if ((entry.toolCallSafety ?? 'no-tools') !== (calls ? 'schema-valid' : 'no-tools')) return null;
+    return { entry, body, model };
+  } catch {
+    return null;
+  }
 }
 
 export async function readEdgeResponseCache(

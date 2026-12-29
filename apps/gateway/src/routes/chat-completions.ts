@@ -26,6 +26,7 @@ import {
 import {
   buildPrincipalCacheScopeKey,
   computeEdgeCacheUrl,
+  parseCachedLlmReply,
   readEdgeResponseCache,
   resolveEdgeCacheDecision,
   writeEdgeResponseCache,
@@ -758,42 +759,16 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         ...(structured ? { structuredSync: true } : {}),
       },
     });
-    const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders, c.req.raw.signal);
-    const storedStatus = rawCachedHit && 'structuredOutput' in rawCachedHit
-      ? rawCachedHit.structuredOutput
-      : undefined;
-    const cachedStatus = storedStatus === 'validated' || storedStatus === 'native' || storedStatus === 'repaired'
-      ? storedStatus
-      : undefined;
-    const cachedHit =
-      rawCachedHit &&
-      (() => {
-        if (format === 'json_schema' && !cachedStatus) return false;
-        if (isPinnedRequest && rawCachedHit.modelServed !== canonicalPinnedModelId) {
-          return false;
-        }
-        const servedModelObj = getModelById(rawCachedHit.modelServed);
-        if (servedModelObj && !isWiresealModelAllowedByPrincipal(auth.principal, servedModelObj)) {
-          return false;
-        }
-        if (
-          providerPrefs?.only &&
-          providerPrefs.only.length > 0 &&
-          !providerPrefs.only.includes(rawCachedHit.upstreamProvider as never)
-        ) {
-          return false;
-        }
-        if (
-          providerPrefs?.ignore &&
-          providerPrefs.ignore.includes(rawCachedHit.upstreamProvider as never)
-        ) {
-          return false;
-        }
-        return true;
-      })()
-        ? rawCachedHit
-        : null;
-    if (cachedHit) {
+    const parsedHit = parseCachedLlmReply(
+      await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders, c.req.raw.signal),
+      {
+        protocol: 'chat', pinnedModel: canonicalPinnedModelId, providerPrefs,
+        requireStructured: format === 'json_schema',
+        declaredTools, declaredToolSchemas, parallelToolCalls: normalizedRequest.parallel_tool_calls,
+      },
+    );
+    if (parsedHit && isWiresealModelAllowedByPrincipal(auth.principal, parsedHit.model)) {
+      const cachedHit = parsedHit.entry;
       const hitQuota = await acquireQuotaLease(c.env, {
         userId: auth.principal.userId,
         ...(auth.principal.apiKeyId ? { apiKeyId: auth.principal.apiKeyId } : {}),
@@ -898,7 +873,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         zdrEnforced: false,
         toolCallSafety: cachedToolSafety,
         cacheStatus: 'HIT',
-        structuredOutput: cachedStatus,
+        structuredOutput: cachedHit.structuredOutput,
         compatFallbacks: cachedHit.compatFallbacks,
         persistence: await reportReceiptPersistence({
           headers: c.req.raw.headers,

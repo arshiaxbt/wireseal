@@ -1926,3 +1926,109 @@ describe('Gateway usage accounting', () => {
     });
   });
 });
+
+describe('Protocol-specific cache replay', () => {
+  const cases = [
+    ['/v1/chat/completions', chat],
+    ['/v1/messages', { ...chat, max_tokens: 80 }],
+    ['/v1/responses', { model: primary, input: 'hi' }],
+    ['/mcp', tool('wireseal_delegate_subtask', { model: primary, prompt: 'hi', cache: true })],
+  ] as const;
+  const mutations = {
+    truncated: () => ({ bodyText: '{' }),
+    envelope: () => ({ bodyText: JSON.stringify({ model: primary, error: { message: 'unavailable' } }) }),
+    wrongModel: (value: object) => ({ bodyText: JSON.stringify({ ...value, model: second }) }),
+    wrongProvider: () => ({ upstreamProvider: 'elevenlabs' }),
+    invalidChoice: (value: object) => ({
+      bodyText: JSON.stringify({ ...value, choices: [null], output: [null], content: [null] }),
+    }),
+    undeclaredTool: (value: object) => ({
+      bodyText: JSON.stringify({
+        ...value,
+        choices: [{ index: 0, message: { role: 'assistant', content: null, tool_calls: [
+          { type: 'function', id: 'tool', function: { name: 'other', arguments: '{}' } },
+        ] } }],
+        output: [{ type: 'function_call', name: 'other', arguments: '{}', call_id: 'tool' }],
+        content: [{ type: 'tool_use', name: 'other', id: 'tool', input: {} }],
+      }),
+    }),
+  };
+  async function replay(path: string, res: Response) {
+    expect(res.status).toBe(200);
+    if (path === '/mcp') {
+      const rpc = await res.json() as { result: { structuredContent: { cache_status: string; receipt_id: string } } };
+      return { state: rpc.result.structuredContent.cache_status, receiptId: rpc.result.structuredContent.receipt_id };
+    }
+    await res.arrayBuffer();
+    return { state: res.headers.get(H.CACHE), receiptId: res.headers.get(H.RECEIPT_ID)! };
+  }
+
+  it.each(cases)('keeps stateless quota provenance distinct on %s', async (path, body) => {
+    const { post, flush, store, fetchImpl } = await setup({ fetchImpl: async () => completion(primary, 'fresh') });
+    const headers = {
+      ...cached, ...sync, 'X-Wireseal-Provider': 'openrouter', [H.PROVIDER_KEY]: crypto.randomUUID(),
+    };
+    for (const [mode, state] of [['byok', 'MISS'], ['oauth-openrouter', 'MISS'], ['oauth-openrouter', 'HIT']] as const) {
+      const result = await replay(path, await post(path, body, { ...headers, 'X-Wireseal-Provider-Auth': mode }));
+      await flush();
+      expect(result.state).toBe(state);
+      expect((await store.getReceipt(result.receiptId))?.quotaSource).toBe(mode);
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  const definition = { name: 'lookup', parameters: { type: 'object', required: ['path'], properties: { path: { type: 'string' } } } };
+  it.each([
+    ['/v1/chat/completions', { ...chat, tools: [{ type: 'function', function: definition }] }],
+    ['/v1/messages', { ...chat, max_tokens: 80, tools: [{ name: definition.name, input_schema: definition.parameters }] }],
+    ['/v1/responses', { model: primary, input: 'hi', tools: [{ type: 'function', ...definition }] }],
+  ] as const)('serves well-formed declared tool results and skips malformed arguments on %s', async (path, body) => {
+    const edge = new MockEdgeCache();
+    vi.stubGlobal('caches', { default: edge });
+    const { post, flush, fetchImpl } = await setup({
+      fetchImpl: async () => Response.json({
+        id: 'tool-answer', model: primary,
+        choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [
+          { type: 'function', id: 'call', function: { name: 'lookup', arguments: '{"path":"valid"}' } },
+        ] } }],
+      }),
+    });
+    const request = async () => {
+      const { state } = await replay(path, await post(path, body, cached));
+      await flush();
+      return state;
+    };
+    expect(await request()).toBe('MISS');
+    expect(await request()).toBe('HIT');
+    const read = edge.match.bind(edge);
+    vi.spyOn(edge, 'match').mockImplementationOnce(async input => {
+      const row = await (await read(input))!.json() as { bodyText: string };
+      return Response.json({ ...row, bodyText: row.bodyText.replace('path', 'other') });
+    });
+    expect(await request()).toBe('MISS');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  for (const [name, mutate] of Object.entries(mutations)) {
+    it.each(cases)('skips ' + name + ' cache data on %s', async (path, body) => {
+      const edge = new MockEdgeCache();
+      vi.stubGlobal('caches', { default: edge });
+      const { post, flush, fetchImpl } = await setup({ fetchImpl: async () => completion(primary, 'fresh') });
+      const request = async () => {
+        const { state } = await replay(path, await post(path, body, cached));
+        await flush();
+        return state;
+      };
+      expect(await request()).toBe('MISS');
+      expect(await request()).toBe('HIT');
+      const read = edge.match.bind(edge);
+      vi.spyOn(edge, 'match').mockImplementationOnce(async (input) => {
+        const row = await (await read(input))!.json() as { bodyText: string };
+        return Response.json({ ...row, ...mutate(JSON.parse(row.bodyText)) });
+      });
+      expect(await request()).toBe('MISS');
+      expect(await request()).toBe('HIT');
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+  }
+});

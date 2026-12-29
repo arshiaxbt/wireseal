@@ -44,6 +44,7 @@ import {
 import {
   buildPrincipalCacheScopeKey,
   computeEdgeCacheUrl,
+  parseCachedLlmReply,
   readEdgeResponseCache,
   resolveEdgeCacheDecision,
   writeEdgeResponseCache,
@@ -2022,26 +2023,14 @@ async function handleDelegateSubtaskTool(
         : {}),
       normalizedBody: { ...normalizedRequest, ...(revision ? { combo: revision } : {}) },
     });
-    const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders, c.req.raw.signal);
-    const cachedHit =
-      rawCachedHit &&
-      !(isPinnedRequest && rawCachedHit.modelServed !== canonicalPinnedModelId)
-        ? rawCachedHit
-        : null;
-    let cachedText: string | undefined;
-    if (cachedHit) {
-      try {
-        cachedText = delegateAssistantText(JSON.parse(cachedHit.bodyText));
-      } catch {
-        // Invalid stored JSON is a miss. Never expose the raw completion.
-      }
-    }
-    if (cachedHit && cachedText !== undefined) {
-      const cachedModelObj = getModelById(cachedHit.modelServed);
-      if (
-        cachedModelObj &&
-        !isWiresealModelAllowedByPrincipal(effectivePrincipal, cachedModelObj)
-      ) {
+    const parsedHit = parseCachedLlmReply(
+      await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders, c.req.raw.signal),
+      { protocol: 'delegate', pinnedModel: canonicalPinnedModelId, providerPrefs },
+    );
+    const cachedText = parsedHit ? delegateAssistantText(parsedHit.body) : undefined;
+    if (parsedHit && cachedText !== undefined) {
+      const cachedHit = parsedHit.entry;
+      if (!isWiresealModelAllowedByPrincipal(effectivePrincipal, parsedHit.model)) {
         return mcpToolErrorResult(
           id,
           `API key scope does not permit model "${cachedHit.modelServed}".`,
@@ -2056,7 +2045,7 @@ async function handleDelegateSubtaskTool(
         modelId: cachedHit.modelServed,
         estimatedTokens: 0,
         ttlMs: DEFAULT_LEASE_TTL_MS,
-        quotaSource: effectivePrincipal.statelessProviderAuth ?? 'byok',
+        quotaSource: cachedHit.quotaSource,
         nowMs: nowHitMs,
         limits: {
           ...(effectivePrincipal.rateLimitRpm !== undefined
@@ -2534,6 +2523,7 @@ async function handleDelegateSubtaskTool(
     id,
     mcpToolPayload({
       content: assistantContent,
+      ...(cacheDecision.emitHeader ? { cache_status: cacheDecision.active ? 'MISS' : 'BYPASS' } : {}),
       model_served: routed.servedModelId,
       provider: routed.candidate.route.provider,
       receipt_id: signedReceipt.receiptId,

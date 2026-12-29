@@ -121,7 +121,7 @@ export function extractDeclaredToolSchemasFromAnthropic(
   return schemas;
 }
 
-function validateParsedToolArguments(
+export function validateParsedToolArguments(
   rawArgs: string,
   toolName: string,
   declaredToolSchemas?: DeclaredToolSchemasMap,

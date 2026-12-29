@@ -10,7 +10,7 @@ import {
 } from '@wireseal/shared';
 import { normalizeToolArguments } from './json-compat.js';
 import { openAiEvents, validStreamChoices } from './openai-sse.js';
-import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
+import { IncrementalSseFrameSplitter, MAX_UPSTREAM_SSE_FRAME_CHARS, SseFrameLimitError } from './sse-frame-splitter.js';
 import { validateAgainstJsonSchema } from './structured-output.js';
 import { normalizeOpenAiUsage, type NormalizedChatRequest, type OpenAiChatCompletion } from './upstreams/types.js';
 
@@ -630,7 +630,7 @@ export function createSafeEgressOpenAiSseStream(options: {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
 
-  const frameSplitter = new IncrementalSseFrameSplitter('normalize');
+  const frameSplitter = new IncrementalSseFrameSplitter('normalize', MAX_UPSTREAM_SSE_FRAME_CHARS);
   let upstreamModelReturned: string | null = null;
   let midStreamErrorStatus: number | undefined;
   let midStreamErrorCode: string | undefined;
@@ -1003,6 +1003,11 @@ export function createSafeEgressOpenAiSseStream(options: {
         }
       } catch (err) {
         if (cancelled) return;
+        if (err instanceof SseFrameLimitError) {
+          fail(controller, 'upstream_frame_too_large', err.message);
+          close(controller);
+          return;
+        }
         if (options.errorContext) {
           upstreamError(controller, {
             error: {
@@ -1023,9 +1028,8 @@ export function createSafeEgressOpenAiSseStream(options: {
     cancel(reason) {
       cancelled = true;
       finalizeReport();
-      const cancellation = reader.cancel(reason);
+      void reader.cancel(reason).catch(() => {});
       reader.releaseLock();
-      return cancellation.catch(() => {});
     },
   });
   return { readable, reportPromise, get totalTokens() { return totalTokens; } };

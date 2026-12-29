@@ -7,7 +7,7 @@ import {
   type UpstreamProviderId,
 } from '@wireseal/shared';
 import { hasUsefulOpenAiDelta, openAiEvents, validStreamChoices } from '../openai-sse.js';
-import { IncrementalSseFrameSplitter } from '../sse-frame-splitter.js';
+import { IncrementalSseFrameSplitter, MAX_UPSTREAM_SSE_FRAME_CHARS, SseFrameLimitError } from '../sse-frame-splitter.js';
 import { parseRateLimitHeaders, type RateLimitHints } from '../rate-limit-headers.js';
 import {
   detectSilentModelSwap,
@@ -549,7 +549,7 @@ export async function peekFirstSseEvent(options: {
   const decoder = new TextDecoder();
   const bufferedChunks: Uint8Array[] = [];
   let bufferedBytes = 0;
-  const splitter = new IncrementalSseFrameSplitter('normalize');
+  const splitter = new IncrementalSseFrameSplitter('normalize', MAX_UPSTREAM_SSE_FRAME_CHARS);
   let diagnostic = '';
   let streamEnded = false;
   let timedOut = false;
@@ -733,6 +733,12 @@ export async function peekFirstSseEvent(options: {
     }
     if (timedOut) {
       throw makeTimeoutError();
+    }
+    if (err instanceof SseFrameLimitError) {
+      throw new UpstreamHttpError({
+        status: 502, provider: options.provider, code: 'upstream_frame_too_large',
+        message: err.message, retryAfterSeconds: 15,
+      });
     }
     if (err instanceof UpstreamHttpError) {
       throw err;

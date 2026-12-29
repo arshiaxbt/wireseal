@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { IncrementalSseFrameSplitter } from '../lib/sse-frame-splitter.js';
 import { createReceiptHashingStream } from '../lib/receipt-stream.js';
 import { createSafeEgressOpenAiSseStream } from '../lib/tool-safety.js';
+import { applyStopSequencesToSseStream } from '../lib/upstreams/stop-sequences.js';
 import { peekFirstSseEvent } from '../lib/upstreams/openai-compat.js';
 import { seededInt } from './seeded.js';
 
@@ -319,5 +320,82 @@ describe('SSE preamble and choice structure', () => {
     const result = await invariant(wire);
     expect(result.text).toContain('"content":"hi"');
     expect(result.report.midStreamErrorStatus).toBe(429);
+  });
+});
+
+describe('SSE buffering and cancellation', () => {
+  it.each(['preserve', 'normalize'] as const)('enforces a per-event limit across fragmented reads in %s mode', mode => {
+    const splitter = new IncrementalSseFrameSplitter(mode, 4);
+    const frames = ['123', '4\r', '\n', '\r', '\n1234\n\n1234\n\n'].flatMap(piece => splitter.push(piece));
+    expect(frames.map(f => f.frame)).toEqual(['1234', '1234', '1234']);
+    expect(splitter.hasBufferedData).toBe(false);
+    splitter.push('12');
+    expect(() => splitter.push('345\n\n')).toThrow(/frame/i);
+    expect(splitter.hasBufferedData).toBe(false);
+    expect(() => splitter.push('12345678')).toThrow(/frame/i);
+    expect(splitter.hasBufferedData).toBe(false);
+    splitter.push('1234');
+    expect(splitter.flush()).toBe('1234');
+    splitter.push('5678');
+    splitter.clear();
+    expect(splitter.push('next\n\n')[0]?.frame).toBe('next');
+  });
+
+  it('keeps bounded fragments ordered through many small chunks and split delimiters', () => {
+    const splitter = new IncrementalSseFrameSplitter('preserve', 32000);
+    const value = 'a🪼漢'.repeat(8000);
+    for (const ch of value) splitter.push(ch);
+    splitter.push('\r\n\r');
+    expect(splitter.push('\n')).toEqual([{ frame: value, delimiter: '\r\n\r\n' }]);
+    expect(splitter.flush()).toBe('');
+  });
+
+  it('rejects a complete oversized first frame before exposing a stream', async () => {
+    const source = chunks(delta({ content: 'x'.repeat(8 * 1024 * 1024) }), -1);
+    const verdict = await peek(source).then(async replay => {
+      await replay.cancel();
+      return 'unexpected replay';
+    }, (error: unknown) => error);
+    expect(verdict).toMatchObject({ status: 502, code: 'upstream_frame_too_large' });
+    expect(source.locked).toBe(false);
+  });
+
+  it('closes the transport once an unterminated upstream frame exceeds the limit', async () => {
+    const part = encoder.encode('x'.repeat(64 * 1024));
+    let cancelled = 0;
+    let pulls = 0;
+    const source = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (pulls++ === 0) c.enqueue(encoder.encode(welcome + 'data: '));
+        else if (pulls <= 135) c.enqueue(part);
+        else c.close();
+      },
+      cancel() { cancelled++; },
+    });
+    const guard = createSafeEgressOpenAiSseStream({
+      source, receiptId: 'fixture', upstreamModelRequested: 'test', canonicalModelId: 'test',
+      declaredTools: new Set(), errorContext: { provider: 'groq' },
+    });
+    const result = await new Response(guard.readable).text();
+    expect(result.length).toBeLessThan(2048);
+    expect(result).toContain('upstream_frame_too_large');
+    expect(await guard.reportPromise).toMatchObject({ midStreamErrorStatus: 502 });
+    expect(cancelled).toBe(1);
+    expect(source.locked).toBe(false);
+  });
+
+  it.each(['stop', 'egress'])('releases %s streams even if transport cancellation hangs', async (kind) => {
+    let calls = 0;
+    const source = new ReadableStream<Uint8Array>({
+      cancel() { calls++; return new Promise<void>(() => {}); },
+    });
+    const output = kind === 'stop' ? applyStopSequencesToSseStream(source, ['end']) : createSafeEgressOpenAiSseStream({
+      source, receiptId: 'fixture', upstreamModelRequested: 'test', canonicalModelId: 'test', declaredTools: new Set(),
+    }).readable;
+    const cancelled = output.cancel().then(() => true);
+    await setImmediate();
+    expect(await Promise.race([cancelled, Promise.resolve(false)])).toBe(true);
+    expect(calls).toBe(1);
+    expect(source.locked).toBe(false);
   });
 });

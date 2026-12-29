@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { isBlockedSsrfHostname } from '@wireseal/shared';
 import { openAiEvents } from '../openai-sse.js';
-import { IncrementalSseFrameSplitter } from '../sse-frame-splitter.js';
+import { IncrementalSseFrameSplitter, MAX_UPSTREAM_SSE_FRAME_CHARS } from '../sse-frame-splitter.js';
 import { parseRateLimitHeaders } from '../rate-limit-headers.js';
 import { detectSilentModelSwap } from '../tool-safety.js';
 import { peekFirstSseEvent } from './openai-compat.js';
@@ -1582,7 +1582,7 @@ function geminiSseToOpenAiSseStream(
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   const chunkId = `chatcmpl_gem_${nowSec}`;
-  const splitter = new IncrementalSseFrameSplitter('normalize');
+  const splitter = new IncrementalSseFrameSplitter('normalize', MAX_UPSTREAM_SSE_FRAME_CHARS);
   let ended = false;
   let sawFinish = false;
   let toolCounter = 0;

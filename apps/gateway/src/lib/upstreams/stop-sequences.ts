@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { openAiEvents } from '../openai-sse.js';
-import { IncrementalSseFrameSplitter, type SseFrameChunk } from '../sse-frame-splitter.js';
+import { IncrementalSseFrameSplitter, MAX_UPSTREAM_SSE_FRAME_CHARS, type SseFrameChunk } from '../sse-frame-splitter.js';
 import type { OpenAiChatCompletion, OpenAiChatCompletionChoice } from './types.js';
 
 export function normalizeStopSequences(stop: unknown): string[] {
@@ -100,7 +100,7 @@ export function applyStopSequencesToSseStream(
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
-  const splitter = new IncrementalSseFrameSplitter('normalize');
+  const splitter = new IncrementalSseFrameSplitter('normalize', MAX_UPSTREAM_SSE_FRAME_CHARS);
   const states = new Map<number, ChoiceState>();
   let frames: SseFrameChunk[] = [];
   let cursor = 0;
@@ -264,9 +264,8 @@ export function applyStopSequencesToSseStream(
     },
     cancel(reason) {
       closed = true;
-      const cancellation = reader.cancel(reason);
+      void reader.cancel(reason).catch(() => {});
       reader.releaseLock();
-      return cancellation.catch(() => {});
     },
   }, { highWaterMark: 0 });
 }

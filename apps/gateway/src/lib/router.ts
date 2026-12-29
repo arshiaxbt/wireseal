@@ -668,8 +668,11 @@ export function parseProviderRoutingPreferences(
     ? (rawSort as ProviderRoutingSort)
     : undefined;
 
-  const allowFallbacks =
-    typeof obj?.allow_fallbacks === 'boolean' ? obj.allow_fallbacks : undefined;
+  // Either transport may veto retries, including :fallback and :never-stop.
+  // Opting into cross-model fallback still requires the header or model modifier.
+  const allowFallbacks = headers.get(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'false'
+    ? false
+    : typeof obj?.allow_fallbacks === 'boolean' ? obj.allow_fallbacks : undefined;
 
   if (
     !order &&

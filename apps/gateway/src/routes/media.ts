@@ -771,14 +771,6 @@ function inferExplicitMediaProvider(options: {
   return resolvedModel.routes[0]?.provider ?? null;
 }
 
-function mediaProviderPreferences(headers: Headers, provider?: unknown) {
-  const prefs = parseProviderRoutingPreferences(provider, headers);
-  // Multipart clients can only send this override in the header.
-  return headers.get(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'false'
-    ? { ...prefs, allow_fallbacks: false }
-    : prefs;
-}
-
 function mediaProviderAllowed(
   provider: UpstreamProviderId,
   pin?: string,
@@ -826,7 +818,7 @@ async function readJsonMediaBody(
         ),
       };
     }
-    const providerPrefs = mediaProviderPreferences(c.req.raw.headers, parsed.provider);
+    const providerPrefs = parseProviderRoutingPreferences(parsed.provider, c.req.raw.headers);
     // Provider IDs and ZDR ordering are local to the gateway. OpenRouter
     // also understands throughput, latency, allow_fallbacks and data_collection.
     if (isRecord(parsed.provider)) {
@@ -2411,7 +2403,7 @@ mediaRoute.post('/v1/audio/transcriptions', async (c) => {
     principal: auth.principal,
     startMs: auth.startMs,
     requestedModel,
-    providerPrefs: mediaProviderPreferences(c.req.raw.headers),
+    providerPrefs: parseProviderRoutingPreferences(undefined, c.req.raw.headers),
     expectedModalities: ['audio-stt'],
     requestBytes: fileBytes,
     redactSession,

@@ -167,6 +167,65 @@ async function setup(
   return { kv, env, post, get, upload, call, fetchImpl, used, store, trackLeases, flush: ctx.flushWaitUntil };
 }
 
+describe('Request-wide fallback policy', () => {
+  const model = 'google/gemma-4-26b-a4b-it:free';
+  const options = { model: model + ':never-stop:fast', provider: {
+    order: ['vaaya', 'openrouter'], allow_fallbacks: true,
+  } };
+  const noFallback = { [H.ALLOW_FALLBACK]: 'FALSE' };
+
+  it.each([
+    ['/v1/chat/completions', { ...chat, ...options }],
+    ['/v1/responses', { input: 'hi', ...options }],
+    ['/v1/messages', { ...chat, max_tokens: 80, ...options }],
+    ['/mcp', tool('wireseal_delegate_subtask', { prompt: 'hi', ...options })],
+  ] as const)('sends one attempt on %s when a header disables a requested hedge', async (path, body) => {
+    const { post, fetchImpl, flush } = await setup({
+      fetchImpl: async () => new Response(null, { status: 502 }),
+    }, ['vaaya', 'openrouter']);
+    const res = await post(path, body, noFallback);
+    if (path === '/mcp') expect(await res.json()).toMatchObject({ result: { isError: true } });
+    else expect(res.status).toBe(502);
+    await flush();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it('explains the same single attempt without dispatching', async () => {
+    const { post, fetchImpl } = await setup({}, ['vaaya', 'openrouter']);
+    const res = await post('/v1/route/explain', options, noFallback);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ eligibleCandidates: [{ model, provider: 'vaaya' }] });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['header opt-in', {}, true],
+    ['body veto', { allow_fallbacks: false }, false],
+  ] as const)('uses the MCP fallback policy for a pinned model (%s)', async (_, provider, allowed) => {
+    const { post, fetchImpl, flush } = await setup({
+      fetchImpl: async () => new Response(null, { status: 502 }),
+    });
+    const res = await post('/mcp', tool('wireseal_delegate_subtask', {
+      prompt: 'hi', model: primary, provider,
+    }), { [H.ALLOW_FALLBACK]: 'true' });
+    expect(await res.json()).toMatchObject({ result: { isError: true } });
+    await flush();
+    if (allowed) expect(fetchImpl.mock.calls.length).toBeGreaterThan(1);
+    else expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it('retains same-model failover without an override', async () => {
+    const { post, fetchImpl, flush } = await setup({
+      fetchImpl: async (url) => new URL(String(url)).hostname.includes('openrouter')
+        ? completion(model, 'done') : new Response(null, { status: 502 }),
+    }, ['vaaya', 'openrouter']);
+    const res = await post('/v1/chat/completions', { ...chat, model, provider: options.provider });
+    expect(res.status).toBe(200);
+    await flush();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('Stream completion status', () => {
   const cases = [
     ['/v1/chat/completions', chat, 'upstream_stream_error'],

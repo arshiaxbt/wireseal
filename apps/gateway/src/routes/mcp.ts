@@ -1983,9 +1983,10 @@ async function handleDelegateSubtaskTool(
   const neverStop =
     args.never_stop || isNeverStopHeaderEnabled(c.req.header(WIRESEAL_HEADERS.NEVER_STOP));
   const disableFallbacksByPref = providerPrefs?.allow_fallbacks === false;
+  const allowFallback = c.req.header(WIRESEAL_HEADERS.ALLOW_FALLBACK)?.trim().toLowerCase() === 'true';
   const effectiveAllowFallback =
     !disableFallbacksByPref &&
-    (parsedSlug.modifiers.fallback || Boolean(parsedInline?.modifiers.fallback));
+    (allowFallback || parsedSlug.modifiers.fallback || Boolean(parsedInline?.modifiers.fallback));
   const effectiveNeverStop =
     !disableFallbacksByPref &&
     (neverStop ||
@@ -2181,7 +2182,7 @@ async function handleDelegateSubtaskTool(
     plan = await planRouteExecution({
       featureFlags,
       requestedModel: args.model,
-      allowFallback: false,
+      allowFallback,
       neverStop,
       principal: effectivePrincipal,
       env: c.env,

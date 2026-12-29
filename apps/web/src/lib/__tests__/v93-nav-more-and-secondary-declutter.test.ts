@@ -158,6 +158,11 @@ describe('V93: More Navigation Menu, 1-Command CLI Guides & Secondary Page Declu
     expect(compareHtml).not.toContain('Side-by-Side Deep-Dive Comparisons');
     expect(freeAiHtml).toContain('role="tablist"');
     expect(devsHtml).toContain('role="tablist"');
+    for (const [site, label] of [['railway', 'Deploy on Railway'], ['render', 'Deploy to Render']]) {
+      expect(devsHtml).toContain(`href="https://${site}.com/deploy`);
+      expect(devsHtml).toContain(`>${label}<`);
+    }
+    expect(/<img[^>]+src="https?:/.test(devsHtml)).toBe(false);
     expect(ttsHtml).toContain('role="tablist"');
   });
 });

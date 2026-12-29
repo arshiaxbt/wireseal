@@ -494,36 +494,21 @@ curl -i https://api.wireseal.dev/v1/audio/transcriptions \\
             auth.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <a
-              href="https://railway.com/deploy/xEMd_h"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex rounded-md transition-opacity hover:opacity-90"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="https://railway.com/button.svg"
-                alt="Deploy on Railway"
-                width={185}
-                height={36}
-                className="h-9 w-auto"
-              />
-            </a>
-            <a
-              href="https://render.com/deploy?repo=https://github.com/arshiaxbt/wireseal"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex rounded-md transition-opacity hover:opacity-90"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="https://render.com/images/deploy-to-render-button.svg"
-                alt="Deploy to Render"
-                width={165}
-                height={36}
-                className="h-9 w-auto"
-              />
-            </a>
+            {[
+              ['https://railway.com/deploy/xEMd_h', 'Deploy on Railway'],
+              ['https://render.com/deploy?repo=https://github.com/arshiaxbt/wireseal', 'Deploy to Render'],
+            ].map(([href, label]) => (
+              <a
+                key={href}
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="instrument-press inline-flex min-h-9 items-center gap-2 rounded-md border border-border-strong px-3 text-xs font-medium text-foreground hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2"
+              >
+                <span>{label}</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+            ))}
           </div>
         </MinimalDisclosure>
       </div>

@@ -25,6 +25,7 @@ import { getModelPageHref } from '@/lib/model-slugs';
 import { cn } from '@/lib/utils';
 import { CopyButton } from './copy-button';
 import { WorkspaceHeaderStrip } from './workspace-header-strip';
+import { ViewModeTabs } from './view-mode-tabs';
 import { formatObservatoryExport } from './observatory-export';
 import { summarizeObservatoryIntegrity, type IntegrityRoute } from './observatory-integrity';
 
@@ -432,6 +433,13 @@ export function ObservatoryView({
           <span>{t.observatory.refresh}</span>
         </button>
       </WorkspaceHeaderStrip>
+      <ViewModeTabs
+        ariaLabel="Status and Observatory views"
+        items={[
+          { href: localizePath('/status', locale), label: t.nav.status, active: false },
+          { href: localizePath('/observatory', locale), label: t.nav.observatory, active: true },
+        ]}
+      />
       <p className={pageSubtitle}>
         {t.observatory.subtitlePrefix}{' '}
         <code dir="ltr" className="font-mono text-foreground">

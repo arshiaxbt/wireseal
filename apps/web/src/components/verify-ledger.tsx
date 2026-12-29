@@ -41,6 +41,7 @@ import {
 import { ReceiptSeal, sealState } from './receipt-seal';
 import { CopyButton } from './copy-button';
 import { RoutingSimulator } from './routing-simulator';
+import { ViewModeTabs } from './view-mode-tabs';
 import { EASE_OUT, SPRING_CONTROL, accordionMotion, fadeMotion } from '@/lib/motion';
 import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -729,29 +730,20 @@ export function VerifyLedger({
           </StripActionLabel>
         </button>
       </WorkspaceHeaderStrip>
+      <ViewModeTabs
+        ariaLabel="Verify and Kyoto Lab views"
+        items={[
+          { href: localizePath('/verify', locale), label: 'Receipt Verifier', active: true },
+          { href: localizePath('/kyoto', locale), label: 'Kyoto Lab', active: false },
+        ]}
+      />
       <div className="space-y-2">
         <div className="flex lg:hidden">{health}</div>
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <p className={pageSubtitle}>
-            {formatMessage(t.verify.subtitleTemplate, {
-              models: directory.models.length + MEDIA_MODELS.length,
-            })}
-          </p>
-          <Link
-            href={localizePath('/kyoto', locale)}
-            prefetch={false}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-verified/55 hover:text-verified instrument-press"
-          >
-            <span>The Kyoto Test</span>
-            <span aria-hidden="true" className="text-muted-foreground">
-              ·
-            </span>
-            <span className="text-secondary-foreground">{permalinkCopy.testSseDecoding}</span>
-            <span aria-hidden="true" className="inline-block rtl:-scale-x-100">
-              →
-            </span>
-          </Link>
-        </div>
+        <p className={pageSubtitle}>
+          {formatMessage(t.verify.subtitleTemplate, {
+            models: directory.models.length + MEDIA_MODELS.length,
+          })}
+        </p>
       </div>
 
       <AnimatePresence initial={false}>

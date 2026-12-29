@@ -4,6 +4,7 @@
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { workspaceLayout, pageSubtitle } from '@/lib/page-layout';
 import { WorkspaceHeaderStrip } from './workspace-header-strip';
+import { ViewModeTabs } from './view-mode-tabs';
 import * as React from 'react';
 import Link from 'next/link';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
@@ -12,7 +13,6 @@ import {
   ChevronDown,
   ExternalLink,
   KeyRound,
-  Radar,
   Rss,
   Search,
   Shield,
@@ -309,33 +309,27 @@ export function StatusRegistry() {
           </a>
         </div>
       </WorkspaceHeaderStrip>
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <p className={pageSubtitle}>
-          {formatMessage(t.status.subtitleTemplate, {
-            models: catalogCounts.totalCatalog,
+      <ViewModeTabs
+        ariaLabel="Status and Observatory views"
+        items={[
+          { href: localizePath('/status', locale), label: t.nav.status, active: true },
+          { href: localizePath('/observatory', locale), label: t.nav.observatory, active: false },
+        ]}
+      />
+      <p className={pageSubtitle}>
+        {formatMessage(t.status.subtitleTemplate, {
+          models: catalogCounts.totalCatalog,
+          llms: totalLlmDenominator,
+          providers: directory.providers.length,
+        })}{' '}
+        <span dir="ltr" className="font-mono text-[11px] text-secondary-foreground">
+          {formatMessage(t.extras.modelsUi.catalogScopeTemplate, {
+            total: catalogCounts.totalCatalog,
             llms: totalLlmDenominator,
-            providers: directory.providers.length,
-          })}{' '}
-          <span dir="ltr" className="font-mono text-[11px] text-secondary-foreground">
-            {formatMessage(t.extras.modelsUi.catalogScopeTemplate, {
-              total: catalogCounts.totalCatalog,
-              llms: totalLlmDenominator,
-              media: MEDIA_MODELS.length,
-            })}
-          </span>
-        </p>
-        <Link
-          href={localizePath('/observatory', locale)}
-          prefetch={false}
-          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-verified/55 hover:text-verified instrument-press"
-        >
-          <Radar className="size-3.5 text-verified" aria-hidden="true" />
-          <span>{t.nav.observatory}</span>
-          <span aria-hidden="true" className="inline-block rtl:-scale-x-100">
-            →
-          </span>
-        </Link>
-      </div>
+            media: MEDIA_MODELS.length,
+          })}
+        </span>
+      </p>
 
       {/* Borderless 3-KPI Live Telemetry Strip (Direct on Canvas — Zero Gray Box) */}
       <section className="grid grid-cols-1 gap-6 border-b border-border pb-5 sm:grid-cols-3">
